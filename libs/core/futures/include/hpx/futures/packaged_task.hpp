@@ -143,6 +143,7 @@ namespace hpx {
 
         /// Replaces the shared state while retaining the callable.
         void reset(error_code& ec = throws)
+          HPX_PRE(this->valid())
         {
             if (function_.empty())
             {
