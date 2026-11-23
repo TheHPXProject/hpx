@@ -1,0 +1,153 @@
+//  Copyright (c) 2026 Hartmut Kaiser
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+/// \file adaptive_spin_tuner.hpp
+/// \brief The tuner that learns the idle spin time of each worker from how
+///        long its idle periods were (adaptive_spin_tuner, registered as
+///        "adaptive-spin").
+
+#pragma once
+
+#include <hpx/config.hpp>
+#include <hpx/threading_base/scheduler_tuning.hpp>
+#include <hpx/threading_base/scheduler_tuning_counters.hpp>
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include <hpx/config/warnings_prefix.hpp>
+
+namespace hpx::threads::policies {
+
+    /// A tuner that sets the spin time of each worker
+    /// (hpx.min_idle_backoff_time) from how long its idle periods were.
+    /// Registered as "adaptive-spin" (see hpx.scheduler_tuner.wake_cost and
+    /// hpx.scheduler_tuner.spin_weight).
+    ///
+    /// An idle worker backs off in steps of 1, 2, 4, ... microseconds; it spins
+    /// through the steps shorter than the spin time and sleeps through the
+    /// others. Spinning costs the time the worker spins; sleeping costs the
+    /// time it takes to wake the worker up again once there is work (the wake
+    /// cost), which on most systems is more than the short steps last. Which is
+    /// cheaper depends on how long the idle periods are: the scheduler counts
+    /// in which step a worker's spin found work, in which step a notification
+    /// woke up a sleeping worker, and in which step the sentinel, spinning
+    /// instead of sleeping, found work
+    /// (scheduler_step_counter::spin_found_work, woken_up and
+    /// sentinel_found_work); an idle period that ended in step i lasted about
+    /// 2^i - 1 to 2^(i+1) - 1 microseconds. Every update period the tuner adds
+    /// the new counts of each worker to its halved earlier ones (halved by a
+    /// shift, so that counts of 1 drop out), and spins for the number of steps
+    /// whose expected cost is the lowest (see spin_cost): a period that ends
+    /// within the spin costs its length, one that ends later costs the whole
+    /// spin and the wake cost. It changes the spin time of a worker only once
+    /// it has seen enough periods (min_periods) and only if the new number of
+    /// steps is cheaper by more than a twentieth.
+    ///
+    /// The tuner neither reads a clock nor changes anything on the hot path:
+    /// the counts come from the scheduler, the lengths of the steps are their
+    /// nominal ones. A worker takes its first backoff step, and each next one,
+    /// only after hpx.max_idle_loop_count empty rounds of its scheduling loop;
+    /// these rounds are not part of the steps, as they are spent the same way
+    /// whatever the spin time is. With many rounds, idle periods end after few
+    /// steps, and the tuner keeps spinning.
+    ///
+    /// Spinning before blocking for about as long as blocking costs is the
+    /// competitive rule of the spin-then-block literature, and choosing the
+    /// spin from the waiting times seen so far is its adaptive form:
+    ///
+    /// - A. R. Karlin, K. Li, M. S. Manasse, S. Owicki, "Empirical studies of
+    ///   competitive spinning for a shared-memory multiprocessor", Proceedings
+    ///   of the 13th ACM Symposium on Operating Systems Principles (SOSP),
+    ///   1991, pp. 41-55, doi:10.1145/121133.286599.
+    /// - B.-H. Lim, A. Agarwal, "Waiting algorithms for synchronization in
+    ///   large-scale multiprocessors", ACM Transactions on Computer Systems
+    ///   11(3), 1993, pp. 253-294.
+    ///
+    /// Counting the idle periods in bins of the backoff steps instead of timing
+    /// them follows the "teo" (timer events oriented) idle governor of Linux,
+    /// which keeps counts of idle durations in bins aligned with the target
+    /// residencies of the idle states (see "CPU Idle Time Management" in the
+    /// Linux kernel's admin guide).
+    HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT adaptive_spin_tuner
+      : public scheduler_tuner
+    {
+    public:
+        /// The idle periods a worker needs to have been seen (after the
+        /// halving of the earlier ones) before its spin time is changed.
+        static constexpr std::uint32_t min_periods = 16;
+
+        /// The longest spin, in backoff steps (about a millisecond).
+        static constexpr std::uint32_t max_spin_steps =
+            scheduler_tuning_counters::steps - 1;
+
+        /// wake_cost is the cost of waking up a sleeping worker in
+        /// microseconds; 0 takes the spin time each worker was configured
+        /// with (hpx.min_idle_backoff_time), which is meant to be about as
+        /// long as a sleep takes at least. spin_weight weighs a microsecond
+        /// of spinning against one of waking up (1: the same).
+        adaptive_spin_tuner(std::chrono::milliseconds period,
+            float wake_cost = 0.0f, float spin_weight = 1.0f);
+
+        void attach(scheduler_tuning_parameters& parameters) override;
+
+        [[nodiscard]] std::chrono::milliseconds update_period() const override;
+
+        void update(scheduler_tuning_counters const& counters,
+            scheduler_tuning_parameters& parameters) override;
+
+        /// The expected cost of spinning for the given number of backoff
+        /// steps, for idle periods as given: periods[n - 1] is the number of
+        /// periods that ended after n steps, in step n - 1 (the counts of
+        /// spin_found_work, woken_up and sentinel_found_work for that
+        /// step), the last element
+        /// those that ended later. A period of n steps lasted about
+        /// 1.5 * 2^(n-1) - 1 microseconds; it costs spin_weight times that
+        /// if it ended within the spin, and spin_weight times the spin
+        /// (2^steps - 1 microseconds) plus wake_cost if it didn't.
+        [[nodiscard]] static double spin_cost(
+            std::span<std::uint32_t const> periods, std::uint32_t steps,
+            float wake_cost, float spin_weight) noexcept;
+
+        /// The number of backoff steps, at most max_steps, whose spin_cost is
+        /// the lowest; the smallest of several equal ones.
+        [[nodiscard]] static std::uint32_t cheapest_spin_steps(
+            std::span<std::uint32_t const> periods, float wake_cost,
+            float spin_weight,
+            std::uint32_t max_steps = max_spin_steps) noexcept;
+
+        /// The number of backoff steps a worker spins for with the given
+        /// spin time in microseconds (the steps shorter than it), and the
+        /// spin time that spins for the given number of steps.
+        [[nodiscard]] static std::uint32_t steps_of_spin_time(
+            float spin_time) noexcept;
+        [[nodiscard]] static float spin_time_of_steps(
+            std::uint32_t steps) noexcept;
+
+    private:
+        using periods_type =
+            std::array<std::uint32_t, scheduler_tuning_counters::steps>;
+        // the readings of spin_found_work, woken_up and
+        // sentinel_found_work
+        using readings_type = std::array<periods_type, 3>;
+
+        std::chrono::milliseconds const period_;
+        float const wake_cost_;
+        float const spin_weight_;
+        std::size_t spin_time_ = scheduler_tuning_parameters::npos;
+        // per worker: the wake cost, the idle periods seen (decayed), and
+        // the counters at the last update
+        std::vector<float> worker_wake_cost_;
+        std::vector<periods_type> periods_;
+        std::vector<readings_type> last_;
+    };
+}    // namespace hpx::threads::policies
+
+#include <hpx/config/warnings_suffix.hpp>

@@ -319,7 +319,11 @@ namespace hpx::util {
             // since the start (totals); record: if set, the rows of what the
             // scheduler counted and what the selected tuner decided are
             // written after each of its updates to <record>-<pool>.csv (see
-            // hpx::threads::policies::recorded); a tuner of its own adds
+            // hpx::threads::policies::recorded); the "adaptive-spin" tuner
+            // (see hpx::threads::policies::adaptive_spin_tuner) uses the
+            // period too, and the us it takes to wake up a sleeping worker
+            // (empty: the configured spin time) and the weight of a us of
+            // spinning against one of waking up; a tuner of its own adds
             // entries here with a '!' after the key
             // (hpx.scheduler_tuner.<key>!=<value>)
             "[hpx.scheduler_tuner]",
@@ -327,6 +331,8 @@ namespace hpx::util {
             "file = ${HPX_SCHEDULER_TUNER_FILE}",
             "columns = ${HPX_SCHEDULER_TUNER_COLUMNS:deltas}",
             "record = ${HPX_SCHEDULER_TUNER_RECORD}",
+            "wake_cost = ${HPX_SCHEDULER_TUNER_WAKE_COST}",
+            "spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:1}",
 
             // the startup check of the fingerprint of tuned settings (see
             // hpx_tune), registered so that --hpx:ini can turn it off
