@@ -499,18 +499,26 @@ namespace hpx::threads::policies {
             }
         }
 
-        /// An idle worker's spin ended, as given.
-        void on_spin_end(
-            std::size_t const worker, idle_spin_end const how) const noexcept
+        // The events of an idle worker's backoff, in the given step (0 for
+        // the first; see scheduler_step_counter).
+
+        /// The worker's spin through the step ended, as given. A spin that
+        /// found work is also counted by its step.
+        void on_spin_end(std::size_t const worker, std::uint32_t const step,
+            idle_spin_end const how) const noexcept
         {
             switch (how)
             {
             case idle_spin_end::own_work:
                 counters_.add(worker, scheduler_counter::idle_spin_own_work);
+                counters_.add_step(
+                    worker, scheduler_step_counter::spin_found_work, step);
                 break;
             case idle_spin_end::work_to_steal:
                 counters_.add(
                     worker, scheduler_counter::idle_spin_work_to_steal);
+                counters_.add_step(
+                    worker, scheduler_step_counter::spin_found_work, step);
                 break;
             default:
                 counters_.add(worker, scheduler_counter::idle_spin_ran_out);
@@ -518,27 +526,49 @@ namespace hpx::threads::policies {
             }
         }
 
-        /// An idle worker spun through a period as the sentinel instead of
-        /// sleeping.
-        void on_sentinel(std::size_t const worker) const noexcept
+        /// The worker spun through the step as the sentinel instead of
+        /// sleeping; if it found work, that is also counted by its step.
+        void on_sentinel(std::size_t const worker, std::uint32_t const step,
+            bool const found_work) const noexcept
         {
             counters_.add(worker, scheduler_counter::idle_sentinel);
+            if (found_work)
+            {
+                counters_.add_step(
+                    worker, scheduler_step_counter::sentinel_found_work, step);
+            }
         }
 
-        /// An idle worker saw work before it went to sleep.
-        void on_work_before_sleep(std::size_t const worker) const noexcept
+        /// The worker saw work before it went to sleep for the step.
+        void on_work_before_sleep(
+            std::size_t const worker, std::uint32_t /* step */) const noexcept
         {
             counters_.add(worker, scheduler_counter::idle_work_before_wait);
         }
 
-        /// An idle worker's sleep ended, by a notification or when its
-        /// period ran out.
-        void on_woken_up(
-            std::size_t const worker, bool const notified) const noexcept
+        /// The worker goes to sleep for the step.
+        void on_going_to_sleep(
+            std::size_t const worker, std::uint32_t const step) const noexcept
         {
-            counters_.add(worker,
-                notified ? scheduler_counter::idle_wait_notified :
-                           scheduler_counter::idle_wait_timed_out);
+            counters_.add_step(
+                worker, scheduler_step_counter::going_to_sleep, step);
+        }
+
+        /// The worker's sleep for the step ended, by a notification or when
+        /// the step ran out. A notification is also counted by its step.
+        void on_woken_up(std::size_t const worker, std::uint32_t const step,
+            bool const notified) const noexcept
+        {
+            if (notified)
+            {
+                counters_.add(worker, scheduler_counter::idle_wait_notified);
+                counters_.add_step(
+                    worker, scheduler_step_counter::woken_up, step);
+            }
+            else
+            {
+                counters_.add(worker, scheduler_counter::idle_wait_timed_out);
+            }
         }
 
         [[nodiscard]] scheduler_tuning_counters const& counters() const noexcept

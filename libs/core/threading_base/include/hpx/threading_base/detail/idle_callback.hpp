@@ -41,9 +41,9 @@ namespace hpx::threads::policies {
 
         // A round of another number of pauses, for a scheduler that tunes it
         // (hpx.idle_backoff_spin_round_pauses). The rate is measured with
-        // rounds of spin_round, so the number of rounds is scaled by the
-        // number of pauses (see scheduling_policy::idle_step_for). Out of
-        // line, so that the spin with the default rounds stays as it is.
+        // rounds of spin_round, so the number of rounds is scaled by the number
+        // of pauses (see scheduling_policy::idle_step_for). Out of line, so
+        // that the spin with the default rounds stays as it is.
         HPX_NOINLINE inline void spin_round(std::uint32_t const pauses) noexcept
         {
             for (std::uint32_t i = 0; i != pauses; ++i)
@@ -52,15 +52,14 @@ namespace hpx::threads::policies {
             }
         }
 
-        // Spin for the rounds of step, or until there is work: the own
-        // queues are looked at every round, the queues to steal from every
-        // step.steal_check_rounds rounds. Inlined into idle_callback, as it
-        // was while it was local to scheduler_base.cpp: a call here would be
-        // made every time an idle worker starts to spin. Returns why the
-        // spin ended: a thread showed up in the worker's own queues, a victim
-        // had work to steal, or the rounds of the step ran out. The
-        // scheduler reports it to a tuner (see idle_spin_end); without a
-        // tuner the value is not used.
+        // Spin for the rounds of step, or until there is work: the own queues
+        // are looked at every round, the queues to steal from every
+        // step.steal_check_rounds rounds. Inlined into idle_callback, as it was
+        // while it was local to scheduler_base.cpp: a call here would be made
+        // every time an idle worker starts to spin. Returns why the spin ended:
+        // a thread showed up in the worker's own queues, a victim had work to
+        // steal, or the rounds of the step ran out. The scheduler reports it to
+        // a tuner (see idle_spin_end); without a tuner the value is not used.
         template <typename Round, typename HasOwnWork, typename HasVisibleWork>
         HPX_FORCEINLINE idle_spin_end spin(idle_step const& step, Round&& round,
             HasOwnWork&& has_own_work, HasVisibleWork&& has_visible_work)
@@ -157,41 +156,42 @@ namespace hpx::threads::policies {
                 // it costs no round
                 if constexpr (Rules::counts)
                 {
-                    rules.on_spin_end(num_thread, end);
+                    rules.on_spin_end(num_thread, count, end);
                 }
 
-                // No fence after leaving the spin. A seq_cst fence here,
-                // paired with one in has_spinning_worker, would make sure
-                // that either a worker that queues small work for itself sees
-                // this one leave (and wakes up a sleeper) or this one sees the
-                // work when it looks for work next. The fence on the other
-                // side would run for each such thread, so both are gone (see
-                // wake_one). Without them, the worker that queued the thread
-                // may still count this one as spinning while this one misses
-                // the thread. The thread is not lost: its caller runs it once
-                // it gets to it, and this worker finds it in its next look
-                // for work or after its next backoff period (at most
+                // No fence after leaving the spin. A seq_cst fence here, paired
+                // with one in has_spinning_worker, would make sure that either
+                // a worker that queues small work for itself sees this one
+                // leave (and wakes up a sleeper) or this one sees the work when
+                // it looks for work next. The fence on the other side would run
+                // for each such thread, so both are gone (see wake_one).
+                // Without them, the worker that queued the thread may still
+                // count this one as spinning while this one misses the thread.
+                // The thread is not lost: its caller runs it once it gets to
+                // it, and this worker finds it in its next look for work or
+                // after its next backoff period (at most
                 // max_idle_backoff_time).
                 spinning_workers_.data_.fetch_sub(1, std::memory_order_relaxed);
                 return true;
             }
 
-            // A worker that would go to sleep becomes the sentinel if there
-            // is none, and spins through the period instead (see
+            // A worker that would go to sleep becomes the sentinel if there is
+            // none, and spins through the period instead (see
             // spin_as_sentinel). So one idle worker stays awake: a new thread
-            // is found within a round instead of after a wake up, which takes
-            // a few microseconds on Linux and up to the resolution of the
-            // timer, a millisecond or more, on Windows.
+            // is found within a round instead of after a wake up, which takes a
+            // few microseconds on Linux and up to the resolution of the timer,
+            // a millisecond or more, on Windows.
             std::size_t no_sentinel = 0;
             if (sentinel_.data_.worker.compare_exchange_strong(
                     no_sentinel, num_thread + 1, std::memory_order_relaxed))
             {
                 l.unlock();
-                spin_as_sentinel(num_thread, step);
+                [[maybe_unused]] bool const found =
+                    spin_as_sentinel(num_thread, step);
                 // a period spun through as the sentinel instead of sleeping
                 if constexpr (Rules::counts)
                 {
-                    rules.on_sentinel(num_thread);
+                    rules.on_sentinel(num_thread, count, found);
                 }
                 return true;
             }
@@ -202,50 +202,57 @@ namespace hpx::threads::policies {
             // small thread (see wake_one for why that one is gone). Without
             // them, the announcement may become visible only after the check
             // has read the queues, so a thread queued at the same time can be
-            // missed by both sides: the worker that queued it does not see
-            // this worker in the sleep mask, and this worker does not see the
+            // missed by both sides: the worker that queued it does not see this
+            // worker in the sleep mask, and this worker does not see the
             // thread. This worker then sleeps for the period it has computed
             // (at most max_idle_backoff_time) and finds the thread when it
             // wakes up, unless another worker has run it by then. The check
-            // still finds work that was queued before this worker got here,
-            // so the window is only as long as the announcement takes to
-            // become visible. do_some_work accepts the same race.
+            // still finds work that was queued before this worker got here, so
+            // the window is only as long as the announcement takes to become
+            // visible. do_some_work accepts the same race.
             std::uint64_t const bit = std::uint64_t(1) << (num_thread % 64);
             auto& word = sleep_mask_[num_thread / 64].data_;
             word.fetch_or(bit, std::memory_order_relaxed);
 
-            // The three ways a period that is slept through ends, counted for
-            // a tuner: work showed up before the wait, so the worker doesn't
-            // wait at all; a new thread woke it up (a notification); or the
-            // period ran out.
+            // The three ways a period that is slept through ends, counted for a
+            // tuner: work showed up before the wait, so the worker doesn't wait
+            // at all; a new thread woke it up (a notification); or the period
+            // ran out.
             if (has_visible_work(num_thread))
             {
                 if constexpr (Rules::counts)
                 {
-                    rules.on_work_before_sleep(num_thread);
+                    rules.on_work_before_sleep(num_thread, count);
                 }
             }
-            else if (data.wait_cond.wait_for(l, step.period) ==    //-V1089
-                std::cv_status::no_timeout)
+            else
             {
-                // reset counter if thread was woken up
-                data.wait_count.store(0, std::memory_order_relaxed);
-                if constexpr (Rules::tunes_idle)
-                {
-                    data.free_pass = rules.free_pass_after_wake();
-                }
-                else
-                {
-                    data.free_pass = free_pass_after_wake();
-                }
                 if constexpr (Rules::counts)
                 {
-                    rules.on_woken_up(num_thread, true);
+                    rules.on_going_to_sleep(num_thread, count);
                 }
-            }
-            else if constexpr (Rules::counts)
-            {
-                rules.on_woken_up(num_thread, false);
+
+                bool const notified =
+                    data.wait_cond.wait_for(l, step.period) ==    //-V1089
+                    std::cv_status::no_timeout;
+                if (notified)
+                {
+                    // reset counter if thread was woken up
+                    data.wait_count.store(0, std::memory_order_relaxed);
+                    if constexpr (Rules::tunes_idle)
+                    {
+                        data.free_pass = rules.free_pass_after_wake();
+                    }
+                    else
+                    {
+                        data.free_pass = free_pass_after_wake();
+                    }
+                }
+
+                if constexpr (Rules::counts)
+                {
+                    rules.on_woken_up(num_thread, count, notified);
+                }
             }
 
             // withdraw the announcement if nobody claimed it

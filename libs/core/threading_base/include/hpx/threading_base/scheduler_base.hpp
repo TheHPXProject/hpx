@@ -152,8 +152,8 @@ namespace hpx::threads::policies {
         /// own (see local_priority_queue_scheduler): if Rules::tunes_idle,
         /// rules 6 to 8 come from rules, otherwise from idle_step_for and
         /// free_pass_after_wake, as in idle_callback. Defined in
-        /// detail/idle_callback.hpp, instantiated for fixed_scheduling_rules
-        /// in scheduler_base.cpp and for tuned_scheduling_rules in
+        /// detail/idle_callback.hpp, instantiated for fixed_scheduling_rules in
+        /// scheduler_base.cpp and for tuned_scheduling_rules in
         /// scheduler_base_tuned.cpp.
         template <typename Rules>
         bool idle_callback_with_rules(
@@ -170,9 +170,9 @@ namespace hpx::threads::policies {
         [[nodiscard]] idle_step idle_step_for(
             std::size_t num_thread, std::uint32_t count) const;
 
-        /// Whether a worker woken up by a notification may steal once
-        /// without the early minima of the scheduler (rule 8 of
-        /// scheduling_policy, called by idle_callback, as idle_step_for).
+        /// Whether a worker woken up by a notification may steal once without
+        /// the early minima of the scheduler (rule 8 of scheduling_policy,
+        /// called by idle_callback, as idle_step_for).
         [[nodiscard]] constexpr bool free_pass_after_wake() const noexcept
         {
             return true;
@@ -200,9 +200,9 @@ namespace hpx::threads::policies {
         /// possibly idling OS threads
         void do_some_work(std::size_t);
 
-        /// Whether this scheduler wakes up workers for new threads of the
-        /// given size itself (in create_thread). Then create_thread and
-        /// create_work don't call do_some_work for them.
+        /// Whether this scheduler wakes up workers for new threads of the given
+        /// size itself (in create_thread). Then create_thread and create_work
+        /// don't call do_some_work for them.
         [[nodiscard]] constexpr bool wakes_up_for(
             [[maybe_unused]] threads::task_size size) const noexcept
         {
@@ -247,6 +247,7 @@ namespace hpx::threads::policies {
         }
 
         // adjust mode flags before they are stored
+        //
         // This hook is invoked by all mode modifying functions below so that
         // flags may be overridden by schedulers that do not support certain
         // operations/modes, or that need to react to changed flags.
@@ -310,10 +311,9 @@ namespace hpx::threads::policies {
 
         // Is there work the given worker could take: in its own queues, in
         // queues all workers share, and, if it may steal, in the queues it
-        // steals from? Used by idle workers (see has_visible_work).
-        // Schedulers that steal only from some queues (bound threads can't
-        // be stolen, NUMA domains limit the victims) should look only at
-        // those.
+        // steals from? Used by idle workers (see has_visible_work). Schedulers
+        // that steal only from some queues (bound threads can't be stolen, NUMA
+        // domains limit the victims) should look only at those.
         virtual bool has_work_for(
             std::size_t const num_thread, bool const may_steal) const
         {
@@ -340,21 +340,20 @@ namespace hpx::threads::policies {
         // once its own queues are empty, but HPX threads running on other
         // workers can still schedule work on them. The last worker to leave
         // checks all queues: leave_scheduling_loop returns false if work is
-        // left, and the worker has to take it over.
-        // abandon_scheduling_loop is for a worker that exits the loop without
-        // leaving it (on an error): it is no longer counted and checks
-        // nothing.
+        // left, and the worker has to take it over. abandon_scheduling_loop is
+        // for a worker that exits the loop without leaving it (on an error): it
+        // is no longer counted and checks nothing.
         void enter_scheduling_loop() noexcept;
         [[nodiscard]] bool leave_scheduling_loop();
         void abandon_scheduling_loop() noexcept;
 
         // A thread created from outside the workers (by an OS thread that is
-        // not a worker, such as a parcelport's, or by an HPX thread of
-        // another pool) can arrive while the last worker leaves. The pool
-        // brackets such a creation with these: begin_outside_creation returns
-        // false if the pool is stopping and no worker is left to run the new
-        // thread, and the last worker to leave waits for the creations that
-        // have begun, so that it sees their threads.
+        // not a worker, such as a parcelport's, or by an HPX thread of another
+        // pool) can arrive while the last worker leaves. The pool brackets such
+        // a creation with these: begin_outside_creation returns false if the
+        // pool is stopping and no worker is left to run the new thread, and the
+        // last worker to leave waits for the creations that have begun, so that
+        // it sees their threads.
         [[nodiscard]] bool begin_outside_creation() noexcept;
         void end_outside_creation() noexcept;
 
@@ -471,10 +470,10 @@ namespace hpx::threads::policies {
             return true;
         }
 
-        // Called by a thread running on the given worker before it runs
-        // another task directly (see thread_execution_hint::run_as_child), as
-        // the worker doesn't get back to its scheduling loop in the meantime.
-        // Only schedulers that rely on steal requests need to do anything.
+        // Called by a thread running on the given worker before it runs another
+        // task directly (see thread_execution_hint::run_as_child), as the
+        // worker doesn't get back to its scheduling loop in the meantime. Only
+        // schedulers that rely on steal requests need to do anything.
         virtual void handle_steal_requests(std::size_t /*num_thread*/) noexcept
         {
         }
@@ -528,15 +527,14 @@ namespace hpx::threads::policies {
         util::aligned_line_data<std::atomic<std::size_t>> spinning_workers_{0};
 
         // The sentinel: one idle worker that would go to sleep spins instead,
-        // for as long as it would have slept (see idle_callback). worker is
-        // the number of that worker plus one (0 if there is none),
-        // new_threads counts the threads queued while it spins, so that it
-        // looks at the queues of the others right after one arrives. Both
-        // are on one cache line: a worker that queues a thread reads worker
-        // and, if there is a sentinel, increments new_threads. The sentinel
-        // isn't counted in spinning_workers_, so a worker that queues small
-        // threads for itself still wakes up a sleeper (see
-        // has_spinning_worker).
+        // for as long as it would have slept (see idle_callback). worker is the
+        // number of that worker plus one (0 if there is none), new_threads
+        // counts the threads queued while it spins, so that it looks at the
+        // queues of the others right after one arrives. Both are on one cache
+        // line: a worker that queues a thread reads worker and, if there is a
+        // sentinel, increments new_threads. The sentinel isn't counted in
+        // spinning_workers_, so a worker that queues small threads for itself
+        // still wakes up a sleeper (see has_spinning_worker).
         struct idle_sentinel_data
         {
             std::atomic<std::size_t> worker{0};
@@ -556,26 +554,26 @@ namespace hpx::threads::policies {
 
         void notify_worker(std::size_t i);
         bool has_visible_work(std::size_t num_thread) const;
-        void spin_as_sentinel(std::size_t num_thread, idle_step const& step);
+        // returns whether the sentinel found work before the period ended
+        bool spin_as_sentinel(std::size_t num_thread, idle_step const& step);
 
-        // Is an idle worker spinning, so that it will probably find work
-        // queued before this call without being woken up? Call it after
-        // queuing the work.
+        // Is an idle worker spinning, so that it will probably find work queued
+        // before this call without being woken up? Call it after queuing the
+        // work.
         bool has_spinning_worker() const noexcept
         {
-            // No fence between queuing the work and this load: it would run
-            // for each small thread a worker queues for itself (see
-            // idle_callback for the one it would pair with). Without it, this
-            // may still see a worker spinning that has just stopped and
-            // missed the new work, and then nobody is woken up. That work
-            // waits for its caller, for the next look for work of that
-            // worker, or for a sleeper's backoff period to end (at most
-            // max_idle_backoff_time), and is never lost.
+            // No fence between queuing the work and this load: it would run for
+            // each small thread a worker queues for itself (see idle_callback
+            // for the one it would pair with). Without it, this may still see a
+            // worker spinning that has just stopped and missed the new work,
+            // and then nobody is woken up. That work waits for its caller, for
+            // the next look for work of that worker, or for a sleeper's backoff
+            // period to end (at most max_idle_backoff_time), and is never lost.
             return spinning_workers_.data_.load(std::memory_order_relaxed) != 0;
         }
 
-        // Does an idle worker spin as the sentinel (see spin_as_sentinel)?
-        // Not counted by has_spinning_worker; read only to count events.
+        // Does an idle worker spin as the sentinel (see spin_as_sentinel)? Not
+        // counted by has_spinning_worker; read only to count events.
         bool has_sentinel() const noexcept
         {
             return sentinel_.data_.worker.load(std::memory_order_relaxed) != 0;

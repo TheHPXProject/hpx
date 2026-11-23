@@ -230,7 +230,7 @@ namespace hpx::threads::policies {
     // microseconds). A thread queued while this worker becomes the sentinel
     // may not be counted; it is found at the next of these regular looks.
     // Out of line, so that idle_callback keeps its size.
-    HPX_NOINLINE void scheduler_base::spin_as_sentinel(
+    HPX_NOINLINE bool scheduler_base::spin_as_sentinel(
         std::size_t const num_thread, idle_step const& step)
     {
         HPX_ASSERT(step.pauses_per_round != 0 && step.steal_check_rounds != 0);
@@ -246,6 +246,7 @@ namespace hpx::threads::policies {
         bool const calibration_round = step.pauses_per_round ==
             scheduling_policy::calibration_pauses_per_round;
 
+        bool found = false;
         std::uint64_t seen = data.new_threads.load(std::memory_order_relaxed);
         for (std::uint64_t round = 1; round <= rounds; ++round)
         {
@@ -259,6 +260,7 @@ namespace hpx::threads::policies {
             }
             if (get_queue_length(num_thread) != 0)
             {
+                found = true;
                 break;
             }
             std::uint64_t const now =
@@ -266,11 +268,13 @@ namespace hpx::threads::policies {
             if ((now != seen || round % step.steal_check_rounds == 0) &&
                 has_visible_work(num_thread))
             {
+                found = true;
                 break;
             }
             seen = now;
         }
         data.worker.store(0, std::memory_order_relaxed);
+        return found;
     }
 #endif
 

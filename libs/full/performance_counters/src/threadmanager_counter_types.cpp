@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -186,6 +187,31 @@ namespace hpx::performance_counters::detail {
         return value;
     }
 
+    // The values of a step counter (see scheduler_step_counter), one per
+    // step of the idle backoff, of one worker of a pool or of all of its
+    // workers (worker == -1; threads outside the pool don't back off).
+    std::vector<std::int64_t> get_scheduler_tuning_counter(
+        threads::policies::scheduler_tuning_counters const* counters,
+        threads::policies::scheduler_step_counter const c,
+        std::size_t const worker, bool /* reset */)
+    {
+        using threads::policies::scheduler_tuning_counters;
+        std::vector<std::int64_t> values(scheduler_tuning_counters::steps, 0);
+        for (std::size_t step = 0; step != values.size(); ++step)
+        {
+            if (worker != static_cast<std::size_t>(-1))
+            {
+                values[step] = counters->get_step(worker, c, step);
+                continue;
+            }
+            for (std::size_t i = 0; i != counters->num_workers(); ++i)
+            {
+                values[step] += counters->get_step(i, c, step);
+            }
+        }
+        return values;
+    }
+
     // the sum over all pools whose scheduler counts
     std::int64_t get_scheduler_tuning_counter_total(
         threads::policies::scheduler_counter const c, bool reset)
@@ -204,12 +230,41 @@ namespace hpx::performance_counters::detail {
         return value;
     }
 
+    std::vector<std::int64_t> get_scheduler_tuning_counter_total(
+        threads::policies::scheduler_step_counter const c, bool reset)
+    {
+        std::vector<std::int64_t> values(
+            threads::policies::scheduler_tuning_counters::steps, 0);
+        std::size_t const num_pools = hpx::resource::get_num_thread_pools();
+        for (std::size_t i = 0; i != num_pools; ++i)
+        {
+            if (auto const* counters =
+                    get_tuning_counters(hpx::resource::get_thread_pool(i)))
+            {
+                auto const pool_values = get_scheduler_tuning_counter(
+                    counters, c, static_cast<std::size_t>(-1), reset);
+                for (std::size_t step = 0; step != values.size(); ++step)
+                {
+                    values[step] += pool_values[step];
+                }
+            }
+        }
+        return values;
+    }
+
+    // what a counter of the given kind returns: a number for a counter, an
+    // array (one value per step) for a step counter
+    template <typename Counter>
+    using scheduler_tuning_counter_value = std::conditional_t<
+        std::is_same_v<Counter, threads::policies::scheduler_step_counter>,
+        std::vector<std::int64_t>, std::int64_t>;
+
     // a counter of the given worker of the given pool (worker == -1: of the
     // pool), if the pool's scheduler counts
+    template <typename Counter>
     naming::gid_type scheduler_tuning_pool_counter_creator(
-        threads::thread_pool_base const& pool,
-        threads::policies::scheduler_counter const c, std::int64_t const worker,
-        counter_info const& info, error_code& ec)
+        threads::thread_pool_base const& pool, Counter const c,
+        std::int64_t const worker, counter_info const& info, error_code& ec)
     {
         auto const* counters = get_tuning_counters(pool);
         if (counters == nullptr)
@@ -232,15 +287,17 @@ namespace hpx::performance_counters::detail {
             return naming::invalid_gid;
         }
 
-        hpx::function<std::int64_t(bool)> f =
-            hpx::bind_front(&get_scheduler_tuning_counter, counters, c,
-                static_cast<std::size_t>(worker));
+        hpx::function<scheduler_tuning_counter_value<Counter>(bool)> f =
+            [counters, c, w = static_cast<std::size_t>(worker)](
+                bool const reset) {
+                return get_scheduler_tuning_counter(counters, c, w, reset);
+            };
         return detail::create_raw_counter(info, HPX_MOVE(f), ec);
     }
 
+    template <typename Counter>
     naming::gid_type scheduler_tuning_counter_creator(
-        threads::threadmanager* tm,
-        threads::policies::scheduler_counter const c, counter_info const& info,
+        threads::threadmanager* tm, Counter const c, counter_info const& info,
         error_code& ec)
     {
         // verify the validity of the counter instance name
@@ -263,8 +320,10 @@ namespace hpx::performance_counters::detail {
         if (paths.instancename_ == "total" && paths.instanceindex_ == -1)
         {
             // overall counter
-            hpx::function<std::int64_t(bool)> f =
-                hpx::bind_front(&get_scheduler_tuning_counter_total, c);
+            hpx::function<scheduler_tuning_counter_value<Counter>(bool)> f =
+                [c](bool const reset) {
+                    return get_scheduler_tuning_counter_total(c, reset);
+                };
             return detail::create_raw_counter(info, HPX_MOVE(f), ec);
         }
 
@@ -1149,7 +1208,8 @@ namespace hpx::performance_counters {
         using threads::policies::scheduler_tuning_counters;
 
         std::vector<generic_counter_type_data> tuning_counter_types;
-        tuning_counter_types.reserve(scheduler_tuning_counters::size);
+        tuning_counter_types.reserve(scheduler_tuning_counters::size +
+            scheduler_tuning_counters::step_counters);
         for (std::size_t i = 0; i != scheduler_tuning_counters::size; ++i)
         {
             auto const c = static_cast<scheduler_counter>(i);
@@ -1166,8 +1226,40 @@ namespace hpx::performance_counters {
                     "thread; available for the pools whose scheduler has a "
                     "tuner",
                 HPX_PERFORMANCE_COUNTER_V1,
+                hpx::bind_front(&detail::scheduler_tuning_counter_creator<
+                                    scheduler_counter>,
+                    &tm, c),
                 hpx::bind_front(
-                    &detail::scheduler_tuning_counter_creator, &tm, c),
+                    &detail::scheduler_tuning_counter_discoverer, true),
+                ""});
+        }
+
+        // the step counters (see scheduler_step_counter), one value per step
+        // of the idle backoff, e.g. /scheduler/tuning/spin-found-work
+        using threads::policies::scheduler_step_counter;
+        for (std::size_t i = 0; i != scheduler_tuning_counters::step_counters;
+            ++i)
+        {
+            auto const c = static_cast<scheduler_step_counter>(i);
+            std::string name =
+                threads::policies::get_scheduler_step_counter_name(c);
+            std::ranges::replace(name, '_', '-');
+
+            tuning_counter_types.push_back({"/scheduler/tuning/" + name,
+                counter_type::raw_values,
+                "returns the current values of the scheduler tuning step "
+                "counter '" +
+                    name +
+                    "', one for each step of the idle backoff (steps of 1, 2, "
+                    "4, ... microseconds; the last one also counts the later "
+                    "steps), as 32-bit counts that wrap around and are not "
+                    "reset, at the referenced locality, pool or worker "
+                    "thread; available for the pools whose scheduler has a "
+                    "tuner",
+                HPX_PERFORMANCE_COUNTER_V1,
+                hpx::bind_front(&detail::scheduler_tuning_counter_creator<
+                                    scheduler_step_counter>,
+                    &tm, c),
                 hpx::bind_front(
                     &detail::scheduler_tuning_counter_discoverer, true),
                 ""});
