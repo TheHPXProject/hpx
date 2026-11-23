@@ -360,7 +360,9 @@ The |hpx| configuration section
        well and writes what the scheduler counted to a file; ``null``
        keeps them too and runs an update every
        ``hpx.scheduler_tuner.period`` milliseconds that does nothing, which
-       shows what the updates alone cost, see :ref:`ini_hpx_scheduler_tuner`.
+       shows what the updates alone cost; ``adaptive-spin`` sets the idle
+       spin time of each worker thread (``hpx.min_idle_backoff_time``) from
+       how long its idle periods were, see :ref:`ini_hpx_scheduler_tuner`.
        Other tuners can be registered with
        ``hpx::threads::policies::register_scheduler_tuner``.
    * * ``hpx.default_scheduler_mode``
@@ -578,9 +580,10 @@ their defaults the scheduler decides like the local priority scheduler (see
 The ``hpx.scheduler_tuner`` configuration section
 .................................................
 
-These settings are read by the ``recording`` tuner of the
-``local-priority-tuned-fifo`` scheduler (``hpx.scheduler_tuner=recording``)
-when the scheduler of a thread pool is created. A tuner registered by an
+These settings are read by the ``recording`` and ``adaptive-spin`` tuners of
+the ``local-priority-tuned-fifo`` scheduler (``hpx.scheduler_tuner=recording``
+or ``hpx.scheduler_tuner=adaptive-spin``) when the scheduler of a thread pool
+is created. A tuner registered by an
 application reads its own entries from this section as well; as they have no
 defaults here, they are set with a ``!`` after the key, for instance
 ``--hpx:ini=hpx.scheduler_tuner.my_setting!=1``.
@@ -592,6 +595,8 @@ defaults here, they are set with a ``!`` after the key, for instance
    file = ${HPX_SCHEDULER_TUNER_FILE}
    columns = ${HPX_SCHEDULER_TUNER_COLUMNS:deltas}
    record = ${HPX_SCHEDULER_TUNER_RECORD}
+   wake_cost = ${HPX_SCHEDULER_TUNER_WAKE_COST}
+   spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:1}
 
 .. _ini_hpx_scheduler_tuner:
 
@@ -600,8 +605,9 @@ defaults here, they are set with a ``!`` after the key, for instance
    * * Property
      * Description
    * * ``hpx.scheduler_tuner.period``
-     * The time between two rows of the file in milliseconds (greater than
-       ``0``). The default is ``100``.
+     * The time between two rows of the file (``recording``), or between two
+       updates of the spin times (``adaptive-spin``), in milliseconds (greater
+       than ``0``). The default is ``100``.
    * * ``hpx.scheduler_tuner.file``
      * The CSV file the tuner writes, created anew when the scheduler is
        created. If empty (the default), ``scheduler-tuning-<pool>.csv`` in the
@@ -618,6 +624,40 @@ defaults here, they are set with a ``!`` after the key, for instance
        supports it; a tuner registered by an application does if its factory
        creates it with ``hpx::threads::policies::make_scheduler_tuner``,
        otherwise creating it fails. Empty by default.
+   * * ``hpx.scheduler_tuner.wake_cost``
+     * ``adaptive-spin``: what it costs to wake up a sleeping worker thread,
+       in microseconds (at least ``0``). If empty (the default) or ``0``, the
+       spin time each worker thread was configured with
+       (``hpx.min_idle_backoff_time``), which is meant to be about as long as
+       a sleep lasts at least.
+   * * ``hpx.scheduler_tuner.spin_weight``
+     * ``adaptive-spin``: what a microsecond of spinning costs against one of
+       waking up (at least ``0``). The default is ``1``; larger values spin
+       less, smaller ones more.
+
+The ``adaptive-spin`` tuner chooses, for each worker thread, how many of its
+backoff steps (of 1, 2, 4, ... microseconds) it spins through before it
+sleeps. Every period it adds the new counts of ``spin_found_work_<step>``
+, ``woken_up_<step>`` and ``sentinel_found_work_<step>`` (see below), the
+idle periods that ended in each step,
+to its halved earlier ones, and picks the number of steps with the lowest
+expected cost: an idle period that ends within the spin costs
+``spin_weight`` times its length, one that ends later costs ``spin_weight``
+times the whole spin plus ``wake_cost``. It changes the spin time of a worker
+thread only after it has seen at least 16 idle periods of it, and only to a
+number of steps that is cheaper by more than a twentieth, so that noise
+doesn't make it flip. It spins for at most 10 steps (about a millisecond).
+A worker thread takes each backoff step only after ``hpx.max_idle_loop_count``
+empty rounds of its scheduling loop, which are not part of the steps; with
+many such rounds, idle periods end after few steps and the tuner keeps
+spinning.
+Spinning for about as long as blocking costs, and choosing the spin from the
+waiting times seen so far, follows A. R. Karlin, K. Li, M. S. Manasse and
+S. Owicki, *Empirical studies of competitive spinning for a shared-memory
+multiprocessor*, SOSP 1991, and B.-H. Lim and A. Agarwal, *Waiting algorithms
+for synchronization in large-scale multiprocessors*, ACM Transactions on
+Computer Systems 11(3), 1993; counting the idle periods in bins instead of
+timing them follows the ``teo`` idle governor of Linux.
 
 Every period the tuner writes one row for each worker thread of the pool and
 one for the threads from outside the pool (``external``). A row has the time in
@@ -664,6 +704,16 @@ performance counters too, see :ref:`scheduler_tuning_performance_counters`):
        spun as the sentinel; work was found before it waited; its wait was
        ended by a notification or ran out (see
        :ref:`thread_scheduler_idle_backoff`).
+   * * ``spin_found_work_<step>``, ``going_to_sleep_<step>``,
+       ``woken_up_<step>``, ``sentinel_found_work_<step>``
+     * By the step of the idle backoff (``0`` to ``10``; the steps last 1, 2,
+       4, ... microseconds, and ``10`` also counts the later steps): a spin
+       through the step found work, a worker thread went to sleep for the
+       step, a notification woke up a worker thread that slept for it, and
+       the sentinel, spinning through the step instead of sleeping, found
+       work. An
+       idle period that ended in step ``i`` lasted about ``2^i - 1`` to
+       ``2^(i+1) - 1`` microseconds. The steps are counted, not timed.
    * * ``stolen_<size>``
      * Threads stolen from the pending queues of other worker threads, by
        task size.
