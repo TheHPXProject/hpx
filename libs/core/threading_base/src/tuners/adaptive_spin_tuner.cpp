@@ -130,10 +130,11 @@
 // ---------------------------------
 //
 // The tuner's update runs every update period (hpx.scheduler_tuner.period,
-// 20 ms by default), on a worker of the pool or on a thread of its own,
-// never on the path of a worker looking for work. For every worker it
-// reads the four step counters, takes the difference to the values it read
-// last time (the counters wrap around, their difference doesn't), and adds
+// 100 ms by default), on a worker of the pool in a round of its scheduling
+// loop (a polling function, see scheduler_base::add_polling_function), not
+// while all workers sleep. For every worker it reads the four step
+// counters, takes the difference to the values it read last time (the
+// counters wrap around, their difference doesn't), and adds
 // the new periods to what it holds for the worker: periods_[w] (ended in a
 // step) and rounds_periods_[w] (ended in the rounds before it).
 //
