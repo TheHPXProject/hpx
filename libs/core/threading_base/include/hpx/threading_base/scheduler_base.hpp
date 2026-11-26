@@ -245,6 +245,13 @@ namespace hpx::threads::policies {
         /// Called by the scheduling loop when the given worker got work after
         /// rounds empty rounds (0 if right after a backoff step). Nothing
         /// here; a scheduler that counts for a tuner counts it.
+        ///
+        /// The loop calls it on the worker, each time it got a thread to
+        /// run, before it resets the worker's idle backoff: the backoff
+        /// count still says how many steps the idle period took, and rounds
+        /// how many empty rounds since the last step. Not virtual: the loop
+        /// is a template on the scheduler type, so a scheduler hides this
+        /// with its own, and the default schedulers pay nothing.
         void on_found_work(std::size_t, std::int64_t) const noexcept {}
 
         std::size_t global_to_local_thread_index(std::size_t n) const
