@@ -43,6 +43,9 @@ using periods_type =
 int argc_ = 0;
 char** argv_ = nullptr;
 
+// the default of hpx.min_idle_backoff_time
+constexpr float configured_spin_time_default = 50.0f;
+
 // the steps of a spin time and the spin time of a number of steps
 void test_spin_steps()
 {
@@ -245,6 +248,69 @@ void test_invalid_entries()
     HPX_TEST(create("20", "1x"));
 }
 
+// Without a runtime, counts added by hand: with a maximum age the tuner
+// halves the counts of a worker only once it has seen min_periods new idle
+// periods (and decides then), or once max_age has passed (without a
+// decision); without one it halves them at every update.
+void test_max_age()
+{
+    using policies::scheduler_step_counter;
+    constexpr std::chrono::milliseconds update_period(20);
+    // long idle periods (step 9, 511 to 1023 us): sleeping is cheaper than
+    // any spin, so a decision stops spinning
+    constexpr std::size_t long_step = 9;
+
+    auto const run = [&](std::chrono::milliseconds const max_age,
+                         std::uint32_t const per_update,
+                         std::size_t const num_updates) {
+        policies::scheduler_tuning_counters counters(1);
+        policies::scheduler_tuning_parameters parameters(1);
+        std::size_t const spin = parameters.add("hpx.min_idle_backoff_time",
+            0.0f, 1000.0f, true, configured_spin_time_default);
+
+        tuner t(update_period, 0.0f, 1.0f, max_age);
+        t.attach(parameters);
+        std::vector<float> spin_times;
+        for (std::size_t u = 0; u != num_updates; ++u)
+        {
+            for (std::uint32_t i = 0; i != per_update; ++i)
+            {
+                counters.add_step(0, scheduler_step_counter::woken_up,
+                    static_cast<std::uint32_t>(long_step));
+            }
+            t.update(counters, parameters);
+            spin_times.push_back(parameters.get<float>(0, spin));
+        }
+        return spin_times;
+    };
+
+    // 6 periods per update, halved at every update: the counts stay at
+    // about 11, below min_periods, and the spin time stays
+    {
+        auto const spin_times = run(std::chrono::milliseconds(0), 6, 10);
+        for (float const s : spin_times)
+            HPX_TEST_EQ(s, configured_spin_time_default);
+    }
+
+    // the same with a maximum age: 18 new periods after 3 updates, the
+    // tuner decides then and stops spinning
+    {
+        auto const spin_times = run(std::chrono::milliseconds(1000), 6, 4);
+        HPX_TEST_EQ(spin_times[0], configured_spin_time_default);
+        HPX_TEST_EQ(spin_times[1], configured_spin_time_default);
+        HPX_TEST_EQ(spin_times[2], tuner::spin_time_of_steps(0));
+        HPX_TEST_EQ(spin_times[3], tuner::spin_time_of_steps(0));
+    }
+
+    // 1 period per update and a maximum age of 5 updates: the new periods
+    // never reach min_periods before they are halved, so no decision
+    {
+        auto const spin_times = run(std::chrono::milliseconds(100), 1, 40);
+        for (float const s : spin_times)
+            HPX_TEST_EQ(s, configured_spin_time_default);
+    }
+}
+
 // hpx.scheduler_tuner.record makes the factory create a recording
 // adaptive-spin tuner
 void test_record()
@@ -403,6 +469,7 @@ int main(int argc, char* argv[])
     test_step_events();
     test_cheapest_spin();
     test_invalid_entries();
+    test_max_age();
     test_record();
     test_tuner_in_scheduler();
 
