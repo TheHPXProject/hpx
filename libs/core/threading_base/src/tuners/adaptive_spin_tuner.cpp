@@ -92,9 +92,13 @@ namespace hpx::threads::policies {
             }
             else
             {
+                // a timed wait in each step after the spin, or one long one
+                // without a spin
+                double const waits =
+                    steps == 0 ? 1.0 : static_cast<double>(n - steps);
                 cost += periods[i] *
                     (static_cast<double>(spin_weight) * spin +
-                        static_cast<double>(wake_cost));
+                        waits * static_cast<double>(wake_cost));
             }
         }
         return cost;

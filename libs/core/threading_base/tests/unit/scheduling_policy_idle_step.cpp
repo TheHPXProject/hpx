@@ -6,7 +6,8 @@
 
 // The idle steps of the tuned scheduling rules (rules 6 and 7) follow the
 // current values of the per-worker settings, also for a period an idle worker
-// sleeps through (or spins through as the sentinel).
+// sleeps through (or spins through as the sentinel). Without a spin a worker
+// sleeps for the maximum period at once.
 
 #include <hpx/config.hpp>
 #include <hpx/modules/testing.hpp>
@@ -152,6 +153,71 @@ namespace {
         HPX_TEST_EQ(spin1.steal_check_rounds, rounds(20.0, rate));
     }
 
+    // rule 7 without a spin: a minimum of 1 us or less spins nothing, and
+    // the worker sleeps for the maximum period from the first one on
+    // instead of through the short periods
+    void test_no_spin_sleeps_at_once()
+    {
+        rules_for_test t;
+        auto& parameters = t.rules.parameters();
+        float const max_time = parameters.get<float>(0, t.max_time);
+
+        HPX_TEST(!t.rules.sleeps_at_once(0));
+        parameters.set(1, t.min_time, 1.0f);
+        HPX_TEST(t.rules.sleeps_at_once(1));
+        HPX_TEST(!t.rules.sleeps_at_once(0));
+
+        for (std::uint32_t const count : {0u, 1u, 5u, sleep_count})
+        {
+            idle_step const step = t.rules.idle_step_for(1, count, rate);
+            HPX_TEST_EQ(step.spin_rounds, std::uint64_t(0));
+            HPX_TEST_EQ(static_cast<float>(step.period.count()), max_time);
+        }
+
+        // also with a minimum of 0
+        parameters.set(1, t.min_time, 0.0f);
+        HPX_TEST(t.rules.sleeps_at_once(1));
+        HPX_TEST_EQ(static_cast<float>(
+                        t.rules.idle_step_for(1, 0, rate).period.count()),
+            max_time);
+
+        // a minimum of 2 us spins the first period as before
+        parameters.set(1, t.min_time, 2.0f);
+        HPX_TEST(!t.rules.sleeps_at_once(1));
+        idle_step const spin = t.rules.idle_step_for(1, 0, rate);
+        HPX_TEST_EQ(spin.period.count(), 1);
+        HPX_TEST_EQ(spin.spin_rounds, rounds(1.0, rate));
+        HPX_TEST_EQ(t.rules.idle_step_for(1, 1, rate).period.count(), 2);
+        HPX_TEST_EQ(
+            t.rules.idle_step_for(1, 1, rate).spin_rounds, std::uint64_t(0));
+    }
+
+    // the step in which an idle period of a given length would have ended
+    // with the doubling periods (1, 2, 4 ... us, at most the maximum): step i
+    // ends after 2^(i+1) - 1 us
+    void test_step_of_idle_time()
+    {
+        constexpr double max_time = 1000.0;
+        auto const step = [](double const us, double const longest) {
+            return scheduling_policy::step_of_idle_time(us, longest);
+        };
+        HPX_TEST_EQ(step(0.0, max_time), 0u);
+        HPX_TEST_EQ(step(1.0, max_time), 0u);
+        HPX_TEST_EQ(step(1.5, max_time), 1u);
+        HPX_TEST_EQ(step(3.0, max_time), 1u);
+        HPX_TEST_EQ(step(3.5, max_time), 2u);
+        HPX_TEST_EQ(step(63.0, max_time), 5u);
+        HPX_TEST_EQ(step(64.0, max_time), 6u);
+        HPX_TEST_EQ(step(1023.0, max_time), 9u);
+        // the step of 1024 us is capped at 1000 us, the last step counts all
+        // longer periods
+        HPX_TEST_EQ(step(1500.0, max_time), 10u);
+        HPX_TEST_EQ(step(1.0e6, max_time), 10u);
+        // with a shorter maximum the steps after it last the maximum each
+        HPX_TEST_EQ(step(7.0, 2.0), 3u);
+        HPX_TEST_EQ(step(7.5, 2.0), 4u);
+    }
+
     void test_at_least_one_round()
     {
         rules_for_test t;
@@ -177,6 +243,8 @@ int main()
     test_tuned_interval();
     test_tuned_pauses();
     test_at_least_one_round();
+    test_no_spin_sleeps_at_once();
+    test_step_of_idle_time();
 #endif
 
     return hpx::util::report_errors();

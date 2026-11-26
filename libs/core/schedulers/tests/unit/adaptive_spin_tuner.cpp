@@ -163,14 +163,25 @@ void test_cheapest_spin()
             tuner::cheapest_spin_steps(periods, wake_cost, spin_weight), 0u);
     }
 
-    // half short, half long: spin for the short ones, which costs the long
-    // ones less than their wake-up
+    // half short, half long: don't spin; after a short spin the long ones
+    // would go through a timed wait in each of the later steps, without a
+    // spin they sleep through one long period
     {
         periods_type periods{};
         periods[1] = 50;
         periods.back() = 50;
         HPX_TEST_EQ(
-            tuner::cheapest_spin_steps(periods, wake_cost, spin_weight), 2u);
+            tuner::cheapest_spin_steps(periods, wake_cost, spin_weight), 0u);
+    }
+
+    // mostly short: spin long enough that the few long ones skip most of the
+    // short timed waits
+    {
+        periods_type periods{};
+        periods[1] = 50;
+        periods.back() = 5;
+        HPX_TEST_EQ(
+            tuner::cheapest_spin_steps(periods, wake_cost, spin_weight), 6u);
     }
 
     // periods of about 100 us: worth spinning only if waking up costs more
@@ -196,7 +207,7 @@ void test_cheapest_spin()
     }
 
     // the cost of a spin: periods within it cost their length, the others
-    // the spin and the wake-up
+    // the spin and a wake-up for each step after it (one without a spin)
     {
         periods_type periods{};
         periods[0] = 2;                  // 0.5 us each
@@ -205,7 +216,7 @@ void test_cheapest_spin()
         HPX_TEST_EQ(
             tuner::spin_cost(periods, 0, wake_cost, spin_weight), 3.0 * wake);
         HPX_TEST_EQ(tuner::spin_cost(periods, 1, wake_cost, spin_weight),
-            2 * 0.5 + 1.0 + wake);
+            2 * 0.5 + 1.0 + 3 * wake);
         HPX_TEST_EQ(
             tuner::spin_cost(periods, 4, wake_cost, spin_weight), 1.0 + 11.0);
     }
