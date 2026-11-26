@@ -376,6 +376,17 @@ namespace hpx::threads::policies {
         // rounds: in fast idle mode, an idle period that ended in the rounds
         // before a backoff step, counted for a tuner by the step (see
         // scheduler_base::idle_round_limit).
+        //
+        // Called by the scheduling loop on the worker each time it got a
+        // thread, before the backoff is reset (see
+        // scheduler_base::on_found_work), so idle_backoff_count is the
+        // number of steps the idle period took. rounds 0 means the first
+        // look after a step found the work: a spin or the sentinel that
+        // found it and a notification that woke the worker are counted by
+        // the idle callback itself, work found right after a timed wait ran
+        // out isn't counted at all. Only work found after empty rounds is
+        // counted here. Normal mode is left out, its rounds aren't tied to
+        // the steps. Without a tuner (fixed rules) this is empty.
         void on_found_work([[maybe_unused]] std::size_t const num_thread,
             [[maybe_unused]] std::int64_t const rounds) const noexcept
         {
