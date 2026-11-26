@@ -24,6 +24,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -220,6 +221,60 @@ void test_cheapest_spin()
         HPX_TEST_EQ(
             tuner::spin_cost(periods, 4, wake_cost, spin_weight), 1.0 + 11.0);
     }
+}
+
+// the cost of the timeline of rounds and steps (fast idle mode)
+void test_timeline()
+{
+    constexpr float wake_cost = 50.0f;
+    constexpr float spin_weight = 1.0f;
+    constexpr double max_period = 1000.0;
+    periods_type const none{};
+
+    // without rounds (scale 0) it is spin_cost, for periods that end in the
+    // steps of up to 512 us
+    {
+        periods_type periods{};
+        periods[0] = 3;
+        periods[2] = 5;
+        periods[5] = 2;
+        periods[9] = 7;
+        for (std::uint32_t steps = 1; steps <= 10; ++steps)
+        {
+            double const timeline = tuner::settings_cost(periods, none, 6, 0.0f,
+                steps, 0.0f, max_period, wake_cost, spin_weight);
+            double const old =
+                tuner::spin_cost(periods, steps, wake_cost, spin_weight);
+            HPX_TEST_LT(std::abs(timeline - old), 1e-9 * old);
+        }
+    }
+
+    // a period ends in the middle of where it was counted: the rounds
+    // before step 2 last scale * 4 us, after 1 + 2 us of steps and
+    // scale * 3 us of rounds before
+    HPX_TEST_EQ(
+        tuner::end_of_period(2, true, 6, 1.0f, max_period), 3.0 + 3.0 + 2.0);
+    HPX_TEST_EQ(tuner::end_of_period(2, false, 6, 1.0f, max_period),
+        3.0 + 3.0 + 4.0 + 2.0);
+
+    // a period of 7 us: awake for all of it, through rounds and spin, or a
+    // wake up
+    HPX_TEST_EQ(tuner::timeline_cost(
+                    7.0, 3, 0.125f, max_period, wake_cost, spin_weight),
+        7.0);
+    HPX_TEST_EQ(tuner::timeline_cost(
+                    7.0, 0, 0.125f, max_period, wake_cost, spin_weight),
+        0.125 + 50.0);
+    // rounds alone may keep a worker awake as long
+    HPX_TEST_EQ(
+        tuner::timeline_cost(7.0, 0, 8.0f, max_period, wake_cost, spin_weight),
+        7.0);
+    // a period of 100 us after a spin of one step: the spin (1 us), the
+    // rounds before steps 0 to 5 (1 + 2 + ... + 32 us) and a wake up for each
+    // of the steps 1 to 5 slept in
+    HPX_TEST_EQ(tuner::timeline_cost(
+                    100.0, 1, 1.0f, max_period, wake_cost, spin_weight),
+        1.0 + (1.0 + 2.0 + 4.0 + 8.0 + 16.0 + 32.0) + 5 * 50.0);
 }
 
 // invalid entries are reported when the tuner is created
@@ -479,6 +534,7 @@ int main(int argc, char* argv[])
     test_spin_steps();
     test_step_events();
     test_cheapest_spin();
+    test_timeline();
     test_invalid_entries();
     test_max_age();
     test_record();

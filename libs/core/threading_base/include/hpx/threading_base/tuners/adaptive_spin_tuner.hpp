@@ -45,11 +45,16 @@ namespace hpx::threads::policies {
     /// 2^i - 1 to 2^(i+1) - 1 microseconds. Every update period the tuner adds
     /// the new counts of each worker to its halved earlier ones (halved by a
     /// shift, so that counts of 1 drop out), and spins for the number of steps
-    /// whose expected cost is the lowest (see spin_cost): a period that ends
-    /// within the spin costs its length, one that ends later costs the whole
-    /// spin and a wake cost for each timed wait it went through, one per step
-    /// after the spin (without a spin the worker sleeps through a single
-    /// period, rule 7 of scheduling_policy). It changes the spin time of a worker only once
+    /// whose expected cost is the lowest (see timeline_cost): a period that
+    /// ends within the spin costs its length, one that ends later costs the
+    /// whole spin and a wake cost for each timed wait it went through, one
+    /// per step after the spin (without a spin the worker sleeps through a
+    /// single period, rule 7 of scheduling_policy). In fast idle mode the
+    /// empty rounds of the scheduling loop before each step are part of the
+    /// cost too: they last about as long as the step times a scale
+    /// (hpx.idle_backoff_rounds_scale), and periods that end in them are
+    /// counted as well (rounds_found_work), so the tuner chooses the scale
+    /// together with the spin. It changes the spin time of a worker only once
     /// it has seen enough periods (min_periods) and only if the new number of
     /// steps is cheaper by more than a twentieth.
     ///
@@ -66,11 +71,23 @@ namespace hpx::threads::policies {
     /// the counts come from the scheduler, the lengths of the steps are their
     /// nominal ones. Only a worker without a spin, which sleeps through a
     /// single long period, has the scheduler read the clock when that period
-    /// ends, to count it in the step it would have ended in otherwise. A worker takes its first backoff step, and each next one,
-    /// only after hpx.max_idle_loop_count empty rounds of its scheduling loop;
-    /// these rounds are not part of the steps, as they are spent the same way
-    /// whatever the spin time is. With many rounds, idle periods end after few
-    /// steps, and the tuner keeps spinning.
+    /// ends, to count it in the step it would have ended in otherwise.
+    ///
+    /// A worker takes each backoff step only after empty rounds of its
+    /// scheduling loop. In normal mode these are hpx.max_idle_loop_count
+    /// rounds, not tied to the steps and not part of the model: they are
+    /// spent the same way whatever the spin, and with many of them idle
+    /// periods end after few steps, so the tuner keeps spinning. In fast idle
+    /// mode the rounds before step i last about as long as the step times
+    /// hpx.idle_backoff_rounds_scale (see
+    /// scheduler_base::idle_round_limit), and the tuner chooses the scale.
+    /// The thresholds of stealing derived from hpx.max_idle_loop_count go by
+    /// the backoff there: a worker passes them once it takes its first step
+    /// (see scheduler_base::idle_loop_progress), sooner with a smaller scale.
+    ///
+    /// The source file (adaptive_spin_tuner.cpp) describes how the tuner
+    /// works in detail: the timeline of an idle worker it assumes, what it
+    /// counts, how it ages the counts, its cost model and how it decides.
     ///
     /// Spinning before blocking for about as long as blocking costs is the
     /// competitive rule of the spin-then-block literature, and choosing the
@@ -143,6 +160,52 @@ namespace hpx::threads::policies {
             float spin_weight,
             std::uint32_t max_steps = max_spin_steps) noexcept;
 
+        /// The scales of the empty rounds of the scheduling loop before a
+        /// backoff step (hpx.idle_backoff_rounds_scale) the tuner chooses
+        /// from in fast idle mode.
+        static constexpr std::array<float, 7> rounds_scales = {
+            {0.125f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f}};
+
+        /// The expected cost of an idle period that ends after end_us
+        /// microseconds, with the given spin (in steps) and rounds scale. A
+        /// worker runs empty rounds of its scheduling loop before every
+        /// backoff step i, for about scale times p_i = 2^i microseconds (at
+        /// most max_period), awake; then it spins through step i if i is
+        /// less than steps, awake, or sleeps through it, which costs a wake
+        /// up whether a notification or the end of the step ends it.
+        /// Without a spin (steps 0) each sleep lasts max_period. A scale of
+        /// 0 leaves the rounds out (normal mode, where they aren't tied to
+        /// the steps). With a cap (cap_us greater than 0,
+        /// hpx.fast_idle_cap_time) the rounds before a step last at most
+        /// that long. The cost is spin_weight per microsecond awake plus
+        /// wake_cost per wake up.
+        [[nodiscard]] static double timeline_cost(double end_us,
+            std::uint32_t steps, float scale, double max_period,
+            float wake_cost, float spin_weight, double cap_us = 0.0) noexcept;
+
+        /// When an idle period counted in the given step ended, taken as the
+        /// middle of where it ended with the given rounds scale: in the
+        /// rounds before the step (in_rounds) or in the step. The steps are
+        /// those of the ladder (1, 2, 4 ... us) for any spin, as the periods
+        /// of a worker without a spin are counted in the step they would
+        /// have ended in there. cap_us as for timeline_cost.
+        [[nodiscard]] static double end_of_period(std::uint32_t step,
+            bool in_rounds, std::uint32_t steps, float scale,
+            double max_period, double cap_us = 0.0) noexcept;
+
+        /// The cost of the idle periods counted with the spin and rounds
+        /// scale current_steps and current_scale (in_steps[i] ended in step
+        /// i, in_rounds[i] in the rounds before it; the last elements also
+        /// count all later ones), if the worker had spun for steps steps with
+        /// rounds of the given scale instead (see timeline_cost; cap_us as
+        /// there).
+        [[nodiscard]] static double settings_cost(
+            std::span<std::uint32_t const> in_steps,
+            std::span<std::uint32_t const> in_rounds,
+            std::uint32_t current_steps, float current_scale,
+            std::uint32_t steps, float scale, double max_period,
+            float wake_cost, float spin_weight, double cap_us = 0.0) noexcept;
+
         /// The number of backoff steps a worker spins for with the given
         /// spin time in microseconds (the steps shorter than it), and the
         /// spin time that spins for the given number of steps.
@@ -154,14 +217,16 @@ namespace hpx::threads::policies {
     private:
         using periods_type =
             std::array<std::uint32_t, scheduler_tuning_counters::steps>;
-        // the readings of spin_found_work, woken_up and
-        // sentinel_found_work
-        using readings_type = std::array<periods_type, 3>;
+        // the readings of spin_found_work, woken_up, sentinel_found_work
+        // and rounds_found_work
+        using readings_type = std::array<periods_type, 4>;
 
-        // sets the spin time of worker w to the cheapest number of steps
-        // for the given idle periods, if that is cheaper by more than a
+        // sets the spin time of worker w and, in fast idle mode, the scale of
+        // its rounds to the cheapest for the given idle periods (ended in a
+        // step, in the rounds before it), if that is cheaper by more than a
         // twentieth
         void decide_spin(std::size_t w, periods_type const& periods,
+            periods_type const& rounds_periods,
             scheduler_tuning_parameters& parameters);
 
         std::chrono::milliseconds const period_;
@@ -171,11 +236,15 @@ namespace hpx::threads::policies {
         // the counts are halved at every update)
         std::uint32_t const max_age_updates_;
         std::size_t spin_time_ = scheduler_tuning_parameters::npos;
+        std::size_t max_time_ = scheduler_tuning_parameters::npos;
+        std::size_t rounds_scale_ = scheduler_tuning_parameters::npos;
+        std::size_t cap_time_ = scheduler_tuning_parameters::npos;
         // per worker: the wake cost, the idle periods seen (decayed), the
         // counters at the last update, and the new idle periods and updates
         // since the counts were last halved
         std::vector<float> worker_wake_cost_;
         std::vector<periods_type> periods_;
+        std::vector<periods_type> rounds_periods_;
         std::vector<readings_type> last_;
         std::vector<std::uint64_t> fresh_;
         std::vector<std::uint32_t> age_;

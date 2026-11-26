@@ -87,6 +87,9 @@ namespace hpx::threads {
             hpx::util::get_entry_as<std::uint32_t>(rtcfg_,
                 "hpx.idle_backoff_spin_round_pauses",
                 policy_init.idle_backoff_spin_round_pauses_);
+        policy_init.idle_backoff_rounds_scale_ = hpx::util::get_entry_as<float>(
+            rtcfg_, "hpx.idle_backoff_rounds_scale",
+            policy_init.idle_backoff_rounds_scale_);
         return policy_init;
     }
 
@@ -109,13 +112,21 @@ namespace hpx::threads {
         using local_sched_type =
             hpx::threads::policies::local_priority_tuned_scheduler<>;
 
+        // the pool's cap of the fast idle rounds (hpx.fast_idle_cap_time, or
+        // the pool's entry of the idle tuning table) becomes a setting a
+        // tuner can read
+        policies::scheduling_policy_init_parameters policy_init =
+            get_scheduling_policy_init_parameters();
+        policy_init.fast_idle_cap_time_ =
+            static_cast<float>(thread_pool_init.fast_idle_cap_time_);
+
         local_sched_type::init_parameter_type init(
             local_sched_type::base_type::init_parameter_type(
                 thread_pool_init.num_threads_, thread_pool_init.affinity_data_,
                 num_high_priority_queues, thread_queue_init,
                 "core-local_priority_tuned_scheduler",
                 static_cast<policies::numa_sensitive_mode>(numa_sensitive)),
-            get_scheduling_policy_init_parameters());
+            policy_init);
 
         // The tuner reads its own entries (hpx.scheduler_tuner.<key>) from
         // the runtime configuration while it is created; it gets the name of

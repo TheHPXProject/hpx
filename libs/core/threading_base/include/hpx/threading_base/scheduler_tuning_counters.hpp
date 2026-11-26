@@ -197,6 +197,10 @@ namespace hpx::threads::policies {
         /// sleeping, found work
         sentinel_found_work,
 
+        /// a worker found work in the empty rounds of its scheduling loop
+        /// before this step (after the steps before it ran out)
+        rounds_found_work,
+
         count
     };
 

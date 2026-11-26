@@ -184,6 +184,8 @@ namespace hpx::util {
                 HPX_PP_EXPAND(HPX_IDLE_BACKOFF_STEAL_CHECK_INTERVAL)) "}",
             "idle_backoff_spin_round_pauses = "
             "${HPX_IDLE_BACKOFF_SPIN_ROUND_PAUSES:16}",
+            "idle_backoff_rounds_scale = "
+            "${HPX_IDLE_BACKOFF_ROUNDS_SCALE:1}",
 #endif
             "default_scheduler_mode = ${HPX_DEFAULT_SCHEDULER_MODE}",
             "scheduler_tuner = ${HPX_SCHEDULER_TUNER:static}",

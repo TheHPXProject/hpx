@@ -141,6 +141,27 @@ namespace hpx::threads::policies {
                 }
             }();
 
+            // fast idle mode: the rounds of the scheduling loop before the
+            // next steps (see idle_round_limit), made again when the rate the
+            // loop measured changed, or a tuner changed their scale, the
+            // maximum period or the cap
+            if (modes_[num_thread].data_.load(std::memory_order_relaxed) &
+                policies::scheduler_mode::fast_idle_mode)
+            {
+                if constexpr (Rules::tunes_idle)
+                {
+                    refresh_idle_round_limits(data,
+                        rules.idle_rounds_scale(num_thread),
+                        rules.max_idle_period(num_thread),
+                        rules.fast_idle_cap_time());
+                }
+                else
+                {
+                    refresh_idle_round_limits(
+                        data, 1.0f, max_idle_backoff_time_, fast_idle_cap_time_);
+                }
+            }
+
             // A spinning worker is awake: it is not announced in sleep_mask_,
             // and it leaves as soon as it sees work. do_some_work may still
             // reset its count and notify it, which is harmless.

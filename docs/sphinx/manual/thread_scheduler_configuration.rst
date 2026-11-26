@@ -119,10 +119,12 @@ work-requesting schedulers) shortens this: a worker steals staged tasks from the
 first empty iteration, and ``hpx.thread_queue.min_tasks_to_steal_pending_early``
 and ``hpx.thread_queue.min_tasks_to_steal_staged_early`` do not apply
 (``hpx.thread_queue.min_tasks_to_steal_pending`` and
-``hpx.thread_queue.min_tasks_to_steal_staged`` still do). The idle loop count
-grows by ``hpx.max_idle_loop_count / 1024`` with each iteration that did not
-find work to steal, so a worker thread goes to sleep after about 1024 such
-iterations.
+``hpx.thread_queue.min_tasks_to_steal_staged`` still do). A worker thread also
+backs off much sooner: before each step of its idle backoff it runs only about
+as many empty iterations as the step lasts, at most
+``hpx.max_idle_loop_count / (1 + hpx.max_idle_loop_count / 1024)`` (about 1024)
+of them (see :ref:`thread_scheduler_idle_backoff`). An iteration that converted
+staged tasks doesn't count.
 
 Every 2000 (``hpx.max_busy_loop_count``) |hpx| threads it runs, and when it is
 idle, a worker thread also does background work, such as polling the network
@@ -234,7 +236,7 @@ Idle backoff
 
 Settings: ``hpx.max_idle_loop_count``, ``hpx.max_idle_backoff_time``,
 ``hpx.min_idle_backoff_time``, ``hpx.idle_backoff_steal_check_interval``,
-``hpx.fast_idle_cap_time``.
+``hpx.fast_idle_cap_time``, ``hpx.idle_backoff_rounds_scale``.
 
 After ``hpx.max_idle_loop_count`` (200000) consecutive empty iterations, a
 worker thread sleeps until new work arrives for it, but at most for
@@ -245,19 +247,30 @@ counting empty iterations from zero again. This requires
 ``HPX_WITH_THREAD_MANAGER_IDLE_BACKOFF=ON`` (the default) and the
 ``enable_idle_backoff`` scheduler mode (on by default).
 
-In fast idle mode every empty iteration counts as ``hpx.max_idle_loop_count /
-1024``, so a worker thread goes to sleep after about 1024 of them. Each
-iteration looks at the queues of other worker threads and takes longer when
-many of them are awake; on some machines this keeps the worker threads in a
-state where most of them stay awake, polling slowly. ``hpx.fast_idle_cap_time``
-(in microseconds, 0 by default: no cap) caps the time a worker thread polls
-before it goes to sleep: it measures its rate of iterations over its last run
-of them (one clock read before and one after each sleep, none in between) and
-runs fewer iterations if they are slow, at least 8. A useful value lies above
-the time the iterations before a sleep take with few worker threads awake and
-below the time they take with most of them awake; it depends on the machine
-and the size of the pool. ``hpx_tune --idle`` measures it, and the longest
-step and the spin, for a machine (see :ref:`hpx_tune`).
+In fast idle mode the empty iterations before each step of the backoff last
+about as long as the step itself (2\ :sup:`n` microseconds, at most
+``hpx.max_idle_backoff_time``), and at most as many as before (about 1024). An
+empty iteration looks at the worker's own queues and at the queues of every
+worker it may steal from, so it lasts from a fraction of a microsecond to
+several, and longer the more other worker threads are awake. With the same
+number of iterations before every step, many idle worker threads could keep
+each other awake: their iterations got slow enough that they didn't reach a
+sleep before new work arrived. Each worker thread measures how many iterations
+it runs per microsecond over each run of them between two steps (one clock
+read before and one after each step, none in between) and turns the time
+before the next step into iterations at that rate, so that slower iterations
+mean fewer of them; until it has measured them, it runs the iterations it ran
+before. With the ``local-priority-tuned-fifo`` scheduler,
+``hpx.idle_backoff_rounds_scale`` (1) scales the time before each step; its
+tuner may change it for each worker thread (see
+:ref:`ini_hpx_scheduler_tuner`). The other schedulers use 1.
+
+``hpx.fast_idle_cap_time`` (in microseconds, 0 by default: no cap) caps the
+time of the iterations before each step. A useful value lies above the time
+the iterations before a sleep take with few worker threads awake and below the
+time they take with most of them awake; it depends on the machine and the size
+of the pool. ``hpx_tune --idle`` measures it, and the longest step and the
+spin, for a machine (see :ref:`hpx_tune`).
 
 Periods shorter than ``hpx.min_idle_backoff_time`` (50 microseconds) are spent
 spinning instead of sleeping: a timed wait lasts at least as long as the
@@ -549,8 +562,10 @@ Dependencies between settings
   ``hpx.thread_queue.min_tasks_to_steal_pending`` both apply, and only the
   former is lifted for a victim that doesn't get to its few pending threads.
 * Fast idle mode lifts all the early stealing restrictions and makes workers
-  reach ``hpx.max_idle_loop_count`` (and go to sleep) after about 1024 empty
-  iterations.
+  take each step of the idle backoff after about as many empty iterations as
+  the step lasts (at most about 1024, scaled by ``hpx.idle_backoff_rounds_scale``
+  with the ``local-priority-tuned-fifo`` scheduler), instead of after
+  ``hpx.max_idle_loop_count``.
 * ``hpx.max_idle_loop_count`` determines when worker threads go to sleep, and
   limits ``hpx.thread_queue.idle_loop_count_steal_staged``.
 * Idle backoff periods shorter than ``hpx.min_idle_backoff_time`` are spent
