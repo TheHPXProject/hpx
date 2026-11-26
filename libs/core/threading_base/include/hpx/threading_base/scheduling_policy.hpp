@@ -110,6 +110,9 @@
 //       hpx.min_idle_backoff_time (50 us), per worker
 //       hpx.idle_backoff_spin_round_pauses (16), per worker
 //       hpx.idle_backoff_steal_check_interval (8 us), per worker
+//       In fast idle mode a worker takes each step after empty rounds of its
+//       scheduling loop that last about as long as the step, times a scale.
+//       hpx.idle_backoff_rounds_scale (1), per worker
 //
 //    8. A worker woken up by a notification may steal once without the early
 //       minima of the scheduler.
@@ -182,6 +185,13 @@ namespace hpx::threads::policies {
 
         // rule 7 (hpx.idle_backoff_spin_round_pauses)
         std::uint32_t idle_backoff_spin_round_pauses_ = 16;
+
+        // rule 7 in fast idle mode (hpx.idle_backoff_rounds_scale)
+        float idle_backoff_rounds_scale_ = 1.0f;
+
+        // rule 7 in fast idle mode: the cap of the rounds before a step in
+        // microseconds, 0 for none (hpx.fast_idle_cap_time, the pool's)
+        float fast_idle_cap_time_ = 0.0f;
     };
 
     /// The rules for new threads (2 to 4) at the defaults of their settings,
@@ -421,6 +431,17 @@ namespace hpx::threads::policies {
             return step;
         }
 
+        /// Rule 7 in fast idle mode: the scale of the empty rounds of the
+        /// scheduling loop before each backoff step, which last about as
+        /// long as the step times this (see
+        /// scheduler_base::idle_round_limit).
+        [[nodiscard]] float idle_rounds_scale(
+            scheduler_tuning_parameters const& parameters,
+            std::size_t const worker) const noexcept
+        {
+            return parameters.get<float>(worker, rounds_scale_);
+        }
+
         /// The maximum period of the given worker in microseconds.
         [[nodiscard]] double max_idle_period(
             scheduler_tuning_parameters const& parameters,
@@ -428,6 +449,15 @@ namespace hpx::threads::policies {
         {
             return static_cast<double>(
                 parameters.get<float>(worker, max_idle_backoff_time_));
+        }
+
+        /// Rule 7 in fast idle mode: the cap of the empty rounds of the
+        /// scheduling loop before each backoff step in microseconds, 0 for
+        /// none (see scheduler_base::idle_round_limit).
+        [[nodiscard]] double fast_idle_cap_time(
+            scheduler_tuning_parameters const& parameters) const noexcept
+        {
+            return static_cast<double>(parameters.get<float>(cap_time_));
         }
 
         /// Rule 8: a worker woken up by a notification may steal once
@@ -449,6 +479,8 @@ namespace hpx::threads::policies {
         std::size_t min_idle_backoff_time_ = scheduler_tuning_parameters::npos;
         std::size_t steal_check_interval_ = scheduler_tuning_parameters::npos;
         std::size_t pauses_per_round_ = scheduler_tuning_parameters::npos;
+        std::size_t rounds_scale_ = scheduler_tuning_parameters::npos;
+        std::size_t cap_time_ = scheduler_tuning_parameters::npos;
         std::size_t free_pass_after_wake_ = scheduler_tuning_parameters::npos;
     };
 
@@ -606,6 +638,25 @@ namespace hpx::threads::policies {
             }
         }
 
+        /// In fast idle mode the worker found work in the empty rounds of its
+        /// scheduling loop after count backoff steps, before the next one;
+        /// counted by that step (by the step its idle time ends in, for a
+        /// worker that sleeps at once, see step_of_idle_time).
+        void on_rounds_found_work(
+            std::size_t const worker, std::uint32_t const count) const noexcept
+        {
+            std::uint32_t step = count;
+            if (count != 0 && policy_.sleeps_at_once(parameters_, worker))
+            {
+                step = scheduling_policy::step_of_idle_time(
+                    static_cast<double>(count) *
+                        policy_.max_idle_period(parameters_, worker),
+                    policy_.max_idle_period(parameters_, worker));
+            }
+            counters_.add_step(
+                worker, scheduler_step_counter::rounds_found_work, step);
+        }
+
         /// The worker saw work before it went to sleep for the step.
         void on_work_before_sleep(
             std::size_t const worker, std::uint32_t /* step */) const noexcept
@@ -717,6 +768,25 @@ namespace hpx::threads::policies {
         {
             return scheduling_policy::step_of_idle_time(
                 idle_us, policy_.max_idle_period(parameters_, worker));
+        }
+
+        // rule 7 in fast idle mode: the scale of the rounds before a step,
+        // and the maximum period the steps are capped at (us)
+        [[nodiscard]] float idle_rounds_scale(
+            std::size_t const worker) const noexcept
+        {
+            return policy_.idle_rounds_scale(parameters_, worker);
+        }
+
+        [[nodiscard]] double max_idle_period(
+            std::size_t const worker) const noexcept
+        {
+            return policy_.max_idle_period(parameters_, worker);
+        }
+
+        [[nodiscard]] double fast_idle_cap_time() const noexcept
+        {
+            return policy_.fast_idle_cap_time(parameters_);
         }
 
         // rule 8 from the tunable settings

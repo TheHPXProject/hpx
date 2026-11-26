@@ -279,6 +279,61 @@ namespace hpx::threads::policies {
 #endif
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+    // Fast idle mode ties the empty rounds of the scheduling loop before a
+    // backoff step to the length of the step (see idle_round_limit). A round
+    // of the loop looks at the worker's own queues and at the queues of every
+    // victim, so it lasts from a fraction of a microsecond to several, and
+    // longer the more other workers are awake and write what it reads. With
+    // as many rounds before every step as before (fast_idle_round_cap), a
+    // worker went through the short steps only after hundreds of
+    // microseconds each, and with many workers awake the rounds got slow
+    // enough that they stayed awake. The limits are made from the rate the
+    // scheduling loop measures over each run of rounds (see
+    // set_idle_rounds_rate), so that they follow the rounds when these get
+    // slower or faster with the number of workers awake, and the cap
+    // (hpx.fast_idle_cap_time) bounds the time of the rounds before every
+    // step.
+    void scheduler_base::refresh_idle_round_limits(idle_backoff_data& data,
+        float const scale, double const max_period,
+        double const cap) const noexcept
+    {
+        double const rate = data.rounds_per_us;
+        if (rate <= 0.0)
+        {
+            // not measured yet: fast_idle_round_cap until then
+            return;
+        }
+        if (scale == data.rounds_scale &&
+            max_period == data.limits_max_period && cap == data.limits_cap &&
+            data.limits_rate > 0.0 &&
+            std::abs(rate - data.limits_rate) <= data.limits_rate / 16.0)
+        {
+            return;
+        }
+
+        auto const most =
+            static_cast<double>(fast_idle_round_cap(max_idle_loop_count_));
+        double period = 1.0;
+        for (auto& limit : data.round_limits)
+        {
+            double us =
+                (std::min) (period, max_period) * static_cast<double>(scale);
+            if (cap > 0.0)
+            {
+                us = (std::min) (us, cap);
+            }
+            limit = static_cast<std::int32_t>(std::lround(
+                (std::clamp) (us * rate, 1.0, (std::max) (most, 1.0))));
+            period *= 2.0;
+        }
+        data.limits_rate = rate;
+        data.rounds_scale = scale;
+        data.limits_max_period = max_period;
+        data.limits_cap = cap;
+    }
+#endif
+
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
     // Short periods are spent spinning: a timed wait lasts at least the time
     // the OS takes to wake the thread up (a millisecond or more on Windows,
     // the timer slack of 50 us on Linux), so a short sleep would be a long

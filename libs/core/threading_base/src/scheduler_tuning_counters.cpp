@@ -59,6 +59,7 @@ namespace hpx::threads::policies {
                 "going_to_sleep",
                 "woken_up",
                 "sentinel_found_work",
+                "rounds_found_work",
             }};
 
         static_assert(step_counter_names.back() != nullptr);

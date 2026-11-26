@@ -6,6 +6,7 @@
 
 set(tests
     adaptive_spin_tuner
+    idle_round_limit
     idle_tuning_table
     lockfree_fifo_double_backend
     min_tasks_to_steal_staged

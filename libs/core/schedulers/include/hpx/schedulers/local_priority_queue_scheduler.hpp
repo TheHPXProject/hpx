@@ -372,6 +372,27 @@ namespace hpx::threads::policies {
             return this->idle_callback_with_rules(num_thread, rules_);
         }
 
+        // The scheduling loop got work for the worker after rounds empty
+        // rounds: in fast idle mode, an idle period that ended in the rounds
+        // before a backoff step, counted for a tuner by the step (see
+        // scheduler_base::idle_round_limit).
+        void on_found_work([[maybe_unused]] std::size_t const num_thread,
+            [[maybe_unused]] std::int64_t const rounds) const noexcept
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            if constexpr (Rules::counts)
+            {
+                if (rounds != 0 &&
+                    this->has_scheduler_mode(
+                        policies::scheduler_mode::fast_idle_mode, num_thread))
+                {
+                    rules_.on_rounds_found_work(
+                        num_thread, this->idle_backoff_count(num_thread));
+                }
+            }
+#endif
+        }
+
 #ifdef HPX_HAVE_THREAD_CREATION_AND_CLEANUP_RATES
         std::uint64_t get_creation_time(bool reset) override
         {

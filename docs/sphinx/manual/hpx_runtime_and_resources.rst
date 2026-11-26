@@ -86,7 +86,10 @@ and sleeps through the others, weighing the time spent spinning against what
 it costs to wake up a sleeping worker thread (``hpx.scheduler_tuner.wake_cost``
 and ``hpx.scheduler_tuner.spin_weight``), once for each step slept through
 after the spin, or once for a worker thread without a spin, which sleeps
-through a single long period. With
+through a single long period. In fast idle mode it also chooses how many empty
+scheduling loop iterations each worker thread runs before a backoff step
+(``hpx.idle_backoff_rounds_scale``), from the idle periods that ended in them.
+With
 ``hpx.scheduler_tuner.record`` any tuner writes the same rows after each of
 its updates, so that what it decided can be checked against what it saw.
 Recording is a mixin, ``hpx::threads::policies::recorded<Base>``, that adds

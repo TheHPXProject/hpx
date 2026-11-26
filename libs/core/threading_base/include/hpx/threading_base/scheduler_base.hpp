@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -128,6 +129,123 @@ namespace hpx::threads::policies {
             std::int64_t const late_threshold = max_idle_loop_count_ / 2;
             return (std::min) (steal_staged_threshold_, late_threshold);
         }
+
+        /// The number of backoff steps the idle callback keeps the empty
+        /// rounds of the scheduling loop for (see idle_round_limit); later
+        /// steps use the last.
+        static constexpr std::size_t idle_round_steps = 11;
+
+        /// The number of rounds of the scheduling loop before fast idle mode
+        /// was tied to the backoff steps: max_idle_loop_count / 1024 was
+        /// added to the count of every empty round.
+        [[nodiscard]] static constexpr std::int64_t fast_idle_round_cap(
+            std::int64_t const max) noexcept
+        {
+            return max / (1 + max / 1024);
+        }
+
+        /// How far the given worker, idle for the given number of empty
+        /// rounds of its scheduling loop, has got towards the thresholds
+        /// derived from hpx.max_idle_loop_count
+        /// (hpx.thread_queue.idle_loop_count_steal_staged, half of
+        /// hpx.max_idle_loop_count), in their units. In normal mode that is
+        /// the number of rounds. In fast idle mode a round used to add
+        /// 1 + max_idle_loop_count / 1024 to the count, and the count
+        /// restarted before every backoff step after about 1024 rounds, so
+        /// that a worker passed the thresholds in the first part of the rounds
+        /// before every step. The rounds before a step now last about as long
+        /// as the step (see idle_round_limit), only a few before the first
+        /// steps, so the progress is measured by the backoff instead: the
+        /// rounds scaled as before until the worker takes its first step, and
+        /// past every threshold once it has backed off.
+        [[nodiscard]] std::int64_t idle_loop_progress(
+            std::size_t num_thread, std::int64_t const rounds) const noexcept
+        {
+            if (!has_scheduler_mode(
+                    policies::scheduler_mode::fast_idle_mode, num_thread))
+            {
+                return rounds;
+            }
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            if (wait_count_data_[num_thread].data_.wait_count.load(
+                    std::memory_order_relaxed) != 0)
+            {
+                return max_idle_loop_count_;
+            }
+#endif
+            return rounds * (1 + max_idle_loop_count_ / 1024);
+        }
+
+        /// The number of consecutive empty rounds of the scheduling loop
+        /// after which the given worker takes its next backoff step (calls
+        /// the idle callback). In normal mode that is the given max
+        /// (hpx.max_idle_loop_count). In fast idle mode the rounds before a
+        /// step last about as long as the step itself: its nominal period
+        /// (1, 2, 4 ... us, at most hpx.max_idle_backoff_time) times a scale
+        /// a tuner may change (hpx.idle_backoff_rounds_scale, 1 for the
+        /// schedulers without a tuner), at most hpx.fast_idle_cap_time if
+        /// that is set, in rounds of the worker at the rate it measured over
+        /// its last run of rounds (see set_idle_rounds_rate); at least 1 and
+        /// at most fast_idle_round_cap(max), which is also the limit until
+        /// the worker has measured its rate. Called in every empty round.
+        [[nodiscard]] std::int64_t idle_round_limit(
+            std::size_t num_thread, std::int64_t const max) const noexcept
+        {
+            if (!has_scheduler_mode(
+                    policies::scheduler_mode::fast_idle_mode, num_thread))
+            {
+                return max;
+            }
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            auto const& data = wait_count_data_[num_thread].data_;
+            std::uint32_t const count =
+                data.wait_count.load(std::memory_order_relaxed);
+            std::int32_t const limit = data.round_limits[(std::min) (count,
+                static_cast<std::uint32_t>(idle_round_steps - 1))];
+            if (limit != 0)
+            {
+                return limit;
+            }
+#endif
+            return fast_idle_round_cap(max);
+        }
+
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+        /// The backoff steps the given worker took since it last found work.
+        [[nodiscard]] std::uint32_t idle_backoff_count(
+            std::size_t const num_thread) const noexcept
+        {
+            return wait_count_data_[num_thread].data_.wait_count.load(
+                std::memory_order_relaxed);
+        }
+#endif
+
+        /// The cap of the rounds before a step in fast idle mode in
+        /// microseconds, 0 for none (hpx.fast_idle_cap_time); set by the
+        /// pool before its workers start.
+        void set_fast_idle_cap_time(double const cap) noexcept
+        {
+            fast_idle_cap_time_ = cap;
+        }
+
+        /// Fast idle mode: the rate of the given worker's empty rounds in
+        /// rounds per microsecond, measured by its scheduling loop over its
+        /// last run of rounds between two backoff steps. Its round limits
+        /// follow at its next step (see idle_round_limit). Called by the
+        /// worker itself only.
+        void set_idle_rounds_rate(
+            [[maybe_unused]] std::size_t const num_thread,
+            [[maybe_unused]] double const rounds_per_us) noexcept
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            wait_count_data_[num_thread].data_.rounds_per_us = rounds_per_us;
+#endif
+        }
+
+        /// Called by the scheduling loop when the given worker got work after
+        /// rounds empty rounds (0 if right after a backoff step). Nothing
+        /// here; a scheduler that counts for a tuner counts it.
+        void on_found_work(std::size_t, std::int64_t) const noexcept {}
 
         std::size_t global_to_local_thread_index(std::size_t n) const
         {
@@ -516,6 +634,9 @@ namespace hpx::threads::policies {
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
         // support for suspension on idle queues
         double max_idle_backoff_time_;
+        // fast idle mode: the cap of the rounds before a step in
+        // microseconds, 0 for none (hpx.fast_idle_cap_time, the pool's)
+        double fast_idle_cap_time_ = 0.0;
         // shorter backoff periods are spent spinning, see idle_callback
         double min_idle_backoff_time_;
         // spin rounds per microsecond, measured at startup
@@ -524,14 +645,39 @@ namespace hpx::threads::policies {
         std::uint64_t idle_backoff_steal_check_rounds_;
         struct idle_backoff_data
         {
-            pu_mutex_type wait_mtx;
-            std::condition_variable wait_cond;
+            // the backoff steps taken since the worker last found work
             std::atomic<std::uint32_t> wait_count{0};
             // set when this worker was woken by a notification: it may steal
             // once without the early minima (only the worker itself reads and
             // writes it)
             bool free_pass = false;
+            // Fast idle mode: the empty rounds of the scheduling loop before
+            // each step, by wait_count (the last one for all later steps), 0
+            // until the worker has measured its rate (see idle_round_limit).
+            // Next to wait_count, as the loop reads both in every empty
+            // round. Only the worker itself reads and writes them and the
+            // rest below.
+            std::array<std::int32_t, idle_round_steps> round_limits{};
+            // the worker's rounds per microsecond over its last measured run
+            // of rounds (0 until then, see set_idle_rounds_rate), and what
+            // the limits were made with: the rate, the scale, the maximum
+            // period and the cap (us)
+            double rounds_per_us = 0.0;
+            double limits_rate = 0.0;
+            float rounds_scale = 1.0f;
+            double limits_max_period = 0.0;
+            double limits_cap = 0.0;
+
+            pu_mutex_type wait_mtx;
+            std::condition_variable wait_cond;
         };
+
+        // Make the round limits of a worker that has measured its rate again
+        // if the rate changed by more than a sixteenth since they were made,
+        // or the scale, the maximum period or the cap (us, 0 for none)
+        // changed.
+        void refresh_idle_round_limits(idle_backoff_data& data, float scale,
+            double max_period, double cap) const noexcept;
         std::vector<util::aligned_line_data<idle_backoff_data>>
             wait_count_data_;
 
