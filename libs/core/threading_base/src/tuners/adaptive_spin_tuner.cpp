@@ -19,15 +19,28 @@
 
 namespace hpx::threads::policies {
 
+    namespace {
+        // the updates within max_age, at least one (0: none)
+        std::uint32_t updates_within(std::chrono::milliseconds const max_age,
+            std::chrono::milliseconds const period) noexcept
+        {
+            if (max_age.count() <= 0 || period.count() <= 0)
+                return 0;
+            return static_cast<std::uint32_t>(
+                (std::max) (max_age.count() / period.count(), std::int64_t(1)));
+        }
+    }    // namespace
+
     adaptive_spin_tuner::adaptive_spin_tuner(
         std::chrono::milliseconds const period, float const wake_cost,
-        float const spin_weight)
+        float const spin_weight, std::chrono::milliseconds const max_age)
       : period_(period)
       , wake_cost_(wake_cost)
       , spin_weight_(spin_weight)
+      , max_age_updates_(updates_within(max_age, period))
     {
-        HPX_ASSERT(
-            period.count() > 0 && wake_cost >= 0.0f && spin_weight >= 0.0f);
+        HPX_ASSERT(period.count() > 0 && wake_cost >= 0.0f &&
+            spin_weight >= 0.0f && max_age.count() >= 0);
     }
 
     void adaptive_spin_tuner::attach(scheduler_tuning_parameters& parameters)
@@ -49,6 +62,8 @@ namespace hpx::threads::policies {
         }
         periods_.assign(num_workers, periods_type{});
         last_.assign(num_workers, readings_type{});
+        fresh_.assign(num_workers, 0);
+        age_.assign(num_workers, 0);
     }
 
     std::chrono::milliseconds adaptive_spin_tuner::update_period() const
@@ -139,11 +154,15 @@ namespace hpx::threads::policies {
             // spin through the step found work, a notification woke up the
             // worker sleeping through it, or the worker spun through it as
             // the sentinel and found work (as a sleeping worker would have
-            // been woken up). Added to the halved earlier ones; the counters
-            // wrap around, their difference doesn't.
+            // been woken up). Added to the earlier ones, which are halved at
+            // every update, or with a maximum age once the worker has
+            // min_periods new ones or max_age has passed (below); the
+            // counters wrap around, their difference doesn't.
             auto& periods = periods_[w];
             auto& last = last_[w];
+            bool const halve_now = max_age_updates_ == 0;
             std::uint64_t seen = 0;
+            std::uint64_t added = 0;
             for (std::size_t i = 0; i != scheduler_tuning_counters::steps; ++i)
             {
                 std::uint32_t const found = counters.get_step(
@@ -152,36 +171,63 @@ namespace hpx::threads::policies {
                     counters.get_step(w, scheduler_step_counter::woken_up, i);
                 std::uint32_t const sentinel = counters.get_step(
                     w, scheduler_step_counter::sentinel_found_work, i);
-                periods[i] = (periods[i] >> 1) +
+                std::uint32_t const fresh =
                     static_cast<std::uint32_t>(found - last[0][i]) +
                     static_cast<std::uint32_t>(woken - last[1][i]) +
                     static_cast<std::uint32_t>(sentinel - last[2][i]);
+                periods[i] = (halve_now ? periods[i] >> 1 : periods[i]) + fresh;
                 last[0][i] = found;
                 last[1][i] = woken;
                 last[2][i] = sentinel;
                 seen += periods[i];
+                added += fresh;
             }
-            if (seen < min_periods)
-                continue;
 
-            std::uint32_t const current =
-                steps_of_spin_time(parameters.get<float>(w, spin_time_));
-            std::uint32_t const best = cheapest_spin_steps(
-                periods, worker_wake_cost_[w], spin_weight_);
-            if (best == current)
-                continue;
-
-            // move only for a clear gain, so that noise doesn't make the
-            // spin time flip between two values
-            double const current_cost =
-                spin_cost(periods, (std::min) (current, max_spin_steps),
-                    worker_wake_cost_[w], spin_weight_);
-            double const best_cost =
-                spin_cost(periods, best, worker_wake_cost_[w], spin_weight_);
-            if (best_cost < 0.95 * current_cost)
+            if (halve_now)
             {
-                parameters.set<float>(w, spin_time_, spin_time_of_steps(best));
+                if (seen >= min_periods)
+                    decide_spin(w, periods, parameters);
+                continue;
             }
+
+            // with a maximum age: decide once min_periods new periods were
+            // collected, then halve; halve without a decision once max_age
+            // has passed
+            fresh_[w] += added;
+            ++age_[w];
+            bool const decide = fresh_[w] >= min_periods;
+            if (decide)
+                decide_spin(w, periods, parameters);
+            if (decide || age_[w] >= max_age_updates_)
+            {
+                for (auto& p : periods)
+                    p >>= 1;
+                fresh_[w] = 0;
+                age_[w] = 0;
+            }
+        }
+    }
+
+    void adaptive_spin_tuner::decide_spin(std::size_t const w,
+        periods_type const& periods, scheduler_tuning_parameters& parameters)
+    {
+        std::uint32_t const current =
+            steps_of_spin_time(parameters.get<float>(w, spin_time_));
+        std::uint32_t const best =
+            cheapest_spin_steps(periods, worker_wake_cost_[w], spin_weight_);
+        if (best == current)
+            return;
+
+        // move only for a clear gain, so that noise doesn't make the spin
+        // time flip between two values
+        double const current_cost =
+            spin_cost(periods, (std::min) (current, max_spin_steps),
+                worker_wake_cost_[w], spin_weight_);
+        double const best_cost =
+            spin_cost(periods, best, worker_wake_cost_[w], spin_weight_);
+        if (best_cost < 0.95 * current_cost)
+        {
+            parameters.set<float>(w, spin_time_, spin_time_of_steps(best));
         }
     }
 }    // namespace hpx::threads::policies

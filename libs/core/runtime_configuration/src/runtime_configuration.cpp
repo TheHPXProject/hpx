@@ -323,7 +323,9 @@ namespace hpx::util {
             // (see hpx::threads::policies::adaptive_spin_tuner) uses the
             // period too, and the us it takes to wake up a sleeping worker
             // (empty: the configured spin time) and the weight of a us of
-            // spinning against one of waking up; a tuner of its own adds
+            // spinning against one of waking up, and the ms a worker collects
+            // new idle periods at most before its counts are halved (0: at
+            // every update); a tuner of its own adds
             // entries here with a '!' after the key
             // (hpx.scheduler_tuner.<key>!=<value>)
             "[hpx.scheduler_tuner]",
@@ -333,6 +335,7 @@ namespace hpx::util {
             "record = ${HPX_SCHEDULER_TUNER_RECORD}",
             "wake_cost = ${HPX_SCHEDULER_TUNER_WAKE_COST}",
             "spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:1}",
+            "max_age = ${HPX_SCHEDULER_TUNER_MAX_AGE:0}",
 
             // the startup check of the fingerprint of tuned settings (see
             // hpx_tune), registered so that --hpx:ini can turn it off

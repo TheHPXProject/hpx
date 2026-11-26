@@ -51,6 +51,15 @@ namespace hpx::threads::policies {
     /// it has seen enough periods (min_periods) and only if the new number of
     /// steps is cheaper by more than a twentieth.
     ///
+    /// With a maximum age (max_age greater than 0), the earlier counts of a
+    /// worker are halved when the worker has min_periods new idle periods
+    /// instead of at every update: each decision rests on at least that many
+    /// new periods, whatever the update period, so a worker with many idle
+    /// periods decides at every update and one with few after as many
+    /// updates as it needs to collect them. A worker that hasn't collected
+    /// them within max_age has its counts halved without a decision, so
+    /// that old periods don't decide for it.
+    ///
     /// The tuner neither reads a clock nor changes anything on the hot path:
     /// the counts come from the scheduler, the lengths of the steps are their
     /// nominal ones. A worker takes its first backoff step, and each next one,
@@ -92,9 +101,12 @@ namespace hpx::threads::policies {
         /// microseconds; 0 takes the spin time each worker was configured
         /// with (hpx.min_idle_backoff_time), which is meant to be about as
         /// long as a sleep takes at least. spin_weight weighs a microsecond
-        /// of spinning against one of waking up (1: the same).
+        /// of spinning against one of waking up (1: the same). max_age is
+        /// the longest time a worker collects new idle periods before its
+        /// counts are halved (0: they are halved at every update).
         adaptive_spin_tuner(std::chrono::milliseconds period,
-            float wake_cost = 0.0f, float spin_weight = 1.0f);
+            float wake_cost = 0.0f, float spin_weight = 1.0f,
+            std::chrono::milliseconds max_age = std::chrono::milliseconds(0));
 
         void attach(scheduler_tuning_parameters& parameters) override;
 
@@ -138,15 +150,27 @@ namespace hpx::threads::policies {
         // sentinel_found_work
         using readings_type = std::array<periods_type, 3>;
 
+        // sets the spin time of worker w to the cheapest number of steps
+        // for the given idle periods, if that is cheaper by more than a
+        // twentieth
+        void decide_spin(std::size_t w, periods_type const& periods,
+            scheduler_tuning_parameters& parameters);
+
         std::chrono::milliseconds const period_;
         float const wake_cost_;
         float const spin_weight_;
+        // the updates a worker collects new idle periods for at most (0:
+        // the counts are halved at every update)
+        std::uint32_t const max_age_updates_;
         std::size_t spin_time_ = scheduler_tuning_parameters::npos;
-        // per worker: the wake cost, the idle periods seen (decayed), and
-        // the counters at the last update
+        // per worker: the wake cost, the idle periods seen (decayed), the
+        // counters at the last update, and the new idle periods and updates
+        // since the counts were last halved
         std::vector<float> worker_wake_cost_;
         std::vector<periods_type> periods_;
         std::vector<readings_type> last_;
+        std::vector<std::uint64_t> fresh_;
+        std::vector<std::uint32_t> age_;
     };
 }    // namespace hpx::threads::policies
 

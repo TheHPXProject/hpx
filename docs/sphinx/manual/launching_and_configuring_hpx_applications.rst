@@ -677,6 +677,7 @@ defaults here, they are set with a ``!`` after the key, for instance
    record = ${HPX_SCHEDULER_TUNER_RECORD}
    wake_cost = ${HPX_SCHEDULER_TUNER_WAKE_COST}
    spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:1}
+   max_age = ${HPX_SCHEDULER_TUNER_MAX_AGE:0}
 
 .. _ini_hpx_scheduler_tuner:
 
@@ -714,6 +715,14 @@ defaults here, they are set with a ``!`` after the key, for instance
      * ``adaptive-spin``: what a microsecond of spinning costs against one of
        waking up (at least ``0``). The default is ``1``; larger values spin
        less, smaller ones more.
+   * * ``hpx.scheduler_tuner.max_age``
+     * ``adaptive-spin``: if greater than ``0``, the tuner halves the counts
+       of a worker thread only when it has seen 16 new idle periods of it,
+       and decides its spin time then, instead of at every update; the
+       longest time in milliseconds a worker thread collects them before its
+       counts are halved without a decision. With few idle periods per
+       worker thread, for instance with many worker threads, the tuner then
+       still decides, later. The default is ``0``: halved at every update.
 
 The ``adaptive-spin`` tuner chooses, for each worker thread, how many of its
 backoff steps (of 1, 2, 4, ... microseconds) it spins through before it
