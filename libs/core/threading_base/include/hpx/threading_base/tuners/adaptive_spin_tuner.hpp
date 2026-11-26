@@ -47,7 +47,9 @@ namespace hpx::threads::policies {
     /// shift, so that counts of 1 drop out), and spins for the number of steps
     /// whose expected cost is the lowest (see spin_cost): a period that ends
     /// within the spin costs its length, one that ends later costs the whole
-    /// spin and the wake cost. It changes the spin time of a worker only once
+    /// spin and a wake cost for each timed wait it went through, one per step
+    /// after the spin (without a spin the worker sleeps through a single
+    /// period, rule 7 of scheduling_policy). It changes the spin time of a worker only once
     /// it has seen enough periods (min_periods) and only if the new number of
     /// steps is cheaper by more than a twentieth.
     ///
@@ -62,7 +64,9 @@ namespace hpx::threads::policies {
     ///
     /// The tuner neither reads a clock nor changes anything on the hot path:
     /// the counts come from the scheduler, the lengths of the steps are their
-    /// nominal ones. A worker takes its first backoff step, and each next one,
+    /// nominal ones. Only a worker without a spin, which sleeps through a
+    /// single long period, has the scheduler read the clock when that period
+    /// ends, to count it in the step it would have ended in otherwise. A worker takes its first backoff step, and each next one,
     /// only after hpx.max_idle_loop_count empty rounds of its scheduling loop;
     /// these rounds are not part of the steps, as they are spent the same way
     /// whatever the spin time is. With many rounds, idle periods end after few
@@ -123,7 +127,11 @@ namespace hpx::threads::policies {
         /// those that ended later. A period of n steps lasted about
         /// 1.5 * 2^(n-1) - 1 microseconds; it costs spin_weight times that
         /// if it ended within the spin, and spin_weight times the spin
-        /// (2^steps - 1 microseconds) plus wake_cost if it didn't.
+        /// (2^steps - 1 microseconds) plus wake_cost for each of the
+        /// n - steps timed waits of the steps after the spin if it didn't:
+        /// each of those steps is a sleep of its own, all but the last ran
+        /// out. Without a spin (steps 0) the worker sleeps through one long
+        /// period instead, which costs a single wake_cost.
         [[nodiscard]] static double spin_cost(
             std::span<std::uint32_t const> periods, std::uint32_t steps,
             float wake_cost, float spin_weight) noexcept;

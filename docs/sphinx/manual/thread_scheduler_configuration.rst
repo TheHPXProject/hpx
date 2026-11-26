@@ -268,7 +268,11 @@ work. It looks at its own queues in every round of the spin, and at the queues
 it may steal from every ``hpx.idle_backoff_steal_check_interval`` (8)
 microseconds, since that reads the queue of every victim. The spin counts
 rounds instead of reading the clock; the number of rounds per microsecond is
-measured once at startup.
+measured once at startup. With the ``local-priority-tuned-fifo`` scheduler, a
+``hpx.min_idle_backoff_time`` of 1 microsecond or less means no spin at all:
+an idle worker thread then sleeps for ``hpx.max_idle_backoff_time`` right
+away (unless woken up by new work) instead of through the short periods, each
+of which would be a timed wait of its own.
 
 One idle worker thread of a pool doesn't sleep: a worker thread that would go
 to sleep becomes the sentinel if no other one is, and spins through its period

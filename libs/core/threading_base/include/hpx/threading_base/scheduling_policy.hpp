@@ -91,7 +91,10 @@
 //    7. A period shorter than a minimum is spent spinning instead of sleeping,
 //       since a timed wait can't be that short. A spinning worker counts
 //       rounds of pause instructions, and it looks at its own queues every
-//       round and at the queues it steals from every given interval.
+//       round and at the queues it steals from every given interval. With a
+//       minimum of 1 us or less nothing is spun, and the worker sleeps for
+//       the maximum period right away instead of through the short periods,
+//       each of which would be a timed wait of its own.
 //       hpx.min_idle_backoff_time (50 us), per worker
 //       hpx.idle_backoff_spin_round_pauses (16), per worker
 //       hpx.idle_backoff_steal_check_interval (8 us), per worker
@@ -350,10 +353,20 @@ namespace hpx::threads::policies {
                 static_cast<std::uint64_t>(
                     std::llround(steal_check_interval * rounds_per_us)));
 
-            if (static_cast<double>(step.period.count()) >=
-                static_cast<double>(
-                    parameters.get<float>(worker, min_idle_backoff_time_)))
+            auto const min_period = static_cast<double>(
+                parameters.get<float>(worker, min_idle_backoff_time_));
+            if (static_cast<double>(step.period.count()) >= min_period)
             {
+                // Without a spin, sleep for the longest period at once: the
+                // periods of 1 to 32 us would each end in a timed wait that
+                // runs out, a wake up and a look at the queues of every
+                // victim (and a timed wait lasts longer than such a period
+                // anyway). A new thread still wakes the worker up.
+                if (min_period <= 1.0)
+                {
+                    step.period = std::chrono::microseconds(
+                        std::lround((std::max) (max_period, 1.0)));
+                }
                 return step;    // sleep, or spin as the sentinel
             }
 
@@ -361,6 +374,45 @@ namespace hpx::threads::policies {
                 static_cast<std::uint64_t>(std::llround(
                     static_cast<double>(step.period.count()) * rounds_per_us)));
             return step;
+        }
+
+        /// Rule 7 without a spin: whether the given worker sleeps for the
+        /// maximum period at once (see idle_step_for).
+        [[nodiscard]] bool sleeps_at_once(
+            scheduler_tuning_parameters const& parameters,
+            std::size_t const worker) const noexcept
+        {
+            return parameters.get<float>(worker, min_idle_backoff_time_) <=
+                1.0f;
+        }
+
+        /// The backoff step (0 for the first) in which an idle period of
+        /// the given length would have ended with the periods of rule 6
+        /// (1, 2, 4 ... us, at most longest each): a worker that sleeps
+        /// at once is counted in that step, so that the counts mean the
+        /// same with and without a spin.
+        [[nodiscard]] static std::uint32_t step_of_idle_time(
+            double const idle_us, double const longest) noexcept
+        {
+            std::uint32_t step = 0;
+            double period = 1.0;
+            double end = 1.0;
+            while (end < idle_us && step < scheduler_tuning_counters::steps - 1)
+            {
+                ++step;
+                period = (std::min) (2.0 * period, longest);
+                end += period;
+            }
+            return step;
+        }
+
+        /// The maximum period of the given worker in microseconds.
+        [[nodiscard]] double max_idle_period(
+            scheduler_tuning_parameters const& parameters,
+            std::size_t const worker) const noexcept
+        {
+            return static_cast<double>(
+                parameters.get<float>(worker, max_idle_backoff_time_));
         }
 
         /// Rule 8: a worker woken up by a notification may steal once
@@ -634,6 +686,22 @@ namespace hpx::threads::policies {
         {
             return policy_.idle_step_for(
                 parameters_, worker, count, spin_rounds_per_us);
+        }
+
+        // rule 7 without a spin: the worker sleeps for the maximum period
+        // at once; its counts are kept by the step an idle period of the
+        // given length would have ended in otherwise
+        [[nodiscard]] bool sleeps_at_once(
+            std::size_t const worker) const noexcept
+        {
+            return policy_.sleeps_at_once(parameters_, worker);
+        }
+
+        [[nodiscard]] std::uint32_t step_of_idle_time(
+            std::size_t const worker, double const idle_us) const noexcept
+        {
+            return scheduling_policy::step_of_idle_time(
+                idle_us, policy_.max_idle_period(parameters_, worker));
         }
 
         // rule 8 from the tunable settings

@@ -18,6 +18,7 @@
 #include <hpx/threading_base/scheduling_policy.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -77,6 +78,25 @@ namespace hpx::threads::policies {
                 }
             }
             return idle_spin_end::ran_out;
+        }
+
+        // For a tuner, the step in which an idle period of a worker that
+        // sleeps at once (rule 7 without a spin) would have ended otherwise:
+        // its earlier periods (count of them) ran out, the current one
+        // started at start.
+        template <typename Rules>
+        std::uint32_t step_of_period(Rules const& rules,
+            std::size_t const worker, std::uint32_t const count,
+            idle_step const& step,
+            std::chrono::steady_clock::time_point const start) noexcept
+        {
+            double const current = std::chrono::duration<double, std::micro>(
+                std::chrono::steady_clock::now() - start)
+                                       .count();
+            return rules.step_of_idle_time(worker,
+                static_cast<double>(count) *
+                        static_cast<double>(step.period.count()) +
+                    current);
         }
     }    // namespace detail
 #endif
@@ -186,12 +206,29 @@ namespace hpx::threads::policies {
                     no_sentinel, num_thread + 1, std::memory_order_relaxed))
             {
                 l.unlock();
-                [[maybe_unused]] bool const found =
-                    spin_as_sentinel(num_thread, step);
-                // a period spun through as the sentinel instead of sleeping
+                // a period spun through as the sentinel instead of sleeping;
+                // without a spin it is counted in the step it would have
+                // ended in otherwise (see detail::step_of_period)
                 if constexpr (Rules::counts)
                 {
-                    rules.on_sentinel(num_thread, count, found);
+                    if (rules.sleeps_at_once(num_thread))
+                    {
+                        auto const start = std::chrono::steady_clock::now();
+                        bool const found = spin_as_sentinel(num_thread, step);
+                        rules.on_sentinel(num_thread,
+                            detail::step_of_period(
+                                rules, num_thread, count, step, start),
+                            found);
+                    }
+                    else
+                    {
+                        bool const found = spin_as_sentinel(num_thread, step);
+                        rules.on_sentinel(num_thread, count, found);
+                    }
+                }
+                else
+                {
+                    spin_as_sentinel(num_thread, step);
                 }
                 return true;
             }
@@ -232,6 +269,19 @@ namespace hpx::threads::policies {
                     rules.on_going_to_sleep(num_thread, count);
                 }
 
+                // without a spin the period is the longest one, and a tuner
+                // counts it by how long the worker slept
+                [[maybe_unused]] bool timed = false;
+                [[maybe_unused]] std::chrono::steady_clock::time_point start;
+                if constexpr (Rules::counts)
+                {
+                    timed = rules.sleeps_at_once(num_thread);
+                    if (timed)
+                    {
+                        start = std::chrono::steady_clock::now();
+                    }
+                }
+
                 bool const notified =
                     data.wait_cond.wait_for(l, step.period) ==    //-V1089
                     std::cv_status::no_timeout;
@@ -251,7 +301,11 @@ namespace hpx::threads::policies {
 
                 if constexpr (Rules::counts)
                 {
-                    rules.on_woken_up(num_thread, count, notified);
+                    rules.on_woken_up(num_thread,
+                        timed ? detail::step_of_period(
+                                    rules, num_thread, count, step, start) :
+                                count,
+                        notified);
                 }
             }
 
