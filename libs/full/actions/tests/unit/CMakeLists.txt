@@ -16,9 +16,8 @@ set(thread_stacksize_PARAMETERS LOCALITIES 2)
 set(thread_affinity_PARAMETERS THREADS_PER_LOCALITY 4 RUN_SERIAL)
 set(thread_affinity_LIBRARIES DEPENDENCIES PRIVATE Hwloc::hwloc)
 
-if(HPX_WITH_THREAD_STACKOVERFLOW_DETECTION)
-  set(threading_tests ${threading_tests} thread_stacksize_overflow)
-  set(threading_tests ${threading_tests} thread_stacksize_overflow_v2)
+if(HPX_WITH_STACKOVERFLOW_DETECTION)
+  set(tests ${tests} thread_stacksize_overflow thread_stacksize_overflow_v2)
 endif()
 
 foreach(test ${tests})
@@ -37,16 +36,18 @@ foreach(test ${tests})
   add_hpx_unit_test("modules.actions" ${test} ${${test}_PARAMETERS})
 endforeach()
 
-if(HPX_WITH_THREAD_STACKOVERFLOW_DETECTION)
+if(HPX_WITH_STACKOVERFLOW_DETECTION)
+  # both tests crash on purpose, so they are judged by their output: the
+  # overflow has to be reported as one, the null pointer dereference must only
+  # be reported as a fatal error
   set_tests_properties(
-    tests.unit.threads.thread_stacksize_overflow
+    tests.unit.modules.actions.thread_stacksize_overflow
     PROPERTIES PASS_REGULAR_EXPRESSION
                "Stack overflow in coroutine at address 0x[0-9a-fA-F]*"
   )
-
   set_tests_properties(
-    tests.unit.threads.thread_stacksize_overflow_v2
-    PROPERTIES PASS_REGULAR_EXPRESSION
-               "Stack overflow in coroutine at address 0x[0-9a-fA-F]*"
+    tests.unit.modules.actions.thread_stacksize_overflow_v2
+    PROPERTIES PASS_REGULAR_EXPRESSION "\\{what\\}: " FAIL_REGULAR_EXPRESSION
+               "Stack overflow in coroutine"
   )
 endif()
