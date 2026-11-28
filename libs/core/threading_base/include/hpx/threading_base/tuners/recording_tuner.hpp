@@ -66,7 +66,7 @@ namespace hpx::threads::policies {
 
         /// The rows are handed off for writing once they are this many
         /// bytes, or a second after the last hand-off.
-        static constexpr std::size_t hand_off_size = 64 * 1024;
+        static constexpr std::size_t hand_off_size = std::size_t(64) * 1024;
 
         /// Write one row per worker and one for external: the counts since
         /// the last record, or since the start if totals was given, and the
