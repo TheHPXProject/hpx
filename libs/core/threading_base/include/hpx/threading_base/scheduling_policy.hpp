@@ -574,7 +574,7 @@ namespace hpx::threads::policies {
         }
 
         /// Let the tuner see the counters and change the settings, called
-        /// every update_period on an HPX thread of the scheduler's pool.
+        /// every update_period by a worker of the scheduler's pool.
         void update_tuner()
         {
             HPX_ASSERT(tuner_);

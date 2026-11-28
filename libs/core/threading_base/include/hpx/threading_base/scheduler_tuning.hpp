@@ -293,14 +293,17 @@ namespace hpx::threads::policies {
             return std::chrono::milliseconds(0);
         }
 
-        /// Called every update_period on an HPX thread of the scheduler's
-        /// pool, from when its workers have started until the pool stops
-        /// (see scheduler_base::on_pool_started and on_pool_stopping). The
+        /// Called every update_period while the workers of the scheduler's
+        /// pool run (not while the pool is suspended or stopped). The
         /// tuner reads what the scheduler did (counters, written while it
         /// reads them, so approximate) and may change the settings in
-        /// response. It runs as a background thread of the pool, so it
-        /// doesn't keep the pool from being suspended or stopped. Does
-        /// nothing by default.
+        /// response. A worker of the pool calls it on its OS thread, in a
+        /// round of its scheduling loop (see
+        /// scheduler_base::add_polling_function): it has to be short and must
+        /// not block or suspend (anything that blocks, such as writing to a
+        /// file, belongs on an I/O thread), and it isn't called while all
+        /// workers sleep. One update runs at a time. Does nothing by
+        /// default.
         virtual void update(scheduler_tuning_counters const& /*counters*/,
             scheduler_tuning_parameters& /*parameters*/)
         {

@@ -33,4 +33,6 @@ namespace hpx::detail {
         threads::topology& topo, std::size_t thread_num);
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT ::asio::io_context&
     get_default_timer_service();
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT ::asio::io_context*
+    get_default_io_service();
 }    // namespace hpx::detail

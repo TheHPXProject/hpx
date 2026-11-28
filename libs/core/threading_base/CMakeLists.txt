@@ -15,6 +15,7 @@ set(threading_base_headers
     hpx/threading_base/detail/reset_lco_description.hpp
     hpx/threading_base/detail/get_default_pool.hpp
     hpx/threading_base/detail/register_pre_shutdown.hpp
+    hpx/threading_base/detail/get_default_io_service.hpp
     hpx/threading_base/detail/get_default_timer_service.hpp
     hpx/threading_base/detail/idle_callback.hpp
     hpx/threading_base/detail/switch_status.hpp
@@ -89,6 +90,7 @@ set(threading_base_sources
     detail/task_sampling.cpp
     execution_agent.cpp
     external_timer.cpp
+    get_default_io_service.cpp
     get_default_pool.cpp
     get_default_timer_service.cpp
     print.cpp
@@ -132,6 +134,7 @@ add_hpx_module(
   ADD_TO_GLOBAL_HEADER
     "hpx/threading_base/detail/switch_status.hpp"
     "hpx/threading_base/detail/get_default_pool.hpp"
+    "hpx/threading_base/detail/get_default_io_service.hpp"
     "hpx/threading_base/detail/get_default_timer_service.hpp"
     "hpx/threading_base/detail/register_pre_shutdown.hpp"
     "hpx/threading_base/detail/reset_backtrace.hpp"

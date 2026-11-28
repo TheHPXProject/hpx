@@ -60,7 +60,8 @@ public:
         return period_;
     }
 
-    // called every period on an HPX thread of the scheduler's pool
+    // called every period by a worker of the scheduler's pool, in its
+    // scheduling loop: short, no blocking, no suspending
     void update(policies::scheduler_tuning_counters const& counters,
         policies::scheduler_tuning_parameters& parameters) override
     {

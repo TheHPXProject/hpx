@@ -12,9 +12,10 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
-#include <hpx/modules/synchronization.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/timing.hpp>
@@ -25,6 +26,8 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string_view>
@@ -94,11 +97,42 @@ namespace hpx::threads::policies {
             return "local_priority_tuned_scheduler";
         }
 
+        local_priority_tuned_scheduler(
+            local_priority_tuned_scheduler const&) = delete;
+        local_priority_tuned_scheduler(
+            local_priority_tuned_scheduler&&) = delete;
+        local_priority_tuned_scheduler& operator=(
+            local_priority_tuned_scheduler const&) = delete;
+        local_priority_tuned_scheduler& operator=(
+            local_priority_tuned_scheduler&&) = delete;
+
+        // the workers have exited by now: no update runs anymore
+        ~local_priority_tuned_scheduler() override
+        {
+            this->remove_polling_function(&tuner_polling_);
+        }
+
         /// Replace the tuner that decides the values of the tunable settings
         /// (see hpx.scheduler_tuner). Called before the workers start.
         void set_tuner(std::unique_ptr<scheduler_tuner> tuner)
         {
+            this->remove_polling_function(&tuner_polling_);
             this->rules_.set_tuner(HPX_MOVE(tuner));
+
+            // a tuner without an update period needs no updates
+            auto const period = this->rules_.update_period();
+            if (period.count() > 0)
+            {
+                period_ticks_ = std::chrono::duration_cast<
+                    std::chrono::steady_clock::duration>(period)
+                                    .count();
+                next_update_.store(std::chrono::steady_clock::now()
+                                       .time_since_epoch()
+                                       .count() +
+                        period_ticks_,
+                    std::memory_order_relaxed);
+                this->add_polling_function(&tuner_polling_);
+            }
         }
 
         /// The tunable settings of the rules of this scheduler.
@@ -127,197 +161,78 @@ namespace hpx::threads::policies {
             return &this->rules_.counters();
         }
 
-        // The tuner sees the counters every update period (see
-        // scheduler_tuner::update). This runs on an ordinary HPX thread of
-        // this scheduler's pool, started once the workers run and ended
-        // before they stop (the pool calls these two). The thread waits on a
-        // condition variable with the period as its timeout, so that a stop
-        // ends the wait at once without waking up the thread from whatever
-        // else it may wait for. It is a background thread of the pool, so a
-        // tuner that waits for its next update doesn't keep a blocking stop
-        // waiting. Its timed wait keeps ordinary threads in the pool, though
-        // (those of the timer), so the thread is ended before the pool is
-        // suspended and started again when it is resumed. A tuner without an
-        // update period runs no thread.
-        void on_pool_started() override
-        {
-            start_tuner();
-        }
-
-        void on_pool_stopping() override
-        {
-            end_tuner();
-        }
-
-        void on_pool_suspending() override
-        {
-            end_tuner();
-        }
-
-        void on_pool_resumed() override
-        {
-            start_tuner();
-        }
-
     private:
-        // Whether the tuner's thread runs. Starting and ending it may be
-        // asked for at the same time (two calls of resume_pool, a stop while
-        // the pool is resumed), so each claims the state for its whole
-        // operation: a start only from idle, an end only from running, and
-        // either waits while the other is busy. Nothing is locked while an
-        // end waits for the thread to finish.
-        enum class tuner_state : std::uint8_t
-        {
-            idle,
-            busy,
-            running
-        };
+        // The tuner sees the counters every update period (see
+        // scheduler_tuner::update). The update runs as a polling function of
+        // this scheduler (see scheduler_base::add_polling_function),
+        // registered while a tuner with an update period is set: every
+        // worker calls it in every round of its scheduling loop, each looks
+        // at the clock only every tuner_check_interval calls, and the first
+        // to find the period passed runs the update on its own OS thread. So
+        // the tuner has no thread or timer of its own, and nothing wakes a
+        // sleeping worker for it: while all workers sleep, or the pool is
+        // suspended or stopped, the tuner waits.
 
-        // Claim the state from the given one for an operation (it is busy
-        // then); returns false if the state is the one the operation leads
-        // to already, so that there is nothing to do.
-        bool claim_tuner_state(
-            tuner_state const from, tuner_state const done, char const* what)
+        // each worker reads the clock every this many calls of the polling
+        // function (a round of its scheduling loop is much shorter than a
+        // clock read)
+        static constexpr std::uint32_t tuner_check_interval = 64;
+
+        static detail::polling_status poll_tuner(void* context) noexcept
         {
-            tuner_state seen = from;
-            hpx::util::yield_while(
-                [&] {
-                    seen = from;
-                    if (tuner_state_.compare_exchange_strong(
-                            seen, tuner_state::busy, std::memory_order_acquire))
-                    {
-                        return false;
-                    }
-                    return seen != done;    // wait while another is busy
-                },
-                what);
-            return seen == from;
+            // counted per OS thread, nothing shared between the workers
+            static thread_local std::uint32_t calls = 0;
+            if (++calls >= tuner_check_interval)
+            {
+                calls = 0;
+                static_cast<local_priority_tuned_scheduler*>(context)
+                    ->update_tuner_if_due();
+            }
+
+            // never keeps a worker from backing off
+            return detail::polling_status::idle;
         }
 
-        void start_tuner()
+        void update_tuner_if_due() noexcept
         {
-            // a tuner without an update period runs no thread, and a pool
-            // resumed without having been suspended still runs it
-            auto const period = this->rules_.update_period();
-            if (period.count() <= 0 ||
-                !claim_tuner_state(tuner_state::idle, tuner_state::running,
-                    "local_priority_tuned_scheduler::start_tuner"))
+            std::int64_t const now =
+                std::chrono::steady_clock::now().time_since_epoch().count();
+            if (now < next_update_.load(std::memory_order_relaxed))
             {
                 return;
             }
 
+            // one worker runs the update, the others go on
+            bool expected = false;
+            if (!updating_.compare_exchange_strong(
+                    expected, true, std::memory_order_acquire))
             {
-                std::unique_lock<hpx::spinlock> l(tuner_mtx_);
-                tuner_stop_ = false;
-                tuner_done_ = false;
+                return;
             }
 
-            thread_init_data data(
-                [this, period](thread_restart_state) -> thread_result_type {
-                    run_tuner(period);
-                    return {
-                        thread_schedule_state::terminated, invalid_thread_id};
-                },
-                threads::thread_description("scheduler_tuner_update"),
-                thread_priority::normal, thread_schedule_hint(),
-                thread_stacksize::small_,
-                // created suspended, so that it is a background thread
-                // before it runs; run_now, as only threads created pending
-                // can be staged
-                thread_schedule_state::suspended, true, this);
-
+            next_update_.store(now + period_ticks_, std::memory_order_relaxed);
             try
             {
-                this->create_thread(data, &tuner_thread_, hpx::throws);
+                this->rules_.update_tuner();
             }
             catch (...)
             {
-                // the thread doesn't run if it can't be created
-                tuner_state_.store(
-                    tuner_state::idle, std::memory_order_release);
-                throw;
+                // an update that fails stops the updates, not the worker
+                LTM_(error).format("local_priority_tuned_scheduler: the "
+                                   "update of the tuner failed, no more "
+                                   "updates: {}",
+                    hpx::get_error_what(std::current_exception()));
+                next_update_.store((std::numeric_limits<std::int64_t>::max)(),
+                    std::memory_order_relaxed);
             }
-            HPX_ASSERT(tuner_thread_);
-
-            // The thread is waiting for its next update most of the time.
-            // An ordinary thread that waits counts as work the pool still
-            // has: suspending the pool waits until only background threads
-            // are left (suspend_internal), and a blocking stop waits on
-            // is_busy, which counts the same, so either would wait for the
-            // tuner forever. As a background thread (marked, and counted
-            // with increment_background_thread_count, as the background
-            // work of the scheduling loop is) it is left out of these
-            // counts; a suspended pool just doesn't run it until it is
-            // resumed. While it waits, suspend doesn't keep a background
-            // thread alive (keep_alive_thread_id), tuner_thread_ does, until
-            // on_pool_stopping has ended it. Marked before it is made
-            // pending, so it is never counted as ordinary work.
-            get_thread_id_data(tuner_thread_)->set_is_background();
-            this->increment_background_thread_count();
-            threads::set_thread_state(
-                tuner_thread_.noref(), thread_schedule_state::pending);
-
-            tuner_state_.store(tuner_state::running, std::memory_order_release);
+            updating_.store(false, std::memory_order_release);
         }
 
-        void end_tuner()
-        {
-            if (!claim_tuner_state(tuner_state::running, tuner_state::idle,
-                    "local_priority_tuned_scheduler::end_tuner"))
-            {
-                return;
-            }
-
-            {
-                std::unique_lock<hpx::spinlock> l(tuner_mtx_);
-                tuner_stop_ = true;
-            }
-            tuner_cond_.notify_all();
-
-            // the pool may be stopped from an HPX thread or from another
-            // thread, yield_while works for both
-            hpx::util::yield_while(
-                [this] {
-                    std::unique_lock<hpx::spinlock> l(tuner_mtx_);
-                    return !tuner_done_;
-                },
-                "local_priority_tuned_scheduler::end_tuner");
-
-            tuner_thread_ = invalid_thread_id;
-            tuner_state_.store(tuner_state::idle, std::memory_order_release);
-        }
-
-        void run_tuner(std::chrono::milliseconds const period)
-        {
-            std::unique_lock<hpx::spinlock> l(tuner_mtx_);
-
-            // however the loop ends (also if the tuner throws), stop being a
-            // background thread and let on_pool_stopping return; runs with
-            // the lock held, before l is destroyed
-            auto on_exit = hpx::experimental::scope_exit([this] {
-                this->decrement_background_thread_count();
-                tuner_done_ = true;
-            });
-
-            while (!tuner_stop_)
-            {
-                {
-                    // the tuner runs without the lock, a stop waits for it
-                    hpx::unlock_guard<std::unique_lock<hpx::spinlock>> ul(l);
-                    this->rules_.update_tuner();
-                }
-
-                tuner_cond_.wait_for(l, hpx::chrono::steady_duration(period),
-                    [this] { return tuner_stop_; });
-            }
-        }
-
-        hpx::spinlock tuner_mtx_;
-        hpx::condition_variable_any tuner_cond_;
-        bool tuner_stop_ = false;
-        bool tuner_done_ = true;
-        thread_id_ref_type tuner_thread_;
-        std::atomic<tuner_state> tuner_state_{tuner_state::idle};
+        detail::polling_function const tuner_polling_{
+            &poll_tuner, nullptr, this};
+        std::atomic<bool> updating_{false};
+        std::atomic<std::int64_t> next_update_{0};
+        std::int64_t period_ticks_ = 0;
     };
 }    // namespace hpx::threads::policies
 

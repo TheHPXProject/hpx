@@ -73,7 +73,8 @@ The scheduler counts what it does where it makes its decisions: the threads it
 creates, runs and steals by their size, whom it wakes up for new threads, and
 how the idle periods of its worker threads end. A tuner with an update period
 (``hpx::threads::policies::scheduler_tuner::update_period``) reads these
-counters every period on an |hpx| thread of the scheduler's pool and may change
+counters every period, run by a worker of the scheduler's pool in its scheduling
+loop (the tuner has no thread of its own), and may change
 the settings in response. The ``recording`` tuner keeps the configured values
 and writes the counters to a CSV file, to collect what a tuner would see from
 real workloads (see :ref:`ini_hpx_scheduler_tuner`). With

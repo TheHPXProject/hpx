@@ -336,8 +336,11 @@ The |hpx| configuration section
        scheduler, which decides the values of the settings in
        :ref:`ini_hpx_scheduler_policy` while the scheduler runs. The default,
        ``static``, keeps the configured values; ``recording`` keeps them as
-       well and writes what the scheduler counted to a file, see
-       :ref:`ini_hpx_scheduler_tuner`. Other tuners can be registered with
+       well and writes what the scheduler counted to a file; ``null``
+       keeps them too and runs an update every
+       ``hpx.scheduler_tuner.period`` milliseconds that does nothing, which
+       shows what the updates alone cost, see :ref:`ini_hpx_scheduler_tuner`.
+       Other tuners can be registered with
        ``hpx::threads::policies::register_scheduler_tuner``.
    * * ``hpx.default_scheduler_mode``
      * This setting defines the scheduler mode of the default thread pool as a
@@ -603,7 +606,10 @@ settings the worker thread decided with (named after their configuration
 entries; empty for ``external``). The counters are written while they are
 counted, so a row is approximate. The scheduler keeps them as 32-bit numbers
 that wrap around; the tuner writes the differences between its readings, and
-adds them up for ``totals``, so neither wraps. They are (and are available as
+adds them up for ``totals``, so neither wraps. The update only formats the rows,
+as it runs on a worker thread: they reach the file at most once a second,
+written by a thread of the I/O pool, and the last ones when the scheduler is
+destroyed. They are (and are available as
 performance counters too, see :ref:`scheduler_tuning_performance_counters`):
 
 .. _scheduler_tuning_counters:

@@ -5,8 +5,9 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // The local-priority-tuned-fifo scheduler calls the update of a tuner with an
-// update period on a background thread of its pool while the pool runs, and
-// ends that before the pool has stopped. It counts the threads it runs by
+// update period from the scheduling loop of a worker of its pool (not from an
+// HPX thread) while the pool runs, and stops that before the pool has
+// stopped. It counts the threads it runs by
 // their size. The recording tuner writes what it sees as CSV, to a stream or,
 // registered as "recording", to the file given by hpx.scheduler_tuner.file.
 
@@ -50,7 +51,7 @@ char** argv_ = nullptr;
 
 // the update calls of the tuner below
 std::atomic<std::size_t> updates{0};
-std::atomic<bool> updated_off_background_thread{false};
+std::atomic<bool> updated_off_worker{false};
 std::atomic<bool> tuner_destroyed{false};
 
 // what the tuner below records
@@ -82,10 +83,12 @@ struct checking_tuner final : policies::scheduler_tuner
     void update(policies::scheduler_tuning_counters const& counters,
         policies::scheduler_tuning_parameters& parameters) override
     {
-        auto* self = hpx::threads::get_self_id_data();
-        if (self == nullptr || !self->is_background())
+        // a worker of the pool, in its scheduling loop, outside of any HPX
+        // thread
+        if (hpx::threads::get_self_id_data() != nullptr ||
+            hpx::get_worker_thread_num() == static_cast<std::size_t>(-1))
         {
-            updated_off_background_thread = true;
+            updated_off_worker = true;
         }
         recorder.update(counters, parameters);
         ++updates;
@@ -264,7 +267,7 @@ void test_update_loop()
     use_tuned_scheduler(init_args);
     HPX_TEST_EQ(hpx::local::init(test_update, argc_, argv_, init_args), 0);
 
-    HPX_TEST(!updated_off_background_thread.load());
+    HPX_TEST(!updated_off_worker.load());
 
     // the loop has ended before the pool stopped, and the tuner is gone
     HPX_TEST(tuner_destroyed.load());
@@ -397,8 +400,11 @@ void test_record_entry()
     recording_file = prefix + "-default.csv";
 
     hpx::local::init_params init_args;
+    // the counts since the start: the last rows have hpx_main's run also if
+    // nothing ran in the last period
     init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler_tuner=setting",
-        "hpx.scheduler_tuner.record=" + prefix};
+        "hpx.scheduler_tuner.record=" + prefix,
+        "hpx.scheduler_tuner.columns=totals"};
     use_tuned_scheduler(init_args);
     HPX_TEST_EQ(
         hpx::local::init(test_recording_file, argc_, argv_, init_args), 0);
@@ -532,14 +538,16 @@ void test_counter_wraps()
     for (bool const totals : {false, true})
     {
         std::ostringstream out;
-        policies::recording_tuner tuner(out, period, totals, "default");
-        tuner.attach(parameters);
+        {
+            policies::recording_tuner tuner(out, period, totals, "default");
+            tuner.attach(parameters);
 
-        counters.add(0, c, max);    // 2^32 - 1 so far
-        tuner.update(counters, parameters);
-        counters.add(0, c, 10);    // wraps around to 9
-        HPX_TEST_EQ(counters.get(0, c), std::uint32_t(9));
-        tuner.update(counters, parameters);
+            counters.add(0, c, max);    // 2^32 - 1 so far
+            tuner.update(counters, parameters);
+            counters.add(0, c, 10);    // wraps around to 9
+            HPX_TEST_EQ(counters.get(0, c), std::uint32_t(9));
+            tuner.update(counters, parameters);
+        }    // the recorder has written its rows when it is destroyed
 
         auto const rows = parse_csv(out.str());
         HPX_TEST_EQ(rows.size(), std::size_t(5));    // header, 2 x 2 rows
@@ -571,10 +579,8 @@ void test_counter_wraps()
 
 ///////////////////////////////////////////////////////////////////////////////
 // A pool whose tuner has an update period can be suspended, resumed and
-// stopped while suspended (by the end of the runtime). The tuner's thread
-// waits for its next update with a timeout, which keeps the timer's threads
-// in the pool: suspending the pool ends the tuner's thread first, resuming it
-// starts the thread again.
+// stopped while suspended (by the end of the runtime): the updates stop while
+// the workers are suspended and go on once they are resumed.
 std::atomic<std::size_t> suspended_pool_updates{0};
 
 struct counting_tuner final : policies::scheduler_tuner

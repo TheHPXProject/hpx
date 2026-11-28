@@ -142,6 +142,27 @@ namespace hpx::threads::policies {
 
     namespace {
 
+        // The "null" tuner: an update every period that changes nothing
+        // and writes nothing (hpx.scheduler_tuner.period, 100 ms by
+        // default), the cost of the updates alone.
+        class null_tuner : public static_tuner
+        {
+        public:
+            explicit null_tuner(std::chrono::milliseconds const period)
+              : period_(period)
+            {
+            }
+
+            [[nodiscard]] std::chrono::milliseconds update_period()
+                const override
+            {
+                return period_;
+            }
+
+        private:
+            std::chrono::milliseconds const period_;
+        };
+
         struct tuner_registry
         {
             tuner_registry()
@@ -151,6 +172,11 @@ namespace hpx::threads::policies {
                         return make_scheduler_tuner<static_tuner>(context);
                     });
                 factories.emplace("recording", &make_recording_tuner);
+                factories.emplace(
+                    "null", [](scheduler_tuner_context const& context) {
+                        return make_scheduler_tuner<null_tuner>(context,
+                            read_period(context.get_entry("period", "100")));
+                    });
             }
 
             std::mutex mtx;
