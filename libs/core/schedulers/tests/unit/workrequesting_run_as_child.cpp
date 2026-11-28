@@ -28,7 +28,8 @@
 
 constexpr std::size_t num_tasks = 2000;
 constexpr std::uint64_t task_duration_ns = 20000;
-constexpr std::size_t max_rounds = 10;
+// how long the rounds may take before the test gives up (seconds)
+constexpr double max_time = 10.0;
 
 std::atomic<std::size_t> num_stolen(0);
 
@@ -59,12 +60,14 @@ int hpx_main()
     hpx::execution::parallel_executor exec(hint);
 
     // On a loaded machine the other workers may not get to run (or may still
-    // be backing off while idle) during a whole round, so repeat the round a
-    // few times before giving up. Without the fix for #7789 no round ever has
+    // be backing off while idle, where timed waits last whole timer ticks, as
+    // on Windows) during a whole round, so repeat the round for up to
+    // max_time before giving up. Without the fix for #7789 no round ever has
     // a stolen task.
     std::vector<hpx::future<void>> futures;
     futures.reserve(num_tasks);
-    for (std::size_t round = 0; round != max_rounds && num_stolen == 0; ++round)
+    hpx::chrono::high_resolution_timer const timer;
+    while (num_stolen == 0 && timer.elapsed() < max_time)
     {
         futures.clear();
         for (std::size_t i = 0; i != num_tasks; ++i)
