@@ -492,9 +492,38 @@ namespace hpx::threads::coroutines::detail::lx {
             //
             if (register_signal_handler)
             {
-                segv_stack.ss_sp = valloc(SEGV_STACK_SIZE);
-                segv_stack.ss_flags = 0;
-                segv_stack.ss_size = SEGV_STACK_SIZE;
+                // sigaltstack is per OS thread: one alternate stack serves
+                // every coroutine the thread runs, instead of leaking one per
+                // context. At thread exit it is disabled if still installed and
+                // freed, unless the thread still runs on it.
+                struct alt_stack
+                {
+                    alt_stack() noexcept
+                    {
+                        stack.ss_sp = valloc(SEGV_STACK_SIZE);
+                        stack.ss_flags = 0;
+                        stack.ss_size = SEGV_STACK_SIZE;
+                        if (stack.ss_sp != nullptr)
+                            sigaltstack(&stack, nullptr);
+                    }
+
+                    ~alt_stack()
+                    {
+                        stack_t current{};
+                        if (sigaltstack(nullptr, &current) == 0 &&
+                            current.ss_sp == stack.ss_sp)
+                        {
+                            stack_t disable{};
+                            disable.ss_flags = SS_DISABLE;
+                            if (sigaltstack(&disable, nullptr) != 0)
+                                return;
+                        }
+                        std::free(stack.ss_sp);
+                    }
+
+                    stack_t stack;
+                };
+                thread_local alt_stack const segv_stack;
 
                 std::memset(&action, '\0', sizeof(action));
                 // a second fault while printing the diagnostics ends the
@@ -502,7 +531,6 @@ namespace hpx::threads::coroutines::detail::lx {
                 action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
                 action.sa_sigaction = &sigsegv_handler;
 
-                sigaltstack(&segv_stack, nullptr);
                 sigemptyset(&action.sa_mask);
                 sigaddset(&action.sa_mask, SIGSEGV);
                 sigaction(SIGSEGV, &action, nullptr);
@@ -555,7 +583,6 @@ namespace hpx::threads::coroutines::detail::lx {
 #if defined(HPX_HAVE_STACKOVERFLOW_DETECTION) &&                               \
     !defined(HPX_HAVE_ADDRESS_SANITIZER)
         struct sigaction action;
-        stack_t segv_stack;
 #endif
     };
 
