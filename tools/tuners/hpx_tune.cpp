@@ -160,7 +160,7 @@ namespace {
             hpx_tune::verify_result result;
             try
             {
-                result = a.verify(verification);
+                result = (*a.verify)(verification);
             }
             catch (std::exception const& e)
             {

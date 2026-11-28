@@ -62,7 +62,7 @@ namespace {
         out << text;
     }
 
-    int check(std::string const& file, std::string const& more = "")
+    int run_check(std::string const& file, std::string const& more = "")
     {
         return run_tool("--idle --check " + in_quotes(file) + more);
     }
@@ -109,7 +109,7 @@ int main()
                  "local-priority-fifo --configuration "
                  "local-priority-tuned-fifo:static --output " +
             in_quotes(any_size)) == 0);
-    steps.add("1: the tool's own file, checked", check(any_size) == 0);
+    steps.add("1: the tool's own file, checked", run_check(any_size) == 0);
 
     // 2: the tool's file with rows of one pool size only: the pool of that
     // size gets its row, with the cap measured for it, the other the plain
@@ -122,7 +122,7 @@ int main()
             in_quotes(by_size)) == 0);
     steps.add("2: rows of one pool size, with a cap",
         read_file(by_size).find("fast_idle_cap_time") != std::string::npos);
-    steps.add("2: rows of one pool size, checked", check(by_size) == 0);
+    steps.add("2: rows of one pool size, checked", run_check(by_size) == 0);
 
     // 3: written by hand, setting by setting: the longest step only in the
     // row for any size, the spin and the cap only in the row of one worker
@@ -134,7 +134,7 @@ int main()
         "[hpx.idle_tuning.local-priority-fifo.none.1]\n"
         "min_idle_backoff_time = 70\n"
         "fast_idle_cap_time = 900\n");
-    steps.add("3: setting by setting, checked", check(partial) == 0);
+    steps.add("3: setting by setting, checked", run_check(partial) == 0);
 
     // 4: written by hand, invalid values: ignored by the runtime and by the
     // check alike
@@ -143,14 +143,14 @@ int main()
         "[hpx.idle_tuning.local-priority-fifo.none]\n"
         "max_idle_backoff_time = -5\n"
         "min_idle_backoff_time = many\n");
-    steps.add("4: invalid values, checked", check(invalid) == 0);
+    steps.add("4: invalid values, checked", run_check(invalid) == 0);
 
     // 5: the children run with another longest step than the file's row
     // says: the check has to fail, on that value (not because a child
     // couldn't start)
     std::string const report = directory + "/idle_e2e_must_fail.json";
     steps.add("5: another value than the file says, the check fails",
-        check(any_size,
+        run_check(any_size,
             " --check-ini=hpx.idle_tuning.local-priority-fifo.none."
             "max_idle_backoff_time=12345 --report " +
                 in_quotes(report)) != 0);
@@ -161,7 +161,7 @@ int main()
     // 6: the same for the cap of the fast idle rounds, a setting of the pool
     std::string const cap_report = directory + "/idle_e2e_cap_must_fail.json";
     steps.add("6: another cap than the file says, the check fails",
-        check(by_size,
+        run_check(by_size,
             " --check-ini=hpx.idle_tuning.local-priority-fifo.none.1."
             "fast_idle_cap_time=4321 --report " +
                 in_quotes(cap_report)) != 0);

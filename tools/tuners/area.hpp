@@ -127,8 +127,6 @@ namespace hpx_tune {
 // nullptr}); every member is given, as some compilers warn about missing
 // initializers of an aggregate.
 #define HPX_TUNE_REGISTER_AREA(id, ...)                                        \
-    namespace {                                                                \
-        hpx_tune::area_registrar const hpx_tune_area_registrar_##id(           \
-            __VA_ARGS__);                                                      \
-    }                                                                          \
+    static hpx_tune::area_registrar const hpx_tune_area_registrar_##id(        \
+        __VA_ARGS__);                                                          \
     /**/

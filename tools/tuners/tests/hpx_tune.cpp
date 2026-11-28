@@ -10,12 +10,12 @@
 // file is known to be accepted, the second with HPX's ini reader alone (the
 // runtime is started once per process). A file has to hold the host's
 // fingerprint and one idle section per configuration, for pools of any size
-// or per pool size asked for, with valid backoff times. The first run writes a report too (--report), which
-// has to hold the fingerprint and the idle area's measurements. The test
-// checks the form of the files, not whether the settings are good for the
-// machine. The tool's --check of the first file and of a file without a
-// fingerprint has to succeed, of a missing file and together with --output
-// to fail.
+// or per pool size asked for, with valid backoff times. The first run writes a
+// report too (--report), which has to hold the fingerprint and the idle area's
+// measurements. The test checks the form of the files, not whether the
+// settings are good for the machine. The tool's --check of the first file and
+// of a file without a fingerprint has to succeed, of a missing file and
+// together with --output to fail.
 //
 // HPX_TUNE_EXECUTABLE and HPX_TUNE_TEST_DIRECTORY are set by CMake.
 
@@ -153,12 +153,13 @@ namespace {
     {
         check_fingerprint();
 
-        check_idle_section("hpx.idle_tuning.local-priority-lifo.static.2");
+        check_idle_section(
+            "hpx.idle_tuning.local-priority-tuned-fifo.static.2");
         HPX_TEST_EQ(entry("hpx.idle_tuning.local-priority-fifo.none.2."
                           "min_idle_backoff_time"),
             std::string());
         // a pool size asked for: no section for pools of any size
-        HPX_TEST_EQ(entry("hpx.idle_tuning.local-priority-lifo.static."
+        HPX_TEST_EQ(entry("hpx.idle_tuning.local-priority-tuned-fifo.static."
                           "min_idle_backoff_time"),
             std::string());
     }
@@ -254,7 +255,7 @@ int main(int argc, char* argv[])
     // the idle area alone, with an explicit configuration and pool size
     HPX_TEST_EQ(
         run_tool("--idle --repeats 3 --configuration "
-                 "local-priority-lifo:static --pool-size 2 --output \"" +
+                 "local-priority-tuned-fifo:static --pool-size 2 --output \"" +
             explicit_file + "\""),
         0);
     {

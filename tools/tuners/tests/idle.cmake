@@ -25,9 +25,9 @@ target_compile_definitions(
 
 add_hpx_unit_test("tools.tuners" hpx_tune)
 
-# The idle area end to end: hpx_tune --check of
-# files the tool wrote and of files written by hand, the pools' idle settings
-# read back by its children: tests.unit.tools.tuners.hpx_tune_idle_end_to_end
+# The idle area end to end: hpx_tune --check of files the tool wrote and of
+# files written by hand, the pools' idle settings read back by its children:
+# tests.unit.tools.tuners.hpx_tune_idle_end_to_end
 
 add_hpx_executable(
   hpx_tune_idle_end_to_end_test INTERNAL_FLAGS
