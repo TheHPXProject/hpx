@@ -71,6 +71,37 @@ namespace hpx::parcelset {
 
     namespace {
 
+        // the endpoint of 'pp' with what its parcelport can do (published
+        // with it, see locality_capabilities)
+        locality endpoint_of(parcelport const& pp)
+        {
+            locality l = pp.here();
+
+            locality_capabilities caps;
+            if (pp.allow_zero_copy_receive_optimizations())
+            {
+                caps.flags |= locality_capabilities::zero_copy_receive;
+            }
+            if (device_conduit const* conduit = get_device_conduit();
+                conduit != nullptr)
+            {
+                caps.conduit = conduit->name();
+
+                // host chunks the conduit moves may arrive after the parcel
+                // was de-serialized, as zero-copy chunks do: only where this
+                // parcelport receives zero-copy chunks, so that an object
+                // that reads its data while it is loaded sees it where it
+                // did without the conduit
+                if (conduit->moves_host_memory() && pp.conduit_host_chunks() &&
+                    pp.allow_zero_copy_receive_optimizations())
+                {
+                    caps.flags |= locality_capabilities::conduit_host_chunks;
+                }
+            }
+            l.set_capabilities(HPX_MOVE(caps));
+            return l;
+        }
+
         ///////////////////////////////////////////////////////////////////////////
         // these are the errors a send reports if the destination went away
         bool is_peer_gone_error(std::error_code const& ec)
@@ -247,6 +278,9 @@ namespace hpx::parcelset {
 
             // the conduit moving device memory below the parcelports
             detail::init_device_conduit(cfg);
+
+            // the endpoints name the conduit and what it receives
+            update_endpoints();
         }
     }
 
@@ -510,7 +544,7 @@ namespace hpx::parcelset {
         // add the endpoint of the new parcelport
         HPX_ASSERT(pp->type() == pp->here().type());
         if (priority > 0)
-            endpoints_[pp->type()] = pp->here();
+            endpoints_[pp->type()] = endpoint_of(*pp);
     }
 
     void parcelhandler::update_endpoints()
@@ -520,7 +554,7 @@ namespace hpx::parcelset {
             if (pp.first > 0 && pp.second)
             {
                 HPX_ASSERT(pp.second->type() == pp.second->here().type());
-                endpoints_[pp.second->type()] = pp.second->here();
+                endpoints_[pp.second->type()] = endpoint_of(*pp.second);
             }
         }
     }
@@ -588,6 +622,8 @@ namespace hpx::parcelset {
         {
             conduit->locality_removed(
                 naming::get_locality_id_from_gid(gid), forced);
+            detail::forget_destination_capabilities(
+                naming::get_locality_id_from_gid(gid));
         }
 
         agas::remove_resolved_locality(gid);
@@ -726,6 +762,10 @@ namespace hpx::parcelset {
         naming::gid_type const& dest_gid)
     {
         endpoints_type const& dest_endpoints = agas::resolve_locality(dest_gid);
+
+        // what the destination's endpoints can do, for the device conduit
+        detail::record_destination_capabilities(
+            naming::get_locality_id_from_gid(dest_gid), dest_endpoints);
 
         for (auto& [idx, pp] : pports_)
         {
@@ -1736,9 +1776,17 @@ namespace hpx::parcelset {
         ini_defs.emplace_back(
             "array_optimization = ${HPX_PARCEL_ARRAY_OPTIMIZATION:1}");
         // moves zero-copy chunks of device memory between localities, see
-        // hpx::parcelset::device_conduit
+        // hpx::parcelset::device_conduit ('auto': UCX where compiled in,
+        // unless HPX uses MPI)
         ini_defs.emplace_back(
-            "device_conduit = ${HPX_PARCEL_DEVICE_CONDUIT:none}");
+            "device_conduit = ${HPX_PARCEL_DEVICE_CONDUIT:auto}");
+        // also host chunks of at least 'conduit_host_threshold' bytes go
+        // through a device conduit that moves host memory (per parcelport,
+        // see hpx::parcelset::locality_capabilities)
+        ini_defs.emplace_back(
+            "conduit_host_chunks = ${HPX_PARCEL_CONDUIT_HOST_CHUNKS:1}");
+        ini_defs.emplace_back("conduit_host_threshold = "
+                              "${HPX_PARCEL_CONDUIT_HOST_THRESHOLD:1048576}");
         ini_defs.emplace_back(
             "zero_copy_optimization = ${HPX_PARCEL_ZERO_COPY_OPTIMIZATION:"
             "$[hpx.parcel.array_optimization]}");
@@ -1747,6 +1795,7 @@ namespace hpx::parcelset {
                               "$[hpx.parcel.zero_copy_optimization]}");
         ini_defs.emplace_back(
             "async_serialization = ${HPX_PARCEL_ASYNC_SERIALIZATION:1}");
+        ini_defs.emplace_back("fast_path = ${HPX_PARCEL_FAST_PATH:0}");
 #if defined(HPX_HAVE_PARCEL_COALESCING)
         ini_defs.emplace_back(
             "message_handlers = ${HPX_PARCEL_MESSAGE_HANDLERS:1}");

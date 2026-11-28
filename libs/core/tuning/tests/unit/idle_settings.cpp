@@ -1,0 +1,291 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#include <hpx/config.hpp>
+#include <hpx/modules/testing.hpp>
+#include <hpx/modules/tuning.hpp>
+
+#include <hpx/hpx_main.hpp>
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace tuning = hpx::tuning;
+
+namespace {
+
+    tuning::summary at(double const median)
+    {
+        tuning::summary s;
+        s.count = 1;
+        s.min = s.q1 = s.median = s.q3 = s.p90 = s.max = median;
+        return s;
+    }
+
+    // timed waits of 1, 2, 4 ... 1024 us that last at least the given time
+    std::vector<tuning::timed_wait> waits(double const shortest)
+    {
+        std::vector<tuning::timed_wait> w;
+        for (double r = 1.0; r <= 1024.0; r *= 2.0)
+            w.push_back(tuning::timed_wait{r, at(r < shortest ? shortest : r)});
+        return w;
+    }
+
+    tuning::tuned_setting const& find(
+        std::vector<tuning::tuned_setting> const& s, std::string const& key)
+    {
+        for (auto const& setting : s)
+        {
+            if (setting.key == key)
+                return setting;
+        }
+        HPX_TEST_MSG(false, key.c_str());
+        return s.front();
+    }
+}    // namespace
+
+// a Linux timer slack of about 55 us and a wake cost of 18 us: the spin
+// is the shortest sleep, the longest step stays the default
+void test_linux_like()
+{
+    tuning::idle_measurements m;
+    m.timed_waits = waits(55.2);
+    m.wake.asleep_us = at(22.0);
+    m.wake.spinning_us = at(4.0);
+
+    HPX_TEST_EQ(tuning::shortest_sleep_us(m.timed_waits), 55.2);
+    HPX_TEST_EQ(tuning::wake_cost_us(m.wake), 18.0);
+
+    auto const s = tuning::derive_idle_settings(m);
+    HPX_TEST_EQ(find(s, "hpx.min_idle_backoff_time").value, std::string("55"));
+    HPX_TEST(!find(s, "hpx.min_idle_backoff_time").is_default);
+    HPX_TEST_EQ(
+        find(s, "hpx.max_idle_backoff_time").value, std::string("1000"));
+    HPX_TEST(find(s, "hpx.max_idle_backoff_time").is_default);
+}
+
+// Windows: every timed wait lasts a millisecond or more, longer than the
+// default longest step (a coarse timer); the longest step grows to the
+// shortest sleep rounded up to whole milliseconds, the spin stays the default, as a notification wakes a
+// sleeping worker long before its timed wait would end
+void test_windows_like()
+{
+    tuning::idle_measurements m;
+    m.timed_waits = waits(1100.4);
+    m.wake.asleep_us = at(30.0);
+    m.wake.spinning_us = at(1.0);
+
+    auto const s = tuning::derive_idle_settings(m);
+    HPX_TEST_EQ(
+        find(s, "hpx.max_idle_backoff_time").value, std::string("2000"));
+    HPX_TEST(find(s, "hpx.max_idle_backoff_time").reason.find("rounded") !=
+        std::string::npos);
+    HPX_TEST_EQ(find(s, "hpx.min_idle_backoff_time").value, std::string("50"));
+    HPX_TEST(find(s, "hpx.min_idle_backoff_time").is_default);
+    HPX_TEST(find(s, "hpx.min_idle_backoff_time").reason.find("coarse") !=
+        std::string::npos);
+}
+
+// the 15.6 ms tick of Windows' default timer, and a wake cost of 108 us as
+// measured on a 32 core Windows machine
+void test_windows_timer_tick()
+{
+    tuning::idle_measurements m;
+    m.timed_waits = waits(15821.5);
+    m.wake.asleep_us = at(110.2);
+    m.wake.spinning_us = at(1.8);
+
+    auto const s = tuning::derive_idle_settings(m);
+    HPX_TEST_EQ(
+        find(s, "hpx.max_idle_backoff_time").value, std::string("16000"));
+    HPX_TEST_EQ(find(s, "hpx.min_idle_backoff_time").value, std::string("50"));
+    // the reason records the wake cost
+    HPX_TEST(find(s, "hpx.min_idle_backoff_time").reason.find("108.4") !=
+        std::string::npos);
+    // no timer resolution known: the reason names none
+    HPX_TEST(
+        find(s, "hpx.max_idle_backoff_time").reason.find("timer resolution") ==
+        std::string::npos);
+}
+
+// the timer resolution the waits were measured under is named in the
+// longest step's reason, and changes no value
+void test_timer_resolution_in_reason()
+{
+    tuning::idle_measurements m;
+    m.timed_waits = waits(15821.5);
+    m.wake.asleep_us = at(110.2);
+    m.wake.spinning_us = at(1.8);
+    m.timer_resolution_us = 15625.0;
+
+    auto const s = tuning::derive_idle_settings(m);
+    HPX_TEST_EQ(
+        find(s, "hpx.max_idle_backoff_time").value, std::string("16000"));
+    HPX_TEST(find(s, "hpx.max_idle_backoff_time")
+                 .reason.find("under a timer resolution of 15625.0 us") !=
+        std::string::npos);
+}
+
+// a shortest sleep of exactly the default longest step is not a coarse
+// timer: the spin is the shortest sleep
+void test_sleep_at_longest_step()
+{
+    tuning::idle_measurements m;
+    m.timed_waits = waits(1000.0);
+    m.wake.asleep_us = at(30.0);
+    m.wake.spinning_us = at(1.0);
+
+    auto const s = tuning::derive_idle_settings(m);
+    HPX_TEST_EQ(
+        find(s, "hpx.min_idle_backoff_time").value, std::string("1000"));
+}
+
+// a wake costing more than the shortest sleep lengthens the spin
+void test_expensive_wake()
+{
+    tuning::idle_measurements m;
+    m.timed_waits = waits(50.0);
+    m.wake.asleep_us = at(130.0);
+    m.wake.spinning_us = at(10.0);
+
+    auto const s = tuning::derive_idle_settings(m);
+    HPX_TEST_EQ(find(s, "hpx.min_idle_backoff_time").value, std::string("120"));
+}
+
+// without measurements both settings keep their defaults and say why
+void test_no_measurements()
+{
+    auto const s = tuning::derive_idle_settings(tuning::idle_measurements{});
+    HPX_TEST_EQ(find(s, "hpx.min_idle_backoff_time").value, std::string("50"));
+    HPX_TEST(find(s, "hpx.min_idle_backoff_time").is_default);
+    HPX_TEST_EQ(
+        find(s, "hpx.max_idle_backoff_time").value, std::string("1000"));
+    HPX_TEST(find(s, "hpx.max_idle_backoff_time").is_default);
+    HPX_TEST(!find(s, "hpx.min_idle_backoff_time").reason.empty());
+}
+
+// a child's workers: count of them at the given time of a run, in us
+std::vector<double> workers(std::size_t const count, double const run_us)
+{
+    return std::vector<double>(count, run_us);
+}
+
+// the workers of both lists
+std::vector<double> joined(std::vector<double> a, std::vector<double> b)
+{
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+
+// 40 workers on two sockets of 20 cores: the low state's p90 is 939 us; the
+// first worker of each domain runs 1946 us and doesn't count; three of five
+// children are in the high state (1400 us) and one more in the low state
+void test_cap_two_states()
+{
+    std::vector<double> const low =
+        joined(workers(38, 939.0), workers(2, 1946.0));
+    std::vector<double> const high = workers(40, 1400.0);
+    std::vector<double> const low2 =
+        joined(workers(38, 950.0), workers(2, 1900.0));
+
+    auto const c = tuning::derive_idle_cap({high, low2, low, high, high});
+    HPX_TEST_EQ(c.setting.key, std::string("hpx.fast_idle_cap_time"));
+    HPX_TEST_EQ(c.setting.value, std::string("1033"));
+    HPX_TEST(!c.setting.is_default);
+    HPX_TEST_EQ(c.low_child, std::size_t(2));
+    HPX_TEST_EQ(c.other_state, std::size_t(3));
+    HPX_TEST_EQ(c.child_p90_us.size(), std::size_t(5));
+    HPX_TEST_EQ(c.child_p90_us[2], 939.0);
+    HPX_TEST_EQ(c.child_p90_us[0], 1400.0);
+    // the cap sits between the states
+    HPX_TEST_LT(939.0, std::stod(c.setting.value));
+    HPX_TEST_LT(std::stod(c.setting.value), 1126.0);
+    HPX_TEST(c.setting.reason.find("3 in a slower state") != std::string::npos);
+    HPX_TEST_EQ(c.setting.reason.substr(0, 14), std::string("1.1 x 939.0 us"));
+}
+
+// 20 workers of one socket at 880 us: about 970 us
+void test_cap_one_socket()
+{
+    auto const c =
+        tuning::derive_idle_cap({workers(20, 880.0), workers(20, 1381.0)});
+    HPX_TEST_EQ(c.setting.value, std::string("968"));
+    HPX_TEST_EQ(c.other_state, std::size_t(1));
+}
+
+// a machine without a second state: every low-state run stays uncut
+void test_cap_one_state()
+{
+    auto const c = tuning::derive_idle_cap(
+        {joined(workers(16, 284.0), workers(1, 286.0)), workers(17, 281.0)});
+    HPX_TEST_EQ(c.setting.value, std::string("309"));
+    HPX_TEST_LT(286.0, std::stod(c.setting.value));
+    HPX_TEST_EQ(c.low_child, std::size_t(1));
+    HPX_TEST_EQ(c.other_state, std::size_t(0));
+    HPX_TEST(c.setting.reason.find("slower state") == std::string::npos);
+}
+
+// cores of two kinds: the p90 is the slow cores', the fast cores are never
+// cut
+void test_cap_two_kinds_of_cores()
+{
+    auto const c = tuning::derive_idle_cap(
+        {joined(workers(10, 148.0), workers(10, 417.0))});
+    HPX_TEST_EQ(c.setting.value, std::string("459"));
+}
+
+// another margin
+void test_cap_margin()
+{
+    tuning::idle_cap_options options;
+    options.margin = 1.5;
+    auto const c = tuning::derive_idle_cap(
+        {workers(4, 100.0), workers(4, 140.0), workers(4, 160.0)}, options);
+    HPX_TEST_EQ(c.setting.value, std::string("150"));
+    HPX_TEST_EQ(c.other_state, std::size_t(1));
+}
+
+// without a measured run: no cap, and why
+void test_cap_no_runs()
+{
+    auto const none = tuning::derive_idle_cap({});
+    HPX_TEST_EQ(none.setting.value, std::string("0"));
+    HPX_TEST(none.setting.is_default);
+    HPX_TEST_EQ(none.low_child, std::size_t(0));
+    HPX_TEST(!none.setting.reason.empty());
+
+    auto const empty = tuning::derive_idle_cap({{}, {}});
+    HPX_TEST_EQ(empty.setting.value, std::string("0"));
+    HPX_TEST(empty.setting.is_default);
+    HPX_TEST_EQ(empty.low_child, std::size_t(2));
+    HPX_TEST(empty.setting.reason != none.setting.reason);
+
+    // a child without runs doesn't count as the low state
+    auto const one = tuning::derive_idle_cap({{}, workers(2, 500.0)});
+    HPX_TEST_EQ(one.setting.value, std::string("550"));
+    HPX_TEST_EQ(one.low_child, std::size_t(1));
+    HPX_TEST_EQ(one.other_state, std::size_t(0));
+}
+
+int main()
+{
+    test_cap_two_states();
+    test_cap_one_socket();
+    test_cap_one_state();
+    test_cap_two_kinds_of_cores();
+    test_cap_margin();
+    test_cap_no_runs();
+
+    test_linux_like();
+    test_windows_like();
+    test_windows_timer_tick();
+    test_timer_resolution_in_reason();
+    test_sleep_at_longest_step();
+    test_expensive_wake();
+    test_no_measurements();
+    return hpx::util::report_errors();
+}
