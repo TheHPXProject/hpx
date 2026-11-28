@@ -496,8 +496,13 @@ namespace {
         HPX_TEST(
             !test::send_optimistic(test::archive_flags(true, true), save_big));
 
-        // copied into the archive in either pass
-        HPX_TEST(!test::send_optimistic(test::archive_flags(true), save_small));
+        // copied into the archive in either pass (no vector of int is below
+        // a threshold of sizeof(int) or less)
+        if (HPX_ZERO_COPY_SERIALIZATION_THRESHOLD > sizeof(int))
+        {
+            HPX_TEST(
+                !test::send_optimistic(test::archive_flags(true), save_small));
+        }
         HPX_TEST(!test::send_optimistic(test::archive_flags(true), save_empty));
     }
 }    // namespace
