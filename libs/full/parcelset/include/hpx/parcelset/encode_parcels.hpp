@@ -23,6 +23,7 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/timing.hpp>
 
+#include <hpx/parcelset/detail/call_for_each.hpp>
 #include <hpx/parcelset/device_conduit.hpp>
 #include <hpx/parcelset/parcel.hpp>
 #include <hpx/parcelset/parcelset_fwd.hpp>
@@ -227,13 +228,17 @@ namespace hpx::parcelset {
                         pp.get_zero_copy_serialization_threshold());
 
                     // the conduit keeps the parcels (and the memory they
-                    // refer to) alive until it has sent their device data
+                    // refer to) alive until it has sent their data, and the
+                    // parcels' write handlers wait for it (call_for_each)
                     if (archive.enable_device_transport())
                     {
+                        buffer.conduit_sends_ =
+                            std::make_shared<detail::conduit_sends>();
                         detail::attach_device_conduit_sender(archive,
                             destination,
-                            std::make_shared<std::vector<parcel>>(
-                                ps, ps + parcels_sent));
+                            std::make_shared<detail::conduit_keep_alive>(
+                                std::vector<parcel>(ps, ps + parcels_sent),
+                                buffer.conduit_sends_));
                     }
 
                     if (num_parcels != static_cast<std::size_t>(-1))

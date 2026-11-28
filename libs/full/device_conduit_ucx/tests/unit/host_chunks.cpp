@@ -29,11 +29,14 @@
 #include <hpx/include/performance_counters.hpp>
 #endif
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <numeric>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -211,6 +214,39 @@ void echo_many(hpx::id_type const& target, std::size_t const calls)
 }
 HPX_PLAIN_ACTION(echo_many)
 
+// the write handler of a parcel whose argument the conduit moves runs once
+// the conduit has sent it (the handler may release the argument's memory);
+// the handler may run on a thread of the parcelport or of the conduit
+void test_write_handler_after_conduit(hpx::id_type const& id)
+{
+    auto const* conduit = hpx::parcelset::get_device_conduit();
+    std::uint64_t const before = settled_chunks(0).first;
+
+    auto const sent = std::make_shared<std::atomic<std::uint64_t>>(0);
+    auto const called = std::make_shared<std::atomic<bool>>(false);
+    std::size_t const count = (std::size_t(4) << 20) / sizeof(int);
+    hpx::post_cb<echo_action>(
+        id,
+        [sent, called, conduit](
+            std::error_code const& ec, hpx::parcelset::parcel const&) {
+            HPX_TEST(!ec);
+            sent->store(conduit->statistics().chunks_sent);
+            called->store(true);
+        },
+        pattern(count, 3), count, 3);
+
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!called->load() && std::chrono::steady_clock::now() < deadline)
+    {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    HPX_TEST(called->load());
+
+    // the argument's chunk is counted when the handler runs
+    HPX_TEST_LT(before, sent->load());
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
@@ -280,6 +316,7 @@ int hpx_main()
         HPX_TEST_EQ(
             remote_after.second - remote_before.second, std::uint64_t(3));
 
+        test_write_handler_after_conduit(id);
     }
 
     // many calls in flight, all localities calling all others
