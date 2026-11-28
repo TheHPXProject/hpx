@@ -26,14 +26,15 @@
 namespace hpx_tune {
 
     // the idle area's command line options (--configuration, --pool-size,
-    // --idle-runs, --check-ini)
+    // --idle-runs, --idle-uncapped-runs, --check-ini)
     hpx::program_options::options_description idle_options();
 
     // Measure and derive the idle settings (phases 2 to 4 of the design)
     // for the configurations given on the command line (default: the
     // default scheduler), for the pool sizes given there, or else for pools
     // of any size; the cap for the pool sizes given there, or else for the
-    // machine's whole domains.
+    // machine's whole domains, where the pool has a slower state (a cap of 0,
+    // with its reason, where it has none).
     area_result tune_idle(area_context const& context);
 
     // Check a written file (hpx_tune --check): for each scheduler and tuner
