@@ -88,7 +88,30 @@ std::pair<std::uint64_t, std::uint64_t> conduit_chunks()
     auto const s = conduit->statistics();
     return {s.chunks_sent, s.chunks_received};
 }
-HPX_PLAIN_ACTION(conduit_chunks)
+
+// the conduit's statistics once its sends are counted: a send is counted in
+// its completion, which runs deferred and may run after the call that
+// started it has returned; waits (at most 10 s) until the chunks sent reach
+// 'at_least' and the statistics stay the same for a moment
+std::pair<std::uint64_t, std::uint64_t> settled_chunks(
+    std::uint64_t const at_least)
+{
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    auto last = conduit_chunks();
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        auto const next = conduit_chunks();
+        if (next == last && next.first >= at_least)
+        {
+            break;
+        }
+        last = next;
+    }
+    return last;
+}
+HPX_PLAIN_ACTION(settled_chunks)
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
 // a performance counter of the conduit on this locality, e.g. 'count' and
@@ -106,6 +129,8 @@ std::uint64_t conduit_counter(
 // the counters show the conduit's statistics (no data moves meanwhile)
 void check_counters()
 {
+    // the sends of the calls before are counted
+    (void) settled_chunks(0);
     auto const s = hpx::parcelset::get_device_conduit()->statistics();
     HPX_TEST_EQ(conduit_counter("count", "sent"), s.chunks_sent);
     HPX_TEST_EQ(conduit_counter("count", "received"), s.chunks_received);
@@ -207,16 +232,18 @@ int hpx_main()
             wait_for_host_chunks(hpx::naming::get_locality_id_from_id(id)));
         HPX_TEST(wait_for_host_chunks_action()(id, hpx::get_locality_id()));
 
-        // below the threshold: through the parcelport
-        auto const before = conduit_chunks();
-        auto const remote_before = conduit_chunks_action()(id);
+        // below the threshold: through the parcelport (the sends of the
+        // checks above counted first)
+        auto const before = settled_chunks(0);
+        auto const remote_before = settled_chunks_action()(id, 0);
         {
             std::size_t const count = threshold / sizeof(int) / 4;
             HPX_TEST(echo_action()(id, pattern(count, 7), count, 7) ==
                 pattern(count, 8));
         }
-        HPX_TEST(conduit_chunks() == before);
-        HPX_TEST(conduit_chunks_action()(id) == remote_before);
+        HPX_TEST(settled_chunks(before.first) == before);
+        HPX_TEST(
+            settled_chunks_action()(id, remote_before.first) == remote_before);
 
         // at or above it: through the conduit, the argument and the result
         for (std::size_t count :
@@ -244,13 +271,15 @@ int hpx_main()
 
         // three arguments sent and three results received here, the other
         // way round there
-        auto const after = conduit_chunks();
-        auto const remote_after = conduit_chunks_action()(id);
+        auto const after = settled_chunks(before.first + 3);
+        auto const remote_after =
+            settled_chunks_action()(id, remote_before.first + 3);
         HPX_TEST_EQ(after.first - before.first, std::uint64_t(3));
         HPX_TEST_EQ(after.second - before.second, std::uint64_t(3));
         HPX_TEST_EQ(remote_after.first - remote_before.first, std::uint64_t(3));
         HPX_TEST_EQ(
             remote_after.second - remote_before.second, std::uint64_t(3));
+
     }
 
     // many calls in flight, all localities calling all others
