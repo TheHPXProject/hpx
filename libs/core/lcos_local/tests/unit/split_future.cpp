@@ -12,6 +12,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -273,6 +274,129 @@ void test_split_invalid_future()
     }
 }
 
+void test_split_shared_future_overloads(bool use_ready)
+{
+    std::string const s0 =
+        "hpx_shared_future_non_sso_string_payload_alpha_0123456789";
+    std::string const s1 =
+        "hpx_shared_future_non_sso_string_payload_bravo_0123456789";
+
+    auto make_shared = [use_ready](auto fn) {
+        if (use_ready)
+        {
+            return hpx::make_ready_future(fn()).share();
+        }
+        return hpx::async(hpx::launch::deferred, HPX_MOVE(fn)).share();
+    };
+
+    // 1. hpx::tuple overload
+    {
+        auto sf = make_shared([&]() { return hpx::make_tuple(s0, s1); });
+        auto sf_copy = sf;
+        auto split = hpx::split_future(HPX_MOVE(sf_copy));
+
+        HPX_TEST_EQ(hpx::get<0>(split).get(), s0);
+        HPX_TEST_EQ(hpx::get<1>(split).get(), s1);
+        HPX_TEST_EQ(hpx::get<0>(sf.get()), s0);
+        HPX_TEST_EQ(hpx::get<1>(sf.get()), s1);
+    }
+
+#if defined(HPX_DATASTRUCTURES_HAVE_ADAPT_STD_TUPLE)
+    // 2. std::tuple overload
+    {
+        auto sf = make_shared([&]() { return std::make_tuple(s0, s1); });
+        auto sf_copy = sf;
+        auto split = hpx::split_future(HPX_MOVE(sf_copy));
+
+        HPX_TEST_EQ(std::get<0>(split).get(), s0);
+        HPX_TEST_EQ(std::get<1>(split).get(), s1);
+        HPX_TEST_EQ(std::get<0>(sf.get()), s0);
+        HPX_TEST_EQ(std::get<1>(sf.get()), s1);
+    }
+#endif
+
+    // 3. std::pair overload
+    {
+        auto sf = make_shared([&]() { return std::make_pair(s0, s1); });
+        auto sf_copy = sf;
+        auto split = hpx::split_future(HPX_MOVE(sf_copy));
+
+        HPX_TEST_EQ(split.first.get(), s0);
+        HPX_TEST_EQ(split.second.get(), s1);
+        HPX_TEST_EQ(sf.get().first, s0);
+        HPX_TEST_EQ(sf.get().second, s1);
+    }
+
+    // 4. std::array overload
+    {
+        auto sf =
+            make_shared([&]() { return std::array<std::string, 2>{{s0, s1}}; });
+        auto sf_copy = sf;
+        auto split = hpx::split_future(HPX_MOVE(sf_copy));
+
+        HPX_TEST_EQ(split[0].get(), s0);
+        HPX_TEST_EQ(split[1].get(), s1);
+        HPX_TEST_EQ(sf.get()[0], s0);
+        HPX_TEST_EQ(sf.get()[1], s1);
+    }
+
+    // 5. std::vector overload
+    {
+        auto sf =
+            make_shared([&]() { return std::vector<std::string>{s0, s1}; });
+        auto sf_copy = sf;
+        auto split = hpx::split_future(HPX_MOVE(sf_copy), 2);
+
+        HPX_TEST_EQ(split[0].get(), s0);
+        HPX_TEST_EQ(split[1].get(), s1);
+        HPX_TEST_EQ(sf.get()[0], s0);
+        HPX_TEST_EQ(sf.get()[1], s1);
+    }
+}
+
+void test_split_shared_future_async()
+{
+    std::string const s0 =
+        "hpx_shared_future_non_sso_string_payload_async_0123456789";
+    std::string const s1 =
+        "hpx_shared_future_non_sso_string_payload_async_9876543210";
+
+    hpx::shared_future<hpx::tuple<std::string, std::string>> sf =
+        hpx::async([&]() {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(50));
+            return hpx::make_tuple(s0, s1);
+        });
+
+    auto sf_copy1 = sf;
+    auto sf_copy2 = sf;
+    auto split1 = hpx::split_future(HPX_MOVE(sf_copy1));
+    auto split2 = hpx::split_future(HPX_MOVE(sf_copy2));
+
+    HPX_TEST_EQ(hpx::get<0>(split1).get(), s0);
+    HPX_TEST_EQ(hpx::get<1>(split1).get(), s1);
+    HPX_TEST_EQ(hpx::get<0>(split2).get(), s0);
+    HPX_TEST_EQ(hpx::get<1>(split2).get(), s1);
+    HPX_TEST_EQ(hpx::get<0>(sf.get()), s0);
+    HPX_TEST_EQ(hpx::get<1>(sf.get()), s1);
+}
+
+void test_split_move_only_future()
+{
+    auto f_tup = hpx::make_ready_future(
+        hpx::make_tuple(std::make_unique<int>(7), std::make_unique<int>(11)));
+    auto split_tup = hpx::split_future(HPX_MOVE(f_tup));
+    HPX_TEST_EQ(*hpx::get<0>(split_tup).get(), 7);
+    HPX_TEST_EQ(*hpx::get<1>(split_tup).get(), 11);
+
+    std::vector<std::unique_ptr<int>> vec;
+    vec.push_back(std::make_unique<int>(13));
+    vec.push_back(std::make_unique<int>(17));
+    auto f_vec = hpx::make_ready_future(HPX_MOVE(vec));
+    auto split_vec = hpx::split_future(HPX_MOVE(f_vec), 2);
+    HPX_TEST_EQ(*split_vec[0].get(), 13);
+    HPX_TEST_EQ(*split_vec[1].get(), 17);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
@@ -293,6 +417,11 @@ int hpx_main()
     test_split_future_vector();
 
     test_split_invalid_future();
+
+    test_split_shared_future_overloads(true);
+    test_split_shared_future_overloads(false);
+    test_split_shared_future_async();
+    test_split_move_only_future();
 
     hpx::local::finalize();
     return hpx::util::report_errors();

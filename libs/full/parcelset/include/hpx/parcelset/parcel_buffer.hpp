@@ -15,10 +15,17 @@
 #include <hpx/modules/parcelset_base.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
 namespace hpx::parcelset {
+
+    namespace detail {
+
+        // the device conduit's sends of a message (see call_for_each.hpp)
+        struct conduit_sends;
+    }    // namespace detail
 
     HPX_CXX_EXPORT template <typename BufferType = std::vector<char>,
         typename ChunkType = serialization::serialization_chunk>
@@ -70,6 +77,7 @@ namespace hpx::parcelset {
             size_ = 0;
             data_size_ = 0;
             header_size_ = 0;
+            conduit_sends_.reset();
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
             data_point_ = parcelset::data_point();
 #endif
@@ -89,6 +97,10 @@ namespace hpx::parcelset {
         // how many bytes in total (including zero-copy and non-zero-copy chunks)
         std::uint64_t data_size_;
         std::uint64_t header_size_;
+
+        // the device conduit's sends, if it sends some of the message's
+        // chunks: the write handlers wait for them (see encode_parcels)
+        std::shared_ptr<detail::conduit_sends> conduit_sends_;
 
         /// Counters and their data containers.
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)

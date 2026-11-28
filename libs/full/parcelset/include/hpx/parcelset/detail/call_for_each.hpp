@@ -1,5 +1,5 @@
 //  Copyright (c)      2013 Thomas Heller
-//  Copyright (c) 2007-2021 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -14,8 +14,12 @@
 #include <hpx/modules/errors.hpp>
 
 #include <hpx/modules/parcelset_base.hpp>
+#include <hpx/modules/runtime_local.hpp>
 
 #include <cstddef>
+#include <exception>
+#include <memory>
+#include <mutex>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -23,17 +27,123 @@
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parcelset::detail {
 
+    using write_handlers_type = std::vector<parcelport::write_handler_type>;
+    using written_parcels_type = std::vector<parcelset::parcel>;
+
+    // calls the write handlers of a message's parcels
+    inline void call_write_handlers(write_handlers_type& handlers,
+        written_parcels_type& parcels, std::error_code const& e)
+    {
+        HPX_ASSERT(parcels.size() == handlers.size());
+        for (std::size_t i = 0; i != parcels.size(); ++i)
+        {
+            handlers[i](e, parcels[i]);
+            handlers[i].reset();
+        }
+    }
+
+    // A message some of whose chunks a device conduit sends: its write
+    // handlers run once both the parcelport has written the message and the
+    // conduit has sent those chunks (a handler may release the memory the
+    // chunks refer to, as with a serialize_buffer in reference mode), with
+    // the error of the write (the conduit reports its own errors).
+    struct conduit_sends
+    {
+        // the parcelport has written the message
+        void written(std::error_code const& e, write_handlers_type&& handlers,
+            written_parcels_type&& parcels)
+        {
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                error_ = e;
+                handlers_ = HPX_MOVE(handlers);
+                parcels_ = HPX_MOVE(parcels);
+                written_ = true;
+                if (!sent_)
+                {
+                    return;
+                }
+            }
+            call_write_handlers(handlers_, parcels_, error_);
+        }
+
+        // the conduit has sent the message's chunks (or failed to)
+        void sent() noexcept
+        {
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                sent_ = true;
+                if (!written_)
+                {
+                    return;
+                }
+            }
+            try
+            {
+                call_write_handlers(handlers_, parcels_, error_);
+            }
+            catch (...)
+            {
+                // called while the conduit releases what it has kept alive
+                hpx::report_error(std::current_exception());
+            }
+        }
+
+    private:
+        std::mutex mtx_;
+        bool written_ = false;
+        bool sent_ = false;
+        std::error_code error_;
+        write_handlers_type handlers_;
+        written_parcels_type parcels_;
+    };
+
+    // what the conduit keeps alive while it sends a message's chunks: the
+    // message's parcels (and the memory they refer to); once the conduit
+    // releases it, the message's write handlers may run
+    struct conduit_keep_alive
+    {
+        conduit_keep_alive(written_parcels_type parcels,
+            std::shared_ptr<conduit_sends> sends) noexcept
+          : parcels_(HPX_MOVE(parcels))
+          , sends_(HPX_MOVE(sends))
+        {
+        }
+
+        conduit_keep_alive(conduit_keep_alive const&) = delete;
+        conduit_keep_alive& operator=(conduit_keep_alive const&) = delete;
+
+        ~conduit_keep_alive()
+        {
+            parcels_.clear();
+            if (sends_ != nullptr)
+            {
+                sends_->sent();
+            }
+        }
+
+    private:
+        written_parcels_type parcels_;
+        std::shared_ptr<conduit_sends> sends_;
+    };
+
     struct call_for_each
     {
-        using handlers_type = std::vector<parcelport::write_handler_type>;
-        using parcels_type = std::vector<parcelset::parcel>;
+        using handlers_type = write_handlers_type;
+        using parcels_type = written_parcels_type;
 
         handlers_type handlers_;
         parcels_type parcels_;
 
-        call_for_each(handlers_type&& handlers, parcels_type&& parcels) noexcept
+        // the device conduit's sends of the message, if it sends some of its
+        // chunks (see encode_parcels)
+        std::shared_ptr<conduit_sends> sends_;
+
+        call_for_each(handlers_type&& handlers, parcels_type&& parcels,
+            std::shared_ptr<conduit_sends> sends = nullptr) noexcept
           : handlers_(HPX_MOVE(handlers))
           , parcels_(HPX_MOVE(parcels))
+          , sends_(HPX_MOVE(sends))
         {
         }
 
@@ -42,12 +152,14 @@ namespace hpx::parcelset::detail {
 
         void operator()(std::error_code const& e)
         {
-            HPX_ASSERT(parcels_.size() == handlers_.size());
-            for (std::size_t i = 0; i != parcels_.size(); ++i)
+            if (sends_ != nullptr)
             {
-                handlers_[i](e, parcels_[i]);
-                handlers_[i].reset();
+                // the handlers run once the conduit has sent its chunks too
+                std::shared_ptr<conduit_sends> const sends = HPX_MOVE(sends_);
+                sends->written(e, HPX_MOVE(handlers_), HPX_MOVE(parcels_));
+                return;
             }
+            call_write_handlers(handlers_, parcels_, e);
         }
     };
 }    // namespace hpx::parcelset::detail
