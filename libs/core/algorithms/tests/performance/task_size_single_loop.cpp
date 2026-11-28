@@ -214,8 +214,9 @@ namespace {
                 x = dist(gen);
             b = a;
             // merge: two sorted halves of random values
-            std::sort(b.begin(), b.begin() + n / 2);
-            std::sort(b.begin() + n / 2, b.end());
+            auto const half = static_cast<std::ptrdiff_t>(n / 2);
+            std::sort(b.begin(), b.begin() + half);
+            std::sort(b.begin() + half, b.end());
             sorted_b = b;
             values_a = a;
             std::bernoulli_distribution flip(0.5);
@@ -255,8 +256,10 @@ namespace {
             hpx::execution::par.on(exec).with(ex::static_chunk_size(1)),
             std::size_t(0), workers, [&](std::size_t const i) {
                 std::size_t const block = workers - 1 - i;
-                std::size_t const first = n * block / workers;
-                std::size_t const last = n * (block + 1) / workers;
+                auto const first =
+                    static_cast<std::ptrdiff_t>(n * block / workers);
+                auto const last =
+                    static_cast<std::ptrdiff_t>(n * (block + 1) / workers);
                 std::copy(d.values_a.begin() + first, d.values_a.begin() + last,
                     d.a.begin() + first);
                 std::copy(d.sorted_b.begin() + first, d.sorted_b.begin() + last,
@@ -277,8 +280,10 @@ namespace {
         hpx::experimental::for_loop(
             hpx::execution::par.on(exec).with(ex::static_chunk_size(1)),
             std::size_t(0), workers, [&](std::size_t const i) {
-                std::fill(buffer.begin() + n * i / workers,
-                    buffer.begin() + n * (i + 1) / workers, value);
+                auto const first = static_cast<std::ptrdiff_t>(n * i / workers);
+                auto const last =
+                    static_cast<std::ptrdiff_t>(n * (i + 1) / workers);
+                std::fill(buffer.begin() + first, buffer.begin() + last, value);
             });
     }
 
@@ -286,7 +291,7 @@ namespace {
     template <typename Policy>
     void run_loop(std::string const& name, Policy const& policy, data& d)
     {
-        std::size_t const n = d.a.size();
+        auto const half = static_cast<std::ptrdiff_t>(d.a.size() / 2);
         if (name == "copy")
         {
             hpx::copy(policy, d.a.begin(), d.a.end(), d.c.begin());
@@ -328,8 +333,8 @@ namespace {
         }
         else if (name == "merge")
         {
-            hpx::merge(policy, d.b.begin(), d.b.begin() + n / 2,
-                d.b.begin() + n / 2, d.b.end(), d.c.begin());
+            hpx::merge(policy, d.b.begin(), d.b.begin() + half,
+                d.b.begin() + half, d.b.end(), d.c.begin());
         }
         else if (name == "min_element")
         {
