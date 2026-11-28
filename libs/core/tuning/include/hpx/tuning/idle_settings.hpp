@@ -105,21 +105,23 @@ namespace hpx::tuning {
     };
 
     /// The cap of the fast idle rounds (hpx.fast_idle_cap_time) for a pool
-    /// size, from the children that ran the pool: per child, the mean time
-    /// in microseconds of a run of fast idle rounds before a backoff step,
-    /// of each of its workers that measured a run (a worker without one left
+    /// size, from the children that ran the pool: per child, the time in
+    /// microseconds of a full run of fast idle rounds before a backoff step,
+    /// of each of its workers that measured runs (a worker without one left
     /// out).
     ///
     /// The cap is the margin times t_low, the p90 over the workers of the
     /// child with the smallest p90: the low state. A process can fall into
     /// a state whose rounds run several times slower, depending on where its
-    /// data lands; that is a property of the whole process, so the low state
-    /// is found across the children, and the cap stops the slower state and
-    /// leaves the low state's runs alone, but for its slowest tenth of the
-    /// workers (the first worker of each NUMA domain, which polls more
-    /// queues). Where there is no slower state the cap sits above the low
-    /// state's runs and does nothing. Children whose p90 is more than the
-    /// margin above t_low are counted as being in another state.
+    /// data lands; the times should come from the low state (hpx_tune
+    /// measures them under a short cap, which keeps the slower state from
+    /// forming), and the smallest p90 of several children takes the least
+    /// disturbed one. The cap then stops the slower state and leaves the low
+    /// state's runs alone, but for its slowest tenth of the workers (the
+    /// first worker of each NUMA domain, which polls more queues). Where
+    /// there is no slower state the cap sits above the low state's runs and
+    /// does nothing. Children whose p90 is more than the margin above t_low
+    /// are counted as being in another state.
     ///
     /// Without a measured run the setting keeps its default (no cap) and
     /// says so.

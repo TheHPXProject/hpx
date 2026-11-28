@@ -88,26 +88,38 @@ namespace hpx_tune {
                 number(s.q1) + " to " + number(s.q3) + ")";
         }
 
-        // The cap the children of phase 3 run with: larger than any run of
-        // fast idle rounds, so that the workers measure their runs (the
-        // cap's own measurement) without cutting any.
-        char const* const measuring_cap = "1000000000";
+        // The cap the children of phase 3 run with, in microseconds. A
+        // process can fall into a state in which most workers stay awake and
+        // the rounds run several times slower; which state it falls into
+        // depends on where its data lands, so children of the same program
+        // all land in the same one. A cap keeps that state from forming: the
+        // workers step back after a short run, so few of them are awake at a
+        // time. The children measure under this cap, short enough for that,
+        // a tenth of HPX's default longest backoff step, and long enough for
+        // runs of many rounds; the cap's own measurement gives each worker's
+        // rate of rounds, from which the time of a full run follows.
+        char const* const measuring_cap = "100";
+
+        // the rounds of a full run of fast idle rounds before a backoff step
+        // (each empty round adds 1/1024 of hpx.max_idle_loop_count)
+        constexpr double rounds_per_run = 1024.0;
 
         // what phase 3 found for one configuration and pool size
         struct cap_measurement
         {
             configuration config;
             std::size_t pool_size = 0;
-            // per child, the mean time of a run of each worker that
-            // measured one, in microseconds
+            // per child, the time of a full run of each worker that measured
+            // runs, in microseconds: rounds_per_run at the worker's rate
             std::vector<std::vector<double>> run_us;
             tuning::idle_cap cap;
         };
 
         // Phase 3 for one configuration and pool size: the given number of
         // children, one after the other, each running the pool (one worker
-        // per core) in fast idle mode with the burst workload of the child
-        // (measure_fast_idle_runs below) and reporting each worker's runs.
+        // per core) in fast idle mode under measuring_cap with the burst
+        // workload of the child (measure_fast_idle_runs below) and reporting
+        // each worker's runs, their rounds and their time.
         std::vector<std::vector<double>> measure_runs(configuration const& c,
             std::size_t const pool_size, std::size_t const pu_step,
             std::size_t const runs)
@@ -128,16 +140,17 @@ namespace hpx_tune {
                 std::vector<double> workers;
                 for (std::string const& line : run_child("idle", args))
                 {
-                    // runs <worker> <count> <time in ns>
+                    // runs <worker> <count> <rounds> <time in ns>
                     std::istringstream in(line);
                     std::string tag;
                     std::size_t worker = 0;
-                    std::int64_t count = 0, time_ns = 0;
-                    if (in >> tag >> worker >> count >> time_ns &&
-                        tag == "runs" && count > 0)
+                    std::int64_t count = 0, rounds = 0, time_ns = 0;
+                    if (in >> tag >> worker >> count >> rounds >> time_ns &&
+                        tag == "runs" && count > 0 && rounds > 0)
                     {
-                        workers.push_back(static_cast<double>(time_ns) /
-                            static_cast<double>(count) / 1000.0);
+                        workers.push_back(rounds_per_run *
+                            static_cast<double>(time_ns) /
+                            static_cast<double>(rounds) / 1000.0);
                     }
                 }
                 result.push_back(HPX_MOVE(workers));
@@ -703,9 +716,9 @@ namespace hpx_tune {
 
         // The child of phase 3 (--idle-measure): the default pool in fast
         // idle mode runs the workload for 0.2 s of warm-up and 1 s measured;
-        // the lines "runs <worker> <count> <time in ns>" give each worker's
-        // runs of fast idle rounds measured in that second (the pool's cap
-        // has to be set, see measuring_cap).
+        // the lines "runs <worker> <count> <rounds> <time in ns>" give each
+        // worker's runs of fast idle rounds measured in that second (the
+        // pool's cap has to be set, see measuring_cap).
         int measure_fast_idle_runs()
         {
             namespace policies = hpx::threads::policies;
@@ -729,6 +742,7 @@ namespace hpx_tune {
                     pool.get_fast_idle_runs(w);
                 std::cout << prefix << "runs " << w << " "
                           << after.count - before[w].count << " "
+                          << after.rounds - before[w].rounds << " "
                           << after.time_ns - before[w].time_ns << "\n";
             }
             std::cout << std::flush;

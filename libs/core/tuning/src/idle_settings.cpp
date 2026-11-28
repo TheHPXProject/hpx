@@ -155,11 +155,12 @@ namespace hpx::tuning {
             [&](double const p90) { return p90 > options.margin * low; }));
 
         double const cap = (std::max) (std::round(options.margin * low), 1.0);
-        std::string reason = hpx::util::format(
-            "{:g} x {:.1f} us, the p90 over {} workers of the time of a run of "
-            "fast idle rounds, in the fastest of {} children",
-            options.margin, low, run_us[result.low_child].size(),
-            run_us.size());
+        std::string reason =
+            hpx::util::format("{:g} x {:.1f} us, the p90 over {} workers of "
+                              "the time of a full run of "
+                              "fast idle rounds, in the fastest of {} children",
+                options.margin, low, run_us[result.low_child].size(),
+                run_us.size());
         if (result.other_state != 0)
         {
             reason +=
