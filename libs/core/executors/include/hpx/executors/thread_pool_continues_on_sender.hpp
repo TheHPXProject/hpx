@@ -153,11 +153,14 @@ namespace hpx::execution::experimental::detail {
 
         // set_error: Forward errors directly. Errors are delivered on
         // whichever context the source sender completed -- this matches
-        // stdexec semantics (errors bypass the scheduling hop).
-        void set_error(std::exception_ptr ep) && noexcept
+        // stdexec semantics (errors bypass the scheduling hop). Any error
+        // type of the source sender is forwarded unchanged, not only
+        // std::exception_ptr.
+        template <typename E>
+        void set_error(E&& e) && noexcept
         {
             hpx::execution::experimental::set_error(
-                HPX_MOVE(receiver_), HPX_MOVE(ep));
+                HPX_MOVE(receiver_), HPX_FORWARD(E, e));
         }
 
         // set_stopped: Forward the stopped signal directly.
