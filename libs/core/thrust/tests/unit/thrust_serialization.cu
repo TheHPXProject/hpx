@@ -26,6 +26,7 @@
 
 #include "thrust_serialization.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <new>
@@ -470,7 +471,12 @@ namespace {
         std::size_t const large =
             HPX_ZERO_COPY_SERIALIZATION_THRESHOLD / sizeof(int) + 1;
         Vector const big(large, 7);
-        Vector const small(4, 7);
+        // below the threshold (HPX_ZERO_COPY_SERIALIZATION_THRESHOLD is
+        // configurable)
+        Vector const small(
+            (std::max) (HPX_ZERO_COPY_SERIALIZATION_THRESHOLD / sizeof(int) / 2,
+                std::size_t(1)),
+            7);
         Vector const empty;
 
         auto const save_big = [&big](hpx::serialization::output_archive& ar) {
