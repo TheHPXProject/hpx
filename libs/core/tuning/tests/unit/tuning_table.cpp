@@ -53,9 +53,12 @@ void test_to_ini()
         bool const found = ini.find(text) != std::string::npos;
         HPX_TEST_MSG(found, text);
     };
+    // the header of the written file, not of this one
+    // REUSE-IgnoreStart
     has("# Copyright (c) 2026 TheHPXProject\n");
     has("# SPDX-License-Identifier: BSL-1.0\n");
     has("# Distributed under the Boost Software License, Version 1.0.");
+    // REUSE-IgnoreEnd
     has("# written by a test\n");
     has("\n[hpx.idle_tuning.local-priority-fifo.none.20]\n");
     has("# shortest sleep 55.2 us\nmin_idle_backoff_time = 55\n");

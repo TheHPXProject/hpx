@@ -70,6 +70,8 @@ namespace hpx::tuning {
     std::string to_ini(std::vector<ini_section> const& sections,
         std::vector<std::string> const& comments, int const year)
     {
+        // the header of the written file, not of this one
+        // REUSE-IgnoreStart
         std::ostringstream os;
         os << "# Copyright (c) " << year << " TheHPXProject\n"
            << "#\n"
@@ -78,6 +80,7 @@ namespace hpx::tuning {
               "(See accompanying\n"
            << "# file LICENSE_1_0.txt or copy at "
               "http://www.boost.org/LICENSE_1_0.txt)\n";
+        // REUSE-IgnoreEnd
         if (!comments.empty())
             os << "#\n";
         for (std::string const& c : comments)

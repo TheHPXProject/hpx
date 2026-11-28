@@ -70,8 +70,9 @@ void test_linux_like()
 
 // Windows: every timed wait lasts a millisecond or more, longer than the
 // default longest step (a coarse timer); the longest step grows to the
-// shortest sleep rounded up to whole milliseconds, the spin stays the default, as a notification wakes a
-// sleeping worker long before its timed wait would end
+// shortest sleep rounded up to whole milliseconds, the spin stays the default,
+// as a notification wakes a sleeping worker long before its timed wait would
+// end
 void test_windows_like()
 {
     tuning::idle_measurements m;
