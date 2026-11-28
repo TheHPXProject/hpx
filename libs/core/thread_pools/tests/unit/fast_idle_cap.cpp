@@ -17,8 +17,10 @@
 #include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/topology.hpp>
 #include <hpx/thread.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -83,7 +85,12 @@ namespace {
     {
         std::vector<char*> argv = {argv0, nullptr};
         hpx::local::init_params init_args;
-        init_args.cfg = {"hpx.os_threads=4", "hpx.fast_idle_cap_time=" + cap};
+        // up to 4 workers, fewer where the machine has fewer (more would
+        // oversubscribe its cores)
+        unsigned int const workers =
+            (std::min) (4u, hpx::threads::hardware_concurrency());
+        init_args.cfg = {"hpx.os_threads=" + std::to_string(workers),
+            "hpx.fast_idle_cap_time=" + cap};
         return hpx::local::init(hpx_main, 1, argv.data(), init_args);
     }
 }    // namespace
