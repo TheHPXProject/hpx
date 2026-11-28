@@ -12,6 +12,7 @@
 #include <hpx/tuning/tuned_setting.hpp>
 #include <hpx/version.hpp>
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <utility>
