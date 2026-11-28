@@ -19,7 +19,6 @@
 #include <hpx/modules/naming.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
-#include <hpx/serialization/detail/device_chunk_transport.hpp>
 
 #include <cstddef>
 #include <cstdint>
