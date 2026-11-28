@@ -473,7 +473,7 @@ namespace {
         Vector const big(large, 7);
         // below the threshold (HPX_ZERO_COPY_SERIALIZATION_THRESHOLD is
         // configurable)
-        Vector const small(
+        Vector const small_vector(
             (std::max) (HPX_ZERO_COPY_SERIALIZATION_THRESHOLD / sizeof(int) / 2,
                 std::size_t(1)),
             7);
@@ -482,8 +482,10 @@ namespace {
         auto const save_big = [&big](hpx::serialization::output_archive& ar) {
             ar << big;
         };
-        auto const save_small =
-            [&small](hpx::serialization::output_archive& ar) { ar << small; };
+        auto const save_small = [&small_vector](
+                                    hpx::serialization::output_archive& ar) {
+            ar << small_vector;
+        };
         auto const save_empty =
             [&empty](hpx::serialization::output_archive& ar) { ar << empty; };
 

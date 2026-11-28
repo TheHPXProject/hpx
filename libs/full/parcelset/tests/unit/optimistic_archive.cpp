@@ -294,7 +294,7 @@ void test_device_transport()
     detail::set_host_transport_threshold(1024);
 
     std::vector<char> const large(4096, 'x');
-    std::vector<char> const small(512, 'x');
+    std::vector<char> const small_data(512, 'x');
 
     archive_flags const transport = archive_flags::enable_device_transport |
         archive_flags::enable_device_chunks;
@@ -308,7 +308,7 @@ void test_device_transport()
     HPX_TEST(defers_with_flags(device, transport));
     HPX_TEST(!defers_with_flags(device, transport, false));
 
-    chunk const device_small{&small, chunk_memory::device};
+    chunk const device_small{&small_data, chunk_memory::device};
     HPX_TEST(defers_with_flags(device_small, transport));
 
     // a large host chunk whose object allows it: the transport moves it, or
@@ -321,7 +321,7 @@ void test_device_transport()
     HPX_TEST(!defers_with_flags(host, host_pending, false));
 
     // host chunks the transport doesn't move
-    chunk const host_small{&small, chunk_memory::host, true};
+    chunk const host_small{&small_data, chunk_memory::host, true};
     HPX_TEST(!defers_with_flags(host_small, host_transport));
     HPX_TEST(!defers_with_flags(host_small, host_pending));
 
