@@ -10,6 +10,7 @@
 // the values are clamped to their ranges.
 
 #include <hpx/config.hpp>
+#include <hpx/future.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
@@ -607,6 +608,47 @@ int main(int argc, char* argv[])
             parameters.set(0, interval, 12.5f);
             HPX_TEST_EQ(parameters.get<float>(0, interval), 12.5f);
 #endif
+            auto& wr_parameters = get_parameters<wr_tuned_scheduler>();
+            using params = policies::scheduler_tuning_parameters;
+
+            // the rules for idle workers (5 settings), for new threads (4)
+            // and the steal-half rule (3)
+            HPX_TEST_EQ(wr_parameters.size(), std::size_t(12));
+            HPX_TEST_NEQ(
+                wr_parameters.find("hpx.scheduler_policy.wake_one_max_size"),
+                params::npos);
+
+            // the steal-half settings have the configured values
+            std::size_t const steal_interval = wr_parameters.find(
+                "hpx.scheduler_policy.steal_adaptive_interval");
+            std::size_t const enable = wr_parameters.find(
+                "hpx.scheduler_policy.steal_half_enable_ratio");
+            std::size_t const disable = wr_parameters.find(
+                "hpx.scheduler_policy.steal_half_disable_ratio");
+            HPX_TEST_NEQ(steal_interval, params::npos);
+            HPX_TEST_NEQ(enable, params::npos);
+            HPX_TEST_NEQ(disable, params::npos);
+            for (std::size_t i = 0; i != wr_parameters.num_workers(); ++i)
+            {
+                HPX_TEST_EQ(
+                    wr_parameters.get<std::uint32_t>(i, steal_interval), 40u);
+                HPX_TEST_EQ(wr_parameters.get<float>(i, enable), 3.5f);
+                HPX_TEST_EQ(wr_parameters.get<float>(i, disable), 0.5f);
+            }
+
+            // the workers decide with the tuned numbers: re-decide after
+            // every steal request while work is spread across both workers
+            wr_parameters.set_all(steal_interval, 1u);
+            std::atomic<int> executed{0};
+            std::vector<hpx::future<void>> futures;
+            futures.reserve(1000);
+            for (int i = 0; i != 1000; ++i)
+            {
+                futures.push_back(hpx::async([&executed] { ++executed; }));
+            }
+            hpx::wait_all(futures);
+            HPX_TEST_EQ(executed.load(), 1000);
+
             return hpx::local::finalize();
         };
 
@@ -615,7 +657,10 @@ int main(int argc, char* argv[])
             [](auto const&) { return std::make_unique<test_tuner>(); });
 
         hpx::local::init_params init_args;
-        init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler_tuner=test_wr"};
+        init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler_tuner=test_wr",
+            "hpx.scheduler_policy.steal_adaptive_interval=40",
+            "hpx.scheduler_policy.steal_half_enable_ratio=3.5",
+            "hpx.scheduler_policy.steal_half_disable_ratio=0.5"};
         use_tuned_scheduler(init_args,
             hpx::resource::scheduling_policy::local_workrequesting_tuned_fifo);
         HPX_TEST_EQ(hpx::local::init(run_wr_tuned, argc, argv, init_args), 0);

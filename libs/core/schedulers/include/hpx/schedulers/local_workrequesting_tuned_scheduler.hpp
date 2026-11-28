@@ -14,6 +14,7 @@
 
 #if defined(HPX_HAVE_WORK_REQUESTING_SCHEDULERS)
 
+#include <hpx/assert.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/schedulers/local_workrequesting_scheduler.hpp>
 #include <hpx/schedulers/lockfree_queue_backends.hpp>
@@ -29,8 +30,10 @@
 namespace hpx::threads::policies {
 
     /// The rules of the local workrequesting scheduler with tunable settings
-    /// and a tuner (see tuned_scheduling_rules), which also count what becomes
-    /// of the steal requests.
+    /// and a tuner (see tuned_scheduling_rules): the rules of scheduling_policy
+    /// and the steal-half rule (see next_steal_half), with their numbers taken
+    /// from tunable settings (see scheduler_tuning_parameters). They also count
+    /// what becomes of the steal requests.
     HPX_CXX_CORE_EXPORT class tuned_workrequesting_rules
       : public tuned_scheduling_rules
     {
@@ -87,14 +90,55 @@ namespace hpx::threads::policies {
             count(worker, scheduler_counter::steal_answers_received);
             count(worker, scheduler_counter::steal_tasks_received, tasks);
         }
+
+        /// Register the settings of the rules of scheduling_policy and of the
+        /// steal-half rule, with the values of the given configuration.
+        void register_parameters(thread_queue_init_parameters const& init,
+            scheduling_policy_init_parameters const& policy_init)
+        {
+            tuned_scheduling_rules::register_parameters(init, policy_init);
+
+            constexpr bool per_worker = true;
+            auto& params = parameters();
+            steal_adaptive_interval_ =
+                params.add("hpx.scheduler_policy.steal_adaptive_interval", 1u,
+                    65535u, per_worker, policy_init.steal_adaptive_interval_);
+            steal_half_enable_ratio_ =
+                params.add("hpx.scheduler_policy.steal_half_enable_ratio", 0.0f,
+                    100.0f, per_worker, policy_init.steal_half_enable_ratio_);
+            steal_half_disable_ratio_ = params.add(
+                "hpx.scheduler_policy.steal_half_disable_ratio", 0.0f, 100.0f,
+                per_worker, policy_init.steal_half_disable_ratio_);
+        }
+
+        /// The numbers of the steal-half rule of the given worker, as the
+        /// tuner currently has them.
+        [[nodiscard]] steal_half_settings steal_half_for(
+            std::size_t const worker) const noexcept
+        {
+            HPX_ASSERT(
+                steal_adaptive_interval_ != scheduler_tuning_parameters::npos);
+            auto const& params = parameters();
+            return {params.get<std::uint32_t>(worker, steal_adaptive_interval_),
+                params.get<float>(worker, steal_half_enable_ratio_),
+                params.get<float>(worker, steal_half_disable_ratio_)};
+        }
+
+    private:
+        std::size_t steal_adaptive_interval_ =
+            scheduler_tuning_parameters::npos;
+        std::size_t steal_half_enable_ratio_ =
+            scheduler_tuning_parameters::npos;
+        std::size_t steal_half_disable_ratio_ =
+            scheduler_tuning_parameters::npos;
     };
 
     /// The local workrequesting scheduler with tunable rules
     /// (local-workrequesting-tuned-fifo). It places, queues, and requests
     /// tasks as the local workrequesting scheduler does, but takes the rules
-    /// that decide whom to wake up and what an idle worker does from
-    /// scheduling_policy. The numbers
-    /// and switches of these rules are tunable settings (see
+    /// that decide whom to wake up, what an idle worker does and whether it
+    /// steals half of a victim's tasks from tuned_workrequesting_rules. The
+    /// numbers and switches of these rules are tunable settings (see
     /// scheduler_tuning_parameters), which the tuner selected with
     /// hpx.scheduler_tuner may change while the scheduler runs.
     HPX_CXX_CORE_EXPORT template <typename Mutex = std::mutex,

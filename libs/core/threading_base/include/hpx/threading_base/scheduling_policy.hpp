@@ -165,6 +165,18 @@ namespace hpx::threads::policies {
 
         // rule 7 (hpx.idle_backoff_spin_round_pauses)
         std::uint32_t idle_backoff_spin_round_pauses_ = 16;
+
+        // the steal-half rule of the work-requesting scheduler, read only by
+        // local-workrequesting-tuned-fifo (see tuned_workrequesting_rules)
+
+        // hpx.scheduler_policy.steal_adaptive_interval
+        std::uint32_t steal_adaptive_interval_ = 25;
+
+        // hpx.scheduler_policy.steal_half_enable_ratio
+        float steal_half_enable_ratio_ = 2.0f;
+
+        // hpx.scheduler_policy.steal_half_disable_ratio
+        float steal_half_disable_ratio_ = 1.0f;
     };
 
     /// The rules for new threads (2 to 4) at the defaults of their settings,
