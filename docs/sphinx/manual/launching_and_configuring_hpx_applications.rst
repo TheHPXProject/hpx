@@ -638,23 +638,25 @@ The ``hpx.threadpools`` configuration section
 The ``hpx.scheduler_policy`` configuration section
 ..................................................
 
-These settings are used by the ``local-priority-tuned-fifo`` and
-``local-workrequesting-tuned-fifo`` schedulers only (see :ref:`schedulers`).
-Together with ``hpx.max_idle_backoff_time``, ``hpx.min_idle_backoff_time``,
-``hpx.idle_backoff_steal_check_interval``,
+These settings are used by the schedulers with tunable rules only (see
+:ref:`schedulers`): the ``wake_*`` settings by ``local-priority-tuned-fifo`` and
+``local-workrequesting-tuned-fifo``, the ``steal_*`` settings by
+``local-workrequesting-tuned-fifo``, and ``free_pass_after_wake`` by
+``local-priority-tuned-fifo``. Together with ``hpx.max_idle_backoff_time``,
+``hpx.min_idle_backoff_time``, ``hpx.idle_backoff_steal_check_interval``,
 ``hpx.idle_backoff_spin_round_pauses``, ``hpx.idle_backoff_rounds_scale`` and
-``hpx.fast_idle_cap_time`` they are the tunable settings of their
-rules, which their tuner (``hpx.scheduler_tuner``) may change while they run.
-At their defaults the schedulers apply their wake rules to threads of every
-size, also to unsized ones and to threads made pending again (see
+``hpx.fast_idle_cap_time`` they are the tunable settings of the rules of these
+schedulers, which their tuner (``hpx.scheduler_tuner``) may change while they
+run. At their defaults the schedulers apply their wake rules to threads of
+every size, also to unsized ones and to threads made pending again (see
 :ref:`thread_scheduler_wake_up`); with ``wake_one_max_size = small``,
 ``wake_one_unsized = 0`` and ``wake_target_only_max_size = large`` the
 ``local-priority-tuned-fifo`` scheduler decides like the local priority
-scheduler for new threads. The ``local-workrequesting-tuned-fifo`` scheduler
+scheduler for new threads. ``local-workrequesting-tuned-fifo`` steals like
+``local-workrequesting-fifo`` at the defaults of the ``steal_*`` settings; it
 ignores whether idle worker threads spin (``wake_if_nobody_spins`` applies
-always) and doesn't use ``free_pass_after_wake``. Their current values are
-performance counters
-(see :ref:`scheduler_tuning_setting_performance_counters`).
+always). Their current values are performance counters (see
+:ref:`scheduler_tuning_setting_performance_counters`).
 
 .. code-block:: ini
 
@@ -666,6 +668,9 @@ performance counters
    wake_if_nobody_spins = ${HPX_SCHEDULER_POLICY_WAKE_IF_NOBODY_SPINS:1}
    wake_one_unless_placed_by_caller = ${HPX_SCHEDULER_POLICY_WAKE_ONE_UNLESS_PLACED_BY_CALLER:1}
    free_pass_after_wake = ${HPX_SCHEDULER_POLICY_FREE_PASS_AFTER_WAKE:1}
+   steal_adaptive_interval = ${HPX_SCHEDULER_POLICY_STEAL_ADAPTIVE_INTERVAL:25}
+   steal_half_enable_ratio = ${HPX_SCHEDULER_POLICY_STEAL_HALF_ENABLE_RATIO:2.0}
+   steal_half_disable_ratio = ${HPX_SCHEDULER_POLICY_STEAL_HALF_DISABLE_RATIO:1.0}
 
 .. _ini_hpx_scheduler_policy:
 
@@ -712,6 +717,20 @@ performance counters
    * * ``hpx.scheduler_policy.free_pass_after_wake``
      * If ``1``, a worker thread woken up by new work may steal once without
        the early minima (see :ref:`thread_scheduler_pending_steal`).
+   * * ``hpx.scheduler_policy.steal_adaptive_interval``
+     * The number of steal requests (``1`` to ``65535``) after which a worker
+       thread of the work-requesting scheduler decides again whether its steal
+       requests ask for half of the victim's pending tasks or for a single one,
+       from the tasks it executed per steal request in that time.
+   * * ``hpx.scheduler_policy.steal_half_enable_ratio``
+     * A worker thread that executed at least this many tasks per steal request
+       (``0`` to ``100``) steals half of the victim's pending tasks; otherwise
+       a worker thread that did so steals single tasks. This takes precedence
+       over ``steal_half_disable_ratio``.
+   * * ``hpx.scheduler_policy.steal_half_disable_ratio``
+     * A worker thread that stole single tasks steals half again if it executed
+       at most this many tasks per steal request (``0`` to ``100``); between
+       the two ratios it keeps stealing single tasks.
 
 The ``hpx.scheduler_tuner`` configuration section
 .................................................

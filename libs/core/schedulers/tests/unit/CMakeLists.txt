@@ -37,6 +37,7 @@ if(HPX_WITH_WORK_REQUESTING_SCHEDULERS)
     workrequesting_random_victim
     workrequesting_run_as_child
     workrequesting_steal
+    workrequesting_steal_half
     workrequesting_scheduler_mode
     workrequesting_staged_stealing
     workrequesting_suspend_resume

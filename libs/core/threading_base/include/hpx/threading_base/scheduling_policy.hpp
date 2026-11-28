@@ -214,6 +214,18 @@ namespace hpx::threads::policies {
         // rule 7 in fast idle mode: the cap of the rounds before a step in
         // microseconds, 0 for none (hpx.fast_idle_cap_time, the pool's)
         float fast_idle_cap_time_ = 0.0f;
+
+        // the steal-half rule of the work-requesting scheduler, read only by
+        // local-workrequesting-tuned-fifo (see tuned_workrequesting_rules)
+
+        // hpx.scheduler_policy.steal_adaptive_interval
+        std::uint32_t steal_adaptive_interval_ = 25;
+
+        // hpx.scheduler_policy.steal_half_enable_ratio
+        float steal_half_enable_ratio_ = 2.0f;
+
+        // hpx.scheduler_policy.steal_half_disable_ratio
+        float steal_half_disable_ratio_ = 1.0f;
     };
 
     /// The rules for new threads (2 to 4) at the defaults of their settings,
