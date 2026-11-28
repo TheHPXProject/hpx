@@ -1061,22 +1061,13 @@ namespace hpx::parcelset {
     private:
         // Send one parcel with one encode pass and no preprocessing pass.
         // Returns false, with p and f not changed, if the parcel must take
-        // the usual path: the destination can't take it now, a device conduit
-        // reaches the destination, the parcel has a serialization filter, or
-        // a value in it needs the preprocessing pass.
+        // the usual path: the destination can't take it now, the parcel has a
+        // serialization filter, or a value in it needs the preprocessing pass
+        // (also data a device conduit moves, see encode_parcel_optimistic).
         bool try_send_fast(
             locality const& dest, parcel& p, write_handler_type& f)
         {
             if (!can_send_immediate_impl(dest))
-            {
-                return false;
-            }
-
-            // the one-pass encode neither sets the conduit flags nor attaches
-            // its sender, and a stopped encode would leave conduit transfers
-            // behind
-            if (detail::device_conduit_flags(
-                    *this, p.destination_locality_id()) != 0)
             {
                 return false;
             }
@@ -1088,8 +1079,14 @@ namespace hpx::parcelset {
                 return false;
             }
 
+            // the same flags as on the usual path (encode_parcels), the
+            // receiver reads the parcel with them
+            int const flags = archive_flags_ |
+                static_cast<int>(detail::device_conduit_flags(
+                    *this, p.destination_locality_id()));
+
             typename ConnectionHandler::sender_type::parcel_buffer_type buffer;
-            if (!encode_parcel_optimistic(*this, p, buffer, archive_flags_))
+            if (!encode_parcel_optimistic(*this, p, buffer, flags))
             {
                 return false;
             }

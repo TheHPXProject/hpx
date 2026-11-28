@@ -460,6 +460,40 @@ namespace {
             [&empty](hpx::serialization::output_archive& ar) { ar << empty; });
 #endif
     }
+
+    // The fast path of the parcels saves without the preprocessing pass: a
+    // device_vector stops that save where the preprocessing prepares a host
+    // copy, and saves as usual otherwise.
+    template <typename Vector>
+    void test_optimistic()
+    {
+        std::size_t const large =
+            HPX_ZERO_COPY_SERIALIZATION_THRESHOLD / sizeof(int) + 1;
+        Vector const big(large, 7);
+        Vector const small(4, 7);
+        Vector const empty;
+
+        auto const save_big = [&big](hpx::serialization::output_archive& ar) {
+            ar << big;
+        };
+        auto const save_small =
+            [&small](hpx::serialization::output_archive& ar) { ar << small; };
+        auto const save_empty =
+            [&empty](hpx::serialization::output_archive& ar) { ar << empty; };
+
+        // pinned host memory is sent in place, without a copy
+        bool const copied = !is_pinned(::thrust::raw_pointer_cast(big.data()));
+        HPX_TEST_EQ(
+            test::send_optimistic(test::archive_flags(true), save_big), copied);
+
+        // the parcelport sends the device memory itself
+        HPX_TEST(
+            !test::send_optimistic(test::archive_flags(true, true), save_big));
+
+        // copied into the archive in either pass
+        HPX_TEST(!test::send_optimistic(test::archive_flags(true), save_small));
+        HPX_TEST(!test::send_optimistic(test::archive_flags(true), save_empty));
+    }
 }    // namespace
 
 int hpx_main(hpx::program_options::variables_map&)
@@ -494,6 +528,8 @@ int hpx_main(hpx::program_options::variables_map&)
 #endif
     test_other_byte_order();
     test_filtered_archive();
+    test_optimistic<plain>();
+    test_optimistic<pooled>();
 
     return hpx::local::finalize();
 }
