@@ -85,15 +85,21 @@ int hpx_main()
     }
     HPX_TEST_EQ(num_completed.load(), total);
 
-    // after resuming, every worker must be able to steal again
-    bool all_stole = false;
-    for (int attempt = 0; attempt != 10 && !all_stole; ++attempt)
+    // after resuming, every worker must be able to steal again. A worker
+    // whose task channel stayed closed never steals; one that is merely
+    // slow to wake up (an idle worker that went to sleep, on a loaded
+    // machine or where timed waits last whole timer ticks, as on Windows)
+    // steals in a later burst. So keep the counts over the bursts and give
+    // the workers time, rather than a fixed number of bursts.
+    for (auto& count : ran_on)
     {
-        for (auto& count : ran_on)
-        {
-            count = 0;
-        }
+        count = 0;
+    }
 
+    hpx::chrono::high_resolution_timer const timer;
+    bool all_stole = false;
+    while (!all_stole && timer.elapsed() < 10.0)
+    {
         auto fs = spawn_on_worker_0(2000);
         hpx::wait_all(fs);
 
