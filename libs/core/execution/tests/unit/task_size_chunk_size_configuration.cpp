@@ -97,6 +97,69 @@ int hpx_main_executors()
     return hpx::local::finalize();
 }
 
+int hpx_main_floor_and_cost()
+{
+    HPX_TEST_EQ(ex::detail::get_min_iteration_time_ps(), 400);
+    HPX_TEST(ex::detail::get_core_cost() == 500ns);
+
+    hpx::execution::parallel_executor exec;
+    std::size_t const available = ex::processing_units_count(exec);
+
+    // with a cost per core the cores are the square root of the loop's time
+    // on one core over the cost: 1000 iterations of 8 ns (8 us) over 500 ns
+    // are 4 cores, 100 of them (800 ns) one
+    ex::task_size_chunk_size const configured;
+    HPX_TEST_EQ(configured.processing_units_count(exec, 8ns, 1000),
+        (std::min) (std::size_t(4), available));
+    HPX_TEST_EQ(configured.processing_units_count(exec, 8ns, 100), 1u);
+
+    return hpx::local::finalize();
+}
+
+int hpx_main_executor_costs()
+{
+    // per executor, for all numbers of worker threads or for one, else the
+    // global values; a negative value is ignored
+    auto const parallel =
+        ex::detail::get_executor_chunking_costs("parallel", 2);
+    HPX_TEST(parallel.core_cost == 300ns);
+    HPX_TEST(parallel.start_cost == 5us);
+
+    auto const fork_join_2 =
+        ex::detail::get_executor_chunking_costs("fork_join", 2);
+    HPX_TEST(fork_join_2.core_cost == 100ns);
+    HPX_TEST(fork_join_2.start_cost == 20us);
+
+    auto const fork_join_3 =
+        ex::detail::get_executor_chunking_costs("fork_join", 3);
+    HPX_TEST(fork_join_3.core_cost == 100ns);
+    HPX_TEST(fork_join_3.start_cost == 0ns);
+
+    // an entry with costs only leaves the minimal run time of a chunk alone
+    HPX_TEST(ex::detail::get_executor_min_chunk_time("parallel", 2) ==
+        ex::detail::get_task_size_chunk_size_defaults().min_chunk_time);
+
+    // the executors ask for their own costs, others get the global ones
+    hpx::execution::parallel_executor exec;
+    HPX_TEST(ex::get_chunking_costs(exec).core_cost == 300ns);
+    HPX_TEST(ex::get_chunking_costs(exec).start_cost == 5us);
+
+    hpx::execution::sequenced_executor seq;
+    HPX_TEST(ex::get_chunking_costs(seq).core_cost == 100ns);
+    HPX_TEST(ex::get_chunking_costs(seq).start_cost == 0ns);
+
+    // a loop shorter than the start cost runs on one core: 4000 iterations
+    // of 1 ns (4 us) against 5 us; 1000 of 8 ns (8 us) on the square root of
+    // 8 us over 300 ns, 5 cores
+    std::size_t const available = ex::processing_units_count(exec);
+    ex::task_size_chunk_size const configured;
+    HPX_TEST_EQ(configured.processing_units_count(exec, 1ns, 4000), 1u);
+    HPX_TEST_EQ(configured.processing_units_count(exec, 8ns, 1000),
+        (std::min) (std::size_t(5), available));
+
+    return hpx::local::finalize();
+}
+
 int hpx_main_compiled()
 {
     // a runtime started without the configuration entries uses the compiled
@@ -107,6 +170,9 @@ int hpx_main_compiled()
     HPX_TEST_EQ(defaults.copy_bytes_per_ns, 16u);
     HPX_TEST(ex::detail::get_executor_min_chunk_time("fork_join", 2) ==
         defaults.min_chunk_time);
+    HPX_TEST_EQ(ex::detail::get_min_iteration_time_ps(), 0);
+    HPX_TEST(ex::detail::get_core_cost() == 0ns);
+    HPX_TEST(ex::detail::get_start_cost() == 0ns);
 
     return hpx::local::finalize();
 }
@@ -138,6 +204,29 @@ int main(int argc, char* argv[])
             "HPX main exited with non-zero status");
     }
 
+    {
+        hpx::local::init_params init_args;
+        init_args.cfg = {"hpx.task_size_chunk_size.min_iteration_time_ps=400",
+            "hpx.task_size_chunk_size.core_cost_ns=500"};
+
+        HPX_TEST_EQ_MSG(
+            hpx::local::init(hpx_main_floor_and_cost, argc, argv, init_args), 0,
+            "HPX main exited with non-zero status");
+    }
+
+    {
+        hpx::local::init_params init_args;
+        init_args.cfg = {"hpx.task_size_chunk_size.core_cost_ns=100",
+            "hpx.task_size_chunk_size.parallel.core_cost_ns!=300",
+            "hpx.task_size_chunk_size.parallel.start_cost_ns!=5000",
+            "hpx.task_size_chunk_size.fork_join.2.start_cost_ns!=20000",
+            "hpx.task_size_chunk_size.fork_join.core_cost_ns!=-5"};
+
+        HPX_TEST_EQ_MSG(
+            hpx::local::init(hpx_main_executor_costs, argc, argv, init_args), 0,
+            "HPX main exited with non-zero status");
+    }
+
     HPX_TEST_EQ_MSG(hpx::local::init(hpx_main_compiled, argc, argv), 0,
         "HPX main exited with non-zero status");
 
@@ -152,6 +241,9 @@ int main(int argc, char* argv[])
         {"hpx.task_size_chunk_size.min_chunk_time_us=2000000"},
         {"hpx.task_size_chunk_size.min_chunk_time_us=nan"},
         {"hpx.task_size_chunk_size.min_chunk_time_us=inf"},
+        {"hpx.task_size_chunk_size.min_iteration_time_ps=-1",
+            "hpx.task_size_chunk_size.core_cost_ns=2000000",
+            "hpx.task_size_chunk_size.start_cost_ns=-1"},
         {"hpx.task_size_chunk_size.fork_join.min_chunk_time_us!=-1",
             "hpx.task_size_chunk_size.fork_join.2.min_chunk_time_us!=nan"}};
     for (auto const& cfg : out_of_range)

@@ -43,7 +43,8 @@ namespace hpx::parallel::detail {
     {
         return {hpx::traits::get_task_size_for<F, Args...>::call(f),
             hpx::traits::get_task_time<F>::call(f),
-            hpx::traits::get_task_bytes<F>::call(f)};
+            hpx::traits::get_task_bytes<F>::call(f),
+            hpx::traits::get_task_bytes_factor<F>::call(f)};
     }
 
     // The bytes of an element of Iter, 0 if it isn't of a builtin type or
@@ -110,8 +111,9 @@ namespace hpx::parallel::detail {
                 constexpr std::size_t bytes =
                     (task_size_element_bytes<Iters> + ...) +
                     task_size_element_bytes<OutIter>;
-                return util::detail::memory_task_size(
-                    (bytes * Factor::num + Factor::den - 1) / Factor::den);
+                return util::detail::iteration_memory_task_size(bytes,
+                    static_cast<float>(Factor::num) /
+                        static_cast<float>(Factor::den));
             }
         }
         return {size, hpx::chrono::picoseconds(0)};

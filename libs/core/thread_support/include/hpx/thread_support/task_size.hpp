@@ -137,26 +137,30 @@ namespace hpx::threads {
     /// get_copy_bytes_per_ns).
     HPX_CXX_CORE_EXPORT struct task_size_and_time
     {
-        constexpr task_size_and_time() noexcept
-          : size(task_size::unknown)
-          , time(0)
-          , bytes(0)
-        {
-        }
+        constexpr task_size_and_time() noexcept = default;
 
         // not from a size alone, so that a size doesn't convert to it
         constexpr task_size_and_time(task_size const size_,
-            hpx::chrono::picoseconds const time_,
-            std::size_t const bytes_ = 0) noexcept
+            hpx::chrono::picoseconds const time_, std::size_t const bytes_ = 0,
+            float const factor_ = 0.f) noexcept
           : size(size_)
           , time(time_)
           , bytes(bytes_)
+          , factor(factor_)
         {
         }
 
-        task_size size;
-        hpx::chrono::picoseconds time;
-        std::size_t bytes;
+        task_size size = task_size::unknown;
+        hpx::chrono::picoseconds time{0};
+        std::size_t bytes = 0;
+
+        // For an iteration that calls a function on elements it reads and
+        // writes (see hpx::parallel::detail::task_size_of_iteration_with): the
+        // time of the iteration over that of its bytes, which it takes at least
+        // the minimal time of an iteration for. Zero for bytes that are moved
+        // without calling a function (a copy of trivially copyable elements),
+        // whose time is that of their bytes alone.
+        float factor = 0.f;
 
         // where only the size is needed
         constexpr operator task_size() const noexcept
@@ -364,6 +368,24 @@ namespace hpx::traits {
     template <typename F>
         requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
     struct get_task_bytes<F> : get_task_bytes<std::remove_cvref_t<F>>
+    {
+    };
+
+    // The factor of the bytes of F (see task_size_and_time::factor), zero
+    // for all functions that don't give one.
+    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
+    struct get_task_bytes_factor
+    {
+        [[nodiscard]] static constexpr float call(F const&) noexcept
+        {
+            return 0.f;
+        }
+    };
+
+    template <typename F>
+        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
+    struct get_task_bytes_factor<F>
+      : get_task_bytes_factor<std::remove_cvref_t<F>>
     {
     };
 

@@ -65,21 +65,67 @@ namespace hpx::execution::experimental::detail {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::size_t get_copy_bytes_per_ns(
         std::size_t footprint_per_core) noexcept;
 
+    // The minimal time of an iteration that calls a function on the elements
+    // it reads and writes, whatever its bytes take to move
+    // (hpx.task_size_chunk_size.min_iteration_time_ps); zero, the time of an
+    // iteration is that of its bytes.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::chrono::nanoseconds::rep
+    get_min_iteration_time_ps() noexcept;
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_min_iteration_time_ps(
+        std::chrono::nanoseconds::rep ps) noexcept;
+
+    // What each core a loop runs on costs it (waking it up, handing it its
+    // chunks, joining it), from which the number of cores follows as the
+    // square root of the loop's run time on one core over this cost
+    // (hpx.task_size_chunk_size.core_cost_ns); zero, a core is added for
+    // each chunks_per_core chunks of min_chunk_time.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::chrono::nanoseconds
+    get_core_cost() noexcept;
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_core_cost(
+        std::chrono::nanoseconds cost) noexcept;
+
+    // What starting the cores of a loop costs it (waking the workers,
+    // starting the region), below which a loop runs on the calling thread
+    // (hpx.task_size_chunk_size.start_cost_ns); zero, no such limit.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::chrono::nanoseconds
+    get_start_cost() noexcept;
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_start_cost(
+        std::chrono::nanoseconds cost) noexcept;
+
     // Restore the defaults compiled into the library, without any memory
     // rates and minimal run times for single executors.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void
     reset_task_size_chunk_size_defaults() noexcept;
 
-    // The minimal run time of a chunk configured for one executor with
-    // hpx.task_size_chunk_size.<executor>.min_chunk_time_us (pool_size 0, for
-    // every number of worker threads), or for one number of its worker
-    // threads with hpx.task_size_chunk_size.<executor>.<pool_size>.
+    // The values configured for one executor with
+    // hpx.task_size_chunk_size.<executor>.min_chunk_time_us, .core_cost_ns
+    // and .start_cost_ns (pool_size 0, for every number of worker threads),
+    // or for one number of its worker threads with
+    // hpx.task_size_chunk_size.<executor>.<pool_size>; a negative value is
+    // not configured.
     HPX_CXX_CORE_EXPORT struct executor_min_chunk_time
     {
         std::string executor;
         std::size_t pool_size;
-        std::chrono::nanoseconds min_chunk_time;
+        std::chrono::nanoseconds min_chunk_time = std::chrono::nanoseconds(-1);
+        std::chrono::nanoseconds core_cost = std::chrono::nanoseconds(-1);
+        std::chrono::nanoseconds start_cost = std::chrono::nanoseconds(-1);
     };
+
+    // What running a loop on more than one core costs on an executor: what
+    // each core costs and what starting the cores costs, zero if not known.
+    HPX_CXX_CORE_EXPORT struct chunking_costs
+    {
+        std::chrono::nanoseconds core_cost;
+        std::chrono::nanoseconds start_cost;
+    };
+
+    // The costs configured for the executor with the given name and number
+    // of worker threads, each from the entry for that number if it has one,
+    // else from the one for all numbers, else the default.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
+    get_executor_chunking_costs(
+        std::string_view executor, std::size_t pool_size) noexcept;
 
     // The minimal run time of a chunk configured for the executor with the
     // given name and number of worker threads: the entry for that number if
@@ -88,8 +134,8 @@ namespace hpx::execution::experimental::detail {
     get_executor_min_chunk_time(
         std::string_view executor, std::size_t pool_size) noexcept;
 
-    // Replace the configured minimal run times of the executors. Not thread
-    // safe: the runtime calls it at startup, before any loop is chunked.
+    // Replace the values configured for the executors. Not thread safe: the
+    // runtime calls it at startup, before any loop is chunked.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_executor_min_chunk_times(
         std::vector<executor_min_chunk_time> times);
     /// \endcond

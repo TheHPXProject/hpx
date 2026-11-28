@@ -340,6 +340,10 @@ namespace hpx::util {
             "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L3}",
             "copy_bytes_per_ns_memory = "
             "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_MEMORY}",
+            "min_iteration_time_ps = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_MIN_ITERATION_TIME_PS}",
+            "core_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CORE_COST_NS}",
+            "start_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_START_COST_NS}",
 
             "[hpx.commandline]",
             // enable aliasing

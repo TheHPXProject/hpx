@@ -36,6 +36,13 @@ namespace hpx::execution::experimental::detail {
         std::atomic<std::size_t> chunks_per_core(default_chunks_per_core);
         std::atomic<std::size_t> copy_bytes_per_ns(default_copy_bytes_per_ns);
 
+        // the minimal time of an iteration in picoseconds, the cost of a
+        // core and that of starting the cores in nanoseconds, zero by
+        // default (not used)
+        std::atomic<std::chrono::nanoseconds::rep> min_iteration_time_ps(0);
+        std::atomic<std::chrono::nanoseconds::rep> core_cost_ns(0);
+        std::atomic<std::chrono::nanoseconds::rep> start_cost_ns(0);
+
         // the memory rates (set_memory_rates): the rows first, then their
         // number, which a reader loads first
         constexpr std::size_t max_memory_rates = 8;
@@ -43,8 +50,8 @@ namespace hpx::execution::experimental::detail {
         std::atomic<std::size_t> memory_rate_values[max_memory_rates] = {};
         std::atomic<std::size_t> memory_rate_count(0);
 
-        // the minimal run times configured for single executors, written at
-        // startup only
+        // the values configured for single executors, written at startup
+        // only
         std::vector<executor_min_chunk_time>& executor_min_chunk_times()
         {
             static std::vector<executor_min_chunk_time> times;
@@ -71,6 +78,41 @@ namespace hpx::execution::experimental::detail {
         copy_bytes_per_ns.store(
             defaults.copy_bytes_per_ns == 0 ? 1 : defaults.copy_bytes_per_ns,
             std::memory_order_relaxed);
+    }
+
+    std::chrono::nanoseconds::rep get_min_iteration_time_ps() noexcept
+    {
+        return min_iteration_time_ps.load(std::memory_order_relaxed);
+    }
+
+    void set_min_iteration_time_ps(
+        std::chrono::nanoseconds::rep const ps) noexcept
+    {
+        min_iteration_time_ps.store(ps < 0 ? 0 : ps, std::memory_order_relaxed);
+    }
+
+    std::chrono::nanoseconds get_core_cost() noexcept
+    {
+        return std::chrono::nanoseconds(
+            core_cost_ns.load(std::memory_order_relaxed));
+    }
+
+    void set_core_cost(std::chrono::nanoseconds const cost) noexcept
+    {
+        core_cost_ns.store(
+            cost.count() < 0 ? 0 : cost.count(), std::memory_order_relaxed);
+    }
+
+    std::chrono::nanoseconds get_start_cost() noexcept
+    {
+        return std::chrono::nanoseconds(
+            start_cost_ns.load(std::memory_order_relaxed));
+    }
+
+    void set_start_cost(std::chrono::nanoseconds const cost) noexcept
+    {
+        start_cost_ns.store(
+            cost.count() < 0 ? 0 : cost.count(), std::memory_order_relaxed);
     }
 
     void set_memory_rates(std::vector<memory_rate> const& rates) noexcept
@@ -109,30 +151,57 @@ namespace hpx::execution::experimental::detail {
         set_task_size_chunk_size_defaults({default_min_chunk_time,
             default_chunks_per_core, default_copy_bytes_per_ns});
         set_memory_rates({});
+        set_min_iteration_time_ps(0);
+        set_core_cost(std::chrono::nanoseconds(0));
+        set_start_cost(std::chrono::nanoseconds(0));
         executor_min_chunk_times().clear();
     }
+
+    namespace {
+
+        // the value of the given member configured for the executor and the
+        // number of its worker threads, else for all numbers, else the
+        // given default
+        std::chrono::nanoseconds get_executor_value(
+            std::string_view const executor, std::size_t const pool_size,
+            std::chrono::nanoseconds executor_min_chunk_time::* const member,
+            std::chrono::nanoseconds result) noexcept
+        {
+            for (auto const& entry : executor_min_chunk_times())
+            {
+                if (entry.executor != executor || (entry.*member).count() < 0)
+                {
+                    continue;
+                }
+                if (entry.pool_size == pool_size)
+                {
+                    return entry.*member;
+                }
+                if (entry.pool_size == 0)
+                {
+                    result = entry.*member;
+                }
+            }
+            return result;
+        }
+    }    // namespace
 
     std::chrono::nanoseconds get_executor_min_chunk_time(
         std::string_view const executor, std::size_t const pool_size) noexcept
     {
-        std::chrono::nanoseconds result(
-            min_chunk_time.load(std::memory_order_relaxed));
-        for (auto const& entry : executor_min_chunk_times())
-        {
-            if (entry.executor != executor)
-            {
-                continue;
-            }
-            if (entry.pool_size == pool_size)
-            {
-                return entry.min_chunk_time;
-            }
-            if (entry.pool_size == 0)
-            {
-                result = entry.min_chunk_time;
-            }
-        }
-        return result;
+        return get_executor_value(executor, pool_size,
+            &executor_min_chunk_time::min_chunk_time,
+            std::chrono::nanoseconds(
+                min_chunk_time.load(std::memory_order_relaxed)));
+    }
+
+    chunking_costs get_executor_chunking_costs(
+        std::string_view const executor, std::size_t const pool_size) noexcept
+    {
+        return {get_executor_value(executor, pool_size,
+                    &executor_min_chunk_time::core_cost, get_core_cost()),
+            get_executor_value(executor, pool_size,
+                &executor_min_chunk_time::start_cost, get_start_cost())};
     }
 
     void set_executor_min_chunk_times(

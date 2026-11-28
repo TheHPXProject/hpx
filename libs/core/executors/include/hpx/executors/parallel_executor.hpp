@@ -569,6 +569,24 @@ namespace hpx::execution {
             }
         }
 
+        // what more than one core costs on this executor
+        // (hpx.task_size_chunk_size.parallel), or the default
+        [[nodiscard]] experimental::chunking_costs query(
+            experimental::get_chunking_costs_t) const noexcept
+        {
+            try
+            {
+                return experimental::detail::get_executor_chunking_costs(
+                    "parallel", this->get_num_cores());
+            }
+            catch (...)
+            {
+                // the runtime isn't running
+                return {experimental::detail::get_core_cost(),
+                    experimental::detail::get_start_cost()};
+            }
+        }
+
         [[nodiscard]] auto query(
             experimental::get_processing_units_mask_t) const
         {
@@ -911,6 +929,24 @@ namespace hpx::execution {
                 // the runtime isn't running
                 return experimental::detail::get_task_size_chunk_size_defaults()
                     .min_chunk_time;
+            }
+        }
+
+        // what more than one core costs on this executor
+        // (hpx.task_size_chunk_size.parallel), or the default
+        [[nodiscard]] experimental::chunking_costs query(
+            experimental::get_chunking_costs_t) const noexcept
+        {
+            try
+            {
+                return experimental::detail::get_executor_chunking_costs(
+                    "parallel", this->get_num_cores());
+            }
+            catch (...)
+            {
+                // the runtime isn't running
+                return {experimental::detail::get_core_cost(),
+                    experimental::detail::get_start_cost()};
             }
         }
 
