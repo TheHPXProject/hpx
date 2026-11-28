@@ -404,6 +404,7 @@ namespace hpx::threads::detail {
 
             // the runs of fast idle rounds measured (see fast_idle_runs)
             std::int64_t fast_idle_runs_;
+            std::int64_t fast_idle_rounds_;
             std::int64_t fast_idle_run_time_;
 
             // scheduler utilization data

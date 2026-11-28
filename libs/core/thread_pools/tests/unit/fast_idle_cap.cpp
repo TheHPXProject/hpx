@@ -66,6 +66,9 @@ namespace {
             pool.get_fast_idle_runs(static_cast<std::size_t>(-1));
         HPX_TEST_LT(std::int64_t(0), runs.count);
         HPX_TEST_LT(std::int64_t(0), runs.time_ns);
+        // a cap of 2 us cuts every run to a few rounds, at least 8 (runs
+        // measured before the first cut are longer)
+        HPX_TEST_LTE(runs.count * 8, runs.rounds);
 
         hpx::threads::remove_scheduler_mode(
             hpx::threads::policies::scheduler_mode::fast_idle_mode);

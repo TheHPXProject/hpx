@@ -187,6 +187,8 @@ namespace hpx::threads::detail {
             if (params.fast_idle_runs_ != nullptr)
             {
                 ++*params.fast_idle_runs_;
+                *params.fast_idle_rounds_ +=
+                    (idle_loop_count - start_) / per_round_;
                 *params.fast_idle_run_time_ += static_cast<std::int64_t>(ns);
             }
 

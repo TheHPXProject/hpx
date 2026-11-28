@@ -555,6 +555,7 @@ namespace hpx::threads::detail {
                     max_idle_loop_count_, max_busy_loop_count_,
                     fast_idle_cap_time_);
                 callbacks.fast_idle_runs_ = &counter_data.fast_idle_runs_;
+                callbacks.fast_idle_rounds_ = &counter_data.fast_idle_rounds_;
                 callbacks.fast_idle_run_time_ =
                     &counter_data.fast_idle_run_time_;
 
@@ -1933,9 +1934,13 @@ namespace hpx::threads::detail {
                     &scheduling_counter_data::fast_idle_runs_),
                 accumulate_projected(counter_data_.begin(), counter_data_.end(),
                     static_cast<std::int64_t>(0),
+                    &scheduling_counter_data::fast_idle_rounds_),
+                accumulate_projected(counter_data_.begin(), counter_data_.end(),
+                    static_cast<std::int64_t>(0),
                     &scheduling_counter_data::fast_idle_run_time_)};
         }
         return fast_idle_runs{counter_data_[num_thread].fast_idle_runs_,
+            counter_data_[num_thread].fast_idle_rounds_,
             counter_data_[num_thread].fast_idle_run_time_};
     }
 
