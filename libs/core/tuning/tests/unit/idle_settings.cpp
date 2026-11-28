@@ -10,6 +10,7 @@
 
 #include <hpx/hpx_main.hpp>
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -167,8 +168,118 @@ void test_no_measurements()
     HPX_TEST(!find(s, "hpx.min_idle_backoff_time").reason.empty());
 }
 
+// a child's workers: count of them at the given time of a run, in us
+std::vector<double> workers(std::size_t const count, double const run_us)
+{
+    return std::vector<double>(count, run_us);
+}
+
+// the workers of both lists
+std::vector<double> joined(std::vector<double> a, std::vector<double> b)
+{
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+
+// 40 workers on two sockets of 20 cores: the low state's p90 is 939 us; the
+// first worker of each domain runs 1946 us and doesn't count; three of five
+// children are in the high state (1400 us) and one more in the low state
+void test_cap_two_states()
+{
+    std::vector<double> const low =
+        joined(workers(38, 939.0), workers(2, 1946.0));
+    std::vector<double> const high = workers(40, 1400.0);
+    std::vector<double> const low2 =
+        joined(workers(38, 950.0), workers(2, 1900.0));
+
+    auto const c = tuning::derive_idle_cap({high, low2, low, high, high});
+    HPX_TEST_EQ(c.setting.key, std::string("hpx.fast_idle_cap_time"));
+    HPX_TEST_EQ(c.setting.value, std::string("1033"));
+    HPX_TEST(!c.setting.is_default);
+    HPX_TEST_EQ(c.low_child, std::size_t(2));
+    HPX_TEST_EQ(c.other_state, std::size_t(3));
+    HPX_TEST_EQ(c.child_p90_us.size(), std::size_t(5));
+    HPX_TEST_EQ(c.child_p90_us[2], 939.0);
+    HPX_TEST_EQ(c.child_p90_us[0], 1400.0);
+    // the cap sits between the states
+    HPX_TEST_LT(939.0, std::stod(c.setting.value));
+    HPX_TEST_LT(std::stod(c.setting.value), 1126.0);
+    HPX_TEST(c.setting.reason.find("3 in a slower state") != std::string::npos);
+    HPX_TEST_EQ(c.setting.reason.substr(0, 14), std::string("1.1 x 939.0 us"));
+}
+
+// 20 workers of one socket at 880 us: about 970 us
+void test_cap_one_socket()
+{
+    auto const c =
+        tuning::derive_idle_cap({workers(20, 880.0), workers(20, 1381.0)});
+    HPX_TEST_EQ(c.setting.value, std::string("968"));
+    HPX_TEST_EQ(c.other_state, std::size_t(1));
+}
+
+// a machine without a second state: every low-state run stays uncut
+void test_cap_one_state()
+{
+    auto const c = tuning::derive_idle_cap(
+        {joined(workers(16, 284.0), workers(1, 286.0)), workers(17, 281.0)});
+    HPX_TEST_EQ(c.setting.value, std::string("309"));
+    HPX_TEST_LT(286.0, std::stod(c.setting.value));
+    HPX_TEST_EQ(c.low_child, std::size_t(1));
+    HPX_TEST_EQ(c.other_state, std::size_t(0));
+    HPX_TEST(c.setting.reason.find("slower state") == std::string::npos);
+}
+
+// cores of two kinds: the p90 is the slow cores', the fast cores are never
+// cut
+void test_cap_two_kinds_of_cores()
+{
+    auto const c = tuning::derive_idle_cap(
+        {joined(workers(10, 148.0), workers(10, 417.0))});
+    HPX_TEST_EQ(c.setting.value, std::string("459"));
+}
+
+// another margin
+void test_cap_margin()
+{
+    tuning::idle_cap_options options;
+    options.margin = 1.5;
+    auto const c = tuning::derive_idle_cap(
+        {workers(4, 100.0), workers(4, 140.0), workers(4, 160.0)}, options);
+    HPX_TEST_EQ(c.setting.value, std::string("150"));
+    HPX_TEST_EQ(c.other_state, std::size_t(1));
+}
+
+// without a measured run: no cap, and why
+void test_cap_no_runs()
+{
+    auto const none = tuning::derive_idle_cap({});
+    HPX_TEST_EQ(none.setting.value, std::string("0"));
+    HPX_TEST(none.setting.is_default);
+    HPX_TEST_EQ(none.low_child, std::size_t(0));
+    HPX_TEST(!none.setting.reason.empty());
+
+    auto const empty = tuning::derive_idle_cap({{}, {}});
+    HPX_TEST_EQ(empty.setting.value, std::string("0"));
+    HPX_TEST(empty.setting.is_default);
+    HPX_TEST_EQ(empty.low_child, std::size_t(2));
+    HPX_TEST(empty.setting.reason != none.setting.reason);
+
+    // a child without runs doesn't count as the low state
+    auto const one = tuning::derive_idle_cap({{}, workers(2, 500.0)});
+    HPX_TEST_EQ(one.setting.value, std::string("550"));
+    HPX_TEST_EQ(one.low_child, std::size_t(1));
+    HPX_TEST_EQ(one.other_state, std::size_t(0));
+}
+
 int main()
 {
+    test_cap_two_states();
+    test_cap_one_socket();
+    test_cap_one_state();
+    test_cap_two_kinds_of_cores();
+    test_cap_margin();
+    test_cap_no_runs();
+
     test_linux_like();
     test_windows_like();
     test_windows_timer_tick();

@@ -8,9 +8,11 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/tuning/idle_settings.hpp>
 #include <hpx/tuning/microbenchmarks.hpp>
+#include <hpx/tuning/statistics.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -110,5 +112,61 @@ namespace hpx::tuning {
                 HPX_MOVE(reason), spin == options.default_spin_us});
 
         return settings;
+    }
+
+    idle_cap derive_idle_cap(std::vector<std::vector<double>> const& run_us,
+        idle_cap_options const& options)
+    {
+        idle_cap result;
+        result.child_p90_us.reserve(run_us.size());
+        for (std::vector<double> const& workers : run_us)
+        {
+            result.child_p90_us.push_back(
+                workers.empty() ? 0.0 : summarize(workers).p90);
+        }
+
+        // the low state: the child with the smallest p90 of those that
+        // measured a run
+        result.low_child = result.child_p90_us.size();
+        for (std::size_t i = 0; i != result.child_p90_us.size(); ++i)
+        {
+            double const p90 = result.child_p90_us[i];
+            if (p90 > 0.0 &&
+                (result.low_child == result.child_p90_us.size() ||
+                    p90 < result.child_p90_us[result.low_child]))
+            {
+                result.low_child = i;
+            }
+        }
+
+        if (result.low_child == result.child_p90_us.size())
+        {
+            result.setting = tuned_setting{"hpx.fast_idle_cap_time",
+                microseconds(options.default_cap_us),
+                run_us.empty() ? "no children ran" :
+                                 "no run of fast idle rounds measured",
+                true};
+            return result;
+        }
+
+        double const low = result.child_p90_us[result.low_child];
+        result.other_state = static_cast<std::size_t>(std::count_if(
+            result.child_p90_us.begin(), result.child_p90_us.end(),
+            [&](double const p90) { return p90 > options.margin * low; }));
+
+        double const cap = (std::max) (std::round(options.margin * low), 1.0);
+        std::string reason = hpx::util::format(
+            "{:g} x {:.1f} us, the p90 over {} workers of the time of a run of "
+            "fast idle rounds, in the fastest of {} children",
+            options.margin, low, run_us[result.low_child].size(),
+            run_us.size());
+        if (result.other_state != 0)
+        {
+            reason +=
+                hpx::util::format("; {} in a slower state", result.other_state);
+        }
+        result.setting = tuned_setting{"hpx.fast_idle_cap_time",
+            microseconds(cap), HPX_MOVE(reason), cap == options.default_cap_us};
+        return result;
     }
 }    // namespace hpx::tuning

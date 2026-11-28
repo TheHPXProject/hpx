@@ -5,7 +5,10 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/config.hpp>
+#include <hpx/execution.hpp>
+#include <hpx/future.hpp>
 #include <hpx/init.hpp>
+#include <hpx/latch.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/program_options.hpp>
@@ -14,14 +17,17 @@
 #include <hpx/modules/schedulers.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/tuning.hpp>
+#include <hpx/thread.hpp>
 
 #include "area.hpp"
 #include "child.hpp"
 #include "idle_area.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -53,6 +59,12 @@ namespace hpx_tune {
             return configuration{text.substr(0, colon), text.substr(colon + 1)};
         }
 
+        // the configuration as given: <scheduler>[:<tuner>]
+        std::string name_of(configuration const& c)
+        {
+            return c.tuner.empty() ? c.scheduler : c.scheduler + ":" + c.tuner;
+        }
+
         // the fingerprint's entry of the timer resolution the idle settings
         // were measured under
         char const* const timer_resolution_key = "idle_timer_resolution_us";
@@ -76,6 +88,89 @@ namespace hpx_tune {
                 number(s.q1) + " to " + number(s.q3) + ")";
         }
 
+        // The cap the children of phase 3 run with: larger than any run of
+        // fast idle rounds, so that the workers measure their runs (the
+        // cap's own measurement) without cutting any.
+        char const* const measuring_cap = "1000000000";
+
+        // what phase 3 found for one configuration and pool size
+        struct cap_measurement
+        {
+            configuration config;
+            std::size_t pool_size = 0;
+            // per child, the mean time of a run of each worker that
+            // measured one, in microseconds
+            std::vector<std::vector<double>> run_us;
+            tuning::idle_cap cap;
+        };
+
+        // Phase 3 for one configuration and pool size: the given number of
+        // children, one after the other, each running the pool (one worker
+        // per core) in fast idle mode with the burst workload of the child
+        // (measure_fast_idle_runs below) and reporting each worker's runs.
+        std::vector<std::vector<double>> measure_runs(configuration const& c,
+            std::size_t const pool_size, std::size_t const pu_step,
+            std::size_t const runs)
+        {
+            std::vector<std::string> args = {
+                "--hpx:threads=" + std::to_string(pool_size),
+                "--hpx:pu-step=" + std::to_string(pu_step),
+                "--hpx:queuing=" + c.scheduler,
+                std::string("--hpx:ini=hpx.fast_idle_cap_time=") +
+                    measuring_cap,
+                "--idle-measure"};
+            if (!c.tuner.empty())
+                args.push_back("--hpx:ini=hpx.scheduler_tuner=" + c.tuner);
+
+            std::vector<std::vector<double>> result;
+            for (std::size_t run = 0; run != runs; ++run)
+            {
+                std::vector<double> workers;
+                for (std::string const& line : run_child("idle", args))
+                {
+                    // runs <worker> <count> <time in ns>
+                    std::istringstream in(line);
+                    std::string tag;
+                    std::size_t worker = 0;
+                    std::int64_t count = 0, time_ns = 0;
+                    if (in >> tag >> worker >> count >> time_ns &&
+                        tag == "runs" && count > 0)
+                    {
+                        workers.push_back(static_cast<double>(time_ns) /
+                            static_cast<double>(count) / 1000.0);
+                    }
+                }
+                result.push_back(HPX_MOVE(workers));
+            }
+            return result;
+        }
+
+        std::string to_json(cap_measurement const& m)
+        {
+            std::vector<std::string> children;
+            for (std::size_t i = 0; i != m.run_us.size(); ++i)
+            {
+                children.push_back(tuning::json_object({
+                    {"workers_with_runs", std::to_string(m.run_us[i].size())},
+                    {"run_us", tuning::to_json(tuning::summarize(m.run_us[i]))},
+                }));
+            }
+            return tuning::json_object({
+                {"scheduler", tuning::json_string(m.config.scheduler)},
+                {"tuner",
+                    tuning::json_string(
+                        m.config.tuner.empty() ? "none" : m.config.tuner)},
+                {"pool_size", std::to_string(m.pool_size)},
+                {"children", tuning::json_array(children)},
+                {"low_child",
+                    m.cap.low_child == m.run_us.size() ?
+                        std::string("null") :
+                        std::to_string(m.cap.low_child)},
+                {"other_state", std::to_string(m.cap.other_state)},
+                {"setting", tuning::to_json(m.cap.setting)},
+            });
+        }
+
         // the idle area's part of the report: what it tuned for, every
         // measurement and the settings with their reasons
         std::string report(std::vector<configuration> const& configurations,
@@ -83,7 +178,8 @@ namespace hpx_tune {
             tuning::summary const& clock, tuning::summary const& spin,
             tuning::idle_measurements const& measured,
             double const timer_resolution_after_us,
-            std::vector<tuning::tuned_setting> const& settings)
+            std::vector<tuning::tuned_setting> const& settings,
+            std::vector<cap_measurement> const& caps)
         {
             std::vector<std::string> tuned_for;
             for (configuration const& c : configurations)
@@ -114,6 +210,9 @@ namespace hpx_tune {
             std::vector<std::string> chosen;
             for (tuning::tuned_setting const& s : settings)
                 chosen.push_back(tuning::to_json(s));
+            std::vector<std::string> fast_idle_caps;
+            for (cap_measurement const& m : caps)
+                fast_idle_caps.push_back(to_json(m));
 
             return tuning::json_object({
                 {"configurations", tuning::json_array(tuned_for)},
@@ -136,6 +235,7 @@ namespace hpx_tune {
                             tuning::to_json(measured.wake.spinning_us)},
                     })},
                 {"settings", tuning::json_array(chosen)},
+                {"fast_idle_caps", tuning::json_array(fast_idle_caps)},
             });
         }
     }    // namespace
@@ -153,6 +253,11 @@ namespace hpx_tune {
                 "a pool size in workers to write settings for; may be given "
                 "more than once (default: one section for pools of any "
                 "size)")
+            ("idle-runs", po::value<std::size_t>()->default_value(5),
+                "the children per configuration and pool size that measure "
+                "the runs of fast idle rounds for hpx.fast_idle_cap_time; "
+                "the one with the shortest runs gives the cap (0: no cap "
+                "measured)")
             ("check-ini", po::value<std::vector<std::string>>(),
                 "with --check, for tests: a setting the children get with "
                 "--hpx:ini, so that they run with another value than the "
@@ -161,10 +266,13 @@ namespace hpx_tune {
         return desc;
     }
 
-    // The settings measured so far don't depend on the scheduler or the pool
-    // size, so every row gets the same ones, and without --pool-size one row
-    // per configuration holds for pools of any size (a pool of half a NUMA
-    // domain gets them as well as a whole one).
+    // The backoff settings don't depend on the scheduler or the pool size, so
+    // every row gets the same ones, and without --pool-size one row per
+    // configuration holds for pools of any size (a pool of half a NUMA domain
+    // gets them as well as a whole one). The cap of the fast idle rounds is
+    // measured per configuration and pool size (phase 3): for the sizes of
+    // --pool-size, else for the machine's whole domains, in rows of their
+    // own.
     area_result tune_idle(area_context const& context)
     {
         po::variables_map const& vm = context.vm;
@@ -229,6 +337,46 @@ namespace hpx_tune {
                       << describe(measured.wake.spinning_us, "us") << "\n";
         }
 
+        // phase 3: the runs of fast idle rounds of running pools, in
+        // children, and the cap from them (phase 4's rule for it)
+        std::size_t const runs = vm["idle-runs"].as<std::size_t>();
+        tuning::machine_description const& machine = context.machine;
+        std::size_t const pu_step = machine.cores == 0 ?
+            1 :
+            (std::max) (std::size_t(1), machine.pus / machine.cores);
+        std::vector<std::size_t> cap_sizes;
+        for (std::size_t const size :
+            vm.count("pool-size") ? pool_sizes : machine.pool_sizes)
+        {
+            if (size != tuning::any_pool_size && size <= machine.cores)
+                cap_sizes.push_back(size);
+        }
+        std::vector<cap_measurement> caps;
+        if (runs != 0)
+        {
+            for (configuration const& c : configurations)
+            {
+                for (std::size_t const size : cap_sizes)
+                {
+                    cap_measurement m{
+                        c, size, measure_runs(c, size, pu_step, runs), {}};
+                    m.cap = tuning::derive_idle_cap(m.run_us);
+                    if (verbose)
+                    {
+                        for (std::size_t i = 0; i != m.run_us.size(); ++i)
+                        {
+                            std::cout
+                                << "fast idle runs, " << name_of(c) << ", "
+                                << size << " workers, child " << i << ": p90 "
+                                << number(m.cap.child_p90_us[i]) << " us over "
+                                << m.run_us[i].size() << " workers\n";
+                        }
+                    }
+                    caps.push_back(HPX_MOVE(m));
+                }
+            }
+        }
+
         // phase 4: the rules
         std::vector<tuning::tuned_setting> const settings =
             tuning::derive_idle_settings(measured);
@@ -240,6 +388,25 @@ namespace hpx_tune {
             {
                 rows.push_back(
                     tuning::tuning_row{c.scheduler, c.tuner, size, settings});
+            }
+        }
+        // the caps go to the row of their configuration and size, a row of
+        // its own if there is none
+        for (cap_measurement const& m : caps)
+        {
+            auto const it = std::find_if(
+                rows.begin(), rows.end(), [&](tuning::tuning_row const& r) {
+                    return r.scheduler == m.config.scheduler &&
+                        r.tuner == m.config.tuner && r.pool_size == m.pool_size;
+                });
+            if (it != rows.end())
+            {
+                it->settings.push_back(m.cap.setting);
+            }
+            else
+            {
+                rows.push_back(tuning::tuning_row{m.config.scheduler,
+                    m.config.tuner, m.pool_size, {m.cap.setting}});
             }
         }
 
@@ -256,12 +423,20 @@ namespace hpx_tune {
             std::cout << "  " << s.key << " = " << s.value << " (" << s.reason
                       << (s.is_default ? ", HPX's default" : "") << ")\n";
         }
+        for (cap_measurement const& m : caps)
+        {
+            tuning::tuned_setting const& s = m.cap.setting;
+            std::cout << "  " << name_of(m.config) << ", " << m.pool_size
+                      << " workers: " << s.key << " = " << s.value << " ("
+                      << s.reason << (s.is_default ? ", HPX's default" : "")
+                      << ")\n";
+        }
 
         return area_result{tuning::to_sections(rows),
             {"idle: clock read " + describe(clock, "ns"),
                 "idle: spin rate " + describe(spin, "rounds/us")},
             report(configurations, pool_sizes, clock, spin, measured,
-                timer_resolution_after_us, settings)};
+                timer_resolution_after_us, settings, caps)};
     }
 }    // namespace hpx_tune
 
@@ -271,13 +446,15 @@ namespace hpx_tune {
 
         char const* const longest_key = "max_idle_backoff_time";
         char const* const spin_key = "min_idle_backoff_time";
+        char const* const cap_key = "fast_idle_cap_time";
 
         // The plain settings the children of the check run with: values the
-        // tool doesn't write (it writes a longest step of whole milliseconds
-        // and a spin of at least the shortest sleep), so that a value read
-        // back shows where it came from.
+        // tool doesn't write (it writes a longest step of whole milliseconds,
+        // a spin of at least the shortest sleep and a cap of whole
+        // microseconds), so that a value read back shows where it came from.
         constexpr double plain_longest = 777.0;
         constexpr double plain_spin = 33.0;
+        constexpr double plain_cap = 7.5;
 
         // the scheduler whose tuner is named in its rows; all other
         // schedulers' rows have the tuner "none" (see #8259)
@@ -290,6 +467,7 @@ namespace hpx_tune {
         {
             std::optional<double> longest;
             std::optional<double> spin;
+            std::optional<double> cap;
         };
 
         // the rows of one scheduler and tuner: for pools of any size, and
@@ -316,7 +494,8 @@ namespace hpx_tune {
         idle_row read_row(hpx::util::section const& section)
         {
             return idle_row{setting_value(section, longest_key),
-                setting_value(section, spin_key)};
+                setting_value(section, spin_key),
+                setting_value(section, cap_key)};
         }
 
         bool is_number(std::string const& text)
@@ -431,8 +610,8 @@ namespace hpx_tune {
             }
         };
 
-        // the child's lines: "pool <name> <workers> <longest> <spin>" per
-        // pool, and for the tuned scheduler "tuned <name> <workers> <same>
+        // the child's lines: "pool <name> <workers> <longest> <spin> <cap>"
+        // per pool, and for the tuned scheduler "tuned <name> <workers> <same>
         // <longest> <spin>", its tuning parameters of worker 0 and whether
         // every worker has the same ("tuned <name> <workers> none" if it has
         // no idle parameters)
@@ -452,7 +631,10 @@ namespace hpx_tune {
                     hpx::resource::get_num_threads(name);
                 std::cout << prefix << "pool " << name << " " << workers << " "
                           << idle_settings_of::longest(*scheduler) << " "
-                          << idle_settings_of::spin(*scheduler) << "\n";
+                          << idle_settings_of::spin(*scheduler) << " "
+                          << hpx::resource::get_thread_pool(name)
+                                 .get_fast_idle_cap_time()
+                          << "\n";
 
                 auto const* const tuned = dynamic_cast<
                     policies::local_priority_tuned_scheduler<> const*>(
@@ -488,6 +670,73 @@ namespace hpx_tune {
             return hpx::local::finalize();
         }
 #endif
+
+        // The workload of phase 3, as long as the given time: bursts of 16
+        // tasks of 10 us each (task size medium), each after 20 ms of
+        // silence, in which the idle workers run their fast idle rounds and
+        // backoff steps. In the scheduler study's burst row of these
+        // parameters a process fell into the slower state most often.
+        void run_bursts(std::chrono::steady_clock::duration const length)
+        {
+            using clock = std::chrono::steady_clock;
+            constexpr std::size_t tasks = 16;
+            auto const end = clock::now() + length;
+            while (clock::now() < end)
+            {
+                hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
+                hpx::latch done(static_cast<std::ptrdiff_t>(tasks));
+                for (std::size_t i = 0; i != tasks; ++i)
+                {
+                    hpx::post(hpx::threads::with_task_size<
+                        hpx::threads::task_size::medium>([&done] {
+                        auto const busy_until =
+                            clock::now() + std::chrono::microseconds(10);
+                        while (clock::now() < busy_until)
+                        {
+                        }
+                        done.count_down(1);
+                    }));
+                }
+                done.wait();
+            }
+        }
+
+        // The child of phase 3 (--idle-measure): the default pool in fast
+        // idle mode runs the workload for 0.2 s of warm-up and 1 s measured;
+        // the lines "runs <worker> <count> <time in ns>" give each worker's
+        // runs of fast idle rounds measured in that second (the pool's cap
+        // has to be set, see measuring_cap).
+        int measure_fast_idle_runs()
+        {
+            namespace policies = hpx::threads::policies;
+            hpx::threads::add_scheduler_mode(
+                policies::scheduler_mode::fast_idle_mode);
+
+            auto& pool = hpx::resource::get_thread_pool("default");
+            std::size_t const workers =
+                hpx::resource::get_num_threads("default");
+
+            run_bursts(std::chrono::milliseconds(200));
+            std::vector<hpx::threads::fast_idle_runs> before(workers);
+            for (std::size_t w = 0; w != workers; ++w)
+                before[w] = pool.get_fast_idle_runs(w);
+            run_bursts(std::chrono::seconds(1));
+
+            std::string const prefix = child_line_prefix("idle");
+            for (std::size_t w = 0; w != workers; ++w)
+            {
+                hpx::threads::fast_idle_runs const after =
+                    pool.get_fast_idle_runs(w);
+                std::cout << prefix << "runs " << w << " "
+                          << after.count - before[w].count << " "
+                          << after.time_ns - before[w].time_ns << "\n";
+            }
+            std::cout << std::flush;
+
+            hpx::threads::remove_scheduler_mode(
+                policies::scheduler_mode::fast_idle_mode);
+            return hpx::local::finalize();
+        }
     }    // namespace
 
     int idle_child_main(int argc, char* argv[])
@@ -499,20 +748,32 @@ namespace hpx_tune {
                 "run as a child of the given area")
             ("idle-first-pool", po::value<std::size_t>()->default_value(0),
                 "the workers of the default pool; the others go to a pool "
-                "'second' (0: one pool)");
+                "'second' (0: one pool)")
+            ("idle-measure",
+                "measure the runs of fast idle rounds (phase 3) instead of "
+                "writing the idle settings");
         // clang-format on
 
         std::size_t first = 0;
+        bool measure = false;
         for (int i = 1; i < argc; ++i)
         {
             std::string const arg = argv[i];
             std::string const option = "--idle-first-pool=";
             if (arg.compare(0, option.size(), option) == 0)
                 first = std::stoul(arg.substr(option.size()));
+            else if (arg == "--idle-measure")
+                measure = true;
         }
 
         hpx::local::init_params params;
         params.desc_cmdline = desc;
+        if (measure)
+        {
+            return hpx::local::init(
+                [](po::variables_map&) { return measure_fast_idle_runs(); },
+                argc, argv, params);
+        }
         if (first != 0)
         {
             // two pools of the scheduler of --hpx:queuing, one worker per
@@ -610,6 +871,7 @@ namespace hpx_tune {
                 "--hpx:ini=hpx.max_idle_backoff_time=" +
                     value_text(plain_longest),
                 "--hpx:ini=hpx.min_idle_backoff_time=" + value_text(plain_spin),
+                "--hpx:ini=hpx.fast_idle_cap_time=" + value_text(plain_cap),
                 "--idle-first-pool=" + std::to_string(second == 0 ? 0 : first)};
             if (tuned)
                 args.push_back("--hpx:ini=hpx.scheduler_tuner=" + tuner);
@@ -632,12 +894,12 @@ namespace hpx_tune {
                 std::istringstream in(line);
                 std::string tag, pool;
                 in >> tag >> pool;
-                double longest = 0.0, spin = 0.0;
+                double longest = 0.0, spin = 0.0, cap = 0.0;
                 std::size_t workers = 0;
                 int same = 1;
                 if (tag == "pool")
                 {
-                    if (!(in >> workers >> longest >> spin))
+                    if (!(in >> workers >> longest >> spin >> cap))
                         continue;
                     ++pools;
                 }
@@ -665,11 +927,16 @@ namespace hpx_tune {
                 std::string const where = row_name + ", pool " + pool + " of " +
                     std::to_string(workers) + " workers" +
                     (tag == "tuned" ? ", tuning parameters" : "");
-                for (auto const& [setting, member, plain, value] :
-                    {std::tuple{longest_key, &idle_row::longest, plain_longest,
-                         longest},
-                        std::tuple{
-                            spin_key, &idle_row::spin, plain_spin, spin}})
+                // the cap is a setting of the pool, not a tuning parameter
+                std::vector<std::tuple<char const*,
+                    std::optional<double> idle_row::*, double, double>>
+                    checked = {{longest_key, &idle_row::longest, plain_longest,
+                                   longest},
+                        {spin_key, &idle_row::spin, plain_spin, spin}};
+                if (tag == "pool")
+                    checked.emplace_back(
+                        cap_key, &idle_row::cap, plain_cap, cap);
+                for (auto const& [setting, member, plain, value] : checked)
                 {
                     auto const [expected, from] =
                         expected_value(rows, workers, member, plain);

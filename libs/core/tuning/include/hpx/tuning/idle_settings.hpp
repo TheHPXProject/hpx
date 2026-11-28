@@ -15,6 +15,7 @@
 #include <hpx/tuning/statistics.hpp>
 #include <hpx/tuning/tuned_setting.hpp>
 
+#include <cstddef>
 #include <vector>
 
 namespace hpx::tuning {
@@ -75,4 +76,54 @@ namespace hpx::tuning {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<tuned_setting>
     derive_idle_settings(idle_measurements const& measured,
         idle_rule_options const& options = {});
+
+    /// The options of the rule of the fast idle cap (derive_idle_cap).
+    HPX_CXX_CORE_EXPORT struct idle_cap_options
+    {
+        /// the margin: the cap is this many times the low state's time of a
+        /// run of fast idle rounds
+        double margin = 1.1;
+        /// hpx.fast_idle_cap_time's default, in microseconds: no cap
+        double default_cap_us = 0.0;
+    };
+
+    /// The cap of the fast idle rounds of one pool size, and what the rule
+    /// saw in the children it came from.
+    HPX_CXX_CORE_EXPORT struct idle_cap
+    {
+        /// hpx.fast_idle_cap_time
+        tuned_setting setting;
+        /// per child, the p90 over its workers of their times of a run, in
+        /// microseconds; 0 for a child that measured no run
+        std::vector<double> child_p90_us;
+        /// the child of the low state (the smallest p90), child_p90_us.size()
+        /// if no child measured a run
+        std::size_t low_child = 0;
+        /// the children whose p90 is more than the margin above that of the
+        /// low state: in another, slower state, not used
+        std::size_t other_state = 0;
+    };
+
+    /// The cap of the fast idle rounds (hpx.fast_idle_cap_time) for a pool
+    /// size, from the children that ran the pool: per child, the mean time
+    /// in microseconds of a run of fast idle rounds before a backoff step,
+    /// of each of its workers that measured a run (a worker without one left
+    /// out).
+    ///
+    /// The cap is the margin times t_low, the p90 over the workers of the
+    /// child with the smallest p90: the low state. A process can fall into
+    /// a state whose rounds run several times slower, depending on where its
+    /// data lands; that is a property of the whole process, so the low state
+    /// is found across the children, and the cap stops the slower state and
+    /// leaves the low state's runs alone, but for its slowest tenth of the
+    /// workers (the first worker of each NUMA domain, which polls more
+    /// queues). Where there is no slower state the cap sits above the low
+    /// state's runs and does nothing. Children whose p90 is more than the
+    /// margin above t_low are counted as being in another state.
+    ///
+    /// Without a measured run the setting keeps its default (no cap) and
+    /// says so.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT idle_cap derive_idle_cap(
+        std::vector<std::vector<double>> const& run_us,
+        idle_cap_options const& options = {});
 }    // namespace hpx::tuning
