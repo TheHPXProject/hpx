@@ -317,6 +317,48 @@ namespace {
         tuning::parcel_rules_result const r2 =
             tuning::derive_parcel_settings({t2});
         HPX_TEST(find(r2, "hpx.parcel.tcp.conduit_host_chunks") == nullptr);
+
+        // faster from 16 MiB, the sizes below left out (the passes
+        // disagreed at 1 and 4 MiB): the crossover is only an upper bound,
+        // no decision (TCP in one NUMA domain on medusa, chapter 10 of the
+        // tuner study)
+        tuning::parcelport_measurements t3 = tcp();
+        t3.plain.erase(t3.plain.begin(), t3.plain.begin() + 2);
+        t3.conduit.erase(t3.conduit.begin(), t3.conduit.begin() + 2);
+        t3.unstable = {mib, 4 * mib};
+        tuning::parcel_rules_result const r3 =
+            tuning::derive_parcel_settings({t3});
+        HPX_TEST(find(r3, "hpx.parcel.tcp.conduit_host_chunks") == nullptr);
+        HPX_TEST(find(r3, "hpx.parcel.conduit_host_threshold") == nullptr);
+        HPX_TEST(reports(r3,
+            "rule 2 (tcp): the conduit is faster from 16 MiB on, but the "
+            "passes disagree at 1 MiB, 4 MiB, below it"));
+
+        // a size compared in between that isn't faster (4 MiB) bounds the
+        // crossover from below: the size left out below it doesn't matter
+        tuning::parcelport_measurements t4 = tcp();
+        t4.conduit[1] = t4.plain[1];
+        t4.conduit[1].conduit_chunks_per_round = 1;
+        t4.plain.erase(t4.plain.begin());
+        t4.conduit.erase(t4.conduit.begin());
+        t4.unstable = {mib};
+        tuning::parcel_rules_result const r4 =
+            tuning::derive_parcel_settings({t4});
+        tuning::tuned_setting const* on4 =
+            find(r4, "hpx.parcel.tcp.conduit_host_chunks");
+        HPX_TEST(on4 != nullptr && on4->value == "1");
+        tuning::tuned_setting const* threshold4 =
+            find(r4, "hpx.parcel.conduit_host_threshold");
+        HPX_TEST(threshold4 != nullptr &&
+            threshold4->value == std::to_string(16 * mib));
+
+        // left out below the zero-copy threshold only: those chunks never
+        // reach the conduit
+        tuning::parcelport_measurements t5 = tcp();
+        t5.unstable = {4096};
+        tuning::parcel_rules_result const r5 =
+            tuning::derive_parcel_settings({t5});
+        HPX_TEST(find(r5, "hpx.parcel.tcp.conduit_host_chunks") != nullptr);
     }
 
     void test_threshold_at_least_zero_copy()

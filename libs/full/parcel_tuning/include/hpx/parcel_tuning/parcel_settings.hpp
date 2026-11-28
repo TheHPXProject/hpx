@@ -101,7 +101,11 @@ namespace hpx::tuning {
     /// A rule whose measurements are missing, didn't go through the conduit,
     /// or are unstable in the range it decides on (a size at or above the
     /// crossover, or above the largest size it compares, left out because
-    /// the passes disagreed) writes nothing and says so in the report.
+    /// the passes disagreed) writes nothing and says so in the report. So
+    /// does rule 2 where a size below the crossover was left out, unless a
+    /// size between them was compared and isn't faster: the crossover is
+    /// then only an upper bound of the size from which the conduit is
+    /// faster.
     HPX_CXX_EXPORT HPX_EXPORT parcel_rules_result derive_parcel_settings(
         std::vector<parcelport_measurements> const& measured,
         parcel_rule_options const& options = {});

@@ -251,6 +251,39 @@ namespace hpx::tuning {
 
             if (from != 0)
             {
+                // a size left out below the crossover, above the largest
+                // size compared where the conduit isn't faster (and large
+                // enough to reach the conduit), may be faster too: the
+                // crossover is then only an upper bound of the threshold
+                std::size_t not_faster_below = 0;
+                for (auto const& c : common)
+                {
+                    if (c.first.size < from)
+                    {
+                        not_faster_below = c.first.size;
+                    }
+                }
+                std::string below_text;
+                for (std::size_t const size : m.unstable)
+                {
+                    if (size < from && size > not_faster_below &&
+                        size >= options.zero_copy_threshold)
+                    {
+                        below_text +=
+                            (below_text.empty() ? "" : ", ") + size_text(size);
+                    }
+                }
+                if (!below_text.empty())
+                {
+                    out.report = name + "the conduit is faster from " +
+                        size_text(from) + " on, but the passes disagree at " +
+                        below_text +
+                        ", below it: the size from which the conduit is "
+                        "faster isn't known, " +
+                        key + " not written";
+                    return out;
+                }
+
                 if (!conduit_moved_from(
                         m.conduit, from, options.min_conduit_chunks))
                 {
