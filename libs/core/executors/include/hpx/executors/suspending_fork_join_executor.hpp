@@ -929,6 +929,28 @@ namespace hpx::execution::experimental {
             }
         }
 
+        // What more than one core costs on this executor, for the number of
+        // its PUs (hpx.task_size_chunk_size.suspending_fork_join or
+        // .shared_suspending_fork_join), or the default.
+        [[nodiscard]] experimental::chunking_costs query(
+            experimental::get_chunking_costs_t) const noexcept
+        {
+            try
+            {
+                return experimental::detail::get_executor_chunking_costs(
+                    Shared ? "shared_suspending_fork_join" :
+                             "suspending_fork_join",
+                    hpx::threads::count(
+                        query(experimental::get_processing_units_mask_t{})));
+            }
+            catch (...)
+            {
+                // the runtime isn't running
+                return {experimental::detail::get_core_cost(),
+                    experimental::detail::get_start_cost()};
+            }
+        }
+
         // The regions run on num_cores worker threads (or on all of them if
         // num_cores is 0 or larger than their number), the others are not
         // woken.

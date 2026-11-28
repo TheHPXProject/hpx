@@ -137,26 +137,30 @@ namespace hpx::threads {
     /// get_copy_bytes_per_ns).
     HPX_CXX_CORE_EXPORT struct task_size_and_time
     {
-        constexpr task_size_and_time() noexcept
-          : size(task_size::unknown)
-          , time(0)
-          , bytes(0)
-        {
-        }
+        constexpr task_size_and_time() noexcept = default;
 
         // not from a size alone, so that a size doesn't convert to it
         constexpr task_size_and_time(task_size const size_,
-            hpx::chrono::picoseconds const time_,
-            std::size_t const bytes_ = 0) noexcept
+            hpx::chrono::picoseconds const time_, std::size_t const bytes_ = 0,
+            float const factor_ = 0.f) noexcept
           : size(size_)
           , time(time_)
           , bytes(bytes_)
+          , factor(factor_)
         {
         }
 
-        task_size size;
-        hpx::chrono::picoseconds time;
-        std::size_t bytes;
+        task_size size = task_size::unknown;
+        hpx::chrono::picoseconds time{0};
+        std::size_t bytes = 0;
+
+        // For an iteration that calls a function on elements it reads and
+        // writes (see hpx::parallel::detail::task_size_of_iteration_with): the
+        // time of the iteration over that of its bytes, which it takes at least
+        // the minimal time of an iteration for. Zero for bytes that are moved
+        // without calling a function (a copy of trivially copyable elements),
+        // whose time is that of their bytes alone.
+        float factor = 0.f;
 
         // where only the size is needed
         constexpr operator task_size() const noexcept
@@ -367,6 +371,24 @@ namespace hpx::traits {
     {
     };
 
+    // The factor of the bytes of F (see task_size_and_time::factor), zero
+    // for all functions that don't give one.
+    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
+    struct get_task_bytes_factor
+    {
+        [[nodiscard]] static constexpr float call(F const&) noexcept
+        {
+            return 0.f;
+        }
+    };
+
+    template <typename F>
+        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
+    struct get_task_bytes_factor<F>
+      : get_task_bytes_factor<std::remove_cvref_t<F>>
+    {
+    };
+
 #if defined(HPX_HAVE_CXX26_REFLECTION) &&                                      \
     defined(HPX_HAVE_CXX26_REFLECTION_ANNOTATIONS)
     namespace detail {
@@ -492,15 +514,16 @@ namespace hpx::traits {
     // The function objects of the standard library: std::op<> is the
     // transparent one, std::op<T> a typed one (std::op<> is std::op<void>,
     // which is not builtin).
-    // Function objects of a builtin arithmetic operation. On builtin operands
-    // they cost about what moving their operands between memory and the core
-    // costs, so an algorithm gives them the run time of the bytes it reads
-    // and writes for an element (see hpx::parallel::detail::
-    // task_size_of_iteration). Comparisons and logical operations are not
-    // among them: in sort, merge or a search they steer the work, and
-    // division takes longer than its operands take to load.
+    // Function objects of a builtin operation that costs about what moving
+    // its operands between memory and the core costs on builtin operands:
+    // arithmetic (but division, which takes longer than its operands take to
+    // load), bitwise operations and comparisons. An algorithm gives them the
+    // run time of the bytes it reads and writes for an element (see
+    // hpx::parallel::detail::task_size_of_iteration), so that the size of an
+    // iteration follows the type of its elements. Logical operations are not
+    // among them: they work on bool, whatever the elements are.
     HPX_CXX_CORE_EXPORT template <typename F>
-    struct is_arithmetic_builtin_operation : std::false_type
+    struct is_memory_bound_builtin_operation : std::false_type
     {
     };
 
@@ -538,33 +561,44 @@ namespace hpx::traits {
 
 #undef HPX_TASK_SIZE_BUILTIN_OPERATION
 
-#define HPX_TASK_SIZE_ARITHMETIC_OPERATION(op)                                 \
+#define HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(op)                               \
     template <>                                                                \
-    struct is_arithmetic_builtin_operation<std::op<>> : std::true_type         \
+    struct is_memory_bound_builtin_operation<std::op<>> : std::true_type       \
     {                                                                          \
     };                                                                         \
                                                                                \
     template <typename T>                                                      \
-    struct is_arithmetic_builtin_operation<std::op<T>>                         \
+    struct is_memory_bound_builtin_operation<std::op<T>>                       \
       : std::bool_constant<detail::builtin_operand<T>>                         \
     {                                                                          \
     } /**/
 
-    HPX_TASK_SIZE_ARITHMETIC_OPERATION(plus);
-    HPX_TASK_SIZE_ARITHMETIC_OPERATION(minus);
-    HPX_TASK_SIZE_ARITHMETIC_OPERATION(multiplies);
-    HPX_TASK_SIZE_ARITHMETIC_OPERATION(negate);
-    HPX_TASK_SIZE_ARITHMETIC_OPERATION(bit_and);
-    HPX_TASK_SIZE_ARITHMETIC_OPERATION(bit_or);
-    HPX_TASK_SIZE_ARITHMETIC_OPERATION(bit_xor);
-    HPX_TASK_SIZE_ARITHMETIC_OPERATION(bit_not);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(plus);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(minus);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(multiplies);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(negate);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(bit_and);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(bit_or);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(bit_xor);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(bit_not);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(equal_to);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(not_equal_to);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(less);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(greater);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(less_equal);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(greater_equal);
 
-#undef HPX_TASK_SIZE_ARITHMETIC_OPERATION
+#undef HPX_TASK_SIZE_MEMORY_BOUND_OPERATION
 
     // std::ranges has transparent comparisons only.
 #define HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION(op)                             \
     template <>                                                                \
     struct is_transparent_builtin_operation<std::ranges::op> : std::true_type  \
+    {                                                                          \
+    };                                                                         \
+                                                                               \
+    template <>                                                                \
+    struct is_memory_bound_builtin_operation<std::ranges::op> : std::true_type \
     {                                                                          \
     } /**/
 

@@ -713,6 +713,9 @@ default, which stands for the defaults compiled into |hpx|.
    copy_bytes_per_ns_l2 = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L2}
    copy_bytes_per_ns_l3 = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L3}
    copy_bytes_per_ns_memory = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_MEMORY}
+   min_iteration_time_ps = ${HPX_TASK_SIZE_CHUNK_SIZE_MIN_ITERATION_TIME_PS}
+   core_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CORE_COST_NS}
+   start_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_START_COST_NS}
 
 .. _ini_hpx_task_size_chunk_size:
 
@@ -730,8 +733,8 @@ default, which stands for the defaults compiled into |hpx|.
      * The value of this property defines the number of bytes a core copies in
        a nanosecond, from ``1`` up to ``4096``, each byte read and written. The
        algorithms that copy, move, fill, swap or reverse builtin elements, and
-       those that call a builtin arithmetic function object (``std::plus`` and
-       the like) on them, derive the run time of an iteration from it, from
+       those that call a builtin arithmetic function object or comparison
+       (``std::plus``, ``std::less`` and the like) on them, derive the run time of an iteration from it, from
        the bytes the iteration reads and writes (see :ref:`task_sizes`). The
        default is ``16``, about the rate for data that is not in the caches.
    * * ``hpx.task_size_chunk_size.copy_bytes_per_ns_l1``,
@@ -749,6 +752,25 @@ default, which stands for the defaults compiled into |hpx|.
        doesn't fit its share of the last cache. Empty by default: such data is
        copied at ``copy_bytes_per_ns``. Without any of the four entries,
        ``copy_bytes_per_ns`` is the rate for all data.
+   * * ``hpx.task_size_chunk_size.min_iteration_time_ps``
+     * The value of this property defines the minimal run time, in
+       picoseconds, up to ``1000000``, of an iteration that calls a builtin
+       arithmetic function object or comparison on the elements it reads and
+       writes, whatever the time of its bytes (a loop over chars is not
+       faster than one cycle per element). Empty by default: an iteration has
+       the run time of its bytes.
+   * * ``hpx.task_size_chunk_size.core_cost_ns``
+     * The value of this property defines what each core a loop runs on
+       costs it, in nanoseconds, up to ``1000000``. If it is set, a loop runs
+       on as many cores as the square root of its run time on one core over
+       this cost (up to all of them); the minimal run time of a chunk then
+       only limits the size of the chunks. Empty by default: a loop gets a
+       core for each ``chunks_per_core`` chunks of the minimal run time.
+   * * ``hpx.task_size_chunk_size.start_cost_ns``
+     * The value of this property defines what starting the cores of a loop
+       costs it (waking the workers, starting the parallel region), in
+       nanoseconds, up to ``1000000``. A loop whose run time on one core is
+       shorter runs on the calling thread. Empty by default: no such limit.
    * * ``hpx.task_size_chunk_size.<executor>.min_chunk_time_us``
      * The value of this property defines the minimal run time of a chunk, in
        microseconds, for the loops of one executor, in place of
@@ -761,6 +783,20 @@ default, which stands for the defaults compiled into |hpx|.
      * The value of this property defines the minimal run time of a chunk, in
        microseconds, for the loops of one executor that runs on ``<pool size>``
        worker threads, in place of the entry above. Not set by default.
+   * * ``hpx.task_size_chunk_size.<executor>.core_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.start_cost_ns``
+     * The values of these properties define the cost of a core and the cost
+       of starting the cores, in nanoseconds, for the loops of one executor
+       (with the names of ``<executor>.min_chunk_time_us``), in place of
+       ``hpx.task_size_chunk_size.core_cost_ns`` and
+       ``hpx.task_size_chunk_size.start_cost_ns``. Both depend on the
+       executor, the number of its worker threads and the operating system;
+       ``hpx_tune`` measures them. Not set by default.
+   * * ``hpx.task_size_chunk_size.<executor>.<pool size>.core_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``
+     * The values of these properties define the same costs for one executor
+       that runs on ``<pool size>`` worker threads, in place of the entries
+       above. Not set by default.
 
 The ``hpx.components`` configuration section
 ............................................

@@ -13,6 +13,7 @@ tests.regressions.modules.parcelset.distributed.tcp.very_big_tchunk
 tests.regressions.modules.command_line_handling_local
 tests.regressions.modules.threading_base.thread_stacksize_current
 tests.examples.transpose.transpose_block_numa
+tests.unit.modules.algorithms.algorithms.copy_if_sender
 tests.unit.modules.algorithms.algorithms.foreach_std_policies
 tests.unit.modules.algorithms.container_algorithms.for_loop_range_generator
 tests.unit.modules.algorithms.block.run_on_all

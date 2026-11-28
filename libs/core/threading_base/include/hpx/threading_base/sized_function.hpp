@@ -148,14 +148,32 @@ namespace hpx::threads {
                     task_size::unknown, hpx::chrono::picoseconds(0)}};
         }
 
-        // compared in the given unit: converting a longer time to
-        // picoseconds would overflow
+        // compared in the given unit, with a representation that holds
+        // both: converting a longer time to picoseconds would overflow, and
+        // converting the largest number of picoseconds to a narrower
+        // representation (std::int32_t) would wrap
+        using wide = std::chrono::duration<
+            std::common_type_t<Rep, hpx::chrono::picoseconds::rep>, Period>;
         hpx::chrono::picoseconds ps = (hpx::chrono::picoseconds::max) ();
-        if constexpr (std::ratio_less_v<Period, std::pico>)
+        if constexpr (std::is_floating_point_v<Rep>)
+        {
+            // in picoseconds of the given representation, compared strictly:
+            // the largest number of picoseconds rounds up to 2^63 there
+            Rep const count = std::chrono::duration_cast<
+                std::chrono::duration<Rep, std::pico>>(time)
+                                  .count();
+            if (count <
+                static_cast<Rep>((hpx::chrono::picoseconds::max) ().count()))
+            {
+                ps = hpx::chrono::picoseconds(
+                    static_cast<hpx::chrono::picoseconds::rep>(count));
+            }
+        }
+        else if constexpr (std::ratio_less_v<Period, std::pico>)
         {
             ps = std::chrono::duration_cast<hpx::chrono::picoseconds>(time);
         }
-        else if (time <= std::chrono::duration_cast<input>(
+        else if (time <= std::chrono::duration_cast<wide>(
                              (hpx::chrono::picoseconds::max) ()))
         {
             ps = std::chrono::duration_cast<hpx::chrono::picoseconds>(time);
@@ -225,6 +243,9 @@ namespace hpx::threads::detail {
         // its time doesn't follow from them (see get_task_bytes)
         std::size_t bytes;
 
+        // the factor of those bytes (see task_size_and_time::factor)
+        float factor;
+
         // constrained, so that the wrapper is invocable exactly as f is
         // (callers detect which arguments f takes)
         template <typename... Ts>
@@ -254,7 +275,8 @@ namespace hpx::threads::detail {
         hpx::chrono::picoseconds const time =
             traits::get_task_time<Sized>::call(sized);
         std::size_t const bytes = traits::get_task_bytes<Sized>::call(sized);
-        return {HPX_FORWARD(F, f), size, time, bytes};
+        float const factor = traits::get_task_bytes_factor<Sized>::call(sized);
+        return {HPX_FORWARD(F, f), size, time, bytes, factor};
     }
 
     // Returns f with the given size, for instance a size read from a
@@ -263,7 +285,7 @@ namespace hpx::threads::detail {
     constexpr size_of_function<std::decay_t<F>> with_task_size(
         F&& f, task_size const size)
     {
-        return {HPX_FORWARD(F, f), size, hpx::chrono::picoseconds(0), 0};
+        return {HPX_FORWARD(F, f), size, hpx::chrono::picoseconds(0), 0, 0.f};
     }
 
     // Returns f with the given size and run time of a call,
@@ -272,7 +294,8 @@ namespace hpx::threads::detail {
     constexpr size_of_function<std::decay_t<F>> with_task_size(
         F&& f, task_size_and_time const size)
     {
-        return {HPX_FORWARD(F, f), size.size, size.time, size.bytes};
+        return {
+            HPX_FORWARD(F, f), size.size, size.time, size.bytes, size.factor};
     }
 
     // Store the size of f in the hint of the thread that runs it. Task sizes
@@ -317,6 +340,17 @@ struct hpx::traits::get_task_bytes<hpx::threads::detail::size_of_function<F>>
         hpx::threads::detail::size_of_function<F> const& f) noexcept
     {
         return f.bytes != 0 ? f.bytes : get_task_bytes<F>::call(f.f);
+    }
+};
+
+template <typename F>
+struct hpx::traits::get_task_bytes_factor<
+    hpx::threads::detail::size_of_function<F>>
+{
+    [[nodiscard]] static constexpr float call(
+        hpx::threads::detail::size_of_function<F> const& f) noexcept
+    {
+        return f.bytes != 0 ? f.factor : get_task_bytes_factor<F>::call(f.f);
     }
 };
 

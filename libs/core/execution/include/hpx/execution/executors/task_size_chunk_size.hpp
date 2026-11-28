@@ -13,6 +13,7 @@
 #include <hpx/config.hpp>
 #include <hpx/execution/detail/task_size_chunk_size_defaults.hpp>
 #include <hpx/execution/executors/execution_parameters.hpp>
+#include <hpx/execution/executors/get_chunking_costs.hpp>
 #include <hpx/execution/executors/get_min_chunk_time.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
@@ -21,7 +22,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <type_traits>
 #include <utility>
@@ -96,13 +99,31 @@ namespace hpx::execution::experimental {
                 bytes != 0 && count != 0)
             {
                 // the time of an element if each core touches the given
-                // footprint
-                auto const time_for = [bytes](std::size_t const footprint) {
+                // footprint: that of its bytes, or for an iteration that
+                // calls a function on them (a factor above zero) factor
+                // times the larger of that and the minimal time of an
+                // iteration
+                float const factor =
+                    hpx::traits::get_task_bytes_factor<std::decay_t<F>>::call(
+                        f);
+                auto const floor = detail::get_min_iteration_time_ps();
+                auto const time_for = [bytes, factor, floor](
+                                          std::size_t const footprint) {
                     std::size_t const rate =
                         detail::get_copy_bytes_per_ns(footprint);
+                    auto const of_bytes =
+                        static_cast<hpx::chrono::picoseconds::rep>(
+                            (bytes * 1000 + rate) / (2 * rate));
+                    if (factor <= 0)
+                    {
+                        return hpx::chrono::picoseconds(of_bytes);
+                    }
                     return hpx::chrono::picoseconds(
                         static_cast<hpx::chrono::picoseconds::rep>(
-                            (bytes * 1000 + rate) / (2 * rate)));
+                            static_cast<double>(factor) *
+                                static_cast<double>(
+                                    (std::max) (of_bytes, floor)) +
+                            0.5));
                 };
 
                 // the whole loop on one core decides whether it runs on more
@@ -170,13 +191,43 @@ namespace hpx::execution::experimental {
             // nanosecond
             auto const per_iteration = iteration_duration.as_picoseconds();
 
+            // the loop's time on one core in picoseconds (in double, which
+            // doesn't overflow)
+            double const work = static_cast<double>(per_iteration.count()) *
+                static_cast<double>(count);
+
+            // what more than one core costs on this executor
+            auto const [core_cost, start_cost] =
+                hpx::execution::experimental::get_chunking_costs(exec);
+
+            // a loop shorter than what starting the cores costs runs on the
+            // calling thread
+            if (start_cost.count() > 0 &&
+                work < static_cast<double>(start_cost.count()) * 1000.0)
+            {
+                return 1;
+            }
+
+            // with a cost per core: the cores that make the loop shortest if
+            // each costs that much, the square root of the loop's time on
+            // one core over the cost
+            if (core_cost.count() > 0)
+            {
+                double const cores = std::sqrt(
+                    work / (static_cast<double>(core_cost.count()) * 1000.0));
+                std::size_t const max_cores =
+                    (std::max) (available_pus, std::size_t(1));
+                return cores >= static_cast<double>(max_cores) ?
+                    max_cores :
+                    (std::max) (static_cast<std::size_t>(cores),
+                        std::size_t(1));
+            }
+
             // the iterations one core needs, computed without multiplying by
             // count, which could overflow
             auto const [min_chunk_time, chunks_per_core] = get_values(exec);
             std::size_t const iterations_per_core = scaled_quotient(
-                std::chrono::duration_cast<hpx::chrono::picoseconds>(
-                    min_chunk_time)
-                    .count(),
+                to_picoseconds(min_chunk_time).count(),
                 static_cast<ps_rep>(chunks_per_core), per_iteration.count());
             std::size_t const cores =
                 iterations_per_core == 0 ? count : count / iterations_per_core;
@@ -211,9 +262,7 @@ namespace hpx::execution::experimental {
             // iterations that run for at least min_chunk_time, rounding up
             // (without adding to the times, which can be the largest number
             // of picoseconds)
-            auto const min_time =
-                std::chrono::duration_cast<hpx::chrono::picoseconds>(
-                    min_chunk_time);
+            auto const min_time = to_picoseconds(min_chunk_time);
             auto const min_iterations =
                 static_cast<std::size_t>(min_time / per_iteration) +
                 (min_time % per_iteration != hpx::chrono::picoseconds(0) ? 1 :
@@ -228,6 +277,14 @@ namespace hpx::execution::experimental {
         using duration = hpx::chrono::steady_clock::duration;
         using rep = duration::rep;
         using ps_rep = hpx::chrono::picoseconds::rep;
+
+        // the minimal run time of a chunk in picoseconds, saturated at the
+        // largest number of them (about 106 days)
+        static constexpr hpx::chrono::picoseconds to_picoseconds(
+            duration const& time) noexcept
+        {
+            return hpx::chrono::steady_duration(time).as_picoseconds();
+        }
 
         // total * factor / part, rounded down, for a total and a factor of at
         // least zero and a positive part, without forming total * factor,
@@ -254,7 +311,19 @@ namespace hpx::execution::experimental {
                 static_cast<ps_rep>(static_cast<long double>(remainder) *
                     static_cast<long double>(factor) /
                     static_cast<long double>(part));
-            return static_cast<std::size_t>(quotient * factor + extra);
+            // the sum fits in 64 unsigned bits (quotient * factor and extra
+            // are at most the largest ps_rep), but not always in ps_rep
+            std::uint64_t const result =
+                static_cast<std::uint64_t>(quotient * factor) +
+                static_cast<std::uint64_t>(extra);
+            if constexpr (sizeof(std::size_t) < sizeof(std::uint64_t))
+            {
+                if (result > (std::numeric_limits<std::size_t>::max)())
+                {
+                    return (std::numeric_limits<std::size_t>::max)();
+                }
+            }
+            return static_cast<std::size_t>(result);
         }
 
         // The minimal run time of a chunk and the number of chunks per core,
