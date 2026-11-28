@@ -290,11 +290,11 @@ namespace hpx_tune {
                 "suffixes K and M), the powers of 2 between them")
             ("rounds", po::value<std::size_t>()->default_value(50),
                 "measured rounds per size and direction")
-            ("passes", po::value<std::size_t>()->default_value(2),
+            ("passes", po::value<std::size_t>()->default_value(3),
                 "how many times every configuration is measured, in a new "
-                "random order each time; the rules use the median of the "
-                "passes and leave out sizes at which they differ by more "
-                "than 10%")
+                "random order each time; at each size the rules use the "
+                "median of the passes that agree within 10%, if they are a "
+                "majority, and leave the size out otherwise")
             ("seed", po::value<unsigned>(),
                 "the seed of the random order of the children (default: "
                 "random, written into the file's comments)")
@@ -1374,8 +1374,9 @@ namespace hpx_tune {
                         }
                         std::string const line = "parcel: " + placement + ", " +
                             pp + ", conduit " + conduit +
-                            ": the passes differ by more than 10% at " + sizes +
-                            " bytes, left out";
+                            ": no majority of the passes agrees within 10% "
+                            "at " +
+                            sizes + " bytes, left out";
                         result.comments.push_back(line);
                         std::cout << line << "\n";
                     }

@@ -438,9 +438,23 @@ namespace {
             HPX_TEST_EQ(three.points[0].get_us.count, std::size_t(150));
         }
 
-        // a pass that disagrees at one size by more than 10%: that size is
-        // left out and listed
+        // one pass of three that disagrees at a size by more than 10%: it is
+        // outvoted, the size is the median of the other two
         second[1].get_us = exactly(second[1].get_us.median * 1.5);
+        tuning::combined_curve const outvoted =
+            tuning::combine_passes({t.plain, second, third});
+        HPX_TEST_EQ(outvoted.points.size(), t.plain.size());
+        HPX_TEST(outvoted.unstable.empty());
+        if (outvoted.points.size() > 1)
+        {
+            HPX_TEST_EQ(outvoted.points[1].get_us.count, std::size_t(100));
+            HPX_TEST_EQ(outvoted.points[1].get_us.median,
+                (t.plain[1].get_us.median + third[1].get_us.median) / 2.0);
+        }
+
+        // no majority (each pass more than 10% from the others): that size
+        // is left out and listed
+        third[1].get_us = exactly(third[1].get_us.median * 0.7);
         tuning::combined_curve const disagree =
             tuning::combine_passes({t.plain, second, third});
         HPX_TEST_EQ(disagree.points.size(), t.plain.size() - 1);
@@ -449,6 +463,20 @@ namespace {
         {
             HPX_TEST_EQ(disagree.unstable[0], 4 * mib);
         }
+
+        // two passes that disagree: no majority either
+        tuning::combined_curve const two =
+            tuning::combine_passes({t.plain, second});
+        HPX_TEST_EQ(two.unstable.size(), std::size_t(1));
+
+        // wrong data in an outvoted pass stays visible
+        std::vector<tuning::transfer_point> wrong_outvoted = second;
+        wrong_outvoted[1].errors = 1;
+        std::vector<tuning::transfer_point> agreeing = t.plain;
+        tuning::combined_curve const counted =
+            tuning::combine_passes({t.plain, wrong_outvoted, agreeing});
+        HPX_TEST(counted.points.size() > 1 &&
+            counted.points[1].errors == std::size_t(1));
 
         // a size missing from one pass is left out, not unstable
         std::vector<tuning::transfer_point> const shorter(

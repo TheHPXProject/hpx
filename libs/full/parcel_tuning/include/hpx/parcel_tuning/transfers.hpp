@@ -76,10 +76,14 @@ namespace hpx::tuning {
         std::vector<std::size_t> unstable;
     };
 
-    /// Combine the measurements of several passes of one configuration. A
-    /// size at which the passes' medians (get and set together) differ by
-    /// more than max_spread (relative to the smallest of them) is left out and
-    /// listed as unstable: a rule must not decide on it. A single pass is
+    /// Combine the measurements of several passes of one configuration. At
+    /// each size the passes whose medians (get and set together) lie within
+    /// max_spread of each other (relative to the smallest of them) are
+    /// combined if they are a majority of the passes; the others are
+    /// outvoted. A size at which no majority agrees is left out and listed
+    /// as unstable: a rule must not decide on it (with two passes: where
+    /// they differ by more than max_spread). The rounds with wrong data of
+    /// every pass are counted, also of an outvoted one. A single pass is
     /// returned as it is.
     HPX_CXX_EXPORT HPX_EXPORT combined_curve combine_passes(
         std::vector<std::vector<transfer_point>> const& passes,

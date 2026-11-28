@@ -232,26 +232,66 @@ namespace hpx::tuning {
             if (at_size.size() != passes.size())
                 continue;
 
-            double lowest = 0.0;
-            double highest = 0.0;
-            std::vector<summary> gets;
-            std::vector<summary> sets;
-            std::vector<double> chunks;
+            // the passes by their medians (get and set together)
+            auto const cost = [](transfer_point const* p) {
+                return p->get_us.median + p->set_us.median;
+            };
             std::size_t errors = 0;
             for (transfer_point const* p : at_size)
             {
-                double const cost = p->get_us.median + p->set_us.median;
-                lowest = gets.empty() ? cost : (std::min) (lowest, cost);
-                highest = gets.empty() ? cost : (std::max) (highest, cost);
-                gets.push_back(p->get_us);
-                sets.push_back(p->set_us);
-                chunks.push_back(p->conduit_chunks_per_round);
-                errors += p->errors;
+                errors += p->errors;    // of every pass, also one outvoted
             }
-            if (lowest <= 0.0 || highest > lowest * (1.0 + max_spread))
+            std::sort(at_size.begin(), at_size.end(),
+                [&](transfer_point const* a, transfer_point const* b) {
+                    return cost(a) < cost(b);
+                });
+
+            // the largest group of passes whose medians lie within
+            // max_spread of the group's smallest (of the groups of that
+            // size, the one with the smallest spread)
+            std::size_t group_begin = 0;
+            std::size_t group_size = 0;
+            double group_spread = 0.0;
+            for (std::size_t lo = 0, hi = 0; lo != at_size.size(); ++lo)
+            {
+                double const lowest = cost(at_size[lo]);
+                if (lowest <= 0.0)
+                {
+                    continue;
+                }
+                hi = (std::max) (hi, lo);
+                while (hi + 1 != at_size.size() &&
+                    cost(at_size[hi + 1]) <= lowest * (1.0 + max_spread))
+                {
+                    ++hi;
+                }
+                std::size_t const n = hi - lo + 1;
+                double const spread = cost(at_size[hi]) / lowest;
+                if (n > group_size ||
+                    (n == group_size && spread < group_spread))
+                {
+                    group_begin = lo;
+                    group_size = n;
+                    group_spread = spread;
+                }
+            }
+
+            // a majority of the passes has to agree
+            if (2 * group_size <= at_size.size())
             {
                 result.unstable.push_back(first.size);
                 continue;
+            }
+
+            std::vector<summary> gets;
+            std::vector<summary> sets;
+            std::vector<double> chunks;
+            for (std::size_t i = group_begin; i != group_begin + group_size;
+                ++i)
+            {
+                gets.push_back(at_size[i]->get_us);
+                sets.push_back(at_size[i]->set_us);
+                chunks.push_back(at_size[i]->conduit_chunks_per_round);
             }
 
             transfer_point combined;
