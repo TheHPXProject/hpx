@@ -161,4 +161,27 @@ namespace hpx::tuning {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<ini_section> chunk_sections(
         std::vector<chunk_cost> const& costs, double default_min_chunk_time_us,
         chunk_rule rule, std::size_t chunks_per_core);
+
+    /// Add to the sections of chunk_sections what running a loop on more
+    /// than one core costs each executor at each pool size, from its costs
+    /// on two workers and on the whole pool. A region of chunks_per_core
+    /// chunks per worker on c workers costs R(c) = region_us + chunks_per_core
+    /// * chunk_us beyond its work; a loop of W on one core runs in W / c +
+    /// R(c) on c workers.
+    ///
+    /// - start_cost_ns, 2 * R(2): a loop shorter than that runs faster on
+    ///   the calling thread than on two workers;
+    /// - core_cost_ns, (R(pool size) - R(2)) / (pool size - 2), what each
+    ///   further worker adds to the region: with it task_size_chunk_size
+    ///   runs a loop on the square root of W over it workers, which makes
+    ///   W / c + c * core_cost shortest. Left out if not above zero.
+    ///
+    /// An executor and pool size without the costs on two workers get
+    /// neither. The section for the pool sizes that weren't measured gets the
+    /// values of the largest pool size that has them. The costs are measured
+    /// with the regions back to back: a suspending executor whose workers
+    /// suspended before a loop pays more, on one core too.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void add_chunking_cost_settings(
+        std::vector<ini_section>& sections,
+        std::vector<chunk_cost> const& costs, std::size_t chunks_per_core);
 }    // namespace hpx::tuning

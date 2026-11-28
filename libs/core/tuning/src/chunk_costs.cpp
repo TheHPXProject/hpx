@@ -440,4 +440,91 @@ namespace hpx::tuning {
         }
         return sections;
     }
+
+    void add_chunking_cost_settings(std::vector<ini_section>& sections,
+        std::vector<chunk_cost> const& costs, std::size_t const chunks_per_core)
+    {
+        double const k =
+            static_cast<double>((std::max) (chunks_per_core, std::size_t(1)));
+        auto const region = [k](chunk_cost const& c) {
+            return c.region_us + k * c.chunk_us;
+        };
+
+        // each executor's costs on two workers, for each pool size
+        std::map<std::pair<std::string, std::size_t>, chunk_cost const*> two;
+        for (chunk_cost const& c : costs)
+        {
+            if (c.cores == 2 && c.pool_size > 2)
+                two[std::make_pair(c.executor, c.pool_size)] = &c;
+        }
+
+        // the settings of each executor and pool size, and of the largest
+        // pool size of each executor
+        std::map<std::string, std::vector<tuned_setting>> by_section;
+        std::map<std::string, std::pair<std::size_t, std::string>> largest;
+        for (chunk_cost const& c : costs)
+        {
+            if (c.cores != c.pool_size)
+                continue;
+            auto const narrow =
+                two.find(std::make_pair(c.executor, c.pool_size));
+            if (narrow == two.end())
+                continue;
+            chunk_cost const& t = *narrow->second;
+
+            std::string const name = "hpx.task_size_chunk_size." + c.executor;
+            std::string const size_name =
+                name + "." + std::to_string(c.pool_size);
+            std::string const at = " (" + std::to_string(chunks_per_core) +
+                " chunks per core, " + std::to_string(c.pool_size) +
+                " workers)";
+
+            double const r2 = region(t);
+            double const r_pool = region(c);
+            std::vector<tuned_setting> settings;
+            settings.push_back(tuned_setting{size_name + ".start_cost_ns",
+                number(2000.0 * r2),
+                "twice the region on two workers, " + number(r2) + " us" + at,
+                false});
+            double const per_core =
+                (r_pool - r2) / static_cast<double>(c.pool_size - 2);
+            if (per_core > 0.0)
+            {
+                settings.push_back(tuned_setting{size_name + ".core_cost_ns",
+                    number(1000.0 * per_core),
+                    "the region on all workers, " + number(r_pool) +
+                        " us, over that on two, " + number(r2) +
+                        " us, per further worker" + at,
+                    false});
+            }
+            by_section[size_name] = settings;
+
+            auto& l = largest[name];
+            if (c.pool_size >= l.first)
+                l = {c.pool_size, size_name};
+        }
+
+        for (auto const& [name, l] : largest)
+        {
+            std::vector<tuned_setting> settings;
+            for (tuned_setting s : by_section[l.second])
+            {
+                s.key = name + s.key.substr(l.second.size());
+                s.reason = "the value of " + std::to_string(l.first) +
+                    " workers, for the pool sizes not measured";
+                settings.push_back(HPX_MOVE(s));
+            }
+            by_section[name] = HPX_MOVE(settings);
+        }
+
+        for (ini_section& s : sections)
+        {
+            auto const it = by_section.find(s.name);
+            if (it != by_section.end())
+            {
+                s.settings.insert(
+                    s.settings.end(), it->second.begin(), it->second.end());
+            }
+        }
+    }
 }    // namespace hpx::tuning

@@ -364,6 +364,7 @@ namespace hpx_tune {
                 .count();
         std::vector<tuning::ini_section> sections =
             tuning::chunk_sections(costs, default_us, *rule, chunks_per_core);
+        tuning::add_chunking_cost_settings(sections, costs, chunks_per_core);
 
         std::vector<std::string> comments;
         comments.push_back("chunk: " + applies_note());
