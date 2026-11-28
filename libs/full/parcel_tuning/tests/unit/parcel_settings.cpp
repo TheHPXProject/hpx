@@ -325,7 +325,9 @@ namespace {
         tuning::parcelport_measurements t3 = tcp();
         t3.plain.erase(t3.plain.begin(), t3.plain.begin() + 2);
         t3.conduit.erase(t3.conduit.begin(), t3.conduit.begin() + 2);
-        t3.unstable = {mib, 4 * mib};
+        // (left out of both curves at 4 MiB, of one at 1 MiB: listed once
+        // each, in order)
+        t3.unstable = {4 * mib, mib, 4 * mib};
         tuning::parcel_rules_result const r3 =
             tuning::derive_parcel_settings({t3});
         HPX_TEST(find(r3, "hpx.parcel.tcp.conduit_host_chunks") == nullptr);

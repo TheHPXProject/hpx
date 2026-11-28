@@ -232,8 +232,15 @@ namespace hpx::tuning {
             // passes disagreed leaves the decision open
             std::size_t const decided_from =
                 from != 0 ? from : largest_conduit.size;
+
+            // the sizes left out of either curve, each once and in order
+            std::vector<std::size_t> unstable = m.unstable;
+            std::sort(unstable.begin(), unstable.end());
+            unstable.erase(
+                std::unique(unstable.begin(), unstable.end()), unstable.end());
+
             std::string unstable_text;
-            for (std::size_t const size : m.unstable)
+            for (std::size_t const size : unstable)
             {
                 if (size >= decided_from)
                 {
@@ -264,7 +271,7 @@ namespace hpx::tuning {
                     }
                 }
                 std::string below_text;
-                for (std::size_t const size : m.unstable)
+                for (std::size_t const size : unstable)
                 {
                     if (size < from && size > not_faster_below &&
                         size >= options.zero_copy_threshold)
