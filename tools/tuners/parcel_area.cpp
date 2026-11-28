@@ -132,11 +132,12 @@ namespace hpx_tune_detail {
         return has_destination_classes<hpx::parcelset::parcelport>::value;
     }
 
-    // the destination class a placement measures: same-node the localities
-    // on the sender's node, two-nodes the others
+    // the destination class a placement measures: two-nodes the localities
+    // on other nodes, every other placement (same-node, or one of its
+    // layouts) those on the sender's node
     std::string class_of(std::string const& placement)
     {
-        return placement == "same-node" ? "same_node" : "other_nodes";
+        return placement == "two-nodes" ? "other_nodes" : "same_node";
     }
 
     // a setting's key for one destination class: the class's name before the
@@ -257,19 +258,28 @@ namespace hpx_tune {
                 "for MPI)")
             ("wrapper-args-same-node", po::value<std::string>(),
                 "srun's arguments for the same node ({threads} is replaced "
-                "by --child-threads; default: \"-N 1 -c {threads} "
-                "--overlap --cpu-bind=none\" (HPX binds its threads "
-                "itself); inside an allocation, the tool's own step "
-                "needs at least that many CPUs per task)")
+                "by --child-threads, {cpus} by half the node's PUs; "
+                "default: \"-N 1 -c {cpus} --overlap --cpu-bind=none\" "
+                "(HPX binds its threads itself, each locality where its "
+                "layout says, so the step needs the whole node); inside an "
+                "allocation the job needs the whole node, and for TCP, "
+                "whose localities the tool starts itself, the tool's own "
+                "CPU set has to cover the node)")
             ("wrapper-args-two-nodes", po::value<std::string>(),
                 "srun's arguments for two nodes (default: \"-N 2 -c "
                 "{threads} --overlap --cpu-bind=none\")")
             ("launcher", po::value<std::string>(),
                 "instead of hpxrun.py: how to start a child of two "
                 "localities, {} replaced by its command line, {nodes} by "
-                "the number of nodes and {threads} by --child-threads")
+                "the number of nodes, {threads} by --child-threads and "
+                "{cpus} by half the node's PUs")
             ("placement", po::value<std::vector<std::string>>(),
-                "same-node or two-nodes; may be given more than once "
+                "same-node, same-domain, cross-domain or two-nodes; may "
+                "be given more than once. same-node is every layout of "
+                "the two localities on this node that the topology allows: "
+                "same-domain (both in the first NUMA domain, on different "
+                "cores) and cross-domain (one in each of the first two "
+                "domains); the rules for the same node hold in all of them "
                 "(default: same-node, and two-nodes inside a Slurm "
                 "allocation of at least two nodes)")
             ("parcel-configurations", po::value<std::vector<std::string>>(),
@@ -502,6 +512,9 @@ namespace hpx_tune {
             std::string wrapper_args_same_node;
             std::string wrapper_args_two_nodes;
             bool wrapper_args_given = false;
+            std::size_t cpus = 0;    // {cpus}: half the node's PUs
+            // the arguments that place the localities of a layout
+            std::map<std::string, std::vector<std::string>> placement_args;
             std::string launcher;    // instead of hpxrun.py
             unsigned port = 7911;    // the next child's port
             std::string sizes;
@@ -566,6 +579,11 @@ namespace hpx_tune {
                     "--rounds=" + std::to_string(o.rounds)};
             for (std::string const& s : child_settings(parcelport, conduit))
                 args.push_back("--hpx:ini=" + s);
+            if (auto const it = o.placement_args.find(placement);
+                it != o.placement_args.end())
+            {
+                args.insert(args.end(), it->second.begin(), it->second.end());
+            }
             std::string const area = "parcel:" + parcelport + ":" + conduit;
 
             // a launcher template is a command line (run by the shell), the
@@ -578,6 +596,8 @@ namespace hpx_tune {
                 command = replace_all(o.launcher, "{nodes}",
                     placement == "two-nodes" ? "2" : "1");
                 command = replace_all(command, "{threads}", threads);
+                command =
+                    replace_all(command, "{cpus}", std::to_string(o.cpus));
                 command = replace_all(command, "{}", child_command(area, args));
             }
             else
@@ -589,7 +609,7 @@ namespace hpx_tune {
                 std::string wrapper = o.runwrapper;
                 if (wrapper.empty())
                 {
-                    if (parcelport == "tcp" && placement == "same-node")
+                    if (parcelport == "tcp" && placement != "two-nodes")
                         wrapper = "none";
                     else if (o.in_slurm)
                         wrapper = "srun";
@@ -633,8 +653,9 @@ namespace hpx_tune {
                 if (!wrapper_args.empty() && wrapper == "srun")
                 {
                     argv.emplace_back("-w");
-                    argv.push_back(
-                        replace_all(wrapper_args, "{threads}", threads));
+                    argv.push_back(replace_all(
+                        replace_all(wrapper_args, "{threads}", threads),
+                        "{cpus}", std::to_string(o.cpus)));
                 }
                 argv.emplace_back("--");
                 argv.push_back("--child=" + area);
@@ -844,12 +865,35 @@ namespace hpx_tune {
                 }));
             }
 
+            // the rules of a destination class combined over its layouts
+            void combined(std::string const& cls,
+                std::vector<std::string> const& layouts,
+                tuning::parcel_rules_result const& rules)
+            {
+                std::vector<std::string> names;
+                for (std::string const& l : layouts)
+                    names.push_back(tuning::json_string(l));
+                std::vector<std::string> settings;
+                for (tuning::tuned_setting const& s : rules.settings)
+                    settings.push_back(tuning::to_json(s));
+                std::vector<std::string> report;
+                for (std::string const& line : rules.report)
+                    report.push_back(tuning::json_string(line));
+                combined_.push_back(tuning::json_object({
+                    {"class", tuning::json_string(cls)},
+                    {"layouts", tuning::json_array(names)},
+                    {"settings", tuning::json_array(settings)},
+                    {"report", tuning::json_array(report)},
+                }));
+            }
+
             std::string text(std::size_t passes, unsigned seed) const
             {
                 return tuning::json_object({
                     {"passes", std::to_string(passes)},
                     {"seed", std::to_string(seed)},
                     {"placements", tuning::json_array(placements_)},
+                    {"combined", tuning::json_array(combined_)},
                 });
             }
 
@@ -857,6 +901,7 @@ namespace hpx_tune {
             std::string placement_;
             std::vector<std::string> configurations_;
             std::vector<std::string> placements_;
+            std::vector<std::string> combined_;
         };
     }    // namespace
 
@@ -872,7 +917,107 @@ namespace hpx_tune {
             std::vector<std::string> placements;
             std::vector<std::string> parcelports;
             std::vector<std::string> conduits;
+            // for the file's comments: the layouts, and why one was left out
+            std::vector<std::string> notes;
         };
+
+        // A layout of the two localities of a child on this node: where each
+        // runs, given to HPX as absolute PU numbers (hpx.bind-provided makes
+        // --hpx:N:pu-offset absolute; otherwise HPX adds it to the first core
+        // it negotiates between the localities of a node), computed from the
+        // topology, so that nothing depends on the node.
+        struct node_layout
+        {
+            std::string name;
+            std::vector<std::string> args;
+            std::string description;
+        };
+
+        // the layouts the topology allows for two localities of the given
+        // number of threads, each thread on a core of its own: same-domain
+        // (both in the first NUMA domain, on different cores), cross-domain
+        // (one in each of the first two domains); the notes say why one is
+        // left out
+        std::vector<node_layout> same_node_layouts(
+            std::size_t const threads, std::vector<std::string>& notes)
+        {
+            hpx::threads::topology const& topo = hpx::threads::get_topology();
+            std::size_t const pus = topo.get_number_of_pus();
+            std::size_t const cores = topo.get_number_of_cores();
+            // the PUs of a core are numbered next to each other: a step of
+            // that many puts each thread on a core of its own
+            std::size_t const step =
+                cores != 0 && pus % cores == 0 ? pus / cores : 1;
+            std::size_t const span = threads * step;
+
+            // each domain's first PU and how many PUs follow it in the same
+            // domain
+            std::size_t const domains =
+                (std::max) (topo.get_number_of_numa_nodes(), std::size_t(1));
+            std::vector<std::pair<std::size_t, std::size_t>> blocks;
+            for (std::size_t d = 0; d != domains && d != 2; ++d)
+            {
+                std::size_t first = 0;
+                while (first != pus && topo.get_numa_node_number(first) != d)
+                    ++first;
+                std::size_t count = 0;
+                while (first + count != pus &&
+                    topo.get_numa_node_number(first + count) == d)
+                {
+                    ++count;
+                }
+                blocks.emplace_back(first, count);
+            }
+
+            auto const place = [&](std::size_t const a, std::size_t const b) {
+                std::string const step_text = std::to_string(step);
+                return std::vector<std::string>{
+                    "--hpx:ini=hpx.bind-provided!=1",
+                    "--hpx:0:pu-offset=" + std::to_string(a),
+                    "--hpx:0:pu-step=" + step_text,
+                    "--hpx:1:pu-offset=" + std::to_string(b),
+                    "--hpx:1:pu-step=" + step_text};
+            };
+            auto const pu_range = [&](std::size_t const first) {
+                return "PUs " + std::to_string(first) + " to " +
+                    std::to_string(first + span - step) +
+                    (step != 1 ? " step " + std::to_string(step) : "");
+            };
+
+            std::vector<node_layout> layouts;
+            if (!blocks.empty() && blocks[0].second >= 2 * span)
+            {
+                std::size_t const a = blocks[0].first;
+                layouts.push_back(node_layout{"same-domain", place(a, a + span),
+                    "same-domain: both localities in NUMA domain 0, " +
+                        pu_range(a) + " and " + pu_range(a + span)});
+            }
+            else
+            {
+                notes.push_back("same-domain left out: NUMA domain 0 has " +
+                    std::to_string(blocks.empty() ? 0 : blocks[0].second) +
+                    " PUs in one block, two localities need " +
+                    std::to_string(2 * span));
+            }
+            if (blocks.size() >= 2 && blocks[0].second >= span &&
+                blocks[1].second >= span)
+            {
+                layouts.push_back(node_layout{"cross-domain",
+                    place(blocks[0].first, blocks[1].first),
+                    "cross-domain: one locality in each of NUMA domains 0 "
+                    "and 1, " +
+                        pu_range(blocks[0].first) + " and " +
+                        pu_range(blocks[1].first)});
+            }
+            else
+            {
+                notes.push_back(blocks.size() < 2 ?
+                        std::string("cross-domain left out: one NUMA domain") :
+                        "cross-domain left out: a domain has fewer than " +
+                            std::to_string(span) + " PUs in one block");
+            }
+            return layouts;
+        }
 
         // the parcel layer's part of the fingerprint that describes the
         // build: its parcelports and its conduits
@@ -963,29 +1108,81 @@ namespace hpx_tune {
                     vm.count("wrapper-args-two-nodes") != 0;
                 o.wrapper_args_same_node = vm.count("wrapper-args-same-node") ?
                     vm["wrapper-args-same-node"].as<std::string>() :
-                    "-N 1 -c {threads} --overlap --cpu-bind=none";
+                    "-N 1 -c {cpus} --overlap --cpu-bind=none";
                 o.wrapper_args_two_nodes = vm.count("wrapper-args-two-nodes") ?
                     vm["wrapper-args-two-nodes"].as<std::string>() :
                     "-N 2 -c {threads} --overlap --cpu-bind=none";
             }
 
+            o.cpus = (std::max) (o.threads,
+                hpx::threads::get_topology().get_number_of_pus() / 2);
+
+            std::vector<std::string> asked;
             if (vm.count("placement"))
             {
-                placements = vm["placement"].as<std::vector<std::string>>();
-                for (std::string const& p : placements)
+                asked = vm["placement"].as<std::vector<std::string>>();
+                for (std::string const& p : asked)
                 {
-                    if (p != "same-node" && p != "two-nodes")
+                    if (p != "same-node" && p != "same-domain" &&
+                        p != "cross-domain" && p != "two-nodes")
                     {
                         throw std::invalid_argument("--placement " + p +
-                            ": same-node or two-nodes expected");
+                            ": same-node, same-domain, cross-domain or "
+                            "two-nodes expected");
                     }
                 }
             }
             else
             {
-                placements.push_back("same-node");
+                asked.push_back("same-node");
                 if (in_slurm && slurm_nodes() >= 2)
-                    placements.push_back("two-nodes");
+                    asked.push_back("two-nodes");
+            }
+
+            // same-node becomes the layouts the topology allows; where none
+            // fits, the localities where HPX puts them (as before the
+            // layouts)
+            std::vector<node_layout> const layouts =
+                same_node_layouts(o.threads, setup.notes);
+            auto const add = [&](std::string const& p) {
+                if (std::find(placements.begin(), placements.end(), p) ==
+                    placements.end())
+                {
+                    placements.push_back(p);
+                }
+            };
+            for (std::string const& p : asked)
+            {
+                if (p == "two-nodes")
+                {
+                    add(p);
+                    continue;
+                }
+                bool found = false;
+                for (node_layout const& l : layouts)
+                {
+                    if (p == "same-node" || p == l.name)
+                    {
+                        found = true;
+                        add(l.name);
+                        o.placement_args[l.name] = l.args;
+                    }
+                }
+                if (!found)
+                {
+                    setup.notes.push_back("--placement " + p +
+                        ": no layout fits this node, the localities measured "
+                        "where HPX puts them (same-node)");
+                    add("same-node");
+                }
+            }
+            for (std::string const& p : placements)
+            {
+                for (node_layout const& l : layouts)
+                {
+                    if (l.name == p)
+                        setup.notes.push_back(l.description);
+                }
             }
 
             if (vm.count("parcel-configurations"))
@@ -1080,6 +1277,11 @@ namespace hpx_tune {
         result.comments.push_back("parcel: " + std::to_string(passes) +
             " passes, the children in random order (--seed " +
             std::to_string(seed) + ")");
+        for (std::string const& note : setup.notes)
+        {
+            result.comments.push_back("parcel: " + note);
+            std::cout << "parcel: " << note << "\n";
+        }
         bool host_chunk_support = false;
         bool peer_recorded = false;
         std::vector<std::string> measured_names;
@@ -1138,9 +1340,14 @@ namespace hpx_tune {
             measured_passes[key(j)].push_back(r.points);
         }
 
-        // per placement: the passes combined, then the rules
+        // per placement: the passes combined, then the rules; the layouts of
+        // the same node also combined, as the rules for the same node have
+        // to hold in every layout
         std::vector<tuning::tuned_setting> written;
         report_writer report;
+        std::vector<tuning::layout_measurements> same_node;
+        tuning::parcel_rules_result two_nodes;
+        bool have_two_nodes = false;
         for (std::string const& placement : placements)
         {
             std::vector<tuning::parcelport_measurements> measured;
@@ -1182,6 +1389,16 @@ namespace hpx_tune {
 
             tuning::parcel_rules_result const rules =
                 tuning::derive_parcel_settings(measured);
+            if (placement == "two-nodes")
+            {
+                two_nodes = rules;
+                have_two_nodes = true;
+            }
+            else
+            {
+                same_node.push_back(
+                    tuning::layout_measurements{placement, measured});
+            }
             for (std::string const& line : rules.report)
             {
                 result.comments.push_back("parcel: " + placement + ": " + line);
@@ -1194,24 +1411,55 @@ namespace hpx_tune {
                           << (s.is_default ? ", HPX's default" : "") << ")\n";
             }
             report.end_placement(rules);
+        }
 
-            // with settings per destination class each placement's for its
-            // class (a rule left open for one class leaves HPX's default for
-            // it); without them one value per setting for all destinations:
-            // the two-node placement's where it was measured
-            if constexpr (hpx_tune_detail::destination_classes_supported())
+        // the same node's rules over its layouts (with one layout its own)
+        tuning::parcel_rules_result same_node_rules;
+        if (!same_node.empty())
+        {
+            same_node_rules = tuning::derive_parcel_settings(same_node);
+            std::vector<std::string> names;
+            for (tuning::layout_measurements const& l : same_node)
+                names.push_back(l.layout);
+            report.combined("same_node", names, same_node_rules);
+            if (same_node.size() > 1)
             {
-                for (tuning::tuned_setting s : rules.settings)
+                std::string const what = "parcel: same node, every layout: ";
+                for (std::string const& line : same_node_rules.report)
                 {
-                    s.key = hpx_tune_detail::key_for_class(
-                        s.key, hpx_tune_detail::class_of(placement));
-                    written.push_back(HPX_MOVE(s));
+                    result.comments.push_back(what + line);
+                    std::cout << what << line << "\n";
+                }
+                for (tuning::tuned_setting const& s : same_node_rules.settings)
+                {
+                    std::cout
+                        << what << s.key << " = " << s.value << " (" << s.reason
+                        << (s.is_default ? ", HPX's default" : "") << ")\n";
                 }
             }
-            else if (written.empty() || placement == "two-nodes")
+        }
+
+        // with settings per destination class each class's (a rule left
+        // open for one class leaves HPX's default for it); without them one
+        // value per setting for all destinations: the two-node placement's
+        // where it was measured
+        if constexpr (hpx_tune_detail::destination_classes_supported())
+        {
+            for (tuning::tuned_setting s : same_node_rules.settings)
             {
-                written = rules.settings;
+                s.key = hpx_tune_detail::key_for_class(s.key, "same_node");
+                written.push_back(HPX_MOVE(s));
             }
+            for (tuning::tuned_setting s : two_nodes.settings)
+            {
+                s.key = hpx_tune_detail::key_for_class(s.key, "other_nodes");
+                written.push_back(HPX_MOVE(s));
+            }
+        }
+        else
+        {
+            written =
+                have_two_nodes ? two_nodes.settings : same_node_rules.settings;
         }
 
         result.report = report.text(passes, seed);

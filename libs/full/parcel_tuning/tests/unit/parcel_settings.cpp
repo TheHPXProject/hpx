@@ -126,6 +126,94 @@ namespace {
             tuning::faster_from(t.conduit, noisy, 0.05), std::size_t(0));
     }
 
+    // faster for get and set together, but slower for one of them: the size
+    // doesn't count (across the sockets of a node the conduit's reads gain
+    // and its writes lose, chapter 10 of the tuner study)
+    void test_per_direction()
+    {
+        tuning::parcelport_measurements const t = tcp();
+
+        // at 1 MiB get much faster, set slower by more than 5%: together
+        // still faster (1.20 against 1.48 ms), but the range starts at 4 MiB
+        std::vector<tuning::transfer_point> writes_lose = t.conduit;
+        writes_lose[0] = point(mib, 0.40, 0.80, 1);
+        HPX_TEST_EQ(tuning::faster_from(writes_lose, t.plain, 0.05), 4 * mib);
+
+        // slower by less than the margin: counts
+        std::vector<tuning::transfer_point> within = t.conduit;
+        within[0] = point(mib, 0.40, 0.77, 1);
+        HPX_TEST_EQ(tuning::faster_from(within, t.plain, 0.05), mib);
+
+        // slower at the largest size in one direction: nowhere faster
+        std::vector<tuning::transfer_point> largest = t.conduit;
+        largest[3] = point(64 * mib, 40.0, 80.0, 1);
+        HPX_TEST_EQ(
+            tuning::faster_from(largest, t.plain, 0.05), std::size_t(0));
+    }
+
+    // the rules over several layouts of the localities on a node: on only
+    // where on in every layout, from the largest of the layouts' sizes
+    void test_layouts()
+    {
+        tuning::parcelport_measurements later = tcp();
+        later.conduit[0] = point(mib, 0.40, 0.80, 1);    // from 4 MiB
+
+        tuning::parcel_rules_result const r = tuning::derive_parcel_settings(
+            std::vector<tuning::layout_measurements>{
+                {"same-domain", {tcp(), mpi()}},
+                {"cross-domain", {later, mpi()}}});
+
+        tuning::tuned_setting const* t =
+            find(r, "hpx.parcel.tcp.conduit_host_chunks");
+        HPX_TEST(t != nullptr && t->value == "1");
+        tuning::tuned_setting const* m =
+            find(r, "hpx.parcel.mpi.conduit_host_chunks");
+        HPX_TEST(m != nullptr && m->value == "0");
+        tuning::tuned_setting const* threshold =
+            find(r, "hpx.parcel.conduit_host_threshold");
+        HPX_TEST(threshold != nullptr &&
+            threshold->value == std::to_string(4 * mib));
+        HPX_TEST(reports(r, "layout cross-domain: rule 2 (tcp): on"));
+        HPX_TEST(t != nullptr &&
+            t->reason.find("same-domain from 1 MiB, cross-domain from 4 MiB") !=
+                std::string::npos);
+
+        // off in one layout: off
+        tuning::parcelport_measurements off = tcp();
+        off.conduit = off.plain;
+        for (auto& p : off.conduit)
+            p.conduit_chunks_per_round = 1;
+        tuning::parcel_rules_result const r_off =
+            tuning::derive_parcel_settings(
+                std::vector<tuning::layout_measurements>{
+                    {"same-domain", {tcp()}}, {"cross-domain", {off}}});
+        tuning::tuned_setting const* t_off =
+            find(r_off, "hpx.parcel.tcp.conduit_host_chunks");
+        HPX_TEST(t_off != nullptr && t_off->value == "0");
+        HPX_TEST(t_off != nullptr &&
+            t_off->reason.find("cross-domain") != std::string::npos);
+        HPX_TEST(find(r_off, "hpx.parcel.conduit_host_threshold") == nullptr);
+
+        // open in one layout (not measured there): not written
+        tuning::parcel_rules_result const r_open =
+            tuning::derive_parcel_settings(
+                std::vector<tuning::layout_measurements>{
+                    {"same-domain", {tcp(), mpi()}},
+                    {"cross-domain", {mpi()}}});
+        HPX_TEST(find(r_open, "hpx.parcel.tcp.conduit_host_chunks") == nullptr);
+        HPX_TEST(reports(r_open, "open in the layout(s) cross-domain"));
+        HPX_TEST(find(r_open, "hpx.parcel.mpi.conduit_host_chunks") != nullptr);
+
+        // one layout: as without layouts
+        tuning::parcel_rules_result const one = tuning::derive_parcel_settings(
+            std::vector<tuning::layout_measurements>{
+                {"same-domain", {tcp(), mpi()}}});
+        tuning::parcel_rules_result const plain =
+            tuning::derive_parcel_settings({tcp(), mpi()});
+        HPX_TEST_EQ(one.settings.size(), plain.settings.size());
+        HPX_TEST(one.report == plain.report);
+    }
+
     void test_v100()
     {
         tuning::parcel_rules_result const r =
@@ -339,6 +427,8 @@ namespace {
 int main()
 {
     test_faster_from();
+    test_per_direction();
+    test_layouts();
     test_combine_passes();
     test_v100();
     test_conduit_unused();

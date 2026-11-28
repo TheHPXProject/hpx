@@ -133,7 +133,16 @@ int main(int argc, char* argv[])
     HPX_TEST_MSG(contains(parcelports, "tcp"), parcelports.c_str());
     std::string const measured =
         file.get_entry("hpx.tuning.fingerprint.parcel_measured", "");
-    HPX_TEST_MSG(contains(measured, "same-node:tcp:none"), measured.c_str());
+    // same-node is measured in the layouts this node allows (same-domain,
+    // cross-domain), or where HPX puts the localities if none fits
+    HPX_TEST_MSG(contains(measured, "same-domain:tcp:none") ||
+            contains(measured, "cross-domain:tcp:none") ||
+            contains(measured, "same-node:tcp:none"),
+        measured.c_str());
+    // each layout is described in the file
+    HPX_TEST(contains(measured, "same-node:") ||
+        contains(text, "both localities in NUMA domain 0") ||
+        contains(text, "one locality in each of NUMA domains"));
     HPX_TEST(
         !file.get_entry("hpx.tuning.fingerprint.parcel_conduits", "").empty());
 
@@ -143,7 +152,11 @@ int main(int argc, char* argv[])
     HPX_TEST(contains(report, "\"areas\": {\"parcel\": {"));
     HPX_TEST(contains(report, "\"fingerprint\": {"));
     HPX_TEST(contains(report, "\"passes\": 2"));
-    HPX_TEST(contains(report, "\"placement\": \"same-node\""));
+    HPX_TEST(contains(report, "\"placement\": \"same-domain\"") ||
+        contains(report, "\"placement\": \"cross-domain\"") ||
+        contains(report, "\"placement\": \"same-node\""));
+    // the rules for the same node, combined over its layouts
+    HPX_TEST(contains(report, "\"class\": \"same_node\""));
     HPX_TEST(contains(report, "\"conduit\": \"none\""));
     HPX_TEST(contains(report, "\"combined\": ["));
 

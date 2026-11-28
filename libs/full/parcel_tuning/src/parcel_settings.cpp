@@ -49,6 +49,27 @@ namespace hpx::tuning {
             return a.median < b.median * (1.0 - min_gain) && a.median < b.q1;
         }
 
+        // slower in one direction: higher by more than the margin, and above
+        // the bulk of the other (its upper quartile), the mirror of is_faster
+        bool is_slower(
+            summary const& a, summary const& b, double const min_gain)
+        {
+            return a.median > b.median * (1.0 + min_gain) && a.median > b.q3;
+        }
+
+        // faster for get and set together, and slower for neither: the
+        // conduit may gain on reads and lose on writes at the same size
+        // (across the sockets of a node: get 1.79 times faster, set 0.91
+        // times as fast at 512 KiB, chapter 10 of the tuner study), and an
+        // application that mostly writes would lose
+        bool is_faster(transfer_point const& a, transfer_point const& b,
+            double const min_gain)
+        {
+            return is_faster(cost_of(a), cost_of(b), min_gain) &&
+                !is_slower(a.get_us, b.get_us, min_gain) &&
+                !is_slower(a.set_us, b.set_us, min_gain);
+        }
+
         // the points of both curves at the sizes both measured, ascending
         std::vector<std::pair<transfer_point, transfer_point>> common_points(
             std::vector<transfer_point> const& a,
@@ -143,7 +164,7 @@ namespace hpx::tuning {
         std::size_t from = 0;
         for (auto it = common.rbegin(); it != common.rend(); ++it)
         {
-            if (!is_faster(cost_of(it->first), cost_of(it->second), min_gain))
+            if (!is_faster(it->first, it->second, min_gain))
             {
                 break;
             }
@@ -152,42 +173,53 @@ namespace hpx::tuning {
         return from;
     }
 
-    parcel_rules_result derive_parcel_settings(
-        std::vector<parcelport_measurements> const& measured,
-        parcel_rule_options const& options)
-    {
-        parcel_rules_result result;
-        std::vector<std::pair<std::string, std::size_t>> host_chunks_on;
+    namespace {
 
-        // rule 2: host chunks through the conduit, per parcelport
-        for (parcelport_measurements const& m : measured)
+        // rule 2 for one parcelport: on from a threshold, off, or not
+        // written (with the report's line saying why)
+        struct rule2_outcome
         {
+            enum state_type
+            {
+                not_written,
+                off,
+                on
+            };
+            state_type state = not_written;
+            std::size_t threshold = 0;    // where on
+            tuned_setting setting;        // where written
+            std::string report;           // where not written
+        };
+
+        rule2_outcome rule2(parcelport_measurements const& m,
+            parcel_rule_options const& options)
+        {
+            rule2_outcome out;
             std::string const key =
                 "hpx.parcel." + m.parcelport + ".conduit_host_chunks";
             std::string const name = "rule 2 (" + m.parcelport + "): ";
 
             if (m.plain.empty() || m.conduit.empty())
             {
-                result.report.push_back(name +
+                out.report = name +
                     (m.plain.empty() ? "no measurement through the parcelport" :
                                        "no measurement with the conduit") +
-                    ", " + key + " not written");
-                continue;
+                    ", " + key + " not written";
+                return out;
             }
             if (has_errors(m.plain) || has_errors(m.conduit))
             {
-                result.report.push_back(name +
-                    "data arrived wrong in some rounds, " + key +
-                    " not written");
-                continue;
+                out.report = name + "data arrived wrong in some rounds, " +
+                    key + " not written";
+                return out;
             }
 
             auto const common = common_points(m.conduit, m.plain);
             if (common.empty())
             {
-                result.report.push_back(name + "no size measured both ways, " +
-                    key + " not written");
-                continue;
+                out.report = name + "no size measured both ways, " + key +
+                    " not written";
+                return out;
             }
 
             std::size_t const from =
@@ -211,10 +243,10 @@ namespace hpx::tuning {
             }
             if (!unstable_text.empty())
             {
-                result.report.push_back(name + "the passes disagree at " +
-                    unstable_text + ", in the range the rule decides on, " +
-                    key + " not written");
-                continue;
+                out.report = name + "the passes disagree at " + unstable_text +
+                    ", in the range the rule decides on, " + key +
+                    " not written";
+                return out;
             }
 
             if (from != 0)
@@ -222,19 +254,20 @@ namespace hpx::tuning {
                 if (!conduit_moved_from(
                         m.conduit, from, options.min_conduit_chunks))
                 {
-                    result.report.push_back(name +
+                    out.report = name +
                         "faster with the conduit, but the conduit didn't "
                         "move the chunks, " +
-                        key + " not written");
-                    continue;
+                        key + " not written";
+                    return out;
                 }
                 std::size_t const threshold =
                     (std::max) (from, options.zero_copy_threshold);
-                host_chunks_on.emplace_back(m.parcelport, threshold);
+                out.state = rule2_outcome::on;
+                out.threshold = threshold;
 
                 auto const at_from = std::find_if(common.begin(), common.end(),
                     [&](auto const& c) { return c.first.size == from; });
-                result.settings.push_back(tuned_setting{key, "1",
+                out.setting = tuned_setting{key, "1",
                     "the conduit is faster from " + size_text(from) +
                         " on (get and set, " +
                         compare_text(at_from->first, at_from->second) +
@@ -244,8 +277,8 @@ namespace hpx::tuning {
                                         largest_conduit, largest_plain) :
                                 std::string()) +
                         ")",
-                    true});
-                continue;
+                    true};
+                return out;
             }
 
             // not faster at the largest size: off, if the conduit did move
@@ -253,44 +286,78 @@ namespace hpx::tuning {
             if (largest_conduit.conduit_chunks_per_round <
                 options.min_conduit_chunks)
             {
-                result.report.push_back(name +
+                out.report = name +
                     "the conduit didn't move the host chunks (no host chunk "
                     "support in this HPX, or the destination isn't "
                     "reachable through it), " +
-                    key + " not written");
-                continue;
+                    key + " not written";
+                return out;
             }
-            result.settings.push_back(tuned_setting{key, "0",
+            out.state = rule2_outcome::off;
+            out.setting = tuned_setting{key, "0",
                 "the conduit isn't faster at the largest size (get and set, " +
                     compare_text(largest_conduit, largest_plain) + ")",
-                false});
+                false};
+            return out;
+        }
+
+        // rule 3: the threshold, one for the process, from the parcelports
+        // with host chunks on
+        void rule3(std::vector<std::pair<std::string, std::size_t>> const& on,
+            parcel_rule_options const& options, parcel_rules_result& result)
+        {
+            std::string const threshold_key =
+                "hpx.parcel.conduit_host_threshold";
+            if (on.empty())
+            {
+                result.report.push_back("rule 3: no parcelport has host chunks "
+                                        "through the conduit, " +
+                    threshold_key + " not written");
+            }
+            else
+            {
+                std::size_t threshold = 0;
+                std::string reason =
+                    "the size from which the conduit is faster";
+                for (auto const& [parcelport, from] : on)
+                {
+                    threshold = (std::max) (threshold, from);
+                    reason += ", " + parcelport + " " + size_text(from);
+                }
+                if (threshold == options.zero_copy_threshold)
+                {
+                    reason += " (at least the zero-copy threshold)";
+                }
+                result.settings.push_back(
+                    tuned_setting{threshold_key, std::to_string(threshold),
+                        reason, threshold == options.default_host_threshold});
+            }
+        }
+    }    // namespace
+
+    parcel_rules_result derive_parcel_settings(
+        std::vector<parcelport_measurements> const& measured,
+        parcel_rule_options const& options)
+    {
+        parcel_rules_result result;
+        std::vector<std::pair<std::string, std::size_t>> host_chunks_on;
+
+        // rule 2: host chunks through the conduit, per parcelport
+        for (parcelport_measurements const& m : measured)
+        {
+            rule2_outcome const out = rule2(m, options);
+            if (out.state == rule2_outcome::not_written)
+            {
+                result.report.push_back(out.report);
+                continue;
+            }
+            if (out.state == rule2_outcome::on)
+                host_chunks_on.emplace_back(m.parcelport, out.threshold);
+            result.settings.push_back(out.setting);
         }
 
         // rule 3: the threshold, one for the process
-        std::string const threshold_key = "hpx.parcel.conduit_host_threshold";
-        if (host_chunks_on.empty())
-        {
-            result.report.push_back(
-                "rule 3: no parcelport has host chunks through the conduit, " +
-                threshold_key + " not written");
-        }
-        else
-        {
-            std::size_t threshold = 0;
-            std::string reason = "the size from which the conduit is faster";
-            for (auto const& [parcelport, from] : host_chunks_on)
-            {
-                threshold = (std::max) (threshold, from);
-                reason += ", " + parcelport + " " + size_text(from);
-            }
-            if (threshold == options.zero_copy_threshold)
-            {
-                reason += " (at least the zero-copy threshold)";
-            }
-            result.settings.push_back(
-                tuned_setting{threshold_key, std::to_string(threshold), reason,
-                    threshold == options.default_host_threshold});
-        }
+        rule3(host_chunks_on, options, result);
 
         // rule 1, reported only: the fastest configuration by size
         std::map<std::size_t, std::pair<std::string, double>> fastest;
@@ -339,6 +406,112 @@ namespace hpx::tuning {
             result.report.push_back(line);
         }
 
+        return result;
+    }
+
+    parcel_rules_result derive_parcel_settings(
+        std::vector<layout_measurements> const& layouts,
+        parcel_rule_options const& options)
+    {
+        if (layouts.size() == 1)
+            return derive_parcel_settings(layouts.front().measured, options);
+
+        parcel_rules_result result;
+        if (layouts.empty())
+        {
+            result.report.push_back("no layout measured, no setting written");
+            return result;
+        }
+
+        // the parcelports in the order of the first layout that has them
+        std::vector<std::string> parcelports;
+        for (layout_measurements const& l : layouts)
+        {
+            for (parcelport_measurements const& m : l.measured)
+            {
+                if (std::find(parcelports.begin(), parcelports.end(),
+                        m.parcelport) == parcelports.end())
+                {
+                    parcelports.push_back(m.parcelport);
+                }
+            }
+        }
+
+        // rule 2 in every layout, combined: on only where on in all of them
+        // (from the largest of their sizes), off where off in any, not
+        // written where any layout's rule writes nothing
+        std::vector<std::pair<std::string, std::size_t>> host_chunks_on;
+        for (std::string const& pp : parcelports)
+        {
+            std::string const key = "hpx.parcel." + pp + ".conduit_host_chunks";
+            std::string const name = "rule 2 (" + pp + "): ";
+
+            std::string not_written;    // the layouts that write nothing
+            std::string off;            // the layouts with the chunks off
+            std::string off_reason;     // the first of those, why
+            std::string on;             // the layouts with the chunks on
+            std::size_t threshold = 0;
+            for (layout_measurements const& l : layouts)
+            {
+                auto const it = std::find_if(l.measured.begin(),
+                    l.measured.end(), [&](parcelport_measurements const& m) {
+                        return m.parcelport == pp;
+                    });
+                if (it == l.measured.end())
+                {
+                    result.report.push_back(
+                        "layout " + l.layout + ": " + name + "not measured");
+                    not_written += (not_written.empty() ? "" : ", ") + l.layout;
+                    continue;
+                }
+                rule2_outcome const out = rule2(*it, options);
+                switch (out.state)
+                {
+                case rule2_outcome::not_written:
+                    result.report.push_back(
+                        "layout " + l.layout + ": " + out.report);
+                    not_written += (not_written.empty() ? "" : ", ") + l.layout;
+                    break;
+                case rule2_outcome::off:
+                    result.report.push_back("layout " + l.layout + ": " + name +
+                        "off, " + out.setting.reason);
+                    if (off.empty())
+                        off_reason = out.setting.reason;
+                    off += (off.empty() ? "" : ", ") + l.layout;
+                    break;
+                case rule2_outcome::on:
+                    result.report.push_back("layout " + l.layout + ": " + name +
+                        "on, " + out.setting.reason);
+                    threshold = (std::max) (threshold, out.threshold);
+                    on += (on.empty() ? "" : ", ") + l.layout + " from " +
+                        size_text(out.threshold);
+                    break;
+                }
+            }
+
+            if (!not_written.empty())
+            {
+                result.report.push_back(name + "open in the layout(s) " +
+                    not_written + ", " + key + " not written");
+            }
+            else if (!off.empty())
+            {
+                result.settings.push_back(tuned_setting{key, "0",
+                    "the conduit isn't faster in the layout(s) " + off + " (" +
+                        off_reason + ")",
+                    false});
+            }
+            else
+            {
+                host_chunks_on.emplace_back(pp, threshold);
+                result.settings.push_back(tuned_setting{key, "1",
+                    "the conduit is faster in every layout (" + on + ")",
+                    true});
+            }
+        }
+
+        // rule 3 from the combined rule 2
+        rule3(host_chunks_on, options, result);
         return result;
     }
 
