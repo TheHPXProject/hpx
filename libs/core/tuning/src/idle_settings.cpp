@@ -170,4 +170,61 @@ namespace hpx::tuning {
             microseconds(cap), HPX_MOVE(reason), cap == options.default_cap_us};
         return result;
     }
+
+    idle_cap derive_idle_cap(std::vector<std::vector<double>> const& run_us,
+        std::vector<std::vector<double>> const& uncapped_run_us,
+        idle_cap_options const& options)
+    {
+        idle_cap result = derive_idle_cap(run_us, options);
+        if (uncapped_run_us.empty() ||
+            result.low_child == result.child_p90_us.size())
+        {
+            // unchecked, or no cap from the runs under a cap anyway
+            return result;
+        }
+
+        result.uncapped_p90_us.reserve(uncapped_run_us.size());
+        for (std::vector<double> const& workers : uncapped_run_us)
+        {
+            result.uncapped_p90_us.push_back(
+                workers.empty() ? 0.0 : summarize(workers).p90);
+        }
+        double const slowest = *std::max_element(
+            result.uncapped_p90_us.begin(), result.uncapped_p90_us.end());
+
+        double const low = result.child_p90_us[result.low_child];
+        double const bound = options.slower_state_ratio * low;
+        result.slower_state = static_cast<std::size_t>(std::count_if(
+            result.uncapped_p90_us.begin(), result.uncapped_p90_us.end(),
+            [&](double const p90) { return p90 > bound; }));
+
+        if (slowest <= 0.0)
+        {
+            result.setting = tuned_setting{"hpx.fast_idle_cap_time",
+                microseconds(options.default_cap_us),
+                "no run of fast idle rounds measured without a cap, so no "
+                "slower state seen",
+                true};
+        }
+        else if (result.slower_state == 0)
+        {
+            result.setting = tuned_setting{"hpx.fast_idle_cap_time",
+                microseconds(options.default_cap_us),
+                hpx::util::format(
+                    "no slower state: without a cap the p90 of a full run of "
+                    "fast idle rounds is at most {:.1f} us in {} children, "
+                    "within {:g} x {:.1f} us",
+                    slowest, uncapped_run_us.size(), options.slower_state_ratio,
+                    low),
+                true};
+        }
+        else
+        {
+            result.setting.reason += hpx::util::format(
+                "; without a cap {} of {} children in a slower state (p90 up "
+                "to {:.1f} us)",
+                result.slower_state, uncapped_run_us.size(), slowest);
+        }
+        return result;
+    }
 }    // namespace hpx::tuning

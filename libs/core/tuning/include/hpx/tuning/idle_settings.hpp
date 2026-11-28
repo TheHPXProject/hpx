@@ -83,6 +83,11 @@ namespace hpx::tuning {
         /// the margin: the cap is this many times the low state's time of a
         /// run of fast idle rounds
         double margin = 1.1;
+        /// a child run without a cap is in a slower state if its p90 is more
+        /// than this many times the low state's: wider than the margin, as a
+        /// pool's runs without a cap differ from its runs under the short cap
+        /// of the measurement by more than the margin in the low state too
+        double slower_state_ratio = 1.5;
         /// hpx.fast_idle_cap_time's default, in microseconds: no cap
         double default_cap_us = 0.0;
     };
@@ -102,6 +107,13 @@ namespace hpx::tuning {
         /// the children whose p90 is more than the margin above that of the
         /// low state: in another, slower state, not used
         std::size_t other_state = 0;
+        /// per child run without a cap, the p90 over its workers of their
+        /// times of a run, in microseconds; 0 for a child that measured no
+        /// run; empty if no child ran without a cap
+        std::vector<double> uncapped_p90_us;
+        /// the children run without a cap that are in a slower state (their
+        /// p90 more than slower_state_ratio times the low state's)
+        std::size_t slower_state = 0;
     };
 
     /// The cap of the fast idle rounds (hpx.fast_idle_cap_time) for a pool
@@ -119,13 +131,30 @@ namespace hpx::tuning {
     /// disturbed one. The cap then stops the slower state and leaves the low
     /// state's runs alone, but for its slowest tenth of the workers (the
     /// first worker of each NUMA domain, which polls more queues). Where
-    /// there is no slower state the cap sits above the low state's runs and
-    /// does nothing. Children whose p90 is more than the margin above t_low
+    /// there is no slower state the cap still cuts the steps of those
+    /// workers, which can cost start latency in large pools; the overload
+    /// below writes a cap only where a child run without a cap shows a
+    /// slower state. Children whose p90 is more than the margin above t_low
     /// are counted as being in another state.
     ///
     /// Without a measured run the setting keeps its default (no cap) and
     /// says so.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT idle_cap derive_idle_cap(
         std::vector<std::vector<double>> const& run_us,
+        idle_cap_options const& options = {});
+
+    /// The cap of the fast idle rounds as above, written only where the pool
+    /// has a slower state to stop: \a uncapped_run_us are the times of the
+    /// children run without a cap, in the same form as \a run_us. If one of
+    /// them is in a slower state (its p90 more than slower_state_ratio times
+    /// t_low), the cap is derive_idle_cap's for \a run_us; otherwise the
+    /// setting keeps its default (no cap) and says why, as a cap without a
+    /// slower state only cuts the steps of the low state's slowest workers.
+    /// Without a run measured without a cap the setting keeps its default
+    /// too; with no children run without a cap (\a uncapped_run_us empty)
+    /// the cap is derive_idle_cap's, unchecked.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT idle_cap derive_idle_cap(
+        std::vector<std::vector<double>> const& run_us,
+        std::vector<std::vector<double>> const& uncapped_run_us,
         idle_cap_options const& options = {});
 }    // namespace hpx::tuning
