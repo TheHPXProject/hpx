@@ -173,6 +173,21 @@ def ssh_subproc(cmd):
     sin, sout, serr = client.exec_command(cmd_str)
     procs += [ParamikoProc(sout, serr)]
 
+# The options of the given locality: --hpx:N:foo[=value] becomes
+# --hpx:foo[=value] where N is the locality's number and is left out
+# otherwise (only the form with '=' carries a value here; a value given
+# as the next argument would stay for every locality)
+def for_locality(cmd, locality):
+    result = []
+    for arg in cmd:
+        m = re.match(r'--hpx:(\d+):(.+)$', arg)
+        if m is None:
+            result.append(arg)
+        elif int(m.group(1)) == locality:
+            result.append('--hpx:' + m.group(2))
+    return result
+
+
 # Run with no run wrapper
 # This is just starting "localities" processes on the local node
 def run_none(cmd, localities, nodes, verbose, port=7910):
@@ -184,8 +199,12 @@ def run_none(cmd, localities, nodes, verbose, port=7910):
                 else:
                     # a port other than the default: each locality its own
                     # (HPX adds the locality's number only to the default
-                    # port), given as with ssh below
-                    exec_cmd = cmd + ['--hpx:hpx=127.0.0.1:' + str(port + locality),
+                    # port), given as with ssh below. Without --hpx:node
+                    # the processes don't know their number while they
+                    # parse their options, so the options for one locality
+                    # only (--hpx:N:foo) are resolved here
+                    exec_cmd = for_locality(cmd, locality) + [
+                                      '--hpx:hpx=127.0.0.1:' + str(port + locality),
                                       '--hpx:agas=127.0.0.1:' + str(port)]
                     if locality != 0:
                         exec_cmd += ['--hpx:worker']
