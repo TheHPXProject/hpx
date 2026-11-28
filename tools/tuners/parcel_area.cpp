@@ -110,26 +110,28 @@ namespace hpx_tune_detail {
     }
 
     // whether this HPX has the host chunks' settings per destination class
-    // (#8265 added parcelport::conduit_host_chunks(destination_class), with
-    // the keys hpx.parcel.<parcelport>.same_node.conduit_host_chunks,
-    // hpx.parcel.same_node.conduit_host_threshold and their other_nodes
-    // counterparts; without it neither the function nor the type of its
-    // argument exist)
-    template <typename Parcelport, typename = void>
+    // (#8265 added the keys hpx.parcel.<parcelport>.same_node.
+    // conduit_host_chunks, hpx.parcel.same_node.conduit_host_threshold and
+    // their other_nodes counterparts, with
+    // locality_capabilities::conduit_host_chunks_for(destination_class)).
+    // Not parcelport::conduit_host_chunks: #8242 has it already, without the
+    // classes, and an HPX with #8242 alone reads none of the keys per class.
+    template <typename Capabilities, typename = void>
     struct has_destination_classes : std::false_type
     {
     };
 
-    template <typename Parcelport>
-    struct has_destination_classes<Parcelport,
-        std::void_t<decltype(&Parcelport::conduit_host_chunks)>>
+    template <typename Capabilities>
+    struct has_destination_classes<Capabilities,
+        std::void_t<decltype(&Capabilities::conduit_host_chunks_for)>>
       : std::true_type
     {
     };
 
     constexpr bool destination_classes_supported() noexcept
     {
-        return has_destination_classes<hpx::parcelset::parcelport>::value;
+        return has_destination_classes<
+            hpx::parcelset::locality_capabilities>::value;
     }
 
     // the destination class a placement measures: two-nodes the localities
@@ -1696,6 +1698,21 @@ namespace hpx_tune {
                     (file.has_entry("hpx.parcel.conduit_host_chunks") &&
                         is_on(
                             file.get_entry("hpx.parcel.conduit_host_chunks")));
+                // settings per destination class that this HPX doesn't read
+                if (!classes)
+                {
+                    for (std::string const& key : {class_key,
+                             hpx_tune_detail::key_for_class(
+                                 "hpx.parcel.conduit_host_threshold", cls)})
+                    {
+                        if (file.has_entry(key))
+                        {
+                            fail(key + " = " + file.get_entry(key) +
+                                ": this HPX has no settings per destination "
+                                "class and doesn't read it");
+                        }
+                    }
+                }
                 if (!support && file_on)
                 {
                     fail("the file turns host chunks through the device "
