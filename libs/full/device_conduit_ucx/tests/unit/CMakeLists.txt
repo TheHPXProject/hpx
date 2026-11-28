@@ -105,15 +105,16 @@ if(HPX_WITH_DEVICE_CONDUIT_UCX)
     ARGS --same-node-conduit=0
   )
 
-  # the conduit the configuration selects (by default: UCX); the test asks
-  # mpi_base whether HPX uses MPI
-  if(HPX_WITH_PARCELPORT_MPI OR HPX_WITH_ASYNC_MPI)
-    set(configured_conduit_DEPENDENCIES Mpi::mpi)
+  # the conduit the configuration selects (by default: UCX); it asks MPI whether
+  # HPX uses it (mpi_base), which needs MPI's headers
+  set(configured_conduit_dependencies)
+  if(TARGET Mpi::mpi)
+    list(APPEND configured_conduit_dependencies Mpi::mpi)
   endif()
   add_hpx_executable(
     configured_conduit_test INTERNAL_FLAGS
     SOURCES configured_conduit.cpp
-    DEPENDENCIES ${configured_conduit_DEPENDENCIES}
+    DEPENDENCIES ${configured_conduit_dependencies}
     EXCLUDE_FROM_ALL
     HPX_PREFIX ${HPX_BUILD_PREFIX}
     FOLDER "Tests/Unit/Modules/Full/DeviceConduitUCX"

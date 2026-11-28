@@ -491,6 +491,7 @@ namespace hpx::parcelset::device_conduits {
         {
             ucx_conduit* conduit = nullptr;
             std::uint32_t locality_id = 0;
+            std::uint64_t check = 0;
         };
 
         void host_check_callback(
@@ -499,10 +500,11 @@ namespace hpx::parcelset::device_conduits {
             auto* state = static_cast<host_check_state*>(user_data);
             ucx_conduit* conduit = state->conduit;
             std::uint32_t const locality_id = state->locality_id;
+            std::uint64_t const check = state->check;
             delete state;
             ucp_request_free(request);
 
-            conduit->defer([conduit, locality_id, status]() {
+            conduit->defer([conduit, locality_id, check, status]() {
                 if (status != UCS_OK)
                 {
                     LPT_(warning).format(
@@ -510,7 +512,7 @@ namespace hpx::parcelset::device_conduits {
                         "the parcelport: the conduit doesn't reach it ({})",
                         locality_id, ucs_status_string(status));
                 }
-                conduit->host_check_done(locality_id, status == UCS_OK);
+                conduit->host_check_done(locality_id, check, status == UCS_OK);
             });
         }
     }    // namespace
@@ -520,12 +522,14 @@ namespace hpx::parcelset::device_conduits {
     {
         std::lock_guard<std::mutex> l(host_checks_mtx_);
         auto const it = host_checks_.find(locality_id);
-        return it != host_checks_.end() && it->second == host_reach::reachable;
+        return it != host_checks_.end() &&
+            it->second.state == host_reach::reachable;
     }
 
     void ucx_conduit::prepare_host_chunks_impl(
         std::uint32_t const locality_id) noexcept
     {
+        std::uint64_t check = 0;
         {
             std::lock_guard<std::mutex> l(host_checks_mtx_);
             if (host_checks_.contains(locality_id))
@@ -541,7 +545,9 @@ namespace hpx::parcelset::device_conduits {
             }
             try
             {
-                host_checks_.emplace(locality_id, host_reach::checking);
+                check = ++host_check_ids_;
+                host_checks_.emplace(
+                    locality_id, host_check{host_reach::checking, check});
             }
             catch (...)
             {
@@ -553,15 +559,18 @@ namespace hpx::parcelset::device_conduits {
         // locality runs): host chunks go through the parcelport meanwhile
         try
         {
-            hpx::post([this, locality_id] { check_host_reach(locality_id); });
+            hpx::post([this, locality_id, check] {
+                check_host_reach(locality_id, check);
+            });
         }
         catch (...)
         {
-            host_check_done(locality_id, false);
+            host_check_done(locality_id, check, false);
         }
     }
 
-    void ucx_conduit::check_host_reach(std::uint32_t const locality_id)
+    void ucx_conduit::check_host_reach(
+        std::uint32_t const locality_id, std::uint64_t const check)
     {
         ucp_ep* ep = nullptr;
         std::uint64_t generation = 0;
@@ -577,13 +586,13 @@ namespace hpx::parcelset::device_conduits {
                 "ucx_conduit: host chunks to locality {} go through the "
                 "parcelport: the conduit doesn't reach it ({})",
                 locality_id, hpx::get_error_what(std::current_exception()));
-            host_check_done(locality_id, false);
+            host_check_done(locality_id, check, false);
             return;
         }
 
         // a flush finishes once the endpoint is connected (or fails if the
         // peer can't be reached)
-        auto* state = new host_check_state{this, locality_id};
+        auto* state = new host_check_state{this, locality_id, check};
         ucp_request_param_t param;
         std::memset(&param, 0, sizeof(param));
         param.op_attr_mask =
@@ -607,24 +616,27 @@ namespace hpx::parcelset::device_conduits {
         if (removed || UCS_PTR_IS_ERR(request))
         {
             delete state;
-            host_check_done(locality_id, false);
+            host_check_done(locality_id, check, false);
         }
         else if (request == nullptr)
         {
             // flushed right away, the callback isn't called
             delete state;
-            host_check_done(locality_id, true);
+            host_check_done(locality_id, check, true);
         }
     }
 
-    void ucx_conduit::host_check_done(
-        std::uint32_t const locality_id, bool const reachable) noexcept
+    void ucx_conduit::host_check_done(std::uint32_t const locality_id,
+        std::uint64_t const check, bool const reachable) noexcept
     {
+        // only the locality's current check: one of an endpoint removed
+        // since (the locality connected again) changes nothing
         std::lock_guard<std::mutex> l(host_checks_mtx_);
         if (auto const it = host_checks_.find(locality_id);
-            it != host_checks_.end() && it->second == host_reach::checking)
+            it != host_checks_.end() && it->second.id == check &&
+            it->second.state == host_reach::checking)
         {
-            it->second =
+            it->second.state =
                 reachable ? host_reach::reachable : host_reach::unreachable;
         }
     }

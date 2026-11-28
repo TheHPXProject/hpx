@@ -29,11 +29,14 @@
 #include <hpx/include/performance_counters.hpp>
 #endif
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <numeric>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -90,6 +93,36 @@ std::pair<std::uint64_t, std::uint64_t> conduit_chunks()
 }
 HPX_PLAIN_ACTION(conduit_chunks)
 
+// waits (at most 10 s) until the conduit's sends from this locality to 'peer'
+// have completed. A send is counted in its completion, which runs deferred
+// and may run after the call that started it has returned; the peer counts
+// the chunk when it arrives, before the message runs, so before that call
+// returns. The test runs on two localities, so every chunk sent here is
+// received there: the sends have completed once the chunks sent here reach
+// the chunks received there.
+bool sends_completed(hpx::id_type const& peer)
+{
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (conduit_chunks().first != conduit_chunks_action()(peer).second)
+    {
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            return false;
+        }
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+HPX_PLAIN_ACTION(sends_completed)
+
+// the sends of both localities have completed
+bool all_sends_completed(hpx::id_type const& peer)
+{
+    return sends_completed(peer) &&
+        sends_completed_action()(peer, hpx::find_here());
+}
+
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
 // a performance counter of the conduit on this locality, e.g. 'count' and
 // 'sent' for /device_conduit{locality#N/total}/count/ucx/sent
@@ -104,8 +137,10 @@ std::uint64_t conduit_counter(
 }
 
 // the counters show the conduit's statistics (no data moves meanwhile)
-void check_counters()
+void check_counters(hpx::id_type const& peer)
 {
+    // the sends of the calls before are counted
+    HPX_TEST(sends_completed(peer));
     auto const s = hpx::parcelset::get_device_conduit()->statistics();
     HPX_TEST_EQ(conduit_counter("count", "sent"), s.chunks_sent);
     HPX_TEST_EQ(conduit_counter("count", "received"), s.chunks_received);
@@ -186,6 +221,40 @@ void echo_many(hpx::id_type const& target, std::size_t const calls)
 }
 HPX_PLAIN_ACTION(echo_many)
 
+// the write handler of a parcel whose argument the conduit moves runs once
+// the conduit has sent it (the handler may release the argument's memory);
+// the handler may run on a thread of the parcelport or of the conduit
+void test_write_handler_after_conduit(hpx::id_type const& id)
+{
+    auto const* conduit = hpx::parcelset::get_device_conduit();
+    HPX_TEST(all_sends_completed(id));
+    std::uint64_t const before = conduit_chunks().first;
+
+    auto const sent = std::make_shared<std::atomic<std::uint64_t>>(0);
+    auto const called = std::make_shared<std::atomic<bool>>(false);
+    std::size_t const count = (std::size_t(4) << 20) / sizeof(int);
+    hpx::post_cb<echo_action>(
+        id,
+        [sent, called, conduit](
+            std::error_code const& ec, hpx::parcelset::parcel const&) {
+            HPX_TEST(!ec);
+            sent->store(conduit->statistics().chunks_sent);
+            called->store(true);
+        },
+        pattern(count, 3), count, 3);
+
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!called->load() && std::chrono::steady_clock::now() < deadline)
+    {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    HPX_TEST(called->load());
+
+    // the argument's chunk is counted when the handler runs
+    HPX_TEST_LT(before, sent->load());
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
@@ -198,7 +267,9 @@ int hpx_main()
     HPX_TEST_EQ(conduit->name(), std::string("ucx"));
     HPX_TEST(conduit->moves_host_memory());
 
+    // two localities (see sends_completed)
     std::vector<hpx::id_type> const remotes = hpx::find_remote_localities();
+    HPX_TEST_EQ(remotes.size(), std::size_t(1));
     for (hpx::id_type const& id : remotes)
     {
         // both ways checked (the first host chunks go through the
@@ -207,7 +278,9 @@ int hpx_main()
             wait_for_host_chunks(hpx::naming::get_locality_id_from_id(id)));
         HPX_TEST(wait_for_host_chunks_action()(id, hpx::get_locality_id()));
 
-        // below the threshold: through the parcelport
+        // below the threshold: through the parcelport (the sends of the
+        // checks above counted first)
+        HPX_TEST(all_sends_completed(id));
         auto const before = conduit_chunks();
         auto const remote_before = conduit_chunks_action()(id);
         {
@@ -215,6 +288,7 @@ int hpx_main()
             HPX_TEST(echo_action()(id, pattern(count, 7), count, 7) ==
                 pattern(count, 8));
         }
+        HPX_TEST(all_sends_completed(id));
         HPX_TEST(conduit_chunks() == before);
         HPX_TEST(conduit_chunks_action()(id) == remote_before);
 
@@ -244,6 +318,7 @@ int hpx_main()
 
         // three arguments sent and three results received here, the other
         // way round there
+        HPX_TEST(all_sends_completed(id));
         auto const after = conduit_chunks();
         auto const remote_after = conduit_chunks_action()(id);
         HPX_TEST_EQ(after.first - before.first, std::uint64_t(3));
@@ -251,6 +326,8 @@ int hpx_main()
         HPX_TEST_EQ(remote_after.first - remote_before.first, std::uint64_t(3));
         HPX_TEST_EQ(
             remote_after.second - remote_before.second, std::uint64_t(3));
+
+        test_write_handler_after_conduit(id);
     }
 
     // many calls in flight, all localities calling all others
@@ -272,9 +349,10 @@ int hpx_main()
     }
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
-    for (hpx::id_type const& id : hpx::find_all_localities())
+    for (hpx::id_type const& id : remotes)
     {
-        check_counters_action()(id);
+        check_counters(id);
+        check_counters_action()(id, hpx::find_here());
     }
 
     // a read with a reset starts the counters from there: one more call
@@ -282,6 +360,8 @@ int hpx_main()
     for (hpx::id_type const& id : remotes)
     {
         hpx::id_type const here = hpx::find_here();
+        // the sends before are counted before the reset
+        HPX_TEST(all_sends_completed(id));
         read_counters_action()(here, true);
         read_counters_action()(id, true);
 

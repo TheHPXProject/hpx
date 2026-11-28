@@ -724,10 +724,12 @@ default, which stands for the defaults compiled into |hpx|.
        for load balancing, from ``1`` up to ``1024``. The default is ``8``.
    * * ``hpx.task_size_chunk_size.copy_bytes_per_ns``
      * The value of this property defines the number of bytes a core copies in
-       a nanosecond, from ``1`` up to ``4096``. The algorithms that copy or
-       move trivially copyable elements without calling a function derive the
-       task size of a chunk from it. The default is ``16``, about the rate for
-       data that is not in the caches.
+       a nanosecond, from ``1`` up to ``4096``, each byte read and written. The
+       algorithms that copy, move, fill, swap or reverse builtin elements, and
+       those that call a builtin arithmetic function object or comparison
+       (``std::plus``, ``std::less`` and the like) on them, derive the run time of an iteration from it, from
+       the bytes the iteration reads and writes (see :ref:`task_sizes`). The
+       default is ``16``, about the rate for data that is not in the caches.
    * * ``hpx.task_size_chunk_size.<executor>.min_chunk_time_us``
      * The value of this property defines the minimal run time of a chunk, in
        microseconds, for the loops of one executor, in place of
@@ -815,6 +817,7 @@ The ``hpx.parcel`` configuration section
     zero_copy_optimization = ${HPX_PARCEL_ZERO_COPY_OPTIMIZATION:$[hpx.parcel.array_optimization]}
     zero_copy_receive_optimization = ${HPX_PARCEL_ZERO_COPY_RECEIVE_OPTIMIZATION:$[hpx.parcel.array_optimization]}
     async_serialization = ${HPX_PARCEL_ASYNC_SERIALIZATION:1}
+    fast_path = ${HPX_PARCEL_FAST_PATH:0}
     message_handlers = ${HPX_PARCEL_MESSAGE_HANDLERS:0}
     device_conduit = ${HPX_PARCEL_DEVICE_CONDUIT:auto}
     conduit_host_chunks = ${HPX_PARCEL_CONDUIT_HOST_CHUNKS:1}
@@ -910,7 +913,10 @@ The ``hpx.parcel`` configuration section
        bitwise serializable types), if the conduit moves host memory (``ucx``
        does). It is set per parcelport with
        ``hpx.parcel.<parcelport>.conduit_host_chunks`` (defaulting to this
-       value) and published with the parcelport's endpoint: a sender uses the
+       value) and published with the parcelport's endpoint (only where the
+       parcelport also receives zero-copy chunks, see
+       ``hpx.parcel.zero_copy_receive_optimization``: the data then arrives
+       after the de-serialization, as zero-copy chunks do): a sender uses the
        conduit for host chunks only to destinations whose endpoint for the same
        parcelport says they receive them that way, and once the conduit has
        found that it reaches the destination (until then, and if it doesn't,
@@ -932,6 +938,22 @@ The ``hpx.parcel`` configuration section
        and ``hpx.parcel.other_nodes.conduit_host_threshold`` (both defaulting
        to this value) set it for destinations on the sender's node and on
        other nodes. The default is ``1048576``.
+   * * ``hpx.parcel.fast_path``
+     * This property defines whether a parcelport that sends parcels
+       immediately (MPI, LCI or LCW with ``sendimm=1`` in its section)
+       encodes a :term:`parcel` in one pass, without the preprocessing pass,
+       if the destination can take the parcel now, no device conduit
+       (``hpx.parcel.device_conduit``) is used for the destination, and the
+       parcel has no serialization filter.
+       A parcel with a value that needs the preprocessing pass (a managed
+       ``id_type``, a future or ``task_group`` that is not ready) stops that
+       encode and takes the usual path; the work of the stopped encode is
+       lost. A save function of a user type that relies on the
+       preprocessing pass must call ``ar.defer_to_preprocessing()`` before
+       any side effect and, if it returns ``true``, return without saving
+       anything.
+       Device memory without a prepared host copy is copied synchronously.
+       The default is ``0``.
    * * ``hpx.parcel.message_handlers``
      * This property defines whether message handlers are loaded. The default is
        ``0``.

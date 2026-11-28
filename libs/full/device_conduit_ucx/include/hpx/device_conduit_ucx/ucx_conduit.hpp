@@ -179,14 +179,15 @@ namespace hpx::parcelset::device_conduits {
         // (the first time)
         void prepare_host_chunks_impl(std::uint32_t locality_id) noexcept;
 
-        // the check of 'locality_id' has finished
-        void host_check_done(
-            std::uint32_t locality_id, bool reachable) noexcept;
+        // the check 'check' of 'locality_id' has finished (a check of an
+        // earlier endpoint of the locality, removed since, changes nothing)
+        void host_check_done(std::uint32_t locality_id, std::uint64_t check,
+            bool reachable) noexcept;
 
     private:
         // creates and flushes the endpoint to 'locality_id' (on an HPX
-        // thread)
-        void check_host_reach(std::uint32_t locality_id);
+        // thread), for the check 'check'
+        void check_host_reach(std::uint32_t locality_id, std::uint64_t check);
 
         // runs the deferred completions (no lock held)
         bool run_completions();
@@ -239,8 +240,14 @@ namespace hpx::parcelset::device_conduits {
             reachable,
             unreachable
         };
+        struct host_check
+        {
+            host_reach state = host_reach::checking;
+            std::uint64_t id = 0;    // tells the checks of a locality apart
+        };
         std::mutex host_checks_mtx_;
-        std::map<std::uint32_t, host_reach> host_checks_;
+        std::map<std::uint32_t, host_check> host_checks_;
+        std::uint64_t host_check_ids_ = 0;    // guarded by host_checks_mtx_
 
         // The sends in flight to endpoints without peer error handling
         // while hpx.parcel.conduit.ucx.error_handling is 'peer': UCX doesn't

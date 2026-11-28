@@ -16,8 +16,9 @@
 #include <hpx/performance_counters/manage_counter_type.hpp>
 #include <hpx/performance_counters/parcelhandler_counter_types.hpp>
 
-#include <atomic>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 
 namespace hpx::performance_counters {
@@ -680,21 +681,36 @@ namespace hpx::performance_counters {
     // the statistics of the device conduit
     namespace {
 
-        // one entry of hpx::parcelset::device_conduit_statistics, counted
-        // from the last reset (a reset applies to all counters of the entry,
-        // as with the parcelport counters)
-        template <std::uint64_t parcelset::device_conduit_statistics::* Entry>
-        std::int64_t device_conduit_statistic(bool const reset)
+        // the value of an entry at its last reset, shared by the counters
+        // of the entry (a reset applies to all of them, as with the
+        // parcelport counters); created when the counter types are
+        // registered, so each runtime starts from zero
+        struct device_conduit_baseline
         {
-            static std::atomic<std::uint64_t> at_reset = 0;
+            std::mutex mtx;
+            std::uint64_t at_reset = 0;
+        };
 
-            parcelset::device_conduit const* conduit =
-                parcelset::get_device_conduit();
-            std::uint64_t const value =
-                conduit != nullptr ? conduit->statistics().*Entry : 0;
-            std::uint64_t const start =
-                reset ? at_reset.exchange(value) : at_reset.load();
-            return static_cast<std::int64_t>(value - start);
+        // one entry of hpx::parcelset::device_conduit_statistics, counted
+        // from the last reset; the sample and the baseline under one lock,
+        // so that a reset between them can't make a reading negative
+        template <std::uint64_t parcelset::device_conduit_statistics::* Entry>
+        hpx::function<std::int64_t(bool)> device_conduit_statistic()
+        {
+            return [baseline = std::make_shared<device_conduit_baseline>()](
+                       bool const reset) -> std::int64_t {
+                parcelset::device_conduit const* conduit =
+                    parcelset::get_device_conduit();
+                std::lock_guard<std::mutex> l(baseline->mtx);
+                std::uint64_t const value =
+                    conduit != nullptr ? conduit->statistics().*Entry : 0;
+                std::uint64_t const start = baseline->at_reset;
+                if (reset)
+                {
+                    baseline->at_reset = value;
+                }
+                return static_cast<std::int64_t>(value - start);
+            };
         }
 
         void register_device_conduit_counter_types(
@@ -705,14 +721,14 @@ namespace hpx::performance_counters {
 
             using statistics = parcelset::device_conduit_statistics;
 
-            hpx::function<std::int64_t(bool)> chunks_sent(
-                &device_conduit_statistic<&statistics::chunks_sent>);
-            hpx::function<std::int64_t(bool)> chunks_received(
-                &device_conduit_statistic<&statistics::chunks_received>);
-            hpx::function<std::int64_t(bool)> bytes_sent(
-                &device_conduit_statistic<&statistics::bytes_sent>);
-            hpx::function<std::int64_t(bool)> bytes_received(
-                &device_conduit_statistic<&statistics::bytes_received>);
+            hpx::function<std::int64_t(bool)> chunks_sent =
+                device_conduit_statistic<&statistics::chunks_sent>();
+            hpx::function<std::int64_t(bool)> chunks_received =
+                device_conduit_statistic<&statistics::chunks_received>();
+            hpx::function<std::int64_t(bool)> bytes_sent =
+                device_conduit_statistic<&statistics::bytes_sent>();
+            hpx::function<std::int64_t(bool)> bytes_received =
+                device_conduit_statistic<&statistics::bytes_received>();
 
             performance_counters::generic_counter_type_data const
                 counter_types[] = {

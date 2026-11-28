@@ -156,9 +156,9 @@ void test_device_data(hpx::id_type const& id)
     {
         char const first = static_cast<char>('a' + i);
         results.push_back(hpx::async(check_device_data_action(), id,
-            device_like{pattern(small_size, first)}, first));
-        results.push_back(hpx::async(
-            check_host_data_action(), id, pattern(small_size, first), first));
+            device_like{pattern(small_size, first)}, small_size, first));
+        results.push_back(hpx::async(check_host_data_action(), id,
+            pattern(small_size, first), small_size, first));
     }
     for (hpx::future<bool>& f : results)
     {
@@ -190,7 +190,7 @@ void test_host_data_without_conduit(hpx::id_type const& id)
         {
             char const first = static_cast<char>('a' + i);
             results.push_back(hpx::async(check_host_data_action(), id,
-                pattern(small_size, first), first));
+                pattern(small_size, first), small_size, first));
         }
         for (hpx::future<bool>& f : results)
         {
@@ -210,9 +210,9 @@ std::vector<hpx::future<bool>> start_transfers(hpx::id_type const& id)
     for (std::size_t i = 0; i != transfers_in_flight / 2; ++i)
     {
         results.push_back(hpx::async(check_device_data_action(), id,
-            device_like{pattern(large_size, 'x')}, 'x'));
-        results.push_back(hpx::async(
-            check_host_data_action(), id, pattern(large_size, 'x'), 'x'));
+            device_like{pattern(large_size, 'x')}, large_size, 'x'));
+        results.push_back(hpx::async(check_host_data_action(), id,
+            pattern(large_size, 'x'), large_size, 'x'));
     }
     return results;
 }

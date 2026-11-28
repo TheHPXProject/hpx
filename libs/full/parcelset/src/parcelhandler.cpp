@@ -87,8 +87,15 @@ namespace hpx::parcelset {
                 conduit != nullptr)
             {
                 caps.conduit = conduit->name();
-                // per class of the sender (the receiver's setting for it)
-                if (conduit->moves_host_memory())
+
+                // host chunks the conduit moves may arrive after the parcel
+                // was de-serialized, as zero-copy chunks do: only where this
+                // parcelport receives zero-copy chunks, so that an object
+                // that reads its data while it is loaded sees it where it
+                // did without the conduit; per class of the sender (the
+                // receiver's setting for it)
+                if (conduit->moves_host_memory() &&
+                    pp.allow_zero_copy_receive_optimizations())
                 {
                     for (auto const c : {destination_class::same_node,
                              destination_class::other_nodes})
@@ -1799,6 +1806,7 @@ namespace hpx::parcelset {
                               "$[hpx.parcel.zero_copy_optimization]}");
         ini_defs.emplace_back(
             "async_serialization = ${HPX_PARCEL_ASYNC_SERIALIZATION:1}");
+        ini_defs.emplace_back("fast_path = ${HPX_PARCEL_FAST_PATH:0}");
 #if defined(HPX_HAVE_PARCEL_COALESCING)
         ini_defs.emplace_back(
             "message_handlers = ${HPX_PARCEL_MESSAGE_HANDLERS:1}");
