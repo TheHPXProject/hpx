@@ -187,6 +187,55 @@ namespace {
                     .empty());
         }
 
+        // the costs of more than one core: fork_join at 16 workers costs
+        // R(2) = 8 + 8 * 0.1 = 8.8 us on two workers and R(16) = 4 + 8 * 0.1
+        // = 4.8 us on all, so it starts at 17.6 us and has no cost per core;
+        // parallel at 16 workers costs R(2) = 3 + 8 * 0.5 = 7 us and R(16) =
+        // 10 + 8 * 0.5 = 14 us, 0.5 us per further worker
+        {
+            std::vector<tuning::region_time> times = made_up_times();
+            for (std::size_t const k : {1, 4, 16})
+            {
+                times.push_back(tuning::region_time{"fork_join", 16, 2, k * 2,
+                    at(8.0 + static_cast<double>(k) * 0.1)});
+                times.push_back(tuning::region_time{"parallel", 16, 2, k * 2,
+                    at(3.0 + static_cast<double>(k) * 0.5)});
+            }
+            std::vector<tuning::chunk_cost> const fitted =
+                tuning::fit_chunk_costs(times);
+            auto sections = tuning::chunk_sections(
+                fitted, 2.5, tuning::chunk_rule::fitted, 8);
+            tuning::add_chunking_cost_settings(sections, fitted, 8);
+
+            auto const setting = [&](std::string const& section,
+                                     std::string const& key) {
+                for (tuning::ini_section const& s : sections)
+                {
+                    if (s.name != section)
+                        continue;
+                    for (tuning::tuned_setting const& t : s.settings)
+                    {
+                        if (t.key == section + "." + key)
+                            return std::stod(t.value);
+                    }
+                }
+                return -1.0;
+            };
+            std::string const fj = "hpx.task_size_chunk_size.fork_join.16";
+            std::string const p = "hpx.task_size_chunk_size.parallel.16";
+            HPX_TEST(std::abs(setting(fj, "start_cost_ns") - 17600.0) < 1.0);
+            HPX_TEST(setting(fj, "core_cost_ns") < 0.0);
+            HPX_TEST(std::abs(setting(p, "start_cost_ns") - 14000.0) < 1.0);
+            HPX_TEST(std::abs(setting(p, "core_cost_ns") - 500.0) < 1.0);
+            // the pool size without the costs on two workers gets none, the
+            // section for all pool sizes those of the largest that has them
+            HPX_TEST(setting("hpx.task_size_chunk_size.parallel.32",
+                         "start_cost_ns") < 0.0);
+            HPX_TEST(std::abs(setting("hpx.task_size_chunk_size.parallel",
+                                  "core_cost_ns") -
+                         500.0) < 1.0);
+        }
+
         HPX_TEST(tuning::chunk_rule_from_string("fitted") ==
             tuning::chunk_rule::fitted);
         HPX_TEST(tuning::chunk_rule_from_string("ratio") ==
