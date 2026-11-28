@@ -22,6 +22,7 @@
 #include <exception>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -56,6 +57,12 @@ namespace hpx::parcelset::device_conduits {
         static void config_defaults(std::vector<std::string>& ini);
 
         [[nodiscard]] bool can_reach_impl(std::uint32_t) const noexcept
+        {
+            return true;
+        }
+
+        // UCX finds the memory type of each buffer itself
+        [[nodiscard]] static constexpr bool moves_host_memory_impl() noexcept
         {
             return true;
         }
@@ -117,7 +124,26 @@ namespace hpx::parcelset::device_conduits {
         // which would leave the lock taken.
         void defer(hpx::move_only_function<void()> completion);
 
+        // Host chunks go to 'locality_id' through the conduit only once
+        // its endpoint has been flushed successfully (UCX may not reach a
+        // locality that also uses the UCX conduit, e.g. on another fabric):
+        // until then, and for good if it fails, the parcelport moves them.
+        bool host_chunks_ready_impl(std::uint32_t locality_id) noexcept;
+
+        // a message to 'locality_id' has a host chunk: starts the check
+        // (the first time)
+        void prepare_host_chunks_impl(std::uint32_t locality_id) noexcept;
+
+        // the check 'check' of 'locality_id' has finished (a check of an
+        // earlier endpoint of the locality, removed since, changes nothing)
+        void host_check_done(std::uint32_t locality_id, std::uint64_t check,
+            bool reachable) noexcept;
+
     private:
+        // creates and flushes the endpoint to 'locality_id' (on an HPX
+        // thread), for the check 'check'
+        void check_host_reach(std::uint32_t locality_id, std::uint64_t check);
+
         // runs the deferred completions (no lock held)
         bool run_completions();
 
@@ -155,6 +181,23 @@ namespace hpx::parcelset::device_conduits {
         // UCX's callbacks)
         std::mutex completions_mtx_;
         std::vector<hpx::move_only_function<void()>> completions_;
+
+        // the checks of the destinations of host chunks (see
+        // host_chunks_ready_impl)
+        enum class host_reach : std::uint8_t
+        {
+            checking,
+            reachable,
+            unreachable
+        };
+        struct host_check
+        {
+            host_reach state = host_reach::checking;
+            std::uint64_t id = 0;    // tells the checks of a locality apart
+        };
+        std::mutex host_checks_mtx_;
+        std::map<std::uint32_t, host_check> host_checks_;
+        std::uint64_t host_check_ids_ = 0;    // guarded by host_checks_mtx_
     };
 }    // namespace hpx::parcelset::device_conduits
 
