@@ -86,7 +86,14 @@ namespace hpx::parcelset {
                 conduit != nullptr)
             {
                 caps.conduit = conduit->name();
-                if (conduit->moves_host_memory() && pp.conduit_host_chunks())
+
+                // host chunks the conduit moves may arrive after the parcel
+                // was de-serialized, as zero-copy chunks do: only where this
+                // parcelport receives zero-copy chunks, so that an object
+                // that reads its data while it is loaded sees it where it
+                // did without the conduit
+                if (conduit->moves_host_memory() && pp.conduit_host_chunks() &&
+                    pp.allow_zero_copy_receive_optimizations())
                 {
                     caps.flags |= locality_capabilities::conduit_host_chunks;
                 }

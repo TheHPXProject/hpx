@@ -912,7 +912,10 @@ The ``hpx.parcel`` configuration section
        bitwise serializable types), if the conduit moves host memory (``ucx``
        does). It is set per parcelport with
        ``hpx.parcel.<parcelport>.conduit_host_chunks`` (defaulting to this
-       value) and published with the parcelport's endpoint: a sender uses the
+       value) and published with the parcelport's endpoint (only where the
+       parcelport also receives zero-copy chunks, see
+       ``hpx.parcel.zero_copy_receive_optimization``: the data then arrives
+       after the de-serialization, as zero-copy chunks do): a sender uses the
        conduit for host chunks only to destinations whose endpoint for the same
        parcelport says they receive them that way, and once the conduit has
        found that it reaches the destination (until then, and if it doesn't,
