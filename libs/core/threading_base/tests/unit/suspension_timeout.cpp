@@ -86,6 +86,26 @@ namespace {
         return std::chrono::steady_clock::now() - start < timeout;
     }
 
+    // wait until the interval timer has run its function at least the given
+    // number of times; a fixed sleep can't guarantee that, since on a loaded
+    // machine the timer's thread may be scheduled rarely (it ran twice in
+    // 200 ms in the CI failure of #8278). The deadline is only exhausted when
+    // the timer genuinely can't run.
+    bool wait_for_ticks(hpx::util::interval_timer const& timer,
+        std::atomic<int> const& ticks, int expected)
+    {
+        auto const deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            if (ticks.load() >= expected && timer.is_started())
+                return true;
+
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     // the timeout of a suspension
 
@@ -375,18 +395,19 @@ namespace {
             },
             std::chrono::milliseconds(10), "suspension_timeout");
 
+        // the timer's thread may run rarely on a loaded machine, so wait for
+        // its ticks instead of assuming a fixed sleep runs it often enough
         timer.start(false);
-        hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
+        HPX_TEST(wait_for_ticks(timer, ticks, 3));
         HPX_TEST(timer.stop());
         int const stopped = ticks.load();
-        HPX_TEST_LT(2, stopped);
 
         // the timeout of the stopped timer's thread doesn't run it
         hpx::this_thread::sleep_for(std::chrono::milliseconds(100));
         HPX_TEST_EQ(ticks.load(), stopped);
 
         timer.start(false);
-        hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
+        HPX_TEST(wait_for_ticks(timer, ticks, stopped + 3));
         timer.stop();
         HPX_TEST_LT(stopped + 2, ticks.load());
     }
