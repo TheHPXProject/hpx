@@ -86,6 +86,21 @@ namespace hpx::threads {
             hpx::util::get_entry_as<std::uint32_t>(rtcfg_,
                 "hpx.idle_backoff_spin_round_pauses",
                 policy_init.idle_backoff_spin_round_pauses_);
+
+        // the steal-half rule of the work-requesting scheduler (values out of
+        // range are clamped when the settings are registered)
+        policy_init.steal_adaptive_interval_ =
+            hpx::util::get_entry_as<std::uint32_t>(rtcfg_,
+                "hpx.scheduler_policy.steal_adaptive_interval",
+                policy_init.steal_adaptive_interval_);
+        policy_init.steal_half_enable_ratio_ =
+            static_cast<float>(hpx::util::get_entry_as<double>(rtcfg_,
+                "hpx.scheduler_policy.steal_half_enable_ratio",
+                static_cast<double>(policy_init.steal_half_enable_ratio_)));
+        policy_init.steal_half_disable_ratio_ =
+            static_cast<float>(hpx::util::get_entry_as<double>(rtcfg_,
+                "hpx.scheduler_policy.steal_half_disable_ratio",
+                static_cast<double>(policy_init.steal_half_disable_ratio_)));
         return policy_init;
     }
 

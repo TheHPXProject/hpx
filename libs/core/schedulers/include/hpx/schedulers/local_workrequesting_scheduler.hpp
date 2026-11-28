@@ -1,4 +1,5 @@
 //  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2026 Shivansh Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -342,6 +343,76 @@ namespace hpx::threads::policies {
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
+    /// The numbers of the steal-half rule of a worker: after every interval
+    /// steal requests, the worker compares the tasks it executed in that time
+    /// with the interval, and decides whether its next requests ask for half
+    /// of the victim's pending tasks or for a single one (see
+    /// next_steal_half).
+    HPX_CXX_CORE_EXPORT struct steal_half_settings
+    {
+        /// the number of steal requests after which the worker decides again
+        /// (at least 1)
+        std::uint32_t interval;
+
+        /// steal half if the worker executed at least this many tasks per
+        /// steal request
+        float enable_ratio;
+
+        /// steal half again after an interval of stealing single tasks if
+        /// the worker executed at most this many tasks per steal request
+        float disable_ratio;
+    };
+
+    /// The steal-half rule: whether a worker steals half of the pending tasks
+    /// of a victim (true) or a single task (false) during the next interval,
+    /// given whether it did so during the last one (current) and the tasks it
+    /// executed per steal request during that one (ratio).
+    ///
+    /// - ratio >= enable_ratio: steal half.
+    /// - otherwise, a worker that stole half steals single tasks.
+    /// - otherwise, a worker that stole single tasks steals half again if
+    ///   ratio <= disable_ratio, and keeps stealing single tasks if not.
+    ///
+    /// Between disable_ratio and enable_ratio the worker keeps stealing single
+    /// tasks. If enable_ratio < disable_ratio, enable_ratio wins: a ratio of
+    /// at least enable_ratio always selects stealing half.
+    HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr bool next_steal_half(
+        bool const current, double const ratio,
+        steal_half_settings const& settings) noexcept
+    {
+        if (ratio >= static_cast<double>(settings.enable_ratio))
+        {
+            return true;
+        }
+        if (current)
+        {
+            return false;
+        }
+        return ratio <= static_cast<double>(settings.disable_ratio);
+    }
+
+    /// The rules of the local workrequesting scheduler at their defaults: the
+    /// rules for idle workers come from the configuration (see
+    /// fixed_scheduling_rules), and the numbers of the steal-half rule are
+    /// built in.
+    HPX_CXX_CORE_EXPORT struct fixed_workrequesting_rules
+      : fixed_scheduling_rules
+    {
+        /// the rules scheduler_base::idle_callback_with_rules is instantiated
+        /// for
+        using idle_rules = fixed_scheduling_rules;
+
+        using fixed_scheduling_rules::fixed_scheduling_rules;
+
+        /// The numbers of the steal-half rule, the same for all workers.
+        [[nodiscard]] static constexpr steal_half_settings steal_half_for(
+            std::size_t) noexcept
+        {
+            return {25, 2.0f, 1.0f};
+        }
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
     // The local_workrequesting_scheduler maintains several queues of work
     // items (threads) per OS thread, where this OS thread pulls its next work
     // from.
@@ -350,7 +421,7 @@ namespace hpx::threads::policies {
         typename StagedQueuing = concurrentqueue_fifo,
         typename TerminatedQueuing =
             default_local_workrequesting_scheduler_terminated_queue,
-        typename Rules = fixed_scheduling_rules>
+        typename Rules = fixed_workrequesting_rules>
     class local_workrequesting_scheduler : public scheduler_base
     {
     public:
@@ -386,10 +457,6 @@ namespace hpx::threads::policies {
                 delete requests_;
                 delete tasks_;
             }
-
-            // interval at which we re-decide on whether we should steal just
-            // one task or half of what's available
-            static constexpr std::uint16_t num_steal_adaptive_interval_ = 25;
 
             void init(std::size_t num_thread, std::size_t size,
                 thread_queue_init_parameters const& queue_init,
@@ -462,9 +529,10 @@ namespace hpx::threads::policies {
             // used by the core itself
             std::mt19937 gen_;
 
-            // adaptive stealing
-            std::uint16_t num_recent_steals_ = 0;
-            std::uint16_t num_recent_tasks_executed_ = 0;
+            // adaptive stealing (see send_steal_request), 32 bit wide so that
+            // they don't wrap around within longer intervals
+            std::uint32_t num_recent_steals_ = 0;
+            std::uint32_t num_recent_tasks_executed_ = 0;
             std::uint8_t consecutive_high_priority_tasks_ = 0;
             bool stealhalf_ = true;
 
@@ -536,10 +604,17 @@ namespace hpx::threads::policies {
         }
 
         // the idle callback of the workers, with rules 6 to 8 as Rules has
-        // them (see scheduler_base::idle_callback_with_rules)
+        // them (see scheduler_base::idle_callback_with_rules). It is
+        // instantiated only for fixed_scheduling_rules and
+        // tuned_scheduling_rules, so it is called with the one Rules derives
+        // from.
         bool idle_callback(std::size_t const num_thread)
         {
-            return this->idle_callback_with_rules(num_thread, rules_);
+            using idle_rules = typename Rules::idle_rules;
+            static_assert(std::is_base_of_v<idle_rules, Rules>,
+                "Rules::idle_rules must be a base class of Rules");
+            return this->idle_callback_with_rules(
+                num_thread, static_cast<idle_rules const&>(rules_));
         }
 
 #ifdef HPX_HAVE_THREAD_CREATION_AND_CLEANUP_RATES
@@ -1956,32 +2031,19 @@ namespace hpx::threads::policies {
                 (d.has_local_victims_ || d.has_remote_victims_))
             {
                 // Estimate work-stealing efficiency during the last interval;
-                // switch strategies if the value is below a threshold
-                if (d.num_recent_steals_ >=
-                    scheduler_data::num_steal_adaptive_interval_)
+                // switch strategies if the value is below a threshold (the
+                // steal-half rule, see next_steal_half)
+                auto const sh = rules_.steal_half_for(d.num_thread_);
+                if (sh.interval >= 1 && d.num_recent_steals_ >= sh.interval)
                 {
                     double const ratio =
                         static_cast<double>(d.num_recent_tasks_executed_) /
-                        d.num_steal_adaptive_interval_;
+                        static_cast<double>(sh.interval);
 
                     d.num_recent_steals_ = 0;
                     d.num_recent_tasks_executed_ = 0;
 
-                    if (ratio >= 2.)
-                    {
-                        d.stealhalf_ = true;
-                    }
-                    else
-                    {
-                        if (d.stealhalf_)
-                        {
-                            d.stealhalf_ = false;
-                        }
-                        else if (ratio <= 1.)
-                        {
-                            d.stealhalf_ = true;
-                        }
-                    }
+                    d.stealhalf_ = next_steal_half(d.stealhalf_, ratio, sh);
                 }
 
                 bool const remote = !d.has_local_victims_;

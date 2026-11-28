@@ -286,6 +286,12 @@ namespace hpx::util {
             "${HPX_SCHEDULER_POLICY_WAKE_ONE_UNLESS_PLACED_BY_CALLER:1}",
             "free_pass_after_wake = "
             "${HPX_SCHEDULER_POLICY_FREE_PASS_AFTER_WAKE:1}",
+            "steal_adaptive_interval = "
+            "${HPX_SCHEDULER_POLICY_STEAL_ADAPTIVE_INTERVAL:25}",
+            "steal_half_enable_ratio = "
+            "${HPX_SCHEDULER_POLICY_STEAL_HALF_ENABLE_RATIO:2.0}",
+            "steal_half_disable_ratio = "
+            "${HPX_SCHEDULER_POLICY_STEAL_HALF_DISABLE_RATIO:1.0}",
 
             "[hpx.thread_queue]",
             "max_thread_count = ${HPX_THREAD_QUEUE_MAX_THREAD_COUNT:" HPX_PP_STRINGIZE(

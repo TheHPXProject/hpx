@@ -142,8 +142,9 @@ namespace hpx::threads::policies {
     /// The values from the configuration that the settings of
     /// scheduling_policy start with, apart from those that are in
     /// thread_queue_init_parameters (rules 6 and 7). Read when a
-    /// local-priority-tuned-fifo scheduler is created and given to that one
-    /// only: the local priority queue scheduler doesn't read them.
+    /// local-priority-tuned-fifo or local-workrequesting-tuned-fifo scheduler
+    /// is created and given to that one only: the schedulers with fixed rules
+    /// don't read them.
     HPX_CXX_CORE_EXPORT struct scheduling_policy_init_parameters
     {
         // rule 1 (hpx.scheduler_policy.wake_one_max_size)
@@ -163,6 +164,18 @@ namespace hpx::threads::policies {
 
         // rule 7 (hpx.idle_backoff_spin_round_pauses)
         std::uint32_t idle_backoff_spin_round_pauses_ = 16;
+
+        // the steal-half rule of the work-requesting scheduler, read only by
+        // local-workrequesting-tuned-fifo (see tuned_workrequesting_rules)
+
+        // hpx.scheduler_policy.steal_adaptive_interval
+        std::uint32_t steal_adaptive_interval_ = 25;
+
+        // hpx.scheduler_policy.steal_half_enable_ratio
+        float steal_half_enable_ratio_ = 2.0f;
+
+        // hpx.scheduler_policy.steal_half_disable_ratio
+        float steal_half_disable_ratio_ = 1.0f;
     };
 
     /// The rules for new threads (2 to 4) at the defaults of their settings,
@@ -397,8 +410,18 @@ namespace hpx::threads::policies {
         void register_parameters(thread_queue_init_parameters const& init,
             scheduling_policy_init_parameters const& policy_init)
         {
-            policy_.register_idle_parameters(parameters_, init, policy_init);
+            register_idle_parameters(init, policy_init);
             policy_.register_wake_parameters(parameters_, policy_init);
+        }
+
+        /// Register the settings of the rules for idle workers (6 to 8) only,
+        /// with the values of the given configuration. For schedulers that
+        /// don't use the rules for new threads (1 to 4), so that a tuner
+        /// doesn't see settings that have no effect.
+        void register_idle_parameters(thread_queue_init_parameters const& init,
+            scheduling_policy_init_parameters const& policy_init)
+        {
+            policy_.register_idle_parameters(parameters_, init, policy_init);
         }
 
         /// Set once the scheduler is constructed, before its workers start:
