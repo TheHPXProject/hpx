@@ -23,9 +23,14 @@
 //            data is in memory
 //
 // The loops: copy, transform with std::plus, reduce with std::plus, equal,
-// find (of a value that isn't there), minmax_element on doubles, equal on
-// chars, and merge of two sorted halves of random doubles (whose comparisons
-// mispredict their branches). They run on a fork_join_executor, with
+// find (of a value that isn't there), min_element, max_element,
+// minmax_element, count, replace, remove and unique (of a value that isn't
+// there, or of neighbours that are never equal) on random doubles, equal on
+// chars, merge of two sorted halves of random doubles, and count, replace,
+// remove and unique on random 0s and 1s (the loops named ..._coin, whose
+// comparisons are a coin flip). The loops that change their input (replace,
+// remove, unique on 0s and 1s) get it back from the calling thread before
+// each run. They run on a fork_join_executor, with
 // --executor=suspending_fork_join on a suspending_fork_join_executor (both
 // with the static schedule, so that the same shape puts the same chunks on
 // the same workers), or with --executor=parallel on the parallel executor.
@@ -33,6 +38,11 @@
 // Prints one CSV line per case and shape, then per case the shape chosen, the
 // best one and the time of the chosen over the best, and the geometric mean
 // of that ratio per placement and per loop.
+//
+// With --per_element, prints instead the time per element of each loop on
+// one core (the calling thread, the data warm in its caches where it fits)
+// next to the run time per iteration task_size_chunk_size measures for it,
+// to compare the run time of the elements' bytes with that of a nano task.
 
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
@@ -51,9 +61,9 @@
 #include <initializer_list>
 #include <iostream>
 #include <map>
-#include <memory>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -71,7 +81,10 @@ namespace {
         std::int64_t iteration_ps = 0;
     };
 
-    // task_size_chunk_size, recording what it decides
+    // task_size_chunk_size, recording what it decides in the given decision
+    // (a plain pointer: an algorithm may copy the parameters into each of its
+    // chunks). Used in a run of its own, outside the timed ones, which use
+    // task_size_chunk_size itself.
     struct recording_chunk_size
     {
         using uses_task_size = std::true_type;
@@ -106,7 +119,7 @@ namespace {
         }
 
         ex::task_size_chunk_size tscs;
-        std::shared_ptr<decision> record = std::make_shared<decision>();
+        decision* record = nullptr;
     };
 
     // a given shape: the cores and the chunk size, whatever the loop body
@@ -160,6 +173,7 @@ namespace {
         std::size_t min_reps;
         std::size_t max_reps;
         std::size_t evict_bytes;
+        std::chrono::milliseconds warmup;
     };
 
     enum class placement
@@ -192,6 +206,7 @@ namespace {
           , c(n)
           , chars_a(n, 'a')
           , chars_b(n, 'a')
+          , coin(n)
         {
             std::mt19937_64 gen(42);
             std::uniform_real_distribution<double> dist(0.0, 1.0);
@@ -203,12 +218,32 @@ namespace {
             std::sort(b.begin() + n / 2, b.end());
             sorted_b = b;
             values_a = a;
+            std::bernoulli_distribution flip(0.5);
+            for (auto& x : coin)
+                x = flip(gen) ? 1.0 : 0.0;
+            values_coin = coin;
         }
 
         std::vector<double> a, b, c;
         std::vector<double> values_a, sorted_b;
         std::vector<char> chars_a, chars_b;
+        std::vector<double> coin, values_coin;
     };
+
+    // the loops that change their input
+    bool changes_input(std::string const& name)
+    {
+        return name == "replace_coin" || name == "remove_coin" ||
+            name == "unique_coin";
+    }
+
+    // gives a loop that changes its input its values back
+    void restore(std::string const& name, data& d)
+    {
+        if (changes_input(name))
+            std::copy(
+                d.values_coin.begin(), d.values_coin.end(), d.coin.begin());
+    }
 
     // writes the given ranges with all workers, worker i the block that
     // worker workers - 1 - i reads in a loop of all of them
@@ -296,6 +331,66 @@ namespace {
             hpx::merge(policy, d.b.begin(), d.b.begin() + n / 2,
                 d.b.begin() + n / 2, d.b.end(), d.c.begin());
         }
+        else if (name == "min_element")
+        {
+            double const volatile m =
+                *hpx::min_element(policy, d.a.begin(), d.a.end());
+            (void) m;
+        }
+        else if (name == "max_element")
+        {
+            double const volatile m =
+                *hpx::max_element(policy, d.a.begin(), d.a.end());
+            (void) m;
+        }
+        else if (name == "count")
+        {
+            auto const volatile k =
+                hpx::count(policy, d.a.begin(), d.a.end(), -1.0);
+            (void) k;
+        }
+        else if (name == "count_coin")
+        {
+            auto const volatile k =
+                hpx::count(policy, d.coin.begin(), d.coin.end(), 1.0);
+            (void) k;
+        }
+        else if (name == "replace")
+        {
+            hpx::replace(policy, d.a.begin(), d.a.end(), -1.0, -2.0);
+        }
+        else if (name == "replace_coin")
+        {
+            hpx::replace(policy, d.coin.begin(), d.coin.end(), 1.0, 2.0);
+        }
+        else if (name == "remove")
+        {
+            bool const volatile end =
+                hpx::remove(policy, d.a.begin(), d.a.end(), -1.0) == d.a.end();
+            (void) end;
+        }
+        else if (name == "remove_coin")
+        {
+            bool const volatile end = hpx::remove(policy, d.coin.begin(),
+                                          d.coin.end(), 1.0) == d.coin.end();
+            (void) end;
+        }
+        else if (name == "unique")
+        {
+            bool const volatile end =
+                hpx::unique(policy, d.a.begin(), d.a.end()) == d.a.end();
+            (void) end;
+        }
+        else if (name == "unique_coin")
+        {
+            bool const volatile end = hpx::unique(policy, d.coin.begin(),
+                                          d.coin.end()) == d.coin.end();
+            (void) end;
+        }
+        else
+        {
+            throw std::invalid_argument("unknown loop: " + name);
+        }
     }
 
     // the median time of a loop with the given policy in the given placement
@@ -324,6 +419,7 @@ namespace {
                 break;
             }
 
+            restore(name, d);
             auto const t0 = std::chrono::steady_clock::now();
             run_loop(name, policy, d);
             times.push_back(std::chrono::duration<double, std::micro>(
@@ -358,11 +454,14 @@ namespace {
     {
         auto const base = hpx::execution::par.on(exec);
 
-        recording_chunk_size const recording;
         case_result result{name, elements, where, {}, 0.0, 0, 0, 0.0};
-        result.chosen_us = time_loop(
-            cfg, exec, workers, name, base.with(recording), where, d, buffer);
-        result.chosen = *recording.record;
+        result.chosen_us = time_loop(cfg, exec, workers, name,
+            base.with(ex::task_size_chunk_size()), where, d, buffer);
+
+        // what task_size_chunk_size decided, in an untimed run
+        recording_chunk_size const recording{{}, &result.chosen};
+        restore(name, d);
+        run_loop(name, base.with(recording), d);
         std::cout << name << ',' << elements << ',' << placement_name(where)
                   << ",chosen," << result.chosen.cores << ','
                   << result.chosen.chunk_size << ',' << result.chosen_us
@@ -454,6 +553,80 @@ namespace {
         return items;
     }
 
+    // runs the loops round-robin with task_size_chunk_size for the time
+    // given, so that the first case doesn't pay for the start of the
+    // executor's workers, the first touch of the data and the clock speed
+    // going up
+    template <typename Exec>
+    void warm_up(config const& cfg, Exec& exec,
+        std::vector<std::string> const& loops, std::size_t const elements)
+    {
+        data d(elements);
+        auto const policy =
+            hpx::execution::par.on(exec).with(ex::task_size_chunk_size());
+        auto const start = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - start < cfg.warmup)
+        {
+            for (std::string const& name : loops)
+            {
+                restore(name, d);
+                run_loop(name, policy, d);
+            }
+        }
+    }
+
+    // the time per element of each loop on one core, next to the run time
+    // per iteration task_size_chunk_size measures for it
+    template <typename Exec>
+    void run_per_element(config const& cfg, Exec& exec,
+        std::vector<std::string> const& loops,
+        std::vector<std::size_t> const& sizes)
+    {
+        if (!sizes.empty())
+            warm_up(cfg, exec, loops, sizes.back());
+        std::cout << "loop,elements,ns_per_element,measured_iteration_ns"
+                  << std::endl;
+        for (std::size_t const elements : sizes)
+        {
+            data d(elements);
+            for (std::string const& name : loops)
+            {
+                auto const base = hpx::execution::par.on(exec);
+
+                decision chosen;
+                recording_chunk_size const recording{{}, &chosen};
+                restore(name, d);
+                run_loop(name, base.with(recording), d);
+
+                auto const one_core = base.with(fixed_shape{1, elements});
+                std::vector<double> times;
+                auto const start = std::chrono::steady_clock::now();
+                while (times.size() < cfg.min_reps ||
+                    (times.size() < cfg.max_reps &&
+                        std::chrono::steady_clock::now() - start <
+                            cfg.time_per_case))
+                {
+                    restore(name, d);
+                    // warm: the same loop on the same core first
+                    run_loop(name, one_core, d);
+                    restore(name, d);
+                    auto const t0 = std::chrono::steady_clock::now();
+                    run_loop(name, one_core, d);
+                    times.push_back(std::chrono::duration<double, std::nano>(
+                        std::chrono::steady_clock::now() - t0)
+                            .count());
+                }
+                std::sort(times.begin(), times.end());
+                std::cout << name << ',' << elements << ','
+                          << times[times.size() / 2] /
+                        static_cast<double>(elements)
+                          << ','
+                          << static_cast<double>(chosen.iteration_ps) / 1000.0
+                          << std::endl;
+            }
+        }
+    }
+
     template <typename Exec>
     void run_all(config const& cfg, Exec& exec,
         std::vector<std::string> const& loops,
@@ -465,6 +638,8 @@ namespace {
                                   placement::cold) != placements.end();
         std::vector<char> buffer(any_cold ? cfg.evict_bytes : 0);
 
+        if (!sizes.empty())
+            warm_up(cfg, exec, loops, sizes.back());
         std::cout << "loop,elements,placement,shape,cores,chunk,median_us"
                   << std::endl;
         std::vector<case_result> results;
@@ -489,7 +664,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
     config const cfg{
         std::chrono::milliseconds(vm["time_per_case_ms"].as<int>()),
         vm["min_reps"].as<std::size_t>(), vm["max_reps"].as<std::size_t>(),
-        vm["evict_mb"].as<std::size_t>() << 20};
+        vm["evict_mb"].as<std::size_t>() << 20,
+        std::chrono::milliseconds(vm["warmup_ms"].as<int>())};
 
     std::vector<std::string> const loops = split(vm["loops"].as<std::string>());
     std::vector<std::size_t> sizes;
@@ -506,10 +682,17 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // the fork-join executors with the static schedule, so that the same
     // shape puts the same chunks on the same workers
     std::string const executor = vm["executor"].as<std::string>();
+    bool const per_element = vm.count("per_element") != 0;
+    auto const run = [&](auto& exec) {
+        if (per_element)
+            run_per_element(cfg, exec, loops, sizes);
+        else
+            run_all(cfg, exec, loops, sizes, placements);
+    };
     if (executor == "parallel")
     {
         hpx::execution::parallel_executor exec;
-        run_all(cfg, exec, loops, sizes, placements);
+        run(exec);
     }
     else if (executor == "suspending_fork_join")
     {
@@ -517,14 +700,14 @@ int hpx_main(hpx::program_options::variables_map& vm)
             hpx::threads::thread_priority::default_,
             hpx::threads::thread_stacksize::small_,
             ex::suspending_fork_join_executor::loop_schedule::static_);
-        run_all(cfg, exec, loops, sizes, placements);
+        run(exec);
     }
     else if (executor == "fork_join")
     {
         ex::fork_join_executor exec(hpx::threads::thread_priority::bound,
             hpx::threads::thread_stacksize::small_,
             ex::fork_join_executor::loop_schedule::static_);
-        run_all(cfg, exec, loops, sizes, placements);
+        run(exec);
     }
     else
     {
@@ -545,7 +728,8 @@ int main(int argc, char* argv[])
     desc_commandline.add_options()
         ("loops", value<std::string>()->default_value(
             "copy,transform_plus,reduce_plus,equal,equal_char,find,"
-            "minmax_element,merge"),
+            "min_element,max_element,minmax_element,merge,count,replace,"
+            "remove,unique,count_coin,replace_coin,remove_coin,unique_coin"),
             "the loops to run, separated by commas")
         ("elements", value<std::string>()->default_value(
             "16384,65536,262144,1048576,4194304"),
@@ -561,6 +745,11 @@ int main(int argc, char* argv[])
             "minimal number of repetitions (default: 5)")
         ("max_reps", value<std::size_t>()->default_value(200),
             "maximal number of repetitions (default: 200)")
+        ("warmup_ms", value<int>()->default_value(500),
+            "time to run the loops for before the first case, in "
+            "milliseconds (default: 500)")
+        ("per_element",
+            "print the time per element of each loop on one core instead")
         ("evict_mb", value<std::size_t>()->default_value(256),
             "the buffer written to evict the caches for the cold placement, "
             "in megabytes (default: 256)")
