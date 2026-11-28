@@ -188,6 +188,7 @@ The |hpx| configuration section
    max_background_threads = ${HPX_MAX_BACKGROUND_THREADS:$[hpx.os_threads]}
    max_idle_loop_count = ${HPX_MAX_IDLE_LOOP_COUNT:<hpx_idle_loop_count_max>}
    max_busy_loop_count = ${HPX_MAX_BUSY_LOOP_COUNT:<hpx_busy_loop_count_max>}
+   fast_idle_cap_time = ${HPX_FAST_IDLE_CAP_TIME:0}
    max_idle_backoff_time = ${HPX_MAX_IDLE_BACKOFF_TIME:<hpx_idle_backoff_time_max>}
    min_idle_backoff_time = ${HPX_MIN_IDLE_BACKOFF_TIME:<hpx_idle_backoff_time_min>}
    idle_backoff_steal_check_interval = ${HPX_IDLE_BACKOFF_STEAL_CHECK_INTERVAL:<hpx_idle_backoff_steal_check_interval>}
@@ -301,6 +302,21 @@ The |hpx| configuration section
        before it does background work in between, see
        :ref:`thread_scheduler_background_work`. By default this is defined by
        the preprocessor constant ``HPX_BUSY_LOOP_COUNT_MAX`` (``2000``).
+   * * ``hpx.fast_idle_cap_time``
+     * This setting caps, in fast idle mode, the time (in microseconds) an
+       idle worker thread keeps polling the queues before its next idle
+       backoff step. Without it a worker polls for a fixed number of rounds
+       (``hpx.max_idle_loop_count / 1024`` per empty round, about 1024
+       rounds); a round gets slower when many worker threads are awake, so
+       on some machines the workers can stay in a state where most of them
+       keep polling. With the cap set, a worker measures its rate of rounds
+       (one clock read before and one after each backoff step, none while
+       polling) and polls for at most this time: fewer rounds if they are
+       slow, the full count if they are fast. A useful value lies above the
+       time the rounds before a step take with few workers awake and below
+       the time they take with most awake; it depends on the machine and
+       the size of the pool. ``0``, the default, disables the cap. See
+       :ref:`thread_scheduler_idle_backoff`.
    * * ``hpx.max_idle_backoff_time``
      * This setting defines the maximum time (in microseconds) for a worker
        thread to sleep after being idle for ``hpx.max_idle_loop_count``
@@ -555,8 +571,9 @@ The entries of this section give the idle settings of a thread pool by its
 scheduler, the scheduler's tuner and the pool's number of worker threads, for
 instance values measured for a machine. A pool takes the entries of
 ``hpx.idle_tuning.<scheduler>.<tuner>.<number of workers>``, else those of
-``hpx.idle_tuning.<scheduler>.<tuner>``, else ``hpx.max_idle_backoff_time``
-and ``hpx.min_idle_backoff_time``. The scheduler is named as
+``hpx.idle_tuning.<scheduler>.<tuner>``, else ``hpx.max_idle_backoff_time``,
+``hpx.min_idle_backoff_time`` and ``hpx.fast_idle_cap_time``, setting by
+setting. The scheduler is named as
 :option:`--hpx:queuing` names it; the tuner is ``hpx.scheduler_tuner`` for the
 ``local-priority-tuned-fifo`` scheduler and ``none`` for all others. The
 section is empty by default, so that every pool uses the plain settings. Values
@@ -585,6 +602,9 @@ they are new entries and need the ``!`` that forces one, for instance
        pools it applies to.
    * * ``hpx.idle_tuning.<scheduler>.<tuner>[.<number of workers>].min_idle_backoff_time``
      * The value of this property replaces ``hpx.min_idle_backoff_time`` for the
+       pools it applies to.
+   * * ``hpx.idle_tuning.<scheduler>.<tuner>[.<number of workers>].fast_idle_cap_time``
+     * The value of this property replaces ``hpx.fast_idle_cap_time`` for the
        pools it applies to.
 
 The ``hpx.thread_queue`` configuration section
