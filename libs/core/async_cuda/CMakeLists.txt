@@ -48,6 +48,7 @@ set(async_cuda_sources
     cuda_exception.cpp
     get_targets.cpp
     hip_warmup.cpp
+    result_device.cpp
 )
 
 if(HPX_WITH_HIP AND TARGET roc::hipblas)
@@ -78,6 +79,7 @@ add_hpx_module(
     hpx_execution
     hpx_execution_base
     hpx_executors
+    hpx_format
     hpx_functional
     hpx_futures
     hpx_memory
