@@ -35,9 +35,12 @@
 // with the static schedule, so that the same shape puts the same chunks on
 // the same workers), or with --executor=parallel on the parallel executor.
 //
-// Prints one CSV line per case and shape, then per case the shape chosen, the
-// best one and the time of the chosen over the best, and the geometric mean
-// of that ratio per placement and per loop.
+// Prints one CSV line per case and shape (the median time, the shortest time
+// and the fraction of repetitions that took more than twice that), then per
+// case the shape chosen, the best one and the time of the chosen over the
+// best, and the geometric mean of that ratio per placement and per loop. The
+// shapes of a case are timed in turns, one repetition of each after the
+// other.
 //
 // With --per_element, prints instead the time per element of each loop on
 // one core (the calling thread, the data warm in its caches where it fits)
@@ -51,6 +54,7 @@
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/numeric.hpp>
 #include <hpx/program_options.hpp>
+#include <hpx/thread.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -174,6 +178,7 @@ namespace {
         std::size_t max_reps;
         std::size_t evict_bytes;
         std::chrono::milliseconds warmup;
+        std::chrono::microseconds pause;
     };
 
     enum class placement
@@ -398,46 +403,39 @@ namespace {
         }
     }
 
-    // the median time of a loop with the given policy in the given placement
-    template <typename Exec, typename Policy>
-    double time_loop(config const& cfg, Exec& exec, std::size_t const workers,
-        std::string const& name, Policy const& policy, placement const where,
-        data& d, std::vector<char>& buffer)
+    // the times of a shape: one per repetition
+    struct shape_times
     {
-        std::vector<double> times;
-        auto const start = std::chrono::steady_clock::now();
-        char value = 0;
-        while (times.size() < cfg.min_reps ||
-            (times.size() < cfg.max_reps &&
-                std::chrono::steady_clock::now() - start < cfg.time_per_case))
-        {
-            switch (where)
-            {
-            case placement::warm:
-                run_loop(name, policy, d);
-                break;
-            case placement::foreign:
-                write_foreign(exec, workers, d);
-                break;
-            case placement::cold:
-                evict(exec, workers, buffer, ++value);
-                break;
-            }
+        std::string kind;    // chosen or fixed
+        std::size_t cores;
+        std::size_t chunk;
+        std::function<void(data&)> run;
+        std::vector<double> times = {};
 
-            restore(name, d);
-            auto const t0 = std::chrono::steady_clock::now();
-            run_loop(name, policy, d);
-            times.push_back(std::chrono::duration<double, std::micro>(
-                std::chrono::steady_clock::now() - t0)
-                    .count());
+        double median() const
+        {
+            std::vector<double> sorted = times;
+            std::sort(sorted.begin(), sorted.end());
+            std::size_t const middle = sorted.size() / 2;
+            return sorted.size() % 2 != 0 ?
+                sorted[middle] :
+                (sorted[middle - 1] + sorted[middle]) / 2.0;
         }
 
-        std::sort(times.begin(), times.end());
-        std::size_t const middle = times.size() / 2;
-        return times.size() % 2 != 0 ?
-            times[middle] :
-            (times[middle - 1] + times[middle]) / 2.0;
-    }
+        double minimum() const
+        {
+            return *std::min_element(times.begin(), times.end());
+        }
+
+        // the repetitions that took more than twice the shortest one
+        double slow_fraction() const
+        {
+            double const limit = 2.0 * minimum();
+            return static_cast<double>(std::count_if(times.begin(), times.end(),
+                       [&](double t) { return t > limit; })) /
+                static_cast<double>(times.size());
+        }
+    };
 
     struct case_result
     {
@@ -451,6 +449,10 @@ namespace {
         double best_us;
     };
 
+    // Times the loop with the chosen shape and each fixed shape, in turns:
+    // each repetition runs every shape once (placing the data before each),
+    // so that a state of the workers that lasts (for instance workers that
+    // suspended and have to be woken up) hits all shapes alike.
     template <typename Exec>
     case_result run_case(config const& cfg, Exec& exec,
         std::size_t const workers, std::string const& name,
@@ -459,28 +461,22 @@ namespace {
     {
         auto const base = hpx::execution::par.on(exec);
 
+        // what task_size_chunk_size decides, in an untimed run
         case_result result{name, elements, where, {}, 0.0, 0, 0, 0.0};
-        result.chosen_us = time_loop(cfg, exec, workers, name,
-            base.with(ex::task_size_chunk_size()), where, d, buffer);
-
-        // what task_size_chunk_size decided, in an untimed run
         recording_chunk_size const recording{{}, &result.chosen};
         restore(name, d);
         run_loop(name, base.with(recording), d);
-        std::cout << name << ',' << elements << ',' << placement_name(where)
-                  << ",chosen," << result.chosen.cores << ','
-                  << result.chosen.chunk_size << ',' << result.chosen_us
-                  << std::endl;
 
-        result.best_us = result.chosen_us;
-        result.best_cores = result.chosen.cores;
-        result.best_chunk = result.chosen.chunk_size;
+        std::vector<shape_times> shapes;
+        shapes.push_back({"chosen", result.chosen.cores,
+            result.chosen.chunk_size, [&, base](data& dd) {
+                run_loop(name, base.with(ex::task_size_chunk_size()), dd);
+            }});
 
         std::vector<std::size_t> core_counts;
         for (std::size_t cores = 1; cores < workers; cores *= 2)
             core_counts.push_back(cores);
         core_counts.push_back(workers);
-
         for (std::size_t const cores : core_counts)
         {
             for (std::size_t const cpc :
@@ -491,17 +487,68 @@ namespace {
                 std::size_t const chunks = cores * cpc;
                 std::size_t const chunk =
                     cores == 1 ? elements : (elements + chunks - 1) / chunks;
-                double const us = time_loop(cfg, exec, workers, name,
-                    base.with(fixed_shape{cores, chunk}), where, d, buffer);
-                std::cout << name << ',' << elements << ','
-                          << placement_name(where) << ",fixed," << cores << ','
-                          << chunk << ',' << us << std::endl;
-                if (us < result.best_us)
+                shapes.push_back(
+                    {"fixed", cores, chunk, [&, base, cores, chunk](data& dd) {
+                         run_loop(
+                             name, base.with(fixed_shape{cores, chunk}), dd);
+                     }});
+            }
+        }
+
+        auto const start = std::chrono::steady_clock::now();
+        auto const time_for_all = cfg.time_per_case *
+            static_cast<std::chrono::milliseconds::rep>(shapes.size());
+        char value = 0;
+        for (std::size_t reps = 0; reps < cfg.min_reps ||
+            (reps < cfg.max_reps &&
+                std::chrono::steady_clock::now() - start < time_for_all);
+            ++reps)
+        {
+            for (shape_times& shape : shapes)
+            {
+                switch (where)
                 {
-                    result.best_us = us;
-                    result.best_cores = cores;
-                    result.best_chunk = chunk;
+                case placement::warm:
+                    restore(name, d);
+                    shape.run(d);
+                    break;
+                case placement::foreign:
+                    write_foreign(exec, workers, d);
+                    break;
+                case placement::cold:
+                    evict(exec, workers, buffer, ++value);
+                    break;
                 }
+
+                restore(name, d);
+                // a pause before the loop, for instance longer than the
+                // workers of the suspending fork-join executor spin
+                if (cfg.pause.count() > 0)
+                    hpx::this_thread::sleep_for(cfg.pause);
+                auto const t0 = std::chrono::steady_clock::now();
+                shape.run(d);
+                shape.times.push_back(std::chrono::duration<double, std::micro>(
+                    std::chrono::steady_clock::now() - t0)
+                        .count());
+            }
+        }
+
+        result.chosen_us = shapes.front().median();
+        result.best_us = result.chosen_us;
+        result.best_cores = result.chosen.cores;
+        result.best_chunk = result.chosen.chunk_size;
+        for (shape_times const& shape : shapes)
+        {
+            double const us = shape.median();
+            std::cout << name << ',' << elements << ',' << placement_name(where)
+                      << ',' << shape.kind << ',' << shape.cores << ','
+                      << shape.chunk << ',' << us << ',' << shape.minimum()
+                      << ',' << shape.slow_fraction() << std::endl;
+            if (shape.kind == "fixed" && us < result.best_us)
+            {
+                result.best_us = us;
+                result.best_cores = shape.cores;
+                result.best_chunk = shape.chunk;
             }
         }
         return result;
@@ -645,7 +692,8 @@ namespace {
 
         if (!sizes.empty())
             warm_up(cfg, exec, loops, sizes.back());
-        std::cout << "loop,elements,placement,shape,cores,chunk,median_us"
+        std::cout << "loop,elements,placement,shape,cores,chunk,median_us,"
+                     "min_us,slow_fraction"
                   << std::endl;
         std::vector<case_result> results;
         for (std::size_t const elements : sizes)
@@ -670,7 +718,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
         std::chrono::milliseconds(vm["time_per_case_ms"].as<int>()),
         vm["min_reps"].as<std::size_t>(), vm["max_reps"].as<std::size_t>(),
         vm["evict_mb"].as<std::size_t>() << 20,
-        std::chrono::milliseconds(vm["warmup_ms"].as<int>())};
+        std::chrono::milliseconds(vm["warmup_ms"].as<int>()),
+        std::chrono::microseconds(vm["pause_us"].as<int>())};
 
     std::vector<std::string> const loops = split(vm["loops"].as<std::string>());
     std::vector<std::size_t> sizes;
@@ -701,10 +750,14 @@ int hpx_main(hpx::program_options::variables_map& vm)
     }
     else if (executor == "suspending_fork_join")
     {
+        int const spin_us = vm["spin_us"].as<int>();
         ex::suspending_fork_join_executor exec(
             hpx::threads::thread_priority::default_,
             hpx::threads::thread_stacksize::small_,
-            ex::suspending_fork_join_executor::loop_schedule::static_);
+            ex::suspending_fork_join_executor::loop_schedule::static_,
+            spin_us < 0 ?
+                ex::suspending_fork_join_executor::default_spin_duration :
+                std::chrono::nanoseconds(std::chrono::microseconds(spin_us)));
         run(exec);
     }
     else if (executor == "fork_join")
@@ -750,6 +803,11 @@ int main(int argc, char* argv[])
             "minimal number of repetitions (default: 5)")
         ("max_reps", value<std::size_t>()->default_value(200),
             "maximal number of repetitions (default: 200)")
+        ("spin_us", value<int>()->default_value(-1),
+            "the time the workers of the suspending fork-join executor spin "
+            "before they suspend, in microseconds (default: the executor's)")
+        ("pause_us", value<int>()->default_value(0),
+            "a pause before each timed loop, in microseconds (default: none)")
         ("warmup_ms", value<int>()->default_value(500),
             "time to run the loops for before the first case, in "
             "milliseconds (default: 500)")
