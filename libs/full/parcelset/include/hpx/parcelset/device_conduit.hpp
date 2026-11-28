@@ -264,8 +264,6 @@ namespace hpx::parcelset {
                                         1, std::memory_order_release);
                                 });
 
-                            // the parcel referring to the data has left
-                            keep_alive.reset();
                             if (error)
                             {
                                 if (b.draining_.load(std::memory_order_acquire))
@@ -300,6 +298,11 @@ namespace hpx::parcelset {
                                 b.bytes_sent_.fetch_add(
                                     size, std::memory_order_relaxed);
                             }
+
+                            // the parcel referring to the data has left: the
+                            // last send of a message lets its write handlers
+                            // run (they see this send counted)
+                            keep_alive.reset();
                         });
                 }
                 catch (...)

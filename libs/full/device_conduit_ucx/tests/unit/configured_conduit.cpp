@@ -135,6 +135,14 @@ int hpx_main()
             return hpx::finalize();
         }
 #endif
+        // a conduit chosen by default that can't start (UCX finds no
+        // usable transport here) leaves HPX without one, as documented
+        if (conduit == nullptr)
+        {
+            std::cout << "the UCX conduit could not start here, HPX runs "
+                         "without a device conduit\n";
+            return hpx::finalize();
+        }
     }
     HPX_TEST(conduit != nullptr);
     if (conduit == nullptr)
@@ -144,11 +152,18 @@ int hpx_main()
     HPX_TEST_EQ(conduit->name(), expected);
 
     // host chunks through the conduit, for the parcelport in use
+    // (as the parcelport decides: host chunks need its array, zero-copy and
+    // zero-copy receive optimizations, see parcelport::conduit_host_chunks
+    // and the capabilities a locality publishes, parcelhandler.cpp)
     std::string const parcelport =
         hpx::get_config_entry("hpx.parcel.bootstrap", "tcp");
+    std::string const key = "hpx.parcel." + parcelport;
     if (!conduit->moves_host_memory() ||
-        hpx::get_config_entry(
-            "hpx.parcel." + parcelport + ".conduit_host_chunks", "0") == "0")
+        hpx::get_config_entry(key + ".array_optimization", "1") == "0" ||
+        hpx::get_config_entry(key + ".zero_copy_optimization", "1") == "0" ||
+        hpx::get_config_entry(key + ".zero_copy_receive_optimization", "1") ==
+            "0" ||
+        hpx::get_config_entry(key + ".conduit_host_chunks", "0") == "0")
     {
         std::cout << "the device conduit moves no host chunks here, no data "
                      "to check\n";

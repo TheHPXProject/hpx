@@ -81,8 +81,11 @@ namespace hpx::serialization {
                         ar.template try_get_extra_data<
                             detail::allow_zero_copy_receive>() != nullptr;
 
-                    // an array doesn't use its elements while it is loaded:
-                    // a device transport may deliver them afterwards
+                    // a device transport may deliver the elements after the
+                    // load, as zero-copy receive does: it does so only for
+                    // destinations that receive zero-copy chunks (see
+                    // parcelhandler.cpp, endpoint_of), where an array's data
+                    // may arrive after the load in any case
                     ar.load_binary_chunk(
                         detail::array_of_fundamental_type_v<element_type>, m_t,
                         m_element_count * sizeof(T), allow_zero_copy_receive,

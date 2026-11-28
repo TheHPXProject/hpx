@@ -155,28 +155,6 @@ namespace hpx::parcelset {
             }
         }
 
-        void reset_device_conduit() noexcept
-        {
-            current_conduit.store(nullptr, std::memory_order_release);
-            if (!conduit)
-            {
-                return;
-            }
-
-            // A conduit may complete a send after the message carrying its
-            // descriptor (the completion refers to the conduit): wait for the
-            // transfers still in flight. If they don't finish, keep the
-            // conduit (a late completion must not touch a destroyed one);
-            // such a completion is best effort: it releases the message's
-            // objects after the runtime has gone.
-            if (!conduit->drain(std::chrono::seconds(10)))
-            {
-                [[maybe_unused]] auto* leaked = conduit.release();
-                return;
-            }
-            conduit.reset();
-        }
-
         namespace {
 
             // what the endpoints of the destinations can do, by locality and
@@ -195,6 +173,36 @@ namespace hpx::parcelset {
                 return d;
             }
         }    // namespace
+
+        void reset_device_conduit() noexcept
+        {
+            current_conduit.store(nullptr, std::memory_order_release);
+
+            // a runtime started later in this process learns the
+            // capabilities of its destinations anew
+            {
+                auto& d = destinations();
+                std::unique_lock<std::shared_mutex> l(d.mtx);
+                d.entries.clear();
+            }
+            if (!conduit)
+            {
+                return;
+            }
+
+            // A conduit may complete a send after the message carrying its
+            // descriptor (the completion refers to the conduit): wait for the
+            // transfers still in flight. If they don't finish, keep the
+            // conduit (a late completion must not touch a destroyed one);
+            // such a completion is best effort: it releases the message's
+            // objects after the runtime has gone.
+            if (!conduit->drain(std::chrono::seconds(10)))
+            {
+                [[maybe_unused]] auto* leaked = conduit.release();
+                return;
+            }
+            conduit.reset();
+        }
 
         void record_destination_capabilities(
             std::uint32_t const locality_id, endpoints_type const& endpoints)
