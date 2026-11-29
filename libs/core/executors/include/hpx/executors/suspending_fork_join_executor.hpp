@@ -987,8 +987,7 @@ namespace hpx::execution::experimental {
             {
                 return experimental::detail::get_executor_chunking_costs(
                     "suspending_fork_join",
-                    hpx::threads::count(
-                        query(experimental::get_processing_units_mask_t{})));
+                    query(experimental::get_processing_units_mask_t{}));
             }
             catch (...)
             {

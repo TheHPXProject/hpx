@@ -1368,7 +1368,7 @@ namespace hpx::execution::experimental {
             experimental::get_chunking_costs_t) const noexcept
         {
             return experimental::detail::get_executor_chunking_costs(
-                "fork_join", shared_data_->num_threads_);
+                "fork_join", shared_data_->pu_mask_);
         }
 
         template <typename Parameters>
