@@ -790,6 +790,15 @@ namespace hpx::threads {
     std::size_t topology::extract_node_count(
         hwloc_obj_t parent, hwloc_obj_type_t type, std::size_t count) const
     {
+        // an object of the type itself, for instance a core that a NUMA
+        // domain was adjusted to (hwloc 2 attaches NUMA domains to the
+        // object they belong to, which can be a single core), holds one;
+        // extract_node_count_locked counts the children of an object only
+        if (parent != nullptr && hwloc_compare_types(type, parent->type) == 0)
+        {
+            return count + 1;
+        }
+
         std::unique_lock<mutex_type> lk(topo_mtx);
         return extract_node_count_locked(parent, type, count);
     }

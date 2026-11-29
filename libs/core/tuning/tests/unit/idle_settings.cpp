@@ -344,6 +344,10 @@ void test_cap_uncapped_edge_cases()
     HPX_TEST_EQ(no_capped_runs.setting.value, std::string("0"));
     HPX_TEST_EQ(no_capped_runs.setting.reason,
         tuning::derive_idle_cap({{}}).setting.reason);
+    // what the child without a cap measured is kept all the same
+    HPX_TEST_EQ(no_capped_runs.uncapped_p90_us.size(), std::size_t(1));
+    HPX_TEST_EQ(no_capped_runs.uncapped_p90_us[0], 4000.0);
+    HPX_TEST_EQ(no_capped_runs.slower_state, std::size_t(0));
 }
 
 int main()

@@ -199,8 +199,13 @@ namespace hpx::tuning {
                         clock::now().time_since_epoch())
                         .count(),
                     std::memory_order_release);
+                // yield, not spin: where both threads have only one CPU,
+                // a spinning wait would keep the spinner from running
+                // until the scheduler preempts it, and the time measured
+                // would be that; on more CPUs the spinner measures its own
+                // latency, which the yield doesn't change
                 while (!seen.load(std::memory_order_acquire))
-                    HPX_SMT_PAUSE;
+                    std::this_thread::yield();
             }
             done.store(true, std::memory_order_release);
             spinner.join();

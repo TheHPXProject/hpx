@@ -108,9 +108,13 @@ void test_values_read_back()
     tuning::host_fingerprint f;
     f.add("os_version", "  #1 SMP PREEMPT_DYNAMIC Tue Aug 26 2025 ");
     f.add("cpu_model", "CPU #2");
+    // a line break inside a value (the reader reads a value to the end of
+    // its line) becomes a blank
+    f.add("board", "Model A\nstepping B\r\nrev C");
     HPX_TEST_EQ(f.entries[0].value,
         std::string("%231 SMP PREEMPT_DYNAMIC Tue Aug 26 2025"));
     HPX_TEST_EQ(f.entries[1].value, std::string("CPU %232"));
+    HPX_TEST_EQ(f.entries[2].value, std::string("Model A stepping B  rev C"));
 
     std::string const file = "host_fingerprint_read_back.ini";
     {

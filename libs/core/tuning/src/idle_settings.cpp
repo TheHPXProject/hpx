@@ -40,6 +40,17 @@ namespace hpx::tuning {
         {
             return std::to_string(std::llround(us));
         }
+
+        // a setting in microseconds; it is HPX's default if it is written
+        // as the default is
+        tuned_setting microseconds_setting(std::string key, double const us,
+            std::string reason, double const default_us)
+        {
+            std::string value = microseconds(us);
+            bool const is_default = value == microseconds(default_us);
+            return tuned_setting{
+                HPX_MOVE(key), HPX_MOVE(value), HPX_MOVE(reason), is_default};
+        }
     }    // namespace
 
     std::vector<tuned_setting> derive_idle_settings(
@@ -79,9 +90,8 @@ namespace hpx::tuning {
                 hpx::util::format(", under a timer resolution of {:.1f} us",
                     measured.timer_resolution_us);
         }
-        settings.push_back(tuned_setting{"hpx.max_idle_backoff_time",
-            microseconds(max_backoff), HPX_MOVE(max_reason),
-            max_backoff == options.default_max_backoff_us});
+        settings.push_back(microseconds_setting("hpx.max_idle_backoff_time",
+            max_backoff, HPX_MOVE(max_reason), options.default_max_backoff_us));
 
         // the spin: the shortest sleep, at least the cost of a wake up, at
         // most the longest step
@@ -107,9 +117,8 @@ namespace hpx::tuning {
             reason = hpx::util::format(
                 "shortest sleep {:.1f} us, wake cost {:.1f} us", sleep, wake);
         }
-        settings.push_back(
-            tuned_setting{"hpx.min_idle_backoff_time", microseconds(spin),
-                HPX_MOVE(reason), spin == options.default_spin_us});
+        settings.push_back(microseconds_setting("hpx.min_idle_backoff_time",
+            spin, HPX_MOVE(reason), options.default_spin_us));
 
         return settings;
     }
@@ -166,8 +175,8 @@ namespace hpx::tuning {
             reason +=
                 hpx::util::format("; {} in a slower state", result.other_state);
         }
-        result.setting = tuned_setting{"hpx.fast_idle_cap_time",
-            microseconds(cap), HPX_MOVE(reason), cap == options.default_cap_us};
+        result.setting = microseconds_setting("hpx.fast_idle_cap_time", cap,
+            HPX_MOVE(reason), options.default_cap_us);
         return result;
     }
 
@@ -176,6 +185,15 @@ namespace hpx::tuning {
         idle_cap_options const& options)
     {
         idle_cap result = derive_idle_cap(run_us, options);
+
+        // what the children without a cap measured is reported whatever
+        // follows from it
+        result.uncapped_p90_us.reserve(uncapped_run_us.size());
+        for (std::vector<double> const& workers : uncapped_run_us)
+        {
+            result.uncapped_p90_us.push_back(
+                workers.empty() ? 0.0 : summarize(workers).p90);
+        }
         if (uncapped_run_us.empty() ||
             result.low_child == result.child_p90_us.size())
         {
@@ -183,12 +201,6 @@ namespace hpx::tuning {
             return result;
         }
 
-        result.uncapped_p90_us.reserve(uncapped_run_us.size());
-        for (std::vector<double> const& workers : uncapped_run_us)
-        {
-            result.uncapped_p90_us.push_back(
-                workers.empty() ? 0.0 : summarize(workers).p90);
-        }
         double const slowest = *std::max_element(
             result.uncapped_p90_us.begin(), result.uncapped_p90_us.end());
 
