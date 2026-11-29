@@ -14,6 +14,7 @@
 #include <hpx/parallel/util/detail/elements_per_task_size.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -75,9 +76,8 @@ namespace hpx::parallel::util::detail {
         auto const floor = static_cast<std::int64_t>(
             hpx::execution::experimental::detail::get_min_iteration_time_ps());
         hpx::chrono::picoseconds const time(
-            static_cast<std::int64_t>(static_cast<double>(factor) *
-                    static_cast<double>((std::max) (of_bytes, floor)) +
-                0.5));
+            static_cast<std::int64_t>(std::llround(static_cast<double>(factor) *
+                static_cast<double>((std::max) (of_bytes, floor)))));
         return {hpx::threads::task_size_of_duration(time), time, bytes, factor};
     }
 
