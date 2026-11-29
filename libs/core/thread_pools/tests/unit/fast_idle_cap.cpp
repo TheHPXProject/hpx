@@ -61,7 +61,16 @@ namespace {
             hpx::threads::policies::scheduler_mode::fast_idle_mode);
         run_bursts();
 
-        // the pool's cap, and the runs of rounds its workers measured
+        hpx::threads::remove_scheduler_mode(
+            hpx::threads::policies::scheduler_mode::fast_idle_mode);
+
+        // and in normal mode, where the cap doesn't apply
+        run_bursts();
+
+        // the pool's cap, and the runs of rounds its workers measured: read
+        // after the bursts in normal mode, as the workers measure their runs
+        // in fast idle mode only and write the counters unsynchronized, as
+        // all of their scheduling counters
         auto& pool = hpx::resource::get_thread_pool("default");
         HPX_TEST_EQ(pool.get_fast_idle_cap_time(), 2.0);
         hpx::threads::fast_idle_runs const runs =
@@ -71,12 +80,6 @@ namespace {
         // a cap of 2 us cuts every run to a few rounds, at least 8 (runs
         // measured before the first cut are longer)
         HPX_TEST_LTE(runs.count * 8, runs.rounds);
-
-        hpx::threads::remove_scheduler_mode(
-            hpx::threads::policies::scheduler_mode::fast_idle_mode);
-
-        // and in normal mode, where the cap doesn't apply
-        run_bursts();
 
         return hpx::local::finalize();
     }
