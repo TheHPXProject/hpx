@@ -325,10 +325,12 @@ The |hpx| configuration section
    * * ``hpx.idle_backoff_spin_round_pauses``
      * This setting defines the number of pause instructions of a round of the
        idle spin, also of the sentinel, of the ``local-priority-tuned-fifo``
-       scheduler (the other schedulers use ``16``). The default is ``16``.
+       and ``local-workrequesting-tuned-fifo`` schedulers (the other
+       schedulers use ``16``). The default is ``16``.
    * * ``hpx.scheduler_tuner``
-     * This setting selects by name the tuner of the ``local-priority-tuned-fifo``
-       scheduler, which decides the values of the settings in
+     * This setting selects by name the tuner of the
+       ``local-priority-tuned-fifo`` and ``local-workrequesting-tuned-fifo``
+       schedulers, which decides the values of the settings in
        :ref:`ini_hpx_scheduler_policy` while the scheduler runs. The default,
        ``static``, keeps the configured values. Other tuners can be registered
        with ``hpx::threads::policies::register_scheduler_tuner``.
@@ -1926,8 +1928,8 @@ The predefined command line options for any application using
    ``static-priority``,
    ``abp-priority-fifo``,
    ``local-workrequesting-fifo``, ``local-workrequesting-lifo``,
-   ``local-workrequesting-mc``, and ``abp-priority-lifo``
-   (default: ``local-priority-fifo``).
+   ``local-workrequesting-mc``, ``local-workrequesting-tuned-fifo``, and
+   ``abp-priority-lifo`` (default: ``local-priority-fifo``).
 
    .. note::
 
@@ -1946,6 +1948,7 @@ The predefined command line options for any application using
    :option:`--hpx:queuing`\ ``=local-workrequesting-fifo``,
    :option:`--hpx:queuing`\ ``=local-workrequesting-lifo``,
    :option:`--hpx:queuing`\ ``=local-workrequesting-mc``,
+   :option:`--hpx:queuing`\ ``=local-workrequesting-tuned-fifo``,
    :option:`--hpx:queuing`\ ``=abp-priority-fifo``, and
    :option:`--hpx:queuing`\ ``=abp-priority-lifo`` only.
 

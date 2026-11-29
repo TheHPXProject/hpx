@@ -391,6 +391,26 @@ namespace hpx::threads::policies {
         return ratio <= static_cast<double>(settings.disable_ratio);
     }
 
+    /// The steal-half rule for the sample a worker counted: tasks_executed
+    /// tasks executed during steals steal requests. The ratio is taken over
+    /// the steals actually counted, not over settings.interval: the interval
+    /// may have been reduced while the sample was counted, in which case the
+    /// sample holds more steals than the interval. Without any steals there is
+    /// no sample, and the worker keeps what it does (current).
+    HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr bool next_steal_half(
+        bool const current, std::uint32_t const tasks_executed,
+        std::uint32_t const steals,
+        steal_half_settings const& settings) noexcept
+    {
+        if (steals == 0)
+        {
+            return current;
+        }
+        return next_steal_half(current,
+            static_cast<double>(tasks_executed) / static_cast<double>(steals),
+            settings);
+    }
+
     /// The rules of the local workrequesting scheduler at their defaults: the
     /// rules for idle workers come from the configuration (see
     /// fixed_scheduling_rules), and the numbers of the steal-half rule are
@@ -2036,14 +2056,13 @@ namespace hpx::threads::policies {
                 auto const sh = rules_.steal_half_for(d.num_thread_);
                 if (sh.interval >= 1 && d.num_recent_steals_ >= sh.interval)
                 {
-                    double const ratio =
-                        static_cast<double>(d.num_recent_tasks_executed_) /
-                        static_cast<double>(sh.interval);
+                    // the ratio of the sample as counted: a tuner may have
+                    // reduced the interval below the steals counted so far
+                    d.stealhalf_ = next_steal_half(d.stealhalf_,
+                        d.num_recent_tasks_executed_, d.num_recent_steals_, sh);
 
                     d.num_recent_steals_ = 0;
                     d.num_recent_tasks_executed_ = 0;
-
-                    d.stealhalf_ = next_steal_half(d.stealhalf_, ratio, sh);
                 }
 
                 bool const remote = !d.has_local_victims_;
