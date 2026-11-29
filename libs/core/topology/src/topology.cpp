@@ -18,10 +18,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -828,6 +830,45 @@ namespace hpx::threads {
             char const* value = hwloc_obj_get_info_by_name(obj, name);
             return value != nullptr ? std::string(value) : std::string();
         }
+
+#if defined(__linux__)
+        // The processor as /proc/cpuinfo identifies it where it gives no
+        // model name (aarch64 lists each core's "CPU implementer" and "CPU
+        // part" instead): "implementer 0x41 part 0xd85 0xd87", the parts of
+        // all cores, sorted (a machine can mix core types); empty unless
+        // both are listed.
+        std::string cpuinfo_implementer_and_parts()
+        {
+            std::ifstream cpuinfo("/proc/cpuinfo");
+            std::string implementer;
+            std::set<std::string> parts;
+            std::string line;
+            while (std::getline(cpuinfo, line))
+            {
+                std::size_t const colon = line.find(':');
+                if (colon == std::string::npos)
+                    continue;
+                std::string const key = line.substr(0, colon);
+                std::size_t const first =
+                    line.find_first_not_of(" \t", colon + 1);
+                if (first == std::string::npos)
+                    continue;
+                std::string const value = line.substr(
+                    first, line.find_last_not_of(" \t\r") + 1 - first);
+                if (key.rfind("CPU implementer", 0) == 0 && implementer.empty())
+                    implementer = value;
+                else if (key.rfind("CPU part", 0) == 0)
+                    parts.insert(value);
+            }
+            if (implementer.empty() || parts.empty())
+                return {};
+
+            std::string result = "implementer " + implementer + " part";
+            for (std::string const& part : parts)
+                result += " " + part;
+            return result;
+        }
+#endif
     }    // namespace
 
     std::string topology::get_cpu_model() const
@@ -855,6 +896,11 @@ namespace hpx::threads {
                 model = name;
             }
         }
+#elif defined(__linux__)
+        // hwloc takes the model from /proc/cpuinfo's "model name", which
+        // aarch64 doesn't have
+        if (model.empty())
+            model = cpuinfo_implementer_and_parts();
 #endif
         // the registry's name may be padded with blanks
         auto const first = model.find_first_not_of(' ');
