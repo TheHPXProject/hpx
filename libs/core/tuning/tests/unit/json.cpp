@@ -17,18 +17,19 @@ namespace tuning = hpx::tuning;
 
 void test_string()
 {
-    HPX_TEST_EQ(tuning::json_string(""), std::string("\"\""));
+    HPX_TEST_EQ(tuning::json_string(""), std::string(R"("")"));
     HPX_TEST_EQ(tuning::json_string("Intel(R) Xeon(R)"),
-        std::string("\"Intel(R) Xeon(R)\""));
+        std::string(R"x("Intel(R) Xeon(R)")x"));
     // a quote, a backslash and control characters are escaped
-    HPX_TEST_EQ(tuning::json_string("a\"b\\c"), std::string(R"("a\"b\\c")"));
+    HPX_TEST_EQ(tuning::json_string(R"(a"b\c)"), std::string(R"("a\"b\\c")"));
     HPX_TEST_EQ(
         tuning::json_string("1\n2\t3\r"), std::string(R"("1\n2\t3\r")"));
     HPX_TEST_EQ(tuning::json_string(std::string("\x01\x1f", 2)),
         std::string(R"("\u0001\u001f")"));
-    // other bytes stay as they are
+    // other bytes stay as they are (escapes, as a raw string can't hold
+    // them)
     HPX_TEST_EQ(tuning::json_string("\xc2\xb5s ${x}"),
-        std::string("\"\xc2\xb5s ${x}\""));
+        '"' + std::string("\xc2\xb5s ${x}") + '"');
 }
 
 void test_number()
@@ -46,7 +47,7 @@ void test_number()
 void test_object_and_array()
 {
     HPX_TEST_EQ(tuning::json_object({}), std::string("{}"));
-    HPX_TEST_EQ(tuning::json_object({{"a", "1"}, {"b", "\"x\""}}),
+    HPX_TEST_EQ(tuning::json_object({{"a", "1"}, {"b", R"("x")"}}),
         std::string(R"({"a": 1, "b": "x"})"));
     HPX_TEST_EQ(tuning::json_array({}), std::string("[]"));
     HPX_TEST_EQ(tuning::json_array({"1", "{}"}), std::string("[1, {}]"));
@@ -63,7 +64,7 @@ void test_summary()
 void test_setting()
 {
     tuning::tuned_setting const s{
-        "hpx.min_idle_backoff_time", "50", "the \"default\"", true};
+        "hpx.min_idle_backoff_time", "50", R"(the "default")", true};
     HPX_TEST_EQ(tuning::to_json(s),
         std::string(R"({"key": "hpx.min_idle_backoff_time", "value": "50", )"
                     R"("reason": "the \"default\"", "is_default": true})"));

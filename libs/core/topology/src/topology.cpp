@@ -837,7 +837,7 @@ namespace hpx::threads {
             char name[256] = {'\0'};
             DWORD size = sizeof(name);
             if (RegGetValueA(HKEY_LOCAL_MACHINE,
-                    "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+                    R"(HARDWARE\DESCRIPTION\System\CentralProcessor\0)",
                     "ProcessorNameString", RRF_RT_REG_SZ, nullptr, name,
                     &size) == ERROR_SUCCESS)
             {
