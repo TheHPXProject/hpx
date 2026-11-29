@@ -971,8 +971,8 @@ void test_late_worker()
     // the region ends without the blocked worker thread
     auto const start = std::chrono::steady_clock::now();
     run_region();
-    HPX_TEST_LT(
-        std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
+    HPX_TEST(
+        std::chrono::steady_clock::now() - start < std::chrono::seconds(2));
     run_region();
 
     // and once it runs again, it skips the regions it was woken for
