@@ -12,13 +12,13 @@
 #pragma once
 
 #include <hpx/config.hpp>
-#include <hpx/functional/invoke.hpp>
 #include <hpx/functional/traits/get_function_address.hpp>
 #include <hpx/functional/traits/get_function_annotation.hpp>
 #include <hpx/functional/traits/is_action.hpp>
 #include <hpx/functional/traits/is_bind_expression.hpp>
 #include <hpx/functional/traits/is_placeholder.hpp>
 #include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/tag_invoke.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/tracing.hpp>
 #include <hpx/modules/type_support.hpp>
@@ -271,6 +271,12 @@ namespace hpx {
                 return traits::get_task_size<F, Size>::call(_f);
             }
 
+            [[nodiscard]] constexpr hpx::chrono::picoseconds get_task_time()
+                const noexcept
+            {
+                return traits::get_task_time<F>::call(_f);
+            }
+
         private:
             F _f;
             util::member_pack_for<Ts...> _args;
@@ -369,6 +375,16 @@ namespace hpx::traits {
             hpx::detail::bound<F, Ts...> const& f) noexcept
         {
             return f.template get_task_size<Size>();
+        }
+    };
+
+    template <typename F, typename... Ts>
+    struct get_task_time<hpx::detail::bound<F, Ts...>>
+    {
+        [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+            hpx::detail::bound<F, Ts...> const& f) noexcept
+        {
+            return f.get_task_time();
         }
     };
 }    // namespace hpx::traits

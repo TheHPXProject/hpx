@@ -75,7 +75,11 @@ set(HPX_VERSION_FULL
 )
 
 set(HPX_LIBRARY_VERSION "${HPX_VERSION}")
-set(HPX_SOVERSION ${HPX_VERSION_MAJOR})
+# HPX does not keep its ABI stable between any two releases, so the SONAME of
+# its libraries holds the full version: a binary built against one release
+# doesn't start with the libraries of another, instead of silently using a
+# mismatched ABI
+set(HPX_SOVERSION "${HPX_VERSION}")
 set(HPX_PACKAGE_NAME HPX)
 # To keep track of the hpx_root when other subprojects are declared
 set(HPX_SOURCE_DIR "${PROJECT_SOURCE_DIR}")
@@ -1010,6 +1014,19 @@ if(HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS)
 endif()
 
 hpx_option(
+  HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT
+  BOOL
+  "Use a shared_suspending_fork_join_executor as the executor of the parallel execution policies par and par_unseq (default: OFF)"
+  OFF
+  CATEGORY "Thread Manager"
+  ADVANCED
+)
+
+if(HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT)
+  hpx_add_config_define(HPX_HAVE_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT)
+endif()
+
+hpx_option(
   HPX_WITH_COROUTINE_COUNTERS BOOL
   "Enable keeping track of coroutine creation and rebind counts (default: OFF)"
   OFF
@@ -1540,6 +1557,21 @@ if(HPX_WITH_NETWORKING)
   )
   if(HPX_WITH_DEVICE_CONDUIT_UCX)
     hpx_add_config_define(HPX_HAVE_DEVICE_CONDUIT_UCX)
+  endif()
+  hpx_option(
+    HPX_WITH_DEVICE_CONDUIT_NCCL
+    BOOL
+    "Enable the NCCL based device conduit (NCCL with CUDA, RCCL with HIP; set NCCL_ROOT or RCCL_ROOT if they aren't found)."
+    OFF
+    CATEGORY "Parcelport"
+  )
+  if(HPX_WITH_DEVICE_CONDUIT_NCCL)
+    if(NOT (HPX_WITH_CUDA OR HPX_WITH_HIP))
+      hpx_error(
+        "HPX_WITH_DEVICE_CONDUIT_NCCL=ON requires HPX_WITH_CUDA=ON or HPX_WITH_HIP=ON"
+      )
+    endif()
+    hpx_add_config_define(HPX_HAVE_DEVICE_CONDUIT_NCCL)
   endif()
   hpx_option(
     HPX_WITH_PARCELPORT_COUNTERS BOOL

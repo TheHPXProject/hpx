@@ -105,6 +105,11 @@ default has to be specified. Therefore ``$[section.key]`` refers to the property
 ``section.key``. If the property ``section.key`` is not set or empty, the overall
 expression will evaluate to an empty string.
 
+To write a literal ``${`` or ``$[`` in a property value, double the ``$``:
+``$${FOO}`` reads as ``${FOO}`` and ``$$[section.key]`` as ``$[section.key]``,
+and neither is expanded. Any other ``$``, including a ``$$`` that is not
+followed by ``{`` or ``[``, is taken as it is.
+
 .. note::
 
    Any property ``$[section.key:default]`` is evaluated whenever it is queried
@@ -543,6 +548,45 @@ their defaults the scheduler decides like the local priority scheduler (see
      * If ``1``, a worker thread woken up by new work may steal once without
        the early minima (see :ref:`thread_scheduler_pending_steal`).
 
+The ``hpx.idle_tuning`` configuration section
+..............................................
+
+The entries of this section give the idle settings of a thread pool by its
+scheduler, the scheduler's tuner and the pool's number of worker threads, for
+instance values measured for a machine. A pool takes the entries of
+``hpx.idle_tuning.<scheduler>.<tuner>.<number of workers>``, else those of
+``hpx.idle_tuning.<scheduler>.<tuner>``, else ``hpx.max_idle_backoff_time``
+and ``hpx.min_idle_backoff_time``. The scheduler is named as
+:option:`--hpx:queuing` names it; the tuner is ``hpx.scheduler_tuner`` for the
+``local-priority-tuned-fifo`` scheduler and ``none`` for all others. The
+section is empty by default, so that every pool uses the plain settings. Values
+that are not a number or are negative are ignored. The entries are usually
+given in a configuration file (:option:`--hpx:config`); on the command line
+they are new entries and need the ``!`` that forces one, for instance
+``--hpx:ini=hpx.idle_tuning.local-priority-fifo.none.min_idle_backoff_time!=60``.
+
+.. code-block:: ini
+
+   [hpx.idle_tuning.local-priority-fifo.none]
+   max_idle_backoff_time = 1000
+   min_idle_backoff_time = 50
+
+   [hpx.idle_tuning.local-priority-fifo.none.32]
+   min_idle_backoff_time = 60
+
+.. _ini_hpx_idle_tuning:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.idle_tuning.<scheduler>.<tuner>[.<number of workers>].max_idle_backoff_time``
+     * The value of this property replaces ``hpx.max_idle_backoff_time`` for the
+       pools it applies to.
+   * * ``hpx.idle_tuning.<scheduler>.<tuner>[.<number of workers>].min_idle_backoff_time``
+     * The value of this property replaces ``hpx.min_idle_backoff_time`` for the
+       pools it applies to.
+
 The ``hpx.thread_queue`` configuration section
 ..............................................
 
@@ -680,10 +724,24 @@ default, which stands for the defaults compiled into |hpx|.
        for load balancing, from ``1`` up to ``1024``. The default is ``8``.
    * * ``hpx.task_size_chunk_size.copy_bytes_per_ns``
      * The value of this property defines the number of bytes a core copies in
-       a nanosecond, from ``1`` up to ``4096``. The algorithms that copy or
-       move trivially copyable elements without calling a function derive the
-       task size of a chunk from it. The default is ``16``, about the rate for
-       data that is not in the caches.
+       a nanosecond, from ``1`` up to ``4096``, each byte read and written. The
+       algorithms that copy, move, fill, swap or reverse builtin elements, and
+       those that call a builtin arithmetic function object or comparison
+       (``std::plus``, ``std::less`` and the like) on them, derive the run time of an iteration from it, from
+       the bytes the iteration reads and writes (see :ref:`task_sizes`). The
+       default is ``16``, about the rate for data that is not in the caches.
+   * * ``hpx.task_size_chunk_size.<executor>.min_chunk_time_us``
+     * The value of this property defines the minimal run time of a chunk, in
+       microseconds, for the loops of one executor, in place of
+       ``hpx.task_size_chunk_size.min_chunk_time_us``. ``<executor>`` is
+       ``parallel`` for ``parallel_executor``, ``fork_join`` for
+       ``fork_join_executor``, ``suspending_fork_join`` for
+       ``suspending_fork_join_executor`` and ``shared_suspending_fork_join``
+       for ``shared_suspending_fork_join_executor``. Not set by default.
+   * * ``hpx.task_size_chunk_size.<executor>.<pool size>.min_chunk_time_us``
+     * The value of this property defines the minimal run time of a chunk, in
+       microseconds, for the loops of one executor that runs on ``<pool size>``
+       worker threads, in place of the entry above. Not set by default.
 
 The ``hpx.components`` configuration section
 ............................................
@@ -759,7 +817,11 @@ The ``hpx.parcel`` configuration section
     zero_copy_optimization = ${HPX_PARCEL_ZERO_COPY_OPTIMIZATION:$[hpx.parcel.array_optimization]}
     zero_copy_receive_optimization = ${HPX_PARCEL_ZERO_COPY_RECEIVE_OPTIMIZATION:$[hpx.parcel.array_optimization]}
     async_serialization = ${HPX_PARCEL_ASYNC_SERIALIZATION:1}
+    fast_path = ${HPX_PARCEL_FAST_PATH:0}
     message_handlers = ${HPX_PARCEL_MESSAGE_HANDLERS:0}
+    device_conduit = ${HPX_PARCEL_DEVICE_CONDUIT:auto}
+    conduit_host_chunks = ${HPX_PARCEL_CONDUIT_HOST_CHUNKS:1}
+    conduit_host_threshold = ${HPX_PARCEL_CONDUIT_HOST_THRESHOLD:1048576}
 
 .. _ini_hpx_parcel:
 
@@ -827,6 +889,71 @@ The ``hpx.parcel`` configuration section
      * This property defines whether this :term:`locality` is allowed to spawn a
        new thread for serialization (this is both for encoding and decoding
        parcels). The default is ``1``.
+   * * ``hpx.parcel.device_conduit``
+     * This property selects the device conduit that moves the zero-copy chunks
+       of device memory of :term:`parcel`\ s between localities below the
+       parcelports (for instance ``ucx`` or ``nccl``, if compiled in), or
+       ``none``. A :term:`locality` uses one device conduit at a time, for all
+       its parcelports and all destinations: several conduits compiled in
+       are alternatives, of which this property selects one at startup. Each
+       :term:`locality` publishes the name of its conduit with
+       its endpoints; device data goes through the conduit only to localities
+       that use the same one, otherwise through the parcelport. The default,
+       ``auto``, selects ``ucx`` where |hpx| is built with the UCX device
+       conduit (``HPX_WITH_DEVICE_CONDUIT_UCX``) and does not use MPI in the
+       process (as the MPI parcelport does; a process can't use two UCX
+       libraries, and the MPI parcelport moves device memory itself), and
+       ``none`` otherwise. If the conduit selected this way can't start, the
+       :term:`locality` continues without one.
+   * * ``hpx.parcel.conduit_host_chunks``
+     * This property defines whether the device conduit also moves zero-copy
+       chunks of host memory of at least ``hpx.parcel.conduit_host_threshold``
+       bytes, for objects that accept their data after their de-serialization
+       (arrays, for instance ``std::vector`` and ``serialize_buffer`` of
+       bitwise serializable types), if the conduit moves host memory (``ucx``
+       does). It is set per parcelport with
+       ``hpx.parcel.<parcelport>.conduit_host_chunks`` (defaulting to this
+       value) and published with the parcelport's endpoint (only where the
+       parcelport also receives zero-copy chunks, see
+       ``hpx.parcel.zero_copy_receive_optimization``: the data then arrives
+       after the de-serialization, as zero-copy chunks do): a sender uses the
+       conduit for host chunks only to destinations whose endpoint for the same
+       parcelport says they receive them that way, and once the conduit has
+       found that it reaches the destination (until then, and if it doesn't,
+       the parcelport moves them). For destinations on the same node and on
+       other nodes the parcelport's value can differ:
+       ``hpx.parcel.<parcelport>.same_node.conduit_host_chunks`` and
+       ``hpx.parcel.<parcelport>.other_nodes.conduit_host_chunks`` (both
+       defaulting to ``hpx.parcel.<parcelport>.conduit_host_chunks``); each
+       :term:`locality` publishes its node with its endpoints, and both sides
+       use their value for the class the other one is in. Useful for the TCP
+       parcelport on networks the conduit can use directly (RDMA). The
+       default is ``1``: with the default device conduit (``auto``, ``ucx``
+       unless |hpx| uses MPI), large host chunks go through UCX. Conduits
+       that move device memory only (``nccl``) ignore it.
+   * * ``hpx.parcel.conduit_host_threshold``
+     * This property defines the smallest chunk of host memory (in bytes) the
+       device conduit moves if ``hpx.parcel.conduit_host_chunks`` is set; the
+       same for all parcelports. ``hpx.parcel.same_node.conduit_host_threshold``
+       and ``hpx.parcel.other_nodes.conduit_host_threshold`` (both defaulting
+       to this value) set it for destinations on the sender's node and on
+       other nodes. The default is ``1048576``.
+   * * ``hpx.parcel.fast_path``
+     * This property defines whether a parcelport that sends parcels
+       immediately (MPI, LCI or LCW with ``sendimm=1`` in its section)
+       encodes a :term:`parcel` in one pass, without the preprocessing pass,
+       if the destination can take the parcel now, no device conduit
+       (``hpx.parcel.device_conduit``) is used for the destination, and the
+       parcel has no serialization filter.
+       A parcel with a value that needs the preprocessing pass (a managed
+       ``id_type``, a future or ``task_group`` that is not ready) stops that
+       encode and takes the usual path; the work of the stopped encode is
+       lost. A save function of a user type that relies on the
+       preprocessing pass must call ``ar.defer_to_preprocessing()`` before
+       any side effect and, if it returns ``true``, return without saving
+       anything.
+       Device memory without a prepared host copy is copied synchronously.
+       The default is ``0``.
    * * ``hpx.parcel.message_handlers``
      * This property defines whether message handlers are loaded. The default is
        ``0``.
