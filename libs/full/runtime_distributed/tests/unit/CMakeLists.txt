@@ -6,10 +6,10 @@
 
 set(tests dijkstra_termination_forwarding)
 
-# thread_mapper_parcel_pools runs a single locality with networking enabled,
-# which needs the TCP parcelport to bootstrap
+# report_error_stop_distributed and thread_mapper_parcel_pools run a single
+# locality with networking enabled, which needs the TCP parcelport to bootstrap
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
-  set(tests ${tests} thread_mapper_parcel_pools)
+  set(tests ${tests} report_error_stop_distributed thread_mapper_parcel_pools)
   set(thread_mapper_parcel_pools_PARAMETERS THREADS_PER_LOCALITY 4)
 endif()
 
