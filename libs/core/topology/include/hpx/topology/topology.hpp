@@ -286,7 +286,9 @@ namespace hpx::threads {
 
         /// \brief Return the model of the processor as the operating system
         ///        reports it (hwloc's CPUModel of the first package, or of
-        ///        the machine), empty if it is not known
+        ///        the machine; on Windows, where hwloc has none, the
+        ///        registry's name of the first processor), empty if it is
+        ///        not known
         std::string get_cpu_model() const;
 
         /// \brief Return the name of this host, empty if it is not known

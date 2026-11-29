@@ -47,9 +47,11 @@ namespace hpx::tuning {
         /// key, keeping its place. The value is stored as HPX's ini reader
         /// reads it back from the written section, so that a profile and
         /// this host compare equal: without leading and trailing white
-        /// space, and with every '#' (where the reader's comments start)
+        /// space, with every '#' (where the reader's comments start)
         /// written as "%23" (an operating system's version can have one:
-        /// "#1 SMP PREEMPT_DYNAMIC ...").
+        /// "#1 SMP PREEMPT_DYNAMIC ..."), and with a line break inside it
+        /// written as a blank (the reader reads a value to the end of its
+        /// line).
         void add(
             std::string key, std::string const& value, bool compared = true);
 

@@ -59,8 +59,8 @@ Every measurement is repeated (21 times by default) and reported as a
     summary summarize(std::vector<double> values);
 
 ``summarize`` sorts the values and interpolates the quantiles linearly; all
-fields are 0 for an empty series. The rules compare medians; two values whose
-interquartile ranges (``q1`` to ``q3``) overlap are not different.
+fields are 0 for an empty series. The idle rules use the median of a
+measurement and, for the times of the workers of a pool, the p90.
 
 .. _modules_tuning_machine:
 
@@ -158,6 +158,7 @@ The idle rules take the measurements above and the defaults they start from:
     {
         std::vector<timed_wait> timed_waits;
         wake_cost wake;
+        double timer_resolution_us;   // named in the reasons only
     };
 
     struct idle_rule_options
@@ -195,6 +196,50 @@ Without timed waits measured, both keep their defaults and say so in their
 reason. Two helpers give the inputs of the rules: ``shortest_sleep_us``, the
 median actual length of the shortest timed wait, and ``wake_cost_us``, the
 difference of the medians of ``wake_cost``, at least 0.
+
+The cap of the fast idle rounds, ``hpx.fast_idle_cap_time``, is measured per
+pool size, in child processes the size of the pool that run bursts of short
+tasks in fast idle mode:
+
+.. code-block:: c++
+
+    struct idle_cap_options
+    {
+        double margin = 1.1;
+        double slower_state_ratio = 1.35;
+        double default_cap_us = 0.0;   // hpx.fast_idle_cap_time: no cap
+    };
+
+    struct idle_cap
+    {
+        tuned_setting setting;                 // hpx.fast_idle_cap_time
+        std::vector<double> child_p90_us;      // per child under the cap
+        std::size_t low_child;                 // the fastest child
+        std::size_t other_state;               // children above the margin
+        std::vector<double> uncapped_p90_us;   // per child without a cap
+        std::size_t slower_state;              // of those, in a slower state
+    };
+
+    idle_cap derive_idle_cap(std::vector<std::vector<double>> const& run_us,
+        idle_cap_options const& = {});
+    idle_cap derive_idle_cap(std::vector<std::vector<double>> const& run_us,
+        std::vector<std::vector<double>> const& uncapped_run_us,
+        idle_cap_options const& = {});
+
+Each child reports, per worker, the time of a full run of fast idle rounds
+before a backoff step. ``run_us`` are those of children that ran under a short
+cap, which keeps few workers awake, so that the measurement finds the pool's
+low state; the child with the smallest p90 over its workers is that state,
+and the cap is ``margin`` times its p90. With ``uncapped_run_us``, the times of
+children that ran without a cap, the cap is written only if the pool has a
+slower state for it to stop: if one of those children has a p90 above
+``slower_state_ratio`` times the low state's. Otherwise the setting is the
+default (no cap) with the reason, as a cap without a slower state only cuts
+the steps of the low state's slowest workers. The ratio is wider than the
+margin, since a pool's runs with and without a cap differ in the low state
+too; it lies between the two groups such runs have fallen into, up to about
+1.3 times the low state's in the same state and from about 1.45 in a slower
+one. Without runs measured, the setting is the default and says why.
 
 The settings depend on the scheduler, on the tuner a scheduler uses and on the
 size of the pool, so they are kept as a table:
@@ -268,11 +313,15 @@ sections of all areas:
 that a generated file can be added to the repository as it is, then the given
 comment lines (the host, the date, the tool that wrote it), then the sections
 in the given order. Each setting is preceded by a comment with its reason (and
-whether it equals the default). A key is written relative to its section: a
-key that starts with the section's name and a dot loses that part
-(``hpx.parcel.tcp.enable`` is ``enable`` in the section ``hpx.parcel.tcp``),
-any other loses its leading ``hpx.`` (``hpx.min_idle_backoff_time`` is
-``min_idle_backoff_time`` in an idle tuning section).
+whether it equals the default); a reason with line breaks is written as one
+comment per line. |hpx|'s ini reader takes a key without a dot as one of the
+section it is in and a key with dots from the root, so a key is shortened
+only to a name without a dot: a key that starts with the section's name and a
+dot loses that part (``hpx.parcel.tcp.enable`` is ``enable`` in the section
+``hpx.parcel.tcp``), else a key that is ``hpx.`` and a name loses the
+``hpx.`` (``hpx.min_idle_backoff_time`` is ``min_idle_backoff_time`` in an
+idle tuning section), and any other key is written in full
+(``hpx.parcel.bootstrap`` in the section ``hpx.parcel.tcp``).
 
 .. _modules_tuning_fingerprint:
 
@@ -314,14 +363,17 @@ profile is for the hosts of a partition), ``cpu_model``, ``architecture``,
 entries with ``add``, their keys starting with the area's name
 (``parcel_conduits``). Keys are single words with underscores, since a dot
 would read as a further section level in an ini file. A value is stored as |hpx|'s
-ini reader reads it back: without leading and trailing white space, and
-with every ``#`` (where the reader's comments start, with no way to escape
-it) written as ``%23``, so that a profile read from a file and this host
-compare equal (a Linux kernel's version is ``#1 SMP ...``).
+ini reader reads it back: without leading and trailing white space, with
+every ``#`` (where the reader's comments start, with no way to escape it)
+written as ``%23`` (a Linux kernel's version is ``#1 SMP ...``), and with a
+line break inside it written as a blank, so that a profile read from a file
+and this host compare equal.
 
 ``to_comments`` gives one comment line per entry (``fingerprint: cpu_model =
 ...``) and ``to_section`` the section ``[hpx.tuning.fingerprint]`` with one
-key per entry, so that the runtime can read it back. In that section a ``$``
+key per entry, so that a file's fingerprint can be read back; ``hpx_tune
+--check`` compares it with the host it runs on (the runtime doesn't compare it
+yet). In that section a ``$``
 that is followed by ``{`` or ``[`` is written doubled, so that the ini reader
 takes it literally instead of expanding it. ``mismatches`` lists the compared
 entries in which a profile's fingerprint and this host's differ, or that only
