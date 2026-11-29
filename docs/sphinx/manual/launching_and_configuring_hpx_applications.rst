@@ -311,11 +311,16 @@ The |hpx| configuration section
        on some machines the workers can stay in a state where most of them
        keep polling. With the cap set, a worker measures its rate of rounds
        (one clock read before and one after each backoff step, none while
-       polling) and polls for at most this time: fewer rounds if they are
-       slow, the full count if they are fast. A useful value lies above the
-       time the rounds before a step take with few workers awake and below
-       the time they take with most awake; it depends on the machine and
-       the size of the pool. ``0``, the default, disables the cap. See
+       polling) and sets the rounds before its next step from that rate so
+       that they take about this time: fewer rounds if they are slow, the
+       full count if they are fast, and at least eight. The time is a
+       target, not a deadline: the rounds are counted, not timed, the
+       first run after the start has no measured rate and runs the full
+       count, and each later run takes its rate from the run before. A
+       useful value lies above the time the rounds before a step take with
+       few workers awake and below the time they take with most awake; it
+       depends on the machine and the size of the pool. ``0``, the default,
+       disables the cap. See
        :ref:`thread_scheduler_idle_backoff`.
    * * ``hpx.max_idle_backoff_time``
      * This setting defines the maximum time (in microseconds) for a worker
