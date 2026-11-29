@@ -51,8 +51,10 @@
 
 // Name Advapi32 (RegGetValueA in get_cpu_model) in this object file so that
 // linking against a static hpx_core.lib does not need advapi32.lib on the
-// link line as well.
+// link line as well. MSVC's pragma; MinGW links advapi32 by default.
+#if defined(HPX_MSVC)
 #pragma comment(lib, "advapi32.lib")
+#endif
 #endif
 
 #if defined(_POSIX_VERSION)

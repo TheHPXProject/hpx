@@ -37,12 +37,10 @@ namespace hpx::tuning {
     /// Each setting is preceded by a comment with its reason and, if it
     /// equals HPX's default, says so. HPX's ini reader takes a key without a
     /// dot as one of the section it is in and a key with dots from the root,
-    /// so a key is shortened only to a name without a dot: without the
-    /// section's name and a dot if it starts with them (in the section
-    /// "hpx.parcel.tcp", "hpx.parcel.tcp.enable" is "enable"), else without
-    /// a leading "hpx." ("hpx.min_idle_backoff_time" is
-    /// "min_idle_backoff_time" in an idle tuning section); any other key is
-    /// written in full ("hpx.parcel.bootstrap" in "hpx.parcel.tcp"). Comment
+    /// so a key that starts with the section's name and a dot is written as
+    /// the rest if that has no dot (in the section "hpx.parcel.tcp",
+    /// "hpx.parcel.tcp.enable" is "enable"), and any other key in full
+    /// ("hpx.parcel.bootstrap" in "hpx.parcel.tcp"). Comment
     /// lines are at most max_comment_line characters long, broken at blanks
     /// (HPX's ini reader overflows an HPX thread's stack on lines of a few
     /// hundred characters), and a reason with line breaks is written as one

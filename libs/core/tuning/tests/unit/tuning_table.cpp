@@ -79,6 +79,10 @@ void test_to_ini()
     HPX_TEST_EQ(sections.size(), std::size_t(1));
     HPX_TEST_EQ(sections[0].name, tuning::section_name(row));
     HPX_TEST_EQ(sections[0].settings.size(), row.settings.size());
+    // the idle settings under the row's section, where the runtime reads
+    // them
+    HPX_TEST_EQ(sections[0].settings[0].key,
+        tuning::section_name(row) + ".min_idle_backoff_time");
     HPX_TEST_EQ(tuning::to_ini(sections, {"written by a test"}, 2026), ini);
 }
 
@@ -138,6 +142,9 @@ void test_plain_sections()
         "hpx.parcel.tcp.enable", "1", "fastest for large messages", true});
     parcel.settings.push_back(tuning::tuned_setting{
         "hpx.parcel.bootstrap", "tcp", "the only parcelport", false});
+    // hpx.<name> in a section that isn't an idle tuning one stays in full
+    parcel.settings.push_back(
+        tuning::tuned_setting{"hpx.os_threads", "4", "one per core", false});
     // a reason over several lines
     parcel.settings.push_back(
         tuning::tuned_setting{"hpx.parcel.tcp.array_optimization", "0",
@@ -166,6 +173,7 @@ void test_plain_sections()
     // a key of another section is written in full (the reader takes a
     // key with dots from the root)
     has("# the only parcelport\nhpx.parcel.bootstrap = tcp\n");
+    has("# one per core\nhpx.os_threads = 4\n");
     // every line of a reason is a comment line
     has("# first line\n# second line\n# third line\narray_optimization = 0\n");
     // without comment lines the header isn't followed by an empty comment
@@ -190,6 +198,8 @@ void test_plain_sections()
                                "min_idle_backoff_time",
                     ""),
         std::string("55"));
+    HPX_TEST_EQ(read.get_entry("hpx.os_threads", ""), std::string("4"));
+    HPX_TEST_EQ(read.get_entry("hpx.parcel.tcp.os_threads", ""), std::string());
     HPX_TEST(!read.has_section("parcel"));
 }
 

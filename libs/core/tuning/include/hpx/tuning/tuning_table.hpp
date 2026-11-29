@@ -48,7 +48,10 @@ namespace hpx::tuning {
 
     /// The rows as ini sections, one per row, named by section_name, so
     /// that they can be written into one file with the sections of other
-    /// areas (see ini_file.hpp).
+    /// areas (see ini_file.hpp). A setting of the form hpx.<name> (as a row
+    /// holds hpx.min_idle_backoff_time) is put under the row's section,
+    /// <section>.<name>, where the runtime reads it; other keys stay as they
+    /// are.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<ini_section> to_sections(
         std::vector<tuning_row> const& rows);
 
