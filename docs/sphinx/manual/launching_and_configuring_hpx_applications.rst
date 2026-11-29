@@ -719,18 +719,19 @@ always). Their current values are performance counters (see
      * If ``1``, a worker thread woken up by new work may steal once without
        the early minima (see :ref:`thread_scheduler_pending_steal`).
    * * ``hpx.scheduler_policy.steal_adaptive_interval``
-     * The number of steal requests (``1`` to ``65535``) after which a worker
-       thread of the work-requesting scheduler decides again whether its steal
-       requests ask for half of the victim's pending tasks or for a single one,
-       from the tasks it executed per steal request in that time.
+     * The number of successful steals (``1`` to ``65535``), that is steal
+       requests that were answered with at least one task, after which a
+       worker thread of the work-requesting scheduler decides again whether its
+       steal requests ask for half of the victim's pending tasks or for a single
+       one, from the tasks it executed per successful steal in that time.
    * * ``hpx.scheduler_policy.steal_half_enable_ratio``
-     * A worker thread that executed at least this many tasks per steal request
-       (``0`` to ``100``) steals half of the victim's pending tasks; otherwise
-       a worker thread that did so steals single tasks. This takes precedence
-       over ``steal_half_disable_ratio``.
+     * A worker thread that executed at least this many tasks per successful
+       steal (``0`` to ``100``) steals half of the victim's pending tasks;
+       otherwise a worker thread that did so steals single tasks. This takes
+       precedence over ``steal_half_disable_ratio``.
    * * ``hpx.scheduler_policy.steal_half_disable_ratio``
      * A worker thread that stole single tasks steals half again if it executed
-       at most this many tasks per steal request (``0`` to ``100``); between
+       at most this many tasks per successful steal (``0`` to ``100``); between
        the two ratios it keeps stealing single tasks.
 
 The ``hpx.scheduler_tuner`` configuration section

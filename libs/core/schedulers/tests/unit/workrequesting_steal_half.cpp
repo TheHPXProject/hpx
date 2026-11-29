@@ -63,7 +63,7 @@ static_assert(
 
 void test_next_steal_half()
 {
-    // enable: at least enable_ratio tasks per steal request steals half,
+    // enable: at least enable_ratio tasks per successful steal steals half,
     // whatever the worker did before
     HPX_TEST(next_steal_half(false, 2.0, defaults));
     HPX_TEST(next_steal_half(true, 2.0, defaults));
