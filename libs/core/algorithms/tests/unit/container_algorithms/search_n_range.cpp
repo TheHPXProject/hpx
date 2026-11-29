@@ -9,6 +9,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <iostream>
 #include <iterator>
@@ -174,6 +175,51 @@ void ranges_search_n_test_projection()
             hpx::ranges::equal_to{}, proj) == expected);
 }
 
+void ranges_search_n_test_member_pointer_projection()
+{
+    std::vector<user_defined_type> c(10007, user_defined_type(5));
+
+    std::size_t mid = c.size() / 2;
+    c[mid] = user_defined_type(1);
+    c[mid + 1] = user_defined_type(1);
+
+    auto expected = c.begin() + static_cast<std::ptrdiff_t>(mid);
+
+    // a member pointer as the projection: this only compiles because
+    // the sequential comparison invokes both the predicate and the
+    // projection with HPX_INVOKE
+    HPX_TEST(hpx::ranges::search_n(c.begin(), c.end(), 2, std::size_t{1},
+                 hpx::ranges::equal_to{}, &user_defined_type::val) == expected);
+    HPX_TEST(hpx::ranges::search_n(hpx::execution::par, c, 2, std::size_t{1},
+                 hpx::ranges::equal_to{}, &user_defined_type::val) == expected);
+}
+
+void ranges_search_n_test_noncopyable_value()
+{
+    std::vector<int> c(10007, 5);
+
+    std::size_t mid = c.size() / 2;
+    c[mid] = 1;
+    c[mid + 1] = 1;
+
+    auto expected = c.begin() + static_cast<std::ptrdiff_t>(mid);
+
+    // a noncopyable value: the parallel path must pass it to the
+    // workers without copying it
+    std::atomic<int> value{1};
+    auto pred = [](int a, std::atomic<int> const& b) {
+        return a == b.load();
+    };
+
+    HPX_TEST(hpx::ranges::search_n(c.begin(), c.end(), 2, value, pred) ==
+        expected);
+    HPX_TEST(hpx::ranges::search_n(
+                 hpx::execution::par, c.begin(), c.end(), 2, value, pred) ==
+        expected);
+    HPX_TEST(hpx::ranges::search_n(
+                 hpx::execution::par, c, 2, value, pred) == expected);
+}
+
 void ranges_search_n_test_sentinel()
 {
     std::vector<std::size_t> c(100, 5);
@@ -229,6 +275,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
     ranges_search_n_test_basic();
     ranges_search_n_test_predicate();
     ranges_search_n_test_projection();
+    ranges_search_n_test_member_pointer_projection();
+    ranges_search_n_test_noncopyable_value();
     ranges_search_n_test_sentinel();
     ranges_search_n_test_not_found();
     ranges_search_n_test_zero_count();
