@@ -344,29 +344,30 @@ namespace hpx::threads::policies {
 
     ///////////////////////////////////////////////////////////////////////////
     /// The numbers of the steal-half rule of a worker: after every interval
-    /// steal requests, the worker compares the tasks it executed in that time
-    /// with the interval, and decides whether its next requests ask for half
-    /// of the victim's pending tasks or for a single one (see
+    /// successful steals (steal requests that were answered with at least one
+    /// task), the worker compares the tasks it executed in that time with the
+    /// successful steals it counted, and decides whether its next requests
+    /// ask for half of the victim's pending tasks or for a single one (see
     /// next_steal_half).
     HPX_CXX_CORE_EXPORT struct steal_half_settings
     {
-        /// the number of steal requests after which the worker decides again
-        /// (at least 1)
+        /// the number of successful steals after which the worker decides
+        /// again (at least 1)
         std::uint32_t interval;
 
         /// steal half if the worker executed at least this many tasks per
-        /// steal request
+        /// successful steal
         float enable_ratio;
 
         /// steal half again after an interval of stealing single tasks if
-        /// the worker executed at most this many tasks per steal request
+        /// the worker executed at most this many tasks per successful steal
         float disable_ratio;
     };
 
     /// The steal-half rule: whether a worker steals half of the pending tasks
     /// of a victim (true) or a single task (false) during the next interval,
     /// given whether it did so during the last one (current) and the tasks it
-    /// executed per steal request during that one (ratio).
+    /// executed per successful steal during that one (ratio).
     ///
     /// - ratio >= enable_ratio: steal half.
     /// - otherwise, a worker that stole half steals single tasks.
@@ -392,11 +393,12 @@ namespace hpx::threads::policies {
     }
 
     /// The steal-half rule for the sample a worker counted: tasks_executed
-    /// tasks executed during steals steal requests. The ratio is taken over
-    /// the steals actually counted, not over settings.interval: the interval
-    /// may have been reduced while the sample was counted, in which case the
-    /// sample holds more steals than the interval. Without any steals there is
-    /// no sample, and the worker keeps what it does (current).
+    /// tasks executed during `steals` successful steals. The ratio is taken
+    /// over the successful steals actually counted, not over
+    /// settings.interval: the interval may have been reduced while the sample
+    /// was counted, in which case the sample holds more steals than the
+    /// interval. Without any successful steals there is no sample, and the
+    /// worker keeps what it does (current).
     HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr bool next_steal_half(
         bool const current, std::uint32_t const tasks_executed,
         std::uint32_t const steals,
