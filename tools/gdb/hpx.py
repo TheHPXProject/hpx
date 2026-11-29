@@ -1,449 +1,835 @@
-#!/usr/bin/python
-"""
+#!/usr/bin/env python3
+#
 # Copyright (c) 2014 Thomas Heller
+# Copyright (c) 2016 Parsa Amini
+# Copyright (c) 2026 Hartmut Kaiser
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-hpx.py - A set of functions to help debug a HPX binary inside of gdb
+"""gdb commands for the HPX threads of a program (see README.md).
+
+gdb only knows the OS threads of a process. These commands find the HPX
+threads in the thread queues of the runtime's schedulers and show their state
+and their stacks, also those of suspended threads: the context switch of a
+thread saved its registers on its own stack, the commands show the
+thread's stack with these registers (the method of Scimitar,
+https://github.com/parsa/scimitar), through an unwinder: no register is
+changed.
+
+    hpx list threads [text]   all HPX threads (only those whose state,
+                              priority or descriptions contain text)
+    hpx thread info <id>      the data of one HPX thread
+    hpx thread <id>           show HPX thread <id> in the selected OS thread
+                              from frame #1 on (bt, frame, up, ... then work
+                              on its stack)
+    hpx thread restore        show the OS thread's own stack again
+    hpx bt <id> [n]           backtrace of HPX thread <id>
+    hpx bt all [state] [n]    backtraces of all HPX threads (only those in
+                              state, e.g. suspended)
+
+A thread id is the address of the thread's thread_data. Nothing here calls
+functions of the program, so the commands work on core files too, and on
+processes that hang while holding locks.
 """
 
-from __future__ import with_statement, print_function
-import gdb
 import re
 
-import threading
+import gdb
+import gdb.unwinder
 
-class Unordered(object):
-    '''Common representation of Boost.Unordered types in Boost 1.52.'''
+# The context switch of HPX's own x86_64 context (x86_linux_context,
+# libs/core/coroutines/src/swapcontext64.ipp) pushes rbp, rbx, rax, rdx, r12,
+# r13, r14, r15 and saves the stack pointer in m_sp; the address to continue
+# at follows them.
+HPX_X86_64_CONTEXT = {
+    "regs": {"r15": 0, "r14": 8, "r13": 16, "r12": 24, "rdx": 32, "rax": 40,
+             "rbx": 48, "rbp": 56},
+    "pc": 64,
+    "sp": 72,
+}
 
-    def __init__(self, value, extractor):
-        self.value = value
-        self.extractor = extractor
-        self.node_type = None
-        self.value_type = None
-        self.extra_node = False
-        self._init_types()
+# Boost.Context's fcontext (the generic context, HPX_WITH_GENERIC_CONTEXT_
+# COROUTINES, and the context on aarch64) points to the registers that
+# jump_fcontext saved. Their layout depends on the version of Boost.Context
+# and on how it was built, so it is read from the program's jump_fcontext
+# (see fcontext_layout); these are the layouts of Boost.Context's develop
+# branch (src/asm/jump_x86_64_sysv_elf_gas.S without the shadow stack,
+# src/asm/jump_arm64_aapcs_elf_gas.S), used if that fails.
+FCONTEXT_FALLBACK = {
+    "x86_64": {
+        "regs": {"r12": 0x10, "r13": 0x18, "r14": 0x20, "r15": 0x28,
+                 "rbx": 0x30, "rbp": 0x38},
+        "pc": 0x40,
+        "sp": 0x48,
+    },
+    "aarch64": {
+        "regs": {"x19": 0x40, "x20": 0x48, "x21": 0x50, "x22": 0x58,
+                 "x23": 0x60, "x24": 0x68, "x25": 0x70, "x26": 0x78,
+                 "x27": 0x80, "x28": 0x88, "x29": 0x90, "x30": 0x98},
+        "pc": 0xa0,
+        "sp": 0xb0,
+    },
+}
 
-    def __len__(self):
-        table = self.value['table_']
-        if table['buckets_']:
-            return int(table['size_'])
+# hpx::threads::thread_schedule_state (libs/core/thread_support/include/hpx/
+# thread_support/thread_enums.hpp), in the upper 8 bits of the thread's state
+SCHEDULE_STATES = ["unknown", "active", "pending", "suspended", "depleted",
+                   "terminated", "staged", "pending_do_not_schedule",
+                   "pending_boost"]
+
+# hpx::threads::thread_restart_state, in the next 8 bits
+RESTART_STATES = ["unknown", "signaled", "timeout", "terminate", "abort"]
+
+
+def arch_name():
+    name = gdb.selected_inferior().architecture().name()
+    if "aarch64" in name:
+        return "aarch64"
+    if "x86-64" in name or "x86_64" in name:
+        return "x86_64"
+    return name
+
+
+def read_word(addr):
+    mem = gdb.selected_inferior().read_memory(addr, 8)
+    return int.from_bytes(mem.tobytes(), "little")
+
+
+def field(value, *names):
+    """value[names[0]][names[1]]..., None if a member doesn't exist (members of
+    base classes are found too)."""
+    try:
+        for name in names:
+            value = value[name]
+        return value
+    except (gdb.error, KeyError, TypeError):
+        return None
+
+
+def to_int(value):
+    return int(value.cast(gdb.lookup_type("unsigned long")))
+
+
+def type_name(gdb_type):
+    """The name of a type without typedefs and without "class "/"struct "."""
+    t = gdb_type.strip_typedefs()
+    return t.tag or t.name or str(t)
+
+
+def c_string(value):
+    try:
+        return value.string() if int(value) != 0 else ""
+    except (gdb.error, gdb.MemoryError, UnicodeDecodeError):
+        return "?"
+
+
+###############################################################################
+# Standard library containers, through gdb's pretty printers of the standard
+# library where they exist, otherwise through libstdc++'s members
+
+
+def children(value):
+    """The elements of a standard container."""
+    vis = gdb.default_visualizer(value)
+    if vis is not None and hasattr(vis, "children"):
+        for _, child in vis.children():
+            yield child
+        return
+    tname = type_name(value.type)
+    if tname.startswith("std::vector<"):
+        begin = value["_M_impl"]["_M_start"]
+        end = value["_M_impl"]["_M_finish"]
+        for i in range(int(end - begin)):
+            yield (begin + i).dereference()
+    elif tname.startswith("std::unordered_set<"):
+        elem_type = value.type.strip_typedefs().template_argument(0)
+        node = value["_M_h"]["_M_before_begin"]["_M_nxt"]
+        node_size = gdb.lookup_type("void").pointer().sizeof
+        while int(node) != 0:
+            addr = int(node) + node_size
+            yield gdb.Value(addr).cast(elem_type.pointer()).dereference()
+            node = node["_M_nxt"]
+
+
+def pointer_member(value, name, depth=8):
+    """The first member called name of pointer type in value or its bases
+    (a std::tuple has one _M_head_impl per element, the deleter's is no
+    pointer)."""
+    vtype = value.type.strip_typedefs()
+    if depth == 0 or vtype.code != gdb.TYPE_CODE_STRUCT:
+        return None
+    for f in vtype.fields():
+        if f.is_base_class:
+            found = pointer_member(value.cast(f.type), name, depth - 1)
+            if found is not None:
+                return found
+        elif f.name == name and \
+                f.type.strip_typedefs().code == gdb.TYPE_CODE_PTR:
+            return value[f]
+        elif f.name is not None and f.name.startswith("_M_") and \
+                f.type.strip_typedefs().code == gdb.TYPE_CODE_STRUCT:
+            found = pointer_member(value[f], name, depth - 1)
+            if found is not None:
+                return found
+    return None
+
+
+def std_string(value):
+    """The contents of a std::string."""
+    ptr = field(value, "_M_dataplus", "_M_p")
+    if ptr is not None:
+        return c_string(ptr)
+    vis = gdb.default_visualizer(value)
+    if vis is not None:
+        return str(vis.to_string()).strip('"')
+    return str(value)
+
+
+def smart_pointer_target(value):
+    """The raw pointer held by a std::unique_ptr or a std::shared_ptr."""
+    tname = type_name(value.type)
+    if tname.startswith("std::unique_ptr<"):
+        vis = gdb.default_visualizer(value)
+        if vis is not None and hasattr(vis, "children"):
+            for _, child in vis.children():
+                if child.type.strip_typedefs().code == gdb.TYPE_CODE_PTR:
+                    return child
+        return pointer_member(value, "_M_head_impl")
+    if tname.startswith("std::shared_ptr<"):
+        return field(value, "_M_ptr")
+    return None
+
+
+###############################################################################
+# Finding the HPX threads
+
+
+def runtime_pointer():
+    """The hpx::runtime* of the program (the function static of
+    hpx::get_runtime_ptr())."""
+    for name in ("hpx::get_runtime_ptr()::runtime_",
+                 "'hpx::get_runtime_ptr()::runtime_'"):
+        try:
+            sym = gdb.lookup_static_symbol(name)
+            if sym is not None:
+                return sym.value()
+        except gdb.error:
+            pass
+        try:
+            return gdb.parse_and_eval(name)
+        except gdb.error:
+            pass
+    func = gdb.lookup_global_symbol("hpx::get_runtime_ptr()")
+    if func is None:
+        func = gdb.lookup_static_symbol("hpx::get_runtime_ptr()")
+    if func is not None:
+        block = gdb.block_for_pc(int(func.value().address))
+        while block is not None:
+            for sym in block:
+                if sym.name == "runtime_":
+                    return sym.value()
+            block = block.superblock
+    raise gdb.GdbError("can't find hpx::get_runtime_ptr()::runtime_ (are "
+                       "HPX's symbols loaded?)")
+
+
+def thread_pools():
+    """(name, pool) of each thread pool of the runtime."""
+    rt = runtime_pointer()
+    if int(rt) == 0:
+        raise gdb.GdbError("the runtime isn't running (runtime_ is null)")
+    rt = rt.dereference()
+    rt = rt.cast(rt.dynamic_type)
+    tm = smart_pointer_target(rt["thread_manager_"])
+    for pool in children(tm.dereference()["pools_"]):
+        ptr = smart_pointer_target(pool)
+        if ptr is None or int(ptr) == 0:
+            continue
+        obj = ptr.dereference()
+        obj = obj.cast(obj.dynamic_type)
+        name = field(obj, "id_", "name_")
+        yield (std_string(name) if name is not None else "?"), obj
+
+
+def thread_maps(value, depth, seen):
+    """The thread_map_ members of the thread queues reachable from value (a
+    scheduler): every thread queue knows the threads it owns there."""
+    if depth == 0:
+        return
+    vtype = value.type.strip_typedefs()
+    if vtype.code == gdb.TYPE_CODE_PTR:
+        if int(value) == 0 or int(value) in seen:
+            return
+        target = vtype.target().strip_typedefs()
+        if target.code != gdb.TYPE_CODE_STRUCT or \
+                not type_name(target).startswith("hpx::"):
+            return
+        seen.add(int(value))
+        yield from thread_maps(value.dereference(), depth - 1, seen)
+        return
+    if vtype.code == gdb.TYPE_CODE_ARRAY:
+        low, high = vtype.range()
+        for i in range(low, min(high, 4096) + 1):
+            yield from thread_maps(value[i], depth - 1, seen)
+        return
+    if vtype.code != gdb.TYPE_CODE_STRUCT:
+        return
+    tname = type_name(vtype)
+    if tname.startswith("std::"):
+        ptr = smart_pointer_target(value)
+        if ptr is not None:
+            yield from thread_maps(ptr, depth, seen)
+        elif tname.startswith(("std::vector<", "std::array<")):
+            # only containers whose elements may lead to a thread queue
+            try:
+                elem = type_name(vtype.template_argument(0))
+            except (gdb.error, RuntimeError):
+                return
+            if not elem.startswith(("hpx::", "std::unique_ptr<hpx::")):
+                return
+            try:
+                for child in children(value):
+                    yield from thread_maps(child, depth - 1, seen)
+            except gdb.error:
+                return
+        return
+    if not tname.startswith("hpx::"):
+        return
+    for f in vtype.fields():
+        if f.artificial or not hasattr(f, "bitpos"):
+            continue
+        if f.name == "thread_map_":
+            yield value[f]
+            continue
+        try:
+            if f.is_base_class:
+                yield from thread_maps(value.cast(f.type), depth, seen)
+            elif f.name is not None:
+                yield from thread_maps(value[f], depth - 1, seen)
+        except gdb.error:
+            # a member gdb can't read (incomplete type, optimized out)
+            continue
+
+
+def hpx_threads():
+    """(pool name, thread_data address) of every HPX thread (except depleted
+    ones, which belong to no queue)."""
+    seen_threads = set()
+    for name, pool in thread_pools():
+        sched = smart_pointer_target(pool["sched_"]) \
+            if field(pool, "sched_") is not None else None
+        if sched is None or int(sched) == 0:
+            continue
+        sched = sched.dereference()
+        sched = sched.cast(sched.dynamic_type)
+        for tmap in thread_maps(sched, 8, set()):
+            for tid in children(tmap):
+                thrd = field(tid, "thrd_")
+                addr = int(thrd) if thrd is not None else 0
+                if addr != 0 and addr not in seen_threads:
+                    seen_threads.add(addr)
+                    yield name, addr
+
+
+###############################################################################
+# One HPX thread
+
+
+class HpxThread:
+    def __init__(self, addr):
+        self.addr = addr
+        data_type = gdb.lookup_type("hpx::threads::thread_data")
+        self.data = gdb.Value(addr).cast(data_type.pointer()).dereference()
+
+    def state(self):
+        """(schedule state, restart state) as names."""
+        word = field(self.data, "current_state_", "_M_i", "state_")
+        if word is None:
+            word = field(self.data, "current_state_", "__a_", "__a_value",
+                         "state_")
+        if word is None:
+            return "?", "?"
+        word = int(word)
+        st, ex = (word >> 56) & 0xff, (word >> 48) & 0xff
+        return (SCHEDULE_STATES[st] if st < len(SCHEDULE_STATES) else str(st),
+                RESTART_STATES[ex] if ex < len(RESTART_STATES) else str(ex))
+
+    def description(self, member="description_"):
+        desc = field(self.data, member, "data_")
+        if desc is None:
+            return "?"
+        kind = str(field(self.data, member, "type_"))
+        if kind.endswith("address"):
+            addr = to_int(desc["addr_"])
+            if hasattr(gdb, "format_address"):
+                return gdb.format_address(addr)
+            return "0x%x" % addr
+        return c_string(desc["desc_"])
+
+    def priority(self):
+        prio = field(self.data, "priority_")
+        return str(prio).split("::")[-1] if prio is not None else "?"
+
+    def parent(self):
+        parent = field(self.data, "parent_thread_id_", "thrd_")
+        return int(parent) if parent is not None else 0
+
+    def saved_context(self):
+        """(registers, layout) of the suspended thread: the address the saved
+        registers start at and the layout of HPX_X86_64_CONTEXT or of
+        fcontext_layout."""
+        stackful = gdb.lookup_type("hpx::threads::thread_data_stackful")
+        thrd = gdb.Value(self.addr).cast(stackful.pointer()).dereference()
+        impl = field(thrd, "coroutine_", "impl_")
+        if impl is None:
+            raise gdb.GdbError("0x%x is not a stackful HPX thread (stackless "
+                               "threads have no stack of their own)" %
+                               self.addr)
+        sp = field(impl, "m_sp")
+        if sp is not None:
+            if arch_name() != "x86_64":
+                raise gdb.GdbError("x86_linux_context on " + arch_name())
+            return to_int(sp), HPX_X86_64_CONTEXT
+        fctx = field(impl, "ctx_")
+        if fctx is not None:
+            return to_int(fctx), fcontext_layout()
+        raise gdb.GdbError("unknown coroutine context (neither m_sp nor ctx_ "
+                           "in %s)" % impl.type)
+
+
+###############################################################################
+# The layout of Boost.Context's fcontext, from the program's jump_fcontext
+
+_fcontext_layout = None
+
+
+def _number(text):
+    text = text.strip().lstrip("#$")
+    return int(text, 0) if text else 0
+
+
+def _parse_x86_64(lines):
+    regs, pc, sp = {}, None, None
+    cur, base, switched = 0, None, False
+    loaded = {}
+    for line in lines:
+        ins = line.split(None, 1)
+        if not ins:
+            continue
+        op, args = ins[0], (ins[1] if len(ins) > 1 else "")
+        args = args.split("#")[0].replace(" ", "")
+        if not switched:
+            m = re.fullmatch(r"(-?0x[0-9a-f]+|-?\d+)?\(%rsp\),%rsp", args)
+            if op.startswith("lea") and m:
+                cur += _number(m.group(1) or "0")
+                continue
+            m = re.fullmatch(r"%(r\w+),(-?0x[0-9a-f]+|-?\d+)?\(%rsp\)", args)
+            if op.startswith("mov") and m and m.group(1) != "rcx":
+                regs[m.group(1)] = cur + _number(m.group(2) or "0")
+                continue
+            if op.startswith("mov") and args == "%rsp,%rax":
+                base = cur
+                continue
+            if op.startswith("mov") and args == "%rdi,%rsp":
+                switched, cur = True, 0
+            continue
+        m = re.fullmatch(r"(-?0x[0-9a-f]+|-?\d+)?\(%rsp\),%rsp", args)
+        if op.startswith("lea") and m:
+            cur += _number(m.group(1) or "0")
+            continue
+        m = re.fullmatch(r"(-?0x[0-9a-f]+|-?\d+)?\(%rsp\),%(r\w+)", args)
+        if op.startswith("mov") and m:
+            loaded[m.group(2)] = cur + _number(m.group(1) or "0")
+            continue
+        m = re.fullmatch(r"\*%(r\w+)", args)
+        if op.startswith("jmp") and m:
+            pc = loaded.get(m.group(1))
+            sp = cur
+            break
+    if base is None or pc is None or not regs:
+        return None
+    return {"regs": {r: off - base for r, off in regs.items()},
+            "pc": pc, "sp": sp}
+
+
+def _parse_aarch64(lines):
+    regs, pc, sp = {}, None, None
+    cur, base, switched = 0, None, False
+    for line in lines:
+        ins = line.split(None, 1)
+        if not ins:
+            continue
+        op, args = ins[0], (ins[1] if len(ins) > 1 else "")
+        args = args.split("//")[0].replace(" ", "")
+        if not switched:
+            m = re.fullmatch(r"sp,sp,#?(0x[0-9a-f]+|\d+)", args)
+            if op == "sub" and m:
+                cur -= _number(m.group(1))
+                continue
+            m = re.fullmatch(
+                r"(x\d+),(x\d+),\[sp(?:,#?(-?0x[0-9a-f]+|-?\d+))?\]", args)
+            if op == "stp" and m:
+                off = _number(m.group(3) or "0")
+                regs[m.group(1)] = cur + off
+                regs[m.group(2)] = cur + off + 8
+                continue
+            m = re.fullmatch(r"(x\d+),\[sp(?:,#?(-?0x[0-9a-f]+|-?\d+))?\]",
+                             args)
+            if op == "str" and m:
+                # the return address, saved as the pc
+                pc = cur + _number(m.group(2) or "0")
+                continue
+            if op == "mov" and re.fullmatch(r"x\d+,sp", args):
+                # the fcontext: the stack pointer after saving
+                base = cur
+                continue
+            if op == "mov" and re.fullmatch(r"sp,x\d+", args):
+                switched, cur = True, 0
+            continue
+        m = re.fullmatch(r"sp,sp,#?(0x[0-9a-f]+|\d+)", args)
+        if op == "add" and m:
+            cur += _number(m.group(1))
+            continue
+        if op == "ret":
+            sp = cur
+            break
+    if base is None or pc is None or sp is None or not regs:
+        return None
+    regs = {r: off - base for r, off in regs.items()
+            if r in FCONTEXT_FALLBACK["aarch64"]["regs"]}
+    return {"regs": regs, "pc": pc - base, "sp": sp}
+
+
+def fcontext_layout():
+    global _fcontext_layout
+    if _fcontext_layout is not None:
+        return _fcontext_layout
+    arch = arch_name()
+    layout = None
+    try:
+        sym = gdb.lookup_global_symbol("jump_fcontext") or \
+            gdb.lookup_static_symbol("jump_fcontext")
+        if sym is not None:
+            start = int(sym.value().address)
         else:
-            return 0
+            start = int(gdb.parse_and_eval("(long)&jump_fcontext"))
+        flavor = gdb.parameter("disassembly-flavor") \
+            if arch == "x86_64" else None
+        if flavor is not None and flavor != "att":
+            gdb.execute("set disassembly-flavor att", to_string=True)
+        try:
+            dis = gdb.selected_inferior().architecture().disassemble(
+                start, count=64)
+        finally:
+            if flavor is not None and flavor != "att":
+                gdb.execute("set disassembly-flavor " + flavor,
+                            to_string=True)
+        lines = [d["asm"] for d in dis]
+        if arch == "x86_64":
+            layout = _parse_x86_64(lines)
+        elif arch == "aarch64":
+            layout = _parse_aarch64(lines)
+    except gdb.error:
+        layout = None
+    if layout is None:
+        if arch not in FCONTEXT_FALLBACK:
+            raise gdb.GdbError("no fcontext layout for " + arch)
+        gdb.write("hpx: can't read the layout of jump_fcontext, using the "
+                  "one of Boost.Context's develop branch\n")
+        layout = FCONTEXT_FALLBACK[arch]
+    _fcontext_layout = layout
+    return layout
 
-    def __iter__(self):
-        table = self.value['table_']
-        buckets = table['buckets_']
-        if buckets:
-            start_bucket = buckets + table['bucket_count_']
-            start_node = start_bucket.dereference()['next_']
-            if self.extra_node:
-                start_node = start_node.dereference()['next_']
-            return self._iterator(start_node, self.node_type, self.value_type, self.extractor)
-        else:
-            return iter([])
 
-    def empty(self):
-        return not self.value['table_']['buckets_']
+###############################################################################
+# Loading a thread's registers into an OS thread
 
-    def _init_types(self):
-        key_type = self.value.type.template_argument(0)
-        value_type = self.value.type.template_argument(1)
-        self.value_type = self.extractor.make_type(key_type, value_type)
 
-        table = self.value['table_'].type.fields()[0]
-        assert table.is_base_class
-        allocators = table.type['allocators_']
-        assert allocators
+class HpxThreadUnwinder(gdb.unwinder.Unwinder):
+    """Shows a suspended HPX thread in an OS thread without changing any
+    register (which a core file doesn't allow): the OS thread's newest frame
+    (#0) stays, its caller (#1 on) is the HPX thread's stack, with the
+    registers the thread's context switch saved."""
 
-        self.node_type = allocators.type.template_argument(1).template_argument(0)
-        bucket_type = allocators.type.template_argument(0).template_argument(0).strip_typedefs()
-
-        self.extra_node = (str(bucket_type) == 'boost::unordered::detail::bucket')
-
-    class _iterator(object):
-        '''Iterator for Boost.Unordered types'''
-
-        def __init__(self, start_node, node_type, value_type, extractor):
-            #assert start_node
-            self.node = None
-            self.next_node = start_node
-            self.node_type = node_type
-            self.value_type = value_type
-            self.extractor = extractor
-
-        def __iter__(self):
-            return self
-
-        def next(self):
-            # sorry, no next node available
-            if not self.next_node or self.next_node == self.node:
-                raise StopIteration()
-
-            # fetch next node
-            self.node = self.next_node
-            self.next_node = self.node.dereference()['next_']
-
-            mapped = self._value()
-            return (self.extractor.key(mapped), self.extractor.value(mapped))
-
-        def _value(self):
-            assert self.node
-            node = self.node.dereference().cast(self.node_type)
-            return node['value_base_']['data_'].cast(self.value_type)
-
-class Map(Unordered):
-
-    def __init__(self, value):
-        super(Map, self).__init__(value, self._extractor())
-
-    class _extractor(object):
-
-        def key(self, node):
-            return node['first']
-
-        def value(self, node):
-            return node['second']
-
-        def make_type(self, key, value):
-            return gdb.lookup_type('std::pair<%s, %s>' % (key.const(), value))
-
-class Set(Unordered):
-
-    def __init__(self, value):
-        super(Set, self).__init__(value, self._extractor())
-
-    class _extractor(object):
-
-        def key(self, node):
-            return None
-
-        def value(self, node):
-            return node
-
-        def make_type(self, key, value):
-            return key
-
-class HPX(gdb.Command):
-  "Commands to introspect the state of a HPX program."
-  def __init__(self):
-    gdb.Command.__init__(self, "hpx", gdb.COMMAND_USER, gdb.COMPLETE_NONE, True)
-
-#  def invoke(self, arg, from_tty):
-#    print("Hello World")
-
-class HPXList(gdb.Command):
-  "List various HPX states"
-  def __init__(self):
-    super(HPXList, self).__init__("hpx list", gdb.COMMAND_USER, gdb.COMPLETE_NONE, True)
-
-  def invoke(self, arg, from_tty):
-    print("Hello World")
-
-class HPXThread(object):
-  class Context(object):
     def __init__(self):
-      self.pc  = gdb.parse_and_eval("$pc ")
-      self.r15 = gdb.parse_and_eval("$r15")
-      self.r14 = gdb.parse_and_eval("$r14")
-      self.r13 = gdb.parse_and_eval("$r13")
-      self.r12 = gdb.parse_and_eval("$r12")
-      self.rdx = gdb.parse_and_eval("$rdx")
-      self.rax = gdb.parse_and_eval("$rax")
-      self.rbx = gdb.parse_and_eval("$rbx")
-      self.rbp = gdb.parse_and_eval("$rbp")
-      self.sp  = gdb.parse_and_eval("$sp ")
+        super().__init__("hpx-thread")
+        self.os_thread = None    # (inferior number, thread number)
+        self.values = None       # register name: value
 
-    def switch(self):
-      prev_ctx = HPXThread.Context()
+    def __call__(self, pending_frame):
+        if self.values is None or pending_frame.level() != 0:
+            return None
+        current = gdb.selected_thread()
+        if current is None or \
+                (current.inferior.num, current.num) != self.os_thread:
+            return None
+        sp_name, pc_name = ("rsp", "rip") if arch_name() == "x86_64" \
+            else ("sp", "pc")
+        # gdb wants each caller at a higher stack address than its callee: the
+        # id of frame #0 gets one just below the HPX thread's stack pointer
+        # (the HPX thread's stack is not where the OS thread's is)
+        frame_sp = self.values[sp_name] - 16
+        frame_id = gdb.unwinder.FrameId(
+            gdb.Value(frame_sp).cast(
+                pending_frame.read_register(sp_name).type),
+            pending_frame.read_register(pc_name))
+        info = pending_frame.create_unwind_info(frame_id)
+        for name, value in self.values.items():
+            reg_type = pending_frame.read_register(name).type
+            info.add_saved_register(name, gdb.Value(value).cast(reg_type))
+        return info
 
-      gdb.execute("set $r15 = 0x%x" % (int("%d" % self.r15) & (2**64-1)))
-      gdb.execute("set $r14 = 0x%x" % (int("%d" % self.r14) & (2**64-1)))
-      gdb.execute("set $r13 = 0x%x" % (int("%d" % self.r13) & (2**64-1)))
-      gdb.execute("set $r12 = 0x%x" % (int("%d" % self.r12) & (2**64-1)))
-      gdb.execute("set $rdx = 0x%x" % (int("%d" % self.rdx) & (2**64-1)))
-      gdb.execute("set $rax = 0x%x" % (int("%d" % self.rax) & (2**64-1)))
-      gdb.execute("set $rbx = 0x%x" % (int("%d" % self.rbx) & (2**64-1)))
-      gdb.execute("set $rbp = 0x%x" % (int("%d" % self.rbp) & (2**64-1)))
-      gdb.execute("set $sp  = 0x%x" % (int("%d" % self.sp ) & (2**64-1)))
-      gdb.execute("set $pc  = 0x%x" % (int("%d" % self.pc ) & (2**64-1)))
 
-      return prev_ctx
+class State:
+    def __init__(self):
+        self.unwinder = HpxThreadUnwinder()
+        gdb.unwinder.register_unwinder(None, self.unwinder, replace=True)
 
-  def __init__(self, thread_data_base):
-    self.base_type   = gdb.lookup_type("hpx::threads::thread_data_base")
-    if thread_data_base.type != self.base_type.pointer():
-      if thread_data_base.type == self.base_type:
-        thread_data_base = thread_data_base.address()
-      else:
-        thread_data_base = thread_data_base.reinterpret_cast(self.base_type.pointer())
+    def load(self, thread):
+        start, layout = thread.saved_context()
+        values = {r: read_word(start + off)
+                  for r, off in layout["regs"].items()}
+        sp_name, pc_name = ("rsp", "rip") if arch_name() == "x86_64" \
+            else ("sp", "pc")
+        values[pc_name] = read_word(start + layout["pc"])
+        values[sp_name] = start + layout["sp"]
+        current = gdb.selected_thread()
+        self.unwinder.os_thread = (current.inferior.num, current.num)
+        self.unwinder.values = values
+        gdb.invalidate_cached_frames()
 
-    self.thread_data = thread_data_base.cast(thread_data_base.dynamic_type).dereference()
+    def restore(self):
+        if self.unwinder.values is None:
+            return
+        self.unwinder.values = None
+        self.unwinder.os_thread = None
+        gdb.invalidate_cached_frames()
 
-    context_impl = self.thread_data['coroutine_']['m_pimpl']['px']
-    self.stack_end = context_impl['m_stack'] + context_impl['m_stack_size']
-    self.stack_start = context_impl['m_stack']
-    self.m_sp = context_impl['m_sp']
 
-    assert thread_data_base == context_impl['m_thread_id']
-    self.id = thread_data_base#context_impl['m_thread_id']
-    self.parent_id = self.thread_data['parent_thread_id_']
-    self.description = self.thread_data['description_']
-    self.lco_description = self.thread_data['lco_description_']
+state = State()
 
-    current_state = self.thread_data['current_state_']
 
-    tagged_state_type = current_state.type.template_argument(0)
-    state_enum_type = tagged_state_type.template_argument(0)
-    self.state = current_state['m_storage'] >> 24
-    self.state = self.state.cast(state_enum_type)
-
-    current_state_ex = self.thread_data['current_state_ex_']
-    tagged_state_ex_type = current_state_ex.type.template_argument(0)
-    state_ex_enum_type = tagged_state_ex_type.template_argument(0)
-    self.state_ex = current_state_ex['m_storage'] >> 24
-    self.state_ex = self.state_ex.cast(state_ex_enum_type)
-
-    self.size_t = gdb.lookup_type("std::size_t")
-    stack = self.m_sp.reinterpret_cast(self.size_t)
-
-    self.context = self.Context()
-    self.context.pc  = self.deref_stack(stack + (64))
-    self.context.r15 = self.deref_stack(stack + (8 * 0))
-    self.context.r14 = self.deref_stack(stack + (8 * 1))
-    self.context.r13 = self.deref_stack(stack + (8 * 2))
-    self.context.r12 = self.deref_stack(stack + (8 * 3))
-    self.context.rdx = self.deref_stack(stack + (8 * 4))
-    self.context.rax = self.deref_stack(stack + (8 * 5))
-    self.context.rbx = self.deref_stack(stack + (8 * 6))
-    self.context.rbp = self.deref_stack(stack + (8 * 7))
-    self.context.sp  = stack + (8 * 8)
-
-    prev_context = self.context.switch()
-    frame = gdb.newest_frame()
-    function_name = frame.name()
-    p = re.compile("^hpx::util::coroutines.*$")
-
+def parse_thread_id(arg):
     try:
-      while p.match(function_name):
-        if frame.older() is None:
-          break
-        frame = frame.older()
-        function_name = frame.name()
+        return int(gdb.parse_and_eval(arg))
+    except gdb.error:
+        return int(arg, 0)
 
 
-      if not frame.older() is None:
-        frame = frame.older()
-        function_name = frame.name()
-
-      line = frame.function().line
-      filename = frame.find_sal().symtab.filename
-
-      self.pc_string = "0x%x in " % frame.pc() + "%s at " % function_name + "%s:" % filename + "%d" % line
-    except Exception:
-      self.pc_string = "0x%x in " % frame.pc() + "<unknown>"
-
-    self.frame = frame
-
-    prev_context.switch()
-
-  def deref_stack(self, addr):
-    return addr.reinterpret_cast(self.size_t.pointer()).dereference()
-
-  def info(self):
-    print(" Thread 0x%x" % self.id)
-    if self.m_sp.reinterpret_cast(self.m_sp.dereference().type) > self.stack_end:
-      print(" This thread has a stack overflow")
-    print("  parent thread = %s" % self.parent_id)
-    print("  description = " + self.description.string())
-    print("  lco_description = " + self.lco_description.string())
-    print("  state = %s" % self.state)
-    print("  state_ex = %s" % self.state_ex)
-    print("  pc = %s" % self.pc_string)
-
-class HPXListThreads(gdb.Command):
-  '''
-  Get the list of all HPX threads on this locality
-  '''
-  def __init__(self):
-    super(HPXListThreads, self).__init__("hpx list threads", gdb.COMMAND_USER, gdb.COMPLETE_NONE, False)
-
-  def deref_stack(self, addr):
-    return addr.reinterpret_cast(gdb.lookup_type("std::size_t").pointer()).dereference()
-
-  def invoke(self, arg, from_tty):
-    #gdb.selected_frame().read_var("hpx::runtime::runtime_")
-    runtime = gdb.lookup_global_symbol("hpx::runtime::runtime_").value()["ptr_"].dereference()
-    #gdb.selected_frame().read_var("hpx::runtime::runtime_.ptr_").dereference()#["ptr_"]
-    thread_manager_ptr = runtime.cast(runtime.dynamic_type)["thread_manager_"]['px']
-    thread_manager = thread_manager_ptr.cast(thread_manager_ptr.dynamic_type).dereference();
-
-    scheduler = thread_manager['pool_']['sched_']
-    scheduler_type = scheduler.type.target()#.target()
-
-    queues = {}
-    for f in scheduler_type.fields():
-      if f.name == "high_priority_queues_":
-        queues[f.name] = scheduler[f.name]
-      if f.name == "low_priority_queue_":
-        queues[f.name] = scheduler[f.name]
-      if f.name == "queues_":
-        queues[f.name] = scheduler[f.name]
-
-    for name in queues:
-      if name == "queues_":
-        item = queues[name]['_M_impl']['_M_start']
-        end = queues[name]['_M_impl']['_M_finish']
-
-        count = 0
-        while not item == end:
-          print("Thread queue %d:" % count)
-          thread_map = Set(item.dereference().dereference()['thread_map_'])
-          for k, v in thread_map:
-            thread = HPXThread(v['px'])
-
-            thread.info()
-            print("")
-          item = item + 1
-          count = count + 1
-      if name == "high_priority_queues_":
-        item = queues[name]['_M_impl']['_M_start']
-        end = queues[name]['_M_impl']['_M_finish']
-
-        count = 0
-        while not item == end:
-          print("High Priority Thread queue %d:" % count)
-          thread_map = Set(item.dereference().dereference()['thread_map_'])
-          for k, v in thread_map:
-            thread = HPXThread(v['px'])
-
-            thread.info()
-            print("")
-          item = item + 1
-          count = count + 1
-
-    print("Low priority queue:")
-    thread_map = Set(queues["low_priority_queue_"]['thread_map_'])
-    for k, v in thread_map:
-      thread = HPXThread(v['px'])
-
-      thread.info()
-      print("")
-
-class HPXGdbState(object):
-  def __init__(self):
-    self.context = None
-    self.lock = threading.Lock()
-
-  def save_context(self, ctx):
-    if self.context is None:
-      self.context = {}
-
-    os_thread = gdb.selected_thread().num
-    if os_thread in self.context:
-      return
-
-    self.context[os_thread] = ctx
-
-  def restore(self):
-    self.lock.acquire()
-    cur_os_thread = gdb.selected_thread().num
+def check_has_stack(thread):
+    """Whether thread has saved registers to show: it ran and switched away
+    (suspended, or pending after a yield)."""
+    st, _ = thread.state()
+    if st == "active":
+        gdb.write("HPX thread 0x%x is active: it runs on an OS thread now, its "
+                  "saved registers are stale (see 'info threads' and 'thread "
+                  "apply all bt')\n" % thread.addr)
+        return False
+    if st == "terminated":
+        gdb.write("HPX thread 0x%x has terminated\n" % thread.addr)
+        return False
     try:
-      if not self.context is None:
-        for os_thread in self.context:
-          ctx = self.context[os_thread]
-          gdb.execute("thread %d" % os_thread, False, True)
-          ctx.switch()
-        self.context = None
-    finally:
-      gdb.execute("thread %d" % cur_os_thread, False, True)
-      self.lock.release()
+        start, _ = thread.saved_context()
+    except gdb.GdbError as e:
+        gdb.write("%s\n" % e)
+        return False
+    if start == 0:
+        gdb.write("HPX thread 0x%x has not run yet: it has no stack to show\n"
+                  % thread.addr)
+        return False
+    return True
 
-state = HPXGdbState()
 
-class HPXSelectThread(gdb.Command):
-  "This command let's you overwrite the current frame with a suspended HPX thread.\n\
-   \rTo get a list of currently running hpx threads see 'hpx list threads'.\n   \
-   \rArguments are:\n                                                           \
-   \r   <thread-id>: A thread id to switch to\n                                 \
-   \r   restore: Restores the state of the overwritten threads"
-  def __init__(self):
-    super(HPXSelectThread, self).__init__("hpx thread", gdb.COMMAND_USER, gdb.COMPLETE_NONE, False)
+###############################################################################
+# The commands
 
-  def deref_stack(self, addr):
-    return addr.reinterpret_cast(gdb.lookup_type("std::size_t").pointer()).dereference()
 
-  def invoke(self, arg, from_tty):
-    argv = gdb.string_to_argv(arg)
-    if len(argv) != 1:
-      print("Error: You need to supply at least one argument. See help hpx thread")
-      return
+class Hpx(gdb.Command):
+    """Commands for the HPX threads of the program, see 'help hpx list
+threads', 'help hpx thread', 'help hpx bt'."""
 
-    if argv[0] == "restore":
-      state.restore()
-      return
+    def __init__(self):
+        super().__init__("hpx", gdb.COMMAND_USER, gdb.COMPLETE_NONE, True)
 
-    if argv[0][0] == '0' and argv[0][1] == 'x':
-      thread_id = gdb.Value(int(argv[0], 16))
-    else:
-      thread_id = gdb.Value(int(argv[0]))
 
-    thread = HPXThread(thread_id)
+class HpxList(gdb.Command):
+    """List the state of the HPX program: 'hpx list threads'."""
 
-    print("Switched to HPX Thread 0x%x" % thread_id)
-    print(thread.pc_string)
+    def __init__(self):
+        super().__init__("hpx list", gdb.COMMAND_USER, gdb.COMPLETE_NONE,
+                         True)
 
-    state.save_context(thread.context.switch())
 
-def restore_context(event):
-  state.restore()
+class HpxListThreads(gdb.Command):
+    """hpx list threads [text]: one line per HPX thread (its id, pool, state,
+restart state, priority, parent thread, description and what it waits on); with
+text only the threads whose line contains it."""
 
-class HPXContinue(gdb.Command):
-  "Similar to 'continue' but restores any selected HPX threads before continuing."
-  def __init__(self):
-    super(HPXContinue, self).__init__("hpx continue", gdb.COMMAND_USER, gdb.COMPLETE_NONE, False)
+    def __init__(self):
+        super().__init__("hpx list threads", gdb.COMMAND_USER,
+                         gdb.COMPLETE_NONE)
 
-  def invoke(self, arg, from_tty):
-    argv = gdb.string_to_argv(arg)
+    def invoke(self, arg, from_tty):
+        text = arg.strip()
+        count = 0
+        gdb.write("%-18s %-10s %-11s %-9s %-8s %-18s %s\n" % (
+            "thread", "pool", "state", "restart", "priority", "parent",
+            "description / waits on"))
+        for pool, addr in hpx_threads():
+            t = HpxThread(addr)
+            st, ex = t.state()
+            line = "0x%-16x %-10s %-11s %-9s %-8s 0x%-16x %s / %s" % (
+                addr, pool[:10], st, ex, t.priority(), t.parent(),
+                t.description(), t.description("lco_description_"))
+            if text and text not in line:
+                continue
+            gdb.write(line + "\n")
+            count += 1
+        gdb.write("%d HPX threads\n" % count)
+
+
+class HpxThreadCmd(gdb.Command):
+    """hpx thread <id>: show the suspended HPX thread <id> (its thread_data
+address) in the selected OS thread: frame #0 stays the OS thread's own frame,
+from frame #1 on bt, frame, up, info locals and so on work on the HPX thread's
+stack. 'hpx thread restore' shows the OS thread's own stack again (continuing
+the program does that too)."""
+
+    def __init__(self):
+        super().__init__("hpx thread", gdb.COMMAND_USER, gdb.COMPLETE_NONE,
+                         True)
+
+    def invoke(self, arg, from_tty):
+        argv = gdb.string_to_argv(arg)
+        if len(argv) != 1:
+            raise gdb.GdbError("usage: hpx thread <id> | restore | info <id>")
+        if argv[0] == "restore":
+            state.restore()
+            return
+        thread = HpxThread(parse_thread_id(argv[0]))
+        if not check_has_stack(thread):
+            return
+        state.load(thread)
+        gdb.write("HPX thread 0x%x (%s) in OS thread %d from frame #1 on "
+                  "(frame #0 is the OS thread's own), 'hpx thread restore' "
+                  "to go back\n" % (
+                      thread.addr, thread.description(),
+                      gdb.selected_thread().num))
+        gdb.execute("frame 1", to_string=False)
+
+
+class HpxThreadRestore(gdb.Command):
+    """hpx thread restore: show the OS thread's own stack again."""
+
+    def __init__(self):
+        super().__init__("hpx thread restore", gdb.COMMAND_USER,
+                         gdb.COMPLETE_NONE)
+
+    def invoke(self, arg, from_tty):
+        state.restore()
+
+
+class HpxThreadInfo(gdb.Command):
+    """hpx thread info <id>: the data of HPX thread <id>."""
+
+    def __init__(self):
+        super().__init__("hpx thread info", gdb.COMMAND_USER,
+                         gdb.COMPLETE_NONE)
+
+    def invoke(self, arg, from_tty):
+        thread = HpxThread(parse_thread_id(arg.strip()))
+        st, ex = thread.state()
+        gdb.write("HPX thread 0x%x\n  state %s, restart state %s, priority %s,"
+                  " parent 0x%x\n  description: %s\n  waits on: %s\n" % (
+                      thread.addr, st, ex, thread.priority(), thread.parent(),
+                      thread.description(),
+                      thread.description("lco_description_")))
+        gdb.write(str(thread.data) + "\n")
+
+
+class HpxBt(gdb.Command):
+    """hpx bt <id> [n]: the backtrace (n frames, 40 if not given) of the
+suspended HPX thread <id>.
+hpx bt all [state] [n]: the backtraces of all HPX threads (only those in state,
+e.g. suspended or pending) that have a stack to show."""
+
+    def __init__(self):
+        super().__init__("hpx bt", gdb.COMMAND_USER, gdb.COMPLETE_NONE)
+
+    @staticmethod
+    def backtrace(thread, frames):
+        try:
+            state.load(thread)
+            # frame #0 is the OS thread's own frame, the HPX thread's stack
+            # starts at #1
+            out = gdb.execute("bt %d" % (frames + 1), to_string=True)
+            lines = out.splitlines()
+            start = next((i for i, line in enumerate(lines)
+                          if line.startswith("#1 ")), len(lines))
+            gdb.write("\n".join(lines[start:]) + "\n")
+        finally:
+            state.restore()
+
+    def invoke(self, arg, from_tty):
+        argv = gdb.string_to_argv(arg)
+        if not argv:
+            raise gdb.GdbError("usage: hpx bt <id> [n] | all [state] [n]")
+        if argv[0] == "all":
+            wanted = None
+            frames = 40
+            for a in argv[1:]:
+                if a.isdigit():
+                    frames = int(a)
+                else:
+                    wanted = a
+            for pool, addr in hpx_threads():
+                thread = HpxThread(addr)
+                st, _ = thread.state()
+                if wanted is not None and st != wanted:
+                    continue
+                gdb.write("\n== HPX thread 0x%x (%s, %s), %s / %s\n" % (
+                    addr, pool, st, thread.description(),
+                    thread.description("lco_description_")))
+                if not check_has_stack(thread):
+                    continue
+                try:
+                    self.backtrace(thread, frames)
+                except gdb.error as e:
+                    gdb.write("  %s\n" % e)
+            return
+        thread = HpxThread(parse_thread_id(argv[0]))
+        frames = int(argv[1]) if len(argv) > 1 else 40
+        if check_has_stack(thread):
+            self.backtrace(thread, frames)
+
+
+class HpxContinue(gdb.Command):
+    """hpx continue: hpx thread restore, then continue the program."""
+
+    def __init__(self):
+        super().__init__("hpx continue", gdb.COMMAND_USER, gdb.COMPLETE_NONE)
+
+    def invoke(self, arg, from_tty):
+        state.restore()
+        gdb.execute("continue " + arg)
+
+
+
+Hpx()
+HpxList()
+HpxListThreads()
+HpxThreadCmd()
+HpxThreadRestore()
+HpxThreadInfo()
+HpxBt()
+HpxContinue()
+
+
+def _program_continues(event):
+    # the HPX thread's saved registers are stale once the program ran
     state.restore()
 
-    #gdb.execute("thread 15", False, True)
-    #cur_os_thread = gdb.selected_thread().num
 
-    frame = gdb.newest_frame()
-
-    handle_attach = False
-    count = 0
-    while True:
-        function = frame.function()
-        if function and function.name == "hpx::util::command_line_handling::handle_attach_debugger()":
-          handle_attach = True
-          break
-        frame = frame.older()
-        if not frame or count > 5:
-          break
-        count = count + 1
-
-    if handle_attach:
-      frame.select()
-      gdb.execute("set var i = 1", True)
-
-
-    #gdb.execute("thread %d" % cur_os_thread, False, True)
-
-    if len(argv) == 0:
-      print("Continuing...")
-      gdb.execute("continue")
-    else:
-      if argv[0] != "hook":
-          print("wrong argument ...")
-
-HPX()
-HPXList()
-HPXListThreads()
-HPXSelectThread()
-HPXContinue()
-
-#gdb.events.cont.connect(restore_context)
+gdb.events.cont.connect(_program_continues)
