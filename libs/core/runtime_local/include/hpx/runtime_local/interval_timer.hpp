@@ -51,10 +51,7 @@ namespace hpx::util::detail {
 
         bool restart(bool evaluate);
 
-        [[nodiscard]] constexpr bool is_started() const noexcept
-        {
-            return is_started_;
-        }
+        [[nodiscard]] bool is_started() const;
         [[nodiscard]] constexpr bool is_terminated() const noexcept
         {
             return is_terminated_;
