@@ -125,7 +125,12 @@ namespace hpx::threads::detail {
         // since, busy_loop_count unchanged), take the step (outer), and start
         // the next run. Returns where idle_loop_count starts, or -1 if no step
         // was taken. The state is per worker thread, so that the scheduling
-        // loop holds none of it.
+        // loop holds none of it. busy_loop_count wraps after
+        // max_busy_loop_count + 1 threads, so after exactly that many between
+        // two steps a run with threads in it is measured: its rate is too
+        // low, the next run is shorter (at least 8 rounds), and the step
+        // after it measures a run of empty rounds again. Detecting the wrap
+        // would take code in the loop, which the budget stays out of.
         template <typename Outer>
         HPX_NOINLINE static std::int64_t step(Outer& outer,
             scheduling_callbacks const& params, std::int64_t idle_loop_count,
