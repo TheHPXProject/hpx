@@ -86,8 +86,10 @@ namespace hpx::tuning {
         /// a child run without a cap is in a slower state if its p90 is more
         /// than this many times the low state's: wider than the margin, as a
         /// pool's runs without a cap differ from its runs under the short cap
-        /// of the measurement by more than the margin in the low state too
-        double slower_state_ratio = 1.5;
+        /// of the measurement by more than the margin in the low state too;
+        /// between the two groups such runs fall into: up to about 1.3 times
+        /// the low state's in the same state, from about 1.45 in a slower one
+        double slower_state_ratio = 1.35;
         /// hpx.fast_idle_cap_time's default, in microseconds: no cap
         double default_cap_us = 0.0;
     };

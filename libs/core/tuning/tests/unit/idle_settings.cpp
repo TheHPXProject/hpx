@@ -273,7 +273,7 @@ void test_cap_no_runs()
 }
 
 // a child run without a cap in the slower state (part of a pool's runs
-// above 1.5 times the low state's): the cap is written
+// above 1.35 times the low state's): the cap is written
 void test_cap_slower_state_seen()
 {
     std::vector<double> const low =
@@ -297,11 +297,11 @@ void test_cap_slower_state_seen()
 }
 
 // without a cap the runs stay near the low state's: no cap, and why; runs up
-// to 1.5 times the low state's still count as the low state
+// to 1.35 times the low state's still count as the low state
 void test_cap_no_slower_state()
 {
     auto const c = tuning::derive_idle_cap(
-        {workers(20, 785.0)}, {workers(20, 1000.0), workers(20, 1170.0)});
+        {workers(20, 785.0)}, {workers(20, 1000.0), workers(20, 1050.0)});
     HPX_TEST_EQ(c.setting.key, std::string("hpx.fast_idle_cap_time"));
     HPX_TEST_EQ(c.setting.value, std::string("0"));
     HPX_TEST(c.setting.is_default);
@@ -309,7 +309,7 @@ void test_cap_no_slower_state()
     HPX_TEST_EQ(c.uncapped_p90_us.size(), std::size_t(2));
     HPX_TEST_EQ(
         c.setting.reason.substr(0, 16), std::string("no slower state:"));
-    HPX_TEST(c.setting.reason.find("1170.0 us in 2 children, within 1.5 x "
+    HPX_TEST(c.setting.reason.find("1050.0 us in 2 children, within 1.35 x "
                                    "785.0 us") != std::string::npos);
     // what the runs under a cap gave is kept
     HPX_TEST_EQ(c.low_child, std::size_t(0));
@@ -317,9 +317,9 @@ void test_cap_no_slower_state()
 
     // another ratio
     tuning::idle_cap_options options;
-    options.slower_state_ratio = 1.4;
+    options.slower_state_ratio = 1.3;
     auto const lower = tuning::derive_idle_cap(
-        {workers(20, 785.0)}, {workers(20, 1170.0)}, options);
+        {workers(20, 785.0)}, {workers(20, 1050.0)}, options);
     HPX_TEST_EQ(lower.setting.value, std::string("864"));
     HPX_TEST_EQ(lower.slower_state, std::size_t(1));
 }
