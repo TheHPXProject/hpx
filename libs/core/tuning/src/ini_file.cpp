@@ -20,29 +20,19 @@ namespace hpx::tuning {
 
         // the key as written in its section (see to_ini): HPX's ini reader
         // takes a key without a dot as one of its section and a key with
-        // dots from the root, so a key is shortened only to a name without
-        // a dot, and is written in full otherwise
+        // dots from the root, so a key of the section is written as its name
+        // if that has no dot, and every other key in full
         std::string_view key_in_section(
             std::string_view const key, std::string_view const section) noexcept
         {
-            auto const without = [&](std::string_view const prefix) {
-                if (key.size() > prefix.size() &&
-                    key.substr(0, prefix.size()) == prefix &&
-                    key[prefix.size()] == '.')
-                {
-                    std::string_view const name = key.substr(prefix.size() + 1);
-                    if (name.find('.') == std::string_view::npos)
-                        return name;
-                }
-                return std::string_view();
-            };
-
-            // a key of the section itself
-            if (std::string_view const name = without(section); !name.empty())
-                return name;
-            // hpx.<name>, as the idle tuning sections hold it
-            if (std::string_view const name = without("hpx"); !name.empty())
-                return name;
+            if (key.size() > section.size() &&
+                key.substr(0, section.size()) == section &&
+                key[section.size()] == '.')
+            {
+                std::string_view const name = key.substr(section.size() + 1);
+                if (name.find('.') == std::string_view::npos)
+                    return name;
+            }
             return key;
         }
 

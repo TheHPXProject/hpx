@@ -286,9 +286,11 @@ areas; ``to_ini`` of a table writes those sections alone. For example:
 
 A pool takes the row of its scheduler, tuner and number of workers, else the
 row of its scheduler and tuner for any pool size, else keeps the default
-settings. As long as the measured settings don't depend on the pool size,
-``hpx_tune`` writes only the rows for any pool size. Such a file is used only
-when it is passed explicitly with ``--hpx:config``.
+settings. ``hpx_tune`` writes the settings that don't depend on the pool size
+in the rows for any pool size, and the cap of the fast idle rounds in a row
+per pool size. |hpx| reads such a file as any other configuration file: when
+it is passed with ``--hpx:config``, or from the places |hpx| reads its
+configuration files from (for instance ``HPX_INI``).
 
 .. _modules_tuning_ini:
 
@@ -315,13 +317,13 @@ comment lines (the host, the date, the tool that wrote it), then the sections
 in the given order. Each setting is preceded by a comment with its reason (and
 whether it equals the default); a reason with line breaks is written as one
 comment per line. |hpx|'s ini reader takes a key without a dot as one of the
-section it is in and a key with dots from the root, so a key is shortened
-only to a name without a dot: a key that starts with the section's name and a
-dot loses that part (``hpx.parcel.tcp.enable`` is ``enable`` in the section
-``hpx.parcel.tcp``), else a key that is ``hpx.`` and a name loses the
-``hpx.`` (``hpx.min_idle_backoff_time`` is ``min_idle_backoff_time`` in an
-idle tuning section), and any other key is written in full
-(``hpx.parcel.bootstrap`` in the section ``hpx.parcel.tcp``).
+section it is in and a key with dots from the root, so a key that starts with
+the section's name and a dot is written as the rest if that has no dot
+(``hpx.parcel.tcp.enable`` is ``enable`` in the section ``hpx.parcel.tcp``),
+and any other key in full (``hpx.parcel.bootstrap`` in the section
+``hpx.parcel.tcp``). ``to_sections`` puts a row's settings of the form
+``hpx.<name>`` under the row's section, so that ``hpx.min_idle_backoff_time``
+is written as ``min_idle_backoff_time`` in its idle tuning section.
 
 .. _modules_tuning_fingerprint:
 

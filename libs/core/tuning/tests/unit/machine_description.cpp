@@ -21,8 +21,12 @@ int main()
 
     HPX_TEST_LT(std::size_t(0), m.cores);
     HPX_TEST_LTE(m.cores, m.pus);
-    // no socket count: hwloc reports none where it knows no packages
-    HPX_TEST_LT(std::size_t(0), m.numa_domains);
+    // the topology's counts as they are (hwloc reports no packages, or with
+    // hwloc 1.x no NUMA domains, on some machines)
+    HPX_TEST_EQ(
+        m.sockets, hpx::threads::get_topology().get_number_of_sockets());
+    HPX_TEST_EQ(m.numa_domains,
+        hpx::threads::get_topology().get_number_of_numa_nodes());
 
     // whole domains, ascending, unique, the last one the whole machine
     HPX_TEST(!m.pool_sizes.empty());

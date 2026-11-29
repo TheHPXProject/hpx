@@ -9,6 +9,7 @@
 #include <hpx/tuning/tuning_table.hpp>
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hpx::tuning {
@@ -27,7 +28,24 @@ namespace hpx::tuning {
         std::vector<ini_section> sections;
         sections.reserve(rows.size());
         for (tuning_row const& row : rows)
-            sections.push_back(ini_section{section_name(row), row.settings});
+        {
+            ini_section section{section_name(row), row.settings};
+
+            // a row holds the settings under their keys
+            // (hpx.min_idle_backoff_time), the runtime reads them from the
+            // row's section (hpx.idle_tuning.<...>.min_idle_backoff_time)
+            constexpr std::string_view prefix = "hpx.";
+            for (tuned_setting& s : section.settings)
+            {
+                std::string_view const key = s.key;
+                if (key.substr(0, prefix.size()) == prefix &&
+                    key.find('.', prefix.size()) == std::string_view::npos)
+                {
+                    s.key = section.name + "." + s.key.substr(prefix.size());
+                }
+            }
+            sections.push_back(HPX_MOVE(section));
+        }
         return sections;
     }
 
