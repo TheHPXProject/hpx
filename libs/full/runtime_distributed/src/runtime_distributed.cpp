@@ -246,11 +246,29 @@ namespace hpx {
 #if defined(HPX_HAVE_NETWORKING)
     namespace {
 
+        void stop_bootstrap_parcelport(parcelset::parcelport* pp,
+            components::server::runtime_support& runtime_support)
+        {
+            runtime_support.stopped();
+            if (pp)
+            {
+                try
+                {
+                    pp->stop(true);
+                }
+                // NOLINTNEXTLINE(bugprone-empty-catch)
+                catch (...)
+                {
+                }
+            }
+        }
+
         // Starts the bootstrap parcelport. One that fails is stopped, which
         // joins the I/O threads run() may have started, and its error is
         // rethrown: the construction of the runtime fails, and hpx::init
         // reports the error.
-        void run_bootstrap_parcelport(parcelset::parcelport& pp)
+        void run_bootstrap_parcelport(parcelset::parcelport& pp,
+            components::server::runtime_support& runtime_support)
         {
             std::exception_ptr error;
             try
@@ -264,14 +282,8 @@ namespace hpx {
             }
 
             // the parcelport's own error is the one reported
-            try
-            {
-                pp.stop(true);
-            }
-            // NOLINTNEXTLINE(bugprone-empty-catch)
-            catch (...)
-            {
-            }
+            // Release I/O-thread error reporters before joining their threads.
+            stop_bootstrap_parcelport(&pp, runtime_support);
 
             HPX_THROW_EXCEPTION(hpx::error::network_error,
                 "hpx::runtime_distributed::initialize_agas",
@@ -312,7 +324,7 @@ namespace hpx {
                 pp ? pp->here() : parcelset::locality();
 
             if (pp)
-                run_bootstrap_parcelport(*pp);
+                run_bootstrap_parcelport(*pp, *runtime_support_);
 
             // Binding may settle an endpoint that was left open in the
             // configuration, which every other locality is free to do. The
@@ -327,14 +339,7 @@ namespace hpx {
             {
                 // the parcelport runs: stop it (joining its I/O threads)
                 // before the runtime's construction fails
-                try
-                {
-                    pp->stop(true);
-                }
-                // NOLINTNEXTLINE(bugprone-empty-catch)
-                catch (...)
-                {
-                }
+                stop_bootstrap_parcelport(pp.get(), *runtime_support_);
                 HPX_THROW_EXCEPTION(hpx::error::network_error,
                     "runtime_distributed::initialize_agas",
                     "the AGAS root locality published {} and then bound {}; "
@@ -344,12 +349,21 @@ namespace hpx {
                     published, pp->here());
             }
 
-            agas::get_big_boot_barrier().wait_bootstrap();
+            try
+            {
+                agas::get_big_boot_barrier().wait_bootstrap();
+            }
+            catch (...)
+            {
+                std::exception_ptr const error = std::current_exception();
+                stop_bootstrap_parcelport(pp.get(), *runtime_support_);
+                std::rethrow_exception(error);
+            }
         }
         else
         {
             if (pp)
-                run_bootstrap_parcelport(*pp);
+                run_bootstrap_parcelport(*pp, *runtime_support_);
 
             // The parcelport has bound by now, so its endpoint is final. It
             // was recorded when the parcelport was attached, which is before
@@ -359,10 +373,32 @@ namespace hpx {
             // asked for rather than the one it got.
             parcel_handler_.update_endpoints();
 
-            agas::get_big_boot_barrier().wait_hosted(
-                pp ? pp->get_locality_name() : "<console>",
-                agas_client_.get_primary_ns_lva(),
-                agas_client_.get_symbol_ns_lva(), agas_client_.is_connecting());
+            try
+            {
+                agas::get_big_boot_barrier().wait_hosted(
+                    pp ? pp->get_locality_name() : "<console>",
+                    agas_client_.get_primary_ns_lva(),
+                    agas_client_.get_symbol_ns_lva(),
+                    agas_client_.is_connecting());
+            }
+            catch (...)
+            {
+                std::exception_ptr const error = std::current_exception();
+                stop_bootstrap_parcelport(pp.get(), *runtime_support_);
+                std::rethrow_exception(error);
+            }
+        }
+
+        std::exception_ptr error;
+        {
+            std::lock_guard<std::mutex> l(mtx_);
+            error = exception_;
+        }
+        if (error)
+        {
+            // Join parcel callbacks before constructor cleanup clears globals.
+            stop_bootstrap_parcelport(pp.get(), *runtime_support_);
+            std::rethrow_exception(error);
         }
 
         agas_client_.initialize(
@@ -661,6 +697,9 @@ namespace hpx {
     // schedule a task managed by timer_pool to initiate second part
     void runtime_distributed::stop(bool blocking)
     {
+        if (is_current_on_exit_functions_owner())
+            return;
+
         LRT_(warning).format("runtime_distributed: about to stop services");
 
         // flush all parcel buffers, stop buffering parcels at this point
@@ -813,8 +852,16 @@ namespace hpx {
             }
 
             // initiate stopping the runtime system
+            // Signal worker threads to stop before waking main(), which
+            // executes the blocking stop(true) teardown. Calling stop(false)
+            // after notify_waiting_main() returns would race with main()'s
+            // stop(true) on deinit_global_data() and deinit_tss_helper().
+            thread_manager_->stop(false);
+#if defined(HPX_HAVE_NETWORKING)
+            if (get_state() < hpx::state::running)
+                agas::abort_big_boot_barrier();
+#endif
             runtime_support_->notify_waiting_main();
-            stop(false);
 
             return report_exception;
         }

@@ -606,13 +606,87 @@ namespace hpx {
         state_.store(hpx::state::pre_main);
     }
 
+    bool runtime::is_current_on_exit_functions_owner_locked() const
+    {
+        threads::thread_data* const this_task = threads::get_self_id_data();
+        std::thread::id const this_thread = std::this_thread::get_id();
+        bool const is_current_owner = this_task != nullptr ?
+            on_exit_functions_task_ == this_task :
+            on_exit_functions_task_ == nullptr &&
+                on_exit_functions_thread_ == this_thread;
+        return on_exit_functions_running_ && is_current_owner;
+    }
+
+    bool runtime::is_current_on_exit_functions_owner() const
+    {
+        std::lock_guard<std::mutex> l(mtx_);
+        return is_current_on_exit_functions_owner_locked();
+    }
+
     void runtime::stopping()
     {
         state_.store(hpx::state::stopped);
 
-        std::lock_guard<std::mutex> l(mtx_);
-        for (auto const& f : on_exit_functions_)
-            f();
+        on_exit_type functions;
+        {
+            std::unique_lock<std::mutex> l(mtx_);
+            // thread_data identifies an HPX task across worker migration.
+            threads::thread_data* const this_task = threads::get_self_id_data();
+            std::thread::id const this_thread = std::this_thread::get_id();
+            if (is_current_on_exit_functions_owner_locked())
+            {
+                return;
+            }
+            on_exit_condition_.wait(
+                l, [this] { return !on_exit_functions_running_; });
+            if (on_exit_functions_.empty())
+                return;
+
+            on_exit_functions_running_ = true;
+            on_exit_functions_task_ = this_task;
+            on_exit_functions_thread_ =
+                this_task == nullptr ? this_thread : std::thread::id{};
+            functions.swap(on_exit_functions_);
+        }
+
+        auto finish = [this](std::unique_lock<std::mutex>& l) {
+            on_exit_functions_running_ = false;
+            on_exit_functions_task_ = nullptr;
+            on_exit_functions_thread_ = std::thread::id{};
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            on_exit_condition_.notify_all(ec);
+            l.unlock();
+        };
+        for (;;)
+        {
+            auto f = functions.begin();
+            try
+            {
+                while (f != functions.end())
+                {
+                    auto const current = f++;
+                    (*current)();
+                }
+            }
+            catch (...)
+            {
+                std::unique_lock<std::mutex> l(mtx_);
+                on_exit_functions_.splice(
+                    on_exit_functions_.begin(), functions, f, functions.end());
+                finish(l);
+                throw;
+            }
+
+            functions.clear();
+
+            std::unique_lock<std::mutex> l(mtx_);
+            if (on_exit_functions_.empty())
+            {
+                finish(l);
+                return;
+            }
+            functions.splice(functions.end(), on_exit_functions_);
+        }
     }
 
     bool runtime::stopped() const
@@ -1804,6 +1878,9 @@ namespace hpx {
     // schedule a task managed by timer_pool to initiate second part
     void runtime::stop(bool blocking)
     {
+        if (is_current_on_exit_functions_owner())
+            return;
+
         LRT_(warning).format("runtime_local: about to stop services");
 
         // execute all on_exit functions whenever the first thread calls this

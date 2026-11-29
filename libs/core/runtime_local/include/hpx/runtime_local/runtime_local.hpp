@@ -12,6 +12,7 @@
 #include <hpx/modules/io_service.hpp>
 #include <hpx/modules/program_options.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
+#include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/threadmanager.hpp>
 #include <hpx/modules/topology.hpp>
@@ -31,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -77,6 +79,9 @@ namespace hpx {
 
     protected:
         explicit runtime(hpx::util::runtime_configuration rtcfg);
+
+        /// Check whether the current caller owns the active exit callback batch.
+        bool is_current_on_exit_functions_owner() const;
 
         void set_notification_policies(notification_policy_type&& notifier,
 #ifdef HPX_HAVE_IO_POOL
@@ -416,9 +421,13 @@ namespace hpx {
             std::mutex& mtx, std::condition_variable& cond, bool& running);
 
         // list of functions to call on exit
-        using on_exit_type = std::vector<hpx::function<void()>>;
+        using on_exit_type = std::list<hpx::function<void()>>;
         on_exit_type on_exit_functions_;
         mutable std::mutex mtx_;
+        hpx::condition_variable_any on_exit_condition_;
+        bool on_exit_functions_running_ = false;
+        threads::thread_data* on_exit_functions_task_ = nullptr;
+        std::thread::id on_exit_functions_thread_;
 
         hpx::util::runtime_configuration rtcfg_;
 
@@ -457,6 +466,9 @@ namespace hpx {
         std::unique_ptr<hpx::threads::threadmanager> thread_manager_;
 
     private:
+        /// Requires \a mtx_ to be held.
+        bool is_current_on_exit_functions_owner_locked() const;
+
         /// \brief Helper function to stop the runtime.
         ///
         /// \param blocking   [in] This allows to control whether this

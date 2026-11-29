@@ -377,6 +377,7 @@ namespace hpx::components::server {
         std::condition_variable stop_condition_;
         bool stop_called_;
         bool stop_done_;
+        bool wait_notified_ = false;
         bool terminated_;
         std::thread::id main_thread_id_;
         std::atomic<bool> shutdown_all_invoked_;

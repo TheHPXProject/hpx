@@ -783,8 +783,11 @@ namespace hpx::components::server {
     void runtime_support::run()
     {
         std::unique_lock<std::mutex> l(mtx_);
-        stop_called_ = false;
-        stop_done_ = false;
+        if (!wait_notified_)
+        {
+            stop_called_ = false;
+            stop_done_ = false;
+        }
         terminated_ = false;
         shutdown_all_invoked_.store(false);
     }
@@ -798,6 +801,7 @@ namespace hpx::components::server {
             wait_condition_.wait(l);    //-V1089
             LRT_(info).format("runtime_support: exiting wait state");
         }
+        wait_notified_ = false;
     }
 
     void runtime_support::stop(double timeout, hpx::id_type const& respond_to,
@@ -806,9 +810,6 @@ namespace hpx::components::server {
         std::unique_lock<std::mutex> l(mtx_);
         if (!stop_called_)
         {
-            // push pending logs
-            components::cleanup_logging();
-
             HPX_ASSERT(!terminated_);
 
             applier::applier& appl = hpx::applier::get_applier();
@@ -819,9 +820,28 @@ namespace hpx::components::server {
 
             stop_called_ = true;
 
+            try
             {
                 unlock_guard<std::mutex> ul(mtx_);
+                // push pending logs without holding std::mutex mtx_
+                components::cleanup_logging();
+            }
+            catch (...)
+            {
+                if (wait_notified_)
+                {
+                    stop_done_ = true;
+                    wait_condition_.notify_all();
+                }
+                else
+                {
+                    stop_called_ = false;
+                }
+                throw;
+            }
 
+            {
+                unlock_guard<std::mutex> ul(mtx_);
                 if (timeout == -1.0)
                 {
                     timeout = 0.0;
@@ -1019,6 +1039,8 @@ namespace hpx::components::server {
     void runtime_support::notify_waiting_main()
     {
         std::unique_lock<std::mutex> l(mtx_);
+        if (!stop_done_)
+            wait_notified_ = true;
         if (!stop_called_)
         {
             stop_called_ = true;
@@ -1030,7 +1052,10 @@ namespace hpx::components::server {
             if (std::this_thread::get_id() != main_thread_id_)
             {
                 // wait for termination
-                stop_condition_.wait(l);    //-V1089
+                while (!terminated_)
+                {
+                    stop_condition_.wait(l);    //-V1089
+                }
             }
         }
     }

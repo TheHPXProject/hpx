@@ -202,6 +202,12 @@ namespace hpx::threads::detail {
         hpx::unlock_guard<std::unique_lock<std::mutex>> ul(l);
         hpx::util::detail::yield_while_count(
             [&]() {
+                if (sched_->Scheduler::has_reached_state(
+                        hpx::state::terminating) ||
+                    thread_count_.load(std::memory_order_acquire) == 0)
+                {
+                    return false;
+                }
                 std::unique_lock<std::mutex> lk(*l.mutex());
                 return is_busy();
             },
@@ -218,7 +224,8 @@ namespace hpx::threads::detail {
         {
             // wait for all work to be done before requesting threads to shut
             // down, but only if all threads were successfully initialized
-            if (blocking)
+            if (blocking &&
+                !sched_->Scheduler::has_reached_state(hpx::state::terminating))
             {
                 bool must_wait = true;
                 for (auto const& thread : threads_)
@@ -599,7 +606,11 @@ namespace hpx::threads::detail {
                     "std::system_error: {}, aborted thread execution",
                     id_.name(), global_thread_num, e.what());
 
-                report_error(global_thread_num, std::current_exception());
+                auto ep = hpx::get_exception_info(e) ?
+                    std::current_exception() :
+                    HPX_GET_EXCEPTION(e.code(),
+                        "scheduled_thread_pool::thread_func", e.what());
+                report_error(global_thread_num, ep);
                 return;
             }
             catch (std::exception const& e)
