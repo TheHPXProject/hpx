@@ -597,13 +597,17 @@ namespace hpx::execution::experimental::detail {
         return !aborted;
     }
 
-    // A worker thread has finished its share of the region. The last one
-    // wakes the calling thread, if it suspended. This pairs with
-    // wait_for_workers: either the caller sees no remaining worker threads,
-    // or this sees it parked.
-    void suspending_fork_join_shared_data::finish_share() noexcept
+    // A share of the region has finished, done is what it did of it (see
+    // remaining_; a worker thread also counts itself). The one that finishes
+    // the region wakes the calling thread, if it suspended. This pairs with
+    // wait_for_workers: either the caller sees nothing remaining, or this
+    // sees it parked.
+    void suspending_fork_join_shared_data::finish_share(
+        std::size_t const done) noexcept
     {
-        if (remaining_.data_.fetch_sub(1, std::memory_order_seq_cst) == 1 &&
+        if (done != 0 &&
+            (remaining_.data_.fetch_sub(done, std::memory_order_seq_cst) &
+                remaining_mask) == done &&
             caller_parked_.load(std::memory_order_seq_cst))
         {
             std::unique_lock<hpx::spinlock> l(caller_mtx_);
@@ -616,7 +620,8 @@ namespace hpx::execution::experimental::detail {
         // spin first
         for (std::uint64_t k = 0; k != spin_rounds_; ++k)
         {
-            if (remaining_.data_.load(std::memory_order_acquire) == 0)
+            if ((remaining_.data_.load(std::memory_order_acquire) &
+                    remaining_mask) == 0)
             {
                 return;
             }
@@ -628,7 +633,8 @@ namespace hpx::execution::experimental::detail {
 
         std::unique_lock<hpx::spinlock> l(caller_mtx_);
         caller_parked_.store(true, std::memory_order_seq_cst);
-        while (remaining_.data_.load(std::memory_order_seq_cst) != 0)
+        while ((remaining_.data_.load(std::memory_order_seq_cst) &
+                   remaining_mask) != 0)
         {
             // The worker threads use data on the stack of this thread, so it
             // can't leave before they are done, even if it was interrupted.
@@ -637,6 +643,26 @@ namespace hpx::execution::experimental::detail {
                 l, "suspending_fork_join_executor::wait_for_workers", ec);
         }
         caller_parked_.store(false, std::memory_order_relaxed);
+    }
+
+    // A worker thread joins the region of the given epoch, if it is not done
+    // yet (see remaining_). Returns false if it is done, or if a later region
+    // started.
+    bool suspending_fork_join_shared_data::enter_region(
+        std::uint64_t const epoch) noexcept
+    {
+        std::uint64_t const tag = epoch & ~remaining_mask;
+        std::uint64_t state = remaining_.data_.load(std::memory_order_acquire);
+        while (
+            (state & ~remaining_mask) == tag && (state & remaining_mask) != 0)
+        {
+            if (remaining_.data_.compare_exchange_weak(
+                    state, state + 1, std::memory_order_acq_rel))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     void suspending_fork_join_shared_data::worker_main(
@@ -684,11 +710,13 @@ namespace hpx::execution::experimental::detail {
             }
 
             // A worker thread that doesn't take part in the region doesn't
-            // count in remaining_. It may see a later region next.
-            if (takes_part)
+            // count in remaining_. It may see a later region next. One that
+            // was woken after the region was done doesn't join it.
+            if (takes_part && enter_region(seen))
             {
-                region_function_(region_body_, *this, share_index(slots, slot));
-                finish_share();
+                finish_share(region_function_(region_body_, *this,
+                                 share_index(slots, slot)) +
+                    1);
             }
         }
 
@@ -766,10 +794,11 @@ namespace hpx::execution::experimental::detail {
         region_size_ = size;
         region_threads_ = n;
 
-        // the queues hold 32 bit indices, larger regions are split statically
-        dynamic_ = !queues_.empty() && n > 1 &&
-            size <= static_cast<std::size_t>(
-                        (std::numeric_limits<std::uint32_t>::max)());
+        // the queues hold 32 bit indices, and remaining_ counts the indices
+        // and the worker threads in 32 bits: larger regions are split
+        // statically
+        dynamic_ =
+            !queues_.empty() && n > 1 && size <= remaining_mask - num_threads_;
         if (dynamic_)
         {
             for (std::size_t index = 0; index != n; ++index)
@@ -780,16 +809,28 @@ namespace hpx::execution::experimental::detail {
             }
         }
 
+        // With dynamic scheduling the region is done once all of its
+        // indices are, otherwise once all worker threads ran their share.
         std::size_t const workers = region_workers(slots);
         if (workers != 0)
         {
-            remaining_.data_.store(workers, std::memory_order_relaxed);
+            // the counter of the epoch publish_region writes next
+            std::uint64_t const counter =
+                (epoch_.data_.load(std::memory_order_relaxed) >> 32) + 1;
+            remaining_.data_.store(
+                (counter << 32) | (dynamic_ ? size : workers),
+                std::memory_order_relaxed);
             publish_region(slots);
         }
 
         if (caller_takes_part(slots))
         {
-            f(body, *this, share_index(slots, caller_slot_));
+            std::size_t const done =
+                f(body, *this, share_index(slots, caller_slot_));
+            if (dynamic_ && workers != 0)
+            {
+                finish_share(done);
+            }
         }
 
         if (workers != 0)

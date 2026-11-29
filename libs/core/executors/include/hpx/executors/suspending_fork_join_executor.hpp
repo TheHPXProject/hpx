@@ -55,7 +55,7 @@ namespace hpx::execution::experimental {
             suspending_fork_join_shared_data
         {
             using loop_schedule = fork_join_executor::loop_schedule;
-            using region_function_type = void(
+            using region_function_type = std::size_t(
                 void*, suspending_fork_join_shared_data&, std::size_t) noexcept;
             using queue_type =
                 hpx::concurrency::detail::contiguous_index_queue<std::uint32_t>;
@@ -103,67 +103,91 @@ namespace hpx::execution::experimental {
                 std::size_t size, std::size_t first, std::size_t count);
 
             // Run the share with the given index of the current region,
-            // calling body(first, last) for ranges of its indices.
+            // calling body(first, last) for ranges of its indices. Returns
+            // what it did of the region (see remaining_): the number of
+            // indices it took with dynamic scheduling, otherwise 1.
             template <typename Body>
-            void run_share(std::size_t const index, Body const& body) noexcept
+            std::size_t run_share(
+                std::size_t const index, Body const& body) noexcept
             {
+                if (dynamic_)
+                {
+                    // Items are taken in chunks of 1/region_threads of the
+                    // items left in a queue (but at least one), one atomic
+                    // operation per chunk. The chunks shrink as a queue
+                    // drains, so the other shares can still take a part of an
+                    // unevenly loaded queue. Each chunk is counted before it
+                    // runs: after an exception the share goes on taking (and
+                    // counting) chunks without running them, so that the
+                    // region still ends.
+                    std::size_t done = 0;
+                    hpx::detail::try_catch_exception_ptr(
+                        [&] {
+                            // Each share works on its own copy of the body
+                            // (and of the function it calls), as each task of
+                            // a parallel_executor does: functions with state,
+                            // such as the ones of a for_loop with inductions,
+                            // can't be called by several threads at the same
+                            // time.
+                            Body share_body(body);
+                            take_chunks(index, done,
+                                [&](std::size_t const first,
+                                    std::size_t const last) {
+                                    share_body(first, last);
+                                });
+                        },
+                        [&](std::exception_ptr&& ep) {
+                            store_exception(HPX_MOVE(ep));
+                            take_chunks(index, done,
+                                [](std::size_t, std::size_t) noexcept {});
+                        });
+                    return done;
+                }
+
                 hpx::detail::try_catch_exception_ptr(
                     [&] {
-                        // Each share works on its own copy of the body (and
-                        // of the function it calls), as each task of a
-                        // parallel_executor does: functions with state, such
-                        // as the ones of a for_loop with inductions, can't
-                        // be called by several threads at the same time.
                         Body share_body(body);
-                        if (dynamic_)
-                        {
-                            // Items are taken in chunks of 1/region_threads
-                            // of the items left in a queue (but at least
-                            // one), one atomic operation per chunk. The
-                            // chunks shrink as a queue drains, so the other
-                            // shares can still take a part of an unevenly
-                            // loaded queue.
-                            std::size_t const n = region_threads_;
-                            auto const divisor = static_cast<std::uint32_t>(n);
-                            hpx::optional<
-                                std::pair<std::uint32_t, std::uint32_t>>
-                                chunk;
-
-                            // process the own items first
-                            queue_type& local_queue = queues_[index].data_;
-                            while (
-                                (chunk = local_queue.pop_left_chunk(divisor)))
-                            {
-                                share_body(
-                                    static_cast<std::size_t>(chunk->first),
-                                    static_cast<std::size_t>(chunk->second));
-                            }
-
-                            // then steal from the other shares
-                            for (std::size_t offset = 1; offset != n; ++offset)
-                            {
-                                queue_type& queue =
-                                    queues_[(index + offset) % n].data_;
-                                while ((chunk = queue.pop_right_chunk(divisor)))
-                                {
-                                    share_body(
-                                        static_cast<std::size_t>(chunk->first),
-                                        static_cast<std::size_t>(
-                                            chunk->second));
-                                }
-                            }
-                        }
-                        else
-                        {
-                            std::size_t const size = region_size_;
-                            std::size_t const n = region_threads_;
-                            share_body(
-                                (index * size) / n, ((index + 1) * size) / n);
-                        }
+                        std::size_t const size = region_size_;
+                        std::size_t const n = region_threads_;
+                        share_body(
+                            (index * size) / n, ((index + 1) * size) / n);
                     },
                     [&](std::exception_ptr&& ep) {
                         store_exception(HPX_MOVE(ep));
                     });
+                return 1;
+            }
+
+            // Take the chunks of the share with the given index, the own
+            // items first, then those of the other shares, add their sizes to
+            // done, and call f(first, last) for each.
+            template <typename F>
+            void take_chunks(std::size_t const index, std::size_t& done, F&& f)
+            {
+                std::size_t const n = region_threads_;
+                auto const divisor = static_cast<std::uint32_t>(n);
+                hpx::optional<std::pair<std::uint32_t, std::uint32_t>> chunk;
+
+                // process the own items first
+                queue_type& local_queue = queues_[index].data_;
+                while ((chunk = local_queue.pop_left_chunk(divisor)))
+                {
+                    done += chunk->second - chunk->first;
+                    f(static_cast<std::size_t>(chunk->first),
+                        static_cast<std::size_t>(chunk->second));
+                }
+
+                // then steal from the other shares
+                for (std::size_t offset = 1; offset != n; ++offset)
+                {
+                    queue_type& queue = queues_[(index + offset) % n].data_;
+                    while ((chunk = queue.pop_right_chunk(divisor)))
+                    {
+                        done += chunk->second - chunk->first;
+                        f(static_cast<std::size_t>(chunk->first),
+                            static_cast<std::size_t>(chunk->second));
+                    }
+                }
             }
 
             void store_exception(std::exception_ptr&& ep) noexcept;
@@ -237,9 +261,17 @@ namespace hpx::execution::experimental {
             // set once the worker threads were asked to stop
             std::atomic<bool> stopped_ = false;
 
-            // the number of worker threads that still work on the current
-            // region
-            hpx::util::cache_aligned_data<std::atomic<std::size_t>> remaining_;
+            // The current region (the upper 32 bits, the counter of its
+            // epoch) and what is left of it (the lower 32 bits): the worker
+            // threads that are in it, and with dynamic scheduling the indices
+            // that were not taken yet or are still running, otherwise the
+            // worker threads that still have to run their share. The region
+            // is done once this is 0: with dynamic scheduling it doesn't wait
+            // for worker threads that were woken late. These find it done (or
+            // a later region) and don't join it: its data is on the stack of
+            // the calling thread, which may have returned.
+            hpx::util::cache_aligned_data<std::atomic<std::uint64_t>>
+                remaining_;
 
             // the number of worker threads that have not exited yet
             std::atomic<std::size_t> alive_ = 0;
@@ -318,8 +350,11 @@ namespace hpx::execution::experimental {
             void wake_workers(region_slots slots, std::size_t first) noexcept;
             bool wait_for_region(
                 std::uint64_t& seen, std::size_t position) noexcept;
-            void finish_share() noexcept;
+            void finish_share(std::size_t done) noexcept;
             void wait_for_workers() noexcept;
+
+            static constexpr std::uint64_t remaining_mask = 0xffff'ffff;
+            bool enter_region(std::uint64_t epoch) noexcept;
             void init_threads(char const* annotation);
             void run_locked_region(region_function_type* f, void* body,
                 std::size_t size, std::size_t first, std::size_t count);
@@ -410,10 +445,10 @@ namespace hpx::execution::experimental {
         using shared_data = detail::suspending_fork_join_shared_data;
 
         template <typename Body>
-        static void call_region(
+        static std::size_t call_region(
             void* body, shared_data& data, std::size_t const index) noexcept
         {
-            data.run_share(index, *static_cast<Body const*>(body));
+            return data.run_share(index, *static_cast<Body const*>(body));
         }
 
         template <std::size_t... Is, typename F, typename A, typename Tuple>
