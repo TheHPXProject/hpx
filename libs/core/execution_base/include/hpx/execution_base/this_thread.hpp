@@ -119,12 +119,18 @@ namespace hpx::util {
         }
     }    // namespace detail
 
-    HPX_CXX_CORE_EXPORT template <bool AllowTimedSuspension, typename Predicate>
+    // yield_while<Yield> never suspends the calling thread: with Yield it
+    // spins and then yields, without it only spins. It is for the waits of
+    // locks, which may be held together with other locks, and of the timer
+    // code itself. yield_while(predicate, name, true) below also suspends the
+    // calling thread for a short time after a few rounds of yielding (see
+    // detail::yield_while_suspending).
+    HPX_CXX_CORE_EXPORT template <bool Yield, typename Predicate>
     void yield_while(Predicate&& predicate, char const* thread_name = nullptr)
     {
         for (std::size_t k = 0; predicate(); ++k)
         {
-            if constexpr (AllowTimedSuspension)
+            if constexpr (Yield)
             {
                 detail::yield_k(k, thread_name);
             }
@@ -176,12 +182,9 @@ namespace hpx::util {
         }
     }    // namespace detail
 
-    // yield_while<AllowTimedSuspension> only yields (with false it doesn't
-    // even do that, it only spins), it never suspends the calling thread: for
-    // the waits of locks, which may be held with other locks, and of the
-    // timer code itself. yield_while(predicate, name, true) suspends the
-    // calling thread for a short time after a few rounds of yielding (see
-    // detail::yield_while_suspending).
+    // With allow_timed_suspension the calling thread suspends for a short
+    // time after a few rounds of yielding (see detail::yield_while_suspending),
+    // otherwise it only spins (yield_while<false>).
     HPX_CXX_CORE_EXPORT template <typename Predicate>
     void yield_while(Predicate&& predicate, char const* thread_name = nullptr,
         bool allow_timed_suspension = true)
