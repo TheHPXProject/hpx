@@ -413,6 +413,46 @@ void find_last_range_test()
     test_find_last_sentinel(std::bidirectional_iterator_tag());
 }
 
+void find_last_projected_predicate_test()
+{
+    using namespace hpx::execution;
+
+    struct item
+    {
+        int id;
+    };
+
+    std::vector<item> values{{1}, {2}, {3}, {2}};
+    auto const pred = [](int id) { return id == 2; };
+    auto const projection = &item::id;
+
+    auto const last_match = values.begin() + 3;
+    auto const last_nonmatch = values.begin() + 2;
+
+    HPX_TEST(hpx::ranges::find_last_if(values, pred, projection).begin() ==
+        last_match);
+    HPX_TEST(hpx::ranges::find_last_if(
+                 values.begin(), values.end(), pred, projection)
+                 .begin() == last_match);
+    HPX_TEST(hpx::ranges::find_last_if(seq, values, pred, projection).begin() ==
+        last_match);
+    HPX_TEST(hpx::ranges::find_last_if(
+                 par, values.begin(), values.end(), pred, projection)
+                 .begin() == last_match);
+
+    HPX_TEST(hpx::ranges::find_last_if_not(values, pred, projection).begin() ==
+        last_nonmatch);
+    HPX_TEST(hpx::ranges::find_last_if_not(
+                 values.begin(), values.end(), pred, projection)
+                 .begin() == last_nonmatch);
+    HPX_TEST(
+        hpx::ranges::find_last_if_not(seq, values, pred, projection).begin() ==
+        last_nonmatch);
+    HPX_TEST(hpx::ranges::find_last_if_not(
+                 par, values.begin(), values.end(), pred, projection)
+                 .begin() == last_nonmatch);
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count("seed"))
@@ -425,6 +465,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     find_exception_test();
     find_bad_alloc_test();
     find_last_range_test();
+    find_last_projected_predicate_test();
     return hpx::local::finalize();
 }
 
