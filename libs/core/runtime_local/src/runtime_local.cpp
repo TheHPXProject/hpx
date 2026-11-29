@@ -2020,7 +2020,15 @@ namespace hpx {
             }
 
             notify_finalize();
-            stop(false);
+
+            // While the application runs, the main thread waits for this
+            // (in run(), or the application in hpx::local::stop) and stops
+            // the runtime once woken up; stopping it here as well would run
+            // the shutdown twice.
+            if (get_state() != hpx::state::running)
+            {
+                stop(false);
+            }
 
             return report_exception;
         }
