@@ -5,6 +5,7 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/config.hpp>
+#include <hpx/modules/config_registry.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/topology.hpp>
 #include <hpx/tuning/host_fingerprint.hpp>
@@ -82,6 +83,66 @@ namespace hpx::tuning {
         return nullptr;
     }
 
+    namespace {
+
+        // the compiler's name with its major and minor version, which the
+        // runtime compares at startup (a patch release keeps the settings)
+        std::string compiler_name_and_version()
+        {
+#if defined(__clang__)
+#if defined(__apple_build_version__)
+            std::string const name = "Apple Clang ";
+#else
+            std::string const name = "Clang ";
+#endif
+            return name + std::to_string(__clang_major__) + "." +
+                std::to_string(__clang_minor__);
+#elif defined(__GNUC__)
+            return "GNU C++ " + std::to_string(__GNUC__) + "." +
+                std::to_string(__GNUC_MINOR__);
+#elif defined(_MSC_VER)
+            return "Microsoft Visual C++ " + std::to_string(_MSC_VER / 100) +
+                "." + std::to_string(_MSC_VER % 100);
+#else
+            return hpx::boost_compiler();
+#endif
+        }
+
+        // the compiler's full version, which hpx_tune --check compares;
+        // for MSVC with its build number, which hpx::boost_compiler()
+        // leaves out (19.44.35207.1, not 1944)
+        std::string compiler_full_version()
+        {
+#if defined(_MSC_FULL_VER) && !defined(__clang__)
+            return "Microsoft Visual C++ " +
+                std::to_string(_MSC_FULL_VER / 10000000) + "." +
+                std::to_string((_MSC_FULL_VER / 100000) % 100) + "." +
+                std::to_string(_MSC_FULL_VER % 100000) + "." +
+                std::to_string(_MSC_BUILD);
+#else
+            return hpx::boost_compiler();
+#endif
+        }
+
+        // "library_" and the library's name in lower case, with every
+        // character but a letter or a digit written as '_', so that the key
+        // is a single word ("Open MPI": "library_open_mpi")
+        std::string library_key(std::string_view const name)
+        {
+            std::string key = "library_";
+            for (char const c : name)
+            {
+                if (c >= 'A' && c <= 'Z')
+                    key += static_cast<char>(c - 'A' + 'a');
+                else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+                    key += c;
+                else
+                    key += '_';
+            }
+            return key;
+        }
+    }    // namespace
+
     host_fingerprint describe_host(threads::topology const& topo)
     {
         machine_description const machine = describe_machine(topo);
@@ -113,8 +174,31 @@ namespace hpx::tuning {
         f.add("hpx_commit", "");
 #endif
         f.add("hpx_build_type", hpx::build_type());
-        at_startup("compiler", hpx::boost_compiler());
+        // the compiler's minor version at startup, its full version by
+        // hpx_tune --check only
+        at_startup("compiler", compiler_name_and_version());
+        f.add("compiler_full", compiler_full_version());
         at_startup("stdlib", hpx::boost_stdlib());
+
+        // the versions of the libraries the process has registered, each
+        // compared only where the profile has it too, as what a process
+        // registers depends on what it loaded; complete_version() registers
+        // the built-in ones (Boost, Hwloc) first
+        [[maybe_unused]] std::string const versions = hpx::complete_version();
+        for (config_registry::library_version const& library :
+            config_registry::get_library_versions())
+        {
+            // HPX itself is hpx_version
+            if (library.version == nullptr || library.name == "HPX")
+                continue;
+            std::string const key = library_key(library.name);
+            at_startup(key.c_str(), library.version());
+            for (fingerprint_entry& e : f.entries)
+            {
+                if (e.key == key)
+                    e.required = false;
+            }
+        }
         return f;
     }
 
@@ -158,9 +242,16 @@ namespace hpx::tuning {
         {
             // most entries are compared at startup, as the section's comment
             // says, and have no comment of their own; the others say so
-            char const* const reason = e.compared_at_startup ? "" :
-                e.compared ? "compared with the host by hpx_tune --check only" :
-                             "for information, not compared";
+            std::string reason;
+            if (!e.compared)
+                reason = "for information, not compared";
+            else if (!e.compared_at_startup)
+                reason = "compared with the host by hpx_tune --check only";
+            if (e.compared && !e.required)
+            {
+                reason += reason.empty() ? "compared only " : ", ";
+                reason += "where the host has it too";
+            }
             section.settings.push_back(
                 tuned_setting{std::string(fingerprint_section) + "." + e.key,
                     escape_expansions(e.value), reason, false});
@@ -179,6 +270,9 @@ namespace hpx::tuning {
             fingerprint_entry const* const p = profile.find(e.key);
             if (p == nullptr)
             {
+                // compared only where the profile has it too
+                if (!e.required)
+                    continue;
                 result.push_back(
                     e.key + ": not in the profile, here " + e.value);
             }

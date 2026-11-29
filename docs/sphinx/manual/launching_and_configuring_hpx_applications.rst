@@ -617,11 +617,14 @@ The ``hpx.tuning`` configuration section
 
 A file of tuned settings written by ``hpx_tune`` records what it was measured
 on in its section ``[hpx.tuning.fingerprint]``: the processor, the numbers of
-sockets, NUMA domains, cores and processing units, the operating system, and
-the version and build of |hpx|. At startup locality 0 compares these entries
-with the host it runs on, once for the application, except the host's name and
-the commit and build type of |hpx|, which only ``hpx_tune --check`` compares (a
-rebuild of the same version of |hpx| keeps the settings). If any of them
+sockets, NUMA domains, cores and processing units, the operating system, the
+version and build of |hpx|, the compiler, and the versions of the libraries
+|hpx| uses (Boost, hwloc, MPI, ...). At startup locality 0 compares these
+entries with the host it runs on, once for the application, except the host's
+name, the commit and build type of |hpx| and the compiler's full version, which
+only ``hpx_tune --check`` compares (a rebuild of the same version of |hpx|, or
+with a patch release of the compiler, keeps the settings); a library is
+compared only where both the file and the host have it. If any of them
 differs, it prints a warning to the standard error stream that lists the
 differences, and uses the settings anyway. The file also records the version
 of its format in ``hpx.tuning.file_version``.

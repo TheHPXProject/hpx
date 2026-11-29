@@ -19,9 +19,10 @@
 namespace hpx::tuning {
 
     /// The version of the files to_ini writes, written into each of them as
-    /// file_version in the section [hpx.tuning]. It goes up with each change
-    /// of what a file holds: a new section or entry, or an entry whose
-    /// meaning changes (the module's documentation lists the versions).
+    /// file_version in the section [hpx.tuning]. Once the format has
+    /// settled it goes up with each change of what a file holds: a new
+    /// section or entry, or an entry whose meaning changes (the module's
+    /// documentation lists the versions); until then it stays 1.
     HPX_CXX_CORE_EXPORT inline constexpr int file_version = 1;
 
     /// The configuration entry that holds a file's version.
