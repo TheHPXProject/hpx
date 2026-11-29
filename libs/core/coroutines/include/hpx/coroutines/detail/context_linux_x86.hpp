@@ -498,8 +498,13 @@ namespace hpx::threads::coroutines::detail::lx {
                 // freed, unless the thread still runs on it.
                 struct alt_stack
                 {
-                    alt_stack() noexcept
+                    void install() noexcept
                     {
+                        // allocated once per thread; after a failed valloc the
+                        // next context on this thread tries again
+                        if (stack.ss_sp != nullptr)
+                            return;
+
                         stack.ss_sp = valloc(SEGV_STACK_SIZE);
                         stack.ss_flags = 0;
                         stack.ss_size = SEGV_STACK_SIZE;
@@ -521,9 +526,10 @@ namespace hpx::threads::coroutines::detail::lx {
                         std::free(stack.ss_sp);
                     }
 
-                    stack_t stack;
+                    stack_t stack{};
                 };
-                thread_local alt_stack const segv_stack;
+                thread_local alt_stack segv_stack;
+                segv_stack.install();
 
                 std::memset(&action, '\0', sizeof(action));
                 // a second fault while printing the diagnostics ends the
