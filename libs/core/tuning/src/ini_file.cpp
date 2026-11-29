@@ -18,21 +18,31 @@ namespace hpx::tuning {
 
     namespace {
 
-        // the key as written in its section (see to_ini)
+        // the key as written in its section (see to_ini): HPX's ini reader
+        // takes a key without a dot as one of its section and a key with
+        // dots from the root, so a key is shortened only to a name without
+        // a dot, and is written in full otherwise
         std::string_view key_in_section(
-            std::string_view key, std::string_view const section) noexcept
+            std::string_view const key, std::string_view const section) noexcept
         {
-            if (key.size() > section.size() &&
-                key.substr(0, section.size()) == section &&
-                key[section.size()] == '.')
-            {
-                key.remove_prefix(section.size() + 1);
-                return key;
-            }
+            auto const without = [&](std::string_view const prefix) {
+                if (key.size() > prefix.size() &&
+                    key.substr(0, prefix.size()) == prefix &&
+                    key[prefix.size()] == '.')
+                {
+                    std::string_view const name = key.substr(prefix.size() + 1);
+                    if (name.find('.') == std::string_view::npos)
+                        return name;
+                }
+                return std::string_view();
+            };
 
-            constexpr std::string_view prefix = "hpx.";
-            if (key.substr(0, prefix.size()) == prefix)
-                key.remove_prefix(prefix.size());
+            // a key of the section itself
+            if (std::string_view const name = without(section); !name.empty())
+                return name;
+            // hpx.<name>, as the idle tuning sections hold it
+            if (std::string_view const name = without("hpx"); !name.empty())
+                return name;
             return key;
         }
 
@@ -42,7 +52,7 @@ namespace hpx::tuning {
         // HPX's ini reader cuts comments off with an expression that
         // recurses once per character, which overflows an HPX thread's stack
         // on lines of a few hundred characters.
-        void write_comment(std::ostringstream& os, std::string_view text)
+        void write_comment_line(std::ostringstream& os, std::string_view text)
         {
             std::string_view prefix = "# ";
             while (true)
@@ -63,6 +73,25 @@ namespace hpx::tuning {
                 if (text.empty())
                     return;
                 prefix = "#   ";
+            }
+        }
+
+        // A text with line breaks as one comment per line, so that every
+        // line written starts with '#'.
+        void write_comment(std::ostringstream& os, std::string_view text)
+        {
+            while (true)
+            {
+                std::size_t const end = text.find_first_of("\r\n");
+                write_comment_line(os, text.substr(0, end));
+                if (end == std::string_view::npos)
+                    return;
+                // "\r\n" is one line break
+                bool const crlf = text[end] == '\r' && end + 1 != text.size() &&
+                    text[end + 1] == '\n';
+                text.remove_prefix(end + (crlf ? 2 : 1));
+                if (text.empty())
+                    return;
             }
         }
     }    // namespace

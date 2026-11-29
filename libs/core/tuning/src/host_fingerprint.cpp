@@ -23,8 +23,10 @@ namespace hpx::tuning {
     namespace {
 
         // a value as HPX's ini reader gives it back: every '#' (the start of
-        // a comment there, which nothing escapes) written as "%23", and
-        // without the white space around it, which the reader drops
+        // a comment there, which nothing escapes) written as "%23", a line
+        // break inside it as a blank (the reader reads a value up to the
+        // end of its line), and without the white space around it, which
+        // the reader drops
         std::string normalized_value(std::string_view const value)
         {
             std::size_t const first = value.find_first_not_of(" \t\r\n");
@@ -38,6 +40,8 @@ namespace hpx::tuning {
             {
                 if (c == '#')
                     result += "%23";
+                else if (c == '\n' || c == '\r')
+                    result += ' ';
                 else
                     result += c;
             }
@@ -140,7 +144,8 @@ namespace hpx::tuning {
             section.settings.push_back(
                 tuned_setting{std::string(fingerprint_section) + "." + e.key,
                     escape_expansions(e.value),
-                    e.compared ? "compared with the host at startup" :
+                    e.compared ? "compared with the host when the file is "
+                                 "checked" :
                                  "for information, not compared",
                     false});
         }

@@ -17,9 +17,9 @@
 
 namespace hpx::tuning {
 
-    /// The summary of a series of repeated measurements of one quantity. A
-    /// rule compares medians and treats two values whose interquartile
-    /// ranges overlap as equal.
+    /// The summary of a series of repeated measurements of one quantity. The
+    /// idle rules use the median of a measurement and, for the times of the
+    /// workers of a pool, the p90.
     HPX_CXX_CORE_EXPORT struct summary
     {
         std::size_t count = 0;

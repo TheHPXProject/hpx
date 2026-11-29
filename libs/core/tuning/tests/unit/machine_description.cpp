@@ -21,7 +21,7 @@ int main()
 
     HPX_TEST_LT(std::size_t(0), m.cores);
     HPX_TEST_LTE(m.cores, m.pus);
-    HPX_TEST_LT(std::size_t(0), m.sockets);
+    // no socket count: hwloc reports none where it knows no packages
     HPX_TEST_LT(std::size_t(0), m.numa_domains);
 
     // whole domains, ascending, unique, the last one the whole machine

@@ -5,12 +5,15 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/config.hpp>
+#include <hpx/modules/ini.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/tuning.hpp>
 
 #include <hpx/hpx_main.hpp>
 
 #include <cstddef>
+#include <cstdio>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -135,6 +138,10 @@ void test_plain_sections()
         "hpx.parcel.tcp.enable", "1", "fastest for large messages", true});
     parcel.settings.push_back(tuning::tuned_setting{
         "hpx.parcel.bootstrap", "tcp", "the only parcelport", false});
+    // a reason over several lines
+    parcel.settings.push_back(
+        tuning::tuned_setting{"hpx.parcel.tcp.array_optimization", "0",
+            "first line\nsecond line\r\nthird line\n", false});
 
     tuning::tuning_row row;
     row.scheduler = "local-priority-fifo";
@@ -156,12 +163,34 @@ void test_plain_sections()
     // a key in its own section is written relative to it
     has("\n[hpx.parcel.tcp]\n"
         "# fastest for large messages (HPX's default)\nenable = 1\n");
-    // another key loses only the leading "hpx."
-    has("# the only parcelport\nparcel.bootstrap = tcp\n");
+    // a key of another section is written in full (the reader takes a
+    // key with dots from the root)
+    has("# the only parcelport\nhpx.parcel.bootstrap = tcp\n");
+    // every line of a reason is a comment line
+    has("# first line\n# second line\n# third line\narray_optimization = 0\n");
     // without comment lines the header isn't followed by an empty comment
     HPX_TEST_EQ(ini.find("#\n\n"), std::string::npos);
     // the sections in the given order
     HPX_TEST(ini.find("[hpx.idle_tuning.") < ini.find("[hpx.parcel.tcp]"));
+
+    // what HPX's ini reader makes of the file: every setting under its key
+    std::string const file = "tuning_table_plain_sections.ini";
+    {
+        std::ofstream out(file);
+        out << ini;
+    }
+    hpx::util::section read;
+    read.read(file);
+    std::remove(file.c_str());
+    HPX_TEST_EQ(read.get_entry("hpx.parcel.bootstrap", ""), std::string("tcp"));
+    HPX_TEST_EQ(read.get_entry("hpx.parcel.tcp.enable", ""), std::string("1"));
+    HPX_TEST_EQ(read.get_entry("hpx.parcel.tcp.array_optimization", ""),
+        std::string("0"));
+    HPX_TEST_EQ(read.get_entry("hpx.idle_tuning.local-priority-fifo.none.4."
+                               "min_idle_backoff_time",
+                    ""),
+        std::string("55"));
+    HPX_TEST(!read.has_section("parcel"));
 }
 
 int main()

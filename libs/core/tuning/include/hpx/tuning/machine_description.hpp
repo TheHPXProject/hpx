@@ -20,6 +20,7 @@ namespace hpx::tuning {
     /// The parts of the machine's topology the tuning rules depend on.
     HPX_CXX_CORE_EXPORT struct machine_description
     {
+        /// 0 where hwloc reports no packages
         std::size_t sockets = 0;
         std::size_t numa_domains = 0;
         std::size_t cores = 0;
