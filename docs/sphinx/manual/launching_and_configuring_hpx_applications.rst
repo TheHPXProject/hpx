@@ -745,7 +745,10 @@ default, which stands for the defaults compiled into |hpx|.
        data on that core fits its share of the cache of that level (the size
        of the cache above the first processing unit divided by the cores that
        share it). Empty by default: such data is copied at
-       ``copy_bytes_per_ns``.
+       ``copy_bytes_per_ns``. A level whose share isn't larger than that of
+       the level below it (a large private cache under the share of a shared
+       one) is left out: data that fits it fits the level below, at that
+       level's rate.
    * * ``hpx.task_size_chunk_size.copy_bytes_per_ns_memory``
      * The value of this property defines the number of bytes a core copies in
        a nanosecond, from ``1`` up to ``4096``, if the loop's data on that core

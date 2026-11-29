@@ -206,6 +206,15 @@ namespace {
         };
         check_split(copy, 1, count);
 
+        // fill through for_each's wrapper, which passes the bytes on: 8
+        // bytes at 4 bytes per ns take 1 ns, 4 cores of 1000 (at the
+        // default rate, 0.25 ns, one core)
+        exd::set_memory_rates({{any_footprint, 4}});
+        check_split(
+            [&](auto& policy) { hpx::fill(policy, c.begin(), c.end(), 4.0); },
+            4, 1000);
+        HPX_TEST_EQ(c[0], 4.0);
+
         // A copy whose share per core fits a fast level although the whole
         // loop doesn't: 100000 doubles (1.6 MB) on one core at 8 bytes per
         // ns (1 ns per element) need 100 cores of 1000 (1 us), each core's
@@ -281,8 +290,11 @@ namespace {
             },
             1, count);
 
-        test_byte_rates();
+        // test_memory_rates checks the rate from the configuration first and
+        // clears the rates at its end, so that test_byte_rates sees
+        // copy_bytes_per_ns for every footprint, whatever the caches
         test_memory_rates();
+        test_byte_rates();
 
         return hpx::local::finalize();
     }

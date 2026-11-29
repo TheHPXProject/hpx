@@ -748,7 +748,11 @@ namespace hpx {
         // level (the cache above the first processing unit, divided by the
         // cores that share it) and for data in memory; a level without a
         // configured rate takes copy_bytes_per_ns. Without any of these
-        // entries, copy_bytes_per_ns is the only rate.
+        // entries, copy_bytes_per_ns is the only rate. The rows grow with the
+        // level: a level whose share isn't larger than that of the row before
+        // it (a large private L2 under the share of an L3) is left out, as
+        // get_copy_bytes_per_ns would never pick it; data that fits it fits
+        // the level before it, at that level's rate.
         void configure_memory_rates(hpx::util::runtime_configuration const& cfg)
         {
             auto const level_rate = [&](char const* key) {
@@ -778,9 +782,12 @@ namespace hpx {
                         topo.get_cache_info(0, level);
                     if (info.size == 0 || info.cores == 0)
                         continue;
+                    std::size_t const share = info.size / info.cores;
+                    if (!rates.empty() && share <= rates.back().bytes_per_core)
+                        continue;
                     std::size_t const rate = level_rates[level - 1];
-                    rates.push_back({info.size / info.cores,
-                        rate != 0 ? rate : copy_bytes_per_ns});
+                    rates.push_back(
+                        {share, rate != 0 ? rate : copy_bytes_per_ns});
                 }
                 rates.push_back({(std::numeric_limits<std::size_t>::max)(),
                     memory_rate != 0 ? memory_rate : copy_bytes_per_ns});

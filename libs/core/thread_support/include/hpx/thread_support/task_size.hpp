@@ -134,24 +134,12 @@ namespace hpx::threads {
     /// writes if its time follows from them (the library's operations on
     /// builtin elements), zero otherwise: task_size_chunk_size then takes the
     /// time from the rate at which a core moves the loop's data (see
-    /// get_copy_bytes_per_ns).
+    /// get_copy_bytes_per_ns). An aggregate: the members not given keep
+    /// their defaults (task_size_and_time{size, time}).
     HPX_CXX_CORE_EXPORT struct task_size_and_time
     {
-        constexpr task_size_and_time() noexcept = default;
-
-        // not from a size alone, so that a size doesn't convert to it
-        constexpr task_size_and_time(task_size const size_,
-            hpx::chrono::picoseconds const time_, std::size_t const bytes_ = 0,
-            float const factor_ = 0.f) noexcept
-          : size(size_)
-          , time(time_)
-          , bytes(bytes_)
-          , factor(factor_)
-        {
-        }
-
         task_size size = task_size::unknown;
-        hpx::chrono::picoseconds time{0};
+        hpx::chrono::picoseconds time = hpx::chrono::picoseconds(0);
         std::size_t bytes = 0;
 
         // For an iteration that calls a function on elements it reads and
