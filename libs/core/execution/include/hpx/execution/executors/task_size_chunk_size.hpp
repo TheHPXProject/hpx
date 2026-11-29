@@ -105,7 +105,8 @@ namespace hpx::execution::experimental {
                 float const factor =
                     hpx::traits::get_task_bytes_factor<std::decay_t<F>>::call(
                         f);
-                auto const floor = detail::get_min_iteration_time_ps();
+                auto const floor = static_cast<hpx::chrono::picoseconds::rep>(
+                    detail::get_min_iteration_time_ps());
                 auto const time_for = [bytes, factor, floor](
                                           std::size_t const footprint) {
                     std::size_t const rate =
@@ -119,10 +120,9 @@ namespace hpx::execution::experimental {
                     }
                     return hpx::chrono::picoseconds(
                         static_cast<hpx::chrono::picoseconds::rep>(
-                            static_cast<double>(factor) *
+                            std::llround(static_cast<double>(factor) *
                                 static_cast<double>(
-                                    (std::max) (of_bytes, floor)) +
-                            0.5));
+                                    (std::max) (of_bytes, floor)))));
                 };
 
                 // the whole loop on one core decides whether it runs on more

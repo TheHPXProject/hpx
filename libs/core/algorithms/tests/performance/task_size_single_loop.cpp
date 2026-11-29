@@ -252,7 +252,8 @@ namespace {
     }
 
     // writes the given ranges with all workers, worker i the block that
-    // worker workers - 1 - i reads in a loop of all of them
+    // worker workers - 1 - i reads in a loop of all of them; gives the coin
+    // its values back as well (see restore)
     template <typename Exec>
     void write_foreign(Exec& exec, std::size_t const workers, data& d)
     {
@@ -273,6 +274,8 @@ namespace {
                     d.chars_a.begin() + first, d.chars_a.begin() + last, 'a');
                 std::fill(
                     d.chars_b.begin() + first, d.chars_b.begin() + last, 'a');
+                std::copy(d.values_coin.begin() + first,
+                    d.values_coin.begin() + last, d.coin.begin() + first);
             });
     }
 
@@ -506,21 +509,25 @@ namespace {
         {
             for (shape_times& shape : shapes)
             {
+                // a loop that changes its input gets its values back before
+                // the data is placed, so that the timed loop reads them where
+                // the placement put them
                 switch (where)
                 {
                 case placement::warm:
                     restore(name, d);
                     shape.run(d);
+                    restore(name, d);
                     break;
                 case placement::foreign:
                     write_foreign(exec, workers, d);
                     break;
                 case placement::cold:
+                    restore(name, d);
                     evict(exec, workers, buffer, ++value);
                     break;
                 }
 
-                restore(name, d);
                 // a pause before the loop, for instance longer than the
                 // workers of the suspending fork-join executor spin
                 if (cfg.pause.count() > 0)
@@ -662,6 +669,8 @@ namespace {
                     // warm: the same loop on the same core first
                     run_loop(name, one_core, d);
                     restore(name, d);
+                    if (cfg.pause.count() > 0)
+                        hpx::this_thread::sleep_for(cfg.pause);
                     auto const t0 = std::chrono::steady_clock::now();
                     run_loop(name, one_core, d);
                     times.push_back(std::chrono::duration<double, std::nano>(
@@ -714,9 +723,11 @@ namespace {
 
 int hpx_main(hpx::program_options::variables_map& vm)
 {
+    // at least one sample per case, for its median
     config const cfg{
         std::chrono::milliseconds(vm["time_per_case_ms"].as<int>()),
-        vm["min_reps"].as<std::size_t>(), vm["max_reps"].as<std::size_t>(),
+        (std::max) (vm["min_reps"].as<std::size_t>(), std::size_t(1)),
+        vm["max_reps"].as<std::size_t>(),
         vm["evict_mb"].as<std::size_t>() << 20,
         std::chrono::milliseconds(vm["warmup_ms"].as<int>()),
         std::chrono::microseconds(vm["pause_us"].as<int>())};
@@ -724,7 +735,17 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::vector<std::string> const loops = split(vm["loops"].as<std::string>());
     std::vector<std::size_t> sizes;
     for (std::string const& s : split(vm["elements"].as<std::string>()))
-        sizes.push_back(static_cast<std::size_t>(std::stoull(s)));
+    {
+        // min_element and its kind dereference their result
+        auto const elements = static_cast<std::size_t>(std::stoull(s));
+        if (elements == 0)
+        {
+            std::cerr << "the numbers of elements must be positive"
+                      << std::endl;
+            return hpx::local::finalize();
+        }
+        sizes.push_back(elements);
+    }
     std::vector<placement> placements;
     for (std::string const& s : split(vm["placements"].as<std::string>()))
     {
@@ -800,7 +821,7 @@ int main(int argc, char* argv[])
             "time to repeat each loop and shape for, in milliseconds "
             "(default: 100)")
         ("min_reps", value<std::size_t>()->default_value(5),
-            "minimal number of repetitions (default: 5)")
+            "minimal number of repetitions, at least 1 (default: 5)")
         ("max_reps", value<std::size_t>()->default_value(200),
             "maximal number of repetitions (default: 200)")
         ("spin_us", value<int>()->default_value(-1),
