@@ -41,7 +41,13 @@ add_hpx_module(
   SOURCES ${tuning_sources}
   HEADERS ${tuning_headers}
   COMPAT_HEADERS ${tuning_compat_headers}
-  MODULE_DEPENDENCIES hpx_config hpx_format hpx_ini hpx_threading_base
-                      hpx_topology hpx_version
+  MODULE_DEPENDENCIES
+    hpx_config
+    hpx_config_registry
+    hpx_format
+    hpx_ini
+    hpx_threading_base
+    hpx_topology
+    hpx_version
   CMAKE_SUBDIRS examples tests
 )

@@ -336,8 +336,9 @@ and any other key in full (``hpx.parcel.bootstrap`` in the section
 ``hpx.<name>`` under the row's section, so that ``hpx.min_idle_backoff_time``
 is written as ``min_idle_backoff_time`` in its idle tuning section.
 
-The version of a file goes up with each change of what a file holds: a new
-section or entry, or an entry whose meaning changes. ``file_version_warning``
+Once the format of the files has settled, their version goes up with each
+change of what a file holds: a new section or entry, or an entry whose meaning
+changes; until then it stays 1, whatever the areas add. ``file_version_warning``
 gives the warning the runtime prints at startup, on locality 0, if a file is
 newer than this |hpx| knows (what it doesn't know of the file is ignored) or
 its version isn't a number; a file without a version, written before files
@@ -368,6 +369,7 @@ used on another machine can be recognized:
         std::string value;
         bool compared = true;   // false: for information only
         bool compared_at_startup = false;   // false: by hpx_tune --check only
+        bool required = true;   // false: compared only where both have it
     };
 
     struct host_fingerprint
@@ -395,13 +397,21 @@ used on another machine can be recognized:
 profile is for the hosts of a partition), ``cpu_model``, ``architecture``,
 ``sockets``, ``numa_domains``, ``cores``, ``pus``, ``os_name``,
 ``os_release``, ``os_version`` (from the topology, that is from hwloc),
-``hpx_version``, ``hpx_commit``, ``hpx_build_type``, ``compiler`` and
-``stdlib`` (from |hpx|'s version). ``hpx_commit`` and ``hpx_build_type`` are
-compared by ``hpx_tune --check`` only, not at startup, as a rebuild of the same
-version of |hpx| keeps its tuned settings; the other core entries are compared
-at startup too. The entries of an area are compared by ``hpx_tune --check``
-only (the default of ``add``), as the runtime can't describe them. Other tuning areas append their own
-entries with ``add``, their keys starting with the area's name
+``hpx_version``, ``hpx_commit``, ``hpx_build_type``, ``compiler`` (its name and
+major and minor version, for instance ``GNU C++ 14.2``), ``compiler_full`` (its
+full version, for MSVC with the build number), ``stdlib`` (from |hpx|'s
+version), and ``library_<name>`` for each library whose version the process
+has registered with ``hpx::config_registry`` (``library_boost``,
+``library_hwloc``, ``library_mpi``, ...; the version of the library the process
+loaded; |hpx| itself is ``hpx_version``). ``hpx_commit``, ``hpx_build_type``
+and ``compiler_full`` are compared by ``hpx_tune --check`` only, not at
+startup, as a rebuild of the same version of |hpx|, or with a patch release of
+the compiler, keeps its tuned settings; the other core entries are compared at
+startup too. A library's entry is compared only where the profile has it too
+(``required`` is false), as which libraries a process registers depends on
+what it loaded. The entries of an area are compared by ``hpx_tune --check``
+only (the default of ``add``), as the runtime can't describe them. Other
+tuning areas append their own entries with ``add``, their keys starting with the area's name
 (``parcel_conduits``). Keys are single words with underscores, since a dot
 would read as a further section level in an ini file. A value is stored as |hpx|'s
 ini reader reads it back: without leading and trailing white space, with

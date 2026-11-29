@@ -42,6 +42,10 @@ namespace hpx::tuning {
         /// version keeps the tuned settings valid); false for an area's
         /// entries, which only hpx_tune --check compares
         bool compared_at_startup = false;
+        /// whether a host that has the entry and a profile that lacks it
+        /// differ (false for what depends on what a process loaded, such as
+        /// a library's version: compared only where both have it)
+        bool required = true;
     };
 
     /// The fingerprint of a host: an ordered list of entries with unique
@@ -77,8 +81,13 @@ namespace hpx::tuning {
     /// HPX's version: host_name (not compared), cpu_model, architecture,
     /// sockets, numa_domains, cores, pus, os_name, os_release, os_version,
     /// hpx_version, hpx_commit and hpx_build_type (both compared by
-    /// hpx_tune --check only), compiler, stdlib. Values that aren't known
-    /// are empty.
+    /// hpx_tune --check only), compiler (its name and major and minor
+    /// version), compiler_full (its full version, compared by hpx_tune
+    /// --check only), stdlib, and library_<name> for each library whose
+    /// version the process has registered (hpx::config_registry, the
+    /// loaded library's version; HPX itself is hpx_version), compared
+    /// only where the profile has it too. Values that aren't known are
+    /// empty.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT host_fingerprint describe_host(
         threads::topology const& topo);
 
@@ -97,8 +106,8 @@ namespace hpx::tuning {
     /// The entries in which a profile's fingerprint and this host's differ,
     /// one line each ("cpu_model: <profile's value>, here <this host's>"):
     /// the compared entries of this host whose value differs or that the
-    /// profile lacks, and the compared entries of the profile that this host
-    /// lacks. Empty if they agree.
+    /// profile lacks (if they are required), and the compared entries of
+    /// the profile that this host lacks. Empty if they agree.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::string> mismatches(
         host_fingerprint const& profile, host_fingerprint const& here);
 

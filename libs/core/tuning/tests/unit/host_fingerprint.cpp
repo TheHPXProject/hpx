@@ -12,6 +12,7 @@
 
 #include <hpx/hpx_main.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <fstream>
@@ -56,10 +57,27 @@ void test_describe_host()
     for (char const* key : {"host_name", "cpu_model", "architecture", "sockets",
              "numa_domains", "cores", "pus", "os_name", "os_release",
              "os_version", "hpx_version", "hpx_commit", "hpx_build_type",
-             "compiler", "stdlib"})
+             "compiler", "compiler_full", "stdlib",
+             // the libraries every build registers (HPX is hpx_version)
+             "library_boost", "library_hwloc"})
     {
         HPX_TEST_MSG(f.find(key) != nullptr, key);
     }
+    HPX_TEST(f.find("library_hpx") == nullptr);
+
+    // the compiler's name with its major and minor version only, as
+    // "GNU C++ 14.2", "Clang 22.1" or "Microsoft Visual C++ 19.44"
+    std::string const compiler = f.find("compiler")->value;
+    std::string const version = compiler.substr(compiler.rfind(' ') + 1);
+    HPX_TEST_MSG(version.find('.') != std::string::npos &&
+            version.find('.') == version.rfind('.') &&
+            version.find_first_not_of("0123456789.") == std::string::npos,
+        compiler.c_str());
+    HPX_TEST(!f.find("compiler_full")->value.empty());
+
+    // a library is compared only where the profile has it too
+    for (tuning::fingerprint_entry const& e : f.entries)
+        HPX_TEST_EQ(e.required, e.key.rfind("library_", 0) != 0);
 
     // what every machine has
     HPX_TEST(!f.find("cores")->value.empty() && f.find("cores")->value != "0");
@@ -73,7 +91,7 @@ void test_describe_host()
     {
         HPX_TEST_EQ(e.compared_at_startup,
             e.key != "host_name" && e.key != "hpx_commit" &&
-                e.key != "hpx_build_type");
+                e.key != "hpx_build_type" && e.key != "compiler_full");
     }
 
     // an entry that isn't compared isn't compared at startup either
@@ -190,6 +208,25 @@ void test_mismatches()
     HPX_TEST_EQ(m[0], std::string("cores: 64, here 32"));
     HPX_TEST_EQ(m[1], std::string("hpx_commit: not in the profile, here abc"));
     HPX_TEST_EQ(m[2], std::string("parcel_conduits: ucx, not here"));
+
+    // an entry that isn't required (a library's version) is compared only
+    // where the profile has it too
+    tuning::host_fingerprint with_library = here;
+    with_library.add("library_mpi", "Open MPI v5.0.10", true, true);
+    with_library.entries.back().required = false;
+    HPX_TEST_EQ(tuning::mismatches(profile, with_library).size(), m.size());
+    tuning::host_fingerprint profile_with_library = profile;
+    profile_with_library.add("library_mpi", "Open MPI v5.0.9");
+    std::vector<std::string> const lm =
+        tuning::mismatches(profile_with_library, with_library);
+    HPX_TEST_EQ(lm.size(), m.size() + 1);
+    HPX_TEST(std::find(lm.begin(), lm.end(),
+                 std::string("library_mpi: Open MPI v5.0.9, here Open MPI "
+                             "v5.0.10")) != lm.end());
+
+    // its comment in the file says so
+    HPX_TEST_EQ(tuning::to_section(with_library).settings.back().reason,
+        std::string("compared only where the host has it too"));
 }
 
 // the fingerprint of a configuration, and the warning the runtime prints
