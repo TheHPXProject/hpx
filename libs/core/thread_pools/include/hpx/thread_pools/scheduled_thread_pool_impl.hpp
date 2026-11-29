@@ -174,6 +174,16 @@ namespace hpx::threads::detail {
     template <typename Scheduler>
     bool scheduled_thread_pool<Scheduler>::is_busy()
     {
+        // After a fatal error (see report_error) all workers leave their
+        // scheduling loops without running the threads that are left. Nothing
+        // will run those threads any more, so waiting for them would never
+        // end.
+        if (sched_->Scheduler::get_minmax_state().first >=
+            hpx::state::terminating)
+        {
+            return false;
+        }
+
         // If we are currently on an HPX thread, which runs on the current pool,
         // we ignore it for the purposes of checking if the pool is busy (i.e.
         // this returns true only if there is *other* work left on this pool).
