@@ -592,9 +592,32 @@ namespace hpx::ranges {
             hpx::detail::tag_parallel_algorithm<count_t>>;
         using base_type::operator();
 
+        // The overloads below take a list-initialized value. They pass on
+        // exactly the arguments of the call (the projection with its value
+        // category, and no projection when the call has none), so that a
+        // customization written for the same call is still found.
+
         /// \brief Supports list-initialized values in policy iterator calls.
         template <typename ExPolicy, typename Iter, typename Sent,
-            typename Proj = hpx::identity,
+            typename T = std::iter_value_t<Iter>>
+            requires(parallel::detail::algorithm_value_argument<ExPolicy, T> &&
+                hpx::is_execution_policy_v<ExPolicy> &&
+                std::random_access_iterator<Iter> &&
+                std::sized_sentinel_for<Sent, Iter> &&
+                requires(ExPolicy&& policy, Iter first, Sent last, T&& value) {
+                    invoke_default(HPX_FORWARD(ExPolicy, policy), first, last,
+                        HPX_FORWARD(T, value));
+                })
+        decltype(auto) operator()(
+            ExPolicy&& policy, Iter first, Sent last, T&& value) const
+        {
+            return base_type::operator()(HPX_FORWARD(ExPolicy, policy), first,
+                last, HPX_FORWARD(T, value));
+        }
+
+        /// \brief Supports list-initialized values in policy iterator calls.
+        template <typename ExPolicy, typename Iter, typename Sent,
+            typename Proj,
             typename T = std::remove_cvref_t<
                 std::invoke_result_t<Proj&, std::iter_value_t<Iter>&>>>
             requires(parallel::detail::algorithm_value_argument<ExPolicy, T> &&
@@ -602,36 +625,53 @@ namespace hpx::ranges {
                 std::random_access_iterator<Iter> &&
                 std::sized_sentinel_for<Sent, Iter> &&
                 requires(ExPolicy&& policy, Iter first, Sent last, T&& value,
-                    Proj proj) {
+                    Proj&& proj) {
                     invoke_default(HPX_FORWARD(ExPolicy, policy), first, last,
-                        HPX_FORWARD(T, value), HPX_MOVE(proj));
+                        HPX_FORWARD(T, value), HPX_FORWARD(Proj, proj));
                 })
         decltype(auto) operator()(ExPolicy&& policy, Iter first, Sent last,
-            T&& value, Proj proj = Proj()) const
+            T&& value, Proj&& proj) const
         {
             return base_type::operator()(HPX_FORWARD(ExPolicy, policy), first,
-                last, HPX_FORWARD(T, value), HPX_MOVE(proj));
+                last, HPX_FORWARD(T, value), HPX_FORWARD(Proj, proj));
         }
 
         /// \brief Supports list-initialized values in policy range calls.
         template <typename ExPolicy, typename Rng,
-            typename Proj = hpx::identity,
+            typename T = std::ranges::range_value_t<Rng>>
+            requires(parallel::detail::algorithm_value_argument<ExPolicy, T> &&
+                hpx::is_execution_policy_v<ExPolicy> &&
+                std::ranges::random_access_range<Rng> &&
+                std::ranges::sized_range<Rng> &&
+                requires(ExPolicy&& policy, Rng&& rng, T&& value) {
+                    invoke_default(HPX_FORWARD(ExPolicy, policy),
+                        HPX_FORWARD(Rng, rng), HPX_FORWARD(T, value));
+                })
+        decltype(auto) operator()(ExPolicy&& policy, Rng&& rng, T&& value) const
+        {
+            return base_type::operator()(HPX_FORWARD(ExPolicy, policy),
+                HPX_FORWARD(Rng, rng), HPX_FORWARD(T, value));
+        }
+
+        /// \brief Supports list-initialized values in policy range calls.
+        template <typename ExPolicy, typename Rng, typename Proj,
             typename T = std::remove_cvref_t<
                 std::invoke_result_t<Proj&, std::ranges::range_value_t<Rng>&>>>
             requires(parallel::detail::algorithm_value_argument<ExPolicy, T> &&
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::ranges::random_access_range<Rng> &&
                 std::ranges::sized_range<Rng> &&
-                requires(ExPolicy&& policy, Rng&& rng, T&& value, Proj proj) {
+                requires(ExPolicy&& policy, Rng&& rng, T&& value, Proj&& proj) {
                     invoke_default(HPX_FORWARD(ExPolicy, policy),
                         HPX_FORWARD(Rng, rng), HPX_FORWARD(T, value),
-                        HPX_MOVE(proj));
+                        HPX_FORWARD(Proj, proj));
                 })
         decltype(auto) operator()(
-            ExPolicy&& policy, Rng&& rng, T&& value, Proj proj = Proj()) const
+            ExPolicy&& policy, Rng&& rng, T&& value, Proj&& proj) const
         {
             return base_type::operator()(HPX_FORWARD(ExPolicy, policy),
-                HPX_FORWARD(Rng, rng), HPX_FORWARD(T, value), HPX_MOVE(proj));
+                HPX_FORWARD(Rng, rng), HPX_FORWARD(T, value),
+                HPX_FORWARD(Proj, proj));
         }
     } count{};
 
