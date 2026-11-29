@@ -250,6 +250,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/iterator_helpers.hpp
       hpx/parallel/datapar/lexicographical_compare.hpp
       hpx/parallel/datapar/loop.hpp
+      hpx/parallel/datapar/merge.hpp
       hpx/parallel/datapar/mismatch.hpp
       hpx/parallel/datapar/reduce.hpp
       hpx/parallel/datapar/replace.hpp
@@ -284,6 +285,7 @@ add_hpx_module(
   ADD_TO_GLOBAL_HEADER
     "hpx/parallel/util/detail/chunk_size.hpp"
     "hpx/parallel/util/detail/chunk_size_iterator.hpp"
+    "hpx/parallel/util/detail/handle_local_exceptions.hpp"
     "hpx/parallel/util/detail/handle_remote_exceptions.hpp"
   SOURCES ${algorithms_sources}
   MODULE_DEPENDENCIES

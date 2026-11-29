@@ -13,6 +13,7 @@
 #include <hpx/config.hpp>
 #include <hpx/execution/detail/task_size_chunk_size_defaults.hpp>
 #include <hpx/execution/executors/execution_parameters.hpp>
+#include <hpx/execution/executors/get_min_chunk_time.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/serialization.hpp>
@@ -21,6 +22,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <type_traits>
 #include <utility>
 
@@ -50,7 +53,10 @@ namespace hpx::execution::experimental {
         ///       microseconds) and \a hpx.task_size_chunk_size.chunks_per_core.
         ///       The defaults are read when a loop is chunked, so an object
         ///       created before the runtime has started (for instance as part
-        ///       of a global execution policy) uses the configured ones.
+        ///       of a global execution policy) uses the configured ones. An
+        ///       executor can ask for a minimal run time of its own (see
+        ///       \a hpx::execution::experimental::get_min_chunk_time), which
+        ///       replaces the default one for its loops.
         ///
         constexpr task_size_chunk_size() noexcept = default;
 
@@ -74,12 +80,19 @@ namespace hpx::execution::experimental {
         // from the task size of the loop body.
         using uses_task_size = std::true_type;
 
-        // The run time of one iteration as given by the size of the loop body,
-        // f is not invoked. null_duration if the size is not known.
+        // The run time of one iteration as given by the loop body: its time
+        // if it gives one (see hpx::timed_task), else the time its size
+        // stands for; f is not invoked. null_duration if neither is known.
         template <typename Executor, typename F>
         static hpx::chrono::steady_duration measure_iteration(
             Executor&&, F&& f, std::size_t) noexcept
         {
+            if (auto const time =
+                    hpx::traits::get_task_time<std::decay_t<F>>::call(f);
+                time.count() > 0)
+            {
+                return time;
+            }
             auto const size =
                 hpx::traits::get_task_size<std::decay_t<F>>::call(f);
             if (size == hpx::threads::task_size::unknown)
@@ -105,15 +118,16 @@ namespace hpx::execution::experimental {
             {
                 return available_pus;
             }
-            auto const per_iteration = iteration_duration.value();
+            // in picoseconds: an iteration may run for less than a
+            // nanosecond
+            auto const per_iteration = iteration_duration.as_picoseconds();
 
             // the iterations one core needs, computed without multiplying by
             // count, which could overflow
-            auto const [min_chunk_time, chunks_per_core] = get_values();
-            auto const per_core =
-                min_chunk_time * static_cast<rep>(chunks_per_core);
-            auto const iterations_per_core =
-                static_cast<std::size_t>(per_core / per_iteration);
+            auto const [min_chunk_time, chunks_per_core] = get_values(exec);
+            std::size_t const iterations_per_core = scaled_quotient(
+                to_picoseconds(min_chunk_time).count(),
+                static_cast<ps_rep>(chunks_per_core), per_iteration.count());
             std::size_t const cores =
                 iterations_per_core == 0 ? count : count / iterations_per_core;
             return std::clamp(cores, std::size_t(1),
@@ -122,7 +136,7 @@ namespace hpx::execution::experimental {
 
         // chunks_per_core chunks per core, none shorter than min_chunk_time.
         template <typename Executor>
-        std::size_t get_chunk_size(Executor&&,
+        std::size_t get_chunk_size(Executor&& exec,
             hpx::chrono::steady_duration const& iteration_duration,
             std::size_t const cores, std::size_t const count) const noexcept
         {
@@ -130,7 +144,7 @@ namespace hpx::execution::experimental {
             {
                 return 0;    // use the default
             }
-            auto const per_iteration = iteration_duration.value();
+            auto const per_iteration = iteration_duration.as_picoseconds();
 
             // a single core runs the whole loop as one chunk, on the calling
             // thread
@@ -139,14 +153,19 @@ namespace hpx::execution::experimental {
                 return count;
             }
 
-            auto const [min_chunk_time, chunks_per_core] = get_values();
+            auto const [min_chunk_time, chunks_per_core] = get_values(exec);
             std::size_t const num_chunks =
                 chunks_per_core * (std::max) (cores, std::size_t(1));
             std::size_t const balanced = (count + num_chunks - 1) / num_chunks;
 
             // iterations that run for at least min_chunk_time, rounding up
-            auto const min_iterations = static_cast<std::size_t>(
-                (min_chunk_time + per_iteration - duration(1)) / per_iteration);
+            // (without adding to the times, which can be the largest number
+            // of picoseconds)
+            auto const min_time = to_picoseconds(min_chunk_time);
+            auto const min_iterations =
+                static_cast<std::size_t>(min_time / per_iteration) +
+                (min_time % per_iteration != hpx::chrono::picoseconds(0) ? 1 :
+                                                                           0);
 
             return (std::min) (count, (std::max) (balanced, min_iterations));
         }
@@ -156,23 +175,78 @@ namespace hpx::execution::experimental {
         /// \cond NOINTERNAL
         using duration = hpx::chrono::steady_clock::duration;
         using rep = duration::rep;
+        using ps_rep = hpx::chrono::picoseconds::rep;
+
+        // the minimal run time of a chunk in picoseconds, saturated at the
+        // largest number of them (about 106 days)
+        static constexpr hpx::chrono::picoseconds to_picoseconds(
+            duration const& time) noexcept
+        {
+            return hpx::chrono::steady_duration(time).as_picoseconds();
+        }
+
+        // total * factor / part, rounded down, for a total and a factor of at
+        // least zero and a positive part, without forming total * factor,
+        // which can exceed the range of picoseconds (a minimal chunk time of
+        // hours and 1024 chunks per core); saturated at the largest
+        // std::size_t
+        static constexpr std::size_t scaled_quotient(
+            ps_rep const total, ps_rep const factor, ps_rep const part) noexcept
+        {
+            constexpr ps_rep max = (std::numeric_limits<ps_rep>::max)();
+            if (part <= 0)
+            {
+                return (std::numeric_limits<std::size_t>::max)();
+            }
+            ps_rep const quotient = total / part;
+            ps_rep const remainder = total % part;
+            if (factor != 0 && quotient > max / factor)
+            {
+                return (std::numeric_limits<std::size_t>::max)();
+            }
+            // remainder < part, so remainder * factor / part < factor
+            ps_rep const extra = remainder <= max / (factor == 0 ? 1 : factor) ?
+                remainder * factor / part :
+                static_cast<ps_rep>(static_cast<long double>(remainder) *
+                    static_cast<long double>(factor) /
+                    static_cast<long double>(part));
+            // the sum fits in 64 unsigned bits (quotient * factor and extra
+            // are at most the largest ps_rep), but not always in ps_rep
+            std::uint64_t const result =
+                static_cast<std::uint64_t>(quotient * factor) +
+                static_cast<std::uint64_t>(extra);
+            if constexpr (sizeof(std::size_t) < sizeof(std::uint64_t))
+            {
+                if (result > (std::numeric_limits<std::size_t>::max)())
+                {
+                    return (std::numeric_limits<std::size_t>::max)();
+                }
+            }
+            return static_cast<std::size_t>(result);
+        }
 
         // The minimal run time of a chunk and the number of chunks per core,
-        // the current defaults for the ones that were not given.
-        std::pair<duration, std::size_t> get_values() const noexcept
+        // for the ones that were not given the executor's minimal run time
+        // (the current default unless it asks for another one) and the
+        // current default number of chunks per core.
+        template <typename Executor>
+        std::pair<duration, std::size_t> get_values(
+            Executor const& exec) const noexcept
         {
             if (min_chunk_time_ >= duration::zero() && chunks_per_core_ != 0)
             {
                 return {min_chunk_time_, chunks_per_core_};
             }
 
-            auto const defaults = detail::get_task_size_chunk_size_defaults();
             return {min_chunk_time_ >= duration::zero() ?
                     min_chunk_time_ :
-                    hpx::chrono::steady_duration(defaults.min_chunk_time)
+                    hpx::chrono::steady_duration(
+                        hpx::execution::experimental::get_min_chunk_time(exec))
                         .value(),
-                chunks_per_core_ != 0 ? chunks_per_core_ :
-                                        defaults.chunks_per_core};
+                chunks_per_core_ != 0 ?
+                    chunks_per_core_ :
+                    detail::get_task_size_chunk_size_defaults()
+                        .chunks_per_core};
         }
 
         friend class hpx::serialization::access;
