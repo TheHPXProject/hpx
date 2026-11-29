@@ -883,6 +883,7 @@ namespace hpx {
                 pending->cond.wait_for(l, std::chrono::seconds(2),
                     [&] { return pending->count == 0; });
             }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
             catch (...)
             {
                 // this runs while reporting an error, don't add another
