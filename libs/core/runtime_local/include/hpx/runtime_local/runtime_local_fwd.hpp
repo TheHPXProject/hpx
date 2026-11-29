@@ -113,7 +113,12 @@ namespace hpx {
     /// \brief Test if HPX runs in fault-tolerant mode
     ///
     /// This function returns whether the runtime system is running
-    /// in fault-tolerant mode
+    /// in fault-tolerant mode: the setting of the runtime's configuration
+    /// (see util::runtime_configuration::tolerate_node_faults), which is
+    /// hpx.enable_fault_tolerance unless the application has changed it.
+    /// Always false if HPX was built without fault tolerance
+    /// (HPX_WITH_FAULT_TOLERANCE and HPX_WITH_SUPERVISION off) or if no
+    /// runtime is running.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT bool tolerate_node_faults();
 
     ///////////////////////////////////////////////////////////////////////////

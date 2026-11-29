@@ -1202,7 +1202,14 @@ namespace hpx {
     bool tolerate_node_faults()
     {
 #if defined(HPX_HAVE_FAULT_TOLERANCE)
-        return hpx::get_config_entry("hpx.enable_fault_tolerance", "0") != "0";
+        // the runtime's setting: hpx.enable_fault_tolerance, unless the
+        // application has set it with
+        // runtime_configuration::tolerate_node_faults(bool)
+        if (runtime* rt = get_runtime_ptr(); rt != nullptr)
+        {
+            return rt->get_config().tolerate_node_faults();
+        }
+        return false;
 #else
         return false;
 #endif
