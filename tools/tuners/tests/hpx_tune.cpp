@@ -40,6 +40,8 @@
 
 namespace {
 
+    using hpx_tune::in_quotes;
+
     // the two runs of the tool: its defaults, and an explicit configuration
     // and pool size
     std::string const default_file =
@@ -59,12 +61,11 @@ namespace {
     // run hpx_tune with the given arguments, return its exit code
     int run_tool(std::string const& arguments)
     {
-        std::string command =
-            "\"" + std::string(HPX_TUNE_EXECUTABLE) + "\" " + arguments;
+        std::string command = in_quotes(HPX_TUNE_EXECUTABLE) + ' ' + arguments;
 #if defined(_WIN32)
         // cmd.exe drops the first and the last quote of a command that
         // starts with one
-        command = "\"" + command + "\"";
+        command = in_quotes(command);
 #endif
         std::cout << "running: " << command << std::endl;
         return std::system(command.c_str());
@@ -170,24 +171,27 @@ namespace {
     {
         std::string const json = read_file(report_file);
         HPX_TEST_EQ(
-            json.find("{\"hpx_tune\": " +
+            json.find(R"({"hpx_tune": )" +
                 hpx::tuning::json_string(hpx::full_version_as_string()) +
-                ", \"written\": "),
+                R"(, "written": )"),
             std::string::size_type(0));
-        HPX_TEST(json.find(", \"fingerprint\": {\"host_name\": {\"value\": ") !=
+        HPX_TEST(json.find(R"(, "fingerprint": {"host_name": {"value": )") !=
             std::string::npos);
-        HPX_TEST(json.find("\"pus\": {\"value\": \"" +
+        HPX_TEST(json.find(R"("pus": {"value": ")" +
                      std::to_string(hpx::tuning::describe_machine(
                          hpx::threads::get_topology())
                              .pus) +
-                     "\", \"compared\": true}") != std::string::npos);
-        for (char const* member : {"\"areas\": {\"idle\": {",
-                 "\"configurations\": [{\"scheduler\": "
-                 "\"local-priority-fifo\", \"tuner\": \"none\"}]",
-                 "\"clock_read_ns\": {\"count\": 3, ",
-                 "\"spin_rate_rounds_per_us\": {", "\"timed_waits\": [{",
-                 "\"wake_up\": {\"asleep_us\": {",
-                 "\"settings\": [{\"key\": \"hpx."})
+                     R"(", "compared": true})") != std::string::npos);
+        // one member, split for the line length (outside of the list, where
+        // two adjacent literals would look like a missing comma)
+        char const configurations[] =
+            R"("configurations": [{"scheduler": )"
+            R"("local-priority-fifo", "tuner": "none"}])";
+        for (char const* member : {R"("areas": {"idle": {)", configurations,
+                 R"("clock_read_ns": {"count": 3, )",
+                 R"("spin_rate_rounds_per_us": {)", R"("timed_waits": [{)",
+                 R"("wake_up": {"asleep_us": {)",
+                 R"("settings": [{"key": "hpx.)"})
         {
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
         }
@@ -207,7 +211,7 @@ namespace {
 void test_run_program()
 {
     // one argument with blanks, quotes and backslashes, echoed back
-    std::string const text = "a b \"q\" c:\\x\\ \\\"d\\\\";
+    std::string const text = R"(a b "q" c:\x\ \"d\\)";
     hpx_tune::child_output const echoed =
         hpx_tune::run_program({HPX_TUNE_CMAKE_COMMAND, "-E", "echo",
                                   hpx_tune::child_line_prefix("test") + text},
@@ -243,8 +247,9 @@ int main(int argc, char* argv[])
     // the idle area with its defaults: the default scheduler, the machine's
     // whole-domain pool sizes (the parcel area, which starts localities of
     // its own, has a test of its own)
-    HPX_TEST_EQ(run_tool("--idle --repeats 3 --output \"" + default_file +
-                    "\" --report \"" + report_file + "\""),
+    HPX_TEST_EQ(
+        run_tool("--idle --repeats 3 --output " + in_quotes(default_file) +
+            " --report " + in_quotes(report_file)),
         0);
     std::string const text = read_file(default_file);
     HPX_TEST_EQ(text.find("# Copyright (c) "), std::string::size_type(0));
@@ -255,8 +260,8 @@ int main(int argc, char* argv[])
     // the idle area alone, with an explicit configuration and pool size
     HPX_TEST_EQ(
         run_tool("--idle --repeats 3 --configuration "
-                 "local-priority-tuned-fifo:static --pool-size 2 --output \"" +
-            explicit_file + "\""),
+                 "local-priority-tuned-fifo:static --pool-size 2 --output " +
+            in_quotes(explicit_file)),
         0);
     {
         hpx::util::section file;
@@ -282,14 +287,14 @@ int main(int argc, char* argv[])
     // --check: the first file holds (the idle area's check, its cases are
     // tests.unit.tools.tuners.hpx_tune_idle_end_to_end), its report has the
     // check's form; a file that doesn't exist and --check with --output fail
-    HPX_TEST_EQ(run_tool("--idle --check \"" + default_file + "\" --report \"" +
-                    check_report_file + "\""),
+    HPX_TEST_EQ(run_tool("--idle --check " + in_quotes(default_file) +
+                    " --report " + in_quotes(check_report_file)),
         0);
     {
         std::string const json = read_file(check_report_file);
-        for (char const* member : {"\"file\": ", "\"mismatches\": [",
-                 "\"check\": {\"idle\": {\"checked\": true, ",
-                 "\"failures\": []"})
+        for (char const* member :
+            {R"("file": )", R"("mismatches": [)",
+                R"("check": {"idle": {"checked": true, )", R"("failures": [])"})
         {
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
         }
@@ -299,12 +304,13 @@ int main(int argc, char* argv[])
         std::ofstream out(hand_written_file);
         out << "[hpx]\nmax_idle_backoff_time = 1000\n";
     }
-    HPX_TEST_EQ(run_tool("--idle --check \"" + hand_written_file + "\""), 0);
-    HPX_TEST_NEQ(run_tool("--check \"" + std::string(HPX_TUNE_TEST_DIRECTORY) +
-                     "/no_such_file.ini\""),
+    HPX_TEST_EQ(run_tool("--idle --check " + in_quotes(hand_written_file)), 0);
+    HPX_TEST_NEQ(run_tool("--check " +
+                     in_quotes(std::string(HPX_TUNE_TEST_DIRECTORY) +
+                         "/no_such_file.ini")),
         0);
-    HPX_TEST_NEQ(run_tool("--check \"" + default_file + "\" --output \"" +
-                     explicit_file + "\""),
+    HPX_TEST_NEQ(run_tool("--check " + in_quotes(default_file) + " --output " +
+                     in_quotes(explicit_file)),
         0);
 
     test_run_program();

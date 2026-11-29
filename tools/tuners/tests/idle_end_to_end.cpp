@@ -30,23 +30,22 @@ namespace {
 
     std::string const directory = HPX_TUNE_TEST_DIRECTORY;
 
+    std::string in_quotes(std::string const& text)
+    {
+        return '"' + text + '"';
+    }
+
     // run hpx_tune with the given arguments, return its exit code
     int run_tool(std::string const& arguments)
     {
-        std::string command =
-            "\"" + std::string(HPX_TUNE_EXECUTABLE) + "\" " + arguments;
+        std::string command = in_quotes(HPX_TUNE_EXECUTABLE) + ' ' + arguments;
 #if defined(_WIN32)
         // cmd.exe drops the first and the last quote of a command that
         // starts with one
-        command = "\"" + command + "\"";
+        command = in_quotes(command);
 #endif
         std::cout << "running: " << command << std::endl;
         return std::system(command.c_str());
-    }
-
-    std::string in_quotes(std::string const& text)
-    {
-        return "\"" + text + "\"";
     }
 
     std::string read_file(std::string const& name)

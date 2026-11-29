@@ -39,7 +39,7 @@ namespace hpx_tune {
         {
             // cmd.exe drops the first and the last quote of a command that
             // starts with one
-            std::string const quoted = "\"" + command + "\"";
+            std::string const quoted = in_quotes(command);
             return _popen(quoted.c_str(), "r");
         }
 
@@ -113,7 +113,7 @@ namespace hpx_tune {
                 arg.find_first_of(" \t\n\v\"") == std::string::npos)
                 return arg;
 
-            std::string result = "\"";
+            std::string result(1, '"');
             std::size_t backslashes = 0;
             for (char const c : arg)
             {
@@ -280,7 +280,7 @@ namespace hpx_tune {
 
     std::string in_quotes(std::string const& text)
     {
-        return "\"" + text + "\"";
+        return '"' + text + '"';
     }
 
     std::string replace_all(
