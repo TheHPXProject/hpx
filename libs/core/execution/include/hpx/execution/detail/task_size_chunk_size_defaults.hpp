@@ -112,13 +112,19 @@ namespace hpx::execution::experimental::detail {
         std::chrono::nanoseconds start_cost = std::chrono::nanoseconds(-1);
     };
 
-    // What running a loop on more than one core costs on an executor: what
-    // each core costs and what starting the cores costs, zero if not known.
+    // What running a loop on more than one core costs on an executor: the
+    // minimal run time of a chunk, what each core costs and what starting
+    // the cores costs, zero if not known. They are asked for together.
     HPX_CXX_CORE_EXPORT struct chunking_costs
     {
+        std::chrono::nanoseconds min_chunk_time;
         std::chrono::nanoseconds core_cost;
         std::chrono::nanoseconds start_cost;
     };
+
+    // The costs without the values of an executor: the global ones.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
+    get_default_chunking_costs() noexcept;
 
     // The costs configured for the executor with the given name and number
     // of worker threads, each from the entry for that number if it has one,

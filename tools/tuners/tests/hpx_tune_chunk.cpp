@@ -9,7 +9,7 @@
 // has to hold a section per executor, one for the pool size measured and one
 // for the pool sizes that weren't, and the HPX runtime started with it
 // (--hpx:config) has to give each executor that minimal chunk time
-// (get_min_chunk_time). Loops chunked by task_size_chunk_size, attached to
+// (get_chunking_costs). Loops chunked by task_size_chunk_size, attached to
 // the policy so that it doesn't depend on HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS,
 // with a body that has a task size, have to get their cores and chunks from
 // these values: without both, the values have no effect. The report has to
@@ -81,8 +81,8 @@ namespace {
             std::istreambuf_iterator<char>());
     }
 
-    std::vector<std::string> const executors = {"parallel", "fork_join",
-        "suspending_fork_join", "shared_suspending_fork_join"};
+    std::vector<std::string> const executors = {
+        "parallel", "fork_join", "suspending_fork_join"};
 
     std::string key(std::string const& executor, std::string const& size)
     {
@@ -148,7 +148,8 @@ namespace {
         Executor const& exec, std::string const& executor)
     {
         std::chrono::nanoseconds const value = expected(executor);
-        HPX_TEST_MSG(ex::get_min_chunk_time(exec) == value, executor.c_str());
+        HPX_TEST_MSG(ex::get_chunking_costs(exec).min_chunk_time == value,
+            executor.c_str());
 
         ex::task_size_chunk_size const tscs;
         auto const body = hpx::nano_task([](std::size_t) {});
@@ -208,8 +209,9 @@ namespace {
             ex::suspending_fork_join_executor const exec;
             check_task_size_control(exec, "suspending_fork_join");
         }
-        check_task_size_control(ex::shared_suspending_fork_join_executor(),
-            "shared_suspending_fork_join");
+        // the shared executor reads the suspending executor's entries
+        check_task_size_control(
+            ex::shared_suspending_fork_join_executor(), "suspending_fork_join");
         return hpx::local::finalize();
     }
 }    // namespace

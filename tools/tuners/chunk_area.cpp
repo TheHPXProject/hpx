@@ -78,7 +78,7 @@ namespace hpx_tune {
             std::string const& prefix)
         {
             namespace ex = hpx::execution::experimental;
-            auto const value = ex::get_min_chunk_time(exec);
+            auto const value = ex::get_chunking_costs(exec).min_chunk_time;
 
             // a nano body (1 ns per iteration): two cores' work takes two
             // cores, a core's work has chunks of the value on two cores
@@ -440,8 +440,10 @@ namespace hpx_tune {
                         ex::suspending_fork_join_executor const exec;
                         verify_executor(exec, "suspending_fork_join", prefix);
                     }
+                    // the shared executor reads the suspending
+                    // executor's entries
                     verify_executor(ex::shared_suspending_fork_join_executor(),
-                        "shared_suspending_fork_join", prefix);
+                        "suspending_fork_join", prefix);
                     std::cout << std::flush;
                     return hpx::local::finalize();
                 }

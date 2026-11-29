@@ -195,11 +195,19 @@ namespace hpx::execution::experimental::detail {
                 min_chunk_time.load(std::memory_order_relaxed)));
     }
 
+    chunking_costs get_default_chunking_costs() noexcept
+    {
+        return {std::chrono::nanoseconds(
+                    min_chunk_time.load(std::memory_order_relaxed)),
+            get_core_cost(), get_start_cost()};
+    }
+
     chunking_costs get_executor_chunking_costs(
         std::string_view const executor, std::size_t const pool_size) noexcept
     {
-        return {get_executor_value(executor, pool_size,
-                    &executor_min_chunk_time::core_cost, get_core_cost()),
+        return {get_executor_min_chunk_time(executor, pool_size),
+            get_executor_value(executor, pool_size,
+                &executor_min_chunk_time::core_cost, get_core_cost()),
             get_executor_value(executor, pool_size,
                 &executor_min_chunk_time::start_cost, get_start_cost())};
     }

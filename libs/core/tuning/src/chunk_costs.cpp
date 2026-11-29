@@ -31,8 +31,7 @@ namespace hpx::tuning {
 
     std::vector<std::string> chunk_executors()
     {
-        return {"parallel", "fork_join", "suspending_fork_join",
-            "shared_suspending_fork_join"};
+        return {"parallel", "fork_join", "suspending_fork_join"};
     }
 
     namespace {
@@ -141,8 +140,7 @@ namespace hpx::tuning {
 
         // one executor after the other, each destroyed before the next is
         // created, so that the waiting workers of one don't disturb the
-        // others (the shared executor's workers stay until the runtime
-        // stops, so it comes last)
+        // others
         measure(hpx::execution::parallel_executor(), "parallel");
         {
             ex::fork_join_executor const exec;
@@ -152,8 +150,6 @@ namespace hpx::tuning {
             ex::suspending_fork_join_executor const exec;
             measure(exec, "suspending_fork_join");
         }
-        measure(ex::shared_suspending_fork_join_executor(),
-            "shared_suspending_fork_join");
         return times;
     }
 

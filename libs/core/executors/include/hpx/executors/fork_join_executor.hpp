@@ -1361,17 +1361,9 @@ namespace hpx::execution::experimental {
             return shared_data::get_first_core(shared_data_->pu_mask_);
         }
 
-        // the minimal run time of a chunk configured for this executor
-        // (hpx.task_size_chunk_size.fork_join), or the default one
-        [[nodiscard]] std::chrono::nanoseconds query(
-            experimental::get_min_chunk_time_t) const noexcept
-        {
-            return experimental::detail::get_executor_min_chunk_time(
-                "fork_join", shared_data_->num_threads_);
-        }
-
-        // what more than one core costs on this executor
-        // (hpx.task_size_chunk_size.fork_join), or the default
+        // the minimal run time of a chunk and what more than one core costs
+        // on this executor (hpx.task_size_chunk_size.fork_join), or the
+        // defaults
         [[nodiscard]] experimental::chunking_costs query(
             experimental::get_chunking_costs_t) const noexcept
         {

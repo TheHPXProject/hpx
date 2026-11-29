@@ -506,9 +506,9 @@ namespace {
     int check_with_defaults()
     {
         values const v;
-        HPX_TEST_EQ(
-            static_cast<std::int64_t>(
-                ex::get_min_chunk_time(ex::fork_join_executor()).count()) *
+        HPX_TEST_EQ(static_cast<std::int64_t>(
+                        ex::get_chunking_costs(ex::fork_join_executor())
+                            .min_chunk_time.count()) *
                 1000,
             v.min_chunk_time_ps);
         check_loops(v);

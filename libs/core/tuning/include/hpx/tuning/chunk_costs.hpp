@@ -8,7 +8,8 @@
 /// The costs of a parallel region of the executors, and the minimal run time
 /// of a chunk that task_size_chunk_size uses for their loops
 /// (hpx.task_size_chunk_size.<executor>[.<pool size>].min_chunk_time_us, see
-/// hpx::execution::experimental::get_min_chunk_time).
+/// hpx::execution::experimental::get_chunking_costs), with what running a
+/// loop on more cores costs.
 
 #pragma once
 
@@ -26,8 +27,10 @@ namespace hpx::tuning {
 
     /// The executors whose regions are measured, by the names under which
     /// their minimal chunk time is configured: parallel_executor,
-    /// fork_join_executor, suspending_fork_join_executor and
-    /// shared_suspending_fork_join_executor.
+    /// fork_join_executor and suspending_fork_join_executor.
+    /// shared_suspending_fork_join_executor reads the entries of
+    /// suspending_fork_join_executor (and those of parallel_executor while
+    /// its shared instance runs another loop), so it isn't measured.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::string>
     chunk_executors();
 
