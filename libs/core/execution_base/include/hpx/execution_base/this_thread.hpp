@@ -11,13 +11,13 @@
 #include <hpx/execution_base/agent_base.hpp>
 #include <hpx/execution_base/agent_ref.hpp>
 #include <hpx/execution_base/sender.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/type_support.hpp>
 
 #ifdef HPX_HAVE_SPINLOCK_DEADLOCK_DETECTION
 #include <hpx/execution_base/detail/spinlock_deadlock_detection.hpp>
-#include <hpx/modules/errors.hpp>
 #endif
 
 #include <chrono>
@@ -153,7 +153,8 @@ namespace hpx::util {
         // (execution_agent::yield_k never suspends): a thread with a lower
         // priority on the same core doesn't run meanwhile, and the predicate
         // may wait for just that thread. After a few rounds this suspends the
-        // calling thread for a short time instead (an OS thread sleeps).
+        // calling thread for a short time instead (an OS thread sleeps). As
+        // with an aborted yield, an aborted suspension throws yield_aborted.
         HPX_CXX_CORE_EXPORT template <typename Predicate>
         void yield_while_suspending(
             Predicate&& predicate, char const* thread_name)
@@ -174,9 +175,18 @@ namespace hpx::util {
                             "possible deadlock detected");
                     }
 #endif
-                    hpx::execution_base::this_thread::sleep_for(
-                        yield_while_suspend_time,
-                        thread_name ? thread_name : "hpx::util::yield_while");
+                    // an aborted suspension ends the wait as an aborted
+                    // yield does (execution_agent::do_yield)
+                    char const* const desc =
+                        thread_name ? thread_name : "hpx::util::yield_while";
+                    if (hpx::execution_base::this_thread::agent().sleep_for(
+                            yield_while_suspend_time,
+                            hpx::move_only_function<bool()>{},
+                            desc) == hpx::threads::thread_restart_state::abort)
+                    {
+                        HPX_THROW_EXCEPTION(hpx::error::yield_aborted, desc,
+                            "the waiting thread was aborted while suspended");
+                    }
                 }
             }
         }
