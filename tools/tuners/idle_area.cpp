@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <sstream>
@@ -278,9 +279,9 @@ namespace hpx_tune {
                 "--hpx:queuing and hpx.scheduler_tuner name them; may be "
                 "given more than once (default: local-priority-fifo)")
             ("pool-size,p", po::value<std::vector<std::size_t>>(),
-                "a pool size in workers to write settings for; may be given "
-                "more than once (default: one section for pools of any "
-                "size)")
+                "a pool size in workers to measure the cap of the fast idle "
+                "rounds for; may be given more than once (default: the "
+                "machine's whole NUMA domains, sockets and cores)")
             ("idle-runs", po::value<std::size_t>()->default_value(5),
                 "the children per configuration and pool size that measure "
                 "the runs of fast idle rounds for hpx.fast_idle_cap_time; "
@@ -300,12 +301,14 @@ namespace hpx_tune {
     }
 
     // The backoff settings don't depend on the scheduler or the pool size, so
-    // every row gets the same ones, and without --pool-size one row per
-    // configuration holds for pools of any size (a pool of half a NUMA domain
-    // gets them as well as a whole one). The cap of the fast idle rounds is
-    // measured per configuration and pool size (phase 3): for the sizes of
-    // --pool-size, else for the machine's whole domains, in rows of their
-    // own.
+    // they go to one row per configuration for pools of any size (a pool of
+    // half a NUMA domain gets them as well as a whole one). The cap of the
+    // fast idle rounds is measured per configuration and pool size (phase
+    // 3): for the sizes of --pool-size, else for the machine's whole
+    // domains. A row of a pool size holds only what differs from the row for
+    // any size, which the runtime falls back to: the cap goes to the row for
+    // any size where two or more sizes agree on it, else to a row of each
+    // size, with nothing else in it.
     area_result tune_idle(area_context const& context)
     {
         po::variables_map const& vm = context.vm;
@@ -433,40 +436,50 @@ namespace hpx_tune {
         std::vector<tuning::tuning_row> rows;
         for (configuration const& c : configurations)
         {
-            for (std::size_t const size : pool_sizes)
+            tuning::tuning_row any_size{
+                c.scheduler, c.tuner, tuning::any_pool_size, settings};
+
+            // the rows of the sizes the cap was measured for, the cap alone
+            std::vector<tuning::tuning_row> by_size;
+            for (cap_measurement const& m : caps)
             {
-                rows.push_back(
-                    tuning::tuning_row{c.scheduler, c.tuner, size, settings});
+                if (m.config.scheduler == c.scheduler &&
+                    m.config.tuner == c.tuner)
+                {
+                    by_size.push_back(tuning::tuning_row{
+                        c.scheduler, c.tuner, m.pool_size, {m.cap.setting}});
+                }
             }
-        }
-        // the caps go to the row of their configuration and size, a row of
-        // its own if there is none
-        for (cap_measurement const& m : caps)
-        {
-            auto const it = std::find_if(
-                rows.begin(), rows.end(), [&](tuning::tuning_row const& r) {
-                    return r.scheduler == m.config.scheduler &&
-                        r.tuner == m.config.tuner && r.pool_size == m.pool_size;
-                });
-            if (it != rows.end())
+
+            // a cap two or more sizes agree on goes to the row for any size,
+            // with the reasons of all of them
+            bool const agree = by_size.size() > 1 &&
+                std::all_of(by_size.begin(), by_size.end(),
+                    [&](tuning::tuning_row const& r) {
+                        return r.settings.front().value ==
+                            by_size.front().settings.front().value;
+                    });
+            if (agree)
             {
-                it->settings.push_back(m.cap.setting);
+                tuning::tuned_setting cap = by_size.front().settings.front();
+                cap.reason = "the same for every pool size measured";
+                for (tuning::tuning_row const& r : by_size)
+                {
+                    cap.reason += "; " + std::to_string(r.pool_size) +
+                        " workers: " + r.settings.front().reason;
+                }
+                any_size.settings.push_back(HPX_MOVE(cap));
+                by_size.clear();
             }
-            else
-            {
-                rows.push_back(tuning::tuning_row{m.config.scheduler,
-                    m.config.tuner, m.pool_size, {m.cap.setting}});
-            }
+
+            rows.push_back(HPX_MOVE(any_size));
+            rows.insert(rows.end(), std::make_move_iterator(by_size.begin()),
+                std::make_move_iterator(by_size.end()));
         }
 
-        bool const any_size = pool_sizes.size() == 1 &&
-            pool_sizes.front() == tuning::any_pool_size;
         std::cout << "idle: " << rows.size() << " sections ("
-                  << configurations.size() << " configurations, "
-                  << (any_size ?
-                             std::string("any pool size") :
-                             std::to_string(pool_sizes.size()) + " pool sizes")
-                  << ")\n";
+                  << configurations.size() << " configurations, the cap for "
+                  << cap_sizes.size() << " pool sizes)\n";
         for (tuning::tuned_setting const& s : settings)
         {
             std::cout << "  " << s.key << " = " << s.value << " (" << s.reason

@@ -110,9 +110,9 @@ int main()
             in_quotes(any_size)) == 0);
     steps.add("1: the tool's own file, checked", run_check(any_size) == 0);
 
-    // 2: the tool's file with rows of one pool size only: the pool of that
-    // size gets its row, with the cap measured for it, the other the plain
-    // settings; the cap written without checking for a slower state
+    // 2: the tool's file with the cap of one pool size: the row for any size
+    // gets the settings, the row of that size only the cap measured for it;
+    // the cap written without checking for a slower state
     // (--idle-uncapped-runs 0), so that the row has one on any machine
     std::string const by_size = directory + "/idle_e2e_by_size.ini";
     steps.add("2: rows of one pool size, written",

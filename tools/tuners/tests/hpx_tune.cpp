@@ -149,20 +149,33 @@ namespace {
         }
     }
 
-    // only the configuration and the pool size asked for
+    // only the configuration asked for: its settings in the row for any
+    // size, the row of the pool size asked for with only the cap measured
+    // for it (one size: there is no other for it to agree with)
     void check_explicit_file()
     {
         check_fingerprint();
 
-        check_idle_section(
-            "hpx.idle_tuning.local-priority-tuned-fifo.static.2");
-        HPX_TEST_EQ(entry("hpx.idle_tuning.local-priority-fifo.none.2."
+        check_idle_section("hpx.idle_tuning.local-priority-tuned-fifo.static");
+        HPX_TEST_EQ(entry("hpx.idle_tuning.local-priority-fifo.none."
                           "min_idle_backoff_time"),
             std::string());
-        // a pool size asked for: no section for pools of any size
-        HPX_TEST_EQ(entry("hpx.idle_tuning.local-priority-tuned-fifo.static."
+        HPX_TEST_EQ(entry("hpx.idle_tuning.local-priority-tuned-fifo.static.2."
                           "min_idle_backoff_time"),
             std::string());
+        HPX_TEST_EQ(entry("hpx.idle_tuning.local-priority-tuned-fifo.static.2."
+                          "max_idle_backoff_time"),
+            std::string());
+
+        hpx::tuning::machine_description const machine =
+            hpx::tuning::describe_machine(hpx::threads::get_topology());
+        if (machine.cores >= 2)
+        {
+            HPX_TEST_NEQ(
+                entry("hpx.idle_tuning.local-priority-tuned-fifo.static.2."
+                      "fast_idle_cap_time"),
+                std::string());
+        }
     }
 
     // the report of the first run: the version, the fingerprint and the
