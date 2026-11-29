@@ -551,22 +551,22 @@ void test_min_chunk_time()
     auto const default_time =
         ex::detail::get_task_size_chunk_size_defaults().min_chunk_time;
 
-    HPX_TEST(ex::get_min_chunk_time(exec) == default_time);
-    HPX_TEST(ex::get_min_chunk_time(shared) == default_time);
+    HPX_TEST(ex::get_chunking_costs(exec).min_chunk_time == default_time);
+    HPX_TEST(ex::get_chunking_costs(shared).min_chunk_time == default_time);
 
+    // both read hpx.task_size_chunk_size.suspending_fork_join
     ex::detail::set_executor_min_chunk_times(
         {{"suspending_fork_join", 0, 400ns},
-            {"suspending_fork_join", num_pus, 300ns},
-            {"shared_suspending_fork_join", 0, 200ns}});
-    HPX_TEST(ex::get_min_chunk_time(exec) == 300ns);
-    HPX_TEST(ex::get_min_chunk_time(shared) == 200ns);
+            {"suspending_fork_join", num_pus, 300ns}});
+    HPX_TEST(ex::get_chunking_costs(exec).min_chunk_time == 300ns);
+    HPX_TEST(ex::get_chunking_costs(shared).min_chunk_time == 300ns);
 
     // task_size_chunk_size makes chunks of at least 300 ns for exec
     ex::task_size_chunk_size const params;
     HPX_TEST_EQ(params.get_chunk_size(exec, 100ns, 2, 20), std::size_t(3));
 
     ex::detail::set_executor_min_chunk_times({});
-    HPX_TEST(ex::get_min_chunk_time(exec) == default_time);
+    HPX_TEST(ex::get_chunking_costs(exec).min_chunk_time == default_time);
 }
 
 void test_executor(hpx::threads::thread_priority priority,

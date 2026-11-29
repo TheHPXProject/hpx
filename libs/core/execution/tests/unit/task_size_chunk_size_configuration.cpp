@@ -68,17 +68,18 @@ int hpx_main_executors()
     // of worker threads, an executor without a value of its own gets the
     // default
     hpx::execution::parallel_executor exec;
-    HPX_TEST(ex::get_min_chunk_time(exec) == 10us);
+    HPX_TEST(ex::get_chunking_costs(exec).min_chunk_time == 10us);
 
     hpx::execution::experimental::fork_join_executor fork_join;
     std::size_t const num_threads =
         hpx::threads::count(ex::get_processing_units_mask(fork_join));
     std::chrono::nanoseconds const fork_join_time =
         num_threads == 2 ? 250ns : (num_threads == 4 ? 750ns : 500ns);
-    HPX_TEST(ex::get_min_chunk_time(fork_join) == fork_join_time);
+    HPX_TEST(
+        ex::get_chunking_costs(fork_join).min_chunk_time == fork_join_time);
 
     hpx::execution::sequenced_executor seq;
-    HPX_TEST(ex::get_min_chunk_time(seq) == 2500ns);
+    HPX_TEST(ex::get_chunking_costs(seq).min_chunk_time == 2500ns);
 
     ex::task_size_chunk_size const configured;
 

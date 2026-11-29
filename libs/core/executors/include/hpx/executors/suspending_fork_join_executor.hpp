@@ -87,6 +87,14 @@ namespace hpx::execution::experimental {
                 return started_.load(std::memory_order_acquire);
             }
 
+            // whether a region can't run now: another one runs, or the
+            // worker threads were stopped
+            bool busy() const noexcept
+            {
+                return in_region_.load(std::memory_order_relaxed) ||
+                    stopped_.load(std::memory_order_relaxed);
+            }
+
             // Run one parallel region of size indices on count slots,
             // starting at slot first (wrapping around, count == 0 means all
             // slots): f(body, data, index) runs the share with the given
@@ -906,48 +914,35 @@ namespace hpx::execution::experimental {
             return 0;
         }
 
-        // The minimal run time of a chunk configured for this executor
-        // (hpx.task_size_chunk_size.suspending_fork_join, or
-        // hpx.task_size_chunk_size.shared_suspending_fork_join for the shared
-        // executor), for the number of its PUs, or the default one.
-        [[nodiscard]] std::chrono::nanoseconds query(
-            experimental::get_min_chunk_time_t) const noexcept
-        {
-            try
-            {
-                return experimental::detail::get_executor_min_chunk_time(
-                    Shared ? "shared_suspending_fork_join" :
-                             "suspending_fork_join",
-                    hpx::threads::count(
-                        query(experimental::get_processing_units_mask_t{})));
-            }
-            catch (...)
-            {
-                // the runtime isn't running
-                return experimental::detail::get_task_size_chunk_size_defaults()
-                    .min_chunk_time;
-            }
-        }
-
-        // What more than one core costs on this executor, for the number of
-        // its PUs (hpx.task_size_chunk_size.suspending_fork_join or
-        // .shared_suspending_fork_join), or the default.
+        // The minimal run time of a chunk and what more than one core costs
+        // on this executor, for the number of its PUs
+        // (hpx.task_size_chunk_size.suspending_fork_join, for the shared
+        // executor too), or the defaults. A shared executor whose shared
+        // instance is busy runs its loops through the parallel_executor, and
+        // answers with that one's values then.
         [[nodiscard]] experimental::chunking_costs query(
             experimental::get_chunking_costs_t) const noexcept
         {
+            if constexpr (Shared)
+            {
+                auto const data = shared_instance();
+                if (!data || data->busy())
+                {
+                    return experimental::get_chunking_costs(parallel_exec_);
+                }
+            }
+
             try
             {
                 return experimental::detail::get_executor_chunking_costs(
-                    Shared ? "shared_suspending_fork_join" :
-                             "suspending_fork_join",
+                    "suspending_fork_join",
                     hpx::threads::count(
                         query(experimental::get_processing_units_mask_t{})));
             }
             catch (...)
             {
                 // the runtime isn't running
-                return {experimental::detail::get_core_cost(),
-                    experimental::detail::get_start_cost()};
+                return experimental::detail::get_default_chunking_costs();
             }
         }
 

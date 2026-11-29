@@ -551,26 +551,9 @@ namespace hpx::execution {
             return this->get_first_core();
         }
 
-        // the minimal run time of a chunk configured for this executor
-        // (hpx.task_size_chunk_size.parallel), or the default one
-        [[nodiscard]] std::chrono::nanoseconds query(
-            experimental::get_min_chunk_time_t) const noexcept
-        {
-            try
-            {
-                return experimental::detail::get_executor_min_chunk_time(
-                    "parallel", this->get_num_cores());
-            }
-            catch (...)
-            {
-                // the runtime isn't running
-                return experimental::detail::get_task_size_chunk_size_defaults()
-                    .min_chunk_time;
-            }
-        }
-
-        // what more than one core costs on this executor
-        // (hpx.task_size_chunk_size.parallel), or the default
+        // the minimal run time of a chunk and what more than one core costs
+        // on this executor (hpx.task_size_chunk_size.parallel), or the
+        // defaults
         [[nodiscard]] experimental::chunking_costs query(
             experimental::get_chunking_costs_t) const noexcept
         {
@@ -582,8 +565,7 @@ namespace hpx::execution {
             catch (...)
             {
                 // the runtime isn't running
-                return {experimental::detail::get_core_cost(),
-                    experimental::detail::get_start_cost()};
+                return experimental::detail::get_default_chunking_costs();
             }
         }
 
@@ -914,26 +896,9 @@ namespace hpx::execution {
             return this->get_first_core();
         }
 
-        // the minimal run time of a chunk configured for this executor
-        // (hpx.task_size_chunk_size.parallel), or the default one
-        [[nodiscard]] std::chrono::nanoseconds query(
-            experimental::get_min_chunk_time_t) const noexcept
-        {
-            try
-            {
-                return experimental::detail::get_executor_min_chunk_time(
-                    "parallel", this->get_num_cores());
-            }
-            catch (...)
-            {
-                // the runtime isn't running
-                return experimental::detail::get_task_size_chunk_size_defaults()
-                    .min_chunk_time;
-            }
-        }
-
-        // what more than one core costs on this executor
-        // (hpx.task_size_chunk_size.parallel), or the default
+        // the minimal run time of a chunk and what more than one core costs
+        // on this executor (hpx.task_size_chunk_size.parallel), or the
+        // defaults
         [[nodiscard]] experimental::chunking_costs query(
             experimental::get_chunking_costs_t) const noexcept
         {
@@ -945,8 +910,7 @@ namespace hpx::execution {
             catch (...)
             {
                 // the runtime isn't running
-                return {experimental::detail::get_core_cost(),
-                    experimental::detail::get_start_cost()};
+                return experimental::detail::get_default_chunking_costs();
             }
         }
 

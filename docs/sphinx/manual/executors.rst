@@ -868,16 +868,19 @@ the form of these configuration entries.
 The default minimal run time suits ``parallel_executor``, which starts a task
 and a future for each chunk. An executor that starts chunks with less
 overhead can ask for a minimal run time of its own
-(``hpx::execution::experimental::get_min_chunk_time``), which replaces the
+(``hpx::execution::experimental::get_chunking_costs``, which also gives what
+running a loop on more cores costs on the executor), which replaces the
 default for its loops (a value given to the constructor still wins). The
 executors of |hpx| ask for the value configured with
 ``hpx.task_size_chunk_size.<executor>.min_chunk_time_us``, or for one number
 of worker threads with
 ``hpx.task_size_chunk_size.<executor>.<pool size>.min_chunk_time_us``, where
 ``<executor>`` is ``parallel`` for ``parallel_executor``, ``fork_join`` for
-``fork_join_executor``, ``suspending_fork_join`` for
-``suspending_fork_join_executor`` and ``shared_suspending_fork_join`` for
-``shared_suspending_fork_join_executor``:
+``fork_join_executor`` and ``suspending_fork_join`` for
+``suspending_fork_join_executor`` and
+``shared_suspending_fork_join_executor`` (which asks the
+``parallel_executor`` it runs a loop through while its shared instance runs
+another one):
 
 .. code-block:: ini
 
