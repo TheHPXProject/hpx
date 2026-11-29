@@ -469,6 +469,17 @@ namespace hpx::serialization {
             bool const moved = memory == chunk_memory::device ||
                 (host_candidate && enable_host_transport());
 
+            // An optimistic save (see enable_optimistic_save) has no
+            // transport: it would start a transfer before the save of a later
+            // value may stop it. It stops here instead, also for a host chunk
+            // the transport isn't ready for, which a save that isn't stopped
+            // reports to it below.
+            if ((moved || (host_candidate && host_transport_pending())) &&
+                defer_to_preprocessing())
+            {
+                return true;
+            }
+
             // the transport isn't ready for host chunks to this destination
             // yet: tell it there is one (once)
             if (host_candidate && !moved && host_transport_pending() &&

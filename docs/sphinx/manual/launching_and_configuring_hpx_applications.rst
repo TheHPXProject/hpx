@@ -967,17 +967,17 @@ The ``hpx.parcel`` configuration section
      * This property defines whether a parcelport that sends parcels
        immediately (MPI, LCI or LCW with ``sendimm=1`` in its section)
        encodes a :term:`parcel` in one pass, without the preprocessing pass,
-       if the destination can take the parcel now, no device conduit
-       (``hpx.parcel.device_conduit``) is used for the destination, and the
-       parcel has no serialization filter.
+       if the destination can take the parcel now and the parcel has no
+       serialization filter.
        A parcel with a value that needs the preprocessing pass (a managed
-       ``id_type``, a future or ``task_group`` that is not ready) stops that
-       encode and takes the usual path; the work of the stopped encode is
-       lost. A save function of a user type that relies on the
-       preprocessing pass must call ``ar.defer_to_preprocessing()`` before
-       any side effect and, if it returns ``true``, return without saving
-       anything.
-       Device memory without a prepared host copy is copied synchronously.
+       ``id_type``, a future or ``task_group`` that is not ready, data the
+       device conduit (``hpx.parcel.device_conduit``) moves to the
+       destination or would move once it is ready to, the device memory of
+       a ``thrust::device_vector`` a host copy is made of) stops that encode
+       and takes the usual path; the work of the stopped encode is lost. A
+       save function of a user type that relies on the preprocessing pass
+       must call ``ar.defer_to_preprocessing()`` before any side effect and,
+       if it returns ``true``, return without saving anything.
        The default is ``0``.
    * * ``hpx.parcel.message_handlers``
      * This property defines whether message handlers are loaded. The default is

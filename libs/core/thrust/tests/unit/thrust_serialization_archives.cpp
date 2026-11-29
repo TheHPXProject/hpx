@@ -271,6 +271,26 @@ namespace test {
         return result;
     }
 
+    bool send_optimistic(std::uint32_t const flags, save_type const& save)
+    {
+        std::vector<char> data;
+        std::vector<serialization_chunk> chunks;
+        hpx::serialization::output_archive archive(data, flags, &chunks,
+            nullptr, HPX_ZERO_COPY_SERIALIZATION_THRESHOLD);
+        archive.enable_optimistic_save();
+
+        std::size_t const bytes = archive.bytes_written();
+        std::size_t const num_chunks = chunks.size();
+        save(archive);
+        if (archive.needs_await())
+        {
+            HPX_TEST_EQ(archive.bytes_written(), bytes);
+            HPX_TEST_EQ(chunks.size(), num_chunks);
+        }
+        archive.flush();
+        return archive.needs_await();
+    }
+
     received receive(message& m, bool const zero_copy_receive,
         load_type const& load, bool const device_receive,
         int const receive_device)
