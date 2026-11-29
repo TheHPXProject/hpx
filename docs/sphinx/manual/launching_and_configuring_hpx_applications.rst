@@ -766,20 +766,22 @@ default, which stands for the defaults compiled into |hpx|.
        ``hpx.task_size_chunk_size.copy_bytes_per_ns_l2``,
        ``hpx.task_size_chunk_size.copy_bytes_per_ns_l3``
      * The value of each of these properties defines the number of bytes a
-       core copies in a nanosecond, from ``1`` up to ``4096``, if the loop's
-       data on that core fits its share of the cache of that level (the size
-       of the cache above the first processing unit divided by the cores that
-       share it). Empty by default: such data is copied at
-       ``copy_bytes_per_ns``. A level whose share isn't larger than that of
-       the level below it (a large private cache under the share of a shared
-       one) is left out: data that fits it fits the level below, at that
-       level's rate.
+       core copies in a nanosecond, from ``1`` up to ``4096``, if the data
+       is in the cache of that level. The run time of a loop takes the rate
+       of the last level (the cache above the first processing unit, if more
+       than one core shares it) if the whole loop's data fits that cache.
+       The rates of the levels a core has to itself (``_l1`` and ``_l2`` on
+       most machines) are accepted but not used: a loop's data is in them
+       only if the same cores touched it last, which a loop doesn't know, and
+       with their rate a loop over data that other cores wrote would run on
+       too few cores. Empty by default: such data is copied at
+       ``copy_bytes_per_ns``.
    * * ``hpx.task_size_chunk_size.copy_bytes_per_ns_memory``
      * The value of this property defines the number of bytes a core copies in
-       a nanosecond, from ``1`` up to ``4096``, if the loop's data on that core
-       doesn't fit its share of the last cache. Empty by default: such data is
-       copied at ``copy_bytes_per_ns``. Without any of the four entries,
-       ``copy_bytes_per_ns`` is the rate for all data.
+       a nanosecond, from ``1`` up to ``4096``, if the whole loop's data
+       doesn't fit the last cache. Empty by default: such data is copied at
+       ``copy_bytes_per_ns``. Without this entry and the one of the last
+       level, ``copy_bytes_per_ns`` is the rate for all data.
    * * ``hpx.task_size_chunk_size.min_iteration_time_ps``
      * The value of this property defines the minimal run time, in
        picoseconds, up to ``1000000``, of an iteration that calls a builtin

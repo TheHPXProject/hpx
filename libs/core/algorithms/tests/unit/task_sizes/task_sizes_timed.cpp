@@ -174,25 +174,58 @@ namespace {
         };
     }
 
-    // The rates by footprint per core (step 3): the runtime builds them
-    // from hpx.task_size_chunk_size.copy_bytes_per_ns_l1 to _memory, set
-    // below for data in memory only; with a rate of 64 bytes per ns for
-    // footprints of up to 1 MB per core, copying 4000 doubles (64 KB) takes
-    // 0.125 ns per element and stays on one core, where it takes two at the
-    // default rate.
+    // The size of the last cache above the first processing unit if more
+    // than one core shares it, else 0.
+    std::size_t shared_cache_size()
+    {
+        auto const& topo = hpx::threads::get_topology();
+        for (int level = 3; level >= 1; --level)
+        {
+            hpx::threads::cache_info const info = topo.get_cache_info(0, level);
+            if (info.size != 0 && info.cores != 0)
+                return info.cores > 1 ? info.size : 0;
+        }
+        return 0;
+    }
+
+    // The rates by the loop's footprint (step 3): the runtime builds them
+    // from the last cache level and hpx.task_size_chunk_size's entries, set
+    // below for memory and the private levels only; with a rate of 64 bytes
+    // per ns for footprints of up to 1 MB, copying 4000 doubles (64 KB)
+    // takes 0.125 ns per element and stays on one core, where it takes two
+    // at the default rate.
     void test_memory_rates()
     {
         namespace exd = hpx::execution::experimental::detail;
         constexpr std::size_t any_footprint =
             (std::numeric_limits<std::size_t>::max)();
 
-        // from the configuration: data in memory at 8 bytes per ns, the
-        // caches' shares (where the topology has caches) at
-        // copy_bytes_per_ns (16)
+        // from the configuration: data in memory at 8 bytes per ns, data
+        // that fits the shared last cache (where the topology has one) at
+        // copy_bytes_per_ns (16); the private levels' 4096 bytes per ns
+        // don't take part
         HPX_TEST_EQ(exd::get_copy_bytes_per_ns(any_footprint), std::size_t(8));
-        if (hpx::threads::get_topology().get_cache_info(0, 1).size != 0)
+        std::size_t const shared = shared_cache_size();
+        if (shared != 0)
         {
             HPX_TEST_EQ(exd::get_copy_bytes_per_ns(1), std::size_t(16));
+            HPX_TEST_EQ(exd::get_copy_bytes_per_ns(shared), std::size_t(16));
+            HPX_TEST_EQ(exd::get_copy_bytes_per_ns(shared + 1), std::size_t(8));
+        }
+        else
+        {
+            HPX_TEST_EQ(exd::get_copy_bytes_per_ns(1), std::size_t(8));
+        }
+        {
+            // a copy of 4000 doubles, data that fits a core's L1 or L2: at
+            // the shared level's 16 bytes per ns (0.5 ns) two cores, in
+            // memory (8 bytes per ns, 1 ns) four, never one as at 4096
+            std::vector<double> a(count, 1.0), c(count, 0.0);
+            check_split(
+                [&](auto& policy) {
+                    hpx::copy(policy, a.begin(), a.end(), c.begin());
+                },
+                shared != 0 ? 2 : 4, shared != 0 ? 2000 : 1000);
         }
 
         exd::set_memory_rates(
@@ -216,11 +249,10 @@ namespace {
         HPX_TEST_EQ(c[0], 4.0);
 
         // A copy whose share per core fits a fast level although the whole
-        // loop doesn't: 100000 doubles (1.6 MB) on one core at 8 bytes per
-        // ns (1 ns per element) need 100 cores of 1000 (1 us), each core's
-        // share at 4096 bytes per ns (2 ps per element) only one. The loop
-        // must not run on one core with the fast time: its time is that of
-        // the whole footprint on the cores it runs on (all available).
+        // loop doesn't: 100000 doubles (1.6 MB) at 8 bytes per ns (1 ns per
+        // element) need 100 cores of 1000 (1 us). The rate is that of the
+        // whole footprint, not of a core's share (4096 bytes per ns, which
+        // would give one core), so the loop runs on all available cores.
         exd::set_memory_rates(
             {{std::size_t(1) << 20, 4096}, {any_footprint, 8}});
         {
@@ -302,9 +334,12 @@ namespace {
 
 int main(int argc, char* argv[])
 {
-    // a rate for data in memory (see test_memory_rates)
+    // rates for data in memory and in the private levels (see
+    // test_memory_rates)
     hpx::local::init_params params;
-    params.cfg = {"hpx.task_size_chunk_size.copy_bytes_per_ns_memory=8"};
+    params.cfg = {"hpx.task_size_chunk_size.copy_bytes_per_ns_memory=8",
+        "hpx.task_size_chunk_size.copy_bytes_per_ns_l1=4096",
+        "hpx.task_size_chunk_size.copy_bytes_per_ns_l2=4096"};
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, params), 0);
     return hpx::util::report_errors();
 }

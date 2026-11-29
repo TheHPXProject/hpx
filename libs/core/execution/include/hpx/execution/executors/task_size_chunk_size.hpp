@@ -83,77 +83,44 @@ namespace hpx::execution::experimental {
 
         // The run time of one iteration as given by the loop body: from the
         // bytes it reads and writes if it gives them (the library's
-        // operations on builtin elements) at the rate for the loop's
-        // footprint per core, else its time if it gives one (see
+        // operations on builtin elements) at the rate for the loop's whole
+        // footprint, else its time if it gives one (see
         // hpx::timed_task), else the time its size stands for; f is not
-        // invoked. null_duration if none is known. Not noexcept: the
-        // executor's processing_units_count throws if the runtime isn't
-        // running.
+        // invoked. null_duration if none is known.
         template <typename Executor, typename F>
         hpx::chrono::steady_duration measure_iteration(
-            Executor&& exec, F&& f, std::size_t const count) const
+            Executor&&, F&& f, std::size_t const count) const
         {
             if (std::size_t const bytes =
                     hpx::traits::get_task_bytes<std::decay_t<F>>::call(f);
                 bytes != 0 && count != 0)
             {
-                // the time of an element if each core touches the given
-                // footprint: that of its bytes, or for an iteration that
-                // calls a function on them (a factor above zero) factor
-                // times the larger of that and the minimal time of an
-                // iteration
+                // the time of an element: that of its bytes at the rate for
+                // the loop's footprint, or for an iteration that calls a
+                // function on them (a factor above zero) factor times the
+                // larger of that and the minimal time of an iteration. The
+                // rate is that of the cache the whole loop's data fits (or
+                // of memory), whatever cores it runs on: a core's share of
+                // the data is in its own caches only if it touched it last,
+                // which the loop doesn't know.
                 float const factor =
                     hpx::traits::get_task_bytes_factor<std::decay_t<F>>::call(
                         f);
                 auto const floor = static_cast<hpx::chrono::picoseconds::rep>(
                     detail::get_min_iteration_time_ps());
-                auto const time_for = [bytes, factor, floor](
-                                          std::size_t const footprint) {
-                    std::size_t const rate =
-                        detail::get_copy_bytes_per_ns(footprint);
-                    auto const of_bytes =
-                        static_cast<hpx::chrono::picoseconds::rep>(
-                            (bytes * 1000 + rate) / (2 * rate));
-                    if (factor <= 0)
-                    {
-                        return hpx::chrono::picoseconds(of_bytes);
-                    }
-                    return hpx::chrono::picoseconds(
-                        static_cast<hpx::chrono::picoseconds::rep>(
-                            std::llround(static_cast<double>(factor) *
-                                static_cast<double>(
-                                    (std::max) (of_bytes, floor)))));
-                };
-
-                // the whole loop on one core decides whether it runs on more
-                // than one, each core's share of it how fast it runs there
-                hpx::chrono::picoseconds time = time_for(count * bytes);
-                std::size_t cores = processing_units_count(exec, time, count);
-                if (cores > 1)
+                std::size_t const rate =
+                    detail::get_copy_bytes_per_ns(count * bytes);
+                auto const of_bytes =
+                    static_cast<hpx::chrono::picoseconds::rep>(
+                        (bytes * 1000 + rate) / (2 * rate));
+                if (factor <= 0)
                 {
-                    time = time_for(count * bytes / cores);
+                    return hpx::chrono::picoseconds(of_bytes);
                 }
-
-                // The algorithm gives the loop the cores this time gives
-                // (processing_units_count). A faster time gives fewer cores,
-                // each with a larger share, which may not fit the level the
-                // time was taken for: take the time of the larger share until
-                // the cores don't drop any more. The loop then runs on at
-                // least the cores its time was taken for, so the time is
-                // never too short. The cores drop on every round, so this
-                // ends.
-                while (cores > 1)
-                {
-                    std::size_t const next =
-                        processing_units_count(exec, time, count);
-                    if (next >= cores)
-                    {
-                        break;
-                    }
-                    cores = next;
-                    time = time_for(count * bytes / cores);
-                }
-                return time;
+                return hpx::chrono::picoseconds(
+                    static_cast<hpx::chrono::picoseconds::rep>(std::llround(
+                        static_cast<double>(factor) *
+                        static_cast<double>((std::max) (of_bytes, floor)))));
             }
             if (auto const time =
                     hpx::traits::get_task_time<std::decay_t<F>>::call(f);

@@ -122,7 +122,7 @@ namespace hpx::execution::experimental::detail {
         for (std::size_t i = 0; i != count; ++i)
         {
             memory_rate_limits[i].store(
-                rates[i].bytes_per_core, std::memory_order_relaxed);
+                rates[i].max_footprint, std::memory_order_relaxed);
             memory_rate_values[i].store(
                 rates[i].bytes_per_ns == 0 ? 1 : rates[i].bytes_per_ns,
                 std::memory_order_relaxed);
@@ -130,14 +130,13 @@ namespace hpx::execution::experimental::detail {
         memory_rate_count.store(count, std::memory_order_release);
     }
 
-    std::size_t get_copy_bytes_per_ns(
-        std::size_t const footprint_per_core) noexcept
+    std::size_t get_copy_bytes_per_ns(std::size_t const footprint) noexcept
     {
         std::size_t const count =
             memory_rate_count.load(std::memory_order_acquire);
         for (std::size_t i = 0; i != count; ++i)
         {
-            if (footprint_per_core <=
+            if (footprint <=
                 memory_rate_limits[i].load(std::memory_order_relaxed))
             {
                 return memory_rate_values[i].load(std::memory_order_relaxed);

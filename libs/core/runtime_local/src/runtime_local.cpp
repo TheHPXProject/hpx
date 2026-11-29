@@ -744,50 +744,64 @@ namespace hpx {
                     0));
         }
 
-        // The rates per cache level, for data that fits a core's share of a
-        // level (the cache above the first processing unit, divided by the
-        // cores that share it) and for data in memory; a level without a
-        // configured rate takes copy_bytes_per_ns. Without any of these
-        // entries, copy_bytes_per_ns is the only rate. The rows grow with the
-        // level: a level whose share isn't larger than that of the row before
-        // it (a large private L2 under the share of an L3) is left out, as
-        // get_copy_bytes_per_ns would never pick it; data that fits it fits
-        // the level before it, at that level's rate.
+        // The rates from which a loop's run time and so its cores follow:
+        // that of the last cache level above the first processing unit, if
+        // more than one core shares it, for loops whose whole footprint fits
+        // that cache, and that of memory for the others; a level without a
+        // configured rate takes copy_bytes_per_ns. The rates of the levels a
+        // core has to itself (L1 and L2 on most machines) don't take part: a
+        // loop's data is in them only if the same cores touched it last,
+        // which a loop doesn't know, and with their rate a loop over data
+        // that other cores wrote would run on too few cores. The two errors
+        // cost very differently: a core too many costs about a quarter to
+        // half a microsecond to start, while too few cores for data that
+        // other cores wrote can make the loop two to five times slower. So a
+        // loop's rate is never one that only data in a core's own caches
+        // reaches. Without a rate for the last level and memory,
+        // copy_bytes_per_ns is the only rate.
         void configure_memory_rates(hpx::util::runtime_configuration const& cfg)
         {
-            auto const level_rate = [&](char const* key) {
+            auto const level_rate = [&](std::string const& key) {
                 std::size_t const rate =
                     hpx::util::get_entry_as<std::size_t>(cfg, key, 0);
                 return rate > 4096 ? std::size_t(0) : rate;
             };
-            std::size_t const level_rates[] = {
-                level_rate("hpx.task_size_chunk_size.copy_bytes_per_ns_l1"),
-                level_rate("hpx.task_size_chunk_size.copy_bytes_per_ns_l2"),
-                level_rate("hpx.task_size_chunk_size.copy_bytes_per_ns_l3")};
-            std::size_t const memory_rate =
-                level_rate("hpx.task_size_chunk_size.copy_bytes_per_ns_memory");
+            std::string const prefix =
+                "hpx.task_size_chunk_size.copy_bytes_per_ns_";
+
+            // the last level, if it is shared
+            auto const& topo = threads::get_topology();
+            threads::cache_info shared;
+            int shared_level = 0;
+            for (int level = 3; level >= 1; --level)
+            {
+                threads::cache_info const info = topo.get_cache_info(0, level);
+                if (info.size != 0 && info.cores != 0)
+                {
+                    if (info.cores > 1)
+                    {
+                        shared = info;
+                        shared_level = level;
+                    }
+                    break;
+                }
+            }
+
+            std::size_t const shared_rate = shared_level != 0 ?
+                level_rate(prefix + "l" + std::to_string(shared_level)) :
+                0;
+            std::size_t const memory_rate = level_rate(prefix + "memory");
 
             std::vector<ex::detail::memory_rate> rates;
-            if (memory_rate != 0 ||
-                std::any_of(std::begin(level_rates), std::end(level_rates),
-                    [](std::size_t const r) { return r != 0; }))
+            if (memory_rate != 0 || shared_rate != 0)
             {
                 std::size_t const copy_bytes_per_ns =
                     ex::detail::get_task_size_chunk_size_defaults()
                         .copy_bytes_per_ns;
-                auto const& topo = threads::get_topology();
-                for (int level = 1; level <= 3; ++level)
+                if (shared_level != 0)
                 {
-                    threads::cache_info const info =
-                        topo.get_cache_info(0, level);
-                    if (info.size == 0 || info.cores == 0)
-                        continue;
-                    std::size_t const share = info.size / info.cores;
-                    if (!rates.empty() && share <= rates.back().bytes_per_core)
-                        continue;
-                    std::size_t const rate = level_rates[level - 1];
-                    rates.push_back(
-                        {share, rate != 0 ? rate : copy_bytes_per_ns});
+                    rates.push_back({shared.size,
+                        shared_rate != 0 ? shared_rate : copy_bytes_per_ns});
                 }
                 rates.push_back({(std::numeric_limits<std::size_t>::max)(),
                     memory_rate != 0 ? memory_rate : copy_bytes_per_ns});
