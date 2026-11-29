@@ -96,9 +96,10 @@ int hpx_main()
         count = 0;
     }
 
+    // at least one burst, even if the process didn't run for the whole time
     hpx::chrono::high_resolution_timer const timer;
     bool all_stole = false;
-    while (!all_stole && timer.elapsed() < 10.0)
+    do
     {
         auto fs = spawn_on_worker_0(2000);
         hpx::wait_all(fs);
@@ -108,7 +109,7 @@ int hpx_main()
         {
             all_stole = all_stole && ran_on[w] != 0;
         }
-    }
+    } while (!all_stole && timer.elapsed() < 10.0);
     HPX_TEST(all_stole);
 
     return hpx::local::finalize();

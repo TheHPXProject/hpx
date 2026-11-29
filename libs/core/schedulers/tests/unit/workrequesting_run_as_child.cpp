@@ -62,12 +62,13 @@ int hpx_main()
     // On a loaded machine the other workers may not get to run (or may still
     // be backing off while idle, where timed waits last whole timer ticks, as
     // on Windows) during a whole round, so repeat the round for up to
-    // max_time before giving up. Without the fix for #7789 no round ever has
-    // a stolen task.
+    // max_time before giving up, but run at least one, even if the process
+    // didn't run for the whole time. Without the fix for #7789 no round ever
+    // has a stolen task.
     std::vector<hpx::future<void>> futures;
     futures.reserve(num_tasks);
     hpx::chrono::high_resolution_timer const timer;
-    while (num_stolen == 0 && timer.elapsed() < max_time)
+    do
     {
         futures.clear();
         for (std::size_t i = 0; i != num_tasks; ++i)
@@ -75,7 +76,7 @@ int hpx_main()
             futures.push_back(hpx::async(exec, &busy_task));
         }
         hpx::wait_all(futures);
-    }
+    } while (num_stolen == 0 && timer.elapsed() < max_time);
 
     // a lower bound only, to stay robust on slow or oversubscribed machines
     HPX_TEST(num_stolen > 0);
