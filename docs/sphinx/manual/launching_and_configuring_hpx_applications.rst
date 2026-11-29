@@ -364,9 +364,10 @@ The |hpx| configuration section
    * * ``hpx.idle_backoff_rounds_scale``
      * This setting scales the number of empty scheduling loop iterations a
        worker thread of the ``local-priority-tuned-fifo`` and
-       ``local-workrequesting-tuned-fifo`` schedulers runs in fast idle mode before each step of its idle backoff: about as many as
-       the step lasts (1, 2, 4, ... microseconds, at most
-       ``hpx.max_idle_backoff_time``) times this value, for at most
+       ``local-workrequesting-tuned-fifo`` schedulers runs in fast idle mode
+       before each step of its idle backoff: about as many as the step lasts
+       (1, 2, 4, ... microseconds, at most ``hpx.max_idle_backoff_time``)
+       times this value, for at most
        ``hpx.fast_idle_cap_time`` microseconds if that is set, and at most
        ``hpx.max_idle_loop_count / (1 + hpx.max_idle_loop_count / 1024)``.
        Each worker thread measures how many iterations it runs per
@@ -387,10 +388,10 @@ The |hpx| configuration section
        ``HPX_WITH_THREAD_MANAGER_IDLE_BACKOFF`` is set during configuration in
        |cmake|_. The default is ``1``.
    * * ``hpx.scheduler_tuner``
-     * This setting selects by name the tuner of the ``local-priority-tuned-fifo``
-       and ``local-workrequesting-tuned-fifo`` schedulers, which decides the
-       values of the settings in :ref:`ini_hpx_scheduler_policy` while the
-       scheduler runs. The default,
+     * This setting selects by name the tuner of the
+       ``local-priority-tuned-fifo`` and ``local-workrequesting-tuned-fifo``
+       schedulers, which decides the values of the settings in
+       :ref:`ini_hpx_scheduler_policy` while the scheduler runs. The default,
        ``static``, keeps the configured values; ``recording`` keeps them as
        well and writes what the scheduler counted to a file; ``null``
        keeps them too and runs an update every
@@ -2623,8 +2624,7 @@ The predefined command line options for any application using
    ``abp-priority-fifo``,
    ``local-workrequesting-fifo``, ``local-workrequesting-lifo``,
    ``local-workrequesting-mc``, ``local-workrequesting-tuned-fifo``, and
-   ``abp-priority-lifo``
-   (default: ``local-priority-fifo``).
+   ``abp-priority-lifo`` (default: ``local-priority-fifo``).
 
    .. note::
 
