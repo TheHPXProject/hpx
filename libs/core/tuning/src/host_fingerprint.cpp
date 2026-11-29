@@ -5,6 +5,7 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/config.hpp>
+#include <hpx/modules/ini.hpp>
 #include <hpx/modules/topology.hpp>
 #include <hpx/tuning/host_fingerprint.hpp>
 #include <hpx/tuning/ini_file.hpp>
@@ -12,9 +13,11 @@
 #include <hpx/tuning/tuned_setting.hpp>
 #include <hpx/version.hpp>
 
+#include <charconv>
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -49,21 +52,23 @@ namespace hpx::tuning {
         }
     }    // namespace
 
-    void host_fingerprint::add(
-        std::string key, std::string const& raw_value, bool const compared)
+    void host_fingerprint::add(std::string key, std::string const& raw_value,
+        bool const compared, bool const compared_at_startup)
     {
         std::string value = normalized_value(raw_value);
+        bool const at_startup = compared && compared_at_startup;
         for (fingerprint_entry& e : entries)
         {
             if (e.key == key)
             {
                 e.value = HPX_MOVE(value);
                 e.compared = compared;
+                e.compared_at_startup = at_startup;
                 return;
             }
         }
-        entries.push_back(
-            fingerprint_entry{HPX_MOVE(key), HPX_MOVE(value), compared});
+        entries.push_back(fingerprint_entry{
+            HPX_MOVE(key), HPX_MOVE(value), compared, at_startup});
     }
 
     fingerprint_entry const* host_fingerprint::find(
@@ -82,26 +87,34 @@ namespace hpx::tuning {
         machine_description const machine = describe_machine(topo);
 
         host_fingerprint f;
+        // the entries the runtime compares at startup as well
+        auto const at_startup = [&f](
+                                    char const* key, std::string const& value) {
+            f.add(key, value, true, true);
+        };
         // a profile is for the hosts of a partition, which differ in name
         f.add("host_name", topo.get_host_name(), false);
-        f.add("cpu_model", topo.get_cpu_model());
-        f.add("architecture", topo.get_architecture());
-        f.add("sockets", std::to_string(machine.sockets));
-        f.add("numa_domains", std::to_string(machine.numa_domains));
-        f.add("cores", std::to_string(machine.cores));
-        f.add("pus", std::to_string(machine.pus));
-        f.add("os_name", topo.get_os_name());
-        f.add("os_release", topo.get_os_release());
-        f.add("os_version", topo.get_os_version());
-        f.add("hpx_version", hpx::full_version_as_string());
+        at_startup("cpu_model", topo.get_cpu_model());
+        at_startup("architecture", topo.get_architecture());
+        at_startup("sockets", std::to_string(machine.sockets));
+        at_startup("numa_domains", std::to_string(machine.numa_domains));
+        at_startup("cores", std::to_string(machine.cores));
+        at_startup("pus", std::to_string(machine.pus));
+        at_startup("os_name", topo.get_os_name());
+        at_startup("os_release", topo.get_os_release());
+        at_startup("os_version", topo.get_os_version());
+        at_startup("hpx_version", hpx::full_version_as_string());
+        // a rebuild of the same version of HPX keeps the settings valid:
+        // the commit and the build type are compared by hpx_tune --check
+        // only, not at startup
 #if defined(HPX_HAVE_GIT_COMMIT)
         f.add("hpx_commit", HPX_HAVE_GIT_COMMIT);
 #else
         f.add("hpx_commit", "");
 #endif
         f.add("hpx_build_type", hpx::build_type());
-        f.add("compiler", hpx::boost_compiler());
-        f.add("stdlib", hpx::boost_stdlib());
+        at_startup("compiler", hpx::boost_compiler());
+        at_startup("stdlib", hpx::boost_stdlib());
         return f;
     }
 
@@ -137,17 +150,20 @@ namespace hpx::tuning {
 
     ini_section to_section(host_fingerprint const& fingerprint)
     {
-        ini_section section{fingerprint_section, {}};
+        ini_section section{fingerprint_section, {},
+            "every entry is compared with the host at startup, unless its "
+            "comment says otherwise"};
         section.settings.reserve(fingerprint.entries.size());
         for (fingerprint_entry const& e : fingerprint.entries)
         {
+            // most entries are compared at startup, as the section's comment
+            // says, and have no comment of their own; the others say so
+            char const* const reason = e.compared_at_startup ? "" :
+                e.compared ? "compared with the host by hpx_tune --check only" :
+                             "for information, not compared";
             section.settings.push_back(
                 tuned_setting{std::string(fingerprint_section) + "." + e.key,
-                    escape_expansions(e.value),
-                    e.compared ? "compared with the host when the file is "
-                                 "checked" :
-                                 "for information, not compared",
-                    false});
+                    escape_expansions(e.value), reason, false});
         }
         return section;
     }
@@ -177,5 +193,91 @@ namespace hpx::tuning {
                 result.push_back(p.key + ": " + p.value + ", not here");
         }
         return result;
+    }
+
+    host_fingerprint read_fingerprint(util::section const& config)
+    {
+        host_fingerprint profile;
+        // get_section throws if a section on the way (hpx.tuning) is missing
+        if (!config.has_section(fingerprint_section))
+            return profile;
+        util::section const* const fingerprint =
+            config.get_section(fingerprint_section);
+        if (fingerprint == nullptr)
+            return profile;
+        for (auto const& entry : fingerprint->get_entries())
+            profile.add(entry.first, fingerprint->get_entry(entry.first));
+        return profile;
+    }
+
+    std::vector<std::string> mismatches_with_host(
+        host_fingerprint const& profile, host_fingerprint const& here)
+    {
+        host_fingerprint known;
+        for (fingerprint_entry const& e : profile.entries)
+        {
+            if (here.find(e.key) != nullptr)
+                known.add(e.key, e.value);
+        }
+        return mismatches(known, here);
+    }
+
+    std::string fingerprint_warning(
+        util::section const& config, threads::topology const& topo)
+    {
+        if (config.get_entry(check_fingerprint_entry, "1") == "0")
+            return {};
+
+        host_fingerprint const profile = read_fingerprint(config);
+        if (profile.entries.empty())
+            return {};
+
+        // this host's entries that are compared at startup
+        host_fingerprint here = describe_host(topo);
+        for (fingerprint_entry& e : here.entries)
+            e.compared = e.compared_at_startup;
+
+        std::vector<std::string> const differences =
+            mismatches_with_host(profile, here);
+        if (differences.empty())
+            return {};
+
+        std::string warning =
+            "hpx: warning: the tuned settings in the configuration were "
+            "measured on another host or with another version of HPX; they "
+            "are used anyway. [hpx.tuning.fingerprint] differs from this "
+            "host in:\n";
+        for (std::string const& difference : differences)
+            warning += "  " + difference + "\n";
+        warning += "(" + std::string(check_fingerprint_entry) +
+            "=0 turns this check off)\n";
+        return warning;
+    }
+
+    std::string file_version_warning(util::section const& config)
+    {
+        std::string const version = config.get_entry(file_version_entry, "");
+        if (version.empty())
+            return {};
+
+        int read = 0;
+        char const* const end = version.data() + version.size();
+        auto const [last, error] = std::from_chars(version.data(), end, read);
+        if (error != std::errc() || last != end)
+        {
+            return "hpx: warning: the version of the file of tuned settings "
+                   "in the configuration (" +
+                std::string(file_version_entry) + " = " + version +
+                ") isn't a number; what this HPX doesn't know of the file "
+                "is ignored\n";
+        }
+        if (read <= file_version)
+            return {};
+
+        return "hpx: warning: the file of tuned settings in the "
+               "configuration has version " +
+            version + ", this HPX knows the versions up to " +
+            std::to_string(file_version) +
+            "; what it doesn't know of the file is ignored\n";
     }
 }    // namespace hpx::tuning

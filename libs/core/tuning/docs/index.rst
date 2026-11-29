@@ -278,6 +278,10 @@ areas; ``to_ini`` of a table writes those sections alone. For example:
     # Distributed under the Boost Software License, Version 1.0. (See accompanying
     # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+    [hpx.tuning]
+    # the version of this file's format
+    file_version = 1
+
     [hpx.idle_tuning.local-priority-fifo.none.20]
     # shortest sleep 55.2 us (HPX's default)
     max_idle_backoff_time = 1000
@@ -306,16 +310,23 @@ sections of all areas:
     {
         std::string name;                       // for instance "hpx.parcel"
         std::vector<tuned_setting> settings;
+        std::string comment = {};               // on the whole section
     };
+
+    inline constexpr int file_version = 1;
+    inline constexpr char const* file_version_entry = "hpx.tuning.file_version";
 
     std::string to_ini(std::vector<ini_section> const& sections,
         std::vector<std::string> const& comments, int year);
 
 ``to_ini`` writes the license header of |hpx|'s files with the given year, so
 that a generated file can be added to the repository as it is, then the given
-comment lines (the host, the date, the tool that wrote it), then the sections
-in the given order. Each setting is preceded by a comment with its reason (and
-whether it equals the default); a reason with line breaks is written as one
+comment lines (the host, the date, the tool that wrote it), then the section
+``[hpx.tuning]`` with the file's version (``file_version``), then the sections
+in the given order, each with its comment, if it has one, after its name. Each
+setting is preceded by a comment with its reason (and
+whether it equals the default; a setting without a reason that isn't the
+default has none); a reason with line breaks is written as one
 comment per line. |hpx|'s ini reader takes a key without a dot as one of the
 section it is in and a key with dots from the root, so a key that starts with
 the section's name and a dot is written as the rest if that has no dot
@@ -324,6 +335,22 @@ and any other key in full (``hpx.parcel.bootstrap`` in the section
 ``hpx.parcel.tcp``). ``to_sections`` puts a row's settings of the form
 ``hpx.<name>`` under the row's section, so that ``hpx.min_idle_backoff_time``
 is written as ``min_idle_backoff_time`` in its idle tuning section.
+
+The version of a file goes up with each change of what a file holds: a new
+section or entry, or an entry whose meaning changes. ``file_version_warning``
+gives the warning the runtime prints at startup, on locality 0, if a file is
+newer than this |hpx| knows (what it doesn't know of the file is ignored) or
+its version isn't a number; a file without a version, written before files
+had one, gives none. The versions:
+
+.. list-table::
+
+   * * Version
+     * What it holds
+   * * 1
+     * The idle tuning rows (``max_idle_backoff_time``,
+       ``min_idle_backoff_time``, ``fast_idle_cap_time``) and the fingerprint
+       ``[hpx.tuning.fingerprint]``.
 
 .. _modules_tuning_fingerprint:
 
@@ -340,13 +367,15 @@ used on another machine can be recognized:
         std::string key;        // a single word, for instance "cpu_model"
         std::string value;
         bool compared = true;   // false: for information only
+        bool compared_at_startup = false;   // false: by hpx_tune --check only
     };
 
     struct host_fingerprint
     {
         std::vector<fingerprint_entry> entries;
 
-        void add(std::string key, std::string value, bool compared = true);
+        void add(std::string key, std::string value, bool compared = true,
+            bool compared_at_startup = false);
         fingerprint_entry const* find(std::string_view key) const noexcept;
     };
 
@@ -355,13 +384,23 @@ used on another machine can be recognized:
     ini_section to_section(host_fingerprint const& f);
     std::vector<std::string> mismatches(
         host_fingerprint const& profile, host_fingerprint const& here);
+    host_fingerprint read_fingerprint(hpx::util::section const& config);
+    std::vector<std::string> mismatches_with_host(
+        host_fingerprint const& profile, host_fingerprint const& here);
+    std::string fingerprint_warning(
+        hpx::util::section const& config, hpx::threads::topology const& topo);
+    std::string file_version_warning(hpx::util::section const& config);
 
 ``describe_host`` gives the core entries: ``host_name`` (not compared, as a
 profile is for the hosts of a partition), ``cpu_model``, ``architecture``,
 ``sockets``, ``numa_domains``, ``cores``, ``pus``, ``os_name``,
 ``os_release``, ``os_version`` (from the topology, that is from hwloc),
 ``hpx_version``, ``hpx_commit``, ``hpx_build_type``, ``compiler`` and
-``stdlib`` (from |hpx|'s version). Other tuning areas append their own
+``stdlib`` (from |hpx|'s version). ``hpx_commit`` and ``hpx_build_type`` are
+compared by ``hpx_tune --check`` only, not at startup, as a rebuild of the same
+version of |hpx| keeps its tuned settings; the other core entries are compared
+at startup too. The entries of an area are compared by ``hpx_tune --check``
+only (the default of ``add``), as the runtime can't describe them. Other tuning areas append their own
 entries with ``add``, their keys starting with the area's name
 (``parcel_conduits``). Keys are single words with underscores, since a dot
 would read as a further section level in an ini file. A value is stored as |hpx|'s
@@ -373,13 +412,27 @@ and this host compare equal.
 
 ``to_comments`` gives one comment line per entry (``fingerprint: cpu_model =
 ...``) and ``to_section`` the section ``[hpx.tuning.fingerprint]`` with one
-key per entry, so that a file's fingerprint can be read back; ``hpx_tune
---check`` compares it with the host it runs on (the runtime doesn't compare it
-yet). In that section a ``$``
-that is followed by ``{`` or ``[`` is written doubled, so that the ini reader
-takes it literally instead of expanding it. ``mismatches`` lists the compared
-entries in which a profile's fingerprint and this host's differ, or that only
-one of them has.
+key per entry, so that a file's fingerprint can be read back. The section's
+comment says that every entry is compared with the host at startup unless its
+own comment says otherwise; an entry that isn't compared at startup has a
+comment that says so (``for information, not
+compared``, ``compared with the host by hpx_tune --check only``), the others
+have none. In that section a ``$`` that is followed by ``{`` or ``[`` is written doubled, so that the ini
+reader takes it literally instead of expanding it. ``mismatches`` lists the
+compared entries in which a profile's fingerprint and this host's differ, or
+that only one of them has.
+
+``read_fingerprint`` gives the fingerprint in a configuration's
+``[hpx.tuning.fingerprint]``, as |hpx| reads a file of tuned settings (empty if
+there is none); every entry read counts as compared, as whether an entry is
+compared is written as a comment only. ``mismatches_with_host`` compares only
+the entries of the profile that this host has: an area's entries are that
+area's to compare. ``hpx_tune --check`` compares a file with the host it runs
+on, and the runtime does so at startup, on locality 0: if its configuration
+has a fingerprint that differs from ``describe_host`` in an entry compared at
+startup, it prints the warning of ``fingerprint_warning`` to the standard error
+stream, one line per mismatch, and uses the settings anyway.
+``hpx.tuning.check_fingerprint=0`` turns that check off.
 
 Tests
 =====

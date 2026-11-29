@@ -68,6 +68,12 @@ void test_to_ini()
     has("# shortest sleep 55.2 us (HPX's default)\n"
         "max_idle_backoff_time = 1000\n");
 
+    // the file's version, before the tables
+    has("\n[hpx.tuning]\n# the version of this file's format\n"
+        "file_version = 1\n");
+    HPX_TEST_EQ(tuning::file_version, 1);
+    HPX_TEST(ini.find("[hpx.tuning]") < ini.find("[hpx.idle_tuning."));
+
     // the license header comes first
     HPX_TEST_EQ(ini.find("# Copyright"), std::string::size_type(0));
     // keys are written without "hpx."
@@ -199,6 +205,8 @@ void test_plain_sections()
                     ""),
         std::string("55"));
     HPX_TEST_EQ(read.get_entry("hpx.os_threads", ""), std::string("4"));
+    HPX_TEST_EQ(read.get_entry(tuning::file_version_entry, ""),
+        std::to_string(tuning::file_version));
     HPX_TEST_EQ(read.get_entry("hpx.parcel.tcp.os_threads", ""), std::string());
     HPX_TEST(!read.has_section("parcel"));
 }

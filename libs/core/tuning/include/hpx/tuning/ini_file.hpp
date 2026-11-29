@@ -18,6 +18,16 @@
 
 namespace hpx::tuning {
 
+    /// The version of the files to_ini writes, written into each of them as
+    /// file_version in the section [hpx.tuning]. It goes up with each change
+    /// of what a file holds: a new section or entry, or an entry whose
+    /// meaning changes (the module's documentation lists the versions).
+    HPX_CXX_CORE_EXPORT inline constexpr int file_version = 1;
+
+    /// The configuration entry that holds a file's version.
+    HPX_CXX_CORE_EXPORT inline constexpr char const* file_version_entry =
+        "hpx.tuning.file_version";
+
     /// The longest comment line to_ini writes, in characters.
     HPX_CXX_CORE_EXPORT inline constexpr std::size_t max_comment_line = 100;
 
@@ -28,14 +38,20 @@ namespace hpx::tuning {
     {
         std::string name;
         std::vector<tuned_setting> settings;
+        /// a comment on the whole section, written after its name (none if
+        /// empty)
+        std::string comment = {};
     };
 
     /// The sections as the text of an ini file: the license header of HPX's
     /// files with the given year (so that a generated file can be added to
     /// the repository as it is), the given comment lines (the host, the
-    /// date, the tool's version, ...), then the sections in the given order.
+    /// date, the tool's version, ...), the section [hpx.tuning] with the
+    /// file's version (file_version), then the sections in the given order,
+    /// each with its comment, if it has one, after its name.
     /// Each setting is preceded by a comment with its reason and, if it
-    /// equals HPX's default, says so. HPX's ini reader takes a key without a
+    /// equals HPX's default, says so (a setting without a reason that isn't
+    /// the default has no comment). HPX's ini reader takes a key without a
     /// dot as one of the section it is in and a key with dots from the root,
     /// so a key that starts with the section's name and a dot is written as
     /// the rest if that has no dot (in the section "hpx.parcel.tcp",
