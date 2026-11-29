@@ -52,6 +52,31 @@ namespace {
         HPX_TEST_EQ(done.load(), bursts * tasks_per_burst);
     }
 
+    // Run a task on each worker, bound to it (its bound queue is never
+    // stolen from), and wait for them all. A worker runs such a task in its
+    // scheduling loop, after any measurement of a run of rounds it was in,
+    // and it sees every change of the scheduler mode made before the task
+    // was created; waiting for the task orders the worker's writes of its
+    // counters before what the caller reads next.
+    void synchronize_with_workers()
+    {
+        std::size_t const workers = hpx::get_num_worker_threads();
+        std::vector<hpx::future<void>> tasks;
+        tasks.reserve(workers);
+        for (std::size_t w = 0; w != workers; ++w)
+        {
+            // launch::task: never run inline, as a child of this thread,
+            // which would run it on this worker instead of w
+            auto const bound_to_w =
+                hpx::launch::task_policy(hpx::threads::thread_priority::bound,
+                    hpx::threads::thread_stacksize::default_,
+                    hpx::threads::thread_schedule_hint(
+                        static_cast<std::int16_t>(w)));
+            tasks.push_back(hpx::async(bound_to_w, [] {}));
+        }
+        hpx::wait_all(tasks);
+    }
+
     int hpx_main()
     {
         HPX_TEST_EQ(hpx::get_config_entry("hpx.fast_idle_cap_time", ""),
@@ -67,10 +92,12 @@ namespace {
         // and in normal mode, where the cap doesn't apply
         run_bursts();
 
-        // the pool's cap, and the runs of rounds its workers measured: read
-        // after the bursts in normal mode, as the workers measure their runs
-        // in fast idle mode only and write the counters unsynchronized, as
-        // all of their scheduling counters
+        // the pool's cap, and the runs of rounds its workers measured: the
+        // workers measure their runs in fast idle mode only and write their
+        // counters without synchronization, as all of their scheduling
+        // counters, so the counters are read after every worker has run a
+        // task in normal mode
+        synchronize_with_workers();
         auto& pool = hpx::resource::get_thread_pool("default");
         HPX_TEST_EQ(pool.get_fast_idle_cap_time(), 2.0);
         hpx::threads::fast_idle_runs const runs =
