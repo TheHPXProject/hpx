@@ -94,6 +94,59 @@ void test_next_steal_half()
     HPX_TEST(next_steal_half(false, 0.5, inverted));
 }
 
+// The decision from the counters of a sample: the ratio is taken over the
+// steals counted, which exceed the interval if a tuner reduced it while the
+// sample was counted.
+static_assert(next_steal_half(true, 30u, 20u, defaults) ==
+    next_steal_half(true, 1.5, defaults));
+static_assert(next_steal_half(false, 7u, 0u, defaults) == false);
+static_assert(next_steal_half(true, 7u, 0u, defaults) == true);
+
+void test_next_steal_half_from_counts()
+{
+    // With the fixed rules the decision is made when exactly interval steals
+    // were counted, so dividing by the steals equals dividing by the interval.
+    for (std::uint32_t tasks : {0u, 10u, 25u, 40u, 50u, 100u})
+    {
+        for (bool current : {false, true})
+        {
+            HPX_TEST_EQ(next_steal_half(current, tasks, 25u, defaults),
+                next_steal_half(
+                    current, static_cast<double>(tasks) / 25.0, defaults));
+        }
+    }
+
+    // A live reduction of the interval: a tuner lowered it from 25 to 5 after
+    // the worker had counted 20 steals (num_recent_steals_ > interval).
+    policies::thread_queue_init_parameters const init{};
+    policies::tuned_workrequesting_rules rules(1);
+    rules.register_parameters(
+        init, policies::scheduling_policy_init_parameters{});
+    std::size_t const interval =
+        rules.parameters().find("hpx.scheduler_policy.steal_adaptive_interval");
+    HPX_TEST_NEQ(interval, policies::scheduler_tuning_parameters::npos);
+    rules.parameters().set(0, interval, 5u);
+
+    steal_half_settings const reduced = rules.steal_half_for(0);
+    HPX_TEST_EQ(reduced.interval, 5u);
+    std::uint32_t const steals = 20;
+    HPX_TEST_LT(reduced.interval, steals);
+
+    // 30 tasks in 20 steals is 1.5 per steal, below enable_ratio: a worker
+    // that stole half steals single tasks now. Dividing by the reduced
+    // interval instead (30 / 5 = 6) would keep it stealing half.
+    HPX_TEST(!next_steal_half(true, 30u, steals, reduced));
+    HPX_TEST(next_steal_half(true, 30.0 / reduced.interval, reduced));
+
+    // 25 tasks in 20 steals is 1.25 per steal, between the ratios: a worker
+    // that stole single tasks keeps doing so (25 / 5 = 5 would switch it).
+    HPX_TEST(!next_steal_half(false, 25u, steals, reduced));
+    HPX_TEST(next_steal_half(false, 25.0 / reduced.interval, reduced));
+
+    // 20 tasks in 20 steals is 1 per steal, at disable_ratio: back to half.
+    HPX_TEST(next_steal_half(false, 20u, steals, reduced));
+}
+
 // the settings of tuned_workrequesting_rules: the five of the rules for idle
 // workers, the four of the rules for new threads and the three of the
 // steal-half rule
@@ -236,6 +289,7 @@ void test_tuned_defaults_and_out_of_range()
 int main()
 {
     test_next_steal_half();
+    test_next_steal_half_from_counts();
     test_tuned_registration();
     test_tuned_defaults_and_out_of_range();
 
