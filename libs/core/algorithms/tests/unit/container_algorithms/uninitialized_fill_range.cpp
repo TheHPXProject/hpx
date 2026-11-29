@@ -141,10 +141,63 @@ void test_uninitialized_fill()
     test_uninitialized_fill_sent(par_unseq);
 }
 
+// With a policy the value may be list-initialized.
+void test_uninitialized_fill_list_initialized()
+{
+    using namespace hpx::execution;
+
+    auto expect_filled = [](std::vector<int> const& c) {
+        for (std::size_t i = 0; i < c.size(); ++i)
+            HPX_TEST_EQ(c[i], 7);
+    };
+
+    // the overloads that take iterators
+    {
+        std::vector<int> c(10, 0);
+        auto it = hpx::ranges::uninitialized_fill(seq, c.begin(), c.end(), {7});
+        HPX_TEST(it == c.end());
+        expect_filled(c);
+    }
+    {
+        std::vector<int> c(10, 0);
+        auto it = hpx::ranges::uninitialized_fill(par, c.begin(), c.end(), {7});
+        HPX_TEST(it == c.end());
+        expect_filled(c);
+    }
+    {
+        std::vector<int> c(10, 0);
+        auto f =
+            hpx::ranges::uninitialized_fill(par(task), c.begin(), c.end(), {7});
+        HPX_TEST(f.get() == c.end());
+        expect_filled(c);
+    }
+
+    // the overloads that take a range
+    {
+        std::vector<int> c(10, 0);
+        auto it = hpx::ranges::uninitialized_fill(seq, c, {7});
+        HPX_TEST(it == c.end());
+        expect_filled(c);
+    }
+    {
+        std::vector<int> c(10, 0);
+        auto it = hpx::ranges::uninitialized_fill(par, c, {7});
+        HPX_TEST(it == c.end());
+        expect_filled(c);
+    }
+    {
+        std::vector<int> c(10, 0);
+        auto f = hpx::ranges::uninitialized_fill(par(task), c, {7});
+        HPX_TEST(f.get() == c.end());
+        expect_filled(c);
+    }
+}
+
 void uninitialized_fill_test()
 {
     test_uninitialized_fill<std::random_access_iterator_tag>();
     test_uninitialized_fill<std::forward_iterator_tag>();
+    test_uninitialized_fill_list_initialized();
 }
 
 ////////////////////////////////////////////////////////////////////////////
