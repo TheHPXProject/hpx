@@ -842,7 +842,7 @@ namespace hpx::ranges {
 
         /// \brief Supports list-initialized values in policy iterator calls.
         template <typename ExPolicy, typename I, typename Sent, typename O,
-            typename Proj,
+            typename Proj = hpx::identity,
             typename T = std::remove_cvref_t<
                 std::invoke_result_t<Proj&, std::iter_reference_t<I>>>>
             requires(hpx::is_execution_policy_v<ExPolicy> &&
@@ -877,7 +877,8 @@ namespace hpx::ranges {
         }
 
         /// \brief Supports list-initialized values in policy range calls.
-        template <typename ExPolicy, typename Rng, typename O, typename Proj,
+        template <typename ExPolicy, typename Rng, typename O,
+            typename Proj = hpx::identity,
             typename T = std::remove_cvref_t<std::invoke_result_t<Proj&,
                 std::ranges::range_reference_t<Rng>>>>
             requires(hpx::is_execution_policy_v<ExPolicy> &&

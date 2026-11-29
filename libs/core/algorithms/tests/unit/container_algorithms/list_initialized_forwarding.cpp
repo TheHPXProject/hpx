@@ -12,6 +12,7 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -104,9 +105,25 @@ void test_list_initialized_forwarding()
     HPX_TEST_EQ(hpx::ranges::count(par, r, 2, p), 1002);
 }
 
+// an empty braced projection still means the default one
+void test_list_initialized_default_projection()
+{
+    using namespace hpx::execution;
+
+    std::vector<int> v{1, 2, 2, 3};
+    std::vector<int> out(v.size());
+
+    HPX_TEST_EQ(hpx::ranges::count(par, v, {2}, {}), std::ptrdiff_t(2));
+    HPX_TEST(hpx::ranges::contains(par, v, {2}, {}));
+    HPX_TEST(hpx::ranges::contains(par, v.begin(), v.end(), {2}, {}));
+    auto res = hpx::ranges::remove_copy(par, v, out.begin(), {2}, {});
+    HPX_TEST(res.out == out.begin() + 2);
+}
+
 int hpx_main()
 {
     test_list_initialized_forwarding();
+    test_list_initialized_default_projection();
     return hpx::local::finalize();
 }
 
