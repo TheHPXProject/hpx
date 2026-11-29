@@ -1,5 +1,6 @@
 //  Copyright (c) 2020 ETH Zurich
 //  Copyright (c) 2022-2025 Hartmut Kaiser
+//  Copyright (c) 2026 Shivansh Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -146,7 +147,16 @@ namespace hpx::execution::experimental {
             loop_schedule schedule_ = loop_schedule::static_;
             std::uint64_t yield_delay_;
 
+            // The slot of the calling (main) thread in region_data_: below
+            // num_threads_ if it participates in the parallel regions, equal
+            // to num_threads_ (an extra slot) if it only waits for them (see
+            // calling_thread_participates).
             std::size_t main_thread_;
+
+            // The worker thread number of the calling thread, or -1 if it is
+            // not a worker thread. This is a different index space than
+            // main_thread_.
+            std::size_t main_worker_ = static_cast<std::size_t>(-1);
             std::size_t num_threads_;
             hpx::threads::mask_type pu_mask_;
             hpx::spinlock exception_mutex_;
@@ -239,6 +249,7 @@ namespace hpx::execution::experimental {
                 // Fixed data for the duration of the executor.
                 std::size_t const num_threads_;
                 std::size_t const thread_index_;
+                std::size_t const worker_index_;
                 loop_schedule const schedule_;
                 hpx::spinlock& exception_mutex_;
                 std::exception_ptr& exception_;
@@ -278,7 +289,7 @@ namespace hpx::execution::experimental {
                         std::equal_to<>(), allow_yielding_);
 
                     HPX_ASSERT(!priority_bound_ ||
-                        thread_index_ == hpx::get_worker_thread_num());
+                        worker_index_ == hpx::get_worker_thread_num());
                     while (HPX_LIKELY(state != thread_state::stopping))
                     {
                         {
@@ -296,7 +307,7 @@ namespace hpx::execution::experimental {
                             std::equal_to<>(), allow_yielding_);
 
                         HPX_ASSERT(!priority_bound_ ||
-                            thread_index_ == hpx::get_worker_thread_num());
+                            worker_index_ == hpx::get_worker_thread_num());
                     }
 
                     HPX_ASSERT(
@@ -344,14 +355,48 @@ namespace hpx::execution::experimental {
                 }
             }
 
+            [[nodiscard]] bool main_thread_is_waiting() const noexcept
+            {
+                HPX_ASSERT(main_thread_ <= num_threads_);
+                return main_thread_ == num_threads_;
+            }
+
             void reschedule_with_new_priority(
                 threads::thread_priority const priority) const
             {
                 // Make sure the main thread runs with the required priority
                 // as well. Yield with the intent to be resumed with the
-                // required settings.
+                // required settings. This binds it to its own worker thread
+                // (main_worker_, not its slot main_thread_).
                 hpx::this_thread::set_affinity(
-                    static_cast<std::int16_t>(main_thread_), priority);
+                    static_cast<std::int16_t>(main_worker_), priority);
+            }
+
+            // Whether the calling thread participates in the parallel regions:
+            // it does if it is a worker thread of pool whose PU is in pu_mask.
+            // Otherwise (an external thread, or a worker thread whose PU is not
+            // in pu_mask) it only waits for the parallel regions to finish, as
+            // the worker threads for the PUs in pu_mask run all of the work.
+            //
+            // This compares PUs, not worker thread numbers with the number of
+            // PUs in pu_mask: these are different index spaces. A caller on
+            // worker 1 with pu_mask {PU of worker 1} participates; if it waited
+            // instead, it would wait for a task bound to its own worker, which
+            // never runs if the caller can't yield (thread_stacksize::nostack).
+            // The PU number of a worker is known even if affinities are
+            // disabled, so this holds for --hpx:bind=none as well.
+            [[nodiscard]] static bool calling_thread_participates(
+                threads::thread_pool_base const* pool,
+                hpx::threads::mask_cref_type pu_mask)
+            {
+                std::size_t const worker = hpx::get_worker_thread_num();
+                if (pool == nullptr || worker == static_cast<std::size_t>(-1) ||
+                    worker >= pool->get_os_thread_count())
+                {
+                    return false;
+                }
+                return hpx::threads::test(pu_mask,
+                    hpx::resource::get_partitioner().get_pu_num(worker));
             }
 
             void init_threads()
@@ -359,16 +404,17 @@ namespace hpx::execution::experimental {
                 auto const& rp = hpx::resource::get_partitioner();
                 bool priority_bound = false;
 
-                // The current thread could be either part of the PU-mask for
-                // this executor or not. If it is part of the PU-mask, then it
-                // will be associated with the corresponding PU. If the current
-                // thread is not part of the PU-mask, then it will be associated
-                // with the first queue.
-
-                // Note the current thread could also be the main thread, in
-                // which case its number will be equal to the number of worker
-                // threads.
-                main_thread_ = hpx::get_worker_thread_num();
+                // The current thread participates in the parallel regions if
+                // its PU is in the PU-mask, taking the slot of its PU.
+                // Otherwise (an external thread, or a worker thread whose PU is
+                // not in the PU-mask) it uses the extra slot num_threads_ and
+                // waits for the parallel regions to finish (see
+                // calling_thread_participates).
+                main_worker_ = hpx::get_worker_thread_num();
+                bool const main_thread_waits =
+                    !calling_thread_participates(pool_, pu_mask_);
+                HPX_ASSERT(region_data_.size() ==
+                    (main_thread_waits ? num_threads_ + 1 : num_threads_));
 
                 if (rp.get_affinity_data().affinities_disabled() ||
                     priority_ != threads::thread_priority::bound)
@@ -390,7 +436,7 @@ namespace hpx::execution::experimental {
                         // The main thread should still run on the core it was
                         // running on before the priority change.
                         HPX_ASSERT(
-                            main_thread_ == hpx::get_worker_thread_num());
+                            main_worker_ == hpx::get_worker_thread_num());
                         HPX_ASSERT(priority_ ==
                             threads::get_self_id_data()->get_priority());
                     }
@@ -403,102 +449,91 @@ namespace hpx::execution::experimental {
                     queues_.resize(num_threads_);
                 }
 
-                // go over all available PUs and for each one given in the
-                // PU-mask create a new HPX thread
+                // Go over all worker threads of the pool and give each PU in
+                // the PU-mask one slot: the calling thread takes the slot of
+                // its own PU, an HPX thread is created for every other one.
                 std::size_t t = 0;
-                bool main_thread_ok = false;
-
-                bool const main_thread_is_waiting =
-                    main_thread_ >= num_threads_;
-                std::size_t main_pu_num = get_first_core(pu_mask_);
-                if (main_thread_ != static_cast<std::size_t>(-1) &&
-                    !main_thread_is_waiting)
+                bool main_thread_ok = main_thread_waits;
+                if (main_thread_waits)
                 {
-                    main_pu_num = rp.get_pu_num(main_thread_);
-                }
-
-                if (!hpx::threads::test(pu_mask_, main_pu_num) ||
-                    num_threads_ == 1)
-                {
-                    main_thread_ok = true;
-                    main_thread_ = t++;
-                    main_pu_num = rp.get_pu_num(main_thread_);
+                    main_thread_ = num_threads_;
                     set_state_main_thread(thread_state::idle);
                 }
 
-                // explicitly make the main thread ready, if needed
-                if (main_thread_is_waiting)
+                // The PUs that have a slot already. The PU of a participating
+                // calling thread is booked from the start, so that no other
+                // worker thread with the same PU gets a slot for it.
+                hpx::threads::mask_type booked_pus{};
+                hpx::threads::resize(booked_pus,
+                    static_cast<std::size_t>(
+                        hpx::threads::hardware_concurrency()));
+                if (!main_thread_waits)
                 {
-                    set_state_main_thread(thread_state::idle);
+                    hpx::threads::set(booked_pus, rp.get_pu_num(main_worker_));
                 }
 
-                if (num_threads_ > 1)
+                std::size_t const num_pus = pool_->get_os_thread_count();
+                for (std::size_t pu = 0; t != num_threads_ && pu != num_pus;
+                    ++pu)
                 {
-                    std::size_t const num_pus = pool_->get_os_thread_count();
+                    std::size_t const pu_num = rp.get_pu_num(pu);
 
-                    for (std::size_t pu = 0; t != num_threads_ && pu != num_pus;
-                        ++pu)
+                    // the calling thread takes the slot of its own PU
+                    if (!main_thread_waits && pu == main_worker_)
                     {
-                        std::size_t const pu_num = rp.get_pu_num(pu);
-                        if (!main_thread_ok && pu == main_thread_)
-                        {
-                            // the initializing thread is expected to
-                            // participate in evaluating parallel regions
-                            HPX_ASSERT(hpx::threads::test(pu_mask_, pu_num));
-                            main_thread_ok = true;
-                            main_thread_ = t++;
-                            main_pu_num = rp.get_pu_num(main_thread_);
-
-                            set_state_main_thread(thread_state::idle);
-                            continue;
-                        }
-
-                        // don't double-book core that runs main thread
-                        if (main_thread_ok && main_pu_num == pu_num)
-                        {
-                            continue;
-                        }
-
-                        // create an HPX thread only for cores in the given
-                        // PU-mask
-                        if (!hpx::threads::test(pu_mask_, pu_num))
-                        {
-                            continue;
-                        }
-
-                        region_data_[t].data_.state_.store(
-                            thread_state::starting, std::memory_order_relaxed);
-
-                        auto const policy =
-                            launch::async_policy(priority_, stacksize_,
-                                threads::thread_schedule_hint{
-                                    static_cast<std::int16_t>(t)});
-
-                        hpx::threads::thread_description desc(
-                            generate_annotation(pu_num, "fork_join_executor"));
-                        hpx::detail::post_policy_dispatch<
-                            launch::async_policy>::call(policy, desc, pool_,
-                            thread_function{.num_threads_ = num_threads_,
-                                .thread_index_ = t,
-                                .schedule_ = schedule_,
-                                .exception_mutex_ = exception_mutex_,
-                                .exception_ = exception_,
-                                .yield_delay_ = yield_delay_,
-                                .region_data_ = region_data_,
-                                .queues_ = queues_,
-                                .priority_bound_ = priority_bound,
-                                .allow_yielding_ = stacksize_ !=
-                                    threads::thread_stacksize::nostack});
-
-                        ++t;
+                        HPX_ASSERT(hpx::threads::test(pu_mask_, pu_num));
+                        main_thread_ok = true;
+                        main_thread_ = t++;
+                        set_state_main_thread(thread_state::idle);
+                        continue;
                     }
+
+                    // create an HPX thread only for PUs in the given PU-mask
+                    // that have no slot yet
+                    if (!hpx::threads::test(pu_mask_, pu_num) ||
+                        hpx::threads::test(booked_pus, pu_num))
+                    {
+                        continue;
+                    }
+                    hpx::threads::set(booked_pus, pu_num);
+
+                    region_data_[t].data_.state_.store(
+                        thread_state::starting, std::memory_order_relaxed);
+
+                    auto const policy =
+                        launch::async_policy(priority_, stacksize_,
+                            threads::thread_schedule_hint{
+                                static_cast<std::int16_t>(pu)});
+
+                    hpx::threads::thread_description desc(
+                        generate_annotation(pu_num, "fork_join_executor"));
+                    hpx::detail::post_policy_dispatch<
+                        launch::async_policy>::call(policy, desc, pool_,
+                        thread_function{.num_threads_ = num_threads_,
+                            .thread_index_ = t,
+                            .worker_index_ = pu,
+                            .schedule_ = schedule_,
+                            .exception_mutex_ = exception_mutex_,
+                            .exception_ = exception_,
+                            .yield_delay_ = yield_delay_,
+                            .region_data_ = region_data_,
+                            .queues_ = queues_,
+                            .priority_bound_ = priority_bound,
+                            .allow_yielding_ = stacksize_ !=
+                                threads::thread_stacksize::nostack});
+
+                    ++t;
                 }
 
-                // the main thread should have been associated with a queue
-                HPX_ASSERT(main_thread_ok || main_thread_ >= num_threads_);
+                // the main thread either took the slot of its PU or waits in
+                // the extra slot
+                HPX_ASSERT(main_thread_ok);
+                HPX_ASSERT(main_thread_waits ? main_thread_ == num_threads_ :
+                                               main_thread_ < num_threads_);
+                HPX_ASSERT(main_thread_is_waiting() == main_thread_waits);
 
-                // there have to be as many HPX threads as there are set bits in
-                // the PU-mask
+                // there have to be as many slots as there are set bits in the
+                // PU-mask
                 HPX_ASSERT(t == num_threads_);
 
                 wait_state_all(thread_state::idle);
@@ -540,14 +575,17 @@ namespace hpx::execution::experimental {
                 return mask;
             }
 
+            // One slot per PU in the PU-mask, and an extra slot for the
+            // calling thread if it doesn't participate in the parallel regions
+            // (see calling_thread_participates).
             static std::size_t get_region_data_size(
-                std::size_t const num_threads,
-                threads::thread_pool_base const* pool)
+                threads::thread_pool_base const* pool,
+                hpx::threads::mask_cref_type pu_mask,
+                std::size_t const num_threads)
             {
-                return hpx::get_worker_thread_num() ==
-                        pool->get_os_thread_count() ?
-                    num_threads + 1 :
-                    num_threads;
+                return calling_thread_participates(pool, pu_mask) ?
+                    num_threads :
+                    num_threads + 1;
             }
 
         public:
@@ -565,7 +603,8 @@ namespace hpx::execution::experimental {
                     pool_->timestamp_scale()))
               , num_threads_(pool_->get_os_thread_count())
               , pu_mask_(full_mask(num_threads_))
-              , region_data_(get_region_data_size(num_threads_, pool_))
+              , region_data_(
+                    get_region_data_size(pool_, pu_mask_, num_threads_))
             {
                 HPX_ASSERT(pool_);
 
@@ -586,7 +625,8 @@ namespace hpx::execution::experimental {
                     pool_->timestamp_scale()))
               , num_threads_(hpx::threads::count(pu_mask))
               , pu_mask_(pu_mask)
-              , region_data_(get_region_data_size(num_threads_, pool_))
+              , region_data_(
+                    get_region_data_size(pool_, pu_mask_, num_threads_))
             {
                 HPX_ASSERT(pool_);
                 if (pool_ == nullptr || num_threads_ == 0 ||
@@ -1019,7 +1059,7 @@ namespace hpx::execution::experimental {
                 auto on_exit = hpx::experimental::scope_exit(
                     [&] { delete sync_with_main_thread; });
 
-                if (main_thread_ >= num_threads_)
+                if (main_thread_is_waiting())
                 {
                     sync_with_main_thread = new hpx::latch(
                         static_cast<std::ptrdiff_t>(num_threads_ + 1));
@@ -1139,7 +1179,7 @@ namespace hpx::execution::experimental {
 
                 // do things differently if the main thread is not participating
                 hpx::latch* sync_with_main_thread = nullptr;
-                if (main_thread_ >= num_threads_)
+                if (main_thread_is_waiting())
                 {
                     sync_with_main_thread =
                         new hpx::latch(static_cast<std::ptrdiff_t>(2));
