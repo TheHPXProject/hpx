@@ -218,7 +218,10 @@ namespace hpx {
                         }
                     }
 
-                    wait_.on_future_ready(shared_state->has_exception());
+                    // an invalid future (no shared state) counts as ready
+                    // without an exception, as in when_some
+                    wait_.on_future_ready(
+                        shared_state && shared_state->has_exception());
                 }
             }
 #if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 140000
