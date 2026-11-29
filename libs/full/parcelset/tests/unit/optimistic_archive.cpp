@@ -289,8 +289,14 @@ void test_device_transport()
     using hpx::serialization::chunk_memory;
     namespace detail = hpx::serialization::detail;
 
-    std::size_t const threshold = detail::host_transport_threshold();
-    detail::set_host_transport_threshold(1024);
+    // one threshold per destination class (the same node or not), both the
+    // same here
+    std::size_t const threshold_same_node =
+        detail::host_transport_threshold(true);
+    std::size_t const threshold_other_nodes =
+        detail::host_transport_threshold(false);
+    detail::set_host_transport_threshold(true, 1024);
+    detail::set_host_transport_threshold(false, 1024);
 
     std::vector<char> const large(4096, 'x');
     std::vector<char> const small_data(512, 'x');
@@ -331,7 +337,8 @@ void test_device_transport()
     // no device conduit
     HPX_TEST(!defers_with_flags(host, archive_flags::no_archive_flags));
 
-    detail::set_host_transport_threshold(threshold);
+    detail::set_host_transport_threshold(true, threshold_same_node);
+    detail::set_host_transport_threshold(false, threshold_other_nodes);
 }
 
 int hpx_main()
