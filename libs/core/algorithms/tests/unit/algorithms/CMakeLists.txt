@@ -85,6 +85,7 @@ set(tests
     make_heap
     max_element
     merge
+    merge_move_iterator
     min_element
     minmax_element
     mismatch
@@ -305,6 +306,7 @@ if(HPX_WITH_CXX_MODULES AND (CMAKE_CXX_COMPILER_ID STREQUAL "Clang"))
   # Clang (last tested version is v22.1.8) crashes compiling the following tests
   # when C++ module support is enabled.
   set(failing_clang_tests
+      copy_if_sender
       foreach_sender
       lexicographical_compare_sender
       max_element_sender
