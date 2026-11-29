@@ -6,6 +6,7 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 ////////////////////////////////////////////////////////////////////////////////
 
+#include <hpx/config/endian.hpp>
 #include <hpx/modules/prefix.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/testing.hpp>
@@ -29,10 +30,12 @@
 
 namespace {
 
-    // Little endian, type checking off, flags 0, no zero-copy threshold, and
-    // no filter. The parcel count is absent, so decode throws hpx::exception
-    // before it can replace the null zero-copy chunk.
-    constexpr char archive_prologue[] = {0, 0, 0, 0, 0, 0, 0, 0};
+    // Native endianness, type checking off, flags 0, no zero-copy threshold,
+    // and no filter. The parcel count is absent, so decode throws
+    // hpx::exception before it can replace the null zero-copy chunk.
+    constexpr char archive_prologue[] = {
+        static_cast<char>(hpx::endian::native == hpx::endian::big), 0, 0, 0, 0,
+        0, 0, 0};
 
     // Larger than the prologue, so chunk accounting in the archive constructor
     // stays on this chunk. Zero would not take the null-buffer path.
