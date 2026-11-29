@@ -22,38 +22,38 @@ namespace hpx::tuning {
     {
         constexpr char hex[] = "0123456789abcdef";
 
-        std::string result = "\"";
+        std::string result(1, '"');
         result.reserve(text.size() + 2);
         for (char const c : text)
         {
             switch (c)
             {
             case '"':
-                result += "\\\"";
+                result += R"(\")";
                 break;
             case '\\':
-                result += "\\\\";
+                result += R"(\\)";
                 break;
             case '\b':
-                result += "\\b";
+                result += R"(\b)";
                 break;
             case '\f':
-                result += "\\f";
+                result += R"(\f)";
                 break;
             case '\n':
-                result += "\\n";
+                result += R"(\n)";
                 break;
             case '\r':
-                result += "\\r";
+                result += R"(\r)";
                 break;
             case '\t':
-                result += "\\t";
+                result += R"(\t)";
                 break;
             default:
                 if (static_cast<unsigned char>(c) < 0x20)
                 {
                     auto const code = static_cast<unsigned char>(c);
-                    result += "\\u00";
+                    result += R"(\u00)";
                     result += hex[code >> 4];
                     result += hex[code & 0xf];
                 }
