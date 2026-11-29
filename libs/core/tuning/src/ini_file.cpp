@@ -105,13 +105,23 @@ namespace hpx::tuning {
         for (std::string const& c : comments)
             write_comment(os, c);
 
+        // the version of the file, before what it holds
+        os << "\n[hpx.tuning]\n";
+        write_comment(os, "the version of this file's format");
+        os << "file_version = " << file_version << "\n";
+
         for (ini_section const& section : sections)
         {
             os << "\n[" << section.name << "]\n";
+            if (!section.comment.empty())
+                write_comment(os, section.comment);
             for (tuned_setting const& s : section.settings)
             {
-                write_comment(os,
-                    s.is_default ? s.reason + " (HPX's default)" : s.reason);
+                // a setting without a reason has no comment
+                if (s.is_default)
+                    write_comment(os, s.reason + " (HPX's default)");
+                else if (!s.reason.empty())
+                    write_comment(os, s.reason);
                 os << key_in_section(s.key, section.name) << " = " << s.value
                    << "\n";
             }

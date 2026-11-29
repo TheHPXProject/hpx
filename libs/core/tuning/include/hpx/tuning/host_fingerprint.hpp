@@ -12,6 +12,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/ini.hpp>
 #include <hpx/modules/topology.hpp>
 #include <hpx/tuning/ini_file.hpp>
 
@@ -35,6 +36,12 @@ namespace hpx::tuning {
         /// for what differs between the hosts a profile is for, such as the
         /// host's name)
         bool compared = true;
+        /// whether the runtime compares it at startup too: true for the core
+        /// entries of describe_host, which the runtime can describe, except
+        /// the commit and the build type of HPX (a rebuild of the same
+        /// version keeps the tuned settings valid); false for an area's
+        /// entries, which only hpx_tune --check compares
+        bool compared_at_startup = false;
     };
 
     /// The fingerprint of a host: an ordered list of entries with unique
@@ -51,9 +58,11 @@ namespace hpx::tuning {
         /// written as "%23" (an operating system's version can have one:
         /// "#1 SMP PREEMPT_DYNAMIC ..."), and with a line break inside it
         /// written as a blank (the reader reads a value to the end of its
-        /// line).
-        void add(
-            std::string key, std::string const& value, bool compared = true);
+        /// line). An entry that isn't compared isn't compared at startup
+        /// either; an area's entries keep the default, as the runtime
+        /// compares only the core entries.
+        void add(std::string key, std::string const& value,
+            bool compared = true, bool compared_at_startup = false);
 
         /// The entry with the given key, nullptr if there is none.
         [[nodiscard]] fingerprint_entry const* find(
@@ -67,8 +76,9 @@ namespace hpx::tuning {
     /// The core part of the fingerprint of this host, from the topology and
     /// HPX's version: host_name (not compared), cpu_model, architecture,
     /// sockets, numa_domains, cores, pus, os_name, os_release, os_version,
-    /// hpx_version, hpx_commit, hpx_build_type, compiler, stdlib. Values
-    /// that aren't known are empty.
+    /// hpx_version, hpx_commit and hpx_build_type (both compared by
+    /// hpx_tune --check only), compiler, stdlib. Values that aren't known
+    /// are empty.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT host_fingerprint describe_host(
         threads::topology const& topo);
 
@@ -91,6 +101,47 @@ namespace hpx::tuning {
     /// lacks. Empty if they agree.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::string> mismatches(
         host_fingerprint const& profile, host_fingerprint const& here);
+
+    /// The fingerprint in the [hpx.tuning.fingerprint] section of a
+    /// configuration (a file of tuned settings as HPX's ini reader reads
+    /// it); empty if it has none. Whether an entry is compared is written as
+    /// a comment only, so every entry read counts as compared.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT host_fingerprint read_fingerprint(
+        util::section const& config);
+
+    /// The mismatches (as mismatches()) of the entries of a profile that
+    /// this host has: the profile's entries this host lacks, such as an
+    /// area's, which only that area can describe, aren't compared.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::string>
+    mismatches_with_host(
+        host_fingerprint const& profile, host_fingerprint const& here);
+
+    /// The configuration entry that turns the runtime's check of the
+    /// fingerprint off when it is 0 (it is on by default).
+    HPX_CXX_CORE_EXPORT inline constexpr char const* check_fingerprint_entry =
+        "hpx.tuning.check_fingerprint";
+
+    /// The warning the runtime prints at startup (on locality 0, once for
+    /// the application) if its configuration has a
+    /// fingerprint ([hpx.tuning.fingerprint], from a file of tuned settings)
+    /// that differs from this host's (describe_host) in an entry compared at
+    /// startup: a first line, then one line per mismatch
+    /// (mismatches_with_host). The
+    /// settings are used anyway. Empty if the configuration has no
+    /// fingerprint, if it agrees with this host, or if
+    /// hpx.tuning.check_fingerprint is 0.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string fingerprint_warning(
+        util::section const& config, threads::topology const& topo);
+
+    /// The warning the runtime prints at startup (on locality 0, once for
+    /// the application) if its configuration has a file of tuned settings
+    /// of a newer version (hpx.tuning.file_version) than this HPX writes and
+    /// reads (file_version), or one whose version isn't a number: what this
+    /// HPX doesn't know of such a file is ignored. Empty if the
+    /// configuration has no version (no file of tuned settings, or one
+    /// written before files had a version) or one this HPX knows.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string file_version_warning(
+        util::section const& config);
 }    // namespace hpx::tuning
 
 #include <hpx/config/warnings_suffix.hpp>

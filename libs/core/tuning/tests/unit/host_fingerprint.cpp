@@ -68,13 +68,25 @@ void test_describe_host()
     // only the host's name isn't compared
     for (tuning::fingerprint_entry const& e : f.entries)
         HPX_TEST_EQ(e.compared, e.key != "host_name");
+    // the commit and the build type of HPX are compared by hpx_tune only
+    for (tuning::fingerprint_entry const& e : f.entries)
+    {
+        HPX_TEST_EQ(e.compared_at_startup,
+            e.key != "host_name" && e.key != "hpx_commit" &&
+                e.key != "hpx_build_type");
+    }
+
+    // an entry that isn't compared isn't compared at startup either
+    tuning::host_fingerprint g;
+    g.add("board", "b", false, true);
+    HPX_TEST(!g.find("board")->compared_at_startup);
 }
 
 void test_comments_and_section()
 {
     tuning::host_fingerprint f;
     f.add("host_name", "node01", false);
-    f.add("cpu_model", "Some CPU ${not} $[expanded] $$ costs 5$");
+    f.add("cpu_model", "Some CPU ${not} $[expanded] $$ costs 5$", true, true);
 
     std::vector<std::string> const comments = tuning::to_comments(f);
     HPX_TEST_EQ(comments.size(), std::size_t(2));
@@ -87,6 +99,17 @@ void test_comments_and_section()
     tuning::ini_section const section = tuning::to_section(f);
     HPX_TEST_EQ(section.name, std::string("hpx.tuning.fingerprint"));
     HPX_TEST_EQ(section.settings.size(), std::size_t(2));
+    // the reason says who compares an entry, if it isn't compared at
+    // startup (as most are, which have no reason)
+    HPX_TEST_EQ(section.settings[0].reason,
+        std::string("for information, not compared"));
+    HPX_TEST(section.settings[1].reason.empty());
+    // an area's entry, compared by hpx_tune only
+    tuning::host_fingerprint by_tool;
+    by_tool.add("parcel_conduits", "ucx");
+    HPX_TEST(!by_tool.find("parcel_conduits")->compared_at_startup);
+    HPX_TEST_EQ(tuning::to_section(by_tool).settings[0].reason,
+        std::string("compared with the host by hpx_tune --check only"));
     HPX_TEST_EQ(section.settings[1].key,
         std::string("hpx.tuning.fingerprint.cpu_model"));
     // a '$' before '{' or '[' doubled, any other '$' as it is
@@ -94,10 +117,16 @@ void test_comments_and_section()
         std::string("Some CPU $${not} $$[expanded] $$ costs 5$"));
 
     std::string const ini = tuning::to_ini({section}, {}, 2026);
-    HPX_TEST(ini.find("\n[hpx.tuning.fingerprint]\n") != std::string::npos);
-    HPX_TEST(ini.find("\nhost_name = node01\n") != std::string::npos);
-    HPX_TEST(ini.find("\ncpu_model = Some CPU $${not} $$[expanded] $$ costs "
-                      "5$\n") != std::string::npos);
+    // the section's comment, after its name
+    HPX_TEST(ini.find("\n[hpx.tuning.fingerprint]\n# every entry is compared "
+                      "with the host at startup, unless its comment says "
+                      "otherwise\n") != std::string::npos);
+    HPX_TEST(
+        ini.find("# for information, not compared\nhost_name = node01\n") !=
+        std::string::npos);
+    // no comment line before an entry compared at startup
+    HPX_TEST(ini.find("node01\ncpu_model = Some CPU $${not} $$[expanded] $$ "
+                      "costs 5$\n") != std::string::npos);
 }
 
 // a value with '#' (where the ini reader's comments start) and white space
@@ -163,6 +192,139 @@ void test_mismatches()
     HPX_TEST_EQ(m[2], std::string("parcel_conduits: ucx, not here"));
 }
 
+// the fingerprint of a configuration, and the warning the runtime prints
+// at startup when it isn't this host's
+void test_startup_check()
+{
+    hpx::threads::topology const& topo = hpx::threads::get_topology();
+
+    // a configuration without a fingerprint: nothing to compare
+    hpx::util::section plain;
+    plain.parse(
+        "test", std::vector<std::string>{"[hpx]", "os_threads = 4"}, false);
+    HPX_TEST(tuning::read_fingerprint(plain).entries.empty());
+    HPX_TEST(tuning::fingerprint_warning(plain, topo).empty());
+
+    // a file written on this host, read as the runtime reads it
+    tuning::host_fingerprint here = tuning::describe_host(topo);
+    here.add("parcel_conduits", "ucx");    // an area's entry
+    std::string const file = "host_fingerprint_startup_check.ini";
+    {
+        std::ofstream out(file);
+        out << tuning::to_ini({tuning::to_section(here)}, {}, 2026);
+    }
+    hpx::util::section config;
+    config.read(file);
+    std::remove(file.c_str());
+
+    tuning::host_fingerprint const profile = tuning::read_fingerprint(config);
+    HPX_TEST_EQ(profile.entries.size(), here.entries.size());
+    // the area's entry, which the runtime can't describe, isn't compared
+    HPX_TEST(tuning::mismatches_with_host(profile, tuning::describe_host(topo))
+            .empty());
+    std::vector<std::string> const all =
+        tuning::mismatches(profile, tuning::describe_host(topo));
+    HPX_TEST_EQ(all.size(), std::size_t(1));
+    if (!all.empty())
+        HPX_TEST_EQ(all[0], std::string("parcel_conduits: ucx, not here"));
+    HPX_TEST(tuning::fingerprint_warning(config, topo).empty());
+
+    // another commit and build type of HPX: compared by hpx_tune only
+    config.parse("test",
+        std::vector<std::string>{"[hpx.tuning.fingerprint]",
+            "hpx_commit = 0123456789", "hpx_build_type = another type"},
+        false);
+    HPX_TEST_MSG(tuning::fingerprint_warning(config, topo).empty(),
+        tuning::fingerprint_warning(config, topo).c_str());
+    HPX_TEST_EQ(tuning::mismatches_with_host(tuning::read_fingerprint(config),
+                    tuning::describe_host(topo))
+                    .size(),
+        std::size_t(2));
+
+    // another version of HPX
+    std::string const version =
+        tuning::read_fingerprint(config).find("hpx_version")->value;
+    config.parse("test",
+        std::vector<std::string>{
+            "[hpx.tuning.fingerprint]", "hpx_version = 0.0.1"},
+        false);
+    HPX_TEST(tuning::fingerprint_warning(config, topo)
+                 .find("\n  hpx_version: 0.0.1, here ") != std::string::npos);
+    config.parse("test",
+        std::vector<std::string>{
+            "[hpx.tuning.fingerprint]", "hpx_version = " + version},
+        false);
+    HPX_TEST(tuning::fingerprint_warning(config, topo).empty());
+
+    // the same file measured on another processor
+    config.parse("test",
+        std::vector<std::string>{
+            "[hpx.tuning.fingerprint]", "cpu_model = another CPU"},
+        false);
+    std::string const warning = tuning::fingerprint_warning(config, topo);
+    HPX_TEST_EQ(warning.find("hpx: warning: "), std::string::size_type(0));
+    HPX_TEST_MSG(
+        warning.find("\n  cpu_model: another CPU, here ") != std::string::npos,
+        warning.c_str());
+    HPX_TEST(warning.find("parcel_conduits") == std::string::npos);
+    HPX_TEST(
+        warning.find("hpx.tuning.check_fingerprint=0") != std::string::npos);
+
+    // with the check turned off
+    config.parse("test",
+        std::vector<std::string>{"[hpx.tuning]", "check_fingerprint = 0"},
+        false);
+    HPX_TEST(tuning::fingerprint_warning(config, topo).empty());
+}
+
+// the version of a file of tuned settings, as the runtime checks it
+void test_file_version()
+{
+    auto const warning = [](std::string const& version) {
+        hpx::util::section config;
+        if (!version.empty())
+        {
+            config.parse("test",
+                std::vector<std::string>{
+                    "[hpx.tuning]", "file_version = " + version},
+                false);
+        }
+        return tuning::file_version_warning(config);
+    };
+
+    // no version (no file, or one from before files had one), this
+    // version, an older one: nothing to say
+    HPX_TEST(warning("").empty());
+    HPX_TEST(warning(std::to_string(tuning::file_version)).empty());
+    HPX_TEST(warning("0").empty());
+
+    // a newer version than this HPX knows
+    std::string const newer = warning(std::to_string(tuning::file_version + 1));
+    HPX_TEST_EQ(newer.find("hpx: warning: "), std::string::size_type(0));
+    HPX_TEST_MSG(
+        newer.find("has version " + std::to_string(tuning::file_version + 1) +
+            ", this HPX knows the versions up to " +
+            std::to_string(tuning::file_version)) != std::string::npos,
+        newer.c_str());
+
+    // not a number
+    HPX_TEST(warning("one").find("isn't a number") != std::string::npos);
+    HPX_TEST(warning("1x").find("isn't a number") != std::string::npos);
+
+    // a file written by to_ini has this version
+    std::string const file = "host_fingerprint_file_version.ini";
+    {
+        std::ofstream out(file);
+        out << tuning::to_ini(std::vector<tuning::ini_section>{}, {}, 2026);
+    }
+    hpx::util::section config;
+    config.read(file);
+    std::remove(file.c_str());
+    HPX_TEST_EQ(config.get_entry(tuning::file_version_entry, ""),
+        std::to_string(tuning::file_version));
+    HPX_TEST(tuning::file_version_warning(config).empty());
+}
+
 int main()
 {
     test_add_and_find();
@@ -170,5 +332,7 @@ int main()
     test_comments_and_section();
     test_values_read_back();
     test_mismatches();
+    test_startup_check();
+    test_file_version();
     return hpx::util::report_errors();
 }
