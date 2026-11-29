@@ -1,4 +1,5 @@
 //  Copyright (c) 2026 Hartmut Kaiser
+//  Copyright (c) 2026 Shikha Bhadoria
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -18,8 +19,12 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/timing.hpp>
+#include <hpx/threading_base/set_thread_state_timed.hpp>
+#include <hpx/threading_base/thread_data.hpp>
 
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 
 using hpx::threads::thread_restart_state;
 using hpx::threads::thread_schedule_state;
@@ -74,6 +79,35 @@ namespace {
             hpx::this_thread::suspend(in_10ms());
         HPX_TEST(statex == thread_restart_state::timeout);
     }
+
+    // Creating the timer thread can yield the caller (elasticity). That
+    // advances the tag, so a tag captured before create_thread is stale.
+    // set_thread_state_timed must publish the tag after create_thread
+    // (#8217). This yield stands in for that scheduling yield.
+    void suspend_timeout_with_stale_tag()
+    {
+        hpx::threads::thread_id_type const id = hpx::threads::get_self_id();
+        auto* const data = hpx::threads::get_thread_id_data(id);
+
+        std::int64_t const stale_tag = data->get_state().tag() + 1;
+
+        // yield: active -> pending -> active, each change increments the tag
+        hpx::this_thread::suspend(thread_schedule_state::pending);
+
+        std::atomic<bool> timer_started(false);
+        hpx::error_code ec;
+        (void) hpx::threads::detail::set_thread_state_timed(
+            data->get_scheduler_base(), in_10ms(), id,
+            thread_schedule_state::pending, thread_restart_state::timeout,
+            hpx::threads::thread_priority::boost,
+            hpx::threads::thread_schedule_hint(), &timer_started, true,
+            stale_tag, ec);
+        HPX_TEST(!ec);
+
+        thread_restart_state const statex =
+            hpx::this_thread::suspend(thread_schedule_state::suspended);
+        HPX_TEST(statex == thread_restart_state::timeout);
+    }
 }    // namespace
 
 int hpx_main()
@@ -84,6 +118,7 @@ int hpx_main()
         hpx::async(hpx::launch::task, &timer_then_suspend).get();
         hpx::async(hpx::launch::task, &timer_yield_then_suspend).get();
         hpx::async(hpx::launch::task, &suspend_until).get();
+        hpx::async(hpx::launch::task, &suspend_timeout_with_stale_tag).get();
     }
 
     return hpx::local::finalize();

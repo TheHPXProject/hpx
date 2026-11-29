@@ -38,8 +38,9 @@ namespace hpx::threads::detail {
     /// new value after it expired (at the given time), but only while the
     /// thread is still in the suspension tagged with \a suspension_tag (see
     /// set_suspended_thread_state). A thread setting such a timer on itself
-    /// has to suspend right after setting it, the tag of that suspension is
-    /// the tag of its current state plus one.
+    /// has to suspend right after setting it. Creating the timer thread may
+    /// yield the caller; the tag of that suspension is published afterwards
+    /// as the then-current tag plus one (see issue 8217).
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT thread_id_ref_type
     set_thread_state_timed(policies::scheduler_base* scheduler,
         hpx::chrono::steady_time_point const& abs_time,
