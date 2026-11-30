@@ -153,8 +153,9 @@ namespace hpx::execution::experimental {
             // calling_thread_participates).
             std::size_t main_thread_;
 
-            // The worker thread number of the calling thread, or -1 if it is
-            // not a worker thread. This is a different index space than
+            // The worker thread number of the calling thread within pool_, or
+            // -1 if it is not a worker thread of pool_ (see
+            // calling_local_worker). This is a different index space than
             // main_thread_.
             std::size_t main_worker_ = static_cast<std::size_t>(-1);
             std::size_t num_threads_;
@@ -289,7 +290,7 @@ namespace hpx::execution::experimental {
                         std::equal_to<>(), allow_yielding_);
 
                     HPX_ASSERT(!priority_bound_ ||
-                        worker_index_ == hpx::get_worker_thread_num());
+                        worker_index_ == hpx::get_local_worker_thread_num());
                     while (HPX_LIKELY(state != thread_state::stopping))
                     {
                         {
@@ -307,7 +308,8 @@ namespace hpx::execution::experimental {
                             std::equal_to<>(), allow_yielding_);
 
                         HPX_ASSERT(!priority_bound_ ||
-                            worker_index_ == hpx::get_worker_thread_num());
+                            worker_index_ ==
+                                hpx::get_local_worker_thread_num());
                     }
 
                     HPX_ASSERT(
@@ -367,7 +369,9 @@ namespace hpx::execution::experimental {
                 // Make sure the main thread runs with the required priority
                 // as well. Yield with the intent to be resumed with the
                 // required settings. This binds it to its own worker thread
-                // (main_worker_, not its slot main_thread_).
+                // (main_worker_, not its slot main_thread_); set_affinity
+                // takes the worker thread number within the pool.
+                HPX_ASSERT(main_worker_ != static_cast<std::size_t>(-1));
                 hpx::this_thread::set_affinity(
                     static_cast<std::int16_t>(main_worker_), priority);
             }
@@ -389,14 +393,37 @@ namespace hpx::execution::experimental {
                 threads::thread_pool_base const* pool,
                 hpx::threads::mask_cref_type pu_mask)
             {
-                std::size_t const worker = hpx::get_worker_thread_num();
-                if (pool == nullptr || worker == static_cast<std::size_t>(-1) ||
-                    worker >= pool->get_os_thread_count())
+                std::size_t const local_worker = calling_local_worker(pool);
+                if (local_worker == static_cast<std::size_t>(-1))
                 {
                     return false;
                 }
                 return hpx::threads::test(pu_mask,
-                    hpx::resource::get_partitioner().get_pu_num(worker));
+                    hpx::resource::get_partitioner().get_pu_num(
+                        pool->get_thread_offset() + local_worker));
+            }
+
+            // The worker thread number of the calling thread within pool, or
+            // -1 if it is not a worker thread of pool. A worker thread is
+            // identified by its pool and its number within the pool, as
+            // thread_schedule_hint and set_affinity take it; the global number
+            // that the resource partitioner takes is that plus the pool's
+            // thread offset. This doesn't use hpx::get_worker_thread_num(),
+            // which is the number within the pool for the worker threads of
+            // pools other than the first one.
+            [[nodiscard]] static std::size_t calling_local_worker(
+                threads::thread_pool_base const* pool) noexcept
+            {
+                if (pool == nullptr || threads::get_self_id_data() == nullptr ||
+                    hpx::get_thread_pool_num() != pool->get_pool_index())
+                {
+                    return static_cast<std::size_t>(-1);
+                }
+                std::size_t const local_worker =
+                    hpx::get_local_worker_thread_num();
+                return local_worker < pool->get_os_thread_count() ?
+                    local_worker :
+                    static_cast<std::size_t>(-1);
             }
 
             void init_threads()
@@ -410,7 +437,7 @@ namespace hpx::execution::experimental {
                 // not in the PU-mask) it uses the extra slot num_threads_ and
                 // waits for the parallel regions to finish (see
                 // calling_thread_participates).
-                main_worker_ = hpx::get_worker_thread_num();
+                main_worker_ = calling_local_worker(pool_);
                 bool const main_thread_waits =
                     !calling_thread_participates(pool_, pu_mask_);
                 HPX_ASSERT(region_data_.size() ==
@@ -436,7 +463,7 @@ namespace hpx::execution::experimental {
                         // The main thread should still run on the core it was
                         // running on before the priority change.
                         HPX_ASSERT(
-                            main_worker_ == hpx::get_worker_thread_num());
+                            main_worker_ == hpx::get_local_worker_thread_num());
                         HPX_ASSERT(priority_ ==
                             threads::get_self_id_data()->get_priority());
                     }
@@ -469,17 +496,26 @@ namespace hpx::execution::experimental {
                         hpx::threads::hardware_concurrency()));
                 if (!main_thread_waits)
                 {
-                    hpx::threads::set(booked_pus, rp.get_pu_num(main_worker_));
+                    hpx::threads::set(booked_pus,
+                        rp.get_pu_num(
+                            pool_->get_thread_offset() + main_worker_));
                 }
 
-                std::size_t const num_pus = pool_->get_os_thread_count();
-                for (std::size_t pu = 0; t != num_threads_ && pu != num_pus;
-                    ++pu)
+                // local_worker is the worker thread number within pool_ (as
+                // thread_schedule_hint takes it and main_worker_ is), the
+                // global one is that plus the pool's offset (as get_pu_num
+                // takes it)
+                std::size_t const offset = pool_->get_thread_offset();
+                std::size_t const num_workers = pool_->get_os_thread_count();
+                for (std::size_t local_worker = 0;
+                    t != num_threads_ && local_worker != num_workers;
+                    ++local_worker)
                 {
-                    std::size_t const pu_num = rp.get_pu_num(pu);
+                    std::size_t const pu_num =
+                        rp.get_pu_num(offset + local_worker);
 
                     // the calling thread takes the slot of its own PU
-                    if (!main_thread_waits && pu == main_worker_)
+                    if (!main_thread_waits && local_worker == main_worker_)
                     {
                         HPX_ASSERT(hpx::threads::test(pu_mask_, pu_num));
                         main_thread_ok = true;
@@ -503,7 +539,7 @@ namespace hpx::execution::experimental {
                     auto const policy =
                         launch::async_policy(priority_, stacksize_,
                             threads::thread_schedule_hint{
-                                static_cast<std::int16_t>(pu)});
+                                static_cast<std::int16_t>(local_worker)});
 
                     hpx::threads::thread_description desc(
                         generate_annotation(pu_num, "fork_join_executor"));
@@ -511,7 +547,7 @@ namespace hpx::execution::experimental {
                         launch::async_policy>::call(policy, desc, pool_,
                         thread_function{.num_threads_ = num_threads_,
                             .thread_index_ = t,
-                            .worker_index_ = pu,
+                            .worker_index_ = local_worker,
                             .schedule_ = schedule_,
                             .exception_mutex_ = exception_mutex_,
                             .exception_ = exception_,
@@ -561,16 +597,20 @@ namespace hpx::execution::experimental {
                     static_cast<std::uint32_t>(part_end));
             }
 
+            // The PUs of the worker threads of pool. Worker threads that share
+            // a PU contribute it once.
             static hpx::threads::mask_type full_mask(
-                std::size_t const num_threads)
+                threads::thread_pool_base const* pool)
             {
                 auto const& rp = hpx::resource::get_partitioner();
 
                 hpx::threads::mask_type mask(
                     hpx::threads::hardware_concurrency());
-                for (std::size_t i = 0; i != num_threads; ++i)
+                std::size_t const offset = pool->get_thread_offset();
+                std::size_t const num_workers = pool->get_os_thread_count();
+                for (std::size_t i = 0; i != num_workers; ++i)
                 {
-                    hpx::threads::set(mask, rp.get_pu_num(i));
+                    hpx::threads::set(mask, rp.get_pu_num(offset + i));
                 }
                 return mask;
             }
@@ -601,8 +641,10 @@ namespace hpx::execution::experimental {
               , yield_delay_(static_cast<std::uint64_t>(
                     static_cast<double>(yield_delay.count()) /
                     pool_->timestamp_scale()))
-              , num_threads_(pool_->get_os_thread_count())
-              , pu_mask_(full_mask(num_threads_))
+              // one slot per distinct PU of the pool, as for an explicit
+              // PU-mask (see init_threads)
+              , num_threads_(hpx::threads::count(full_mask(pool_)))
+              , pu_mask_(full_mask(pool_))
               , region_data_(
                     get_region_data_size(pool_, pu_mask_, num_threads_))
             {
