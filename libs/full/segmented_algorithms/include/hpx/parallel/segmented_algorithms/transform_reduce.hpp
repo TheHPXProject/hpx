@@ -309,11 +309,16 @@ namespace hpx::parallel::detail {
             using count_type = std::common_type_t<decltype(distance1),
                 decltype(distance2), difference_type>;
             HPX_ASSERT(distance1 >= 0 && distance2 >= 0 && remaining >= 0);
-            difference_type const count = static_cast<difference_type>(
+            difference_type count = static_cast<difference_type>(
                 (std::min) ({static_cast<count_type>(distance1),
                     static_cast<count_type>(distance2),
-                    static_cast<count_type>(max_chunk_size),
                     static_cast<count_type>(remaining)}));
+            if (count != 0 &&
+                get_partition_locality(traits1::get_id(sit1)) !=
+                    get_partition_locality(traits2::get_id(sit2)))
+            {
+                count = (std::min) (count, max_chunk_size);
+            }
             auto chunk_end1 = std::next(beg1, count);
             if (count != 0)
             {
