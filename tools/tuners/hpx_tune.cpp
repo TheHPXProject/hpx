@@ -227,11 +227,11 @@ int main(int argc, char* argv[])
     po::options_description general(
         "usage: hpx_tune [areas] [options]\n\n"
         "Measures this machine and writes HPX settings for it as an ini file\n"
-        "to be passed to an HPX application with --hpx:config. Writing it as\n"
-        ".hpx.ini (--output=.hpx.ini) makes the settings the defaults of the\n"
-        "HPX applications started in that directory, as HPX reads .hpx.ini\n"
-        "from the current and the home directory on its own. Without an\n"
-        "area option every area this build has is tuned.\n\n"
+        "to be passed to an HPX application with --hpx:config. HPX doesn't\n"
+        "read the file on its own; written to, or copied to, one of the files\n"
+        "HPX loads at startup (for instance .hpx.ini in the directory the\n"
+        "applications are started in), its settings become their defaults.\n"
+        "Without an area option every area this build has is tuned.\n\n"
         "Areas and general options");
     general.add_options()("help,h", "print this help");
     for (area const& a : areas)
@@ -239,8 +239,8 @@ int main(int argc, char* argv[])
     // clang-format off
     general.add_options()
         ("output,o", po::value<std::string>()->default_value("hpx-tuned.ini"),
-            "the ini file to write (.hpx.ini: the default settings of HPX "
-            "applications started in its directory)")
+            "the ini file to write, to be passed to an HPX application with "
+            "--hpx:config")
         ("report", po::value<std::string>(),
             "also write every area's measurements to this JSON file (with "
             "--check: the results of the checks)")
