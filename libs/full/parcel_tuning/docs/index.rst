@@ -67,6 +67,8 @@ Measuring transfers
         summary get_us;
         summary set_us;
         double conduit_chunks_per_round = 0.0;
+        double conduit_chunks_per_get = 0.0;
+        double conduit_chunks_per_set = 0.0;
         std::size_t errors = 0;
     };
 
@@ -88,7 +90,10 @@ size's ``transfer_point`` as soon as it is done.
 
 ``conduit_chunks_per_round`` is the number of chunks the device conduit moved
 per round on this locality, sent and received: about 1 where every vector
-went through the conduit, 0 where none did. Before the first size,
+went through the conduit, 0 where none did; ``conduit_chunks_per_get`` and
+``conduit_chunks_per_set`` are the same for each direction on its own, which a
+check of the routing needs (half the chunks per round can be one direction
+through the conduit and the other not). Before the first size,
 ``measure_transfers`` sends vectors until the device conduit moves host
 chunks to ``remote``, if it does at all, for at most a few seconds: the
 conduit checks that it reaches a destination first, and the parcelport moves
@@ -101,22 +106,27 @@ from 1 KiB to 64 MiB.
     {
         std::vector<transfer_point> points;
         std::vector<std::size_t> unstable;
+        std::size_t errors = 0;
     };
 
     combined_curve combine_passes(
         std::vector<std::vector<transfer_point>> const& passes,
-        double max_spread = 0.10);
+        double max_spread = 0.10, std::size_t requested = 0);
 
 ``combine_passes`` combines the measurements of several passes of one
 configuration. At each size measured in every pass, the passes whose medians
 (get and set together) lie within ``max_spread`` of each other, relative to
-the smallest of them, are combined if they are a majority of the passes; the
-others are outvoted. A combined ``transfer_point`` holds the median over the
-passes of each value, the conduit's chunks per round included; the rounds with
-wrong data are added up, those of an outvoted pass too. A size at which no
-majority agrees is left out of ``points`` and listed in ``unstable``: a rule
-must not decide on it. With two passes, that is where they differ by more than
-``max_spread``. A single pass is returned as it is.
+the smallest of them, are combined if they are a majority of the passes
+requested (``requested``, at least the passes given, so that a pass that
+failed counts against the majority); the others are outvoted. A combined
+``transfer_point`` holds the median over the passes of each value, the
+conduit's chunks per round included; the rounds with wrong data are added up,
+those of an outvoted pass too. A size at which no majority agrees is left out
+of ``points`` and listed in ``unstable``: a rule must not decide on it. With
+two passes, that is where they differ by more than ``max_spread``.
+``errors`` counts the rounds with wrong data of every pass at every size, also
+at the sizes left out. A single pass, of a single one requested, is returned
+as it is.
 
 .. _modules_parcel_tuning_rules:
 
@@ -159,6 +169,8 @@ The functions
         std::vector<transfer_point> plain;
         std::vector<transfer_point> conduit;
         std::vector<std::size_t> unstable;
+        std::size_t plain_errors = 0;
+        std::size_t conduit_errors = 0;
     };
 
     struct layout_measurements
@@ -187,9 +199,12 @@ parcelport alone, and ``conduit`` with the device conduit moving the host
 chunks of at least the zero-copy threshold. ``conduit`` is empty where it
 wasn't measured (no conduit that moves host memory in this build, or the
 measurement failed). ``unstable`` lists the sizes left out of either curve by
-``combine_passes``. A ``layout_measurements`` holds the measurements of one
-layout of the localities on a node (the cores and NUMA domains each locality
-runs on), with the layout's name for the report.
+``combine_passes``, ``plain_errors`` and ``conduit_errors`` the rounds with
+wrong data of each curve, also at the sizes left out of it
+(``combined_curve::errors``): a rule doesn't decide on a curve that has any. A
+``layout_measurements`` holds the measurements of one layout of the localities
+on a node (the cores and NUMA domains each locality runs on), with the layout's
+name for the report.
 
 ``parcel_rule_options`` holds |hpx|'s defaults and the margins of the rules:
 ``min_gain`` is the margin by which a configuration is faster (see above, and

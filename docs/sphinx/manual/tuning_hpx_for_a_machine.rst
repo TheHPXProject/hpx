@@ -330,9 +330,14 @@ by placement and parcelport, is for information.
      * ``same-node``, ``same-domain``, ``cross-domain`` or ``two-nodes``; may
        be given more than once. ``same-node`` measures every layout of the
        two localities on this node that the topology allows (both in the
-       first NUMA domain, or one in each of the first two). The default is
-       ``same-node``, and ``two-nodes`` too inside a Slurm allocation of at
-       least two nodes.
+       first NUMA domain, or one in each of the first two); the layouts
+       place the localities on cores of the whole node, so inside a Slurm
+       allocation the job and the step of the tool need all of the node's
+       processing units. ``two-nodes`` needs a Slurm allocation of two
+       nodes, a run wrapper that places the localities on two nodes
+       (``--runwrapper``) or ``--launcher``; a child whose localities ran on
+       the same node is rejected. The default is ``same-node``, and
+       ``two-nodes`` too inside a Slurm allocation of at least two nodes.
    * * ``--sizes``
      * The transfer sizes as ``<from>:<to>``, in bytes or with the suffixes
        ``K`` and ``M``: the powers of 2 between them (``1K:64M`` by default).
@@ -350,7 +355,8 @@ by placement and parcelport, is for information.
      * The worker threads per locality of a child (``4`` by default).
    * * ``--child-timeout``
      * The seconds after which a child is stopped (``600`` by default, ``0``
-       for never).
+       for never), with the ``timeout`` command. Where it doesn't exist (and
+       on Windows) the children run without a time limit.
    * * ``--hpxrun``
      * The ``hpxrun.py`` that starts the localities of a child. The default
        is the one of the build tree or of the installation.
@@ -361,8 +367,9 @@ by placement and parcelport, is for information.
        ``mpi`` for MPI outside one.
    * * ``--wrapper-args-same-node``, ``--wrapper-args-two-nodes``
      * The arguments of ``srun`` for a child on one node and on two nodes;
-       ``{threads}`` stands for ``--child-threads``, ``{cpus}`` for half the
-       processing units of the node.
+       ``{threads}`` stands for ``--child-threads``, ``{cpus}`` for the
+       larger of ``--child-threads`` and half the processing units of the
+       node.
    * * ``--launcher``
      * Instead of ``hpxrun.py``: how to start a child of two localities,
        ``{}`` standing for its command line, ``{nodes}`` for the number of
@@ -372,7 +379,9 @@ by placement and parcelport, is for information.
 
 The check of the parcel area starts, for each parcelport and placement, a
 child of two localities with the file. It reports the settings its runtime
-took and moves data of sizes below, at and above the threshold; the file holds
-if the data goes through the device conduit where the settings say so and
-nowhere else. A file that turns host chunks through the conduit on, where this
+took and moves data of sizes below, at and above the threshold of the
+placement's destination class (at most 64 MiB); the file holds if the data
+goes through the device conduit where the settings say so and nowhere else, in
+each direction. A check that can't move data on both sides of the threshold
+fails. A file that turns host chunks through the conduit on, where this
 build of |hpx| can't move them, fails the check.
