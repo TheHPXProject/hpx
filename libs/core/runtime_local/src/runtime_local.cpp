@@ -28,6 +28,7 @@
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/topology.hpp>
 #include <hpx/modules/tracing.hpp>
+#include <hpx/modules/tuning.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/modules/util.hpp>
 
@@ -395,6 +396,29 @@ namespace hpx {
             global_on_stop_func;
         threads::policies::callback_notifier::on_error_type
             global_on_error_func;
+
+        // A file of tuned settings records its version and what it was
+        // measured on: warn if this HPX doesn't know the version, or if the
+        // file was measured on another host or with another version of HPX.
+        // The settings are used anyway, and the check never stops the
+        // runtime from starting.
+        void check_tuning_fingerprint(
+            util::section const& cfg, threads::topology const& topo)
+        {
+            try
+            {
+                std::string const warning = tuning::file_version_warning(cfg) +
+                    tuning::fingerprint_warning(cfg, topo);
+                if (!warning.empty())
+                    std::cerr << warning << std::flush;
+            }
+            catch (std::exception const& e)
+            {
+                std::cerr << "hpx: warning: the fingerprint of the tuned "
+                             "settings couldn't be checked: "
+                          << e.what() << std::endl;
+            }
+        }
     }    // namespace
 
     ///////////////////////////////////////////////////////////////////////////
@@ -1334,7 +1358,14 @@ namespace hpx {
     bool tolerate_node_faults()
     {
 #if defined(HPX_HAVE_FAULT_TOLERANCE)
-        return hpx::get_config_entry("hpx.enable_fault_tolerance", "0") != "0";
+        // the runtime's setting: hpx.enable_fault_tolerance, unless the
+        // application has set it with
+        // runtime_configuration::tolerate_node_faults(bool)
+        if (runtime* rt = get_runtime_ptr(); rt != nullptr)
+        {
+            return rt->get_config().tolerate_node_faults();
+        }
+        return false;
 #else
         return false;
 #endif
@@ -1703,6 +1734,12 @@ namespace hpx {
                         threads::invalid_thread_id};
                 }
             }
+
+            // the fingerprint of a file of tuned settings, checked once for
+            // the application, by locality 0 (the distributed runtime calls
+            // this after its bootstrap, when the localities have their ids)
+            if (hpx::get_locality_id() == 0)
+                check_tuning_fingerprint(get_config(), topology_);
 
             if (call_startup)
             {
@@ -2152,7 +2189,16 @@ namespace hpx {
             }
 
             notify_finalize();
-            stop(false);
+
+            // Once the runtime runs, the main thread waits for this (in
+            // run(), or the application in hpx::local::stop) or already
+            // stops the runtime (an error during the shutdown): it stops the
+            // runtime, stopping it here as well would run the shutdown twice.
+            // Only an error before that stops it here.
+            if (get_state() < hpx::state::running)
+            {
+                stop(false);
+            }
 
             return report_exception;
         }

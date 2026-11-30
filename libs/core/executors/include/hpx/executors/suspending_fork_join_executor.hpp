@@ -303,6 +303,22 @@ namespace hpx::execution::experimental {
             std::atomic<bool> caller_parked_ = false;
 
         private:
+            // The width of the tree in which the worker threads are woken
+            // (see publish_region). Waking k suspended worker threads takes
+            // about L + k n, with L the time until a woken thread runs and n
+            // the cost of one more notification for the waking thread, so
+            // waking N of them in a tree of width k takes about
+            // (L + k n) ln N / ln k, which is smallest where
+            // k (ln k - 1) = L / n. Measured, L / n is between about 0.3 and
+            // 6, and a width of 4 is the fastest one, or within a few percent
+            // of it, for 8 to 128 worker threads on x86 and ARM machines. A
+            // binary tree takes up to 45 percent longer (most often 5 to 15
+            // percent), and waking all of them from the calling thread up to
+            // several times as long. The exception is 8 worker threads whose
+            // cores share an L3 cache in groups of 4, where a binary tree is
+            // about 15 percent faster.
+            static constexpr std::size_t wake_tree_width = 4;
+
             // The slots of a region: count slots, starting at slot first
             // (wrapping around).
             struct region_slots
