@@ -331,10 +331,28 @@ namespace hpx::execution::experimental::detail {
 
         // A worker thread leaves its last notification before it exits, so
         // the members it uses have to stay alive until it did. Its exit is
-        // only a short time after it saw the stop request.
-        hpx::util::yield_while(
-            [&] { return alive_.load(std::memory_order_acquire) != 0; },
-            "suspending_fork_join_executor::stop_workers");
+        // only a short time after it saw the stop request. A worker thread
+        // that didn't run yet may have a lower priority than this thread and
+        // run on the same core: yield_while suspends this thread after a few
+        // rounds, which lets it run. If this thread is aborted while it is
+        // suspended (at shutdown), it still has to wait, by yielding only.
+        auto const workers_alive = [&] {
+            return alive_.load(std::memory_order_acquire) != 0;
+        };
+        try
+        {
+            hpx::util::yield_while(
+                workers_alive, "suspending_fork_join_executor::stop_workers");
+        }
+        catch (hpx::exception const& e)
+        {
+            if (e.get_error() != hpx::error::yield_aborted)
+            {
+                throw;
+            }
+            hpx::util::yield_while<true>(
+                workers_alive, "suspending_fork_join_executor::stop_workers");
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////

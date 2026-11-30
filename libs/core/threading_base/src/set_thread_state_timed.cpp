@@ -324,7 +324,8 @@ namespace hpx::threads::detail {
             }
             else
             {
-                hpx::util::yield_while(
+                // only yield: a timed suspension would come back here
+                hpx::util::yield_while<true>(
                     [&] { return state->wake.load() != wake_state::scheduled; },
                     "at_timer");
             }

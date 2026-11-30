@@ -130,11 +130,25 @@ namespace hpx::threads {
     /// The size of a function together with the run time of one of its
     /// calls, for a function whose run time is known more precisely than its
     /// size (see hpx::timed_task). time is zero if the function says nothing
-    /// finer than its size.
+    /// finer than its size. bytes is the number of bytes a call reads and
+    /// writes if its time follows from them (the library's operations on
+    /// builtin elements), zero otherwise: task_size_chunk_size then takes the
+    /// time from the rate at which a core moves the loop's data (see
+    /// get_copy_bytes_per_ns). An aggregate: the members not given keep
+    /// their defaults (task_size_and_time{size, time}).
     HPX_CXX_CORE_EXPORT struct task_size_and_time
     {
         task_size size = task_size::unknown;
         hpx::chrono::picoseconds time = hpx::chrono::picoseconds(0);
+        std::size_t bytes = 0;
+
+        // For an iteration that calls a function on elements it reads and
+        // writes (see hpx::parallel::detail::task_size_of_iteration_with): the
+        // time of the iteration over that of its bytes, which it takes at least
+        // the minimal time of an iteration for. Zero for bytes that are moved
+        // without calling a function (a copy of trivially copyable elements),
+        // whose time is that of their bytes alone.
+        float factor = 0.f;
 
         // where only the size is needed
         constexpr operator task_size() const noexcept
@@ -323,6 +337,43 @@ namespace hpx::traits {
     template <typename F>
         requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
     struct get_task_time<F> : get_task_time<std::remove_cvref_t<F>>
+    {
+    };
+
+    // The bytes a call of F reads and writes, for a function whose run time
+    // follows from them (the library's operations on builtin elements, see
+    // task_size_and_time); zero for all others, user functions among them.
+    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
+    struct get_task_bytes
+    {
+        [[nodiscard]] static constexpr std::size_t call(F const&) noexcept
+        {
+            return 0;
+        }
+    };
+
+    // A qualified function has the bytes of the unqualified one.
+    template <typename F>
+        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
+    struct get_task_bytes<F> : get_task_bytes<std::remove_cvref_t<F>>
+    {
+    };
+
+    // The factor of the bytes of F (see task_size_and_time::factor), zero
+    // for all functions that don't give one.
+    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
+    struct get_task_bytes_factor
+    {
+        [[nodiscard]] static constexpr float call(F const&) noexcept
+        {
+            return 0.f;
+        }
+    };
+
+    template <typename F>
+        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
+    struct get_task_bytes_factor<F>
+      : get_task_bytes_factor<std::remove_cvref_t<F>>
     {
     };
 
