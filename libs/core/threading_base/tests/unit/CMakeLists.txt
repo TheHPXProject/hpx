@@ -21,6 +21,7 @@ set(tests
     thread_data_is_background
     timed_function
     with_annotations
+    yield_while_abort
 )
 
 if(HPX_WITH_TRACY)
