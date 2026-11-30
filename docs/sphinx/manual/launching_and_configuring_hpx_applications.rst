@@ -574,7 +574,8 @@ The ``hpx.idle_tuning`` configuration section
 
 The entries of this section give the idle settings of a thread pool by its
 scheduler, the scheduler's tuner and the pool's number of worker threads, for
-instance values measured for a machine. A pool takes the entries of
+instance values measured for a machine by ``hpx_tune`` (see :ref:`hpx_tune`).
+A pool takes the entries of
 ``hpx.idle_tuning.<scheduler>.<tuner>.<number of workers>``, else those of
 ``hpx.idle_tuning.<scheduler>.<tuner>``, else ``hpx.max_idle_backoff_time``,
 ``hpx.min_idle_backoff_time`` and ``hpx.fast_idle_cap_time``, setting by
@@ -615,18 +616,18 @@ they are new entries and need the ``!`` that forces one, for instance
 The ``hpx.tuning`` configuration section
 ........................................
 
-A file of tuned settings written by ``hpx_tune`` records what it was measured
-on in its section ``[hpx.tuning.fingerprint]``: the processor, the numbers of
-sockets, NUMA domains, cores and processing units, the operating system, the
-version and build of |hpx|, the compiler, and the versions of the libraries
-|hpx| uses (Boost, hwloc, MPI, ...). At startup locality 0 compares these
-entries with the host it runs on, once for the application, except the commit
-and build type of |hpx| and the compiler's full version, which only
-``hpx_tune --check`` compares (a rebuild of the same version of |hpx|, or with
-a patch release of the compiler, keeps the settings), and the host's name,
-which is recorded for information only; a library is compared only where both
-the file and the host have it. If any of them
-differs, it prints a warning to the standard error stream that lists the
+A file of tuned settings written by ``hpx_tune`` (see :ref:`hpx_tune`) records
+what it was measured on in its section ``[hpx.tuning.fingerprint]``: the
+processor, the numbers of sockets, NUMA domains, cores and processing units,
+the operating system, the version and build of |hpx|, the compiler, and the
+versions of the libraries |hpx| uses (Boost, hwloc, MPI, ...). At startup
+locality 0 compares these entries with the host it runs on, once for the
+application, except the commit and build type of |hpx| and the compiler's full
+version, which only ``hpx_tune --check`` compares (a rebuild of the same
+version of |hpx|, or with a patch release of the compiler, keeps the
+settings), and the host's name, which is recorded for information only; a
+library is compared only where both the file and the host have it. If any of
+them differs, it prints a warning to the standard error stream that lists the
 differences, and uses the settings anyway. The file also records the version
 of its format in ``hpx.tuning.file_version``.
 

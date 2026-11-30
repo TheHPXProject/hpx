@@ -20,8 +20,9 @@ grouped into NUMA domains and sockets.
 
 The measurements and the rules are plain functions that return plain
 structures. They neither write files nor start processes, so a tool can call
-them and write the settings to an ini file, and the runtime can call them
-itself, for instance during startup. All declarations are in the namespace
+them and write the settings to an ini file (``hpx_tune``, see
+:ref:`hpx_tune`), and the runtime can call them itself, for instance during
+startup. All declarations are in the namespace
 ``hpx::tuning`` and are available through
 ``#include <hpx/modules/tuning.hpp>``; the module is also exposed as a
 C++ module when |hpx| is built with ``HPX_WITH_CXX_MODULES=ON``.
@@ -291,10 +292,11 @@ areas; ``to_ini`` of a table writes those sections alone. For example:
 A pool takes the row of its scheduler, tuner and number of workers, else the
 row of its scheduler and tuner for any pool size, else keeps the default
 settings. ``hpx_tune`` writes the settings that don't depend on the pool size
-in the rows for any pool size, and the cap of the fast idle rounds in a row
-per pool size. |hpx| reads such a file as any other configuration file: when
-it is passed with ``--hpx:config``, or from the places |hpx| reads its
-configuration files from (for instance ``HPX_INI``).
+in the rows for any pool size, and the cap of the fast idle rounds there too
+where the pool sizes it measured agree on it, otherwise in a row per pool size
+that holds only the cap. |hpx| reads such a file as any other configuration
+file: when it is passed with ``--hpx:config``, or from the places |hpx| reads
+its configuration files from (for instance ``HPX_INI``).
 
 .. _modules_tuning_ini:
 
