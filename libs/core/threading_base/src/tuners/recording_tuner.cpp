@@ -76,7 +76,7 @@ namespace hpx::threads::policies {
                                        "failed, no more rows are written: {}",
                         hpx::get_error_what(std::current_exception()));
                 }
-                catch (...)
+                catch (...)    // NOLINT(bugprone-empty-catch)
                 {
                 }
                 return false;
@@ -134,7 +134,7 @@ namespace hpx::threads::policies {
             {
                 output_->pending += rows_.str();
             }
-            catch (...)
+            catch (...)    // NOLINT(bugprone-empty-catch)
             {
                 // out of memory: the rows of the last period are lost, the
                 // earlier ones are still written
