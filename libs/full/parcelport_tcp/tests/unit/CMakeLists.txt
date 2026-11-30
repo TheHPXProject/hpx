@@ -19,7 +19,6 @@ foreach(test ${tests})
     SOURCES ${sources} ${${test}_FLAGS}
     EXCLUDE_FROM_ALL
     FOLDER ${folder_name}
-    DEPENDENCIES hpx_parcelport_tcp
   )
 
   add_hpx_unit_test("modules.parcelport_tcp" ${test} ${${test}_PARAMETERS})
