@@ -287,6 +287,11 @@ namespace hpx::util {
             "free_pass_after_wake = "
             "${HPX_SCHEDULER_POLICY_FREE_PASS_AFTER_WAKE:1}",
 
+            // the startup check of the fingerprint of tuned settings (see
+            // hpx_tune), registered so that --hpx:ini can turn it off
+            "[hpx.tuning]",
+            "check_fingerprint = 1",
+
             "[hpx.thread_queue]",
             "max_thread_count = ${HPX_THREAD_QUEUE_MAX_THREAD_COUNT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_THREAD_QUEUE_MAX_THREAD_COUNT)) "}",

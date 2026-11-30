@@ -612,6 +612,48 @@ they are new entries and need the ``!`` that forces one, for instance
      * The value of this property replaces ``hpx.fast_idle_cap_time`` for the
        pools it applies to.
 
+The ``hpx.tuning`` configuration section
+........................................
+
+A file of tuned settings written by ``hpx_tune`` records what it was measured
+on in its section ``[hpx.tuning.fingerprint]``: the processor, the numbers of
+sockets, NUMA domains, cores and processing units, the operating system, the
+version and build of |hpx|, the compiler, and the versions of the libraries
+|hpx| uses (Boost, hwloc, MPI, ...). At startup locality 0 compares these
+entries with the host it runs on, once for the application, except the commit
+and build type of |hpx| and the compiler's full version, which only
+``hpx_tune --check`` compares (a rebuild of the same version of |hpx|, or with
+a patch release of the compiler, keeps the settings), and the host's name,
+which is recorded for information only; a library is compared only where both
+the file and the host have it. If any of them
+differs, it prints a warning to the standard error stream that lists the
+differences, and uses the settings anyway. The file also records the version
+of its format in ``hpx.tuning.file_version``.
+
+.. code-block:: ini
+
+   [hpx.tuning]
+   check_fingerprint = 1
+
+.. _ini_hpx_tuning:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.tuning.check_fingerprint``
+     * If ``0``, the runtime doesn't compare a configuration's
+       ``[hpx.tuning.fingerprint]`` with the host. The default is ``1``.
+   * * ``hpx.tuning.file_version``
+     * The version of the format of a file of tuned settings, written by
+       ``hpx_tune``. If it is newer than this version of |hpx| knows, the
+       runtime prints a warning at startup (on locality 0) and ignores what it
+       doesn't know of the file. A file of tuned settings sets it; it has no
+       default.
+   * * ``hpx.tuning.fingerprint.<entry>``
+     * What the tuned settings were measured on, written by ``hpx_tune``, one
+       entry each (``cpu_model``, ``cores``, ``hpx_version`` and others).
+
 The ``hpx.thread_queue`` configuration section
 ..............................................
 
