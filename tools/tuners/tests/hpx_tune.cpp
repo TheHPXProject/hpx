@@ -311,11 +311,18 @@ int main(int argc, char* argv[])
         {
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
         }
+        // the version the tool writes
+        HPX_TEST(json.find(R"("file_version": ")" +
+                     std::to_string(hpx::tuning::file_version) + "\"") !=
+            std::string::npos);
     }
-    // a file written by hand, without a fingerprint, holds as well
+    // a file written by hand, without a fingerprint and of a version newer
+    // than this HPX knows, holds as well (the runtime only warns about the
+    // version, and so does the check)
     {
         std::ofstream out(hand_written_file);
-        out << "[hpx]\nmax_idle_backoff_time = 1000\n";
+        out << "[hpx.tuning]\nfile_version = " << hpx::tuning::file_version + 1
+            << "\n\n[hpx]\nmax_idle_backoff_time = 1000\n";
     }
     HPX_TEST_EQ(run_tool("--idle --check " + in_quotes(hand_written_file)), 0);
     HPX_TEST_NEQ(run_tool("--check " +

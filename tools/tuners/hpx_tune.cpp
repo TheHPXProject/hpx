@@ -81,41 +81,6 @@ namespace {
         return 1;
     }
 
-    // The fingerprint of a written file, from its [hpx.tuning.fingerprint]
-    // as HPX's ini reader reads it (the runtime's view of the file); empty
-    // if the file has none. Whether an entry is compared is written as a
-    // comment only, so every entry counts as compared here.
-    tuning::host_fingerprint read_profile(hpx::util::section const& file)
-    {
-        tuning::host_fingerprint profile;
-        // get_section throws if a section on the way (hpx.tuning) is missing
-        if (!file.has_section(tuning::fingerprint_section))
-            return profile;
-        hpx::util::section const* const fingerprint =
-            file.get_section(tuning::fingerprint_section);
-        if (fingerprint == nullptr)
-            return profile;
-        for (auto const& entry : fingerprint->get_entries())
-            profile.add(entry.first, fingerprint->get_entry(entry.first));
-        return profile;
-    }
-
-    // The differences between a profile and this host, in the entries this
-    // host has (the core entries and those the areas' checks added): an
-    // area's entries in the profile are that area's check's to compare.
-    std::vector<std::string> profile_mismatches(
-        tuning::host_fingerprint const& profile,
-        tuning::host_fingerprint const& here)
-    {
-        tuning::host_fingerprint known;
-        for (tuning::fingerprint_entry const& e : profile.entries)
-        {
-            if (here.find(e.key) != nullptr)
-                known.add(e.key, e.value);
-        }
-        return tuning::mismatches(known, here);
-    }
-
     // hpx_tune --check=<file>: run the check of each selected area; nothing
     // is measured or written but the report. A profile from another host or
     // HPX is reported, not refused. 0 if every check holds, 1 otherwise.
@@ -134,7 +99,19 @@ namespace {
                       << e.what() << "\n";
             return 1;
         }
-        tuning::host_fingerprint const profile = read_profile(file);
+        // the file's version, and the runtime's warning if this HPX doesn't
+        // know it (the check goes on, as the runtime does)
+        std::string const version =
+            file.get_entry(tuning::file_version_entry, "");
+        std::cout << "file version: "
+                  << (version.empty() ? std::string("none") : version)
+                  << " (this HPX knows the versions up to "
+                  << tuning::file_version << ")\n";
+        std::cout << tuning::file_version_warning(file);
+
+        // the file's fingerprint as the runtime reads it; an area's entries
+        // in it are that area's check's to compare
+        tuning::host_fingerprint const profile = tuning::read_fingerprint(file);
         if (profile.entries.empty())
         {
             std::cout << "fingerprint: " << file_name
@@ -192,7 +169,7 @@ namespace {
         // file without a fingerprint has nothing to compare with
         std::vector<std::string> const differences = profile.entries.empty() ?
             std::vector<std::string>{} :
-            profile_mismatches(profile, context.fingerprint);
+            tuning::mismatches_with_host(profile, context.fingerprint);
         for (std::string const& difference : differences)
             std::cout << "fingerprint: differs: " << difference << "\n";
 
@@ -200,7 +177,8 @@ namespace {
                   << (failed ? "FAILED" : "OK") << "\n";
 
         // the report: {"hpx_tune": <HPX's version>, "checked": <date>,
-        // "file": <file>, "fingerprint": {...}, "mismatches": [...],
+        // "file": <file>, "file_version": <its version, null if none>,
+        // "fingerprint": {...}, "mismatches": [...],
         // "check": {"idle": {...}, ...}}
         if (vm.count("report"))
         {
@@ -219,6 +197,9 @@ namespace {
                             tuning::json_string(hpx::full_version_as_string())},
                         {"checked", tuning::json_string(current_date())},
                         {"file", tuning::json_string(file_name)},
+                        {"file_version",
+                            version.empty() ? std::string("null") :
+                                              tuning::json_string(version)},
                         {"fingerprint", tuning::to_json(context.fingerprint)},
                         {"mismatches", tuning::json_array(mismatch_list)},
                         {"check", tuning::json_object(area_reports)},
