@@ -13,14 +13,16 @@ Tuning |hpx| for a machine
 
 Some of |hpx|'s settings depend on the machine more than on the application:
 how long the shortest sleep of the operating system lasts, what it costs to
-wake a sleeping thread, and how the time a scheduler's idle worker threads poll
-grows with the size of the pool. ``hpx_tune`` measures these properties on the
+wake a sleeping thread, how the time a scheduler's idle worker threads poll
+grows with the size of the pool, what a parallel region of an executor costs,
+and how fast a core copies data. ``hpx_tune`` measures these properties on the
 machine it runs on, derives the settings from them and writes them to an ini
 file. An application started with that file (:option:`--hpx:config`) uses
 the settings measured for the machine instead of |hpx|'s defaults.
 
 The settings come in *areas*, each of which tunes one part of |hpx| and is
-selected with an option of its own (``--idle``, :ref:`hpx_tune_idle`). The
+selected with an option of its own (``--idle``, :ref:`hpx_tune_idle`;
+``--chunk``, :ref:`hpx_tune_chunk`; ``--memory``, :ref:`hpx_tune_memory`). The
 measurements and the rules are those of the ``tuning`` module
 (:ref:`modules_tuning`); every setting comes from a rule over measurements,
 and where a rule has nothing to go by, the file keeps |hpx|'s default and
@@ -253,3 +255,134 @@ The check of the idle area starts, for each scheduler and tuner of the file, a
 child process with two pools, one of a pool size that has a section of its own
 in the file (if there is one) and one of a size that has none. Each pool's
 settings have to be those of the section the runtime takes for it.
+
+.. _hpx_tune_chunk:
+
+The chunk area (``--chunk``)
+----------------------------
+
+The chunk area tunes how ``task_size_chunk_size`` (see :ref:`task_sizes`)
+chunks the loops of each executor of |hpx|: the minimal run time of a chunk,
+and what running a loop on more cores costs. Both depend on how the executor
+starts its chunks and on the number of its worker threads. The area times a
+parallel loop with a trivial body and one chunk per index (``for_loop``) on
+each executor, for several numbers of indices, in child processes that run a
+pool of each pool size, and fits a loop's time as the cost of its region plus
+a cost per chunk. The executors are ``parallel_executor``,
+``fork_join_executor`` and ``suspending_fork_join_executor``, named as
+``hpx.task_size_chunk_size`` names them (``parallel``, ``fork_join``,
+``suspending_fork_join``); ``shared_suspending_fork_join_executor`` uses the
+values of ``suspending_fork_join``. For each executor and pool size the area
+writes:
+
+``hpx.task_size_chunk_size.<executor>.min_chunk_time_us``
+    The minimal run time of a chunk. ``parallel_executor`` keeps |hpx|'s
+    default, and an executor whose region and chunks cost less gets a shorter
+    one, in proportion to that cost. It is never shorter than what moving a
+    loop from one core to two costs on the executor, so that a loop runs on
+    two cores only where that pays.
+
+``hpx.task_size_chunk_size.<executor>.start_cost_ns``
+    The cost of starting the cores of a loop: twice the cost of a region on
+    two worker threads. A loop that takes less than that on one core runs on
+    the calling thread.
+
+``hpx.task_size_chunk_size.<executor>.core_cost_ns``
+    What each further worker thread adds to a region, from the costs of a
+    region on two worker threads and on the whole pool. With it,
+    ``task_size_chunk_size`` runs a loop on as many cores as the square root
+    of its run time on one core over this cost. It is written only if it is
+    above zero.
+
+How the settings follow from the region times is described in
+:ref:`modules_tuning_chunk`. The settings are written into
+``hpx.task_size_chunk_size`` (:ref:`ini_hpx_task_size_chunk_size`): into
+``hpx.task_size_chunk_size.<executor>.<pool size>`` for each pool size
+measured, and into ``hpx.task_size_chunk_size.<executor>`` with the values of
+the largest pool size, for the pool sizes that weren't measured. A pool size's
+section holds only the settings that differ from those of its executor's
+section, and an executor's section only those that differ from |hpx|'s
+defaults; ``parallel_executor``'s minimal run time is the default, so it isn't
+written. The area adds nothing to the fingerprint.
+
+The settings take effect for the loops that ``task_size_chunk_size`` chunks
+and whose body has a task size (see :ref:`task_sizes`). Without
+``HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=ON`` these are only the loops that
+pass ``task_size_chunk_size`` explicitly; the file's comments say which of
+the two the build of |hpx| does.
+
+.. list-table:: The options of the chunk area
+
+   * * ``--chunk-pool-size``
+     * A pool size in worker threads, one per core, to time the regions for;
+       may be given more than once. The default is half a NUMA domain and the
+       whole domains of the machine: a NUMA domain, a socket and the machine.
+   * * ``--chunk-rule``
+     * How the minimal run time of a chunk follows from the region times:
+       ``fitted`` (the default) from the fitted cost of a region and of a
+       chunk, or ``ratio`` from the times of a loop with as many indices as
+       worker threads.
+   * * ``--chunk-regions``
+     * The loops timed together for one sample, ``2000`` by default.
+   * * ``--chunk-runs``
+     * The child processes that time the regions of each pool size, one after
+       the other (``3`` by default); the median of their times is used.
+
+The check of the chunk area starts, for each pool size that has a section of
+its own in the file (else for the default pool sizes), a child process with a
+pool of that size. Each executor's minimal run time
+(``hpx::execution::experimental::get_chunking_costs``) has to be the one of
+the section the runtime takes for it, ``task_size_chunk_size`` has to chunk a
+loop by it, and the executor's costs of a core and of starting the cores have
+to be those of the file.
+
+.. _hpx_tune_memory:
+
+The memory area (``--memory``)
+------------------------------
+
+The memory area tunes the rates from which ``task_size_chunk_size`` derives
+the run time of an iteration that moves data (see :ref:`task_sizes`). It
+times a copy of half of a footprint to the other half on one core of an
+otherwise idle machine, for a footprint in each level of the caches (half of
+the level, at most four times the level below) and one in memory (four times
+the largest cache), in child processes with one worker thread on the first
+processing unit, whose caches |hpx| takes. It writes:
+
+``hpx.task_size_chunk_size.copy_bytes_per_ns_l<level>``
+    The rate of the shared last level: the last cache level up to L3 above
+    the first processing unit, if more than one core shares it.
+    ``task_size_chunk_size`` takes it for a loop whose whole footprint fits
+    that level. The rates of the levels a core has to itself are timed too,
+    but only written as comments and into the report, since
+    ``task_size_chunk_size`` doesn't use them. Without a shared level, no
+    level's rate is written.
+
+``hpx.task_size_chunk_size.copy_bytes_per_ns_memory``
+    The rate of memory, for a loop whose whole footprint doesn't fit the
+    shared level.
+
+``hpx.task_size_chunk_size.copy_bytes_per_ns``
+    The rate of memory as well, the rate of all data where the two entries
+    above are missing.
+
+A rate is the median of the child processes' rates, in whole bytes per
+nanosecond, from 1 up to 4096. The settings are written into
+``hpx.task_size_chunk_size`` (:ref:`ini_hpx_task_size_chunk_size`). The area
+adds the size of each cache level up to L3 (``memory_cache_l<level>``) and
+the size of a cache line (``memory_line_size``) to the fingerprint, compared
+by ``hpx_tune --check`` only.
+
+.. list-table:: The options of the memory area
+
+   * * ``--memory-runs``
+     * The child processes that time the copies, one after the other (``3``
+       by default); the median of their rates is used.
+
+The check of the memory area starts a child process with the file and one
+worker thread on the first processing unit, which reads back the rate
+``task_size_chunk_size`` uses for footprints of one byte, of the shared
+level's size and of one byte more, and for one beyond any cache. Each rate has
+to be the one of the file: the shared level's for a footprint that fits it,
+otherwise that of memory, each else ``copy_bytes_per_ns``. The file's rates of
+the other cache levels are reported as not used.
