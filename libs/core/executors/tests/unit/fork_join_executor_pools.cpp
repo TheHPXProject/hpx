@@ -175,8 +175,10 @@ void init_pools(
         return;
     }
 
-    rp.create_thread_pool(pool_name);
-
+    // collect the PUs of fj_pool before creating it: on a machine with fewer
+    // PUs than requested threads there may be too few of them, and an empty
+    // pool would make the runtime fail when it sets up the pools
+    std::vector<hpx::resource::pu const*> pool_pus;
     std::size_t n = 0;
     for (hpx::resource::numa_domain const& d : rp.numa_domains())
     {
@@ -186,11 +188,24 @@ void init_pools(
             {
                 if (n >= requested / 2 && n < requested)
                 {
-                    rp.add_resource(p, pool_name);
+                    pool_pus.push_back(&p);
                 }
                 ++n;
             }
         }
+    }
+
+    if (pool_pus.size() < 2)
+    {
+        // too few PUs for a second pool of at least two worker threads
+        use_offset_pool = false;
+        return;
+    }
+
+    rp.create_thread_pool(pool_name);
+    for (hpx::resource::pu const* p : pool_pus)
+    {
+        rp.add_resource(*p, pool_name);
     }
 }
 
