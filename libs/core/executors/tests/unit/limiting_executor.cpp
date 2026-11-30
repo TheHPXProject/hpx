@@ -1,4 +1,5 @@
 //  Copyright (c) 2007-2016 Hartmut Kaiser
+//  Copyright (c) 2026 Shivansh Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -104,9 +105,93 @@ void test_limit()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// bulk_async_execute and bulk_then_execute count every element as a task in
+// flight. They used to pass their arguments to the base executor in the wrong
+// order, and to count a bulk launch up once but down once per element, which
+// made wait_all() and the destructor wait forever.
+using limiting_parallel_executor =
+    hpx::execution::experimental::limiting_executor<
+        hpx::execution::parallel_executor>;
+
+// a single task after a bulk launch: it would wait forever if the count of
+// tasks in flight didn't drop back to zero
+void test_follow_up_task(limiting_parallel_executor& exec)
+{
+    std::atomic<int> ran{0};
+    hpx::async(exec, [&ran] { ++ran; }).get();
+    exec.wait_all();
+    HPX_TEST_EQ(ran.load(), 1);
+}
+
+void test_bulk_async_execute(std::size_t lower, std::size_t upper,
+    std::size_t size, bool block_on_destruction)
+{
+    std::atomic<std::size_t> ran{0};
+    {
+        hpx::execution::parallel_executor base;
+        limiting_parallel_executor exec(
+            base, lower, upper, block_on_destruction);
+
+        std::vector<int> const shape(size, 1);
+        auto futures = hpx::parallel::execution::bulk_async_execute(
+            exec, [&ran](int i) { ran += static_cast<std::size_t>(i); }, shape);
+        hpx::wait_all(futures);
+        HPX_TEST_EQ(ran.load(), size);
+
+        exec.wait_all();
+        test_follow_up_task(exec);
+    }    // the destructor waits for the tasks in flight if asked to
+    HPX_TEST_EQ(ran.load(), size);
+}
+
+void test_bulk_then_execute(
+    std::size_t lower, std::size_t upper, std::size_t size)
+{
+    std::atomic<std::size_t> ran{0};
+    {
+        hpx::execution::parallel_executor base;
+        limiting_parallel_executor exec(base, lower, upper);
+
+        std::vector<int> const shape(size, 1);
+        hpx::shared_future<void> predecessor = hpx::make_ready_future();
+        auto result = hpx::parallel::execution::bulk_then_execute(
+            exec,
+            [&ran](int i, hpx::shared_future<void> const& f) {
+                HPX_TEST(f.is_ready());
+                ran += static_cast<std::size_t>(i);
+            },
+            shape, predecessor);
+        result.get();
+        HPX_TEST_EQ(ran.load(), size);
+
+        exec.wait_all();
+        test_follow_up_task(exec);
+    }
+    HPX_TEST_EQ(ran.load(), size);
+}
+
+void test_bulk()
+{
+    // upper above and below the number of elements: a bulk launch with more
+    // elements than upper must not wait for its own elements
+    for (bool const block : {true, false})
+    {
+        test_bulk_async_execute(1, 100, 10, block);
+        test_bulk_async_execute(1, 3, 20, block);
+    }
+    test_bulk_then_execute(1, 100, 10);
+    test_bulk_then_execute(1, 3, 20);
+
+    // empty shapes launch nothing and leave nothing in flight
+    test_bulk_async_execute(1, 100, 0, true);
+    test_bulk_then_execute(1, 100, 0);
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
     test_limit();
+    test_bulk();
 
     return hpx::local::finalize();
 }
