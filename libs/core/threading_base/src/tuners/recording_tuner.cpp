@@ -123,7 +123,15 @@ namespace hpx::threads::policies {
 
         if (!output_->failed)
         {
-            output_->pending += rows_.str();
+            try
+            {
+                output_->pending += rows_.str();
+            }
+            catch (...)
+            {
+                // out of memory: the rows of the last period are lost, the
+                // earlier ones are still written
+            }
             output_->failed = !write_out(output_->out, output_->pending);
         }
         output_->pending.clear();

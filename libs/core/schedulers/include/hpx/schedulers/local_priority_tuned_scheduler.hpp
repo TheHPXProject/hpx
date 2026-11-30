@@ -123,8 +123,8 @@ namespace hpx::threads::policies {
             auto const period = this->rules_.update_period();
             if (period.count() > 0)
             {
-                // the deadlines are clock readings plus the period, in ticks
-                // of the clock: half its range leaves room for the readings
+                // the period in ticks of the clock has to fit its range (see
+                // deadline_after for the deadlines)
                 using duration = std::chrono::steady_clock::duration;
                 auto const longest =
                     std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -141,10 +141,10 @@ namespace hpx::threads::policies {
                 period_ticks_ = std::chrono::duration_cast<
                     std::chrono::steady_clock::duration>(period)
                                     .count();
-                next_update_.store(std::chrono::steady_clock::now()
-                                       .time_since_epoch()
-                                       .count() +
-                        period_ticks_,
+                next_update_.store(
+                    deadline_after(std::chrono::steady_clock::now()
+                            .time_since_epoch()
+                            .count()),
                     std::memory_order_relaxed);
                 this->add_polling_function(&tuner_polling_);
             }
@@ -208,6 +208,17 @@ namespace hpx::threads::policies {
             return detail::polling_status::idle;
         }
 
+        // The next deadline: a clock reading plus the period, or the largest
+        // tick count if the sum doesn't fit (the clock doesn't promise that
+        // its readings stay below any bound), which stops the updates.
+        [[nodiscard]] std::int64_t deadline_after(
+            std::int64_t const now) const noexcept
+        {
+            constexpr auto largest = (std::numeric_limits<std::int64_t>::max)();
+            return now > largest - period_ticks_ ? largest :
+                                                   now + period_ticks_;
+        }
+
         void update_tuner_if_due() noexcept
         {
             std::int64_t const now =
@@ -233,7 +244,7 @@ namespace hpx::threads::policies {
                 return;
             }
 
-            next_update_.store(now + period_ticks_, std::memory_order_relaxed);
+            next_update_.store(deadline_after(now), std::memory_order_relaxed);
             try
             {
                 this->rules_.update_tuner();
