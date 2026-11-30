@@ -346,9 +346,11 @@ namespace hpx::execution::experimental::detail {
         }
         catch (hpx::exception const& e)
         {
+            // stop_workers is noexcept: an error other than an aborted
+            // suspension (a detected deadlock) can't be passed on
             if (e.get_error() != hpx::error::yield_aborted)
             {
-                throw;
+                std::terminate();
             }
             hpx::util::yield_while<true>(
                 workers_alive, "suspending_fork_join_executor::stop_workers");
