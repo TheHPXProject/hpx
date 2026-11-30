@@ -800,8 +800,6 @@ namespace hpx::util {
       , large_stacksize(HPX_LARGE_STACK_SIZE)
       , huge_stacksize(HPX_HUGE_STACK_SIZE)
       , need_to_call_pre_initialize(true)
-      , need_to_initialize_tolerate_node_faults(true)
-      , tolerate_node_faults_value(false)
 #if defined(__linux) || defined(linux) || defined(__linux__)
       , argv0(argv0_)
 #endif
@@ -1312,11 +1310,11 @@ namespace hpx::util {
 
     bool runtime_configuration::tolerate_node_faults()
     {
-        // ignore the benign data races around loading/setting the values from
-        // the booleans
-        if (!need_to_initialize_tolerate_node_faults)
+        std::uint8_t state =
+            tolerate_node_faults_.state.load(std::memory_order_acquire);
+        if (state != tolerate_node_faults_state::unknown)
         {
-            return tolerate_node_faults_value;
+            return state == tolerate_node_faults_state::enabled;
         }
 
         bool value = false;
@@ -1327,10 +1325,16 @@ namespace hpx::util {
             value = !entry.empty() && entry != "0";
         }
 
-        tolerate_node_faults_value = value;
-        need_to_initialize_tolerate_node_faults = false;
-
-        return value;
+        // store the configuration's value only if nothing was set meanwhile
+        // (tolerate_node_faults(bool) or another thread's first call)
+        if (tolerate_node_faults_.state.compare_exchange_strong(state,
+                value ? tolerate_node_faults_state::enabled :
+                        tolerate_node_faults_state::disabled,
+                std::memory_order_acq_rel, std::memory_order_acquire))
+        {
+            return value;
+        }
+        return state == tolerate_node_faults_state::enabled;
     }
 
     ///////////////////////////////////////////////////////////////////////////
