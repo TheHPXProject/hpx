@@ -207,7 +207,8 @@ namespace hpx::tuning {
                     ", " + key + " not written";
                 return out;
             }
-            if (has_errors(m.plain) || has_errors(m.conduit))
+            if (has_errors(m.plain) || has_errors(m.conduit) ||
+                m.plain_errors != 0 || m.conduit_errors != 0)
             {
                 out.report = name + "data arrived wrong in some rounds, " +
                     key + " not written";
@@ -415,11 +416,12 @@ namespace hpx::tuning {
         };
         for (parcelport_measurements const& m : measured)
         {
-            if (!has_errors(m.plain))
+            if (!has_errors(m.plain) && m.plain_errors == 0)
             {
                 consider(m.parcelport, m.plain);
             }
-            if (!m.conduit.empty() && !has_errors(m.conduit))
+            if (!m.conduit.empty() && !has_errors(m.conduit) &&
+                m.conduit_errors == 0)
             {
                 consider(m.parcelport + " with the conduit", m.conduit);
             }
@@ -486,6 +488,10 @@ namespace hpx::tuning {
             std::string const key = "hpx.parcel." + pp + ".conduit_host_chunks";
             std::string const name = "rule 2 (" + pp + "): ";
 
+            // the outcomes are counted, the names are for the report only
+            // (a layout's name may be empty)
+            std::size_t not_written_count = 0;
+            std::size_t off_count = 0;
             std::string not_written;    // the layouts that write nothing
             std::string off;            // the layouts with the chunks off
             std::string off_reason;     // the first of those, why
@@ -493,6 +499,8 @@ namespace hpx::tuning {
             std::size_t threshold = 0;
             for (layout_measurements const& l : layouts)
             {
+                std::string const layout_name =
+                    l.layout.empty() ? std::string("(unnamed)") : l.layout;
                 auto const it = std::find_if(l.measured.begin(),
                     l.measured.end(), [&](parcelport_measurements const& m) {
                         return m.parcelport == pp;
@@ -500,8 +508,10 @@ namespace hpx::tuning {
                 if (it == l.measured.end())
                 {
                     result.report.push_back(
-                        "layout " + l.layout + ": " + name + "not measured");
-                    not_written += (not_written.empty() ? "" : ", ") + l.layout;
+                        "layout " + layout_name + ": " + name + "not measured");
+                    ++not_written_count;
+                    not_written +=
+                        (not_written.empty() ? "" : ", ") + layout_name;
                     continue;
                 }
                 rule2_outcome const out = rule2(*it, options);
@@ -509,32 +519,34 @@ namespace hpx::tuning {
                 {
                 case rule2_outcome::not_written:
                     result.report.push_back(
-                        "layout " + l.layout + ": " + out.report);
-                    not_written += (not_written.empty() ? "" : ", ") + l.layout;
+                        "layout " + layout_name + ": " + out.report);
+                    ++not_written_count;
+                    not_written +=
+                        (not_written.empty() ? "" : ", ") + layout_name;
                     break;
                 case rule2_outcome::off:
-                    result.report.push_back("layout " + l.layout + ": " + name +
-                        "off, " + out.setting.reason);
-                    if (off.empty())
+                    result.report.push_back("layout " + layout_name + ": " +
+                        name + "off, " + out.setting.reason);
+                    if (off_count++ == 0)
                         off_reason = out.setting.reason;
-                    off += (off.empty() ? "" : ", ") + l.layout;
+                    off += (off.empty() ? "" : ", ") + layout_name;
                     break;
                 case rule2_outcome::on:
-                    result.report.push_back("layout " + l.layout + ": " + name +
-                        "on, " + out.setting.reason);
+                    result.report.push_back("layout " + layout_name + ": " +
+                        name + "on, " + out.setting.reason);
                     threshold = (std::max) (threshold, out.threshold);
-                    on += (on.empty() ? "" : ", ") + l.layout + " from " +
+                    on += (on.empty() ? "" : ", ") + layout_name + " from " +
                         size_text(out.threshold);
                     break;
                 }
             }
 
-            if (!not_written.empty())
+            if (not_written_count != 0)
             {
                 result.report.push_back(name + "open in the layout(s) " +
                     not_written + ", " + key + " not written");
             }
-            else if (!off.empty())
+            else if (off_count != 0)
             {
                 result.settings.push_back(tuned_setting{key, "0",
                     "the conduit isn't faster in the layout(s) " + off + " (" +

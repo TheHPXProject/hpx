@@ -536,6 +536,40 @@ namespace {
             tuning::combine_passes({t.plain, wrong});
         HPX_TEST(!with_errors.points.empty() &&
             with_errors.points[0].errors == std::size_t(2));
+        HPX_TEST_EQ(with_errors.errors, std::size_t(2));
+
+        // wrong data at a size left out (unstable) is still counted for the
+        // curve: the rules must not decide on it
+        std::vector<tuning::transfer_point> unstable_wrong = second;
+        unstable_wrong[1].errors = 3;
+        tuning::combined_curve const dropped =
+            tuning::combine_passes({t.plain, unstable_wrong});
+        HPX_TEST_EQ(dropped.unstable.size(), std::size_t(1));
+        HPX_TEST_EQ(dropped.errors, std::size_t(3));
+
+        // passes that failed count against the majority: one pass of three
+        // requested decides nothing, two that agree of three do
+        tuning::combined_curve const one_of_three =
+            tuning::combine_passes({t.plain}, 0.10, 3);
+        HPX_TEST(one_of_three.points.empty());
+        HPX_TEST_EQ(one_of_three.unstable.size(), t.plain.size());
+        tuning::combined_curve const two_of_three =
+            tuning::combine_passes({t.plain, agreeing}, 0.10, 3);
+        HPX_TEST_EQ(two_of_three.points.size(), t.plain.size());
+        HPX_TEST(two_of_three.unstable.empty());
+    }
+
+    // rule 2 doesn't decide on a curve with wrong data at a size that was
+    // left out of it
+    void test_errors_left_out()
+    {
+        tuning::parcelport_measurements t = tcp();
+        HPX_TEST(!tuning::derive_parcel_settings({t}).settings.empty());
+        t.conduit_errors = 1;
+        tuning::parcel_rules_result const r =
+            tuning::derive_parcel_settings({t});
+        HPX_TEST(r.settings.empty());
+        HPX_TEST(reports(r, "rule 2 (tcp): data arrived wrong"));
     }
 }    // namespace
 
@@ -552,6 +586,7 @@ int main()
     test_unstable();
     test_sections();
     test_settings_per_class();
+    test_errors_left_out();
     return hpx::util::report_errors();
 }
 #else

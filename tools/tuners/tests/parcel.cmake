@@ -5,8 +5,9 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 # The smoke test of the parcel area: runs the tool for TCP on this node (its two
-# localities started by hpxrun.py), tests.unit.tools.tuners.hpx_tune_parcel
-if(HPX_WITH_NETWORKING)
+# localities started by hpxrun.py), tests.unit.tools.tuners.hpx_tune_parcel;
+# only where the TCP parcelport is built
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   add_hpx_executable(
     hpx_tune_parcel_test INTERNAL_FLAGS
     SOURCES parcel_area.cpp

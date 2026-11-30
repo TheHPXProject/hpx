@@ -37,6 +37,11 @@ namespace hpx::tuning {
         /// sizes left out of either curve because the passes disagreed
         /// (combine_passes): a rule doesn't decide on a range that has one
         std::vector<std::size_t> unstable;
+        /// rounds with wrong data of each curve, also at the sizes left out
+        /// of it (combined_curve::errors): a rule doesn't decide on a curve
+        /// that has any
+        std::size_t plain_errors = 0;
+        std::size_t conduit_errors = 0;
     };
 
     /// The measurements of one layout of the localities on a node (the

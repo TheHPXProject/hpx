@@ -40,6 +40,7 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <random>
 #include <sstream>
@@ -311,38 +312,53 @@ namespace hpx_tune {
                 "seconds after which a child is stopped (0: never; uses "
                 "the timeout command where it exists)")
             ("child", po::value<std::string>(),
-                "internal: run as a child, <area>:<configuration>");
+                "internal: run as a child, <area>:<configuration>")
+            ("destination-class", po::value<std::string>(),
+                "internal: a check's child, the destination class of its "
+                "placement (same_node, other_nodes)");
         // clang-format on
         return desc;
     }
 
     namespace {
 
+        // a size in bytes: digits with an optional suffix (K, M or G, as
+        // powers of 1024) at the end; a value that doesn't fit is refused
         std::size_t parse_size(std::string const& text)
         {
-            std::size_t pos = 0;
+            auto const bad = [&]() {
+                return std::invalid_argument("bad size: '" + text + "'");
+            };
             std::size_t value = 0;
-            try
+            char const* const end = text.data() + text.size();
+            auto const [ptr, ec] = std::from_chars(text.data(), end, value);
+            if (ec != std::errc() || ptr == text.data())
+                throw bad();
+            if (ptr == end)
+                return value;
+            if (ptr + 1 != end)
+                throw bad();
+            int shift = 0;
+            switch (*ptr)
             {
-                value = std::stoull(text, &pos);
+            case 'K':
+            case 'k':
+                shift = 10;
+                break;
+            case 'M':
+            case 'm':
+                shift = 20;
+                break;
+            case 'G':
+            case 'g':
+                shift = 30;
+                break;
+            default:
+                throw bad();
             }
-            catch (std::exception const&)
-            {
-                throw std::invalid_argument("bad size: '" + text + "'");
-            }
-            if (pos < text.size())
-            {
-                char const suffix = text[pos];
-                if (suffix == 'K' || suffix == 'k')
-                    value <<= 10;
-                else if (suffix == 'M' || suffix == 'm')
-                    value <<= 20;
-                else if (suffix == 'G' || suffix == 'g')
-                    value <<= 30;
-                else
-                    throw std::invalid_argument("bad size: '" + text + "'");
-            }
-            return value;
+            if (value > ((std::numeric_limits<std::size_t>::max)() >> shift))
+                throw bad();
+            return value << shift;
         }
 
         std::vector<std::size_t> parse_sizes(std::string const& text)
@@ -357,6 +373,9 @@ namespace hpx_tune {
             {
                 if (size >= from)
                     sizes.push_back(size);
+                // the next doubling would wrap around
+                if (size > to / 2)
+                    break;
             }
             if (sizes.empty())
             {
@@ -446,11 +465,26 @@ namespace hpx_tune {
             struct checked_size
             {
                 std::size_t size = 0;
-                double chunks_per_round = 0.0;
+                // the conduit's chunks per round of each direction
+                double chunks_per_get = 0.0;
+                double chunks_per_set = 0.0;
                 std::size_t errors = 0;
             };
             std::vector<checked_size> checked;
         };
+
+        // the value of an entry, empty if there's none
+        std::string entry_of(
+            std::vector<std::pair<std::string, std::string>> const& entries,
+            std::string const& key)
+        {
+            for (auto const& [k, v] : entries)
+            {
+                if (k == key)
+                    return v;
+            }
+            return {};
+        }
 
         child_result parse_child(std::vector<std::string> const& lines)
         {
@@ -466,7 +500,8 @@ namespace hpx_tune {
                     is >> p.size;
                     p.get_us = parse_summary(is);
                     p.set_us = parse_summary(is);
-                    is >> p.conduit_chunks_per_round >> p.errors;
+                    is >> p.conduit_chunks_per_round >> p.errors >>
+                        p.conduit_chunks_per_get >> p.conduit_chunks_per_set;
                     if (is)
                         r.points.push_back(p);
                 }
@@ -479,7 +514,8 @@ namespace hpx_tune {
                 else if (kind == "checked")
                 {
                     child_result::checked_size c;
-                    is >> c.size >> c.chunks_per_round >> c.errors;
+                    is >> c.size >> c.chunks_per_get >> c.chunks_per_set >>
+                        c.errors;
                     if (is)
                         r.checked.push_back(c);
                 }
@@ -515,8 +551,12 @@ namespace hpx_tune {
             bool in_slurm = false;
             std::string wrapper_args_same_node;
             std::string wrapper_args_two_nodes;
-            bool wrapper_args_given = false;
-            std::size_t cpus = 0;    // {cpus}: half the node's PUs
+            // whether the user gave the arguments of the placement (else the
+            // defaults, to which MPI under srun adds --mpi=pmix)
+            bool wrapper_args_same_node_given = false;
+            bool wrapper_args_two_nodes_given = false;
+            // {cpus}: the larger of the threads and half the node's PUs
+            std::size_t cpus = 0;
             // the arguments that place the localities of a layout
             std::map<std::string, std::vector<std::string>> placement_args;
             std::string launcher;    // instead of hpxrun.py
@@ -563,6 +603,14 @@ namespace hpx_tune {
             return env;
         }
 
+#if !defined(_WIN32)
+        // the text as one word of a POSIX shell (in single quotes)
+        std::string shell_quoted(std::string const& text)
+        {
+            return "'" + replace_all(text, "'", "'\\''") + "'";
+        }
+#endif
+
         std::string as_text(std::vector<std::string> const& argv)
         {
             std::string text;
@@ -581,6 +629,13 @@ namespace hpx_tune {
                 o.verify_args :
                 std::vector<std::string>{"--sizes=" + o.sizes,
                     "--rounds=" + std::to_string(o.rounds)};
+            // a check's child judges by the threshold of the placement's
+            // destination class, as the parent does
+            if (conduit == "verify")
+            {
+                args.push_back("--destination-class=" +
+                    hpx_tune_detail::class_of(placement));
+            }
             for (std::string const& s : child_settings(parcelport, conduit))
                 args.push_back("--hpx:ini=" + s);
             if (auto const it = o.placement_args.find(placement);
@@ -623,9 +678,12 @@ namespace hpx_tune {
                 std::string wrapper_args = placement == "two-nodes" ?
                     o.wrapper_args_two_nodes :
                     o.wrapper_args_same_node;
-                // Open MPI and MPICH under srun need PMIx
-                if (wrapper == "srun" && parcelport == "mpi" &&
-                    !o.wrapper_args_given)
+                // Open MPI and MPICH under srun need PMIx (added to the
+                // default arguments of the placement only)
+                bool const given = placement == "two-nodes" ?
+                    o.wrapper_args_two_nodes_given :
+                    o.wrapper_args_same_node_given;
+                if (wrapper == "srun" && parcelport == "mpi" && !given)
                 {
                     wrapper_args += " --mpi=pmix";
                 }
@@ -672,10 +730,12 @@ namespace hpx_tune {
                 command = as_text(argv);
             }
 #if !defined(_WIN32)
+            // the timeout runs the shell that interprets the whole template
+            // (which may start with variable assignments)
             if (!o.launcher.empty() && o.timeout != 0)
             {
-                command = "timeout -k 10 " + std::to_string(o.timeout) + " " +
-                    command;
+                command = "timeout -k 10 " + std::to_string(o.timeout) +
+                    " sh -c " + shell_quoted(command);
             }
 #endif
             if (o.verbose)
@@ -701,9 +761,30 @@ namespace hpx_tune {
             };
             try
             {
-                return parse_child(argv.empty() ?
-                        run_command(command, "parcel", on_line).lines :
-                        run_program(argv, "parcel", on_line).lines);
+                child_output const out = argv.empty() ?
+                    run_command(command, "parcel", on_line) :
+                    run_program(argv, "parcel", on_line);
+                // a launcher that failed fails the child, also after the
+                // child's complete output
+                if (out.exit_code != 0)
+                {
+                    std::cerr << "hpx_tune: " << what
+                              << ": the child exited with code "
+                              << out.exit_code << "\n";
+                    return child_result{};
+                }
+                child_result r = parse_child(out.lines);
+                // the two-node placement needs the localities on two nodes
+                std::string const host = entry_of(r.here, "host_name");
+                if (placement == "two-nodes" && r.complete && !host.empty() &&
+                    host == entry_of(r.peer, "host_name"))
+                {
+                    std::cerr << "hpx_tune: " << what
+                              << ": both localities ran on " << host
+                              << ", not on two nodes\n";
+                    return child_result{};
+                }
+                return r;
             }
             catch (std::exception const& e)
             {
@@ -816,6 +897,10 @@ namespace hpx_tune {
                     {"set_us", tuning::to_json(p.set_us)},
                     {"conduit_chunks_per_round",
                         tuning::json_number(p.conduit_chunks_per_round)},
+                    {"conduit_chunks_per_get",
+                        tuning::json_number(p.conduit_chunks_per_get)},
+                    {"conduit_chunks_per_set",
+                        tuning::json_number(p.conduit_chunks_per_set)},
                     {"errors", std::to_string(p.errors)},
                 }));
             }
@@ -1087,6 +1172,15 @@ namespace hpx_tune {
             o.rounds = vm["rounds"].as<std::size_t>();
             o.threads = vm["child-threads"].as<std::size_t>();
             o.timeout = vm["child-timeout"].as<std::size_t>();
+#if !defined(_WIN32)
+            if (o.timeout != 0 &&
+                std::system("command -v timeout > /dev/null 2>&1") != 0)
+            {
+                setup.notes.push_back("no timeout command here: the children "
+                                      "run without a time limit");
+                o.timeout = 0;
+            }
+#endif
             o.verbose = verbose;
             o.progress = vm.count("progress") != 0;
 
@@ -1107,8 +1201,9 @@ namespace hpx_tune {
                 o.in_slurm = in_slurm;
                 if (vm.count("runwrapper"))
                     o.runwrapper = vm["runwrapper"].as<std::string>();
-                o.wrapper_args_given =
-                    vm.count("wrapper-args-same-node") != 0 ||
+                o.wrapper_args_same_node_given =
+                    vm.count("wrapper-args-same-node") != 0;
+                o.wrapper_args_two_nodes_given =
                     vm.count("wrapper-args-two-nodes") != 0;
                 o.wrapper_args_same_node = vm.count("wrapper-args-same-node") ?
                     vm["wrapper-args-same-node"].as<std::string>() :
@@ -1133,6 +1228,19 @@ namespace hpx_tune {
                         throw std::invalid_argument("--placement " + p +
                             ": same-node, same-domain, cross-domain or "
                             "two-nodes expected");
+                    }
+                    // without a launcher, a run wrapper or a Slurm
+                    // allocation the localities would both run on this node
+                    // (the children are checked too: see run_child)
+                    if (p == "two-nodes" && o.launcher.empty() &&
+                        (o.runwrapper.empty() ? !in_slurm :
+                                                o.runwrapper == "none"))
+                    {
+                        throw std::invalid_argument(
+                            "--placement two-nodes needs a Slurm allocation "
+                            "of two nodes, a run wrapper that places the "
+                            "localities on two nodes (--runwrapper) or "
+                            "--launcher");
                     }
                 }
             }
@@ -1344,6 +1452,13 @@ namespace hpx_tune {
             measured_passes[key(j)].push_back(r.points);
         }
 
+        // nothing measured: no file (the driver reports what an area throws)
+        if (measured_passes.empty())
+        {
+            throw std::runtime_error(
+                "parcel: no child gave measurements (see the messages above)");
+        }
+
         // per placement: the passes combined, then the rules; the layouts of
         // the same node also combined, as the rules for the same node have
         // to hold in every layout
@@ -1366,8 +1481,10 @@ namespace hpx_tune {
                         measured_passes.find(key(job{placement, pp, conduit}));
                     if (it == measured_passes.end())
                         continue;
+                    // a majority of the passes asked for: a pass whose
+                    // child failed counts against it
                     tuning::combined_curve const combined =
-                        tuning::combine_passes(it->second);
+                        tuning::combine_passes(it->second, 0.10, passes);
                     if (!combined.unstable.empty())
                     {
                         std::string sizes;
@@ -1386,6 +1503,8 @@ namespace hpx_tune {
                     }
                     report.configuration(pp, conduit, it->second, combined);
                     (conduit == "none" ? m.plain : m.conduit) = combined.points;
+                    (conduit == "none" ? m.plain_errors : m.conduit_errors) =
+                        combined.errors;
                     m.unstable.insert(m.unstable.end(),
                         combined.unstable.begin(), combined.unstable.end());
                 }
@@ -1526,16 +1645,23 @@ namespace hpx_tune {
             return dflt;
         }
 
-        std::string entry_of(
+        // the threshold a check's transfers are judged by, for the
+        // destination class of the placement where this HPX has settings
+        // per class: the conduit's host threshold, at least the zero-copy
+        // threshold (smaller chunks are copied into the message); the
+        // parent and the child of a check both use it
+        std::size_t checked_threshold(
             std::vector<std::pair<std::string, std::string>> const& entries,
-            std::string const& key)
+            std::string const& cls)
         {
-            for (auto const& [k, v] : entries)
-            {
-                if (k == key)
-                    return v;
-            }
-            return {};
+            std::size_t const mib = std::size_t(1) << 20;
+            std::string const name =
+                hpx_tune_detail::destination_classes_supported() ?
+                cls + "_conduit_host_threshold" :
+                std::string("conduit_host_threshold");
+            return (std::max) (entry_as_size(entries, name, mib),
+                entry_as_size(
+                    entries, "zero_copy_serialization_threshold", 8192));
         }
 
         bool is_on(std::string const& value)
@@ -1576,7 +1702,6 @@ namespace hpx_tune {
 
         verify_result result;
         std::vector<std::string> items;
-        std::size_t const mib = std::size_t(1) << 20;
         bool peer_recorded = false;
 
         for (std::string const& placement : setup.placements)
@@ -1673,10 +1798,7 @@ namespace hpx_tune {
                     is_on(entry_of(r.remote, chunks_name)) &&
                     entry_of(r.local, "zero_copy_optimization") != "0";
                 std::string const conduit = entry_of(r.local, "conduit");
-                std::size_t const threshold =
-                    (std::max) (entry_as_size(r.local, threshold_name, mib),
-                        entry_as_size(r.local,
-                            "zero_copy_serialization_threshold", 8192));
+                std::size_t const threshold = checked_threshold(r.local, cls);
 
                 // what the file asks for this parcelport
                 std::string const pp_key =
@@ -1723,35 +1845,60 @@ namespace hpx_tune {
                 bool const expected_on = support && moves && on;
                 std::string sizes_text;
                 std::vector<std::string> sizes_json;
+                bool below = false;    // a size below the threshold checked
+                bool above = false;    // one at or above it
                 for (auto const& c : r.checked)
                 {
                     bool const expect = expected_on && c.size >= threshold;
+                    (c.size >= threshold ? above : below) = true;
                     sizes_text += (sizes_text.empty() ? "" : ", ") +
                         std::to_string(c.size) + ": " +
-                        number(c.chunks_per_round);
+                        number(c.chunks_per_get) + "/" +
+                        number(c.chunks_per_set);
                     sizes_json.push_back(
                         tuning::json_object({{"size", std::to_string(c.size)},
                             {"through_conduit", expect ? "true" : "false"},
-                            {"chunks_per_round",
-                                tuning::json_number(c.chunks_per_round)},
+                            {"chunks_per_get",
+                                tuning::json_number(c.chunks_per_get)},
+                            {"chunks_per_set",
+                                tuning::json_number(c.chunks_per_set)},
                             {"errors", std::to_string(c.errors)}}));
                     if (c.errors != 0)
                     {
                         fail(std::to_string(c.size) + " bytes: " +
                             std::to_string(c.errors) + " wrong transfers");
                     }
-                    if (expect && c.chunks_per_round < 0.5)
+                    // each direction on its own: get (the remote locality
+                    // sends) and set (this one sends)
+                    for (auto const& [direction, chunks] :
+                        {std::pair<char const*, double>{
+                             "get", c.chunks_per_get},
+                            {"set", c.chunks_per_set}})
                     {
-                        fail(std::to_string(c.size) +
-                            " bytes: through the conduit expected, " +
-                            number(c.chunks_per_round) + " chunks per round");
+                        if (expect && chunks < 0.5)
+                        {
+                            fail(std::to_string(c.size) + " bytes, " +
+                                direction + ": through the conduit expected, " +
+                                number(chunks) + " chunks per round");
+                        }
+                        else if (!expect && chunks != 0.0)
+                        {
+                            fail(std::to_string(c.size) + " bytes, " +
+                                direction +
+                                ": through the parcelport expected, " +
+                                number(chunks) + " chunks per round");
+                        }
                     }
-                    else if (!expect && c.chunks_per_round != 0.0)
-                    {
-                        fail(std::to_string(c.size) +
-                            " bytes: through the parcelport expected, " +
-                            number(c.chunks_per_round) + " chunks per round");
-                    }
+                }
+                // where the conduit is expected from the threshold on, the
+                // routing is only known with sizes on both sides of it (the
+                // check moves at most 64 MiB)
+                if (expected_on && !r.checked.empty() && !(below && above))
+                {
+                    fail(std::string("no size ") +
+                        (below ? "at or above" : "below") + " the threshold (" +
+                        std::to_string(threshold) +
+                        " bytes) checked: the check moves at most 64 MiB");
                 }
                 if (r.checked.empty())
                     fail("no transfers");
@@ -1830,7 +1977,9 @@ namespace hpx_tune {
                    << p.size;
                 write(os, p.get_us);
                 write(os, p.set_us);
-                os << " " << p.conduit_chunks_per_round << " " << p.errors;
+                os << " " << p.conduit_chunks_per_round << " " << p.errors
+                   << " " << p.conduit_chunks_per_get << " "
+                   << p.conduit_chunks_per_set;
                 std::cout << os.str() << "\n";
             }
             for (auto const& [key, value] : hpx_tune_detail::host_entries())
@@ -1850,7 +1999,7 @@ namespace hpx_tune {
         // the transfers around the threshold (the conduit's chunks per
         // round at each size; 1 through the conduit, 0 through the
         // parcelport)
-        int verify_child_main(po::variables_map&)
+        int verify_child_main(po::variables_map& vm)
         {
             std::string const child_prefix = child_line_prefix("parcel");
             std::vector<hpx::id_type> const remotes =
@@ -1871,11 +2020,14 @@ namespace hpx_tune {
                 std::cout << child_prefix << " remote " << key << " " << value
                           << "\n";
 
-            // sizes around the threshold, the largest the tool measures
+            // sizes around the threshold the parent judges by (that of the
+            // placement's destination class), at most the largest the tool
+            // measures
             std::size_t const mib = std::size_t(1) << 20;
-            std::size_t const threshold =
-                (std::max) (entry_as_size(local, "conduit_host_threshold", mib),
-                    std::size_t(8192));
+            std::size_t const threshold = checked_threshold(local,
+                vm.count("destination-class") ?
+                    vm["destination-class"].as<std::string>() :
+                    std::string("other_nodes"));
             std::vector<std::size_t> sizes = {threshold / 2, threshold - 4096,
                 threshold, 2 * threshold, 64 * mib};
             std::sort(sizes.begin(), sizes.end());
@@ -1891,7 +2043,8 @@ namespace hpx_tune {
                 tuning::measure_transfers(remotes.front(), options))
             {
                 std::cout << child_prefix << " checked " << p.size << " "
-                          << p.conduit_chunks_per_round << " " << p.errors
+                          << p.conduit_chunks_per_get << " "
+                          << p.conduit_chunks_per_set << " " << p.errors
                           << "\n";
             }
             for (auto const& [key, value] : hpx_tune_detail::host_entries())

@@ -104,13 +104,17 @@ namespace {
         HPX_TEST(f.find("parcel_peer_parcel_network") == nullptr);
     }
 
-    // the network of this node: whatever it is, no line breaks, and the
-    // same text twice
+    // the network of this node: whatever it is, one line of at most 120
+    // characters (each call reads the current state, an interface may go
+    // down between two of them)
     void test_describe_network()
     {
-        std::string const n = tuning::describe_network();
-        HPX_TEST(n.find('\n') == std::string::npos);
-        HPX_TEST_EQ(tuning::describe_network(), n);
+        for (int i = 0; i != 2; ++i)
+        {
+            std::string const n = tuning::describe_network();
+            HPX_TEST(n.find('\n') == std::string::npos);
+            HPX_TEST_LTE(n.size(), std::size_t(120));
+        }
     }
 
     // both localities on the tool's node (the same-node placement): nothing

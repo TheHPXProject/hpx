@@ -60,6 +60,11 @@ namespace hpx::tuning {
         /// on the measuring locality (about 1 where every vector went through
         /// the conduit, 0 where none did)
         double conduit_chunks_per_round = 0.0;
+        /// the same for each direction: the chunks per round of the get
+        /// rounds and of the set rounds (a check of the routing has to see
+        /// each direction on its own)
+        double conduit_chunks_per_get = 0.0;
+        double conduit_chunks_per_set = 0.0;
         /// rounds whose data arrived wrong (should be 0)
         std::size_t errors = 0;
     };
@@ -74,20 +79,26 @@ namespace hpx::tuning {
         /// the sizes left out because the passes disagreed (see
         /// combine_passes)
         std::vector<std::size_t> unstable;
+        /// the rounds with wrong data of every pass at every size, also at
+        /// the sizes left out (unstable, or not measured by every pass): a
+        /// rule must not decide on a curve that has any
+        std::size_t errors = 0;
     };
 
     /// Combine the measurements of several passes of one configuration. At
     /// each size the passes whose medians (get and set together) lie within
     /// max_spread of each other (relative to the smallest of them) are
-    /// combined if they are a majority of the passes; the others are
-    /// outvoted. A size at which no majority agrees is left out and listed
-    /// as unstable: a rule must not decide on it (with two passes: where
-    /// they differ by more than max_spread). The rounds with wrong data of
-    /// every pass are counted, also of an outvoted one. A single pass is
-    /// returned as it is.
+    /// combined if they are a majority of the passes requested (requested,
+    /// at least the passes given: a pass that failed counts against the
+    /// majority); the others are outvoted. A size at which no majority
+    /// agrees is left out and listed as unstable: a rule must not decide on
+    /// it (with two passes: where they differ by more than max_spread). The
+    /// rounds with wrong data of every pass are counted, also of an
+    /// outvoted one, and in combined_curve::errors also at the sizes left
+    /// out. A single pass, of a single one requested, is returned as it is.
     HPX_CXX_EXPORT HPX_EXPORT combined_curve combine_passes(
         std::vector<std::vector<transfer_point>> const& passes,
-        double max_spread = 0.10);
+        double max_spread = 0.10, std::size_t requested = 0);
 
     /// Measure the round trips of vectors of the given sizes between this
     /// locality and the given one, both directions, each round checked.

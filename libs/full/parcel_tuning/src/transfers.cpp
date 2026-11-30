@@ -204,12 +204,22 @@ namespace hpx::tuning {
 
     combined_curve combine_passes(
         std::vector<std::vector<transfer_point>> const& passes,
-        double const max_spread)
+        double const max_spread, std::size_t const requested)
     {
         combined_curve result;
+        for (std::vector<transfer_point> const& pass : passes)
+        {
+            for (transfer_point const& p : pass)
+            {
+                result.errors += p.errors;
+            }
+        }
         if (passes.empty())
             return result;
-        if (passes.size() == 1)
+        // the majority is one of the passes requested, of which some may
+        // have failed
+        std::size_t const voters = (std::max) (passes.size(), requested);
+        if (voters == 1)
         {
             result.points = passes.front();
             return result;
@@ -277,7 +287,7 @@ namespace hpx::tuning {
             }
 
             // a majority of the passes has to agree
-            if (2 * group_size <= at_size.size())
+            if (2 * group_size <= voters)
             {
                 result.unstable.push_back(first.size);
                 continue;
@@ -286,12 +296,16 @@ namespace hpx::tuning {
             std::vector<summary> gets;
             std::vector<summary> sets;
             std::vector<double> chunks;
+            std::vector<double> chunks_get;
+            std::vector<double> chunks_set;
             for (std::size_t i = group_begin; i != group_begin + group_size;
                 ++i)
             {
                 gets.push_back(at_size[i]->get_us);
                 sets.push_back(at_size[i]->set_us);
                 chunks.push_back(at_size[i]->conduit_chunks_per_round);
+                chunks_get.push_back(at_size[i]->conduit_chunks_per_get);
+                chunks_set.push_back(at_size[i]->conduit_chunks_per_set);
             }
 
             transfer_point combined;
@@ -299,6 +313,8 @@ namespace hpx::tuning {
             combined.get_us = combine_summaries(gets);
             combined.set_us = combine_summaries(sets);
             combined.conduit_chunks_per_round = median_of(HPX_MOVE(chunks));
+            combined.conduit_chunks_per_get = median_of(HPX_MOVE(chunks_get));
+            combined.conduit_chunks_per_set = median_of(HPX_MOVE(chunks_set));
             combined.errors = errors;
             result.points.push_back(combined);
         }
@@ -334,6 +350,8 @@ namespace hpx::tuning {
                 },
                 options, p.errors);
 
+            std::uint64_t const chunks_after_get = conduit_chunks();
+
             std::vector<std::uint8_t> const& data =
                 detail::transfer_pattern(size);
             std::vector<double> const set_times = run_rounds(
@@ -342,11 +360,21 @@ namespace hpx::tuning {
                 },
                 options, p.errors);
 
-            std::size_t const rounds =
-                2 * options.warmup + get_times.size() + set_times.size();
+            std::uint64_t const chunks_after_set = conduit_chunks();
+            // (at least one, for no rounds at all)
+            std::size_t const get_rounds =
+                (std::max) (options.warmup + get_times.size(), std::size_t(1));
+            std::size_t const set_rounds =
+                (std::max) (options.warmup + set_times.size(), std::size_t(1));
             p.conduit_chunks_per_round =
-                static_cast<double>(conduit_chunks() - chunks_before) /
-                static_cast<double>(rounds);
+                static_cast<double>(chunks_after_set - chunks_before) /
+                static_cast<double>(get_rounds + set_rounds);
+            p.conduit_chunks_per_get =
+                static_cast<double>(chunks_after_get - chunks_before) /
+                static_cast<double>(get_rounds);
+            p.conduit_chunks_per_set =
+                static_cast<double>(chunks_after_set - chunks_after_get) /
+                static_cast<double>(set_rounds);
             p.get_us = summarize(get_times);
             p.set_us = summarize(set_times);
             if (options.progress)

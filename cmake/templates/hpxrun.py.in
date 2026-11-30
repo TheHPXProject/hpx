@@ -287,9 +287,6 @@ def run_jsrun(cmd, localities, verbose, wrapper_args=[]):
 
 # Select the appropriate run function based on runwrapper
 def run(cmd, runwrapper, localities, nodes, verbose, wrapper_args=[], port=7910):
-    if wrapper_args and runwrapper in ('none', 'gasnet-smp'):
-        print('Warning: --wrapper-args is ignored with the run wrapper '
-              + runwrapper, file=sys.stderr)
     if runwrapper == 'none':
         run_none(cmd, localities, nodes, verbose, port)
     if runwrapper == 'mpi':
@@ -364,6 +361,15 @@ def check_options(parser, options, args):
 
     if options.localities < 1:
         print('Can not start less than one locality', file=sys.stderr)
+        sys.exit(1)
+
+    # each locality may get a port of its own (port + its number, see
+    # run_none), all of them must be valid
+    if options.defaultport < 1 or \
+            options.defaultport + options.localities - 1 > 65535:
+        print('Error: the ports ' + str(options.defaultport) + ' to '
+              + str(options.defaultport + options.localities - 1)
+              + ' are not all valid (1 to 65535)', file=sys.stderr)
         sys.exit(1)
 
     if options.threads < 1 and options.threads != -1 and options.threads != -2:
@@ -513,8 +519,22 @@ Used by the tcp parcelport only.
                 port = "7910"
             nodes += [ ip + ":" + port ]
 
+    # the wrapper arguments are only parsed for the wrappers that use them
+    wrapper_args = []
+    if options.wrapper_args and \
+            options.runwrapper not in ('none', 'gasnet-smp'):
+        try:
+            wrapper_args = shlex.split(options.wrapper_args)
+        except ValueError as e:
+            print('Error: --wrapper-args (or HPXRUN_WRAPPER_ARGS): ' + str(e),
+                  file=sys.stderr)
+            sys.exit(1)
+    elif options.wrapper_args:
+        print('Warning: --wrapper-args is ignored with the run wrapper '
+              + options.runwrapper, file=sys.stderr)
+
     run(cmd, options.runwrapper, options.localities, nodes, options.verbose,
-        shlex.split(options.wrapper_args), options.defaultport)
+        wrapper_args, options.defaultport)
 
     if options.expected == 0:
         ret_expected = (lambda ret : True if ret == 0 else False)
