@@ -1,5 +1,6 @@
 //  Copyright (c) 2007-2025 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
+//  Copyright (c) 2026 Shikha Bhadoria
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -642,6 +643,22 @@ namespace hpx::this_thread {
             hpx::tracing::fiber_suspend_region tracy_suspend(
                 get_suspend_reason(description));
 
+            // If nextid belongs to another scheduler, dispatch it before
+            // setting the timer. schedule_thread goes through
+            // select_active_pu and can yield the caller, which advances
+            // the tag. The timer must name the upcoming suspend, not
+            // that yield (#8217).
+            bool const nextid_other_scheduler = nextid &&
+                get_thread_id_data(nextid)->get_scheduler_base() !=
+                    thrd_data->get_scheduler_base();
+            if (nextid_other_scheduler)
+            {
+                auto* scheduler =
+                    get_thread_id_data(nextid)->get_scheduler_base();
+                scheduler->schedule_thread(
+                    HPX_MOVE(nextid), threads::thread_schedule_hint());
+            }
+
             // The timer belongs to the suspension below, which follows right
             // after it is set: switching from active to suspended increments
             // the tag of the thread's state. The timeout then wakes the
@@ -663,17 +680,8 @@ namespace hpx::this_thread {
 
             hpx::tracing::task_suspended(id, description);
 
-            // We might need to dispatch 'nextid' to it's correct scheduler only
-            // if our current scheduler is the same, we should yield to the id
-            if (nextid &&
-                get_thread_id_data(nextid)->get_scheduler_base() !=
-                    thrd_data->get_scheduler_base())
+            if (nextid_other_scheduler)
             {
-                auto* scheduler =
-                    get_thread_id_data(nextid)->get_scheduler_base();
-                scheduler->schedule_thread(
-                    HPX_MOVE(nextid), threads::thread_schedule_hint());
-
                 statex = self.yield(threads::thread_result_type(
                     threads::thread_schedule_state::suspended,
                     threads::invalid_thread_id));
