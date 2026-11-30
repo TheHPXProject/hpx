@@ -380,6 +380,12 @@ class HpxThread:
         """(registers, layout) of the suspended thread: the address the saved
         registers start at and the layout of HPX_X86_64_CONTEXT or of
         fcontext_layout."""
+        # thread_data_state::is_stackless: a stackless thread is no
+        # thread_data_stackful, and has no context to read
+        flags = field(self.data, "state_")
+        if flags is not None and int(flags) & 0x04:
+            raise gdb.GdbError("0x%x is a stackless HPX thread (it has no "
+                               "stack of its own)" % self.addr)
         stackful = gdb.lookup_type("hpx::threads::thread_data_stackful")
         thrd = gdb.Value(self.addr).cast(stackful.pointer()).dereference()
         impl = field(thrd, "coroutine_", "impl_")
@@ -402,7 +408,9 @@ class HpxThread:
 ###############################################################################
 # The layout of Boost.Context's fcontext, from the program's jump_fcontext
 
-_fcontext_layout = None
+# by the architecture and the address of jump_fcontext, cleared when gdb
+# unloads the object files (another program or core file)
+_fcontext_layouts = {}
 
 
 def _number(text):
@@ -502,19 +510,27 @@ def _parse_aarch64(lines):
     return {"regs": regs, "pc": pc - base, "sp": sp}
 
 
-def fcontext_layout():
-    global _fcontext_layout
-    if _fcontext_layout is not None:
-        return _fcontext_layout
-    arch = arch_name()
-    layout = None
+def _jump_fcontext_address():
     try:
         sym = gdb.lookup_global_symbol("jump_fcontext") or \
             gdb.lookup_static_symbol("jump_fcontext")
         if sym is not None:
-            start = int(sym.value().address)
-        else:
-            start = int(gdb.parse_and_eval("(long)&jump_fcontext"))
+            return int(sym.value().address)
+        return int(gdb.parse_and_eval("(long)&jump_fcontext"))
+    except gdb.error:
+        return None
+
+
+def fcontext_layout():
+    arch = arch_name()
+    start = _jump_fcontext_address()
+    key = (arch, start)
+    if key in _fcontext_layouts:
+        return _fcontext_layouts[key]
+    layout = None
+    try:
+        if start is None:
+            raise gdb.error("no jump_fcontext")
         flavor = gdb.parameter("disassembly-flavor") \
             if arch == "x86_64" else None
         if flavor is not None and flavor != "att":
@@ -539,12 +555,22 @@ def fcontext_layout():
         gdb.write("hpx: can't read the layout of jump_fcontext, using the "
                   "one of Boost.Context's develop branch\n")
         layout = FCONTEXT_FALLBACK[arch]
-    _fcontext_layout = layout
+    _fcontext_layouts[key] = layout
     return layout
 
 
 ###############################################################################
 # Loading a thread's registers into an OS thread
+
+
+# gdb.unwinder.FrameId exists from gdb 14 on; before, create_unwind_info takes
+# any object with the attributes sp and pc
+_FrameId = getattr(gdb.unwinder, "FrameId", None)
+if _FrameId is None:
+    class _FrameId:
+        def __init__(self, sp, pc):
+            self.sp = sp
+            self.pc = pc
 
 
 class HpxThreadUnwinder(gdb.unwinder.Unwinder):
@@ -571,7 +597,7 @@ class HpxThreadUnwinder(gdb.unwinder.Unwinder):
         # id of frame #0 gets one just below the HPX thread's stack pointer
         # (the HPX thread's stack is not where the OS thread's is)
         frame_sp = self.values[sp_name] - 16
-        frame_id = gdb.unwinder.FrameId(
+        frame_id = _FrameId(
             gdb.Value(frame_sp).cast(
                 pending_frame.read_register(sp_name).type),
             pending_frame.read_register(pc_name))
@@ -600,6 +626,14 @@ class State:
         self.unwinder.values = values
         gdb.invalidate_cached_frames()
 
+    def saved(self):
+        """what is shown now, for reinstate"""
+        return self.unwinder.os_thread, self.unwinder.values
+
+    def reinstate(self, saved):
+        self.unwinder.os_thread, self.unwinder.values = saved
+        gdb.invalidate_cached_frames()
+
     def restore(self):
         if self.unwinder.values is None:
             return
@@ -612,10 +646,18 @@ state = State()
 
 
 def parse_thread_id(arg):
+    """A number, or a variable (or member, or convenience variable) holding
+    the id: never an expression that could call a function of the program."""
+    try:
+        return int(arg, 0)
+    except ValueError:
+        pass
+    if "(" in arg or ")" in arg:
+        raise gdb.GdbError("give the id as a number or a variable: %s" % arg)
     try:
         return int(gdb.parse_and_eval(arg))
-    except gdb.error:
-        return int(arg, 0)
+    except gdb.error as e:
+        raise gdb.GdbError("not a thread id: %s (%s)" % (arg, e))
 
 
 def check_has_stack(thread):
@@ -760,6 +802,8 @@ e.g. suspended or pending) that have a stack to show."""
 
     @staticmethod
     def backtrace(thread, frames):
+        # what 'hpx thread' shows, if anything, is shown again afterwards
+        saved = state.saved()
         try:
             state.load(thread)
             # frame #0 is the OS thread's own frame, the HPX thread's stack
@@ -767,10 +811,18 @@ e.g. suspended or pending) that have a stack to show."""
             out = gdb.execute("bt %d" % (frames + 1), to_string=True)
             lines = out.splitlines()
             start = next((i for i, line in enumerate(lines)
-                          if line.startswith("#1 ")), len(lines))
-            gdb.write("\n".join(lines[start:]) + "\n")
+                          if line.startswith("#1 ")), None)
+            if start is None:
+                # gdb's own message, if any, follows frame #0
+                gdb.write("no frame of HPX thread 0x%x found\n" % thread.addr)
+                rest = [line for line in lines
+                        if not line.startswith("#0 ")]
+                if rest:
+                    gdb.write("\n".join(rest) + "\n")
+            else:
+                gdb.write("\n".join(lines[start:]) + "\n")
         finally:
-            state.restore()
+            state.reinstate(saved)
 
     def invoke(self, arg, from_tty):
         argv = gdb.string_to_argv(arg)
@@ -833,3 +885,11 @@ def _program_continues(event):
 
 
 gdb.events.cont.connect(_program_continues)
+
+
+def _objfiles_cleared(event):
+    # another program or core file: its jump_fcontext may differ
+    _fcontext_layouts.clear()
+
+
+gdb.events.clear_objfiles.connect(_objfiles_cleared)
