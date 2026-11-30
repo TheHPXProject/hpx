@@ -777,6 +777,13 @@ default, which stands for the defaults compiled into |hpx|.
    min_chunk_time_us = ${HPX_TASK_SIZE_CHUNK_SIZE_MIN_CHUNK_TIME_US}
    chunks_per_core = ${HPX_TASK_SIZE_CHUNK_SIZE_CHUNKS_PER_CORE}
    copy_bytes_per_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS}
+   copy_bytes_per_ns_l1 = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L1}
+   copy_bytes_per_ns_l2 = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L2}
+   copy_bytes_per_ns_l3 = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L3}
+   copy_bytes_per_ns_memory = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_MEMORY}
+   min_iteration_time_ps = ${HPX_TASK_SIZE_CHUNK_SIZE_MIN_ITERATION_TIME_PS}
+   core_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CORE_COST_NS}
+   start_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_START_COST_NS}
 
 .. _ini_hpx_task_size_chunk_size:
 
@@ -798,18 +805,73 @@ default, which stands for the defaults compiled into |hpx|.
        (``std::plus``, ``std::less`` and the like) on them, derive the run time of an iteration from it, from
        the bytes the iteration reads and writes (see :ref:`task_sizes`). The
        default is ``16``, about the rate for data that is not in the caches.
+   * * ``hpx.task_size_chunk_size.copy_bytes_per_ns_l1``,
+       ``hpx.task_size_chunk_size.copy_bytes_per_ns_l2``,
+       ``hpx.task_size_chunk_size.copy_bytes_per_ns_l3``
+     * The value of each of these properties defines the number of bytes a
+       core copies in a nanosecond, from ``1`` up to ``4096``, if the data
+       is in the cache of that level. The run time of a loop takes the rate
+       of the last level (the cache above the first processing unit, if more
+       than one core shares it) if the whole loop's data fits that cache.
+       The rates of the levels a core has to itself (``_l1`` and ``_l2`` on
+       most machines) are accepted but not used: a loop's data is in them
+       only if the same cores touched it last, which a loop doesn't know, and
+       with their rate a loop over data that other cores wrote would run on
+       too few cores. Empty by default: such data is copied at
+       ``copy_bytes_per_ns``.
+   * * ``hpx.task_size_chunk_size.copy_bytes_per_ns_memory``
+     * The value of this property defines the number of bytes a core copies in
+       a nanosecond, from ``1`` up to ``4096``, if the whole loop's data
+       doesn't fit the last cache. Empty by default: such data is copied at
+       ``copy_bytes_per_ns``. Without this entry and the one of the last
+       level, ``copy_bytes_per_ns`` is the rate for all data.
+   * * ``hpx.task_size_chunk_size.min_iteration_time_ps``
+     * The value of this property defines the minimal run time, in
+       picoseconds, up to ``1000000``, of an iteration that calls a builtin
+       arithmetic function object or comparison on the elements it reads and
+       writes, whatever the time of its bytes (a loop over chars is not
+       faster than one cycle per element). Empty by default: an iteration has
+       the run time of its bytes.
+   * * ``hpx.task_size_chunk_size.core_cost_ns``
+     * The value of this property defines what each core a loop runs on
+       costs it, in nanoseconds, up to ``1000000``. If it is set, a loop runs
+       on as many cores as the square root of its run time on one core over
+       this cost (up to all of them); the minimal run time of a chunk then
+       only limits the size of the chunks. Empty by default: a loop gets a
+       core for each ``chunks_per_core`` chunks of the minimal run time.
+   * * ``hpx.task_size_chunk_size.start_cost_ns``
+     * The value of this property defines what starting the cores of a loop
+       costs it (waking the workers, starting the parallel region), in
+       nanoseconds, up to ``1000000``. A loop whose run time on one core is
+       shorter runs on the calling thread. Empty by default: no such limit.
    * * ``hpx.task_size_chunk_size.<executor>.min_chunk_time_us``
      * The value of this property defines the minimal run time of a chunk, in
        microseconds, for the loops of one executor, in place of
        ``hpx.task_size_chunk_size.min_chunk_time_us``. ``<executor>`` is
        ``parallel`` for ``parallel_executor``, ``fork_join`` for
-       ``fork_join_executor``, ``suspending_fork_join`` for
-       ``suspending_fork_join_executor`` and ``shared_suspending_fork_join``
-       for ``shared_suspending_fork_join_executor``. Not set by default.
+       ``fork_join_executor`` and ``suspending_fork_join`` for
+       ``suspending_fork_join_executor`` and
+       ``shared_suspending_fork_join_executor`` (which uses the entries of
+       ``parallel`` for the loops it runs through a ``parallel_executor``,
+       while its shared instance runs another loop). Not set by default.
    * * ``hpx.task_size_chunk_size.<executor>.<pool size>.min_chunk_time_us``
      * The value of this property defines the minimal run time of a chunk, in
        microseconds, for the loops of one executor that runs on ``<pool size>``
        worker threads, in place of the entry above. Not set by default.
+   * * ``hpx.task_size_chunk_size.<executor>.core_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.start_cost_ns``
+     * The values of these properties define the cost of a core and the cost
+       of starting the cores, in nanoseconds, for the loops of one executor
+       (with the names of ``<executor>.min_chunk_time_us``), in place of
+       ``hpx.task_size_chunk_size.core_cost_ns`` and
+       ``hpx.task_size_chunk_size.start_cost_ns``. Both depend on the
+       executor, the number of its worker threads and the operating system;
+       ``hpx_tune`` measures them. Not set by default.
+   * * ``hpx.task_size_chunk_size.<executor>.<pool size>.core_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``
+     * The values of these properties define the same costs for one executor
+       that runs on ``<pool size>`` worker threads, in place of the entries
+       above. Not set by default.
 
 The ``hpx.components`` configuration section
 ............................................
@@ -1010,17 +1072,17 @@ The ``hpx.parcel`` configuration section
      * This property defines whether a parcelport that sends parcels
        immediately (MPI, LCI or LCW with ``sendimm=1`` in its section)
        encodes a :term:`parcel` in one pass, without the preprocessing pass,
-       if the destination can take the parcel now, no device conduit
-       (``hpx.parcel.device_conduit``) is used for the destination, and the
-       parcel has no serialization filter.
+       if the destination can take the parcel now and the parcel has no
+       serialization filter.
        A parcel with a value that needs the preprocessing pass (a managed
-       ``id_type``, a future or ``task_group`` that is not ready) stops that
-       encode and takes the usual path; the work of the stopped encode is
-       lost. A save function of a user type that relies on the
-       preprocessing pass must call ``ar.defer_to_preprocessing()`` before
-       any side effect and, if it returns ``true``, return without saving
-       anything.
-       Device memory without a prepared host copy is copied synchronously.
+       ``id_type``, a future or ``task_group`` that is not ready, data the
+       device conduit (``hpx.parcel.device_conduit``) moves to the
+       destination or would move once it is ready to, the device memory of
+       a ``thrust::device_vector`` a host copy is made of) stops that encode
+       and takes the usual path; the work of the stopped encode is lost. A
+       save function of a user type that relies on the preprocessing pass
+       must call ``ar.defer_to_preprocessing()`` before any side effect and,
+       if it returns ``true``, return without saving anything.
        The default is ``0``.
    * * ``hpx.parcel.message_handlers``
      * This property defines whether message handlers are loaded. The default is
