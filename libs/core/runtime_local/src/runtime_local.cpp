@@ -2159,7 +2159,16 @@ namespace hpx {
             }
 
             notify_finalize();
-            stop(false);
+
+            // Once the runtime runs, the main thread waits for this (in
+            // run(), or the application in hpx::local::stop) or already
+            // stops the runtime (an error during the shutdown): it stops the
+            // runtime, stopping it here as well would run the shutdown twice.
+            // Only an error before that stops it here.
+            if (get_state() < hpx::state::running)
+            {
+                stop(false);
+            }
 
             return report_exception;
         }
