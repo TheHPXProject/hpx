@@ -256,7 +256,8 @@ of them (one clock read before and one after each sleep, none in between) and
 runs fewer iterations if they are slow, at least 8. A useful value lies above
 the time the iterations before a sleep take with few worker threads awake and
 below the time they take with most of them awake; it depends on the machine
-and the size of the pool.
+and the size of the pool. ``hpx_tune --idle`` measures it, and the longest
+step and the spin, for a machine (see :ref:`hpx_tune`).
 
 Periods shorter than ``hpx.min_idle_backoff_time`` (50 microseconds) are spent
 spinning instead of sleeping: a timed wait lasts at least as long as the
