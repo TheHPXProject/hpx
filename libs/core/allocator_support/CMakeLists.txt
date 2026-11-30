@@ -42,6 +42,7 @@ set(allocator_support_headers
     hpx/allocator_support/allocator_deleter.hpp
     hpx/allocator_support/detail/new.hpp
     hpx/allocator_support/internal_allocator.hpp
+    hpx/allocator_support/page_allocator.hpp
     hpx/allocator_support/traits/is_allocator.hpp
 )
 
