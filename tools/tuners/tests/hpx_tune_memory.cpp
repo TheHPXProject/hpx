@@ -12,8 +12,8 @@
 // to hold the area's part with a level for memory; hpx_tune --check has to
 // hold for the file, hold for one with a rate of a private level only and
 // report it as not used, and fail for one whose rate the runtime doesn't
-// take (above 4096). The test checks the form of the files and that HPX takes their values, not whether
-// the rates are good for the machine.
+// take (above 4096). The test checks the form of the files and that HPX
+// takes their values, not whether the rates are good for the machine.
 //
 // HPX_TUNE_EXECUTABLE and HPX_TUNE_TEST_DIRECTORY are set by CMake.
 

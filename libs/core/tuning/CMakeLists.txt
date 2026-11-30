@@ -51,6 +51,7 @@ add_hpx_module(
     hpx_executors
     hpx_format
     hpx_ini
+    hpx_thread_support
     hpx_threading_base
     hpx_topology
     hpx_version
