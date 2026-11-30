@@ -440,6 +440,18 @@ void find_last_projected_predicate_test()
                  par, values.begin(), values.end(), pred, projection)
                  .begin() == last_match);
 
+    struct lvalue_predicate
+    {
+        bool operator()(int id) &
+        {
+            return id == 2;
+        }
+    };
+    lvalue_predicate lvalue_pred;
+    HPX_TEST(hpx::ranges::find_last_if(
+                 seq, values.begin(), values.end(), lvalue_pred, projection)
+                 .begin() == last_match);
+
     HPX_TEST(hpx::ranges::find_last_if_not(values, pred, projection).begin() ==
         last_nonmatch);
     HPX_TEST(hpx::ranges::find_last_if_not(

@@ -2744,7 +2744,10 @@ namespace hpx::ranges {
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::sentinel_for<Sent, Iter> &&
                 hpx::parallel::traits::is_projected_v<Proj, Iter> &&
-                hpx::parallel::traits::is_indirect_callable_v<ExPolicy, Pred,
+                hpx::parallel::traits::is_indirect_callable_v<ExPolicy,
+                    std::conditional_t<std::is_lvalue_reference_v<Pred>,
+                        std::reference_wrapper<std::remove_reference_t<Pred>>,
+                        Pred>,
                     hpx::parallel::traits::projected<Proj, Iter>
                 >
             )
