@@ -33,8 +33,7 @@ namespace hpx::util {
 
     ///////////////////////////////////////////////////////////////////////////
     // The runtime_configuration class is a wrapper for the runtime
-    // configuration data allowing to extract configuration information in a
-    // more convenient way
+    /// Runtime configuration data with access to HPX configuration settings.
     HPX_CXX_CORE_EXPORT class runtime_configuration : public section
     {
         std::string hpx_ini_file;

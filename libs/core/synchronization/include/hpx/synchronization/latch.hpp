@@ -40,6 +40,7 @@ namespace hpx {
         latch& operator=(latch&&) = delete;
 
     protected:
+        /// Mutex type used to protect the latch's waiters.
         using mutex_type = hpx::spinlock;
 
     public:
@@ -199,7 +200,7 @@ namespace hpx {
         }
 
     protected:
-        // Factor the 'final thread' wake logic to avoid duplication.
+        /// Wakes the waiting threads after the latch reaches zero.
         void notify_waiters(std::unique_lock<mutex_type>&& l) const
         {
             // Note: we use notify_one repeatedly instead of notify_all as we
@@ -214,11 +215,15 @@ namespace hpx {
             }
         }
 
+        /// Mutex protecting the wait condition.
         mutable util::cache_line_data<mutex_type> mtx_;
+        /// Condition variable used by waiting threads.
         mutable util::cache_line_data<
             hpx::lcos::local::detail::condition_variable>
             cond_;
+        /// Number of arrivals still required.
         std::atomic<std::ptrdiff_t> counter_;
+        /// Whether the notification state permits waiting threads to proceed.
         bool notified_;
     };
 }    // namespace hpx
@@ -295,6 +300,7 @@ namespace hpx::lcos::local {
             return hpx::latch::try_wait();
         }
 
+        /// Aborts all threads waiting on the latch.
         void abort_all() const
         {
             // 26115: Failing to release lock 'this->mtx_.data_'

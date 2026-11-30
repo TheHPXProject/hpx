@@ -29,10 +29,8 @@
 namespace hpx::lcos::local {
 
     ////////////////////////////////////////////////////////////////////////////
-    // A simple but very high performance implementation of the channel concept.
-    // This channel is bounded to a size given at construction time and supports
-    // a multiple producers and a single consumer. The data is stored in a
-    // ring-buffer.
+    /// A bounded channel supporting multiple producers and a single consumer.
+    /// The channel stores its data in a ring buffer.
     HPX_CXX_CORE_EXPORT template <typename T,
         typename Mutex = hpx::util::spinlock,
         channel_mode = channel_mode::normal>
@@ -68,6 +66,7 @@ namespace hpx::lcos::local {
         }
 
     public:
+        /// Constructs a channel with the given capacity.
         explicit base_channel_mpsc(std::size_t size)
           : size_(size + 1)
           , buffer_(new T[size + 1])
@@ -83,6 +82,7 @@ namespace hpx::lcos::local {
         base_channel_mpsc(base_channel_mpsc const& rhs) = delete;
         base_channel_mpsc& operator=(base_channel_mpsc const& rhs) = delete;
 
+        /// Moves the channel state from another channel.
         base_channel_mpsc(base_channel_mpsc&& rhs) noexcept
           : size_(rhs.size_)
           , buffer_(HPX_MOVE(rhs.buffer_))
@@ -100,6 +100,7 @@ namespace hpx::lcos::local {
             rhs.closed_.store(true, std::memory_order_release);
         }
 
+        /// Moves the channel state from another channel.
         base_channel_mpsc& operator=(base_channel_mpsc&& rhs) noexcept
         {
             head_.data_.store(rhs.head_.data_.load(std::memory_order_acquire),
@@ -128,6 +129,7 @@ namespace hpx::lcos::local {
             }
         }
 
+        /// Returns whether the channel is closed or has no available item.
         [[nodiscard]] bool is_empty() const noexcept
         {
             if (closed_.load(std::memory_order_relaxed))
@@ -137,6 +139,8 @@ namespace hpx::lcos::local {
             return is_empty(head_.data_.load(std::memory_order_relaxed));
         }
 
+        /// Checks for an item; if \a val is non-null, moves it out and
+        /// removes it. Returns false if the channel is empty or closed.
         bool get(T* val = nullptr) const noexcept
         {
             if (closed_.load(std::memory_order_relaxed))
@@ -166,6 +170,7 @@ namespace hpx::lcos::local {
             return true;
         }
 
+        /// Attempts to enqueue a value; returns false if full or closed.
         // clang-format off
         bool set(T&& t) noexcept(
             noexcept(std::declval<std::unique_lock<mutex_type>&>().lock()) &&
@@ -197,6 +202,7 @@ namespace hpx::lcos::local {
             return true;
         }
 
+        /// Closes the channel, returning zero; throws if already closed.
         std::size_t close()
         {
             bool expected = false;
@@ -209,6 +215,7 @@ namespace hpx::lcos::local {
             return 0;
         }
 
+        /// Returns the channel's capacity.
         [[nodiscard]] constexpr std::size_t capacity() const noexcept
         {
             return size_ - 1;
@@ -264,6 +271,7 @@ namespace hpx::lcos::local {
         };
 
     public:
+        /// Constructs a channel with at least the requested capacity.
         explicit base_channel_mpsc(std::size_t size)
           : size_(size)
         {
@@ -283,6 +291,7 @@ namespace hpx::lcos::local {
         base_channel_mpsc(base_channel_mpsc const& rhs) = delete;
         base_channel_mpsc& operator=(base_channel_mpsc const& rhs) = delete;
 
+        /// Moves the channel state from another channel.
         base_channel_mpsc(base_channel_mpsc&& rhs) noexcept
           : size_(rhs.size_)
           , buffer_mask_(rhs.buffer_mask_)
@@ -294,6 +303,7 @@ namespace hpx::lcos::local {
                 std::memory_order_relaxed);
         }
 
+        /// Moves the channel state from another channel.
         base_channel_mpsc& operator=(base_channel_mpsc&& rhs) noexcept
         {
             if (this != &rhs)
@@ -313,6 +323,7 @@ namespace hpx::lcos::local {
 
         ~base_channel_mpsc() = default;
 
+        /// Returns whether no item is available to the consumer.
         [[nodiscard]] bool is_empty() const noexcept
         {
             std::size_t const pos = head_.data_.load(std::memory_order_relaxed);
@@ -324,6 +335,8 @@ namespace hpx::lcos::local {
                 0;
         }
 
+        /// Checks for an item; if \a val is non-null, moves it out and
+        /// removes it. Returns false if no item is available.
         bool get(T* val = nullptr) const noexcept
         {
             std::size_t const pos = head_.data_.load(std::memory_order_relaxed);
@@ -349,6 +362,7 @@ namespace hpx::lcos::local {
             return false;
         }
 
+        /// Attempts to enqueue a value; returns false if the channel is full.
         bool set(T&& t) noexcept
         {
             std::size_t pos = tail_.data_.load(std::memory_order_relaxed);

@@ -27,19 +27,20 @@ namespace hpx::lcos {
     HPX_CXX_EXPORT class base_lco
     {
     public:
+        /// Signals an event on this LCO.
         virtual void set_event() = 0;
 
+        /// Reports an exception to this LCO.
         virtual void set_exception(std::exception_ptr const& e);
 
-        // noop by default
+        /// Connects this LCO to a target; the default implementation is a no-op.
         virtual void connect(hpx::id_type const&);
 
         /// Disconnects this LCO from the given target. The default
         /// implementation is a no-op.
         virtual void disconnect(hpx::id_type const&);
 
-        // The GPU device data sent to this LCO is received on, none (-1) by
-        // default (see hpx::traits::detail::component_device below)
+        /// Returns the GPU device on which data is received, or -1 if none.
         [[nodiscard]] virtual int get_receive_device() const noexcept
         {
             return -1;
@@ -48,7 +49,9 @@ namespace hpx::lcos {
         // components must contain a typedef for wrapping_type defining the
         // managed_component type used to encapsulate instances of this
         // component
+        /// Managed component wrapper for this LCO.
         typedef components::managed_component<base_lco> wrapping_type;
+        /// Base component type used by derived LCOs.
         typedef base_lco base_type_holder;
 
         /// \brief Returns the component type associated with this LCO.

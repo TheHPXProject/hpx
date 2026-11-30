@@ -35,18 +35,27 @@ namespace hpx::tracing {
     }
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Initialization data for a tracing region.
     HPX_CXX_CORE_EXPORT struct region_init_data
     {
+        /// Name associated with the region.
         char const* name = nullptr;
+        /// Phase of the HPX thread.
         std::size_t thread_phase = 0;
+        /// Pointer identifying the HPX thread.
         void const* thread_ptr = nullptr;
+        /// Whether the HPX thread is stackless.
         bool is_stackless = false;
+        /// Address associated with the region, when applicable.
         std::size_t address = 0;
+        /// Whether the region is identified by an address.
         bool is_address_type = false;
+        /// Annotation handle associated with the region.
         annotation_handle handle;
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Holds ITT state for tracing a scheduling loop.
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT loop_context
     {
         explicit loop_context() noexcept;
@@ -55,15 +64,21 @@ namespace hpx::tracing {
         loop_context(loop_context const&) = delete;
         loop_context& operator=(loop_context const&) = delete;
 
+        /// ITT stack context for this loop.
         util::itt::stack_context stack_ctx;
+        /// ITT domain used by the loop.
         util::itt::domain const& domain;
+        /// ITT string handle for the task identifier.
         util::itt::string_handle task_id;
+        /// ITT string handle for the task phase.
         util::itt::string_handle task_phase;
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Scoped ITT tracing region.
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT region
     {
+        /// Starts a region using the supplied context and initialization data.
         explicit region(
             loop_context& ctx, region_init_data const& data, std::size_t);
         ~region();
@@ -80,19 +95,25 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Marks a named ITT event.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] mark_event
     {
+        /// Marks the event with the given name.
         HPX_CORE_EXPORT explicit mark_event(char const* name) noexcept;
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Initialization data for a fiber tracing region.
     HPX_CXX_CORE_EXPORT struct fiber_region_init_data
     {
+        /// Name used for the fiber region.
         char const* name = nullptr;
     };
 
+    /// Scoped ITT tracing region for a fiber.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_region
     {
+        /// Starts a fiber region on the specified worker.
         HPX_CORE_EXPORT explicit fiber_region(
             fiber_region_init_data const& data,
             std::size_t num_thread) noexcept;
@@ -106,8 +127,10 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Scoped ITT marker for a suspended fiber.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_suspend_region
     {
+        /// Starts a suspension region with the given description.
         HPX_CORE_EXPORT explicit fiber_suspend_region(
             char const* desc) noexcept;
         HPX_CORE_EXPORT ~fiber_suspend_region();
@@ -124,8 +147,10 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Scoped ITT tracing region for background work.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] background_work_region
     {
+        /// Starts a background-work region on the specified worker.
         HPX_CORE_EXPORT explicit background_work_region(
             std::size_t num_thread = 0) noexcept;
         HPX_CORE_EXPORT ~background_work_region();
@@ -255,8 +280,10 @@ namespace hpx::tracing {
     }
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op task timer data for the ITT backend.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] task_timer_data
     {
+        /// Returns false because this backend has no task timer.
         constexpr static bool valid() noexcept
         {
             return false;

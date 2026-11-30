@@ -47,16 +47,20 @@ namespace hpx::serialization {
     }    // namespace detail
 #endif
 
+    /// Wraps a derived object for serialization through its base class.
     HPX_CXX_CORE_EXPORT template <typename Derived, typename Base,
         typename Enable = void>
     struct base_object_type
     {
+        /// Wraps the given derived object.
         explicit constexpr base_object_type(Derived& d) noexcept
           : d_(d)
         {
         }
+        /// The derived object whose base is serialized.
         Derived& d_;
 
+        /// Serializes the base subobject through the archive.
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
@@ -89,24 +93,27 @@ namespace hpx::serialization {
         }
     };
 
-    // we need another specialization to explicitly specify non-virtual calls of
-    // virtual functions in intrusively serialized base classes.
+    /// Wrapper for explicit base-class serialization of polymorphic objects.
     template <typename Derived, typename Base>
     struct base_object_type<Derived, Base,
         std::enable_if_t<hpx::traits::is_intrusive_polymorphic_v<Derived>>>
     {
+        /// Wraps the given derived object.
         explicit constexpr base_object_type(Derived& d) noexcept
           : d_(d)
         {
         }
+        /// The derived object whose base is serialized.
         Derived& d_;
 
+        /// Saves the base subobject through the archive.
         template <typename Archive>
         void save(Archive& ar, unsigned) const
         {
             access::save_base_object(ar, static_cast<Base const&>(d_), 0);
         }
 
+        /// Loads the base subobject from the archive.
         template <typename Archive>
         void load(Archive& ar, unsigned)
         {
@@ -116,6 +123,7 @@ namespace hpx::serialization {
         HPX_SERIALIZATION_SPLIT_MEMBER();
     };
 
+    /// Wraps a derived object for serialization of its base subobject.
     HPX_CXX_CORE_EXPORT template <typename Base, typename Derived>
     constexpr base_object_type<Derived, Base> base_object(Derived& d) noexcept
     {
@@ -125,6 +133,7 @@ namespace hpx::serialization {
     // allow our base_object_type to be serialized as prvalue compiler should
     // support good ADL implementation, but it is rather for all hpx
     // serialization library
+    /// Saves a wrapped base subobject to an output archive.
     HPX_CXX_CORE_EXPORT template <typename D, typename B>
     HPX_FORCEINLINE output_archive& operator<<(
         output_archive& ar, base_object_type<D, B> t)
@@ -133,6 +142,7 @@ namespace hpx::serialization {
         return ar;
     }
 
+    /// Loads a wrapped base subobject from an input archive.
     HPX_CXX_CORE_EXPORT template <typename D, typename B>
     HPX_FORCEINLINE input_archive& operator>>(
         input_archive& ar, base_object_type<D, B> t)
@@ -141,6 +151,7 @@ namespace hpx::serialization {
         return ar;
     }
 
+    /// Saves a wrapped base subobject to an output archive.
     HPX_CXX_CORE_EXPORT template <typename D, typename B>
     HPX_FORCEINLINE output_archive& operator&(    //-V524
         output_archive& ar, base_object_type<D, B> t)
@@ -149,6 +160,7 @@ namespace hpx::serialization {
         return ar;
     }
 
+    /// Loads a wrapped base subobject from an input archive.
     HPX_CXX_CORE_EXPORT template <typename D, typename B>
     HPX_FORCEINLINE input_archive& operator&(    //-V524
         input_archive& ar, base_object_type<D, B> t)

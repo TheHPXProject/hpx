@@ -175,6 +175,8 @@ namespace hpx::components::server {
 
         /// \brief Remove the given locality from our connection cache
         ///
+        /// \param gid The global identifier of the locality to remove.
+        /// \param eps The endpoints cached for the locality.
         /// \param forced  Whether the locality was removed with
         ///                hpx::force_disconnect (instead of leaving).
         void remove_from_connection_cache(naming::gid_type const& gid,

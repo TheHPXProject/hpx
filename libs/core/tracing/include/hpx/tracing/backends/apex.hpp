@@ -29,11 +29,13 @@ namespace hpx::tracing {
     }
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Initialization data for a tracing region.
     HPX_CXX_CORE_EXPORT struct region_init_data
     {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op tracing context for a scheduling loop in the APEX backend.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] loop_context
     {
         constexpr explicit loop_context() noexcept {}
@@ -45,8 +47,10 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op tracing-region scope in the APEX backend.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] region
     {
+        /// Constructs a no-op region scope.
         constexpr explicit region(
             loop_context&, region_init_data const&, std::size_t) noexcept
         {
@@ -54,18 +58,23 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op event marker in the APEX backend.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] mark_event
     {
+        /// Constructs a no-op event marker.
         constexpr explicit mark_event(char const*) noexcept {}
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Initialization data for a fiber tracing region.
     HPX_CXX_CORE_EXPORT struct fiber_region_init_data
     {
     };
 
+    /// No-op fiber-region scope in the APEX backend.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_region
     {
+        /// Constructs a no-op fiber region scope.
         constexpr explicit fiber_region(
             fiber_region_init_data const&, std::size_t) noexcept
         {
@@ -73,14 +82,18 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op fiber-suspension scope in the APEX backend.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_suspend_region
     {
+        /// Constructs a no-op suspension scope.
         constexpr explicit fiber_suspend_region(char const*) noexcept {}
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op background-work scope in the APEX backend.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] background_work_region
     {
+        /// Constructs a no-op background-work scope.
         constexpr explicit background_work_region(std::size_t = 0) noexcept {}
     };
 
@@ -138,24 +151,29 @@ namespace hpx::tracing {
     }
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Holds the APEX task wrapper used for task timing.
     HPX_CXX_CORE_EXPORT struct task_timer_data
     {
+        /// Task wrapper used by APEX.
         std::shared_ptr<util::external_timer::task_wrapper> data;
 
         task_timer_data() noexcept = default;
 
+        /// Constructs timer data from an APEX task wrapper.
         explicit task_timer_data(
             std::shared_ptr<util::external_timer::task_wrapper> data) noexcept
           : data(HPX_MOVE(data))
         {
         }
 
+        /// Returns the stored APEX task wrapper.
         operator std::shared_ptr<util::external_timer::task_wrapper>()
             const noexcept
         {
             return data;
         }
 
+        /// Returns whether a task wrapper is present.
         constexpr bool valid() const noexcept
         {
             return static_cast<bool>(data);

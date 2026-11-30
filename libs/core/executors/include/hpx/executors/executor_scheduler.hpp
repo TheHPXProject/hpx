@@ -188,6 +188,7 @@ namespace hpx::execution::experimental {
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
+    /// Adapts an executor to the scheduler interface.
     template <typename Executor>
     struct executor_scheduler
     {

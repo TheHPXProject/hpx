@@ -108,6 +108,7 @@ namespace hpx {
             throwmode mode = throwmode::plain) const noexcept;
     };
 
+    /// Exception indicating an allocation failure.
     HPX_CXX_CORE_EXPORT class HPX_ALWAYS_EXPORT bad_alloc_exception
       : public hpx::exception
       , public std::bad_alloc
