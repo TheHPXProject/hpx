@@ -10,6 +10,7 @@
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/modules/affinity.hpp>
+#include <hpx/modules/allocator_support.hpp>
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
@@ -2509,14 +2510,16 @@ namespace hpx::threads::policies {
 
         // The queues of each worker. The pointers are not written once the
         // worker has started, so they are packed densely: a thief finds all
-        // queues of a victim in one cache line.
+        // queues of a victim in one cache line. All workers read them in
+        // every round, so the buffer has pages of its own (see
+        // util::page_allocator).
         struct worker_queues
         {
             thread_queue_type* bound_queue_ = nullptr;
             thread_queue_type* queue_ = nullptr;
             thread_queue_type* high_priority_queue_ = nullptr;
         };
-        std::vector<worker_queues> queues_;
+        std::vector<worker_queues, util::page_allocator<worker_queues>> queues_;
 
         // NUMA domain index for each worker thread, indexed by thread number.
         // Populated during on_start_thread(); used for NUMA-hint routing in
@@ -2535,17 +2538,23 @@ namespace hpx::threads::policies {
         };
         std::vector<util::aligned_line_data<victims>> victims_;
 
-        // Aligned to the destructive interference size (see thread_queue).
-        thread_queue_type low_priority_queue_;
+        // Frequent writes to a cache line make the other lines of the same
+        // memory page miss more often (probably through the L2 streamer,
+        // which works within a page). The members above are read by all
+        // workers all the time, the low priority queue and curr_queue_ below
+        // are written while the workers run. So the members below start on a
+        // page of their own, and the scheduler starts at a page boundary
+        // (this alignment applies to the whole object): without that, which
+        // of its lines share a page would depend on where the scheduler was
+        // allocated, and with it the idle and spawn times.
+        static constexpr std::size_t page_size = util::memory_page_size;
 
-        // Round-robin counter for threads created without a placement hint.
-        // It is written by every spawning thread. It starts at least one page
-        // (4 KB) after the beginning of the object, so that it is never on
-        // the page of the scheduler's first cache line, which all workers
-        // read all the time: frequent writes to a line make other lines of
-        // the same page miss more often (probably through the L2 streamer,
-        // which works within a page).
-        char curr_queue_page_offset_[4096];
+        // Also aligned to the destructive interference size (see
+        // thread_queue).
+        alignas(page_size) thread_queue_type low_priority_queue_;
+
+        // Round-robin counter for threads created without a placement hint,
+        // written by every spawning thread.
         util::aligned_line_data<std::atomic<std::size_t>> curr_queue_;
 
         // The rules for new nano and small threads (see wake_up_for_small).

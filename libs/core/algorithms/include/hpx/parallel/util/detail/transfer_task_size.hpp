@@ -14,6 +14,7 @@
 #include <hpx/parallel/util/detail/elements_per_task_size.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -53,7 +54,31 @@ namespace hpx::parallel::util::detail {
                 std::size_t(1));
         hpx::chrono::picoseconds const time(
             static_cast<std::int64_t>((bytes * 1000 + rate) / (2 * rate)));
-        return {hpx::threads::task_size_of_duration(time), time};
+        return {hpx::threads::task_size_of_duration(time), time, bytes};
+    }
+
+    // The size of an iteration that reads and writes the given number of
+    // bytes and calls a function on them that costs factor times what they
+    // cost to move (see task_size_and_time::factor): factor times the
+    // larger of the time of the bytes (see memory_task_size) and the minimal
+    // time of an iteration (task_size_chunk_size_defaults). The bytes are
+    // those moved, so that the footprint of a loop follows from them.
+    HPX_CXX_CORE_EXPORT [[nodiscard]] inline hpx::threads::task_size_and_time
+    iteration_memory_task_size(
+        std::size_t const bytes, float const factor) noexcept
+    {
+        auto const defaults = hpx::execution::experimental::detail::
+            get_task_size_chunk_size_defaults();
+        std::size_t const rate =
+            (std::max) (defaults.copy_bytes_per_ns, std::size_t(1));
+        auto const of_bytes =
+            static_cast<std::int64_t>((bytes * 1000 + rate) / (2 * rate));
+        auto const floor = static_cast<std::int64_t>(
+            hpx::execution::experimental::detail::get_min_iteration_time_ps());
+        hpx::chrono::picoseconds const time(
+            static_cast<std::int64_t>(std::llround(static_cast<double>(factor) *
+                static_cast<double>((std::max) (of_bytes, floor)))));
+        return {hpx::threads::task_size_of_duration(time), time, bytes, factor};
     }
 
     // The size of an operation that reads and writes each element of the

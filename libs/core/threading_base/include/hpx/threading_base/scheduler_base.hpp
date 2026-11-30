@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/allocator_support.hpp>
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
@@ -637,6 +638,12 @@ namespace hpx::threads::policies {
         // per occupied slot and the functions. Every worker reads them in
         // every round of its scheduling loop, so they are on a cache line of
         // their own, apart from the data around them that changes often.
+        // They also start a memory page of their own, followed by the
+        // derived scheduler's members that are read all the time: frequent
+        // writes to a cache line make the other lines of the same page miss
+        // more often (probably through the L2 streamer, which works within a
+        // page), and the members above (spinning_workers_, sentinel_,
+        // wake_start_) are written while the workers run.
         struct polling_registry
         {
             std::atomic<std::uint32_t> active{0};
@@ -644,7 +651,8 @@ namespace hpx::threads::policies {
                 max_polling_functions>
                 functions{};
         };
-        util::aligned_line_data<polling_registry> polling_;
+        alignas(util::memory_page_size)
+            util::aligned_line_data<polling_registry> polling_;
 
         // serializes the changes of the registry
         std::mutex polling_mtx_;

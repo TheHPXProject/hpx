@@ -413,7 +413,9 @@ namespace hpx::serialization {
 
         /// Save without the preprocessing pass. A save function that needs
         /// that pass (an id_type that is not unmanaged, a future or
-        /// task_group that is not ready) then saves nothing, with no side
+        /// task_group that is not ready, a zero-copy chunk a device
+        /// transport moves or would move once it is ready to, see
+        /// enable_device_transport) then saves nothing, with no side
         /// effect, and needs_await() returns true. The caller must then
         /// discard the output and run the preprocessing pass on a new
         /// archive. The archive does not write the mode to its output. The

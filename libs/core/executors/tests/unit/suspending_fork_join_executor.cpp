@@ -551,22 +551,22 @@ void test_min_chunk_time()
     auto const default_time =
         ex::detail::get_task_size_chunk_size_defaults().min_chunk_time;
 
-    HPX_TEST(ex::get_min_chunk_time(exec) == default_time);
-    HPX_TEST(ex::get_min_chunk_time(shared) == default_time);
+    HPX_TEST(ex::get_chunking_costs(exec).min_chunk_time == default_time);
+    HPX_TEST(ex::get_chunking_costs(shared).min_chunk_time == default_time);
 
+    // both read hpx.task_size_chunk_size.suspending_fork_join
     ex::detail::set_executor_min_chunk_times(
         {{"suspending_fork_join", 0, 400ns},
-            {"suspending_fork_join", num_pus, 300ns},
-            {"shared_suspending_fork_join", 0, 200ns}});
-    HPX_TEST(ex::get_min_chunk_time(exec) == 300ns);
-    HPX_TEST(ex::get_min_chunk_time(shared) == 200ns);
+            {"suspending_fork_join", num_pus, 300ns}});
+    HPX_TEST(ex::get_chunking_costs(exec).min_chunk_time == 300ns);
+    HPX_TEST(ex::get_chunking_costs(shared).min_chunk_time == 300ns);
 
     // task_size_chunk_size makes chunks of at least 300 ns for exec
     ex::task_size_chunk_size const params;
     HPX_TEST_EQ(params.get_chunk_size(exec, 100ns, 2, 20), std::size_t(3));
 
     ex::detail::set_executor_min_chunk_times({});
-    HPX_TEST(ex::get_min_chunk_time(exec) == default_time);
+    HPX_TEST(ex::get_chunking_costs(exec).min_chunk_time == default_time);
 }
 
 void test_executor(hpx::threads::thread_priority priority,
@@ -916,6 +916,71 @@ void test_idle_cores_run_other_work()
     HPX_TEST_EQ(count1.load(), v.size());
 }
 
+// With dynamic scheduling a region is done once its indices are: it doesn't
+// wait for a worker thread that can't run yet, and that worker thread skips
+// the region once it runs.
+void test_late_worker()
+{
+    std::cerr << "test_late_worker\n";
+
+    std::size_t const num_threads = hpx::get_num_worker_threads();
+    std::size_t const caller = hpx::get_worker_thread_num();
+    if (num_threads < 2 || caller == static_cast<std::size_t>(-1))
+    {
+        return;
+    }
+
+    // the worker threads suspend right after a region
+    suspending_fork_join_executor const exec(
+        hpx::threads::thread_priority::normal,
+        hpx::threads::thread_stacksize::small_,
+        suspending_fork_join_executor::loop_schedule::dynamic,
+        std::chrono::nanoseconds(0));
+
+    std::vector<int> v(1000);
+    auto const run_region = [&] {
+        count1 = 0;
+        hpx::parallel::execution::bulk_sync_execute(exec, &bulk_test, v, 42);
+        HPX_TEST_EQ(count1.load(), v.size());
+    };
+    run_region();
+    hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+
+    // keep the core of another worker thread busy: the executor's worker
+    // thread on it can't run until this ends
+    std::size_t const blocked = caller == num_threads - 1 ? 0 : num_threads - 1;
+    std::atomic<bool> started = false;
+    std::atomic<bool> release = false;
+    hpx::execution::parallel_executor const pexec(
+        hpx::threads::thread_priority::bound,
+        hpx::threads::thread_stacksize::default_,
+        hpx::threads::thread_schedule_hint(static_cast<std::int16_t>(blocked)));
+    hpx::future<void> blocker = hpx::async(pexec, [&] {
+        started = true;
+        auto const end =
+            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!release.load() && std::chrono::steady_clock::now() < end)
+        {
+        }
+    });
+    while (!started.load())
+    {
+        hpx::this_thread::yield();
+    }
+
+    // the region ends without the blocked worker thread
+    auto const start = std::chrono::steady_clock::now();
+    run_region();
+    HPX_TEST(
+        std::chrono::steady_clock::now() - start < std::chrono::seconds(2));
+    run_region();
+
+    // and once it runs again, it skips the regions it was woken for
+    release = true;
+    blocker.get();
+    run_region();
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
@@ -944,6 +1009,7 @@ int hpx_main()
     test_nested_use();
     test_nostack_rejected();
     test_idle_cores_run_other_work();
+    test_late_worker();
 
     for (auto const priority : {
              hpx::threads::thread_priority::low,
