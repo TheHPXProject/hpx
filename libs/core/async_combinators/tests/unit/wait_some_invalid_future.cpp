@@ -13,8 +13,9 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 
-#include <exception>
 #include <stdexcept>
+#include <string>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -47,35 +48,25 @@ void test_wait_any_default_constructed()
 
 void test_wait_any_consumed()
 {
-    // the common loop: wait for any future, consume a ready one, repeat
+    // the common loop: wait for any future, consume the ready one, wait again
+    hpx::promise<int> p;
     std::vector<hpx::future<int>> v;
-    v.push_back(hpx::async([] { return 1; }));
-    v.push_back(hpx::async([] { return 2; }));
+    v.push_back(hpx::make_ready_future(1));
+    v.push_back(p.get_future());
 
-    int sum = 0;
-    for (int round = 0; round != 2; ++round)
-    {
-        hpx::wait_any(v);
-        for (auto& f : v)
-        {
-            if (f.valid() && f.is_ready())
-            {
-                sum += f.get();
-                break;
-            }
-        }
-    }
+    hpx::wait_any(v);
+    HPX_TEST(v[0].is_ready());
+    HPX_TEST(!v[1].is_ready());    // deterministic: p is not set yet
 
-    // a consumed future counts as ready, so the second round may not have
-    // found the remaining one ready yet: consume whatever is left
-    for (auto& f : v)
-    {
-        if (f.valid())
-        {
-            sum += f.get();
-        }
-    }
-    HPX_TEST_EQ(sum, 3);
+    HPX_TEST_EQ(v[0].get(), 1);
+    HPX_TEST(!v[0].valid());
+
+    // a consumed and a pending future: the consumed one satisfies wait_any
+    hpx::wait_any(v);
+    HPX_TEST(!v[1].is_ready());
+
+    p.set_value(2);
+    HPX_TEST_EQ(v[1].get(), 2);
 
     // only consumed futures left
     hpx::wait_any(v);
@@ -130,9 +121,15 @@ void test_wait_some()
         {
             hpx::wait_some(2, v);
         }
-        catch (std::exception const&)
+        catch (std::runtime_error const& e)
         {
             caught = true;
+
+            // exactly the stored exception, not a derived type such as
+            // hpx::exception
+            HPX_TEST(typeid(e) == typeid(std::runtime_error));
+            HPX_TEST_EQ(
+                std::string(e.what()), std::string("wait_some_invalid_future"));
         }
         HPX_TEST(caught);
     }
