@@ -365,7 +365,10 @@ def plot(benchmark, series, analyzed, commits, position, xs, args, path):
             bbox={'boxstyle': 'circle,pad=0.2', 'fc': 'white', 'ec': '0.4',
                 'lw': 0.8})
 
-    # The releases, between the last commit without and the first with them
+    # The releases, between the last commit without and the first with them;
+    # their names are among the dates above the graph (see below), where they
+    # overlap neither the numbers nor the data
+    marked = []
     for name, count in releases:
         first = next((i for i, commit in enumerate(ordered)
             if commits[commit][0] >= count), None)
@@ -373,9 +376,7 @@ def plot(benchmark, series, analyzed, commits, position, xs, args, path):
             continue
         x = (xs[ordered[first - 1]] + xs[ordered[first]]) / 2
         ax.axvline(x, color='tab:purple', linewidth=1, zorder=1)
-        ax.text(x, 0.97, name, transform=top, rotation=90,
-            ha='center', va='top', fontsize=7, color='tab:purple', zorder=4,
-            bbox={'boxstyle': 'square,pad=0.15', 'fc': 'white', 'ec': 'none'})
+        marked.append((x, name))
 
     # Measurements of very different sizes share the graph on a log scale
     if max(medians) > 10 * min(medians):
@@ -395,10 +396,18 @@ def plot(benchmark, series, analyzed, commits, position, xs, args, path):
         commits[commit][1].date() !=
         commits[newest_first[i - 1]][1].date()]
     dated = spread(dated, xs, span / max_date_labels)
-    dates.set_xticks([xs[commit] for commit in dated])
-    dates.set_xticklabels(
-        [f"{commits[commit][1]:%Y-%m-%d}" for commit in dated],
+    # the releases' names in place of the dates too close to them
+    dated = [commit for commit in dated if all(abs(xs[commit] - x) >=
+        span / max_date_labels for x, _ in marked)]
+    top_ticks = sorted([(xs[commit], f"{commits[commit][1]:%Y-%m-%d}", False)
+        for commit in dated] + [(x, name, True) for x, name in marked])
+    dates.set_xticks([x for x, _, _ in top_ticks])
+    texts = dates.set_xticklabels([text for _, text, _ in top_ticks],
         fontsize=label_size)
+    for text, (_, _, release) in zip(texts, top_ticks):
+        if release:
+            text.set_color('tab:purple')
+            text.set_fontweight('bold')
     dates.tick_params(pad=8)
     ax.set_xlabel("master commit (pull request, or the commit without one), "
         "on a log scale of its age")
