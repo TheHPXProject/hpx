@@ -543,15 +543,29 @@ namespace hpx::performance_counters::server {
 
     ///////////////////////////////////////////////////////////////////////////
     // Start and stop this counter. We dispatch the calls to the base counter
-    // and control our own interval_timer.
+    // and control our own interval_timer. Whether the counter runs is kept in
+    // running_: the timer doesn't count as started while it evaluates, so a
+    // stop that asked it would then do nothing, and the timer would go on
+    // (keeping the runtime from shutting down).
     template <typename Statistic>
     bool statistics_counter<Statistic>::start()
     {
-        if (!timer_.is_started())
+        if (!running_.exchange(true))
         {
             // start base counter
-            if (!base_counter_id_ && !ensure_base_counter())
-                return false;
+            try
+            {
+                if (!base_counter_id_ && !ensure_base_counter())
+                {
+                    running_ = false;
+                    return false;
+                }
+            }
+            catch (...)
+            {
+                running_ = false;
+                throw;
+            }
 
             performance_counters::performance_counter c(base_counter_id_);
             bool result = c.start(launch::sync);
@@ -583,8 +597,10 @@ namespace hpx::performance_counters::server {
     template <typename Statistic>
     bool statistics_counter<Statistic>::stop()
     {
-        if (timer_.is_started())
+        if (running_.exchange(false))
         {
+            // also ends a timer that evaluates right now (see
+            // interval_timer::evaluate)
             timer_.stop();
 
             if (!base_counter_id_ && !ensure_base_counter())

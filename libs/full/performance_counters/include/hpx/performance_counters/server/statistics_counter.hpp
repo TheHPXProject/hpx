@@ -14,6 +14,7 @@
 
 #include <hpx/performance_counters/server/base_performance_counter.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -92,6 +93,10 @@ namespace hpx::performance_counters::server {
 
         // base time interval in milliseconds
         hpx::util::interval_timer timer_;
+
+        // whether this counter runs: the timer can't tell, it doesn't count
+        // as started while it evaluates
+        std::atomic<bool> running_{false};
 
         // name of base counter to be queried
         std::string base_counter_name_;
