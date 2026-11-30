@@ -52,13 +52,13 @@ namespace hpx::execution::experimental {
     /// core, if that is not zero.
     ///
     /// The executors of HPX return the values configured with
-    /// \a hpx.task_size_chunk_size.<executor>.<pool size>.min_chunk_time_us
+    /// \a hpx.task_size_chunk_size.\<executor\>.\<pool size\>.min_chunk_time_us
     /// (in microseconds), \a core_cost_ns and \a start_cost_ns (in
     /// nanoseconds), each else with the same entry of
-    /// \a hpx.task_size_chunk_size.<executor>, where \a <executor> is the
+    /// \a hpx.task_size_chunk_size.\<executor\>, where \a \<executor\> is the
     /// name of the executor (\a parallel for \a parallel_executor,
     /// \a fork_join for \a fork_join_executor, \a suspending_fork_join for
-    /// both suspending fork-join executors) and \a <pool size> the number of
+    /// both suspending fork-join executors) and \a \<pool size\> the number of
     /// worker threads it runs on; a
     /// \a shared_suspending_fork_join_executor whose shared instance runs a
     /// region returns the values of the \a parallel_executor it runs its

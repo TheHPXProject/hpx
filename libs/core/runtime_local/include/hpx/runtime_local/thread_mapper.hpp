@@ -82,6 +82,7 @@ namespace hpx::util {
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
+    /// Tracks registered OS threads and their metadata.
     HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT thread_mapper
     {
     public:
@@ -90,13 +91,14 @@ namespace hpx::util {
         thread_mapper& operator=(thread_mapper const&) = delete;
         thread_mapper& operator=(thread_mapper&&) = delete;
 
+        /// Callback invoked when a registered thread is unregistered.
         using callback_type = detail::thread_mapper_callback_type;
 
-        // erroneous thread index
+        /// Sentinel indicating an invalid thread index.
         static constexpr std::uint32_t invalid_index =
             static_cast<std::uint32_t>(-1);
 
-        // erroneous low-level thread ID
+        /// Sentinel indicating an invalid low-level thread ID.
         static constexpr std::uint64_t invalid_tid =
             static_cast<std::uint64_t>(-1);
 
@@ -104,32 +106,31 @@ namespace hpx::util {
         ~thread_mapper();
 
         ///////////////////////////////////////////////////////////////////////
-        // registers invoking OS thread with a unique label
+        /// Registers the calling OS thread with a unique label.
         std::uint32_t register_thread(
             char const* name, runtime_local::os_thread_type type);
 
-        // unregisters the calling OS thread
+        /// Unregisters the calling OS thread.
         bool unregister_thread();
 
         ///////////////////////////////////////////////////////////////////////
-        // returns unique index based on registered thread label
+        /// Returns the unique index associated with a registered thread label.
         std::uint32_t get_thread_index(std::string const& label) const;
 
-        // returns the number of threads registered so far
+        /// Returns the number of registered threads.
         std::uint32_t get_thread_count() const;
 
         ///////////////////////////////////////////////////////////////////////
-        // register callback function for a thread, invoked when unregistering
-        // that thread
+        /// Registers a callback invoked when the specified thread unregisters.
         bool register_callback(std::uint32_t tix, callback_type const&);
 
-        // cancel callback
+        /// Removes the callback registered for the specified thread.
         bool revoke_callback(std::uint32_t tix);
 
-        // returns thread id
+        /// Returns the standard thread ID for the specified thread.
         std::thread::id get_thread_id(std::uint32_t tix) const;
 
-        // returns low level thread id (native_handle)
+        /// Returns the low-level native handle for the specified thread.
         std::uint64_t get_thread_native_handle(std::uint32_t tix) const;
 
 #if defined(HPX_HAVE_PAPI) && defined(__linux__) && !defined(__ANDROID) &&     \
@@ -137,17 +138,19 @@ namespace hpx::util {
         pid_t get_linux_thread_id(std::uint32_t tix) const;
 #endif
 
-        // returns the label of registered thread tix
+        /// Returns the label of the specified registered thread.
         std::string const& get_thread_label(std::uint32_t tix) const;
 
-        // returns the type of the registered thread
+        /// Returns the type of the specified registered thread.
         runtime_local::os_thread_type get_thread_type(std::uint32_t tix) const;
 
-        // enumerate all registered OS threads
+        /// Enumerates OS thread entries using the supplied function. Entries
+        /// for unregistered threads may remain; their native handle is
+        /// \a invalid_tid.
         bool enumerate_os_threads(
             hpx::function<bool(os_thread_data const&)> const& f) const;
 
-        // retrieve all data stored for a given thread
+        /// Returns the data stored for the thread with the given label.
         os_thread_data get_os_thread_data(std::string const& label) const;
 
     private:

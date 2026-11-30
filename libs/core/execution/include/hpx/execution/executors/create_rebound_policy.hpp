@@ -168,6 +168,7 @@ namespace hpx::execution::experimental {
     } create_rebound_policy_parameters{};
 
     //////////////////////////////////////////////////////////////////////////
+    /// Customization point for creating an execution policy with new settings.
     HPX_CXX_CORE_EXPORT inline constexpr struct create_rebound_policy_t final
     {
         /// \brief Rebind both the executor and the executor parameters of

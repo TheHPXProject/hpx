@@ -38,23 +38,23 @@
 #include <utility>
 
 #if defined(DOXYGEN)
-/// \def HPX_ASSERT(expr, msg)
+/// \def HPX_ASSERT(expr)
 /// \brief This macro asserts that \a expr evaluates to true.
 ///
 /// \param expr The expression to assert on. This can either be an expression
 ///             that's convertible to bool or a callable which returns bool
-/// \param msg The optional message that is used to give further information if
-///             the assert fails. This should be convertible to a std::string
 ///
-/// If \p expr evaluates to false, The source location and \p msg is being
-/// printed along with the expression and additional. Afterward, the program is
-/// being aborted. The assertion handler can be customized by calling
-/// hpx::assertion::set_assertion_handler().
+/// On the host, if \p expr evaluates to false, the default handler prints the
+/// source location and expression and aborts the program. A custom handler,
+/// installed using hpx::assertion::set_assertion_handler(), controls the
+/// outcome instead. Device code uses \c assert(expr) and bypasses the handler.
 ///
 /// Asserts are enabled if \a HPX_DEBUG is set. This is the default for
 /// `CMAKE_BUILD_TYPE=Debug`
 #define HPX_ASSERT(expr)
 
+/// Asserts \a expr, passing \a msg to the host assertion handler on failure.
+/// Device code discards the message.
 /// \see HPX_ASSERT
 #define HPX_ASSERT_MSG(expr, msg)
 #else

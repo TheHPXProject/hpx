@@ -81,6 +81,7 @@ namespace hpx::execution::experimental {
     // operation states to hold the work units to make scheduling
     // allocation-free. -- end note]
     //
+    /// Runs queued sender operations on the thread driving the loop.
     HPX_CXX_CORE_EXPORT class run_loop
     {
         struct run_loop_opstate_base
@@ -194,9 +195,11 @@ namespace hpx::execution::experimental {
         };
 
     public:
+        /// Scheduler that queues work on its associated run loop.
         class run_loop_scheduler : public env_t
         {
         public:
+            /// Sender representing work scheduled on the run loop.
             struct run_loop_sender
             {
                 using sender_concept = hpx::execution::experimental::sender_t;

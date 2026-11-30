@@ -21,6 +21,7 @@
 
 namespace hpx::util {
 
+    /// Represents a range defined by an iterator and a sentinel.
     HPX_CXX_CORE_EXPORT template <typename Iterator,
         typename Sentinel = Iterator>
     class iterator_range

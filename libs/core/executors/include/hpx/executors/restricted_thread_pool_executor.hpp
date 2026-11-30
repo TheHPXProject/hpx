@@ -25,6 +25,7 @@
 
 namespace hpx::execution::experimental {
 
+    /// An executor using a restricted set of processing units.
     HPX_CXX_CORE_EXPORT template <typename Policy>
     class restricted_policy_executor
     {
