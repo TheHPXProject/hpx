@@ -58,6 +58,12 @@ namespace test {
     };
     preprocessed preprocess_only(std::uint32_t flags, save_type const& save);
 
+    // Serializes with save() into an optimistic archive with a chunk list
+    // (see basic_archive::enable_optimistic_save), as the fast path of the
+    // parcels does: whether save() asked for the preprocessing pass (and
+    // then saved nothing).
+    bool send_optimistic(std::uint32_t flags, save_type const& save);
+
     // what the receiving side did
     struct received
     {
@@ -74,8 +80,10 @@ namespace test {
     // the chunk data goes, it's placed there afterwards, and the deferred
     // steps run then; otherwise the data has arrived before load() runs.
     // 'device_receive': the parcelport can receive into device memory.
+    // 'receive_device': the GPU the receiving side asks for (as for a parcel
+    // whose destination has a target), -1 for none.
     received receive(message& m, bool zero_copy_receive, load_type const& load,
-        bool device_receive = false);
+        bool device_receive = false, int receive_device = -1);
 
     // what filtered_round_trip saw
     struct filtered

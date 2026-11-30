@@ -330,8 +330,15 @@
 ///       \a HPX_REGISTER_ACTION_ID should be used for a particular action,
 ///       never both.
 ///
-#if defined(HPX_COMPUTE_DEVICE_CODE) || defined(HPX_HAVE_CXX26_REFLECTION)
+#if defined(HPX_COMPUTE_DEVICE_CODE)
 #define HPX_REGISTER_ACTION_ID(action, actionname, actionid) /**/
+#elif defined(HPX_HAVE_CXX26_REFLECTION)
+// The action keeps the name of its type, but still needs its preassigned id:
+// localities agree on the ids of the other actions through register_worker
+// and notify_worker, so those two can't be sent without one.
+#define HPX_REGISTER_ACTION_ID(action, actionname, actionid)                   \
+    HPX_REGISTER_ACTION_FACTORY_ID_OF_TYPE(action, actionid)                   \
+    /**/
 #else
 #define HPX_REGISTER_ACTION_ID(action, actionname, actionid)                   \
     HPX_REGISTER_ACTION_2(action, actionname)                                  \
@@ -527,12 +534,13 @@
     /**/
 
 #if defined(HPX_HAVE_CXX26_REFLECTION)
-/// When C++26 reflection is available, HPX_DEFINE_PLAIN_ACTION_2 uses
-/// reflect_action<^^func> instead of make_action_t. This eliminates the
-/// need for HPX_REGISTER_ACTION while keeping the same user-facing syntax.
+/// With C++26 reflection the action derives from reflect_action<^^func>. It
+/// is a struct, as HPX_DECLARE_ACTION declares it, and is passed as Derived,
+/// so that macros like HPX_ACTION_USES_LARGE_STACK apply to it.
 #define HPX_DEFINE_PLAIN_ACTION_3(Prefix, func, name)                          \
-    Prefix using name = ::hpx::actions::reflect_action<^^func>;                \
-    /**/
+    Prefix struct name : ::hpx::actions::reflect_action<^^func, name>          \
+    {                                                                          \
+    } /**/
 #elif defined(__NVCC__) || defined(__CUDACC__)
 #define HPX_DEFINE_PLAIN_ACTION_3(Prefix, func, name)                          \
     Prefix struct name                                                         \
@@ -561,8 +569,9 @@
 
 #if defined(HPX_HAVE_CXX26_REFLECTION)
 #define HPX_DEFINE_PLAIN_DIRECT_ACTION_3(Prefix, func, name)                   \
-    Prefix using name = ::hpx::actions::reflect_direct_action<^^func>;         \
-    /**/
+    Prefix struct name : ::hpx::actions::reflect_direct_action<^^func, name>   \
+    {                                                                          \
+    } /**/
 #else
 #define HPX_DEFINE_PLAIN_DIRECT_ACTION_3(Prefix, func, name)                   \
     Prefix struct name                                                         \
@@ -742,9 +751,24 @@
     }                                                                          \
     /**/
 
+// Registers the id under the name the action registry knows the action by,
+// get_action_name<Action>(), for actions that have no explicit name, as in
+// reflection builds.
+#define HPX_REGISTER_ACTION_FACTORY_ID_OF_TYPE(Action, Id)                     \
+    namespace hpx::actions::detail {                                           \
+        template <>                                                            \
+        HPX_ALWAYS_EXPORT std::string get_action_name_id<Id>()                 \
+        {                                                                      \
+            return get_action_name<Action>();                                  \
+        }                                                                      \
+        template add_constant_entry<Id> add_constant_entry<Id>::instance;      \
+    }                                                                          \
+    /**/
+
 #else
 
 #define HPX_REGISTER_ACTION_FACTORY_ID(Name, Id)
+#define HPX_REGISTER_ACTION_FACTORY_ID_OF_TYPE(Action, Id)
 
 #endif
 

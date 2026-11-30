@@ -34,7 +34,10 @@ if(HPX_WITH_DATAPAR)
       for_loop_datapar
       generate_datapar
       generaten_datapar
+      is_heap_datapar
+      is_heap_until_datapar
       lexicographical_compare_datapar
+      merge_datapar
       mismatch_binary_datapar
       mismatch_datapar
       none_of_datapar
@@ -52,6 +55,7 @@ if(HPX_WITH_DATAPAR)
       transform_reduce_binary_datapar
       unique_datapar
       unique_copy_datapar
+      vector_pack_traits_datapar
   )
 endif()
 

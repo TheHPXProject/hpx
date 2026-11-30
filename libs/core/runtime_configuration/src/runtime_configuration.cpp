@@ -23,7 +23,6 @@
 #include <hpx/version.hpp>
 
 #if HPX_HAVE_ITTNOTIFY != 0 && !defined(HPX_HAVE_APEX)
-#include <hpx/itt_notify/detail/use_ittnotify_api.hpp>
 #include <hpx/modules/itt_notify.hpp>
 #endif
 
@@ -172,6 +171,7 @@ namespace hpx::util {
                 HPX_PP_EXPAND(HPX_IDLE_LOOP_COUNT_MAX)) "}",
             "max_busy_loop_count = ${HPX_MAX_BUSY_LOOP_COUNT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_BUSY_LOOP_COUNT_MAX)) "}",
+            "fast_idle_cap_time = ${HPX_FAST_IDLE_CAP_TIME:0}",
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
             "max_idle_backoff_time = "
             "${HPX_MAX_IDLE_BACKOFF_TIME:" HPX_PP_STRINGIZE(
@@ -339,6 +339,18 @@ namespace hpx::util {
             "chunks_per_core = ${HPX_TASK_SIZE_CHUNK_SIZE_CHUNKS_PER_CORE}",
             "copy_bytes_per_ns = "
             "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS}",
+            "copy_bytes_per_ns_l1 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L1}",
+            "copy_bytes_per_ns_l2 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L2}",
+            "copy_bytes_per_ns_l3 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L3}",
+            "copy_bytes_per_ns_memory = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_MEMORY}",
+            "min_iteration_time_ps = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_MIN_ITERATION_TIME_PS}",
+            "core_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CORE_COST_NS}",
+            "start_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_START_COST_NS}",
 
             "[hpx.commandline]",
             // enable aliasing

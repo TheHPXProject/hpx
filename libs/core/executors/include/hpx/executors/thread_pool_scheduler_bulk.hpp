@@ -771,19 +771,13 @@ namespace hpx::execution::experimental::detail {
             std::uint32_t chunk_size;
             std::uint32_t num_chunks;
 
-            // For sequential policy: single chunk covering entire range
+            // For sequential policy: single chunk covering entire range, also
+            // for bulk_unchunked (the chunk invokes f once per element, but
+            // takes a single item from the queue instead of one per element)
             if constexpr (!OperationState::is_parallel)
             {
-                if constexpr (OperationState::is_chunked)
-                {
-                    chunk_size = size;
-                    num_chunks = 1;
-                }
-                else
-                {
-                    chunk_size = 1;
-                    num_chunks = size;
-                }
+                chunk_size = size;
+                num_chunks = 1;
                 op_state->num_worker_threads = 1;
             }
             else if constexpr (OperationState::is_chunked)
@@ -883,7 +877,15 @@ namespace hpx::execution::experimental::detail {
 
             std::uint32_t worker_thread = 0;
             bool main_thread_ok = false;
-            std::size_t main_pu_num = rp.get_pu_num(local_worker_thread);
+            std::size_t main_pu_num;
+            if (local_worker_thread != static_cast<std::uint32_t>(-1))
+            {
+                main_pu_num = rp.get_pu_num(local_worker_thread);
+            }
+            else
+            {
+                main_pu_num = hpx::threads::find_first(op_state->pu_mask);
+            }
             if (!hpx::threads::test(op_state->pu_mask, main_pu_num) ||
                 op_state->num_worker_threads == 1)
             {
