@@ -44,8 +44,8 @@ namespace hpx::supervision {
     inline constexpr std::uint64_t unjoined_epoch =
         (std::numeric_limits<std::uint64_t>::max)();
 
-    // A peer whose supervision_dispatch registry name (see
-    // registry::register_name()) was successfully resolved by discover_peers().
+    /// A peer whose supervision-dispatch registry name was resolved by
+    /// discover_peers().
     struct discovered_peer
     {
         // The peer's locality
