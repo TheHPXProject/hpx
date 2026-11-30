@@ -1,5 +1,6 @@
 //  Copyright (c) 2017-2018 John Biddiscombe
 //  Copyright (c) 2020-2024 Hartmut Kaiser
+//  Copyright (c) 2026 Shivansh Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -13,6 +14,7 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/threading_base.hpp>
 
 #include <atomic>
@@ -53,17 +55,32 @@ namespace hpx::execution::experimental {
         template <typename F, typename B = BaseExecutor, typename Enable = void>
         struct throttling_wrapper
         {
-            throttling_wrapper(
-                limiting_executor& lim, BaseExecutor const& /* base */, F&& f)
+            // f is invoked num_invocations times (once per element for the
+            // bulk functions), and each invocation counts down once
+            throttling_wrapper(limiting_executor& lim,
+                BaseExecutor const& /* base */, F&& f,
+                std::size_t const num_invocations = 1)
               : limiting_(lim)
               , f_(HPX_FORWARD(F, f))
             {
+                // throttle as for a single task, so that the wait doesn't
+                // depend on the tasks that are about to be launched
                 limiting_.count_up();
                 if (exceeds_upper())
                 {
                     lim_debug.debug(hpx::debug::str<>("Exceeds_upper"));
                     hpx::util::yield_while([&]() { return exceeds_lower(); });
                     lim_debug.debug(hpx::debug::str<>("Below_lower"));
+                }
+
+                // account for the other invocations, or for none at all
+                if (num_invocations == 0)
+                {
+                    limiting_.count_down();
+                }
+                else
+                {
+                    limiting_.count_up(num_invocations - 1);
                 }
             }
 
@@ -105,8 +122,9 @@ namespace hpx::execution::experimental {
         struct throttling_wrapper<F, B,
             std::enable_if_t<detail::has_in_flight_estimate_v<B>>>
         {
-            throttling_wrapper(
-                limiting_executor const& lim, BaseExecutor const& base, F&& f)
+            throttling_wrapper(limiting_executor const& lim,
+                BaseExecutor const& base, F&& f,
+                std::size_t const /* num_invocations */ = 1)
               : limiting_(lim)
               , f_(HPX_FORWARD(F, f))
             {
@@ -250,9 +268,9 @@ namespace hpx::execution::experimental {
         decltype(auto) bulk_async_execute(F&& f, S const& shape, Ts&&... ts)
         {
             return hpx::parallel::execution::bulk_async_execute(executor_,
-                shape,
-                throttling_wrapper<F>(*this, executor_, HPX_FORWARD(F, f)),
-                HPX_FORWARD(Ts, ts)...);
+                throttling_wrapper<F>(*this, executor_, HPX_FORWARD(F, f),
+                    hpx::util::size(shape)),
+                shape, HPX_FORWARD(Ts, ts)...);
         }
 
         // --------------------------------------------------------------------
@@ -261,9 +279,11 @@ namespace hpx::execution::experimental {
         decltype(auto) bulk_then_execute(
             F&& f, S const& shape, Future&& predecessor, Ts&&... ts)
         {
-            return hpx::parallel::execution::bulk_then_execute(executor_, shape,
-                throttling_wrapper<F>(*this, executor_, HPX_FORWARD(F, f)),
-                HPX_FORWARD(Future, predecessor), HPX_FORWARD(Ts, ts)...);
+            return hpx::parallel::execution::bulk_then_execute(executor_,
+                throttling_wrapper<F>(*this, executor_, HPX_FORWARD(F, f),
+                    hpx::util::size(shape)),
+                shape, HPX_FORWARD(Future, predecessor),
+                HPX_FORWARD(Ts, ts)...);
         }
 
     public:
@@ -298,9 +318,9 @@ namespace hpx::execution::experimental {
         }
 
     private:
-        void count_up() noexcept
+        void count_up(std::size_t const n = 1) noexcept
         {
-            ++count_;
+            count_ += n;
         }
 
         void count_down() const noexcept
