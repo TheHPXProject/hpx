@@ -18,16 +18,17 @@ Scimitar, https://github.com/parsa/scimitar.
 
 ## Use
 
-    (gdb) source $HPX_SRC_DIR/tools/gdb/hpx.py
+    (gdb) source /path/to/hpx/tools/gdb/hpx.py
 
-or add that line to `~/.gdbinit`.
+with `/path/to/hpx` replaced by the HPX source directory (gdb doesn't expand
+environment variables in `source`), or add that line to `~/.gdbinit`.
 
 | command | what it does |
 |---|---|
 | `hpx list threads [text]` | one line per HPX thread: id, pool, state, restart state, priority, parent, description and what it waits on (only the lines containing text) |
 | `hpx thread info <id>` | the data of one HPX thread |
 | `hpx bt <id> [n]` | the backtrace of a suspended HPX thread |
-| `hpx bt all [state] [n]` | the backtraces of all HPX threads in state (suspended if not given) |
+| `hpx bt all [state] [n]` | the backtraces of all HPX threads that have a stack to show, or only of those in state (e.g. `suspended`) |
 | `hpx thread <id>` | show HPX thread `<id>` in the selected OS thread: from frame #1 on, `bt`, `frame`, `up`, `info locals` work on its stack (frame #0 stays the OS thread's own) |
 | `hpx thread restore` | show the OS thread's own stack again (continuing the program does that too) |
 
@@ -37,7 +38,11 @@ A thread id is the address of the thread's `thread_data`
 `hpx list threads` and `hpx bt all`.
 
 The commands call no functions of the program: they work on core files, and
-on processes that hang while holding locks. They need HPX's debug information
+on processes that hang while holding locks. On a running program, all its
+threads have to be stopped (gdb's default all-stop mode): in non-stop mode,
+stop them with `interrupt -a` first, else an HPX thread may resume while a
+command reads its state and stack. `set non-stop off` has to come before the
+program is started or attached to. They need HPX's debug information
 (a Debug or RelWithDebInfo build).
 
 ## How it works

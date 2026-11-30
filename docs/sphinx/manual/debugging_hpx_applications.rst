@@ -103,6 +103,13 @@ switching on x86-64 Linux and with Boost.Context
 (:option:`HPX_WITH_GENERIC_CONTEXT_COROUTINES:BOOL`, used on AArch64 for
 instance).
 
+On a running application, all its threads have to be stopped while the
+``hpx`` commands run, as in ``gdb``'s default all-stop mode. In non-stop mode
+(see above), stop them with ``interrupt -a`` first: otherwise an |hpx| thread
+can resume while a command reads its state and its call stack, and the command
+shows a stale or inconsistent call stack. ``set non-stop off`` has to be given
+before the application is started or attached to.
+
 For example, an application that hangs in the destructor of an executor
 (output shortened):
 
