@@ -33,6 +33,7 @@
 #include "parcel_area.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdlib>
 #include <fstream>
@@ -44,6 +45,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -1544,18 +1546,16 @@ namespace hpx_tune {
         // the same setting: as numbers where both are numbers
         bool same_value(std::string const& a, std::string const& b)
         {
-            try
-            {
-                std::size_t na = 0;
-                std::size_t nb = 0;
-                unsigned long long const va = std::stoull(a, &na);
-                unsigned long long const vb = std::stoull(b, &nb);
-                if (na == a.size() && nb == b.size())
-                    return va == vb;
-            }
-            catch (std::exception const&)
-            {
-            }
+            auto const as_number = [](std::string const& text,
+                                       unsigned long long& value) {
+                char const* const end = text.data() + text.size();
+                auto const [ptr, ec] = std::from_chars(text.data(), end, value);
+                return ec == std::errc() && ptr == end && !text.empty();
+            };
+            unsigned long long va = 0;
+            unsigned long long vb = 0;
+            if (as_number(a, va) && as_number(b, vb))
+                return va == vb;
             return a == b;
         }
     }    // namespace
