@@ -123,6 +123,21 @@ namespace hpx::threads::policies {
             auto const period = this->rules_.update_period();
             if (period.count() > 0)
             {
+                // the deadlines are clock readings plus the period, in ticks
+                // of the clock: half its range leaves room for the readings
+                using duration = std::chrono::steady_clock::duration;
+                auto const longest =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        (duration::max) () / 2);
+                if (period > longest)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "local_priority_tuned_scheduler::set_tuner",
+                        "the update period of the tuner is too long: {} ms "
+                        "(at most {} ms)",
+                        period.count(), longest.count());
+                }
+
                 period_ticks_ = std::chrono::duration_cast<
                     std::chrono::steady_clock::duration>(period)
                                     .count();
@@ -207,6 +222,14 @@ namespace hpx::threads::policies {
             if (!updating_.compare_exchange_strong(
                     expected, true, std::memory_order_acquire))
             {
+                return;
+            }
+
+            // another worker may have run this update between the check
+            // above and the claim (or stopped the updates)
+            if (now < next_update_.load(std::memory_order_relaxed))
+            {
+                updating_.store(false, std::memory_order_release);
                 return;
             }
 

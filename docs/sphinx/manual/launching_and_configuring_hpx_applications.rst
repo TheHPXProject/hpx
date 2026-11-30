@@ -627,10 +627,11 @@ settings the worker thread decided with (named after their configuration
 entries; empty for ``external``). The counters are written while they are
 counted, so a row is approximate. The scheduler keeps them as 32-bit numbers
 that wrap around; the tuner writes the differences between its readings, and
-adds them up for ``totals``, so neither wraps. The update only formats the rows,
-as it runs on a worker thread: they reach the file at most once a second,
-written by a thread of the I/O pool, and the last ones when the scheduler is
-destroyed. They are (and are available as
+adds them up for ``totals``, so neither wraps, as long as no counter advances by
+``2^32`` or more between two readings (a period too long for a busy pool loses
+counts). The update only formats the rows, as it runs on a worker thread: they
+reach the file at most once a second, written by a thread of the I/O pool, and
+the last ones when the scheduler is destroyed. They are (and are available as
 performance counters too, see :ref:`scheduler_tuning_performance_counters`):
 
 .. _scheduler_tuning_counters:

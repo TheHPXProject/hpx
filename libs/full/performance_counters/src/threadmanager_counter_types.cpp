@@ -273,6 +273,15 @@ namespace hpx::performance_counters::detail {
                 hpx::resource::get_num_thread_pools())
         {
             // counter for the given pool, or one of its workers
+            if (!paths.subinstancename_.empty() &&
+                paths.subinstancename_ != "worker-thread")
+            {
+                HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                    "scheduler_tuning_counter_creator",
+                    "invalid counter subinstance name: {}",
+                    paths.subinstancename_);
+                return naming::invalid_gid;
+            }
             return scheduler_tuning_pool_counter_creator(
                 hpx::resource::get_thread_pool(
                     static_cast<std::size_t>(paths.instanceindex_)),

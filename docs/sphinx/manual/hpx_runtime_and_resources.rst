@@ -103,9 +103,13 @@ by name in ``attach``, compares the counters with its last reading in every
    :end-before: //]
 
 A tuner is created with the scheduler of each thread pool that uses it, before
-the worker threads start, and its ``update`` runs on one |hpx| thread at a time,
-so a tuner needs no locks of its own. ``update`` should return quickly: it runs
-on a worker thread of the pool it tunes.
+the worker threads start, and only one ``update`` runs at a time, so a tuner
+needs no locks of its own. ``update`` isn't run on an |hpx| thread: a worker
+thread of the pool it tunes calls it directly, on its OS thread, in a round of
+its scheduling loop. It has to return quickly and must not block or suspend
+(no locks that wait, no waiting on futures, no |hpx| functions that suspend
+the calling thread); anything that blocks, such as writing to a file, belongs
+on an I/O thread.
 
 Static priority scheduling policy
 ---------------------------------

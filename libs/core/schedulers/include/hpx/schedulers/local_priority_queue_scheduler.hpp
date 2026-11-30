@@ -917,6 +917,14 @@ namespace hpx::threads::policies {
             // and small threads, as before.
             if constexpr (Rules::counts)
             {
+                // a creation that failed (see thread_queue::create_thread,
+                // reported in ec if the caller passed one) left no thread to
+                // count or wake up for
+                if (&ec != &throws && ec)
+                {
+                    return;
+                }
+
                 std::size_t const caller = calling_worker();
                 rules_.on_created(caller, size);
                 if (this->wakes_up_for(size))

@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/threading_base/detail/get_default_io_service.hpp>
 #include <hpx/threading_base/scheduler_tuning.hpp>
 #include <hpx/threading_base/scheduler_tuning_counters.hpp>
@@ -18,6 +19,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <fstream>
 #include <ios>
 #include <memory>
@@ -51,6 +53,28 @@ namespace hpx::threads::policies {
             }
             out << '"';
         }
+
+        // Writes data to the stream of a recorder. A stream may throw (an
+        // application's stream with exceptions enabled, or its streambuf):
+        // the failure is logged, and false tells the caller to write nothing
+        // more to it.
+        [[nodiscard]] bool write_out(
+            std::ostream& out, std::string const& data) noexcept
+        {
+            try
+            {
+                out << data;
+                out.flush();
+                return true;
+            }
+            catch (...)
+            {
+                LTM_(error).format("recording_tuner: writing the rows "
+                                   "failed, no more rows are written: {}",
+                    hpx::get_error_what(std::current_exception()));
+                return false;
+            }
+        }
     }    // namespace
 
     struct tuner_recorder::output
@@ -74,6 +98,9 @@ namespace hpx::threads::policies {
 
         // the recorder is gone: a task that starts late does nothing
         bool closed = false;
+
+        // a write failed: nothing more is written
+        bool failed = false;
     };
 
     tuner_recorder::tuner_recorder(
@@ -94,8 +121,11 @@ namespace hpx::threads::policies {
         output_->cond.wait(l, [this] { return !output_->writing; });
         output_->closed = true;
 
-        output_->out << output_->pending << rows_.str();
-        output_->out.flush();
+        if (!output_->failed)
+        {
+            output_->pending += rows_.str();
+            output_->failed = !write_out(output_->out, output_->pending);
+        }
         output_->pending.clear();
     }
 
@@ -108,16 +138,21 @@ namespace hpx::threads::policies {
             return;
         }
 
+        // write_out doesn't throw, so the waiters are always notified
         o->writing = true;
-        while (!o->closed && !o->pending.empty())
+        while (!o->closed && !o->failed && !o->pending.empty())
         {
             std::string data;
             data.swap(o->pending);
 
             l.unlock();
-            o->out << data;
-            o->out.flush();
+            bool const written = write_out(o->out, data);
             l.lock();
+            if (!written)
+            {
+                o->failed = true;
+                o->pending.clear();
+            }
         }
         o->writing = false;
         o->cond.notify_all();
@@ -136,12 +171,19 @@ namespace hpx::threads::policies {
         ::asio::io_context* io = threads::detail::get_default_io_service();
 
         std::unique_lock<std::mutex> l(output_->mtx);
+        if (output_->failed)
+        {
+            return;    // a write failed, the rows are dropped
+        }
         if (io == nullptr)
         {
             // no I/O pool: write here, after a write in progress
             output_->cond.wait(l, [this] { return !output_->writing; });
-            output_->out << output_->pending << rows;
-            output_->out.flush();
+            if (!output_->failed)
+            {
+                output_->pending += rows;
+                output_->failed = !write_out(output_->out, output_->pending);
+            }
             output_->pending.clear();
             return;
         }
