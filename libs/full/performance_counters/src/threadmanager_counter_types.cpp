@@ -272,9 +272,11 @@ namespace hpx::performance_counters::detail {
             static_cast<std::size_t>(paths.instanceindex_) <
                 hpx::resource::get_num_thread_pools())
         {
-            // counter for the given pool, or one of its workers
+            // counter for the given pool, or one of its workers (the
+            // discovery passes the wildcard worker-thread#* as it is)
             if (!paths.subinstancename_.empty() &&
-                paths.subinstancename_ != "worker-thread")
+                paths.subinstancename_ != "worker-thread" &&
+                paths.subinstancename_ != "worker-thread#*")
             {
                 HPX_THROWS_IF(ec, hpx::error::bad_parameter,
                     "scheduler_tuning_counter_creator",
