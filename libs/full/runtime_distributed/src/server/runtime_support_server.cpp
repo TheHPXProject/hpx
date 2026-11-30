@@ -48,6 +48,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -715,8 +716,22 @@ namespace hpx::components::server {
                 }
             }
 
-            // wait for all localities to be stopped
-            wait_all_ignore_disconnected_localities(lazy_actions);
+            // Wait for all localities to be stopped, for a limited time only:
+            // a locality that ended after a fatal error (it asked for this)
+            // doesn't run the terminate action anymore and never answers,
+            // and a locality that went away doesn't either. This locality
+            // terminates in any case.
+            auto const deadline =
+                std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            std::vector<hpx::future<void>> answered;
+            for (hpx::future<void>& f : lazy_actions)
+            {
+                if (f.wait_until(deadline) == hpx::future_status::ready)
+                {
+                    answered.push_back(HPX_MOVE(f));
+                }
+            }
+            wait_all_ignore_disconnected_localities(answered);
         }
 
         // now make sure this local locality gets terminated as well.
