@@ -546,29 +546,28 @@ namespace hpx::performance_counters::server {
     // and control our own interval_timer. Whether the counter runs is kept in
     // running_: the timer doesn't count as started while it evaluates, so a
     // stop that asked it would then do nothing, and the timer would go on
-    // (keeping the runtime from shutting down).
+    // (keeping the runtime from shutting down). start() sets running_ before
+    // it starts the timer and checks it again after, stop() clears it before
+    // it stops the timer: a stop() that runs while start() is suspended
+    // leaves no timer running either way.
     template <typename Statistic>
     bool statistics_counter<Statistic>::start()
     {
-        if (!running_.exchange(true))
+        if (running_.exchange(true))
+            return false;
+
+        bool result = false;
+        try
         {
             // start base counter
-            try
-            {
-                if (!base_counter_id_ && !ensure_base_counter())
-                {
-                    running_ = false;
-                    return false;
-                }
-            }
-            catch (...)
+            if (!base_counter_id_ && !ensure_base_counter())
             {
                 running_ = false;
-                throw;
+                return false;
             }
 
             performance_counters::performance_counter c(base_counter_id_);
-            bool result = c.start(launch::sync);
+            result = c.start(launch::sync);
             if (result)
             {
                 // acquire the current value of the base counter
@@ -589,9 +588,26 @@ namespace hpx::performance_counters::server {
                 // start/stop operations
                 timer_.start(true);
             }
-            return result;
         }
-        return false;
+        catch (...)
+        {
+            // a start that failed leaves the counter stopped, so that it can
+            // be started again (the base counter may have been started)
+            running_ = false;
+            timer_.stop();
+            throw;
+        }
+
+        // a stop() while this was suspended found no timer to stop, and may
+        // have stopped the base counter before it was started here
+        if (!running_)
+        {
+            timer_.stop();
+            performance_counters::performance_counter(base_counter_id_)
+                .stop(launch::sync);
+            return false;
+        }
+        return result;
     }
 
     template <typename Statistic>
