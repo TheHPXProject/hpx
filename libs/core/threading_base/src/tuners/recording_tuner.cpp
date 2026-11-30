@@ -69,9 +69,16 @@ namespace hpx::threads::policies {
             }
             catch (...)
             {
-                LTM_(error).format("recording_tuner: writing the rows "
-                                   "failed, no more rows are written: {}",
-                    hpx::get_error_what(std::current_exception()));
+                // the logging allocates, and may throw too
+                try
+                {
+                    LTM_(error).format("recording_tuner: writing the rows "
+                                       "failed, no more rows are written: {}",
+                        hpx::get_error_what(std::current_exception()));
+                }
+                catch (...)
+                {
+                }
                 return false;
             }
         }
