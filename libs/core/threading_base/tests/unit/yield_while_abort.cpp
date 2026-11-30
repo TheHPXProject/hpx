@@ -35,16 +35,28 @@ namespace {
         }
     }
 
-    // abort the thread once it is suspended
-    void abort_when_suspended(hpx::threads::thread_id_type const& id)
+    // abort the thread while it is suspended; false if that didn't happen
+    // within 10 seconds. The thread may wake up between seeing it
+    // suspended and setting its state (a timeout makes it pending): then
+    // set_thread_state changes nothing, as the thread is pending already,
+    // and has to be tried again.
+    bool abort_when_suspended(hpx::threads::thread_id_type const& id)
     {
-        while (hpx::threads::get_thread_state(id).state() !=
-            thread_schedule_state::suspended)
+        auto const deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < deadline)
         {
+            if (hpx::threads::get_thread_state(id).state() ==
+                    thread_schedule_state::suspended &&
+                hpx::threads::set_thread_state(id,
+                    thread_schedule_state::pending, thread_restart_state::abort)
+                        .state() == thread_schedule_state::suspended)
+            {
+                return true;
+            }
             hpx::this_thread::yield();
         }
-        hpx::threads::set_thread_state(
-            id, thread_schedule_state::pending, thread_restart_state::abort);
+        return false;
     }
 
     void test_sleep_for_abort()
@@ -66,7 +78,7 @@ namespace {
         });
 
         wait_for_flag(started);
-        abort_when_suspended(sleeper_id);
+        HPX_TEST(abort_when_suspended(sleeper_id));
         sleeper.get();
 
         HPX_TEST(result.load() == thread_restart_state::abort);
@@ -77,17 +89,18 @@ namespace {
     {
         std::atomic<bool> started(false);
         std::atomic<bool> aborted(false);
+        std::atomic<bool> stop(false);
         hpx::threads::thread_id_type waiter_id;
 
         hpx::future<void> waiter = hpx::async(hpx::launch::task, [&] {
             waiter_id = hpx::threads::get_self_id();
             started = true;
 
-            // waits until the thread is aborted
+            // waits until the thread is aborted (or the abort failed)
             try
             {
                 hpx::util::yield_while(
-                    [] { return true; }, "test_yield_while_abort");
+                    [&] { return !stop.load(); }, "test_yield_while_abort");
             }
             catch (hpx::exception const& e)
             {
@@ -96,7 +109,12 @@ namespace {
         });
 
         wait_for_flag(started);
-        abort_when_suspended(waiter_id);
+        bool const delivered = abort_when_suspended(waiter_id);
+        HPX_TEST(delivered);
+        if (!delivered)
+        {
+            stop = true;    // end the wait, so that the test fails, not hangs
+        }
         waiter.get();
 
         HPX_TEST(aborted.load());
