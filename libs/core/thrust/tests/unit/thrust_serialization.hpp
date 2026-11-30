@@ -58,6 +58,12 @@ namespace test {
     };
     preprocessed preprocess_only(std::uint32_t flags, save_type const& save);
 
+    // Serializes with save() into an optimistic archive with a chunk list
+    // (see basic_archive::enable_optimistic_save), as the fast path of the
+    // parcels does: whether save() asked for the preprocessing pass (and
+    // then saved nothing).
+    bool send_optimistic(std::uint32_t flags, save_type const& save);
+
     // what the receiving side did
     struct received
     {

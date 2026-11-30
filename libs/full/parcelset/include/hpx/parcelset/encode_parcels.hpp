@@ -160,7 +160,11 @@ namespace hpx::parcelset {
     /// in the parcel needs the preprocessing pass (a managed id_type, a
     /// future or task_group that is not ready): the buffer is then cleared,
     /// and the parcel is not changed. Exceptions go to the caller. The
-    /// parcel must have no serialization filter.
+    /// parcel must have no serialization filter. The archive gets no device
+    /// conduit sender: with the conduit's flags (device_conduit_flags), data
+    /// the conduit would move, or a large host chunk the conduit isn't ready
+    /// for yet, also makes it return false, so that the usual path moves it
+    /// or tells the conduit about it.
     HPX_CXX_EXPORT template <typename Buffer>
     bool encode_parcel_optimistic(
         parcelport& pp, parcel& p, Buffer& buffer, int archive_flags)
