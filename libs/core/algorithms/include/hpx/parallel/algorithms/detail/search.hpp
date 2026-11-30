@@ -381,7 +381,7 @@ namespace hpx::parallel::detail {
                 auto sched = orgpolicy.executor().sched();
                 using exception_policy_type = decltype(ex::to_task(
                     orgpolicy.on(ex::scheduler_executor(sched))));
-                auto deferred = ex::let_value(ex::just(),
+                auto deferred = ex::let_value(ex::schedule(sched),
                     [policy = HPX_FORWARD(ExPolicy, orgpolicy), first, last,
                         count, value = value, pred = HPX_FORWARD(Pred, pred),
                         proj = HPX_FORWARD(Proj, proj)]() mutable {
