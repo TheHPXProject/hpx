@@ -18,10 +18,11 @@ Scimitar, https://github.com/parsa/scimitar.
 
 ## Use
 
-    (gdb) source /path/to/hpx/tools/gdb/hpx.py
+    source /path/to/hpx/tools/gdb/hpx.py
 
-with `/path/to/hpx` replaced by the HPX source directory (gdb doesn't expand
-environment variables in `source`), or add that line to `~/.gdbinit`.
+at gdb's prompt or as a line of `~/.gdbinit`, with `/path/to/hpx` replaced by
+the HPX source directory (gdb doesn't expand environment variables in
+`source`).
 
 | command | what it does |
 |---|---|
@@ -34,8 +35,10 @@ environment variables in `source`), or add that line to `~/.gdbinit`.
 
 A thread id is the address of the thread's `thread_data`
 (`hpx::threads::get_self_id_data()` inside the thread, `thrd_` of a
-`thread_id`). The first thing to try on a hang is usually
-`hpx list threads` and `hpx bt all`.
+`thread_id`); an `<id>` is a number or a variable that holds it (a variable
+of the program, a member of one, `a.b` or `p->b`, or a convenience variable,
+`$t`), other expressions are refused. The first thing to try on a hang is
+usually `hpx list threads` and `hpx bt all`.
 
 The commands call no functions of the program: they work on core files, and
 on processes that hang while holding locks. On a running program, all its

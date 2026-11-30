@@ -59,12 +59,12 @@ scheduling loops of their thread pools, while the threads that matter are
 suspended |hpx| threads.
 
 The file ``tools/gdb/hpx.py`` in the |hpx| source tree adds ``gdb`` commands
-for the |hpx| threads of an application. Load it in ``gdb`` (or add the line to
-``~/.gdbinit``):
+for the |hpx| threads of an application. Load it at the ``gdb`` prompt, or add
+the line to ``~/.gdbinit``:
 
 .. code-block:: text
 
-   (gdb) source <hpx source directory>/tools/gdb/hpx.py
+   source <hpx source directory>/tools/gdb/hpx.py
 
 The commands are:
 
@@ -92,7 +92,10 @@ The commands are:
    as well.
 
 The id of an |hpx| thread is the address of its thread data (what
-``hpx::threads::get_self_id_data()`` returns in the thread).
+``hpx::threads::get_self_id_data()`` returns in the thread). An ``<id>`` is a
+number or a variable that holds it: a variable of the program, a member of one
+(``a.b``, ``p->b``) or a convenience variable (``$t``). Other expressions are
+refused, so that no code of the program runs.
 
 The commands don't call any function of the application and don't change its
 registers. They work on running applications, on applications that hang while

@@ -645,17 +645,40 @@ class State:
 state = State()
 
 
+# a name (also qualified, or a convenience variable), then members of it
+_ID_NAME = re.compile(r"\$?[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*")
+_ID_MEMBER = re.compile(r"(\.|->)([A-Za-z_]\w*)")
+
+
 def parse_thread_id(arg):
     """A number, or a variable (or member, or convenience variable) holding
-    the id: never an expression that could call a function of the program."""
+    the id. Only the name is looked up by gdb; the members are taken here,
+    '->' only through a pointer: nothing of the program runs (no function,
+    no overloaded operator, no assignment)."""
+    arg = arg.strip()
     try:
         return int(arg, 0)
     except ValueError:
         pass
-    if "(" in arg or ")" in arg:
-        raise gdb.GdbError("give the id as a number or a variable: %s" % arg)
+    refuse = gdb.GdbError(
+        "give the id as a number or a variable (a.b, p->b, $v): %s" % arg)
+    m = _ID_NAME.match(arg)
+    if m is None:
+        raise refuse
     try:
-        return int(gdb.parse_and_eval(arg))
+        value = gdb.parse_and_eval(m.group(0))
+        pos = m.end()
+        while pos < len(arg):
+            member = _ID_MEMBER.match(arg, pos)
+            if member is None:
+                raise refuse
+            if member.group(1) == "->":
+                if value.type.strip_typedefs().code != gdb.TYPE_CODE_PTR:
+                    raise refuse
+                value = value.dereference()
+            value = value[member.group(2)]
+            pos = member.end()
+        return int(value)
     except gdb.error as e:
         raise gdb.GdbError("not a thread id: %s (%s)" % (arg, e))
 
