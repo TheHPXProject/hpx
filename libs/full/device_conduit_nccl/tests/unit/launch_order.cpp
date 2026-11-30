@@ -413,11 +413,13 @@ std::vector<received_data>& received()
 
 // keeps the data until the iteration is over: copying it to the host now
 // may wait for a kernel of the conduit (with HIP, see the module's
-// documentation)
-void receive(device_buffer const& d, std::uint32_t from, std::uint32_t index)
+// documentation). The data is taken by value and moved, so that nothing
+// but received() holds it once the sender has been told it arrived, and
+// check_received gives it back to the pool before the next iteration.
+void receive(device_buffer d, std::uint32_t from, std::uint32_t index)
 {
     std::lock_guard<std::mutex> l(received_mutex());
-    received().push_back({from, index, d});
+    received().push_back({from, index, std::move(d)});
 }
 HPX_PLAIN_ACTION(receive)
 
