@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -362,9 +363,10 @@ namespace hpx_tune {
             auto const it = chosen.find(f.level);
             if (it == chosen.end())
                 continue;
+            auto const rounded =
+                static_cast<std::size_t>(std::llround(it->second));
             std::size_t const rate =
-                (std::clamp) (static_cast<std::size_t>(it->second + 0.5),
-                    std::size_t(1), std::size_t(4096));
+                (std::clamp) (rounded, std::size_t(1), std::size_t(4096));
             bool const used = f.level == 0 || f.level == shared;
             std::string const reason = "a copy of " +
                 std::to_string(f.bytes / 2) + " bytes " + on + ", " +
