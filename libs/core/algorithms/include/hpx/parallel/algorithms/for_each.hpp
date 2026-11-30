@@ -685,6 +685,32 @@ struct hpx::traits::get_task_time<
     }
 };
 
+// So do the bytes of the library's operations (see fill).
+
+template <typename ExPolicy, typename F, typename Proj>
+struct hpx::traits::get_task_bytes<
+    hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj>>
+{
+    [[nodiscard]] static constexpr std::size_t call(
+        hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj> const&
+            f) noexcept
+    {
+        return get_task_bytes<std::decay_t<F>>::call(f.f_);
+    }
+};
+
+template <typename ExPolicy, typename F, typename Proj>
+struct hpx::traits::get_task_bytes_factor<
+    hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj>>
+{
+    [[nodiscard]] static constexpr float call(
+        hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj> const&
+            f) noexcept
+    {
+        return get_task_bytes_factor<std::decay_t<F>>::call(f.f_);
+    }
+};
+
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
 namespace hpx::traits {
 

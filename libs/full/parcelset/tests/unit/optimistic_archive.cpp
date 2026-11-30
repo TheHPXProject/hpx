@@ -5,8 +5,9 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // In an optimistic archive, a save that needs the preprocessing pass (a
-// managed id_type, a future or task_group that is not ready) marks the archive
-// and saves nothing, with no side effect. Everything else saves as usual.
+// managed id_type, a future or task_group that is not ready, data a device
+// conduit would move) marks the archive and saves nothing, with no side
+// effect. Everything else saves as usual.
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -19,6 +20,7 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -91,6 +93,55 @@ std::vector<char> save_nothing()
     hpx::serialization::output_archive ar(buffer);
     ar.flush();
     return buffer;
+}
+
+// saves one zero-copy chunk
+struct chunk
+{
+    std::vector<char> const* data = nullptr;
+    hpx::serialization::chunk_memory memory =
+        hpx::serialization::chunk_memory::host;
+    bool may_arrive_later = false;
+
+    template <typename Archive>
+    void save(Archive& ar, unsigned) const
+    {
+        ar.save_binary_chunk(
+            hpx::serialization::detail::fundamental_types::none, data->data(),
+            data->size(), memory, may_arrive_later);
+    }
+
+    template <typename Archive>
+    void load(Archive&, unsigned)
+    {
+    }
+
+    HPX_SERIALIZATION_SPLIT_MEMBER()
+};
+
+// Save c into an archive with the flags a device conduit adds, without its
+// transport, as the fast path does. Returns true if the save asked for the
+// preprocessing pass, which then saved nothing.
+bool defers_with_flags(chunk const& c, hpx::serialization::archive_flags flags,
+    bool optimistic = true)
+{
+    std::vector<char> buffer;
+    std::vector<hpx::serialization::serialization_chunk> chunks;
+    hpx::serialization::output_archive ar(buffer, flags, &chunks, nullptr, 128);
+    if (optimistic)
+    {
+        ar.enable_optimistic_save();
+    }
+    std::size_t const before = ar.bytes_written();
+    std::size_t const chunks_before = chunks.size();
+    ar << c;
+    if (ar.needs_await())
+    {
+        HPX_TEST_EQ(ar.bytes_written(), before);
+        HPX_TEST_EQ(chunks.size(), chunks_before);
+    }
+    ar.flush();
+    return ar.needs_await();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -230,12 +281,73 @@ void test_ids()
     HPX_TEST_EQ(get_credit(move_credit), moved);
 }
 
+// The data a device conduit would move: its transport would start the
+// transfer during the save, so an optimistic save stops there.
+void test_device_transport()
+{
+    using hpx::serialization::archive_flags;
+    using hpx::serialization::chunk_memory;
+    namespace detail = hpx::serialization::detail;
+
+    // one threshold per destination class (the same node or not), both the
+    // same here
+    std::size_t const threshold_same_node =
+        detail::host_transport_threshold(true);
+    std::size_t const threshold_other_nodes =
+        detail::host_transport_threshold(false);
+    detail::set_host_transport_threshold(true, 1024);
+    detail::set_host_transport_threshold(false, 1024);
+
+    std::vector<char> const large(4096, 'x');
+    std::vector<char> const small_data(512, 'x');
+
+    archive_flags const transport = archive_flags::enable_device_transport |
+        archive_flags::enable_device_chunks;
+    archive_flags const host_transport =
+        transport | archive_flags::enable_host_transport;
+    archive_flags const host_pending =
+        transport | archive_flags::host_transport_pending;
+
+    // device memory
+    chunk const device{&large, chunk_memory::device};
+    HPX_TEST(defers_with_flags(device, transport));
+    HPX_TEST(!defers_with_flags(device, transport, false));
+
+    chunk const device_small{&small_data, chunk_memory::device};
+    HPX_TEST(defers_with_flags(device_small, transport));
+
+    // a large host chunk whose object allows it: the transport moves it, or
+    // is told that it isn't ready yet
+    chunk const host{&large, chunk_memory::host, true};
+    HPX_TEST(defers_with_flags(host, host_transport));
+    HPX_TEST(defers_with_flags(host, host_pending));
+    HPX_TEST(!defers_with_flags(host, transport));
+    HPX_TEST(!defers_with_flags(host, host_transport, false));
+    HPX_TEST(!defers_with_flags(host, host_pending, false));
+
+    // host chunks the transport doesn't move
+    chunk const host_small{&small_data, chunk_memory::host, true};
+    HPX_TEST(!defers_with_flags(host_small, host_transport));
+    HPX_TEST(!defers_with_flags(host_small, host_pending));
+
+    chunk const host_in_place{&large, chunk_memory::host, false};
+    HPX_TEST(!defers_with_flags(host_in_place, host_transport));
+    HPX_TEST(!defers_with_flags(host_in_place, host_pending));
+
+    // no device conduit
+    HPX_TEST(!defers_with_flags(host, archive_flags::no_archive_flags));
+
+    detail::set_host_transport_threshold(true, threshold_same_node);
+    detail::set_host_transport_threshold(false, threshold_other_nodes);
+}
+
 int hpx_main()
 {
     test_plain_data();
     test_futures();
     test_task_group();
     test_ids();
+    test_device_transport();
     return hpx::finalize();
 }
 

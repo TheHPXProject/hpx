@@ -96,6 +96,18 @@ namespace hpx::serialization {
                 "with another byte order");
         }
 
+        // An optimistic save (see enable_optimistic_save) stops where the
+        // preprocessing pass prepares a host copy below: without that pass,
+        // the data would be copied into the archive while the parcel is sent
+        if (size != 0 && !ar.enable_device_chunks() &&
+            size * sizeof(T) >= ar.get_zero_copy_serialization_threshold() &&
+            !hpx::thrust::detail::is_pinned_host_memory(
+                ::thrust::raw_pointer_cast(v.data())) &&
+            ar.defer_to_preprocessing())
+        {
+            return;
+        }
+
         ar << size;
         if (size == 0)
             return;
