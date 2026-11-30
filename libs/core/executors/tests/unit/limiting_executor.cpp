@@ -15,10 +15,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <functional>
 #include <iostream>
 #include <random>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 // this test launches many tasks continuously using a limiting executor
@@ -188,10 +191,167 @@ void test_bulk()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A task that waits for the number of tasks in flight to drop to the lower
+// threshold doesn't count itself while it waits: with a lower threshold of 0
+// it would otherwise wait forever.
+void test_lower_threshold_zero()
+{
+    std::atomic<std::size_t> ran{0};
+    {
+        hpx::execution::parallel_executor base;
+        limiting_parallel_executor exec(base, 0, 3);
+
+        // keep the elements of a bulk launch in flight until the gate opens
+        hpx::promise<void> gate;
+        hpx::shared_future<void> opened = gate.get_future().share();
+
+        std::vector<int> const shape(20, 1);
+        auto futures = hpx::parallel::execution::bulk_async_execute(
+            exec,
+            [&ran, opened](int i) {
+                opened.get();
+                ran += static_cast<std::size_t>(i);
+            },
+            shape);
+
+        // a follow-up task, launched while the 20 elements are in flight: it
+        // waits for the count to drop to 0
+        std::atomic<bool> submitting{false};
+        hpx::future<void> follow_up = hpx::async([&] {
+            submitting = true;
+            hpx::async(exec, [&ran] { ++ran; }).get();
+        });
+        hpx::util::yield_while([&] { return !submitting.load(); });
+        for (int i = 0; i != 100; ++i)
+        {
+            hpx::this_thread::yield();
+        }
+
+        gate.set_value();
+        hpx::wait_all(futures);
+        follow_up.get();
+
+        exec.wait_all();
+    }
+    HPX_TEST_EQ(ran.load(), std::size_t(21));
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// An element of a bulk launch that throws makes the base executor skip the
+// elements it hasn't started yet. The tasks in flight counted for them are
+// released once the launch is done, so that wait_all(), a follow-up task,
+// and the destructor don't wait for them forever.
+void test_bulk_exception()
+{
+    std::size_t const size = 20;
+
+    // bulk_async_execute
+    {
+        std::atomic<std::size_t> ran{0};
+        {
+            hpx::execution::parallel_executor base;
+            limiting_parallel_executor exec(base, 1, 100);
+
+            std::vector<int> const shape(size, 1);
+            auto futures = hpx::parallel::execution::bulk_async_execute(
+                exec,
+                [&ran](int) {
+                    if (ran++ == 0)
+                    {
+                        throw std::runtime_error("test_bulk_exception");
+                    }
+                },
+                shape);
+            // the exception is seen below, through get()
+            hpx::wait_all_nothrow(futures);
+
+            // the base executor returns one future or one per element
+            bool caught = false;
+            auto const get = [&caught](auto& f) {
+                try
+                {
+                    f.get();
+                }
+                // the base executor reports the exception of an element
+                // in an hpx::exception_list
+                catch (std::exception const& e)
+                {
+                    caught = std::string(e.what()).find(
+                                 "test_bulk_exception") != std::string::npos;
+                }
+            };
+            // (a generic lambda, so that the branch not taken isn't compiled)
+            [&get](auto& fs) {
+                if constexpr (hpx::traits::is_future_v<
+                                  std::decay_t<decltype(fs)>>)
+                {
+                    get(fs);
+                }
+                else
+                {
+                    for (auto& f : fs)
+                    {
+                        get(f);
+                    }
+                }
+            }(futures);
+            HPX_TEST(caught);
+            std::cout << "bulk_async_execute: " << ran.load() << " of " << size
+                      << " elements ran\n";
+
+            exec.wait_all();
+            test_follow_up_task(exec);
+        }
+        HPX_TEST_LTE(ran.load(), size);
+    }
+
+    // bulk_then_execute
+    {
+        std::atomic<std::size_t> ran{0};
+        {
+            hpx::execution::parallel_executor base;
+            limiting_parallel_executor exec(base, 1, 100);
+
+            std::vector<int> const shape(size, 1);
+            hpx::shared_future<void> predecessor = hpx::make_ready_future();
+            auto result = hpx::parallel::execution::bulk_then_execute(
+                exec,
+                [&ran](int, hpx::shared_future<void> const&) {
+                    if (ran++ == 0)
+                    {
+                        throw std::runtime_error("test_bulk_exception");
+                    }
+                },
+                shape, predecessor);
+
+            bool caught = false;
+            try
+            {
+                result.get();
+            }
+            catch (std::exception const& e)
+            {
+                caught = std::string(e.what()).find("test_bulk_exception") !=
+                    std::string::npos;
+            }
+            HPX_TEST(caught);
+            std::cout << "bulk_then_execute: " << ran.load() << " of " << size
+                      << " elements ran\n";
+
+            exec.wait_all();
+            test_follow_up_task(exec);
+        }
+        HPX_TEST_LTE(ran.load(), size);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
     test_limit();
     test_bulk();
+    test_lower_threshold_zero();
+    test_bulk_exception();
 
     return hpx::local::finalize();
 }
