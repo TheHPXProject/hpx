@@ -768,8 +768,10 @@ The ``hpx.task_size_chunk_size`` configuration section
 The entries of this section replace the defaults of the executor parameters
 ``hpx::execution::experimental::task_size_chunk_size``, see
 :ref:`task_sizes`, for instance with the values the benchmark
-``task_size_chunk_size_sweep_test`` prints for a machine. They are empty by
-default, which stands for the defaults compiled into |hpx|.
+``task_size_chunk_size_sweep_test`` prints for a machine, or with those
+``hpx_tune`` measures for it (see :ref:`hpx_tune_chunk` and
+:ref:`hpx_tune_memory`). They are empty by default, which stands for the
+defaults compiled into |hpx|.
 
 .. code-block:: ini
 
@@ -866,7 +868,8 @@ default, which stands for the defaults compiled into |hpx|.
        ``hpx.task_size_chunk_size.core_cost_ns`` and
        ``hpx.task_size_chunk_size.start_cost_ns``. Both depend on the
        executor, the number of its worker threads and the operating system;
-       ``hpx_tune`` measures them. Not set by default.
+       ``hpx_tune`` measures them (see :ref:`hpx_tune_chunk`). Not set by
+       default.
    * * ``hpx.task_size_chunk_size.<executor>.<pool size>.core_cost_ns``,
        ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``
      * The values of these properties define the same costs for one executor

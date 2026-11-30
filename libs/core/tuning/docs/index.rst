@@ -12,8 +12,9 @@ tuning
 ======
 
 This module measures the properties of the machine that the scheduler's idle
-settings depend on and derives the settings from them. The right idle settings
-depend on the machine more than on the application: how long the shortest
+settings and the chunking of the executors' loops depend on, and derives the
+settings from them. The right idle settings depend on the machine more than on
+the application: how long the shortest
 sleep of the operating system lasts, what it costs to wake a sleeping thread,
 how fast a core runs the scheduler's spin rounds, and how the cores are
 grouped into NUMA domains and sockets.
@@ -27,7 +28,7 @@ startup. All declarations are in the namespace
 ``#include <hpx/modules/tuning.hpp>``; the module is also exposed as a
 C++ module when |hpx| is built with ``HPX_WITH_CXX_MODULES=ON``.
 
-The module has six parts:
+The module has seven parts:
 
 1. :ref:`modules_tuning_statistics`: the summary of repeated
    measurements.
@@ -37,9 +38,11 @@ The module has six parts:
    |hpx| runtime.
 4. :ref:`modules_tuning_rules`: the rules that turn the measurements
    into settings, and the table of settings by scheduler, tuner and pool size.
-5. :ref:`modules_tuning_ini`: the settings of one or more areas as an ini
+5. :ref:`modules_tuning_chunk`: the costs of the executors' parallel
+   regions, and the chunking settings that follow from them.
+6. :ref:`modules_tuning_ini`: the settings of one or more areas as an ini
    file.
-6. :ref:`modules_tuning_fingerprint`: what the settings were measured on.
+7. :ref:`modules_tuning_fingerprint`: what the settings were measured on.
 
 .. _modules_tuning_statistics:
 
@@ -70,10 +73,17 @@ The machine
 
 .. code-block:: c++
 
+    struct cache_level
+    {
+        int level;               // 1 for L1
+        std::size_t size, line_size, cores, pus;
+    };
+
     struct machine_description
     {
         std::size_t sockets, numa_domains, cores, pus;
         std::vector<std::size_t> pool_sizes;
+        std::vector<cache_level> caches;
     };
 
     machine_description describe_machine(hpx::threads::topology const& topo);
@@ -85,7 +95,10 @@ core, that is the cores of one NUMA domain, of one socket and of the whole
 machine, in ascending order and without repetitions (for example 20 and 40 on
 a machine with two sockets of 20 cores, 16, 64 and 128 on one with two sockets
 of 64 cores in eight NUMA domains). A pool of another size uses the default
-settings (see below).
+settings (see below). ``caches`` lists the cache levels above the first
+processing unit, from L1 up, with the size of one cache of the level, of its
+lines, and the numbers of cores and processing units that share one
+(``hpx::threads::topology::get_cache_info``).
 
 .. _modules_tuning_measurements:
 
@@ -297,6 +310,118 @@ where the pool sizes it measured agree on it, otherwise in a row per pool size
 that holds only the cap. |hpx| reads such a file as any other configuration
 file: when it is passed with ``--hpx:config``, or from the places |hpx| reads
 its configuration files from (for instance ``HPX_INI``).
+
+.. _modules_tuning_chunk:
+
+The costs of a parallel region
+==============================
+
+The minimal run time of a chunk that ``task_size_chunk_size`` uses for the
+loops of an executor, and what running a loop on more cores costs it
+(``hpx::execution::experimental::get_chunking_costs``, see
+:ref:`task_sizes`), follow from the costs of the executor's parallel regions.
+These measurements need a running |hpx| runtime:
+
+.. code-block:: c++
+
+    struct region_time
+    {
+        std::string executor;      // "parallel", "fork_join", ...
+        std::size_t pool_size;     // the workers of the pool
+        std::size_t cores;         // the workers the loop runs on
+        std::size_t indices;
+        summary time_us;           // per loop
+    };
+
+    struct chunk_cost_options
+    {
+        std::size_t regions = 2000;   // loops timed together for one sample
+        std::size_t repeats = 21;
+        std::vector<std::size_t> multiples = {1, 4, 16};
+        std::vector<std::size_t> narrow_cores = {1, 2};
+    };
+
+    std::vector<std::string> chunk_executors();
+    std::vector<region_time> measure_region_times(
+        chunk_cost_options const& = {});
+
+``chunk_executors`` names the executors measured, as
+``hpx.task_size_chunk_size`` names them: ``parallel``, ``fork_join`` and
+``suspending_fork_join`` (``shared_suspending_fork_join_executor`` uses the
+entries of the last one, so it isn't measured). ``measure_region_times`` times
+a parallel loop with a trivial body and one chunk per index (``for_loop``) on
+each of them, loops back to back, on all worker threads of the default pool
+and on ``narrow_cores`` of them, for ``multiples`` times as many indices as
+the loop's worker threads. It must be called on an |hpx| thread. ``to_line``
+and ``from_line`` pass a ``region_time`` from a child process to its parent
+as a line of text, and ``median_of_runs`` keeps, of the times of several
+child processes, the one whose median is the median of theirs.
+
+.. code-block:: c++
+
+    struct chunk_cost
+    {
+        std::string executor;
+        std::size_t pool_size, cores;
+        double region_us, chunk_us, residual_us;
+        double time_at_pool_size_us, spread;
+    };
+
+    std::vector<chunk_cost> fit_chunk_costs(
+        std::vector<region_time> const& times);
+
+    enum class chunk_rule { fitted, ratio };
+
+    std::vector<ini_section> chunk_sections(
+        std::vector<chunk_cost> const& costs,
+        double default_min_chunk_time_us, chunk_rule rule,
+        std::size_t chunks_per_core);
+    void add_chunking_cost_settings(std::vector<ini_section>& sections,
+        std::vector<chunk_cost> const& costs, std::size_t chunks_per_core);
+
+``fit_chunk_costs`` fits the times of each executor, pool size and number of
+worker threads by least squares: a region of ``c`` chunks on ``cores``
+workers takes about ``region_us + (c / cores) * chunk_us`` beyond its work.
+``residual_us`` is the largest distance of a time from the fit, and
+``time_at_pool_size_us`` the time for as many indices as workers.
+
+``chunk_sections`` gives each executor and pool size its minimal run time of a
+chunk, ``min_chunk_time_us``. It matters only for loops too small to give
+every core ``chunks_per_core`` chunks of that time; such a loop costs a worker
+``region_us + chunks_per_core * chunk_us`` besides its chunks, that is
+``chunk_us + region_us / chunks_per_core`` per chunk. With the rule
+``fitted``, the minimal run time is a factor times this cost, the factor such
+that ``parallel_executor`` keeps the default: an executor's chunks may be as
+much shorter as its cost per chunk is smaller, for the same share of the time.
+With the rule ``ratio``, it is the default times the executor's
+``time_at_pool_size_us`` over that of ``parallel_executor``, without the fit.
+Both have a floor: a loop that moves from the calling thread to two workers
+runs half of its work on each and pays a region on two workers and its
+chunks, so the minimal run time is never below ``chunk_us + region_us /
+chunks_per_core`` of the region on two workers. The settings go into
+``hpx.task_size_chunk_size.<executor>.<pool size>``, and the values of the
+largest pool size into ``hpx.task_size_chunk_size.<executor>``, for the pool
+sizes that weren't measured; those of ``parallel_executor`` are marked as the
+default.
+
+``add_chunking_cost_settings`` adds what running a loop on more cores costs.
+A region of ``chunks_per_core`` chunks per worker on ``c`` workers costs
+``R(c) = region_us + chunks_per_core * chunk_us`` beyond its work, so a loop
+of work ``W`` runs in ``W / c + R(c)``:
+
+``start_cost_ns``
+    ``2 * R(2)``: a loop shorter than that runs faster on the calling thread
+    than on two workers.
+
+``core_cost_ns``
+    ``(R(pool size) - R(2)) / (pool size - 2)``, what each further worker adds
+    to a region. With it, ``task_size_chunk_size`` runs a loop on the square
+    root of ``W`` over it workers, which makes ``W / c + c * core_cost``
+    shortest. It is left out if it is not above zero.
+
+An executor and pool size without the times on two workers get neither. The
+costs are measured with the loops back to back, so a suspending executor
+whose workers suspended before a loop pays more.
 
 .. _modules_tuning_ini:
 
