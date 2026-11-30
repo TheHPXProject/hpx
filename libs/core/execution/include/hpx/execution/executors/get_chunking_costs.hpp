@@ -1,0 +1,83 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+/// \file get_chunking_costs.hpp
+/// \page hpx::execution::experimental::get_chunking_costs
+/// \headerfile hpx/execution.hpp
+
+#pragma once
+
+#include <hpx/config.hpp>
+#include <hpx/execution/detail/task_size_chunk_size_defaults.hpp>
+#include <hpx/modules/async_base.hpp>
+
+namespace hpx::execution::experimental {
+
+    /// What running a loop on more than one core costs on an executor: the
+    /// minimal run time of a chunk (\a min_chunk_time), what each core costs
+    /// (\a core_cost) and what starting the cores costs (\a start_cost),
+    /// zero if not known. They are asked for together.
+    HPX_CXX_CORE_EXPORT using chunking_costs = detail::chunking_costs;
+
+    /// \cond NOINTERNAL
+    namespace detail {
+
+        HPX_CXX_CORE_EXPORT struct get_chunking_costs_fallback
+        {
+            template <typename Target, typename... Args>
+            HPX_FORCEINLINE chunking_costs operator()(
+                Target&&, Args&&...) const noexcept
+            {
+                return get_default_chunking_costs();
+            }
+        };
+    }    // namespace detail
+    /// \endcond
+
+    /// What running a loop on more than one core costs on the executor: the
+    /// defaults of \a task_size_chunk_size (see
+    /// \a hpx.task_size_chunk_size.min_chunk_time_us,
+    /// \a hpx.task_size_chunk_size.core_cost_ns and
+    /// \a hpx.task_size_chunk_size.start_cost_ns) unless the executor asks for
+    /// others. \a task_size_chunk_size uses the executor's minimal run time
+    /// of a chunk unless one was given to the \a task_size_chunk_size
+    /// object: an executor that starts a chunk with less overhead than
+    /// \a parallel_executor (a task and a future for each chunk) can run
+    /// smaller chunks. It runs a loop on the calling thread if
+    /// its run time on one core is shorter than the start cost, and else on
+    /// as many cores as the square root of that run time over the cost of a
+    /// core, if that is not zero.
+    ///
+    /// The executors of HPX return the values configured with
+    /// \a hpx.task_size_chunk_size.<executor>.<pool size>.min_chunk_time_us
+    /// (in microseconds), \a core_cost_ns and \a start_cost_ns (in
+    /// nanoseconds), each else with the same entry of
+    /// \a hpx.task_size_chunk_size.<executor>, where \a <executor> is the
+    /// name of the executor (\a parallel for \a parallel_executor,
+    /// \a fork_join for \a fork_join_executor, \a suspending_fork_join for
+    /// both suspending fork-join executors) and \a <pool size> the number of
+    /// worker threads it runs on; a
+    /// \a shared_suspending_fork_join_executor whose shared instance runs a
+    /// region returns the values of the \a parallel_executor it runs its
+    /// loops through then. If neither is configured, they return the
+    /// defaults:
+    ///
+    /// \code
+    ///     [hpx.task_size_chunk_size.fork_join]
+    ///     min_chunk_time_us = 0.5
+    ///
+    ///     [hpx.task_size_chunk_size.parallel.32]
+    ///     core_cost_ns = 250
+    ///     start_cost_ns = 20000
+    /// \endcode
+    ///
+    HPX_CXX_CORE_EXPORT inline constexpr struct get_chunking_costs_t final
+      : hpx::execution::experimental::detail::query_first_tag_fallback<
+            get_chunking_costs_t, detail::get_chunking_costs_fallback>
+    {
+        constexpr get_chunking_costs_t() = default;
+    } get_chunking_costs{};
+}    // namespace hpx::execution::experimental

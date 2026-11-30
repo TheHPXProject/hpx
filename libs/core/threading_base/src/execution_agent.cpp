@@ -168,7 +168,9 @@ namespace hpx::threads {
             hpx::error_code ec(hpx::throwmode::lightweight);
             threads::thread_restart_state const statex =
                 hpx::this_thread::suspend(sleep_time, desc, ec);
-            if (ec)
+            // suspend reports an aborted suspension by its result only (it
+            // resets ec before returning): don't sleep again after it
+            if (ec || statex == threads::thread_restart_state::abort)
             {
                 return threads::thread_restart_state::abort;
             }

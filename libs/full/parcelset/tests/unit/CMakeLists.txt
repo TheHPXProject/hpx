@@ -128,7 +128,7 @@ if(HPX_WITH_DEVICE_CONDUIT_UCX)
 endif()
 
 # run fast_path_fallback with the fast path on (only parcelports that send
-# immediately use it, and only without a device conduit)
+# immediately use it)
 add_hpx_unit_test(
   "modules.parcelset" fast_path_fallback_enabled
   EXECUTABLE fast_path_fallback
@@ -138,6 +138,20 @@ add_hpx_unit_test(
   ARGS --hpx:ini=hpx.parcel.fast_path!=1 --hpx:ini=hpx.parcel.mpi.sendimm!=1
        --hpx:ini=hpx.parcel.device_conduit!=none --fast-path
 )
+
+# and with the UCX device conduit: parcels without data the conduit moves still
+# take the fast path
+if(HPX_WITH_DEVICE_CONDUIT_UCX)
+  add_hpx_unit_test(
+    "modules.parcelset" fast_path_fallback_ucx
+    EXECUTABLE fast_path_fallback
+    PSEUDO_DEPS_NAME fast_path_fallback ${fast_path_fallback_PARAMETERS}
+    PARCELPORTS mpi lci lcw
+    RUN_SERIAL
+    ARGS --hpx:ini=hpx.parcel.fast_path!=1 --hpx:ini=hpx.parcel.mpi.sendimm!=1
+         --hpx:ini=hpx.parcel.device_conduit!=ucx --fast-path
+  )
+endif()
 
 # run device_conduit with the fast path on: its parcels must still move their
 # device memory through the conduit
