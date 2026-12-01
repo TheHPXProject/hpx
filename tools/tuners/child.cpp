@@ -14,14 +14,27 @@
 #include "child.hpp"
 
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <exception>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <cerrno>
+#include <csignal>
+
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 
 namespace hpx_tune {
 
@@ -89,16 +102,217 @@ namespace hpx_tune {
             return found.empty() ? program : found;
         }
 
+        // the exit code of a child that ran out of time (as with the timeout
+        // command)
+        constexpr int timed_out_exit_code = 124;
+
+        // A child and everything it starts, so that all of it can be stopped
+        // at once: on POSIX systems the child leads a process group of its
+        // own, on Windows it runs in a job object (it starts suspended and
+        // is resumed once it is in the job, so that nothing it starts can
+        // escape). Only if it is enabled: otherwise the child stays in this
+        // process's group, where a Ctrl-C at the terminal reaches it.
+        class process_tree
+        {
+        public:
+            explicit process_tree(bool enabled)
+#if defined(_WIN32)
+              : job_(enabled ? ::CreateJobObjectW(nullptr, nullptr) : nullptr)
+#else
+              : enabled_(enabled)
+#endif
+            {
+            }
+
+            process_tree(process_tree const&) = delete;
+            process_tree& operator=(process_tree const&) = delete;
+
+#if defined(_WIN32)
+            ~process_tree()
+            {
+                if (job_ != nullptr)
+                    ::CloseHandle(job_);
+            }
+
+            // the initializers of hpx::process::execute that put the child
+            // into the job
+            auto setup() const
+            {
+                return hpx::process::on_CreateProcess_setup(
+                    [job = job_](auto& e) {
+                        if (job != nullptr)
+                            e.creation_flags |= CREATE_SUSPENDED;
+                    });
+            }
+
+            auto started()
+            {
+                return hpx::process::on_CreateProcess_success([this](auto& e) {
+                    if (job_ == nullptr)
+                        return;
+                    in_job_ = ::AssignProcessToJobObject(
+                                  job_, e.proc_info.hProcess) != 0;
+                    ::ResumeThread(e.proc_info.hThread);
+                });
+            }
+
+            // stops the child and everything it started (only the child if
+            // it couldn't be put into the job)
+            void stop(hpx::process::child const& child) const
+            {
+                if (in_job_)
+                    ::TerminateJobObject(job_, timed_out_exit_code);
+                else
+                    ::TerminateProcess(
+                        child.process_handle(), timed_out_exit_code);
+            }
+
+            // whether anything of it may still run after stop
+            bool stopped_all() const
+            {
+                return true;
+            }
+
+            void kill() const {}
+#else
+            // the initializers of hpx::process::execute that make the child
+            // the leader of a process group (both the child and the parent
+            // set it, so that it is set before either goes on)
+            auto setup() const
+            {
+                return hpx::process::on_exec_setup([enabled = enabled_](auto&) {
+                    if (enabled)
+                        ::setpgid(0, 0);
+                });
+            }
+
+            auto started()
+            {
+                return hpx::process::on_fork_success([this](auto& e) {
+                    if (!enabled_)
+                        return;
+                    pid_ = e.child_pid;
+                    ::setpgid(pid_, pid_);
+                });
+            }
+
+            // SIGTERM to the child's process group (to the child alone if
+            // there is no group)
+            void stop(hpx::process::child const& child) const
+            {
+                signal(child, SIGTERM);
+            }
+
+            // whether nothing of the group runs any longer (a child that
+            // has exited but hasn't been waited for yet still counts)
+            bool stopped_all() const
+            {
+                return pid_ <= 0 || (::kill(-pid_, 0) == -1 && errno == ESRCH);
+            }
+
+            void kill() const
+            {
+                if (pid_ > 0)
+                    ::kill(-pid_, SIGKILL);
+            }
+
+        private:
+            void signal(hpx::process::child const& child, int sig) const
+            {
+                if (pid_ <= 0 || ::kill(-pid_, sig) == -1)
+                    ::kill(child.pid, sig);
+            }
+#endif
+
+        private:
+#if defined(_WIN32)
+            HANDLE job_;
+            bool in_job_ = false;
+#else
+            bool enabled_;
+            pid_t pid_ = -1;
+#endif
+        };
+
+        // Stops a child (and everything it started) once it has run longer
+        // than its time limit, from a thread of its own (the tool's process
+        // doesn't run the HPX runtime): anything that still runs 10 seconds
+        // after that is killed (as with timeout -k 10). The destructor waits
+        // for the thread.
+        class watchdog
+        {
+        public:
+            watchdog(process_tree& tree, hpx::process::child const& child,
+                std::chrono::seconds time_limit)
+            {
+                if (time_limit.count() == 0)
+                    return;
+
+                thread_ = std::thread([this, &tree, &child, time_limit]() {
+                    {
+                        std::unique_lock<std::mutex> lock(mtx_);
+                        if (cv_.wait_for(
+                                lock, time_limit, [this] { return done_; }))
+                        {
+                            return;
+                        }
+                        timed_out_ = true;
+                    }
+                    tree.stop(child);
+
+                    constexpr auto grace = std::chrono::seconds(10);
+                    constexpr auto poll = std::chrono::milliseconds(100);
+                    for (auto waited = std::chrono::milliseconds(0);
+                        waited < grace && !tree.stopped_all(); waited += poll)
+                    {
+                        std::this_thread::sleep_for(poll);
+                    }
+                    if (!tree.stopped_all())
+                        tree.kill();
+                });
+            }
+
+            watchdog(watchdog const&) = delete;
+            watchdog& operator=(watchdog const&) = delete;
+
+            ~watchdog()
+            {
+                finish();
+            }
+
+            // the child has ended: no more stopping, except what a stop
+            // already started; true if it ran out of time
+            bool finish()
+            {
+                {
+                    std::lock_guard<std::mutex> lock(mtx_);
+                    done_ = true;
+                }
+                cv_.notify_one();
+                if (thread_.joinable())
+                    thread_.join();
+                return timed_out_;
+            }
+
+        private:
+            std::mutex mtx_;
+            std::condition_variable cv_;
+            bool done_ = false;
+            bool timed_out_ = false;
+            std::thread thread_;
+        };
+
         // Starts the program exe with the given command line (an initializer
         // of hpx::process::execute), collects the prefixed lines of its
-        // standard output and waits for it. Its standard error is the
-        // parent's.
+        // standard output and waits for it, at most for the time limit
+        // (zero: no limit). Its standard error is the parent's.
         template <typename CommandLine>
         child_output run(std::string const& exe,
             CommandLine const& command_line, std::string const& area,
             std::function<void(std::string const&)> const& on_line,
-            std::string const& what)
+            std::string const& what, std::chrono::seconds time_limit)
         {
+            process_tree tree(time_limit.count() != 0);
             hpx::process::pipe out = hpx::process::create_pipe();
             std::optional<hpx::process::child> child;
             {
@@ -107,10 +321,10 @@ namespace hpx_tune {
                     out.sink, file_descriptor::flags::close_handle);
                 try
                 {
-                    child.emplace(
-                        hpx::process::execute(hpx::process::run_exe(exe),
-                            command_line, hpx::process::bind_stdout(child_out),
-                            hpx::process::throw_on_error()));
+                    child.emplace(hpx::process::execute(
+                        hpx::process::run_exe(exe), command_line,
+                        hpx::process::bind_stdout(child_out), tree.setup(),
+                        tree.started(), hpx::process::throw_on_error()));
                 }
                 catch (std::exception const&)
                 {
@@ -121,6 +335,7 @@ namespace hpx_tune {
             }
 
             child_output output;
+            watchdog guard(tree, *child, time_limit);
             output.lines =
                 collect_lines(file_descriptor_source(out.source,
                                   file_descriptor::flags::close_handle),
@@ -132,6 +347,9 @@ namespace hpx_tune {
             std::optional<int> const code = hpx::process::wait_for_exit_for(
                 *child, std::chrono::hours(24 * 365), ec);
             output.exit_code = code ? *code : -1;
+            output.timed_out = guard.finish();
+            if (output.timed_out)
+                output.exit_code = timed_out_exit_code;
             return output;
         }
     }    // namespace
@@ -171,7 +389,8 @@ namespace hpx_tune {
 
     child_output run_command(std::string const& command,
         std::string const& area,
-        std::function<void(std::string const&)> const& on_line)
+        std::function<void(std::string const&)> const& on_line,
+        std::chrono::seconds time_limit)
     {
         std::string const shell =
             hpx::filesystem::to_string(hpx::process::shell_path());
@@ -180,21 +399,23 @@ namespace hpx_tune {
         // quote as it is
         return run(shell,
             hpx::process::set_cmd_line("cmd.exe /s /c " + in_quotes(command)),
-            area, on_line, command);
+            area, on_line, command, time_limit);
 #else
         std::vector<std::string> const args = {"sh", "-c", command};
-        return run(shell, hpx::process::set_args(args), area, on_line, command);
+        return run(shell, hpx::process::set_args(args), area, on_line, command,
+            time_limit);
 #endif
     }
 
     child_output run_program(std::vector<std::string> const& argv,
         std::string const& area,
-        std::function<void(std::string const&)> const& on_line)
+        std::function<void(std::string const&)> const& on_line,
+        std::chrono::seconds time_limit)
     {
         if (argv.empty())
             cannot_start(area, "(no program)");
         return run(find_program(argv.front()), hpx::process::set_args(argv),
-            area, on_line, argv.front());
+            area, on_line, argv.front(), time_limit);
     }
 
     std::vector<std::string> child_arguments(

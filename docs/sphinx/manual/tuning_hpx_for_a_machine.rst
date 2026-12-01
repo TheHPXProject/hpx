@@ -487,9 +487,11 @@ by placement and parcelport, is for information.
    * * ``--child-threads``
      * The worker threads per locality of a child (``4`` by default).
    * * ``--child-timeout``
-     * The seconds after which a child is stopped (``600`` by default, ``0``
-       for never), with the ``timeout`` command. Where it doesn't exist (and
-       on Windows) the children run without a time limit.
+     * The seconds after which a child and everything it started is stopped
+       (``600`` by default, ``0`` for never). On POSIX systems the child's
+       process group gets ``SIGTERM``, and ``SIGKILL`` 10 seconds later if
+       anything of it still runs; on Windows the job object the child runs
+       in is terminated.
    * * ``--hpxrun``
      * The ``hpxrun.py`` that starts the localities of a child. The default
        is the one of the build tree or of the installation.

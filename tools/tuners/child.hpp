@@ -17,6 +17,7 @@
 
 #include <hpx/config.hpp>
 
+#include <chrono>
 #include <functional>
 #include <string>
 #include <vector>
@@ -46,17 +47,27 @@ namespace hpx_tune {
     {
         // the lines that started with the area's prefix, without it
         std::vector<std::string> lines;
-        // the command's exit code
+        // the command's exit code (124 if it ran out of time, as with the
+        // timeout command)
         int exit_code = 0;
+        // whether it ran out of time and was stopped
+        bool timed_out = false;
     };
 
     // Run a command line (a child of the given area, started directly or
     // through a launcher) and collect the lines of its standard output that
     // start with the area's prefix; on_line sees each of them as it arrives.
-    // Throws std::runtime_error if the command can't be started.
+    //
+    // A time limit other than zero stops the command and everything it
+    // started once it has run that long: on POSIX systems the command leads
+    // a process group of its own, which gets SIGTERM, and SIGKILL 10 seconds
+    // later if anything of it still runs (as with timeout -k 10); on Windows
+    // it runs in a job object, which is terminated. Throws
+    // std::runtime_error if the command can't be started.
     child_output run_command(std::string const& command,
         std::string const& area,
-        std::function<void(std::string const&)> const& on_line = {});
+        std::function<void(std::string const&)> const& on_line = {},
+        std::chrono::seconds time_limit = std::chrono::seconds(0));
 
     // Start a program without a shell, from its arguments (argv[0] is the
     // program, found on the PATH if it has no directory), and collect the
@@ -64,11 +75,13 @@ namespace hpx_tune {
     // run_command does. No argument is ever read by a shell, so none needs
     // quotes (hpx::process::execute; on Windows set_args quotes the
     // arguments as the C runtime reads them back). The child's standard
-    // error is the parent's. Throws std::runtime_error if the program can't
-    // be started.
+    // error is the parent's. A time limit other than zero stops the program
+    // and everything it started as in run_command. Throws std::runtime_error
+    // if the program can't be started.
     child_output run_program(std::vector<std::string> const& argv,
         std::string const& area,
-        std::function<void(std::string const&)> const& on_line = {});
+        std::function<void(std::string const&)> const& on_line = {},
+        std::chrono::seconds time_limit = std::chrono::seconds(0));
 
     // The arguments that start this executable as a child of the given
     // area: <this executable> --child=<area> <args...>
