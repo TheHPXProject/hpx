@@ -13,6 +13,7 @@
 
 #include "child.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -106,6 +107,53 @@ namespace hpx_tune {
         // command)
         constexpr int timed_out_exit_code = 124;
 
+#if !defined(_WIN32)
+        // The process groups of the children that run with a time limit. A
+        // SIGINT (Ctrl-C at the terminal), SIGTERM or SIGHUP that ends the
+        // tool is passed on to them, as they would get it without a group
+        // of their own: the watchdog that stops them at the limit ends with
+        // the tool.
+        constexpr std::size_t max_running_groups = 16;
+        std::atomic<pid_t> running_groups[max_running_groups] = {};
+        static_assert(std::atomic<pid_t>::is_always_lock_free);
+
+        // (async-signal-safe: lock-free atomics, kill)
+        void pass_on_to_children(int sig)
+        {
+            for (std::atomic<pid_t>& group : running_groups)
+            {
+                pid_t const pgid = group.load();
+                if (pgid > 0)
+                    ::kill(-pgid, sig);
+            }
+            // the signal's default action (SA_RESETHAND has restored it)
+            ::kill(::getpid(), sig);
+        }
+
+        // where the tool has these signals at their default action (an
+        // ignored one stays ignored)
+        void pass_signals_on_to_children()
+        {
+            static std::once_flag once;
+            std::call_once(once, [] {
+                for (int const sig : {SIGINT, SIGTERM, SIGHUP})
+                {
+                    struct sigaction current = {};
+                    if (::sigaction(sig, nullptr, &current) != 0 ||
+                        current.sa_handler != SIG_DFL)
+                    {
+                        continue;
+                    }
+                    struct sigaction pass_on = {};
+                    pass_on.sa_handler = &pass_on_to_children;
+                    sigemptyset(&pass_on.sa_mask);
+                    pass_on.sa_flags = SA_RESETHAND;
+                    ::sigaction(sig, &pass_on, nullptr);
+                }
+            });
+        }
+#endif
+
         // A child and everything it starts, so that all of it can be stopped
         // at once: on POSIX systems the child leads a process group of its
         // own, on Windows it runs in a job object (it starts suspended and
@@ -122,6 +170,10 @@ namespace hpx_tune {
               : enabled_(enabled)
 #endif
             {
+#if !defined(_WIN32)
+                if (enabled_)
+                    pass_signals_on_to_children();
+#endif
             }
 
             process_tree(process_tree const&) = delete;
@@ -186,6 +238,12 @@ namespace hpx_tune {
                 });
             }
 
+            ~process_tree()
+            {
+                if (slot_ != nullptr)
+                    slot_->store(0);
+            }
+
             auto started()
             {
                 return hpx::process::on_fork_success([this](auto& e) {
@@ -193,6 +251,16 @@ namespace hpx_tune {
                         return;
                     pid_ = e.child_pid;
                     ::setpgid(pid_, pid_);
+                    // a signal that ends the tool reaches the group
+                    for (std::atomic<pid_t>& group : running_groups)
+                    {
+                        pid_t none = 0;
+                        if (group.compare_exchange_strong(none, pid_))
+                        {
+                            slot_ = &group;
+                            break;
+                        }
+                    }
                 });
             }
 
@@ -231,6 +299,7 @@ namespace hpx_tune {
 #else
             bool enabled_;
             pid_t pid_ = -1;
+            std::atomic<pid_t>* slot_ = nullptr;
 #endif
         };
 
@@ -340,10 +409,20 @@ namespace hpx_tune {
 
             child_output output;
             watchdog guard(tree, *child, time_limit);
-            output.lines =
-                collect_lines(file_descriptor_source(out.source,
-                                  file_descriptor::flags::close_handle),
-                    area, on_line);
+            try
+            {
+                output.lines =
+                    collect_lines(file_descriptor_source(out.source,
+                                      file_descriptor::flags::close_handle),
+                        area, on_line);
+            }
+            catch (...)
+            {
+                // on_line failed: the child (and with a limit everything it
+                // started) is stopped, not left running without a watchdog
+                tree.stop(*child);
+                throw;
+            }
 
             // on POSIX systems a child ended by a signal exits with 128 + the
             // signal's number
