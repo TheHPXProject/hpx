@@ -26,7 +26,7 @@
 
 namespace hpx::process::windows::initializers {
 
-    template <typename Range, bool Unicode>
+    HPX_CXX_CORE_EXPORT template <typename Range, bool Unicode>
     class set_env_ : public initializer_base
     {
     private:
@@ -93,14 +93,14 @@ namespace hpx::process::windows::initializers {
     };
 
 #if defined(_UNICODE) || defined(UNICODE)
-    template <typename Range>
+    HPX_CXX_CORE_EXPORT template <typename Range>
     auto set_env(const Range& envs)
     {
         return set_env_<Range, true>(envs);
     }
 #endif
 
-    template <typename Range>
+    HPX_CXX_CORE_EXPORT template <typename Range>
     auto set_env(const Range& envs)
     {
         return set_env_<Range, false>(envs);

@@ -16,7 +16,7 @@
 #if !defined(HPX_WINDOWS)
 namespace hpx::process::posix {
 
-    struct pipe
+    HPX_CXX_CORE_EXPORT struct pipe
     {
         int source;
         int sink;
@@ -28,7 +28,7 @@ namespace hpx::process::posix {
         }
     };
 
-    inline pipe make_pipe(int source, int sink)
+    HPX_CXX_CORE_EXPORT inline pipe make_pipe(int source, int sink)
     {
         return pipe(source, sink);
     }

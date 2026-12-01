@@ -19,8 +19,8 @@
 #include <hpx/process_local/posix/pipe.hpp>
 
 namespace hpx::process::posix {
-    HPX_CORE_EXPORT pipe create_pipe();
-    HPX_CORE_EXPORT pipe create_pipe(hpx::error_code& ec);
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT pipe create_pipe();
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT pipe create_pipe(hpx::error_code& ec);
 }    // namespace hpx::process::posix
 
 #endif

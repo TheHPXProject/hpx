@@ -18,7 +18,7 @@
 
 namespace hpx::process::windows::initializers {
 
-    class inherit_env : public initializer_base
+    HPX_CXX_CORE_EXPORT class inherit_env : public initializer_base
     {
     };
 }    // namespace hpx::process::windows::initializers

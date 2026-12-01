@@ -17,7 +17,7 @@
 
 namespace hpx::process::windows {
 
-    struct pipe
+    HPX_CXX_CORE_EXPORT struct pipe
     {
         HANDLE source;
         HANDLE sink;
@@ -29,7 +29,8 @@ namespace hpx::process::windows {
         }
     };
 
-    constexpr inline pipe make_pipe(HANDLE source, HANDLE sink) noexcept
+    HPX_CXX_CORE_EXPORT constexpr inline pipe make_pipe(
+        HANDLE source, HANDLE sink) noexcept
     {
         return pipe(source, sink);
     }

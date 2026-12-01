@@ -18,7 +18,7 @@
 
 namespace hpx::process::windows {
 
-    struct executor
+    HPX_CXX_CORE_EXPORT struct executor
     {
         executor()
           : exe(0)

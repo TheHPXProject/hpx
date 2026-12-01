@@ -23,7 +23,7 @@
 
 namespace hpx::process::windows::initializers {
 
-    template <typename Handler>
+    HPX_CXX_CORE_EXPORT template <typename Handler>
     class on_CreateProcess_success_ : public initializer_base
     {
     public:
@@ -52,7 +52,7 @@ namespace hpx::process::windows::initializers {
         Handler handler_;
     };
 
-    template <typename Handler>
+    HPX_CXX_CORE_EXPORT template <typename Handler>
     auto on_CreateProcess_success(Handler&& handler)
     {
         return on_CreateProcess_success_<std::decay_t<Handler>>(

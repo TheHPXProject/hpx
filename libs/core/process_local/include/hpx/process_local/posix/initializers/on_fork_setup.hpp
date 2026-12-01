@@ -20,7 +20,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    template <class Handler>
+    HPX_CXX_CORE_EXPORT template <class Handler>
     class on_fork_setup_ : public initializer_base
     {
     public:
@@ -49,7 +49,7 @@ namespace hpx::process::posix::initializers {
         Handler handler_;
     };
 
-    template <class Handler>
+    HPX_CXX_CORE_EXPORT template <class Handler>
     on_fork_setup_<Handler> on_fork_setup(Handler&& handler)
     {
         return on_fork_setup_<Handler>(HPX_FORWARD(Handler, handler));

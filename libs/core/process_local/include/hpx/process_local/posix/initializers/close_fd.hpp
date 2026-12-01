@@ -18,7 +18,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    class close_fd : public initializer_base
+    HPX_CXX_CORE_EXPORT class close_fd : public initializer_base
     {
     public:
         explicit close_fd(int fd)

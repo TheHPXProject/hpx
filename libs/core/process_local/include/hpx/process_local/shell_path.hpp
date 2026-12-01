@@ -42,7 +42,7 @@ namespace hpx::process {
 
 namespace hpx::process {
 
-    using windows::shell_path;
+    HPX_CXX_CORE_EXPORT using windows::shell_path;
 }    // namespace hpx::process
 
 #else
@@ -50,7 +50,7 @@ namespace hpx::process {
 
 namespace hpx::process {
 
-    using posix::shell_path;
+    HPX_CXX_CORE_EXPORT using posix::shell_path;
 }    // namespace hpx::process
 #endif
 

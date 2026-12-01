@@ -20,7 +20,7 @@
 
 namespace hpx::process::posix {
 
-    template <class Process>
+    HPX_CXX_CORE_EXPORT template <class Process>
     void terminate(Process const& p)
     {
         if (::kill(p.pid, SIGKILL) == -1)
@@ -30,7 +30,7 @@ namespace hpx::process::posix {
         }
     }
 
-    template <class Process>
+    HPX_CXX_CORE_EXPORT template <class Process>
     void terminate(Process const& p, hpx::error_code& ec)
     {
         if (::kill(p.pid, SIGKILL) == -1)

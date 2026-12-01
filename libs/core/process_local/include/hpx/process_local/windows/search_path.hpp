@@ -21,11 +21,11 @@
 namespace hpx::process::windows {
 
 #if defined(_UNICODE) || defined(UNICODE)
-    HPX_CORE_EXPORT std::wstring search_path(
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::wstring search_path(
         const std::wstring& filename, std::wstring path = L"");
 #endif
 
-    HPX_CORE_EXPORT std::string search_path(
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string search_path(
         const std::string& filename, std::string path = "");
 }    // namespace hpx::process::windows
 

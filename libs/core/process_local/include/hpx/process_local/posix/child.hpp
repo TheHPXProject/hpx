@@ -18,7 +18,7 @@
 
 namespace hpx::process::posix {
 
-    struct child
+    HPX_CXX_CORE_EXPORT struct child
     {
         pid_t pid;
 

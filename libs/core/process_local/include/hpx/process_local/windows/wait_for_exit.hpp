@@ -21,7 +21,7 @@
 
 namespace hpx::process::windows {
 
-    template <typename Process>
+    HPX_CXX_CORE_EXPORT template <typename Process>
     int wait_for_exit(Process const& p)
     {
         if (::WaitForSingleObject(p.process_handle(), INFINITE) == WAIT_FAILED)
@@ -39,7 +39,7 @@ namespace hpx::process::windows {
         return static_cast<int>(exit_code);
     }
 
-    template <typename Process>
+    HPX_CXX_CORE_EXPORT template <typename Process>
     int wait_for_exit(Process const& p, hpx::error_code& ec)
     {
         DWORD exit_code = 1;
@@ -63,7 +63,8 @@ namespace hpx::process::windows {
 
     // Waits at most rel_time (rounded up to whole milliseconds) for the child
     // to exit: its exit code, or none if it still runs.
-    template <typename Process, typename Rep, typename Period>
+    HPX_CXX_CORE_EXPORT template <typename Process, typename Rep,
+        typename Period>
     std::optional<int> wait_for_exit_for(Process const& p,
         std::chrono::duration<Rep, Period> const& rel_time,
         hpx::error_code& ec = hpx::throws)

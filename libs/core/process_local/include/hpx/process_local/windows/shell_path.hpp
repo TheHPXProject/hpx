@@ -19,8 +19,9 @@
 
 namespace hpx::process::windows {
 
-    HPX_CORE_EXPORT filesystem::path shell_path();
-    HPX_CORE_EXPORT filesystem::path shell_path(hpx::error_code& ec);
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT filesystem::path shell_path();
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT filesystem::path shell_path(
+        hpx::error_code& ec);
 }    // namespace hpx::process::windows
 
 #endif

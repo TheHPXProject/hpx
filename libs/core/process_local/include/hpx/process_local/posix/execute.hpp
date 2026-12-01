@@ -21,7 +21,7 @@
 
 namespace hpx::process::posix {
 
-    template <typename... Ts>
+    HPX_CXX_CORE_EXPORT template <typename... Ts>
     child execute(Ts&&... ts)
     {
         return executor()(HPX_FORWARD(Ts, ts)...);

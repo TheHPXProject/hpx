@@ -25,7 +25,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    class set_cmd_line : public initializer_base
+    HPX_CXX_CORE_EXPORT class set_cmd_line : public initializer_base
     {
     public:
         explicit set_cmd_line(std::string const& s)

@@ -34,7 +34,7 @@ namespace hpx::process::posix::initializers {
         struct throw_on_error_test_access;
     }
 
-    class throw_on_error : public initializer_base
+    HPX_CXX_CORE_EXPORT class throw_on_error : public initializer_base
     {
         using error_report = std::array<int, 2>;
         static constexpr auto error_report_size = 2 * sizeof(int);

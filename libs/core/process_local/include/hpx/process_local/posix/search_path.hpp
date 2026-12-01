@@ -18,7 +18,7 @@
 #include <string>
 
 namespace hpx::process::posix {
-    HPX_CORE_EXPORT std::string search_path(
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string search_path(
         std::string const& filename, std::string path = "");
 }    // namespace hpx::process::posix
 

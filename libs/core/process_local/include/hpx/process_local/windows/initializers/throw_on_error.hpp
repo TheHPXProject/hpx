@@ -22,7 +22,7 @@
 
 namespace hpx::process::windows::initializers {
 
-    class throw_on_error : public initializer_base
+    HPX_CXX_CORE_EXPORT class throw_on_error : public initializer_base
     {
     public:
         template <class WindowsExecutor>

@@ -22,7 +22,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    template <class Range>
+    HPX_CXX_CORE_EXPORT template <class Range>
     class set_args_ : public initializer_base
     {
     public:
@@ -80,7 +80,7 @@ namespace hpx::process::posix::initializers {
         std::vector<char*> args_;
     };
 
-    template <class Range>
+    HPX_CXX_CORE_EXPORT template <class Range>
     set_args_<Range> set_args(Range const& range)
     {
         return set_args_<Range>(range);

@@ -21,7 +21,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    class run_exe_ : public initializer_base
+    HPX_CXX_CORE_EXPORT class run_exe_ : public initializer_base
     {
     public:
         run_exe_()
@@ -68,17 +68,17 @@ namespace hpx::process::posix::initializers {
         char* cmd_line_[2];
     };
 
-    inline run_exe_ run_exe(char const* s)
+    HPX_CXX_CORE_EXPORT inline run_exe_ run_exe(char const* s)
     {
         return run_exe_(s);
     }
 
-    inline run_exe_ run_exe(std::string const& s)
+    HPX_CXX_CORE_EXPORT inline run_exe_ run_exe(std::string const& s)
     {
         return run_exe_(s);
     }
 
-    inline run_exe_ run_exe(filesystem::path const& p)
+    HPX_CXX_CORE_EXPORT inline run_exe_ run_exe(filesystem::path const& p)
     {
         return run_exe_(hpx::filesystem::to_string(p));
     }

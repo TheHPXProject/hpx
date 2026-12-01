@@ -18,7 +18,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    template <class FileDescriptor>
+    HPX_CXX_CORE_EXPORT template <class FileDescriptor>
     class bind_fd_ : public initializer_base
     {
     public:
@@ -39,7 +39,7 @@ namespace hpx::process::posix::initializers {
         FileDescriptor fd_;
     };
 
-    template <class FileDescriptor>
+    HPX_CXX_CORE_EXPORT template <class FileDescriptor>
     bind_fd_<FileDescriptor> bind_fd(int id, FileDescriptor const& fd)
     {
         return bind_fd_<FileDescriptor>(id, fd);

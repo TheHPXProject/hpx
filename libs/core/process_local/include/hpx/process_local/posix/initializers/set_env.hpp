@@ -22,7 +22,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    template <class Range>
+    HPX_CXX_CORE_EXPORT template <class Range>
     class set_env_ : public initializer_base
     {
     public:
@@ -78,7 +78,7 @@ namespace hpx::process::posix::initializers {
         std::vector<char*> env_;
     };
 
-    template <class Range>
+    HPX_CXX_CORE_EXPORT template <class Range>
     set_env_<Range> set_env(Range const& envs)
     {
         return set_env_<Range>(envs);

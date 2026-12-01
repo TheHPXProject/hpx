@@ -23,7 +23,7 @@
 
 namespace hpx::process::windows::initializers {
 
-    template <typename String>
+    HPX_CXX_CORE_EXPORT template <typename String>
     class set_cmd_line_ : public initializer_base
     {
     public:
@@ -51,23 +51,23 @@ namespace hpx::process::windows::initializers {
     };
 
 #if defined(_UNICODE) || defined(UNICODE)
-    inline auto set_cmd_line(const wchar_t* ws)
+    HPX_CXX_CORE_EXPORT inline auto set_cmd_line(const wchar_t* ws)
     {
         return set_cmd_line_<std::wstring>(ws);
     }
 
-    inline auto set_cmd_line(std::wstring const& ws)
+    HPX_CXX_CORE_EXPORT inline auto set_cmd_line(std::wstring const& ws)
     {
         return set_cmd_line_<std::wstring>(ws);
     }
 #endif
 
-    inline auto set_cmd_line(const char* s)
+    HPX_CXX_CORE_EXPORT inline auto set_cmd_line(const char* s)
     {
         return set_cmd_line_<std::string>(s);
     }
 
-    inline auto set_cmd_line(std::string const& s)
+    HPX_CXX_CORE_EXPORT inline auto set_cmd_line(std::string const& s)
     {
         return set_cmd_line_<std::string>(s);
     }

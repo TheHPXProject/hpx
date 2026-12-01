@@ -17,7 +17,7 @@
 
 namespace hpx::process::windows::initializers {
 
-    struct initializer_base
+    HPX_CXX_CORE_EXPORT struct initializer_base
     {
         template <typename WindowsExecutor>
         constexpr void on_CreateProcess_setup(WindowsExecutor&) const noexcept

@@ -19,7 +19,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    class bind_stdout : public initializer_base
+    HPX_CXX_CORE_EXPORT class bind_stdout : public initializer_base
     {
     public:
         explicit bind_stdout(hpx::iostream::file_descriptor_sink const& sink)

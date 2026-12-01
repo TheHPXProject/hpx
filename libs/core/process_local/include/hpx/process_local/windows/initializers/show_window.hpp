@@ -18,7 +18,7 @@
 
 namespace hpx::process::windows::initializers {
 
-    class show_window : public initializer_base
+    HPX_CXX_CORE_EXPORT class show_window : public initializer_base
     {
     public:
         explicit show_window(WORD flags)

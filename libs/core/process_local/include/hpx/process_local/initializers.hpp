@@ -88,7 +88,7 @@ namespace hpx::process {
 
 namespace hpx::process::initializers {
 
-    using namespace windows::initializers;
+    HPX_CXX_CORE_EXPORT using namespace windows::initializers;
 }    // namespace hpx::process::initializers
 
 #else
@@ -96,14 +96,14 @@ namespace hpx::process::initializers {
 
 namespace hpx::process::initializers {
 
-    using namespace posix::initializers;
+    HPX_CXX_CORE_EXPORT using namespace posix::initializers;
 }    // namespace hpx::process::initializers
 
 #endif
 
 namespace hpx::process {
 
-    using namespace initializers;
+    HPX_CXX_CORE_EXPORT using namespace initializers;
 }    // namespace hpx::process
 
 #endif    // DOXYGEN

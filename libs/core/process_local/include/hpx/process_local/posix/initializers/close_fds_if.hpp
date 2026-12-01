@@ -25,7 +25,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    template <class Predicate>
+    HPX_CXX_CORE_EXPORT template <class Predicate>
     class close_fds_if_ : public initializer_base
     {
     private:
@@ -72,7 +72,7 @@ namespace hpx::process::posix::initializers {
         Predicate pred_;
     };
 
-    template <class Predicate>
+    HPX_CXX_CORE_EXPORT template <class Predicate>
     close_fds_if_<Predicate> close_fds_if(Predicate const& pred)
     {
         return close_fds_if_<Predicate>(pred);

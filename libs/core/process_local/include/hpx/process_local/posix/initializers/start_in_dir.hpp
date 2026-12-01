@@ -22,7 +22,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    class start_in_dir : public initializer_base
+    HPX_CXX_CORE_EXPORT class start_in_dir : public initializer_base
     {
     public:
         start_in_dir() {}

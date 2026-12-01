@@ -20,7 +20,7 @@
 
 namespace hpx::process::windows {
 
-    template <typename Process>
+    HPX_CXX_CORE_EXPORT template <typename Process>
     void terminate(Process const& p)
     {
         if (!::TerminateProcess(p.process_handle(), EXIT_FAILURE))
@@ -30,7 +30,7 @@ namespace hpx::process::windows {
         }
     }
 
-    template <typename Process>
+    HPX_CXX_CORE_EXPORT template <typename Process>
     void terminate(Process const& p, hpx::error_code& ec)
     {
         if (!::TerminateProcess(p.process_handle(), EXIT_FAILURE))

@@ -40,7 +40,7 @@ namespace hpx::process {
 #include <hpx/process_local/windows/search_path.hpp>
 namespace hpx::process {
 
-    using windows::search_path;
+    HPX_CXX_CORE_EXPORT using windows::search_path;
 }    // namespace hpx::process
 
 #else
@@ -48,7 +48,7 @@ namespace hpx::process {
 
 namespace hpx::process {
 
-    using posix::search_path;
+    HPX_CXX_CORE_EXPORT using posix::search_path;
 }    // namespace hpx::process
 
 #endif

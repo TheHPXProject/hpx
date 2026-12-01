@@ -24,7 +24,7 @@
 
 namespace hpx::process::posix {
 
-    struct executor
+    HPX_CXX_CORE_EXPORT struct executor
     {
         enum class error_origin
         {

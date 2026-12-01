@@ -20,8 +20,8 @@
 
 namespace hpx::process::windows {
 
-    HPX_CORE_EXPORT pipe create_pipe();
-    HPX_CORE_EXPORT pipe create_pipe(hpx::error_code& ec);
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT pipe create_pipe();
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT pipe create_pipe(hpx::error_code& ec);
 }    // namespace hpx::process::windows
 
 #endif

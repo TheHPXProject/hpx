@@ -17,7 +17,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    class hide_console : public initializer_base
+    HPX_CXX_CORE_EXPORT class hide_console : public initializer_base
     {
     public:
     };

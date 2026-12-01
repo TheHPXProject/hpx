@@ -19,7 +19,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    template <class Range>
+    HPX_CXX_CORE_EXPORT template <class Range>
     class close_fds_ : public initializer_base
     {
     public:
@@ -41,7 +41,7 @@ namespace hpx::process::posix::initializers {
         Range fds_;
     };
 
-    template <class Range>
+    HPX_CXX_CORE_EXPORT template <class Range>
     close_fds_<Range> close_fds(Range const& fds)
     {
         return close_fds_<Range>(fds);

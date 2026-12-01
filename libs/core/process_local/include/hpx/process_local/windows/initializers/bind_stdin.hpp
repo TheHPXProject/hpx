@@ -20,7 +20,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    class bind_stdin : public initializer_base
+    HPX_CXX_CORE_EXPORT class bind_stdin : public initializer_base
     {
     public:
         explicit bind_stdin(hpx::iostream::file_descriptor_source const& source)

@@ -16,7 +16,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    struct initializer_base
+    HPX_CXX_CORE_EXPORT struct initializer_base
     {
         template <class PosixExecutor>
         void on_fork_setup(PosixExecutor&) const

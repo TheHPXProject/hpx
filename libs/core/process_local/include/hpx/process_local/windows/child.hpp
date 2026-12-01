@@ -19,7 +19,7 @@
 
 namespace hpx::process::windows {
 
-    class child
+    HPX_CXX_CORE_EXPORT class child
     {
     public:
         PROCESS_INFORMATION proc_info;

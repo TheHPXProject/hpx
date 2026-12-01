@@ -23,7 +23,7 @@
 
 namespace hpx::process::windows::initializers {
 
-    template <typename String>
+    HPX_CXX_CORE_EXPORT template <typename String>
     class start_in_dir_ : public initializer_base
     {
     public:
@@ -53,33 +53,33 @@ namespace hpx::process::windows::initializers {
     };
 
 #if defined(_UNICODE) || defined(UNICODE)
-    inline auto start_in_dir(const wchar_t* ws)
+    HPX_CXX_CORE_EXPORT inline auto start_in_dir(const wchar_t* ws)
     {
         return start_in_dir_<std::wstring>(ws);
     }
 
-    inline auto start_in_dir(std::wstring const& ws)
+    HPX_CXX_CORE_EXPORT inline auto start_in_dir(std::wstring const& ws)
     {
         return start_in_dir_<std::wstring>(ws);
     }
 
-    inline auto start_in_dir(filesystem::path const& p)
+    HPX_CXX_CORE_EXPORT inline auto start_in_dir(filesystem::path const& p)
     {
         return start_in_dir_<std::wstring>(p.wstring());
     }
 #endif
 
-    inline auto start_in_dir(const char* s)
+    HPX_CXX_CORE_EXPORT inline auto start_in_dir(const char* s)
     {
         return start_in_dir_<std::string>(s);
     }
 
-    inline auto start_in_dir(std::string const& s)
+    HPX_CXX_CORE_EXPORT inline auto start_in_dir(std::string const& s)
     {
         return start_in_dir_<std::string>(s);
     }
 
-    inline auto start_in_dir(filesystem::path const& p)
+    HPX_CXX_CORE_EXPORT inline auto start_in_dir(filesystem::path const& p)
     {
         return start_in_dir_<std::string>(hpx::filesystem::to_string(p));
     }

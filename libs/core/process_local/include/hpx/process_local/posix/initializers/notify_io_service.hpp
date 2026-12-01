@@ -17,7 +17,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    template <class IOService>
+    HPX_CXX_CORE_EXPORT template <class IOService>
     class notify_io_service_ : public initializer_base
     {
     public:
@@ -48,7 +48,7 @@ namespace hpx::process::posix::initializers {
         IOService& io_service_;
     };
 
-    template <class IOService>
+    HPX_CXX_CORE_EXPORT template <class IOService>
     notify_io_service_<IOService> notify_io_service(IOService& io_service)
     {
         return notify_io_service_<IOService>(io_service);

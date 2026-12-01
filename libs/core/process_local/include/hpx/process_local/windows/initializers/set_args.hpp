@@ -25,7 +25,7 @@
 
 namespace hpx::process::windows::initializers {
 
-    template <typename Range>
+    HPX_CXX_CORE_EXPORT template <typename Range>
     class set_args_ : public initializer_base
     {
     private:
@@ -92,7 +92,7 @@ namespace hpx::process::windows::initializers {
         String cmd_line_;
     };
 
-    template <typename Range>
+    HPX_CXX_CORE_EXPORT template <typename Range>
     auto set_args(Range const& range)
     {
         return set_args_<Range>(range);

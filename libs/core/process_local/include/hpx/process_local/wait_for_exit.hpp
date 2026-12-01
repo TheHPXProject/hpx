@@ -71,8 +71,8 @@ namespace hpx::process {
 
 namespace hpx::process {
 
-    using windows::wait_for_exit;
-    using windows::wait_for_exit_for;
+    HPX_CXX_CORE_EXPORT using windows::wait_for_exit;
+    HPX_CXX_CORE_EXPORT using windows::wait_for_exit_for;
 }    // namespace hpx::process
 
 #else
@@ -80,8 +80,8 @@ namespace hpx::process {
 
 namespace hpx::process {
 
-    using posix::wait_for_exit;
-    using posix::wait_for_exit_for;
+    HPX_CXX_CORE_EXPORT using posix::wait_for_exit;
+    HPX_CXX_CORE_EXPORT using posix::wait_for_exit_for;
 }    // namespace hpx::process
 
 #endif

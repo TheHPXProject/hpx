@@ -46,7 +46,7 @@ namespace hpx::process {
 
 namespace hpx::process {
 
-    using windows::create_pipe;
+    HPX_CXX_CORE_EXPORT using windows::create_pipe;
 }    // namespace hpx::process
 
 #else
@@ -54,7 +54,7 @@ namespace hpx::process {
 
 namespace hpx::process {
 
-    using posix::create_pipe;
+    HPX_CXX_CORE_EXPORT using posix::create_pipe;
 }    // namespace hpx::process
 #endif
 

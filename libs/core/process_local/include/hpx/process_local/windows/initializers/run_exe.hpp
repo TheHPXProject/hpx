@@ -23,7 +23,7 @@
 
 namespace hpx::process::windows::initializers {
 
-    template <typename String>
+    HPX_CXX_CORE_EXPORT template <typename String>
     class run_exe_ : public initializer_base
     {
     public:
@@ -53,33 +53,33 @@ namespace hpx::process::windows::initializers {
     };
 
 #if defined(_UNICODE) || defined(UNICODE)
-    inline auto run_exe(const wchar_t* ws)
+    HPX_CXX_CORE_EXPORT inline auto run_exe(const wchar_t* ws)
     {
         return run_exe_<std::wstring>(ws);
     }
 
-    inline auto run_exe(std::wstring const& ws)
+    HPX_CXX_CORE_EXPORT inline auto run_exe(std::wstring const& ws)
     {
         return run_exe_<std::wstring>(ws);
     }
 
-    inline auto run_exe(filesystem::path const& p)
+    HPX_CXX_CORE_EXPORT inline auto run_exe(filesystem::path const& p)
     {
         return run_exe_<std::wstring>(p.wstring());
     }
 #endif
 
-    inline auto run_exe(const char* s)
+    HPX_CXX_CORE_EXPORT inline auto run_exe(const char* s)
     {
         return run_exe_<std::string>(s);
     }
 
-    inline auto run_exe(std::string const& s)
+    HPX_CXX_CORE_EXPORT inline auto run_exe(std::string const& s)
     {
         return run_exe_<std::string>(s);
     }
 
-    inline auto run_exe(filesystem::path const& p)
+    HPX_CXX_CORE_EXPORT inline auto run_exe(filesystem::path const& p)
     {
         return run_exe_<std::string>(hpx::filesystem::to_string(p));
     }

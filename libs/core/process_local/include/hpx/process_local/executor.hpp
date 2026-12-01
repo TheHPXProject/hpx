@@ -18,7 +18,7 @@
 
 namespace hpx::process {
 
-    using windows::executor;
+    HPX_CXX_CORE_EXPORT using windows::executor;
 }    // namespace hpx::process
 
 #else
@@ -26,7 +26,7 @@ namespace hpx::process {
 
 namespace hpx::process {
 
-    using posix::executor;
+    HPX_CXX_CORE_EXPORT using posix::executor;
 }    // namespace hpx::process
 
 #endif

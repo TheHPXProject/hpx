@@ -22,12 +22,12 @@
 namespace hpx::process {
 
 #if defined(HPX_WINDOWS)
-    using pipe_end = ::asio::windows::stream_handle;
+    HPX_CXX_CORE_EXPORT using pipe_end = ::asio::windows::stream_handle;
 #else
-    using pipe_end = ::asio::posix::stream_descriptor;
+    HPX_CXX_CORE_EXPORT using pipe_end = ::asio::posix::stream_descriptor;
 #endif
 
-    inline const char* zero_device()
+    HPX_CXX_CORE_EXPORT inline const char* zero_device()
     {
 #if defined(HPX_WINDOWS)
         return "NUL";
@@ -36,7 +36,7 @@ namespace hpx::process {
 #endif
     }
 
-    inline char const* null_device()
+    HPX_CXX_CORE_EXPORT inline char const* null_device()
     {
 #if defined(HPX_WINDOWS)
         return "NUL";

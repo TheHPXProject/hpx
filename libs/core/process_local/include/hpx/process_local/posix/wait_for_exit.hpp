@@ -27,7 +27,7 @@
 
 namespace hpx::process::posix {
 
-    template <class Process>
+    HPX_CXX_CORE_EXPORT template <class Process>
     inline int wait_for_exit(Process const& p)
     {
         pid_t ret;
@@ -46,7 +46,7 @@ namespace hpx::process::posix {
         return WEXITSTATUS(status);
     }
 
-    template <class Process>
+    HPX_CXX_CORE_EXPORT template <class Process>
     inline int wait_for_exit(Process const& p, hpx::error_code& ec)
     {
         pid_t ret;
@@ -73,7 +73,7 @@ namespace hpx::process::posix {
     // Waits at most rel_time for the child to exit: its exit code, or none
     // if it still runs. waitpid(2) has no timeout, so this polls it,
     // sleeping in between (100 us at first, doubled up to 10 ms).
-    template <class Process, typename Rep, typename Period>
+    HPX_CXX_CORE_EXPORT template <class Process, typename Rep, typename Period>
     std::optional<int> wait_for_exit_for(Process const& p,
         std::chrono::duration<Rep, Period> const& rel_time,
         hpx::error_code& ec = hpx::throws)

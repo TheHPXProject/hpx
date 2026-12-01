@@ -18,7 +18,7 @@
 
 namespace hpx::process::posix::initializers {
 
-    class close_stdout : public initializer_base
+    HPX_CXX_CORE_EXPORT class close_stdout : public initializer_base
     {
     public:
         template <class PosixExecutor>
