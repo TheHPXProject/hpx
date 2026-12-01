@@ -35,6 +35,7 @@
 
 #include <sched.h>
 #include <sys/types.h>
+#include <unistd.h>
 #endif
 
 using namespace std::chrono_literals;
@@ -140,10 +141,27 @@ bool has_thread_named(std::string const& name)
     return false;
 }
 
+// The processing units the thread with the given id may run on. The CPU set
+// holds operating system numbers; a helper thread takes it over so that the
+// topology translates it to the numbers of the masks.
+hpx::threads::mask_type allowed_pus_of(pid_t tid)
+{
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    hpx::threads::mask_type mask = hpx::threads::mask_type();
+    if (sched_getaffinity(tid, sizeof(set), &set) != 0)
+        return mask;
+
+    std::thread([&] {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        if (sched_setaffinity(0, sizeof(set), &set) == 0)
+            mask = hpx::threads::get_topology().get_cpubind_mask(ec);
+    }).join();
+    return mask;
+}
+
 // The processing units the thread with the given name may run on, or an empty
-// mask if there is no such thread. The CPU set holds operating system numbers;
-// a helper thread takes it over so that the topology translates it to the
-// numbers of the masks.
+// mask if there is no such thread.
 hpx::threads::mask_type allowed_pus_of_thread_named(std::string const& name)
 {
     for (auto const& task :
@@ -151,23 +169,11 @@ hpx::threads::mask_type allowed_pus_of_thread_named(std::string const& name)
     {
         std::ifstream comm(task.path() / "comm");
         std::string n;
-        if (!std::getline(comm, n) || n != name)
-            continue;
-
-        cpu_set_t set;
-        CPU_ZERO(&set);
-        pid_t const tid =
-            static_cast<pid_t>(std::stol(task.path().filename().string()));
-        if (sched_getaffinity(tid, sizeof(set), &set) != 0)
-            break;
-
-        hpx::threads::mask_type mask = hpx::threads::mask_type();
-        std::thread([&] {
-            hpx::error_code ec(hpx::throwmode::lightweight);
-            if (sched_setaffinity(0, sizeof(set), &set) == 0)
-                mask = hpx::threads::get_topology().get_cpubind_mask(ec);
-        }).join();
-        return mask;
+        if (std::getline(comm, n) && n == name)
+        {
+            return allowed_pus_of(
+                static_cast<pid_t>(std::stol(task.path().filename().string())));
+        }
     }
     return hpx::threads::mask_type();
 }
@@ -217,13 +223,13 @@ void test_running()
     // It was started from a worker, which is usually bound to one processing
     // unit, and must be bound like the service threads instead: to the
     // processing units of the first NUMA domain that no worker uses, or to
-    // that whole domain.
+    // that whole domain. With no used processing units it inherits its mask.
     {
-        hpx::threads::mask_type const expected =
-            hpx::threads::get_topology().get_service_affinity_mask(
-                hpx::get_runtime()
-                    .get_thread_manager()
-                    .get_used_processing_units());
+        hpx::threads::mask_type const used =
+            hpx::get_runtime().get_thread_manager().get_used_processing_units();
+        hpx::threads::mask_type const expected = hpx::threads::any(used) ?
+            hpx::threads::get_topology().get_service_affinity_mask(used) :
+            allowed_pus_of(getpid());
         hpx::threads::mask_type const allowed =
             allowed_pus_of_thread_named("pool-watchdog");
         HPX_TEST_MSG(same_pus(expected, allowed),
