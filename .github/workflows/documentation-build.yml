@@ -14,7 +14,22 @@ on:
       - 'release**'
     tags:
       - 'v[0-9]*'
+  # By hand: the ref the workflow runs on, or a branch or tag given here (for
+  # instance, to build the documentation of a release again with the current
+  # workflow; the run named to Documentation Deploy by hand then deploys it).
   workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or tag to build (empty: the ref the workflow runs on)'
+        required: false
+        default: ''
+      ref_type:
+        description: 'Whether that is a branch or a tag'
+        type: choice
+        options:
+          - branch
+          - tag
+        default: branch
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
@@ -36,16 +51,22 @@ jobs:
     # steps stay well within this in practice (observed worst case so far:
     # HTML ~53 + singlehtml ~41 + PDF ~110 minutes).
     timeout-minutes: 360
+    # the branch or tag built: given by hand, or the one the workflow runs on
+    env:
+      DOCS_REF_NAME: ${{ inputs.ref || github.ref_name }}
+      DOCS_REF_TYPE: ${{ inputs.ref && inputs.ref_type || github.ref_type }}
 
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ inputs.ref && format('refs/{0}/{1}', inputs.ref_type == 'tag' && 'tags' || 'heads', inputs.ref) || '' }}
 
     - name: Set environment
       shell: bash
       run: |
           git config --global --add safe.directory /__w/hpx/hpx
-          echo "sha_long=$GITHUB_SHA" >> "$GITHUB_ENV"
-          echo "sha_short=$(git rev-parse --short "$GITHUB_SHA")" >> "$GITHUB_ENV"
+          echo "sha_long=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
 
     - name: Configure
       shell: bash
@@ -62,8 +83,8 @@ jobs:
               -DHPX_WITH_DOCUMENTATION_OUTPUT_FORMATS="html;singlehtml;latexpdf" \
               -DHPX_WITH_GIT_COMMIT=${{ env.sha_long }} \
               -DHPX_WITH_GIT_COMMIT_SHORT=${{ env.sha_short }} \
-              -DHPX_WITH_GIT_BRANCH="${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name || '' }}" \
-              -DHPX_WITH_GIT_TAG="${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+              -DHPX_WITH_GIT_BRANCH="${{ (github.event_name == 'push' || inputs.ref) && env.DOCS_REF_TYPE == 'branch' && env.DOCS_REF_NAME || '' }}" \
+              -DHPX_WITH_GIT_TAG="${{ env.DOCS_REF_TYPE == 'tag' && env.DOCS_REF_NAME || '' }}"
 
     - name: Build Documentation (HTML)
       timeout-minutes: 180
@@ -80,14 +101,13 @@ jobs:
       shell: bash
       run: cmake --build build --target docs-latexpdf
 
-    # The deployment reads whether a branch or a tag was built from here: a
-    # branch and a tag may have the same name.
+    # The deployment reads from here whether a branch or a tag was built (a
+    # branch and a tag may have the same name), which one, and its commit.
     - name: Record the branch or tag built
       shell: bash
-      env:
-        REF_TYPE: ${{ github.ref_type }}
-        REF_NAME: ${{ github.ref_name }}
-      run: printf '%s %s\n' "${REF_TYPE}" "${REF_NAME}" > build/share/hpx/docs/built_ref
+      run: |
+          printf '%s %s %s\n' "${DOCS_REF_TYPE}" "${DOCS_REF_NAME}" "${sha_long}" \
+              > build/share/hpx/docs/built_ref
 
     - name: Upload Documentation Artifacts
       uses: actions/upload-artifact@v7

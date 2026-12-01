@@ -17,7 +17,12 @@ on:
       - master
       - 'release**'
       - 'v[0-9]*'
+  # By hand: deploys the build named here, to the branch or tag it built.
   workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: 'Run ID of the Documentation Build to deploy'
+        required: true
 
 jobs:
   deploy-documentation:
@@ -51,23 +56,60 @@ jobs:
       with:
         workflow: documentation-build.yml
         # the build that started this deployment (one commit may be built for
-        # a branch and for a tag); if started by hand, the newest successful
-        # build of a push of the selected branch or tag (the action takes
-        # only one of run_id and branch; for a tag, the run's head branch is
-        # the tag)
-        run_id: ${{ github.event.workflow_run.id }}
-        branch: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || '' }}
-        event: ${{ github.event_name == 'workflow_dispatch' && 'push' || '' }}
+        # a branch and for a tag), or the one named by hand
+        run_id: ${{ github.event.workflow_run.id || inputs.build_run_id }}
         name: documentation-artifacts
         path: /__w/hpx/hpx/build/share/hpx/docs
 
+    # Whether a branch or a tag was built, which one, and its commit, as the
+    # build recorded them (a branch and a tag may have the same name).
+    - name: Read the branch or tag built
+      id: built
+      shell: bash
+      env:
+        # for a run started by a build, the branch or tag it built (never this
+        # workflow's own ref, which is the default branch)
+        BUILD_REF: ${{ github.event.workflow_run.head_branch }}
+      run: |
+        built_ref=/__w/hpx/hpx/build/share/hpx/docs/built_ref
+        built_type= built_name= built_sha=
+        [[ -f "${built_ref}" ]] && read -r built_type built_name built_sha < "${built_ref}" || true
+        if [[ -z "${built_type}" || -z "${built_name}" || -z "${built_sha}" ]]; then
+          echo "::error::The build doesn't say which branch or tag it built (no ${built_ref##*/})"
+          exit 1
+        fi
+        if [[ "${GITHUB_EVENT_NAME}" == workflow_run && "${built_name}" != "${BUILD_REF}" ]]; then
+          echo "::error::The build is of ${built_type} ${built_name}, not of ${BUILD_REF:-a branch or tag}"
+          exit 1
+        fi
+        if [[ ! "${built_name}" =~ ^[A-Za-z0-9._/-]+$ || "${built_name}" == *..* ]]; then
+          echo "::error::Not a branch or tag name to deploy: ${built_name}"
+          exit 1
+        fi
+        if [[ ! "${built_sha}" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::Not a commit: ${built_sha}"
+          exit 1
+        fi
+        case "${built_type}" in
+          tag) option="-DHPX_WITH_GIT_TAG=${built_name}" ;;
+          branch) option="-DHPX_WITH_GIT_BRANCH=${built_name}" ;;
+          *) echo "::error::Neither a branch nor a tag: ${built_type}"; exit 1 ;;
+        esac
+        echo "Deploying the documentation as ${option#-D} (${built_sha})"
+        echo "option=${option}" >> "${GITHUB_OUTPUT}"
+        echo "sha=${built_sha}" >> "${GITHUB_OUTPUT}"
+
+    # The dependency report of the commit built; one started by hand for an
+    # older commit may have none left (artifacts expire), and is deployed
+    # without it.
     - name: Download Depreport Artifacts
       uses: dawidd6/action-download-artifact@v28
       with:
         workflow: depreport.yml
-        commit: ${{ github.event.workflow_run.head_sha || github.sha }}
+        commit: ${{ steps.built.outputs.sha }}
         name: hpx-depreport
         path: /__w/hpx/hpx/build/share/hpx/docs/report
+        if_no_artifact_found: ${{ github.event_name == 'workflow_dispatch' && 'warn' || 'fail' }}
 
     - name: Add GitHub to known hosts
       shell: bash
@@ -97,43 +139,13 @@ jobs:
     - name: Push Documentation
       shell: bash
       env:
-        # for a run started by a build, the branch or tag it built (never this
-        # workflow's own ref, which is the default branch)
-        DOCS_REF: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref_name }}
-        BUILD_REF: ${{ github.event.workflow_run.head_branch }}
+        REF_OPTION: ${{ steps.built.outputs.option }}
       run: |
-        if [[ "${GITHUB_EVENT_NAME}" == workflow_run && -z "${BUILD_REF}" ]]; then
-          echo "::error::The build that started this deployment has no branch or tag"
-          exit 1
-        fi
-        if [[ ! "${DOCS_REF}" =~ ^[A-Za-z0-9._/-]+$ || "${DOCS_REF}" == *..* ]]; then
-          echo "::error::Not a branch or tag name to deploy: ${DOCS_REF}"
-          exit 1
-        fi
-        # whether a branch or a tag was built, as the build recorded it (a
-        # branch and a tag may have the same name)
-        built_ref=/__w/hpx/hpx/build/share/hpx/docs/built_ref
-        built_type= built_name=
-        [[ -f "${built_ref}" ]] && read -r built_type built_name < "${built_ref}" || true
-        if [[ -z "${built_type}" || -z "${built_name}" ]]; then
-          echo "::error::The build doesn't say which branch or tag it built (no ${built_ref##*/})"
-          exit 1
-        fi
-        if [[ "${built_name}" != "${DOCS_REF}" ]]; then
-          echo "::error::The build is of ${built_type} ${built_name}, not of ${DOCS_REF}"
-          exit 1
-        fi
-        case "${built_type}" in
-          tag) ref_option="-DHPX_WITH_GIT_TAG=${DOCS_REF}" ;;
-          branch) ref_option="-DHPX_WITH_GIT_BRANCH=${DOCS_REF}" ;;
-          *) echo "::error::Neither a branch nor a tag: ${built_type}"; exit 1 ;;
-        esac
-        echo "Deploying the documentation as ${ref_option#-D}"
         mkdir -p /__w/hpx/hpx/build/docs
         cd /__w/hpx/hpx/build/docs
         cmake \
           -DHPX_BINARY_DIR=/__w/hpx/hpx/build \
-          "${ref_option}" \
+          "${REF_OPTION}" \
           -DHPX_WITH_DOCUMENTATION_OUTPUT_FORMATS="html singlehtml latexpdf" \
           "-DGIT_REPOSITORY=git@github.com:TheHPXProject/hpx-docs.git;--branch;master" \
           -P /__w/hpx/hpx/cmake/HPX_UpdateGitDocs.cmake
