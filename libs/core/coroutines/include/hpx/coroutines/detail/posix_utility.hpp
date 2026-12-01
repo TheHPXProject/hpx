@@ -84,6 +84,44 @@ namespace hpx::threads::coroutines::detail::posix {
     // 2: MADV_DONTNEED (legacy; can cause cross-CPU TLB shootdowns)
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT extern int unbind_on_reset;
 
+#if defined(_POSIX_MAPPED_FILES) && _POSIX_MAPPED_FILES > 0
+    // An alternate signal stack of at least size bytes (rounded up to whole
+    // pages, the rounded size is stored back), with a PROT_NONE guard page
+    // below it: a handler that runs past the end faults instead of writing
+    // into the memory below. Returns nullptr if it can't be mapped.
+    inline void* alloc_signal_stack(std::size_t& size) noexcept
+    {
+        long const page_size = ::sysconf(_SC_PAGESIZE);
+        std::size_t const page =
+            page_size > 0 ? static_cast<std::size_t>(page_size) : 4096;
+        size = (size + page - 1) / page * page;
+
+        int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+#if defined(MAP_STACK)
+        flags |= MAP_STACK;
+#endif
+        void* base =
+            ::mmap(nullptr, size + page, PROT_READ | PROT_WRITE, flags, -1, 0);
+        if (base == MAP_FAILED)
+            return nullptr;
+
+        if (::mprotect(base, page, PROT_NONE) != 0)
+        {
+            ::munmap(base, size + page);
+            return nullptr;
+        }
+        return static_cast<char*>(base) + page;
+    }
+
+    inline void free_signal_stack(void* stack, std::size_t size) noexcept
+    {
+        long const page_size = ::sysconf(_SC_PAGESIZE);
+        std::size_t const page =
+            page_size > 0 ? static_cast<std::size_t>(page_size) : 4096;
+        ::munmap(static_cast<char*>(stack) - page, size + page);
+    }
+#endif
+
 #if defined(HPX_HAVE_THREAD_STACK_MMAP) && defined(_POSIX_MAPPED_FILES) &&     \
     _POSIX_MAPPED_FILES > 0
 
