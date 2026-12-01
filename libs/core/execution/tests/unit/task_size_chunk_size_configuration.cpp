@@ -163,11 +163,17 @@ int hpx_main_executor_costs()
     return hpx::local::finalize();
 }
 
-// the mask of the given processing units
+// the mask of the given processing units, large enough for them also on a
+// machine with fewer
 hpx::threads::mask_type mask_of(std::vector<std::size_t> const& pus)
 {
+    std::size_t size = hpx::threads::hardware_concurrency();
+    for (std::size_t const pu : pus)
+    {
+        size = (std::max) (size, pu + 1);
+    }
     hpx::threads::mask_type mask = hpx::threads::mask_type();
-    hpx::threads::resize(mask, hpx::threads::hardware_concurrency());
+    hpx::threads::resize(mask, size);
     for (std::size_t const pu : pus)
     {
         hpx::threads::set(mask, pu);
