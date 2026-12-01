@@ -26,9 +26,8 @@ set(process_headers
     hpx/include/process.hpp
 )
 
-set(process_sources
-    server/child_component.cpp launch_connecting_locality.cpp process.cpp
-    redirect_streams.cpp
+set(process_sources server/child_component.cpp launch_connecting_locality.cpp
+                    process.cpp redirect_streams.cpp
 )
 
 add_hpx_component(

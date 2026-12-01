@@ -56,7 +56,7 @@ if(WIN32)
       hpx/process_local/windows/wait_for_exit.hpp
   )
   set(process_local_sources windows/create_pipe_w.cpp windows/search_path_w.cpp
-                      windows/shell_path_w.cpp
+                            windows/shell_path_w.cpp
   )
 else()
   set(process_local_headers
@@ -98,7 +98,7 @@ else()
       hpx/process_local/posix/wait_for_exit.hpp
   )
   set(process_local_sources posix/create_pipe_u.cpp posix/search_path_u.cpp
-                      posix/shell_path_u.cpp
+                            posix/shell_path_u.cpp
   )
 endif()
 

@@ -81,7 +81,8 @@ namespace hpx::components::process::detail {
             ssize_t n;
             do
             {
-                n = ::read(h, buffer, sizeof(buffer));
+                // bounded by the buffer's size
+                n = ::read(h, buffer, sizeof(buffer));    // flawfinder: ignore
             } while (n == -1 && errno == EINTR);
             if (n <= 0)
                 return {};
