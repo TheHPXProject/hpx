@@ -77,7 +77,7 @@ int main(int argc, char* argv[])
         child.emplace(hpx::process::execute(hpx::process::run_exe(exe),
             hpx::process::set_args(args), hpx::process::bind_stdin(child_in),
             hpx::process::bind_stdout(child_out),
-            hpx::process::bind_stderr(child_err),
+            hpx::process::bind_stderr(child_err), hpx::process::inherit_env(),
             hpx::process::throw_on_error()));
     }
 

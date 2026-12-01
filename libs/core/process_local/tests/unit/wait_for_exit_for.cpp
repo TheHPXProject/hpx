@@ -51,7 +51,7 @@ namespace {
                 in.source, file_descriptor::flags::close_handle);
             result.child.emplace(hpx::process::execute(
                 hpx::process::run_exe(exe), hpx::process::set_args(args),
-                hpx::process::bind_stdin(child_in),
+                hpx::process::bind_stdin(child_in), hpx::process::inherit_env(),
                 hpx::process::throw_on_error()));
         }
         result.release.emplace(in.sink, file_descriptor::flags::close_handle);

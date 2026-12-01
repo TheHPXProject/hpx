@@ -76,7 +76,7 @@ int hpx_main()
         process::child c = process::execute(where, process::run_exe(exe_path),
             process::set_args(args), process::redirect_stdin(),
             process::redirect_stdout(), process::redirect_stderr(),
-            process::throw_on_error());
+            process::inherit_env(), process::throw_on_error());
         c.wait();
 
         // returns once the child's output has been forwarded

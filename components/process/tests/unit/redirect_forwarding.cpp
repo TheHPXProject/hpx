@@ -92,7 +92,8 @@ namespace {
                 process::execute(child_locality(), process::run_exe(exe_path),
                     process::set_args(
                         std::vector<std::string>{exe_path, bulk_option}),
-                    process::redirect_stdout(), process::throw_on_error());
+                    process::redirect_stdout(), process::inherit_env(),
+                    process::throw_on_error());
             c.wait();
             exit_code = c.wait_for_exit(hpx::launch::sync);
         }
@@ -116,7 +117,7 @@ namespace {
                     process::set_args(
                         std::vector<std::string>{exe_path, exit_option}),
                     process::redirect_stdin(), process::redirect_stdout(),
-                    process::throw_on_error());
+                    process::inherit_env(), process::throw_on_error());
             c.wait();
 
             auto const start = std::chrono::steady_clock::now();
@@ -144,7 +145,7 @@ namespace {
                     process::set_args(
                         std::vector<std::string>{exe_path, echo_option}),
                     process::redirect_stdin(), process::redirect_stdout(),
-                    process::throw_on_error());
+                    process::inherit_env(), process::throw_on_error());
             c.wait();
             exit_code = c.wait_for_exit(hpx::launch::sync);
         }
@@ -160,7 +161,8 @@ namespace {
                 process::execute(child_locality(), process::run_exe(exe_path),
                     process::set_args(
                         std::vector<std::string>{exe_path, exit_option}),
-                    process::redirect_stdin(), process::throw_on_error());
+                    process::redirect_stdin(), process::inherit_env(),
+                    process::throw_on_error());
             c.wait();
             HPX_TEST_EQ(c.wait_for_exit(hpx::launch::sync), exit_code_of_exit);
         }
@@ -183,7 +185,7 @@ namespace {
                     process::set_args(
                         std::vector<std::string>{exe_path, wait_option}),
                     process::redirect_stdin(), process::redirect_stdout(),
-                    process::throw_on_error());
+                    process::inherit_env(), process::throw_on_error());
             c.wait();
 
             // its output arrives while it waits for its input

@@ -67,7 +67,7 @@ int main(int argc, char* argv[])
             out.sink, file_descriptor::flags::close_handle);
         return hpx::process::execute(hpx::process::run_exe(exe),
             hpx::process::set_args(args), hpx::process::bind_stdout(child_out),
-            hpx::process::throw_on_error());
+            hpx::process::inherit_env(), hpx::process::throw_on_error());
     }();
 
     std::string const printed = read_all(hpx::iostream::file_descriptor_source(
