@@ -913,6 +913,38 @@ namespace hpx {
                 cfg, "hpx.tracing.sample_rate", HPX_TRACING_SAMPLE_RATE));
         }
 #endif
+
+#if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
+        // An invalid hpx.thread_pool_watchdog.interval leaves the watchdog
+        // off with a warning, so that a configuration error doesn't stop the
+        // runtime. A value that is not a number reads as 0, which is invalid.
+        void start_thread_pool_watchdog_from_config(
+            hpx::util::runtime_configuration const& cfg)
+        {
+            if (hpx::util::get_entry_as<int>(
+                    cfg, "hpx.thread_pool_watchdog.enable", 0) == 0)
+            {
+                return;
+            }
+
+            std::string const interval =
+                cfg.get_entry("hpx.thread_pool_watchdog.interval", "1000");
+            hpx::error_code ec;
+            threads::start_thread_pool_watchdog(
+                std::chrono::microseconds(
+                    hpx::util::from_string<std::int64_t>(interval, 0)),
+                hpx::util::get_entry_as<int>(
+                    cfg, "hpx.thread_pool_watchdog.trace", 1),
+                ec);
+            if (ec)
+            {
+                LRT_(warning).format(
+                    "thread pool watchdog: not started, invalid "
+                    "hpx.thread_pool_watchdog.interval '{}': {}",
+                    interval, ec.get_message());
+            }
+        }
+#endif
     }    // namespace
 
     void runtime::init_global_data()
@@ -1773,16 +1805,7 @@ namespace hpx {
 
 #if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
             // the watchdog needs running thread pools; stopping() stops it
-            if (hpx::util::get_entry_as<int>(
-                    rtcfg_, "hpx.thread_pool_watchdog.enable", 0) != 0)
-            {
-                threads::start_thread_pool_watchdog(
-                    std::chrono::microseconds(
-                        hpx::util::get_entry_as<std::int64_t>(
-                            rtcfg_, "hpx.thread_pool_watchdog.interval", 1000)),
-                    hpx::util::get_entry_as<int>(
-                        rtcfg_, "hpx.thread_pool_watchdog.trace", 1));
-            }
+            start_thread_pool_watchdog_from_config(rtcfg_);
 #endif
 
             // Now, execute the user supplied thread function (hpx_main)

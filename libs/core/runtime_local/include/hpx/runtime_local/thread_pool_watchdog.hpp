@@ -14,6 +14,8 @@
 
 #if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
 
+#include <hpx/modules/errors.hpp>
+
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -104,17 +106,21 @@ namespace hpx::threads {
     /// threads. With \a trace_level 1 the values of each pool (sums, longest
     /// queue, mean idle rate) are passed to hpx::tracing as counters (plots
     /// in Tracy), with 2 also the queue length and idle rate of each worker,
-    /// with 0 nothing. Returns false if the watchdog runs already.
+    /// with 0 nothing. Returns false if the watchdog runs already or was not
+    /// started because of an error.
     ///
     /// \throws hpx::exception with bad_parameter if \a interval is not
     ///         positive or longer than one hour, and with invalid_status if
-    ///         the runtime is not running.
+    ///         the runtime is not running. If \a ec is not hpx::throws, it
+    ///         is set to that error instead.
     ///
     /// \note The runtime calls this at startup if hpx.thread_pool_watchdog
-    ///       .enable is set, and stops the watchdog before the thread pools
-    ///       stop.
+    ///       .enable is set. An invalid interval in the configuration then
+    ///       leaves the watchdog off and is logged as a warning. The runtime
+    ///       stops the watchdog before the thread pools stop.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT bool start_thread_pool_watchdog(
-        std::chrono::microseconds interval, int trace_level = 1);
+        std::chrono::microseconds interval, int trace_level = 1,
+        hpx::error_code& ec = hpx::throws);
 
     /// Stop sampling and join the watchdog's thread. Does nothing if the
     /// watchdog doesn't run.
