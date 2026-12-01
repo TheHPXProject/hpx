@@ -53,7 +53,7 @@
 // alternate stack in a GCC debug build; MINSIGSTKSZ + 4096 can be less than
 // that. SIGSTKSZ is used instead if it is larger.
 #if !defined(SEGV_STACK_SIZE)
-#define SEGV_STACK_SIZE (64 * 1024)
+#define SEGV_STACK_SIZE (static_cast<std::size_t>(64) * 1024)
 #endif
 
 #endif
