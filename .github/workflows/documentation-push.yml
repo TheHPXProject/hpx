@@ -25,18 +25,11 @@ on:
         required: true
 
 jobs:
-  deploy-documentation:
+  # The branch or tag a build built, as it recorded it (a branch and a tag may
+  # have the same name), before the deployment: its concurrency group is that
+  # branch or tag, also for a deployment by hand.
+  resolve:
     runs-on: ubuntu-latest
-    container: stellargroup/build_env:24
-    # One deployment of a branch or tag at a time: a newer one waits, and
-    # replaces a waiting older one. Deployments of different branches or tags
-    # may run at the same time; each one rebases on top of the others before
-    # pushing (see cmake/HPX_UpdateGitDocs.cmake). The group belongs to the
-    # job, not the workflow: a run whose job is skipped (a failed build, a
-    # pull request) must not replace a waiting deployment.
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.event.workflow_run.head_branch || github.ref_name }}
-      cancel-in-progress: false
     # Only documentation built for a push is deployed: a pull request whose
     # head is a branch of this repository (a release branch, for instance)
     # builds the same commit once more.
@@ -47,22 +40,22 @@ jobs:
       github.event_name == 'workflow_dispatch'
     permissions:
       actions: read
+    outputs:
+      name: ${{ steps.built.outputs.name }}
+      option: ${{ steps.built.outputs.option }}
+      sha: ${{ steps.built.outputs.sha }}
 
     steps:
-    - uses: actions/checkout@v7
-
-    - name: Download Documentation Artifacts
+    - name: Download the branch or tag built
       uses: dawidd6/action-download-artifact@v28
       with:
         workflow: documentation-build.yml
         # the build that started this deployment (one commit may be built for
         # a branch and for a tag), or the one named by hand
         run_id: ${{ github.event.workflow_run.id || inputs.build_run_id }}
-        name: documentation-artifacts
-        path: /__w/hpx/hpx/build/share/hpx/docs
+        name: documentation-ref
+        path: built
 
-    # Whether a branch or a tag was built, which one, and its commit, as the
-    # build recorded them (a branch and a tag may have the same name).
     - name: Read the branch or tag built
       id: built
       shell: bash
@@ -71,7 +64,7 @@ jobs:
         # workflow's own ref, which is the default branch)
         BUILD_REF: ${{ github.event.workflow_run.head_branch }}
       run: |
-        built_ref=/__w/hpx/hpx/build/share/hpx/docs/built_ref
+        built_ref=built/built_ref
         built_type= built_name= built_sha=
         [[ -f "${built_ref}" ]] && read -r built_type built_name built_sha < "${built_ref}" || true
         if [[ -z "${built_type}" || -z "${built_name}" || -z "${built_sha}" ]]; then
@@ -96,8 +89,38 @@ jobs:
           *) echo "::error::Neither a branch nor a tag: ${built_type}"; exit 1 ;;
         esac
         echo "Deploying the documentation as ${option#-D} (${built_sha})"
+        echo "name=${built_name}" >> "${GITHUB_OUTPUT}"
         echo "option=${option}" >> "${GITHUB_OUTPUT}"
         echo "sha=${built_sha}" >> "${GITHUB_OUTPUT}"
+
+  deploy-documentation:
+    needs: resolve
+    runs-on: ubuntu-latest
+    container: stellargroup/build_env:24
+    # One deployment of a branch or tag at a time: a newer one waits, and
+    # replaces a waiting older one. Deployments of different branches or tags
+    # may run at the same time; each one rebases on top of the others before
+    # pushing (see cmake/HPX_UpdateGitDocs.cmake). The group belongs to this
+    # job, not the workflow: a run that deploys nothing (a failed build, a
+    # pull request) must not replace a waiting deployment. It is the branch or
+    # tag the build built, which a deployment by hand shares with the
+    # automatic ones.
+    concurrency:
+      group: ${{ github.workflow }}-${{ needs.resolve.outputs.name }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Download Documentation Artifacts
+      uses: dawidd6/action-download-artifact@v28
+      with:
+        workflow: documentation-build.yml
+        run_id: ${{ github.event.workflow_run.id || inputs.build_run_id }}
+        name: documentation-artifacts
+        path: /__w/hpx/hpx/build/share/hpx/docs
 
     # The dependency report of the commit built; one started by hand for an
     # older commit may have none left (artifacts expire), and is deployed
@@ -106,7 +129,7 @@ jobs:
       uses: dawidd6/action-download-artifact@v28
       with:
         workflow: depreport.yml
-        commit: ${{ steps.built.outputs.sha }}
+        commit: ${{ needs.resolve.outputs.sha }}
         name: hpx-depreport
         path: /__w/hpx/hpx/build/share/hpx/docs/report
         if_no_artifact_found: ${{ github.event_name == 'workflow_dispatch' && 'warn' || 'fail' }}
@@ -139,7 +162,7 @@ jobs:
     - name: Push Documentation
       shell: bash
       env:
-        REF_OPTION: ${{ steps.built.outputs.option }}
+        REF_OPTION: ${{ needs.resolve.outputs.option }}
       run: |
         mkdir -p /__w/hpx/hpx/build/docs
         cd /__w/hpx/hpx/build/docs

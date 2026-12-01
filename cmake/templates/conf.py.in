@@ -1258,6 +1258,8 @@ html_theme = 'sphinx_book_theme'
 # further.  For a list of options available for each theme, see the
 # documentation.
 html_theme_options = {
+    # the version (the tag or branch built) under the logo in the sidebar
+    "logo": {"text": release},
     "home_page_in_toc": True,
     "repository_url": "https://github.com/TheHPXProject/hpx",
     "use_repository_button": True,
