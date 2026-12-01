@@ -10,9 +10,11 @@
 
 gdb only knows the OS threads of a process. In a hung HPX program they usually
 sit idle in their scheduling loops, and the main thread waits for `hpx_main`:
-the threads that matter are suspended (or spinning) HPX threads, which
-`thread apply all bt` doesn't show. `hpx.py` adds gdb commands that find the
-HPX threads and show their stacks. The method (load the registers that a
+the threads that matter are suspended HPX threads, which run on no OS thread,
+so `thread apply all bt` doesn't show their stacks (an HPX thread that spins
+without yielding runs on an OS thread, and `thread apply all bt` does show
+it). `hpx.py` adds gdb commands that find the HPX threads and show their
+stacks. The method (load the registers that a
 suspended thread's context switch saved into an OS thread) is that of
 Scimitar, https://github.com/parsa/scimitar.
 
@@ -71,9 +73,9 @@ program is started or attached to. They need HPX's debug information
     `jump_fcontext` returned, a pointer to the registers it saved. Their
     layout depends on the version of Boost.Context and on how it was built
     (e.g. the shadow stack on x86_64), so `hpx.py` reads it from the
-    program's own `jump_fcontext`; if that fails it uses the layouts of
-    Boost.Context's develop branch
-    (https://github.com/boostorg/context/tree/develop/src/asm).
+    program's own `jump_fcontext`. If that fails (no symbol `jump_fcontext`,
+    or code it doesn't know), the commands say that the thread's stack is
+    unavailable rather than assume a layout.
 
   The commands show the thread's stack with these registers through a gdb
   unwinder (`gdb.unwinder`): it reports them as the registers of the caller
