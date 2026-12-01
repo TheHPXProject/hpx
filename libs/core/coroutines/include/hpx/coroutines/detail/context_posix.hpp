@@ -344,11 +344,11 @@ namespace hpx::threads::coroutines {
 
                 // As in context_linux_x86.hpp, compare with the stack pointer
                 // of the faulting code, not uc_stack, which is the signal
-                // stack. Untested: only non-x86 targets use this file, and only
-                // ppc64 and s390x are handled, others report no overflow.
-#if defined(__powerpc64__)
+                // stack. Untested: the register names are those of Linux ppc64
+                // and s390x, every other target reports no overflow.
+#if defined(__linux__) && defined(__powerpc64__)
                 auto const sp = uc_ctx->uc_mcontext.gp_regs[1];
-#elif defined(__s390x__)
+#elif defined(__linux__) && defined(__s390x__)
                 auto const sp = uc_ctx->uc_mcontext.gregs[15];
 #else
                 (void) uc_ctx;
