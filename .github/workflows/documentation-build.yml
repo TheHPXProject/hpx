@@ -59,17 +59,27 @@ jobs:
     steps:
     - uses: actions/checkout@v7
       with:
+        persist-credentials: false
         ref: ${{ inputs.ref && format('refs/{0}/{1}', inputs.ref_type == 'tag' && 'tags' || 'heads', inputs.ref) || '' }}
 
     - name: Set environment
       shell: bash
       run: |
+          # a branch or tag given by hand is checked before anything uses it
+          if [[ ! "${DOCS_REF_NAME}" =~ ^[A-Za-z0-9._/-]+$ || "${DOCS_REF_NAME}" == *..* ]]; then
+            echo "::error::Not a branch or tag name: ${DOCS_REF_NAME}"
+            exit 1
+          fi
           git config --global --add safe.directory /__w/hpx/hpx
           echo "sha_long=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
 
     - name: Configure
       shell: bash
+      # the names go through the environment, never into the script's text
+      env:
+        DOCS_GIT_BRANCH: ${{ github.event_name != 'pull_request' && env.DOCS_REF_TYPE == 'branch' && env.DOCS_REF_NAME || '' }}
+        DOCS_GIT_TAG: ${{ env.DOCS_REF_TYPE == 'tag' && env.DOCS_REF_NAME || '' }}
       run: |
           cmake \
               -Bbuild \
@@ -81,10 +91,10 @@ jobs:
               -DHPX_WITH_TESTS=OFF \
               -DHPX_WITH_DOCUMENTATION=ON \
               -DHPX_WITH_DOCUMENTATION_OUTPUT_FORMATS="html;singlehtml;latexpdf" \
-              -DHPX_WITH_GIT_COMMIT=${{ env.sha_long }} \
-              -DHPX_WITH_GIT_COMMIT_SHORT=${{ env.sha_short }} \
-              -DHPX_WITH_GIT_BRANCH="${{ github.event_name != 'pull_request' && env.DOCS_REF_TYPE == 'branch' && env.DOCS_REF_NAME || '' }}" \
-              -DHPX_WITH_GIT_TAG="${{ env.DOCS_REF_TYPE == 'tag' && env.DOCS_REF_NAME || '' }}"
+              -DHPX_WITH_GIT_COMMIT="${sha_long}" \
+              -DHPX_WITH_GIT_COMMIT_SHORT="${sha_short}" \
+              -DHPX_WITH_GIT_BRANCH="${DOCS_GIT_BRANCH}" \
+              -DHPX_WITH_GIT_TAG="${DOCS_GIT_TAG}"
 
     - name: Build Documentation (HTML)
       timeout-minutes: 180
