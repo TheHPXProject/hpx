@@ -1258,13 +1258,16 @@ html_theme = 'sphinx_book_theme'
 # further.  For a list of options available for each theme, see the
 # documentation.
 html_theme_options = {
-    # the version (the tag or branch built) under the logo in the sidebar
-    "logo": {"text": release},
     "home_page_in_toc": True,
     "repository_url": "https://github.com/TheHPXProject/hpx",
     "use_repository_button": True,
     "use_issues_button": True
 }
+
+# The version of a release under the logo in the sidebar (none for a release
+# candidate or a branch)
+if "@HPX_CONF_DOCUMENTATION_RELEASE@" != "":
+    html_theme_options["logo"] = {"text": "@HPX_CONF_DOCUMENTATION_RELEASE@"}
 
 # The name of an image file (relative to this directory) to place at the top
 # of the sidebar.
