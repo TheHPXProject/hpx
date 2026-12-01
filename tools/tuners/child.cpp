@@ -5,28 +5,23 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/config.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/filesystem.hpp>
+#include <hpx/modules/iostream.hpp>
 #include <hpx/modules/prefix.hpp>
+#include <hpx/modules/process_local.hpp>
 
 #include "child.hpp"
 
+#include <chrono>
 #include <cstddef>
-#include <cstdio>
+#include <exception>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
-
-#if defined(_WIN32)
-#include <fcntl.h>
-#include <io.h>
-#include <windows.h>
-#else
-#include <spawn.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
-extern char** environ;
-#endif
 
 namespace hpx_tune {
 
@@ -34,53 +29,21 @@ namespace hpx_tune {
 
         constexpr char child_option[] = "--child=";
 
-#if defined(_WIN32)
-        FILE* open_pipe(std::string const& command)
-        {
-            // cmd.exe drops the first and the last quote of a command that
-            // starts with one
-            std::string const quoted = in_quotes(command);
-            return _popen(quoted.c_str(), "r");
-        }
-
-        int close_pipe(FILE* pipe)
-        {
-            return _pclose(pipe);
-        }
-#else
-        FILE* open_pipe(std::string const& command)
-        {
-            return popen(command.c_str(), "r");
-        }
-
-        int exit_code(int const status)
-        {
-            return WIFEXITED(status) ? WEXITSTATUS(status) : 128;
-        }
-
-        int close_pipe(FILE* pipe)
-        {
-            int const status = pclose(pipe);
-            return status == -1 ? -1 : exit_code(status);
-        }
-#endif
+        using hpx::iostream::file_descriptor;
+        using hpx::iostream::file_descriptor_sink;
+        using hpx::iostream::file_descriptor_source;
 
         // the lines of a child's standard output that start with the area's
-        // prefix, without it
-        std::vector<std::string> collect_lines(FILE* out,
-            std::string const& area,
+        // prefix, without it (a last line without its line end is dropped)
+        std::vector<std::string> collect_lines(
+            file_descriptor_source const& out, std::string const& area,
             std::function<void(std::string const&)> const& on_line)
         {
             std::string const prefix = child_line_prefix(area);
             std::vector<std::string> lines;
             std::string line;
-            char buffer[4096];
-            while (std::fgets(buffer, sizeof(buffer), out) != nullptr)
-            {
-                line += buffer;
-                if (line.empty() || line.back() != '\n')
-                    continue;
-                line.pop_back();
+
+            auto const take_line = [&]() {
                 if (!line.empty() && line.back() == '\r')
                     line.pop_back();
                 std::string::size_type const at = line.find(prefix);
@@ -91,6 +54,21 @@ namespace hpx_tune {
                         on_line(lines.back());
                 }
                 line.clear();
+            };
+
+            char buffer[4096];
+            while (true)
+            {
+                std::streamsize const n = out.read(buffer, sizeof(buffer));
+                if (n <= 0)
+                    break;
+                for (std::streamsize i = 0; i != n; ++i)
+                {
+                    if (buffer[i] == '\n')
+                        take_line();
+                    else
+                        line += buffer[i];
+                }
             }
             return lines;
         }
@@ -102,163 +80,60 @@ namespace hpx_tune {
                 area + " area: " + program);
         }
 
-#if defined(_WIN32)
-        // One argument as the C runtime's command line parser reads it back
-        // (CommandLineToArgvW's rules): in quotes if it is empty or has a
-        // blank or a quote, a quote escaped with a backslash, and the
-        // backslashes in front of a quote or of the closing quote doubled.
-        std::string quote_argument(std::string const& arg)
+        // a program without a directory is looked for on the PATH
+        std::string find_program(std::string const& program)
         {
-            if (!arg.empty() &&
-                arg.find_first_of(" \t\n\v\"") == std::string::npos)
-                return arg;
+            if (program.find_first_of("/\\") != std::string::npos)
+                return program;
+            std::string found = hpx::process::search_path(program);
+            return found.empty() ? program : found;
+        }
 
-            std::string result(1, '"');
-            std::size_t backslashes = 0;
-            for (char const c : arg)
+        // Starts the program exe with the given command line (an initializer
+        // of hpx::process::execute), collects the prefixed lines of its
+        // standard output and waits for it. Its standard error is the
+        // parent's.
+        template <typename CommandLine>
+        child_output run(std::string const& exe,
+            CommandLine const& command_line, std::string const& area,
+            std::function<void(std::string const&)> const& on_line,
+            std::string const& what)
+        {
+            hpx::process::pipe out = hpx::process::create_pipe();
+            std::optional<hpx::process::child> child;
             {
-                if (c == '\\')
+                // the child's end of the pipe, closed here once it has it
+                file_descriptor_sink const child_out(
+                    out.sink, file_descriptor::flags::close_handle);
+                try
                 {
-                    ++backslashes;
-                    continue;
+                    child.emplace(
+                        hpx::process::execute(hpx::process::run_exe(exe),
+                            command_line, hpx::process::bind_stdout(child_out),
+                            hpx::process::throw_on_error()));
                 }
-                if (c == '"')
-                    result.append(2 * backslashes + 1, '\\');
-                else
-                    result.append(backslashes, '\\');
-                backslashes = 0;
-                result += c;
-            }
-            result.append(2 * backslashes, '\\');
-            result += '"';
-            return result;
-        }
-
-        child_output run_program_windows(std::vector<std::string> const& argv,
-            std::string const& area,
-            std::function<void(std::string const&)> const& on_line)
-        {
-            std::string command_line;
-            for (std::string const& arg : argv)
-            {
-                if (!command_line.empty())
-                    command_line += ' ';
-                command_line += quote_argument(arg);
-            }
-
-            // the child writes into the pipe, the parent reads from it; only
-            // the child's end is inherited
-            SECURITY_ATTRIBUTES inherit{};
-            inherit.nLength = sizeof(inherit);
-            inherit.bInheritHandle = TRUE;
-            HANDLE read_end = nullptr;
-            HANDLE write_end = nullptr;
-            if (!CreatePipe(&read_end, &write_end, &inherit, 0) ||
-                !SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0))
-            {
-                cannot_start(area, argv.front());
-            }
-
-            STARTUPINFOA startup{};
-            startup.cb = sizeof(startup);
-            startup.dwFlags = STARTF_USESTDHANDLES;
-            startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-            startup.hStdOutput = write_end;
-            startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-
-            PROCESS_INFORMATION process{};
-            std::vector<char> writable(
-                command_line.begin(), command_line.end());
-            writable.push_back('\0');
-            BOOL const started =
-                CreateProcessA(nullptr, writable.data(), nullptr, nullptr, TRUE,
-                    0, nullptr, nullptr, &startup, &process);
-            CloseHandle(write_end);
-            if (!started)
-            {
-                CloseHandle(read_end);
-                cannot_start(area, argv.front());
-            }
-            CloseHandle(process.hThread);
-
-            // the read end as a FILE*, closed with it
-            int const fd = _open_osfhandle(
-                reinterpret_cast<intptr_t>(read_end), _O_RDONLY | _O_TEXT);
-            FILE* out = fd == -1 ? nullptr : _fdopen(fd, "r");
-            child_output output;
-            if (out != nullptr)
-            {
-                output.lines = collect_lines(out, area, on_line);
-                std::fclose(out);
-            }
-            else
-            {
-                if (fd != -1)
-                    _close(fd);
-                else
-                    CloseHandle(read_end);
-            }
-
-            WaitForSingleObject(process.hProcess, INFINITE);
-            DWORD code = 0;
-            GetExitCodeProcess(process.hProcess, &code);
-            CloseHandle(process.hProcess);
-            output.exit_code = static_cast<int>(code);
-            return output;
-        }
-#else
-        child_output run_program_posix(std::vector<std::string> const& argv,
-            std::string const& area,
-            std::function<void(std::string const&)> const& on_line)
-        {
-            int fds[2];
-            if (pipe(fds) != 0)
-                cannot_start(area, argv.front());
-
-            // the child's standard output is the pipe's write end
-            posix_spawn_file_actions_t actions;
-            posix_spawn_file_actions_init(&actions);
-            posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
-            posix_spawn_file_actions_addclose(&actions, fds[0]);
-            posix_spawn_file_actions_addclose(&actions, fds[1]);
-
-            std::vector<char*> args;
-            args.reserve(argv.size() + 1);
-            for (std::string const& arg : argv)
-                args.push_back(const_cast<char*>(arg.c_str()));
-            args.push_back(nullptr);
-
-            pid_t pid = 0;
-            int const spawned = posix_spawnp(
-                &pid, args[0], &actions, nullptr, args.data(), environ);
-            posix_spawn_file_actions_destroy(&actions);
-            close(fds[1]);
-            if (spawned != 0)
-            {
-                close(fds[0]);
-                cannot_start(area, argv.front());
+                catch (std::exception const&)
+                {
+                    file_descriptor_source const unread(
+                        out.source, file_descriptor::flags::close_handle);
+                    cannot_start(area, what);
+                }
             }
 
             child_output output;
-            FILE* out = fdopen(fds[0], "r");
-            if (out != nullptr)
-            {
-                output.lines = collect_lines(out, area, on_line);
-                std::fclose(out);
-            }
-            else
-            {
-                close(fds[0]);
-            }
+            output.lines =
+                collect_lines(file_descriptor_source(out.source,
+                                  file_descriptor::flags::close_handle),
+                    area, on_line);
 
-            int status = 0;
-            while (waitpid(pid, &status, 0) == -1)
-            {
-            }
-            output.exit_code = exit_code(status);
+            // on POSIX systems a child ended by a signal exits with 128 + the
+            // signal's number
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            std::optional<int> const code = hpx::process::wait_for_exit_for(
+                *child, std::chrono::hours(24 * 365), ec);
+            output.exit_code = code ? *code : -1;
             return output;
         }
-#endif
     }    // namespace
 
     std::string child_area(int argc, char* argv[])
@@ -298,14 +173,18 @@ namespace hpx_tune {
         std::string const& area,
         std::function<void(std::string const&)> const& on_line)
     {
-        FILE* pipe = open_pipe(command);
-        if (pipe == nullptr)
-            cannot_start(area, command);
-
-        child_output output;
-        output.lines = collect_lines(pipe, area, on_line);
-        output.exit_code = close_pipe(pipe);
-        return output;
+        std::string const shell =
+            hpx::filesystem::to_string(hpx::process::shell_path());
+#if defined(_WIN32)
+        // cmd.exe /s /c "..." runs what is between the first and the last
+        // quote as it is
+        return run(shell,
+            hpx::process::set_cmd_line("cmd.exe /s /c " + in_quotes(command)),
+            area, on_line, command);
+#else
+        std::vector<std::string> const args = {"sh", "-c", command};
+        return run(shell, hpx::process::set_args(args), area, on_line, command);
+#endif
     }
 
     child_output run_program(std::vector<std::string> const& argv,
@@ -314,11 +193,8 @@ namespace hpx_tune {
     {
         if (argv.empty())
             cannot_start(area, "(no program)");
-#if defined(_WIN32)
-        return run_program_windows(argv, area, on_line);
-#else
-        return run_program_posix(argv, area, on_line);
-#endif
+        return run(find_program(argv.front()), hpx::process::set_args(argv),
+            area, on_line, argv.front());
     }
 
     std::vector<std::string> child_arguments(
