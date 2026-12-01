@@ -1009,6 +1009,19 @@ if(HPX_WITH_THREAD_STEALING_COUNTS)
 endif()
 
 hpx_option(
+  HPX_WITH_THREAD_POOL_WATCHDOG
+  BOOL
+  "Enable building the thread pool watchdog, which samples the statistics of the thread pools at run time if hpx.thread_pool_watchdog.enable is set (default: ON)"
+  ON
+  CATEGORY "Thread Manager"
+  ADVANCED
+)
+
+if(HPX_WITH_THREAD_POOL_WATCHDOG)
+  hpx_add_config_define(HPX_HAVE_THREAD_POOL_WATCHDOG)
+endif()
+
+hpx_option(
   HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS
   BOOL
   "Chunk parallel loops based on the task size of the loop body by default, deriving default_parameters from task_size_chunk_size (default: OFF)"
