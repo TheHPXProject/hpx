@@ -46,11 +46,12 @@ namespace hpx::execution::experimental {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    // with_error: P3552 error yield value wrapper
+    // with_error: P3552 error yield value wrapper. co_yield with_error(e)
+    // completes the task with set_error(e), without throwing an exception.
     HPX_CXX_CORE_EXPORT template <typename Error>
     struct with_error
     {
-        using type = std::decay_t<Error>;
+        using type = std::remove_cvref_t<Error>;
         type error;
     };
 
