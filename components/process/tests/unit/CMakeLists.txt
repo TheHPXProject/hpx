@@ -8,7 +8,7 @@ set(tests)
 
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
 
-  set(tests ${tests} launch_connecting_locality)
+  set(tests ${tests} launch_connecting_locality redirect_std_streams)
   set(folder_name "Tests/Unit/Components/Process")
 
   # add executable needed for the launch_connecting_locality test
@@ -21,6 +21,10 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   )
 
   set(launch_connecting_locality_FLAGS DEPENDENCIES process_component)
+
+  # the child runs on the other locality, its streams are those of locality 0
+  set(redirect_std_streams_FLAGS DEPENDENCIES process_component)
+  set(redirect_std_streams_PARAMETERS LOCALITIES 2)
   set(launch_connecting_locality_PARAMETERS
       RUN_SERIAL --launch=$<TARGET_FILE:worker_connecting_locality>
       # Force use of the TCP parcelport

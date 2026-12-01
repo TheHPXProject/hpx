@@ -13,6 +13,7 @@
 #include <hpx/modules/process_local.hpp>
 
 #include <hpx/components/process/child.hpp>
+#include <hpx/components/process/redirect_streams.hpp>
 
 #include <cstdint>
 #include <optional>

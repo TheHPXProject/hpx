@@ -20,13 +20,15 @@ set(process_headers
     hpx/components/process/child.hpp
     hpx/components/process/export_definitions.hpp
     hpx/components/process/process.hpp
+    hpx/components/process/redirect_streams.hpp
     hpx/components/process/server/child.hpp
     hpx/components/process/wait_on_latch.hpp
     hpx/include/process.hpp
 )
 
-set(process_sources server/child_component.cpp launch_connecting_locality.cpp
-                    process.cpp
+set(process_sources
+    server/child_component.cpp launch_connecting_locality.cpp process.cpp
+    redirect_streams.cpp
 )
 
 add_hpx_component(

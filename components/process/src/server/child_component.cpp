@@ -33,6 +33,14 @@ namespace hpx::components::process::server {
     {
         int (*f)(hpx::process::child const&) =
             &hpx::process::wait_for_exit<hpx::process::child>;
-        return hpx::run_as_os_thread(f, std::ref(child_)).get();
+        int const exit_code = hpx::run_as_os_thread(f, std::ref(child_)).get();
+
+        // all of the child's redirected output has been written once its
+        // forwarding has ended (at the end of the pipe)
+        for (auto& forwarding : forwarding_)
+            forwarding.get();
+        forwarding_.clear();
+
+        return exit_code;
     }
 }    // namespace hpx::components::process::server

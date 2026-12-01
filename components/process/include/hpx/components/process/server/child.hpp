@@ -11,12 +11,14 @@
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/futures.hpp>
 
 #include <hpx/components/process/export_definitions.hpp>
 #include <hpx/modules/process_local.hpp>
 
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -26,10 +28,14 @@ namespace hpx::components::process::server {
     class HPX_PROCESS_EXPORT child : public component_base<child>
     {
     public:
+        // The initializers stay alive (and usable) after execute: the ones
+        // that redirect the child's output (see redirect_streams.hpp) hand
+        // over the forwarding they started, which wait_for_exit waits for.
         template <typename... Ts>
         explicit child(Ts&&... ts)
-          : child_(hpx::process::execute(HPX_FORWARD(Ts, ts)...))
+          : child_(hpx::process::execute(ts...))
         {
+            (collect_forwarding(ts), ...);
         }
 
         void terminate();
@@ -39,7 +45,18 @@ namespace hpx::components::process::server {
         HPX_DEFINE_COMPONENT_ACTION(child, wait_for_exit)
 
     private:
+        template <typename T>
+        void collect_forwarding(T const& t)
+        {
+            if constexpr (requires { t.forwarding(); })
+            {
+                if (hpx::future<void> f = t.forwarding(); f.valid())
+                    forwarding_.push_back(HPX_MOVE(f));
+            }
+        }
+
         hpx::process::child child_;
+        std::vector<hpx::future<void>> forwarding_;
     };
 }    // namespace hpx::components::process::server
 
