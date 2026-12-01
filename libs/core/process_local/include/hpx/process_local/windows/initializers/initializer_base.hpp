@@ -34,6 +34,24 @@ namespace hpx::process::windows::initializers {
         {
         }
     };
+
+    namespace detail {
+
+        // With STARTF_USESTDHANDLES the child gets all three standard handles
+        // of the startup info: the ones no bind_std* initializer set are
+        // those of this process.
+        template <typename StartupInfo>
+        void use_std_handles(StartupInfo& info)
+        {
+            if (info.hStdInput == nullptr)
+                info.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
+            if (info.hStdOutput == nullptr)
+                info.hStdOutput = ::GetStdHandle(STD_OUTPUT_HANDLE);
+            if (info.hStdError == nullptr)
+                info.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
+            info.dwFlags |= STARTF_USESTDHANDLES;
+        }
+    }    // namespace detail
 }    // namespace hpx::process::windows::initializers
 
 #endif

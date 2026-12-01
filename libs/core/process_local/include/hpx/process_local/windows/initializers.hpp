@@ -11,9 +11,9 @@
 
 #pragma once
 
-// #include <hpx/process_local/windows/initializers/bind_stderr.hpp>
-// #include <hpx/process_local/windows/initializers/bind_stdin.hpp>
-// #include <hpx/process_local/windows/initializers/bind_stdout.hpp>
+#include <hpx/process_local/windows/initializers/bind_stderr.hpp>
+#include <hpx/process_local/windows/initializers/bind_stdin.hpp>
+#include <hpx/process_local/windows/initializers/bind_stdout.hpp>
 #include <hpx/process_local/windows/initializers/close_stderr.hpp>
 #include <hpx/process_local/windows/initializers/close_stdin.hpp>
 #include <hpx/process_local/windows/initializers/close_stdout.hpp>

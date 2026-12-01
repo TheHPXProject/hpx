@@ -18,7 +18,7 @@
 
 #include <hpx/process_local/windows/initializers/initializer_base.hpp>
 
-namespace hpx::process::posix::initializers {
+namespace hpx::process::windows::initializers {
 
     HPX_CXX_CORE_EXPORT class bind_stdout : public initializer_base
     {
@@ -33,14 +33,14 @@ namespace hpx::process::posix::initializers {
         {
             ::SetHandleInformation(
                 sink_.handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+            detail::use_std_handles(e.startup_info);
             e.startup_info.hStdOutput = sink_.handle();
-            e.startup_info.dwFlags |= STARTF_USESTDHANDLES;
             e.inherit_handles = true;
         }
 
     private:
         hpx::iostream::file_descriptor_sink sink_;
     };
-}    // namespace hpx::process::posix::initializers
+}    // namespace hpx::process::windows::initializers
 
 #endif

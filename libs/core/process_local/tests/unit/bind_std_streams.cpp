@@ -1,0 +1,103 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// hpx::process::bind_stdin, bind_stdout and bind_stderr: the standard streams
+// of a child process connected to pipes of this one. The child is this
+// program, started with --echo: it reads a line from its standard input and
+// writes it to its standard output and its standard error, with a prefix.
+
+#include <hpx/modules/iostream.hpp>
+#include <hpx/modules/prefix.hpp>
+#include <hpx/modules/process_local.hpp>
+#include <hpx/modules/testing.hpp>
+
+#include <cstring>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace {
+
+    using hpx::iostream::file_descriptor;
+    using hpx::iostream::file_descriptor_sink;
+    using hpx::iostream::file_descriptor_source;
+
+    constexpr char const* echo_option = "--echo";
+
+    // everything until the end of the pipe (the child closed its end)
+    std::string read_all(file_descriptor_source const& source)
+    {
+        std::string result;
+        char buffer[256];
+        while (true)
+        {
+            std::streamsize const n = source.read(buffer, sizeof(buffer));
+            if (n <= 0)
+                break;
+            result.append(buffer, static_cast<std::size_t>(n));
+        }
+        return result;
+    }
+}    // namespace
+
+int main(int argc, char* argv[])
+{
+    // the child
+    if (argc > 1 && std::strcmp(argv[1], echo_option) == 0)
+    {
+        std::string line;
+        std::getline(std::cin, line);
+        std::cout << "out:" << line << std::endl;
+        std::cerr << "err:" << line << std::endl;
+        return 0;
+    }
+
+    std::string const exe = hpx::util::get_executable_filename(argv[0]);
+    std::vector<std::string> const args = {exe, echo_option};
+
+    hpx::process::pipe in = hpx::process::create_pipe();
+    hpx::process::pipe out = hpx::process::create_pipe();
+    hpx::process::pipe err = hpx::process::create_pipe();
+
+    std::optional<hpx::process::child> child;
+    {
+        // the child's ends, closed here once the child has them
+        file_descriptor_source child_in(
+            in.source, file_descriptor::flags::close_handle);
+        file_descriptor_sink child_out(
+            out.sink, file_descriptor::flags::close_handle);
+        file_descriptor_sink child_err(
+            err.sink, file_descriptor::flags::close_handle);
+
+        child.emplace(hpx::process::execute(hpx::process::run_exe(exe),
+            hpx::process::set_args(args), hpx::process::bind_stdin(child_in),
+            hpx::process::bind_stdout(child_out),
+            hpx::process::bind_stderr(child_err),
+            hpx::process::throw_on_error()));
+    }
+
+    {
+        // one line for the child, then the end of its input
+        file_descriptor_sink to_child(
+            in.sink, file_descriptor::flags::close_handle);
+        std::string const line = "hello\n";
+        to_child.write(line.data(), static_cast<std::streamsize>(line.size()));
+    }
+
+    std::string const from_out = read_all(file_descriptor_source(
+        out.source, file_descriptor::flags::close_handle));
+    std::string const from_err = read_all(file_descriptor_source(
+        err.source, file_descriptor::flags::close_handle));
+
+    HPX_TEST_EQ(hpx::process::wait_for_exit(*child), 0);
+
+    // line ends may be \r\n on Windows
+    HPX_TEST_EQ(from_out.rfind("out:hello", 0), std::size_t(0));
+    HPX_TEST_EQ(from_err.rfind("err:hello", 0), std::size_t(0));
+
+    return hpx::util::report_errors();
+}

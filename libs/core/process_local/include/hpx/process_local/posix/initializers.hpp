@@ -11,10 +11,10 @@
 
 #pragma once
 
-// #include <hpx/process_local/posix/initializers/bind_fd.hpp>
-// #include <hpx/process_local/posix/initializers/bind_stderr.hpp>
-// #include <hpx/process_local/posix/initializers/bind_stdin.hpp>
-// #include <hpx/process_local/posix/initializers/bind_stdout.hpp>
+#include <hpx/process_local/posix/initializers/bind_fd.hpp>
+#include <hpx/process_local/posix/initializers/bind_stderr.hpp>
+#include <hpx/process_local/posix/initializers/bind_stdin.hpp>
+#include <hpx/process_local/posix/initializers/bind_stdout.hpp>
 #include <hpx/process_local/posix/initializers/close_fd.hpp>
 #include <hpx/process_local/posix/initializers/close_fds.hpp>
 #include <hpx/process_local/posix/initializers/close_fds_if.hpp>
