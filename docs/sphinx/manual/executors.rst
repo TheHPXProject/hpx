@@ -40,7 +40,7 @@ API.
 Main Executors in |hpx|
 =======================
 
-|hpx| provides multiple executors. Below are three of the most commonly used:
+|hpx| provides multiple executors. Below are some of the most commonly used:
 
 Parallel Executor
 -----------------
@@ -83,6 +83,116 @@ Fork-Join Executor
     std::vector<int> data(100, 1);
 
     hpx::execution::experimental::fork_join_executor exec;
+
+    hpx::for_each(
+        hpx::execution::par.on(exec),
+        data.begin(), data.end(),
+        [](int &x) {
+            x += 1;
+        }
+    );
+
+Suspending Fork-Join Executor
+-----------------------------
+
+* Does the same job as the fork-join executor, but its waiting threads spin
+  only for a short time (the spin duration, 20 microseconds by default) and
+  then suspend until the next parallel region starts or the current one has
+  finished.
+* Other work can run on the cores of an idle executor, and idle cores can go
+  to sleep.
+* Constexpr default constructible; the worker threads are created on first
+  use. Copies made on an HPX thread share the worker threads of the original.
+* The calling thread takes part in the parallel regions if it runs on one of
+  the executor's PUs; otherwise it suspends until the region has finished.
+* A region wakes at most one worker thread per index, so a loop that the
+  executor parameters (for instance ``task_size_chunk_size``) give few cores
+  and chunks wakes only that many. ``sync_execute`` runs a single task on the
+  calling thread; the parallel algorithms use it for a loop that gets one
+  core and one chunk.
+
+.. code-block:: c++
+
+    #include <hpx/execution.hpp>
+    #include <hpx/algorithm.hpp>
+
+    std::vector<int> data(100, 1);
+
+    hpx::execution::experimental::suspending_fork_join_executor exec;
+
+    hpx::for_each(
+        hpx::execution::par.on(exec),
+        data.begin(), data.end(),
+        [](int &x) {
+            x += 1;
+        }
+    );
+
+A ``suspending_fork_join_executor`` can't be used from several threads at the
+same time or from inside one of its own parallel regions (nested
+parallelism). ``shared_suspending_fork_join_executor`` can:
+
+* All ``shared_suspending_fork_join_executor`` objects with the same
+  configuration (priority, stack size, loop schedule and spin duration) share
+  one set of worker threads per thread pool. It is created when an |hpx|
+  thread of the pool uses such an executor first, and stopped when the
+  runtime starts to shut down.
+* A parallel region runs on these worker threads if they are free. If they are
+  busy, because they run a region for another thread or because the region is
+  started from inside one of their regions, the region runs through a
+  ``parallel_executor`` instead: one task for each worker thread of the pool,
+  each with a contiguous range of the indices. The same happens if the calling
+  thread is not an |hpx| thread, and once the worker threads were stopped.
+* Exceptions are reported by whichever executor ran the region: the first
+  exception from the worker threads, or an ``hpx::exception_list`` from the
+  ``parallel_executor``.
+* As with ``suspending_fork_join_executor``, asynchronous calls
+  (``bulk_async_execute``, ``async_invoke``) run the region before they
+  return a ready future.
+* Single tasks (``sync_execute``, ``async_execute``, ``then_execute``,
+  ``post``) and continuations (``bulk_then_execute``) run as a
+  ``parallel_executor`` runs them.
+* ``with_processing_units_count`` and ``with_first_core`` limit the regions
+  to the given number of worker threads, starting at the given one; the
+  other worker threads are not woken. ``with_priority`` and
+  ``with_stacksize`` select the shared worker threads with that priority or
+  stack size.
+* The properties (also ``with_hint`` and ``with_annotation``) apply as well
+  to the ``parallel_executor`` that runs the single tasks, the
+  continuations and the regions that fall back, and that a task policy uses
+  (see below). The worker threads get the priority ``bound`` if the
+  priority is ``default_`` (as it is by default), so that they stay on their
+  cores, while the tasks of the ``parallel_executor`` can be stolen.
+* A hint with ``thread_sharing_hint::do_not_combine_tasks`` says that the
+  iterations depend on each other: each iteration then runs as a task of its
+  own on the ``parallel_executor``. The algorithms that need a task for each
+  of their parts (the uninitialized algorithms, ``spmd_block``) use the
+  ``parallel_executor`` right away.
+* Copies never own worker threads, so the executor can be a ``constexpr``
+  variable. Its configuration can be serialized, for instance as the
+  executor of a policy sent to another locality.
+
+If |hpx| is configured with
+``HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=ON`` (default: ``OFF``),
+``shared_suspending_fork_join_executor`` is the executor of the parallel
+execution policies ``par`` and ``par_unseq``, instead of
+``parallel_executor``. The task policies ``par(task)`` and
+``par_unseq(task)`` keep using ``parallel_executor``: they run an algorithm
+asynchronously, which the worker threads of a fork-join executor can't do.
+For the same reason, mapping a policy with a
+``shared_suspending_fork_join_executor`` to a task policy (``to_task``, as in
+``par(task)`` or ``par.on(exec)(task)``) gives it a ``parallel_executor``.
+
+.. code-block:: c++
+
+    #include <hpx/execution.hpp>
+    #include <hpx/algorithm.hpp>
+
+    std::vector<int> data(100, 1);
+
+    // can be used by any number of threads, also from inside the loop body
+    constexpr hpx::execution::experimental::shared_suspending_fork_join_executor
+        exec;
 
     hpx::for_each(
         hpx::execution::par.on(exec),
@@ -696,6 +806,57 @@ instead of being spread over all cores:
                      hpx::execution::experimental::task_size_chunk_size()),
        v.begin(), v.end(), hpx::nano_task([](int& i) { ++i; }));
 
+A size stands for a range of run times a hundred times wide: a loop body of a
+quarter of a nanosecond is nano, and so is one of 30 nanoseconds.
+``hpx::timed_task(f, time)`` gives a function the run time of one of its calls
+instead, as any ``std::chrono`` duration, also one below a nanosecond
+(``hpx::chrono::picoseconds``). The function has the size its time falls into,
+so the scheduler sees a size as before, and ``task_size_chunk_size`` takes the
+time itself as the run time of one iteration. For a loop body the time is that
+of one element of the loop, whatever the execution policy.
+``hpx::traits::get_task_time`` reads the time, which is zero for a function
+that gives none:
+
+.. code-block:: c++
+
+   // adding two doubles takes about a quarter of a nanosecond
+   hpx::transform(hpx::execution::par.with(
+                      hpx::execution::experimental::task_size_chunk_size()),
+       a.begin(), a.end(), b.begin(), c.begin(),
+       hpx::timed_task([](double x, double y) { return x + y; },
+           std::chrono::duration<double, std::nano>(0.25)));
+
+The algorithms give the operations of the library that do little more than
+move their operands the run time of the bytes they read and write, at
+``hpx.task_size_chunk_size.copy_bytes_per_ns`` (16 bytes in a nanosecond by
+default, each byte read and written, so copying a double takes half a
+nanosecond): copying and moving trivially copyable elements, ``fill``,
+``iota``, ``swap_ranges`` and ``reverse`` on builtin elements, and the builtin
+arithmetic function objects (``std::plus``, ``std::minus``,
+``std::multiplies``, ``std::negate`` and the bitwise ones) and comparisons
+(``std::less``, ``std::equal_to`` and the like, also those of ``std::ranges``
+and ``hpx::ranges``) called with builtin elements, counting the elements an
+algorithm reads and, for ``transform``, ``adjacent_difference`` and
+``merge``, the element it writes: adding two doubles into a third takes three
+quarters of a nanosecond, comparing two chars an eighth of the time of
+comparing two doubles. An algorithm whose work for an element costs more
+than its bytes multiplies them by a factor measured on one core: 1.5 for
+``count``, ``find``, ``replace`` and ``reduce``, 3 for ``remove``, 4 for
+``unique``, 6 for ``merge`` and 8 for ``minmax_element`` (whose comparisons
+decide what to do with an element, a branch that mispredicts on unordered
+data). Consecutive loops over the same data are then sized alike. Logical operations, ``std::divides`` and ``std::modulus`` stay nano.
+
+How fast a core moves data depends on where the data is. With the entries
+``copy_bytes_per_ns_l1`` to ``copy_bytes_per_ns_memory`` of
+``hpx.task_size_chunk_size`` (see :ref:`ini_hpx_task_size_chunk_size`),
+``task_size_chunk_size`` takes the rate from the loop's footprint: the rate of
+the last cache (``hpx::threads::topology::get_cache_info``) if the whole
+loop's data fits it, else that of memory, whatever cores the loop runs on. The
+caches a core has to itself hold its share of the data only if the same core
+touched it last, so their rates are not used. A time given with
+``hpx::timed_task`` is used as it is. ``hpx_tune`` measures these rates for a
+machine (see :ref:`hpx_tune_memory`).
+
 By default, ``task_size_chunk_size`` makes chunks of at least 2.5
 microseconds and gives each core 8 of them. Values given to its
 constructor replace these defaults for one loop, the configuration entries
@@ -705,6 +866,38 @@ constructor replace these defaults for one loop, the configuration entries
 ``task_size_chunk_size_sweep_test`` measures loops of different sizes with
 many pairs of these values and prints the pair that suits a machine best, in
 the form of these configuration entries.
+
+The default minimal run time suits ``parallel_executor``, which starts a task
+and a future for each chunk. An executor that starts chunks with less
+overhead can ask for a minimal run time of its own
+(``hpx::execution::experimental::get_chunking_costs``, which also gives what
+running a loop on more cores costs on the executor), which replaces the
+default for its loops (a value given to the constructor still wins). The
+executors of |hpx| ask for the value configured with
+``hpx.task_size_chunk_size.<executor>.min_chunk_time_us``, or for one number
+of worker threads with
+``hpx.task_size_chunk_size.<executor>.<pool size>.min_chunk_time_us``, where
+``<executor>`` is ``parallel`` for ``parallel_executor``, ``fork_join`` for
+``fork_join_executor`` and ``suspending_fork_join`` for
+``suspending_fork_join_executor`` and
+``shared_suspending_fork_join_executor`` (which asks the
+``parallel_executor`` it runs a loop through while its shared instance runs
+another one):
+
+.. code-block:: ini
+
+   [hpx.task_size_chunk_size.fork_join]
+   min_chunk_time_us = 0.5
+
+   [hpx.task_size_chunk_size.fork_join.32]
+   min_chunk_time_us = 0.8
+
+Without such an entry, the executor's loops use the default. ``hpx_tune``
+measures these values, and the costs of a core and of starting the cores, for
+each executor and pool size of a machine (see :ref:`hpx_tune_chunk`). These
+entries are not predefined, so on the command line (``--hpx:ini``) they need a ``!``
+after the key, for instance
+``--hpx:ini=hpx.task_size_chunk_size.fork_join.min_chunk_time_us!=0.5``.
 
 If |hpx| is configured with ``HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=ON``, the
 default executor parameters (``default_parameters``, used by ``par`` and by
@@ -753,7 +946,9 @@ Wrappers forward the size of the function they wrap. The ones |hpx| provides
 the parallel algorithms create around their loop bodies, for instance) do. A
 wrapper of your own can do the same by specializing
 ``hpx::traits::get_task_size``, the same way wrappers forward annotations with
-``hpx::traits::get_function_annotation``. It derives from the specialization
+``hpx::traits::get_function_annotation``; a time given with
+``hpx::timed_task`` is forwarded by specializing ``hpx::traits::get_task_time``
+the same way. It derives from the specialization
 for the wrapped function, which gives it ``value``, and forwards ``call``:
 
 .. code-block:: c++

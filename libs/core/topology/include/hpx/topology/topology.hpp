@@ -98,6 +98,24 @@ namespace hpx::threads {
 
 #include <hpx/config/warnings_prefix.hpp>
 
+    /// The cache of one level above a processing unit (see
+    /// topology::get_cache_info).
+    HPX_CXX_CORE_EXPORT struct cache_info
+    {
+        /// The size of the cache in bytes, 0 if the processing unit has no
+        /// cache of the level.
+        std::size_t size = 0;
+
+        /// The size of a cache line in bytes.
+        std::size_t line_size = 0;
+
+        /// The number of cores that share the cache.
+        std::size_t cores = 0;
+
+        /// The number of processing units that share the cache.
+        std::size_t pus = 0;
+    };
+
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT topology
     {
         topology();
@@ -266,6 +284,34 @@ namespace hpx::threads {
         /// \brief Return the number of available hardware processing units
         std::size_t get_number_of_pus() const noexcept;
 
+        /// \brief Return the model of the processor as the operating system
+        ///        reports it (hwloc's CPUModel of the first package, or of
+        ///        the machine; on Windows, where hwloc has none, the
+        ///        registry's name of the first processor; on Linux without
+        ///        a model name, as on aarch64, /proc/cpuinfo's implementer
+        ///        and the parts of all cores, for instance "implementer 0x41
+        ///        part 0xd85 0xd87"), empty if it is not known
+        std::string get_cpu_model() const;
+
+        /// \brief Return the name of this host, empty if it is not known
+        std::string get_host_name() const;
+
+        /// \brief Return the name of the operating system (for instance
+        ///        "Linux" or "Windows"), empty if it is not known
+        std::string get_os_name() const;
+
+        /// \brief Return the release of the operating system (on Linux the
+        ///        kernel's release), empty if it is not known
+        std::string get_os_release() const;
+
+        /// \brief Return the version of the operating system (on Linux the
+        ///        kernel's build), empty if it is not known
+        std::string get_os_version() const;
+
+        /// \brief Return the architecture of the machine (for instance
+        ///        "x86_64" or "aarch64"), empty if it is not known
+        std::string get_architecture() const;
+
         /// \brief Return number of cores in given numa domain
         std::size_t get_number_of_numa_node_cores(std::size_t numa) const;
 
@@ -292,6 +338,19 @@ namespace hpx::threads {
 
         /// Return the size of the cache associated with the given mask.
         std::size_t get_cache_size(mask_cref_type mask, int level) const;
+
+        /// Return the cache of the given level (1 to 5; level 1 is the data
+        /// or unified L1, not the instruction cache) above the given
+        /// processing unit: its size, the size of its lines, and the number
+        /// of cores and processing units that share it, so that a core's
+        /// share of a cache is its size divided by its cores. All members
+        /// are 0 if the processing unit has no cache of the level, or if the
+        /// level or the processing unit don't exist.
+        ///
+        /// \param num_pu [in] The number of the processing unit (as for
+        ///               get_pu_number).
+        /// \param level  [in] The level of the cache, 1 to 5.
+        cache_info get_cache_info(std::size_t num_pu, int level) const;
 
         mask_type get_cpubind_mask(error_code& ec = throws) const;
         mask_type get_cpubind_mask(

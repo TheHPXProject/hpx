@@ -105,6 +105,11 @@ default has to be specified. Therefore ``$[section.key]`` refers to the property
 ``section.key``. If the property ``section.key`` is not set or empty, the overall
 expression will evaluate to an empty string.
 
+To write a literal ``${`` or ``$[`` in a property value, double the ``$``:
+``$${FOO}`` reads as ``${FOO}`` and ``$$[section.key]`` as ``$[section.key]``,
+and neither is expanded. Any other ``$``, including a ``$$`` that is not
+followed by ``{`` or ``[``, is taken as it is.
+
 .. note::
 
    Any property ``$[section.key:default]`` is evaluated whenever it is queried
@@ -183,6 +188,7 @@ The |hpx| configuration section
    max_background_threads = ${HPX_MAX_BACKGROUND_THREADS:$[hpx.os_threads]}
    max_idle_loop_count = ${HPX_MAX_IDLE_LOOP_COUNT:<hpx_idle_loop_count_max>}
    max_busy_loop_count = ${HPX_MAX_BUSY_LOOP_COUNT:<hpx_busy_loop_count_max>}
+   fast_idle_cap_time = ${HPX_FAST_IDLE_CAP_TIME:0}
    max_idle_backoff_time = ${HPX_MAX_IDLE_BACKOFF_TIME:<hpx_idle_backoff_time_max>}
    min_idle_backoff_time = ${HPX_MIN_IDLE_BACKOFF_TIME:<hpx_idle_backoff_time_min>}
    idle_backoff_steal_check_interval = ${HPX_IDLE_BACKOFF_STEAL_CHECK_INTERVAL:<hpx_idle_backoff_steal_check_interval>}
@@ -296,6 +302,26 @@ The |hpx| configuration section
        before it does background work in between, see
        :ref:`thread_scheduler_background_work`. By default this is defined by
        the preprocessor constant ``HPX_BUSY_LOOP_COUNT_MAX`` (``2000``).
+   * * ``hpx.fast_idle_cap_time``
+     * This setting caps, in fast idle mode, the time (in microseconds) an
+       idle worker thread keeps polling the queues before its next idle
+       backoff step. Without it a worker polls for a fixed number of rounds
+       (``hpx.max_idle_loop_count / 1024`` per empty round, about 1024
+       rounds); a round gets slower when many worker threads are awake, so
+       on some machines the workers can stay in a state where most of them
+       keep polling. With the cap set, a worker measures its rate of rounds
+       (one clock read before and one after each backoff step, none while
+       polling) and sets the rounds before its next step from that rate so
+       that they take about this time: fewer rounds if they are slow, the
+       full count if they are fast, and at least eight. The time is a
+       target, not a deadline: the rounds are counted, not timed, the
+       first run after the start has no measured rate and runs the full
+       count, and each later run takes its rate from the run before. A
+       useful value lies above the time the rounds before a step take with
+       few workers awake and below the time they take with most awake; it
+       depends on the machine and the size of the pool. ``0``, the default,
+       disables the cap. See
+       :ref:`thread_scheduler_idle_backoff`.
    * * ``hpx.max_idle_backoff_time``
      * This setting defines the maximum time (in microseconds) for a worker
        thread to sleep after being idle for ``hpx.max_idle_loop_count``
@@ -543,6 +569,92 @@ their defaults the scheduler decides like the local priority scheduler (see
      * If ``1``, a worker thread woken up by new work may steal once without
        the early minima (see :ref:`thread_scheduler_pending_steal`).
 
+The ``hpx.idle_tuning`` configuration section
+..............................................
+
+The entries of this section give the idle settings of a thread pool by its
+scheduler, the scheduler's tuner and the pool's number of worker threads, for
+instance values measured for a machine by ``hpx_tune`` (see :ref:`hpx_tune`).
+A pool takes the entries of
+``hpx.idle_tuning.<scheduler>.<tuner>.<number of workers>``, else those of
+``hpx.idle_tuning.<scheduler>.<tuner>``, else ``hpx.max_idle_backoff_time``,
+``hpx.min_idle_backoff_time`` and ``hpx.fast_idle_cap_time``, setting by
+setting. The scheduler is named as
+:option:`--hpx:queuing` names it; the tuner is ``hpx.scheduler_tuner`` for the
+``local-priority-tuned-fifo`` scheduler and ``none`` for all others. The
+section is empty by default, so that every pool uses the plain settings. Values
+that are not a number or are negative are ignored. The entries are usually
+given in a configuration file (:option:`--hpx:config`); on the command line
+they are new entries and need the ``!`` that forces one, for instance
+``--hpx:ini=hpx.idle_tuning.local-priority-fifo.none.min_idle_backoff_time!=60``.
+
+.. code-block:: ini
+
+   [hpx.idle_tuning.local-priority-fifo.none]
+   max_idle_backoff_time = 1000
+   min_idle_backoff_time = 50
+
+   [hpx.idle_tuning.local-priority-fifo.none.32]
+   min_idle_backoff_time = 60
+
+.. _ini_hpx_idle_tuning:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.idle_tuning.<scheduler>.<tuner>[.<number of workers>].max_idle_backoff_time``
+     * The value of this property replaces ``hpx.max_idle_backoff_time`` for the
+       pools it applies to.
+   * * ``hpx.idle_tuning.<scheduler>.<tuner>[.<number of workers>].min_idle_backoff_time``
+     * The value of this property replaces ``hpx.min_idle_backoff_time`` for the
+       pools it applies to.
+   * * ``hpx.idle_tuning.<scheduler>.<tuner>[.<number of workers>].fast_idle_cap_time``
+     * The value of this property replaces ``hpx.fast_idle_cap_time`` for the
+       pools it applies to.
+
+The ``hpx.tuning`` configuration section
+........................................
+
+A file of tuned settings written by ``hpx_tune`` (see :ref:`hpx_tune`) records
+what it was measured on in its section ``[hpx.tuning.fingerprint]``: the
+processor, the numbers of sockets, NUMA domains, cores and processing units,
+the operating system, the version and build of |hpx|, the compiler, and the
+versions of the libraries |hpx| uses (Boost, hwloc, MPI, ...). At startup
+locality 0 compares these entries with the host it runs on, once for the
+application, except the commit and build type of |hpx| and the compiler's full
+version, which only ``hpx_tune --check`` compares (a rebuild of the same
+version of |hpx|, or with a patch release of the compiler, keeps the
+settings), and the host's name, which is recorded for information only; a
+library is compared only where both the file and the host have it. If any of
+them differs, it prints a warning to the standard error stream that lists the
+differences, and uses the settings anyway. The file also records the version
+of its format in ``hpx.tuning.file_version``.
+
+.. code-block:: ini
+
+   [hpx.tuning]
+   check_fingerprint = 1
+
+.. _ini_hpx_tuning:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.tuning.check_fingerprint``
+     * If ``0``, the runtime doesn't compare a configuration's
+       ``[hpx.tuning.fingerprint]`` with the host. The default is ``1``.
+   * * ``hpx.tuning.file_version``
+     * The version of the format of a file of tuned settings, written by
+       ``hpx_tune``. If it is newer than this version of |hpx| knows, the
+       runtime prints a warning at startup (on locality 0) and ignores what it
+       doesn't know of the file. A file of tuned settings sets it; it has no
+       default.
+   * * ``hpx.tuning.fingerprint.<entry>``
+     * What the tuned settings were measured on, written by ``hpx_tune``, one
+       entry each (``cpu_model``, ``cores``, ``hpx_version`` and others).
+
 The ``hpx.thread_queue`` configuration section
 ..............................................
 
@@ -656,8 +768,10 @@ The ``hpx.task_size_chunk_size`` configuration section
 The entries of this section replace the defaults of the executor parameters
 ``hpx::execution::experimental::task_size_chunk_size``, see
 :ref:`task_sizes`, for instance with the values the benchmark
-``task_size_chunk_size_sweep_test`` prints for a machine. They are empty by
-default, which stands for the defaults compiled into |hpx|.
+``task_size_chunk_size_sweep_test`` prints for a machine, or with those
+``hpx_tune`` measures for it (see :ref:`hpx_tune_chunk` and
+:ref:`hpx_tune_memory`). They are empty by default, which stands for the
+defaults compiled into |hpx|.
 
 .. code-block:: ini
 
@@ -665,6 +779,13 @@ default, which stands for the defaults compiled into |hpx|.
    min_chunk_time_us = ${HPX_TASK_SIZE_CHUNK_SIZE_MIN_CHUNK_TIME_US}
    chunks_per_core = ${HPX_TASK_SIZE_CHUNK_SIZE_CHUNKS_PER_CORE}
    copy_bytes_per_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS}
+   copy_bytes_per_ns_l1 = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L1}
+   copy_bytes_per_ns_l2 = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L2}
+   copy_bytes_per_ns_l3 = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L3}
+   copy_bytes_per_ns_memory = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_MEMORY}
+   min_iteration_time_ps = ${HPX_TASK_SIZE_CHUNK_SIZE_MIN_ITERATION_TIME_PS}
+   core_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CORE_COST_NS}
+   start_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_START_COST_NS}
 
 .. _ini_hpx_task_size_chunk_size:
 
@@ -680,10 +801,80 @@ default, which stands for the defaults compiled into |hpx|.
        for load balancing, from ``1`` up to ``1024``. The default is ``8``.
    * * ``hpx.task_size_chunk_size.copy_bytes_per_ns``
      * The value of this property defines the number of bytes a core copies in
-       a nanosecond, from ``1`` up to ``4096``. The algorithms that copy or
-       move trivially copyable elements without calling a function derive the
-       task size of a chunk from it. The default is ``16``, about the rate for
-       data that is not in the caches.
+       a nanosecond, from ``1`` up to ``4096``, each byte read and written. The
+       algorithms that copy, move, fill, swap or reverse builtin elements, and
+       those that call a builtin arithmetic function object or comparison
+       (``std::plus``, ``std::less`` and the like) on them, derive the run time of an iteration from it, from
+       the bytes the iteration reads and writes (see :ref:`task_sizes`). The
+       default is ``16``, about the rate for data that is not in the caches.
+   * * ``hpx.task_size_chunk_size.copy_bytes_per_ns_l1``,
+       ``hpx.task_size_chunk_size.copy_bytes_per_ns_l2``,
+       ``hpx.task_size_chunk_size.copy_bytes_per_ns_l3``
+     * The value of each of these properties defines the number of bytes a
+       core copies in a nanosecond, from ``1`` up to ``4096``, if the data
+       is in the cache of that level. The run time of a loop takes the rate
+       of the last level (the cache above the first processing unit, if more
+       than one core shares it) if the whole loop's data fits that cache.
+       The rates of the levels a core has to itself (``_l1`` and ``_l2`` on
+       most machines) are accepted but not used: a loop's data is in them
+       only if the same cores touched it last, which a loop doesn't know, and
+       with their rate a loop over data that other cores wrote would run on
+       too few cores. Empty by default: such data is copied at
+       ``copy_bytes_per_ns``.
+   * * ``hpx.task_size_chunk_size.copy_bytes_per_ns_memory``
+     * The value of this property defines the number of bytes a core copies in
+       a nanosecond, from ``1`` up to ``4096``, if the whole loop's data
+       doesn't fit the last cache. Empty by default: such data is copied at
+       ``copy_bytes_per_ns``. Without this entry and the one of the last
+       level, ``copy_bytes_per_ns`` is the rate for all data.
+   * * ``hpx.task_size_chunk_size.min_iteration_time_ps``
+     * The value of this property defines the minimal run time, in
+       picoseconds, up to ``1000000``, of an iteration that calls a builtin
+       arithmetic function object or comparison on the elements it reads and
+       writes, whatever the time of its bytes (a loop over chars is not
+       faster than one cycle per element). Empty by default: an iteration has
+       the run time of its bytes.
+   * * ``hpx.task_size_chunk_size.core_cost_ns``
+     * The value of this property defines what each core a loop runs on
+       costs it, in nanoseconds, up to ``1000000``. If it is set, a loop runs
+       on as many cores as the square root of its run time on one core over
+       this cost (up to all of them); the minimal run time of a chunk then
+       only limits the size of the chunks. Empty by default: a loop gets a
+       core for each ``chunks_per_core`` chunks of the minimal run time.
+   * * ``hpx.task_size_chunk_size.start_cost_ns``
+     * The value of this property defines what starting the cores of a loop
+       costs it (waking the workers, starting the parallel region), in
+       nanoseconds, up to ``1000000``. A loop whose run time on one core is
+       shorter runs on the calling thread. Empty by default: no such limit.
+   * * ``hpx.task_size_chunk_size.<executor>.min_chunk_time_us``
+     * The value of this property defines the minimal run time of a chunk, in
+       microseconds, for the loops of one executor, in place of
+       ``hpx.task_size_chunk_size.min_chunk_time_us``. ``<executor>`` is
+       ``parallel`` for ``parallel_executor``, ``fork_join`` for
+       ``fork_join_executor`` and ``suspending_fork_join`` for
+       ``suspending_fork_join_executor`` and
+       ``shared_suspending_fork_join_executor`` (which uses the entries of
+       ``parallel`` for the loops it runs through a ``parallel_executor``,
+       while its shared instance runs another loop). Not set by default.
+   * * ``hpx.task_size_chunk_size.<executor>.<pool size>.min_chunk_time_us``
+     * The value of this property defines the minimal run time of a chunk, in
+       microseconds, for the loops of one executor that runs on ``<pool size>``
+       worker threads, in place of the entry above. Not set by default.
+   * * ``hpx.task_size_chunk_size.<executor>.core_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.start_cost_ns``
+     * The values of these properties define the cost of a core and the cost
+       of starting the cores, in nanoseconds, for the loops of one executor
+       (with the names of ``<executor>.min_chunk_time_us``), in place of
+       ``hpx.task_size_chunk_size.core_cost_ns`` and
+       ``hpx.task_size_chunk_size.start_cost_ns``. Both depend on the
+       executor, the number of its worker threads and the operating system;
+       ``hpx_tune`` measures them (see :ref:`hpx_tune_chunk`). Not set by
+       default.
+   * * ``hpx.task_size_chunk_size.<executor>.<pool size>.core_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``
+     * The values of these properties define the same costs for one executor
+       that runs on ``<pool size>`` worker threads, in place of the entries
+       above. Not set by default.
 
 The ``hpx.components`` configuration section
 ............................................
@@ -759,7 +950,11 @@ The ``hpx.parcel`` configuration section
     zero_copy_optimization = ${HPX_PARCEL_ZERO_COPY_OPTIMIZATION:$[hpx.parcel.array_optimization]}
     zero_copy_receive_optimization = ${HPX_PARCEL_ZERO_COPY_RECEIVE_OPTIMIZATION:$[hpx.parcel.array_optimization]}
     async_serialization = ${HPX_PARCEL_ASYNC_SERIALIZATION:1}
+    fast_path = ${HPX_PARCEL_FAST_PATH:0}
     message_handlers = ${HPX_PARCEL_MESSAGE_HANDLERS:0}
+    device_conduit = ${HPX_PARCEL_DEVICE_CONDUIT:auto}
+    conduit_host_chunks = ${HPX_PARCEL_CONDUIT_HOST_CHUNKS:1}
+    conduit_host_threshold = ${HPX_PARCEL_CONDUIT_HOST_THRESHOLD:1048576}
 
 .. _ini_hpx_parcel:
 
@@ -827,6 +1022,74 @@ The ``hpx.parcel`` configuration section
      * This property defines whether this :term:`locality` is allowed to spawn a
        new thread for serialization (this is both for encoding and decoding
        parcels). The default is ``1``.
+   * * ``hpx.parcel.device_conduit``
+     * This property selects the device conduit that moves the zero-copy chunks
+       of device memory of :term:`parcel`\ s between localities below the
+       parcelports (for instance ``ucx`` or ``nccl``, if compiled in), or
+       ``none``. A :term:`locality` uses one device conduit at a time, for all
+       its parcelports and all destinations: several conduits compiled in
+       are alternatives, of which this property selects one at startup. Each
+       :term:`locality` publishes the name of its conduit with
+       its endpoints; device data goes through the conduit only to localities
+       that use the same one, otherwise through the parcelport. The default,
+       ``auto``, selects ``ucx`` where |hpx| is built with the UCX device
+       conduit (``HPX_WITH_DEVICE_CONDUIT_UCX``) and does not use MPI in the
+       process (as the MPI parcelport does; a process can't use two UCX
+       libraries, and the MPI parcelport moves device memory itself), and
+       ``none`` otherwise. If the conduit selected this way can't start, the
+       :term:`locality` continues without one.
+   * * ``hpx.parcel.conduit_host_chunks``
+     * This property defines whether the device conduit also moves zero-copy
+       chunks of host memory of at least ``hpx.parcel.conduit_host_threshold``
+       bytes, for objects that accept their data after their de-serialization
+       (arrays, for instance ``std::vector`` and ``serialize_buffer`` of
+       bitwise serializable types), if the conduit moves host memory (``ucx``
+       does). It is set per parcelport with
+       ``hpx.parcel.<parcelport>.conduit_host_chunks`` (defaulting to this
+       value) and published with the parcelport's endpoint (only where the
+       parcelport also receives zero-copy chunks, see
+       ``hpx.parcel.zero_copy_receive_optimization``: the data then arrives
+       after the de-serialization, as zero-copy chunks do): a sender uses the
+       conduit for host chunks only to destinations whose endpoint for the same
+       parcelport says they receive them that way, and once the conduit has
+       found that it reaches the destination (until then, and if it doesn't,
+       the parcelport moves them). For destinations on the same node and on
+       other nodes the parcelport's value can differ:
+       ``hpx.parcel.<parcelport>.same_node.conduit_host_chunks`` and
+       ``hpx.parcel.<parcelport>.other_nodes.conduit_host_chunks`` (both
+       defaulting to ``hpx.parcel.<parcelport>.conduit_host_chunks``); each
+       :term:`locality` publishes its node with its endpoints, and both sides
+       use their value for the class the other one is in. Useful for the TCP
+       parcelport on networks the conduit can use directly (RDMA). The
+       default is ``1``: with the default device conduit (``auto``, ``ucx``
+       unless |hpx| uses MPI), large host chunks go through UCX. Conduits
+       that move device memory only (``nccl``) ignore it. ``hpx_tune`` measures
+       it for the TCP and MPI parcelports of a machine (see
+       :ref:`hpx_tune_parcel`).
+   * * ``hpx.parcel.conduit_host_threshold``
+     * This property defines the smallest chunk of host memory (in bytes) the
+       device conduit moves if ``hpx.parcel.conduit_host_chunks`` is set; the
+       same for all parcelports. ``hpx.parcel.same_node.conduit_host_threshold``
+       and ``hpx.parcel.other_nodes.conduit_host_threshold`` (both defaulting
+       to this value) set it for destinations on the sender's node and on
+       other nodes. The default is ``1048576``. ``hpx_tune`` measures it for
+       a machine (see :ref:`hpx_tune_parcel`).
+   * * ``hpx.parcel.fast_path``
+     * This property defines whether a parcelport that sends parcels
+       immediately (MPI, LCI or LCW with ``sendimm=1`` in its section)
+       encodes a :term:`parcel` in one pass, without the preprocessing pass,
+       if the destination can take the parcel now and the parcel has no
+       serialization filter.
+       A parcel with a value that needs the preprocessing pass (a managed
+       ``id_type``, a future or ``task_group`` that is not ready, data the
+       device conduit (``hpx.parcel.device_conduit``) moves to the
+       destination or would move once it is ready to, the device memory of
+       a ``thrust::device_vector`` a host copy is made of) stops that encode
+       and takes the usual path; the work of the stopped encode is lost. A
+       save function of a user type that relies on the preprocessing pass
+       must call ``ar.defer_to_preprocessing()`` before any side effect and,
+       if it returns ``true``, return without saving anything.
+       The default is ``0``.
    * * ``hpx.parcel.message_handlers``
      * This property defines whether message handlers are loaded. The default is
        ``0``.

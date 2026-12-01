@@ -65,10 +65,11 @@ inline std::vector<char> pattern(std::size_t const size, char const first)
     return v;
 }
 
-// whether the device data arrived intact
-inline bool check_device_data(device_like const& d, char const first)
+// whether the device data arrived intact (all of it: 'size' bytes)
+inline bool check_device_data(
+    device_like const& d, std::size_t const size, char const first)
 {
-    return d.data == pattern(d.data.size(), first);
+    return d.data.size() == size && d.data == pattern(size, first);
 }
 HPX_PLAIN_ACTION(check_device_data, check_device_data_action)
 
@@ -76,6 +77,17 @@ HPX_PLAIN_ACTION(check_device_data, check_device_data_action)
 // is left of it once the parcel has left)
 inline void put_device_data(device_like const&) {}
 HPX_PLAIN_ACTION(put_device_data, put_device_data_action)
+
+// host data, moved by the conduit as well (hpx.parcel.conduit_host_chunks)
+inline bool check_host_data(
+    std::vector<char> const& d, std::size_t const size, char const first)
+{
+    return d.size() == size && d == pattern(size, first);
+}
+HPX_PLAIN_ACTION(check_host_data, check_host_data_action)
+
+inline void put_host_data(std::vector<char> const&) {}
+HPX_PLAIN_ACTION(put_host_data, put_host_data_action)
 
 inline bool worker_is_running()
 {

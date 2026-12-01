@@ -194,6 +194,8 @@ namespace hpx::parcelset {
           , operations_in_flight_(0)
           , num_thread_(0)
           , max_background_thread_(max_background_threads(ini))
+          , fast_path_(hpx::util::get_entry_as<int>(
+                           ini, "hpx.parcel.fast_path", 0) != 0)
         {
             std::string const endian_out =
                 get_config_entry("hpx.parcel.endian_out",
@@ -348,13 +350,25 @@ namespace hpx::parcelset {
                 return;
             }
 
+            if constexpr (connection_handler_traits<
+                              ConnectionHandler>::is_connectionless::value &&
+                connection_handler_traits<
+                    ConnectionHandler>::send_immediate_parcels::value)
+            {
+                if (fast_path_ && try_send_fast(dest, p, f))
+                {
+                    return;
+                }
+            }
+
             // We create a shared pointer of the parcels_await object since it
             // needs to be kept alive as long as there are futures not ready
             // or GIDs to be split. This is necessary to preserve the identity
             // of the 'this' pointer.
             // the same flags as for the real serialization (encode_parcels)
             std::uint32_t const flags = archive_flags_ |
-                detail::device_conduit_flags(p.destination_locality_id());
+                detail::device_conduit_flags(
+                    *this, p.destination_locality_id());
             detail::parcel_await_apply(
                 HPX_MOVE(p), HPX_MOVE(f), flags,
                 [this, dest](parcel&& p, write_handler_type&& f) {
@@ -418,7 +432,7 @@ namespace hpx::parcelset {
             // the same flags as for the real serialization (encode_parcels)
             std::uint32_t const flags = archive_flags_ |
                 detail::device_conduit_flags(
-                    parcels[0].destination_locality_id());
+                    *this, parcels[0].destination_locality_id());
             detail::parcels_await_apply(
                 HPX_MOVE(parcels), HPX_MOVE(handlers), flags,
                 [this, dest](std::vector<parcel>&& parcels,
@@ -717,7 +731,8 @@ namespace hpx::parcelset {
                         std::make_move_iterator(fs + encoded_parcels)),
                     detail::call_for_each::parcels_type(
                         std::make_move_iterator(ps),
-                        std::make_move_iterator(ps + encoded_parcels)));
+                        std::make_move_iterator(ps + encoded_parcels)),
+                    HPX_MOVE(buffer.conduit_sends_));
 
             if (connection_handler().send_immediate(
                     this, dest_, HPX_MOVE(buffer), HPX_MOVE(callback_fn)))
@@ -792,7 +807,8 @@ namespace hpx::parcelset {
                                 std::make_move_iterator(fs + encoded_parcels)),
                             handler_type::parcels_type(
                                 std::make_move_iterator(ps),
-                                std::make_move_iterator(ps + encoded_parcels))),
+                                std::make_move_iterator(ps + encoded_parcels)),
+                            HPX_MOVE(encoded_buffer.conduit_sends_)),
                         sender, addr, encoded_buffer))
                 {
                     // we don't propagate errors for now
@@ -1045,6 +1061,54 @@ namespace hpx::parcelset {
         }
 
     private:
+        // Send one parcel with one encode pass and no preprocessing pass.
+        // Returns false, with p and f not changed, if the parcel must take
+        // the usual path: the destination can't take it now, the parcel has a
+        // serialization filter, or a value in it needs the preprocessing pass
+        // (also data a device conduit moves, see encode_parcel_optimistic).
+        bool try_send_fast(
+            locality const& dest, parcel& p, write_handler_type& f)
+        {
+            if (!can_send_immediate_impl(dest))
+            {
+                return false;
+            }
+
+            if (std::unique_ptr<serialization::binary_filter> const filter(
+                    p.get_serialization_filter());
+                filter)
+            {
+                return false;
+            }
+
+            // the same flags as on the usual path (encode_parcels), the
+            // receiver reads the parcel with them
+            int const flags = archive_flags_ |
+                static_cast<int>(detail::device_conduit_flags(
+                    *this, p.destination_locality_id()));
+
+            typename ConnectionHandler::sender_type::parcel_buffer_type buffer;
+            if (!encode_parcel_optimistic(*this, p, buffer, flags))
+            {
+                return false;
+            }
+
+            detail::call_for_each::handlers_type handlers;
+            detail::call_for_each::parcels_type parcels;
+            handlers.reserve(1);
+            parcels.reserve(1);
+            handlers.push_back(HPX_MOVE(f));
+            parcels.push_back(HPX_MOVE(p));
+
+            typename ConnectionHandler::sender_type::callback_fn_type
+                callback_fn = detail::call_for_each(
+                    HPX_MOVE(handlers), HPX_MOVE(parcels));
+
+            connection_handler().send_immediate(
+                this, dest, HPX_MOVE(buffer), HPX_MOVE(callback_fn));
+            return true;
+        }
+
         ///////////////////////////////////////////////////////////////////////
         void get_connection_and_send_parcels(
             locality const& locality_id, bool /* background */ = false)
@@ -1179,7 +1243,8 @@ namespace hpx::parcelset {
 
                 // send all the parcels
                 sender_connection->async_write(
-                    call_for_each(HPX_MOVE(handlers), HPX_MOVE(parcels)),
+                    call_for_each(HPX_MOVE(handlers), HPX_MOVE(parcels),
+                        HPX_MOVE(sender_connection->buffer_.conduit_sends_)),
                     hpx::bind_front(
                         &parcelport_impl::send_pending_parcels_trampoline,
                         this));
@@ -1205,8 +1270,9 @@ namespace hpx::parcelset {
 
                 // send only part of the parcels
                 sender_connection->async_write(
-                    call_for_each(
-                        HPX_MOVE(handled_handlers), HPX_MOVE(handled_parcels)),
+                    call_for_each(HPX_MOVE(handled_handlers),
+                        HPX_MOVE(handled_parcels),
+                        HPX_MOVE(sender_connection->buffer_.conduit_sends_)),
                     hpx::bind_front(
                         &parcelport_impl::send_pending_parcels_trampoline,
                         this));
@@ -1247,6 +1313,9 @@ namespace hpx::parcelset {
 
         std::atomic<std::size_t> num_thread_;
         std::size_t const max_background_thread_;
+
+        // try to send parcels with one encode pass (hpx.parcel.fast_path)
+        bool const fast_path_;
 
         // set once early parcel handling is finished (see initialized)
         std::atomic<bool> initialized_ = false;

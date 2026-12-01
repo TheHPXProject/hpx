@@ -507,6 +507,14 @@ hpx_option(
   HPX_WITH_TOOLS BOOL "Build HPX tools (default: OFF)" OFF ADVANCED
   CATEGORY "Build Targets"
 )
+hpx_option(
+  HPX_WITH_TUNING_TOOL
+  BOOL
+  "Build hpx_tune, the tool that measures the machine and writes HPX settings for it, and with HPX_WITH_TESTS_UNIT its tests, independently of HPX_WITH_TOOLS (default: OFF)"
+  OFF
+  ADVANCED
+  CATEGORY "Build Targets"
+)
 
 hpx_option(
   HPX_WITH_COMPILE_ONLY_TESTS BOOL
@@ -1011,6 +1019,19 @@ hpx_option(
 
 if(HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS)
   hpx_add_config_define(HPX_HAVE_TASK_SIZE_DEFAULT_PARAMETERS)
+endif()
+
+hpx_option(
+  HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT
+  BOOL
+  "Use a shared_suspending_fork_join_executor as the executor of the parallel execution policies par and par_unseq (default: OFF)"
+  OFF
+  CATEGORY "Thread Manager"
+  ADVANCED
+)
+
+if(HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT)
+  hpx_add_config_define(HPX_HAVE_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT)
 endif()
 
 hpx_option(
@@ -1544,6 +1565,21 @@ if(HPX_WITH_NETWORKING)
   )
   if(HPX_WITH_DEVICE_CONDUIT_UCX)
     hpx_add_config_define(HPX_HAVE_DEVICE_CONDUIT_UCX)
+  endif()
+  hpx_option(
+    HPX_WITH_DEVICE_CONDUIT_NCCL
+    BOOL
+    "Enable the NCCL based device conduit (NCCL with CUDA, RCCL with HIP; set NCCL_ROOT or RCCL_ROOT if they aren't found)."
+    OFF
+    CATEGORY "Parcelport"
+  )
+  if(HPX_WITH_DEVICE_CONDUIT_NCCL)
+    if(NOT (HPX_WITH_CUDA OR HPX_WITH_HIP))
+      hpx_error(
+        "HPX_WITH_DEVICE_CONDUIT_NCCL=ON requires HPX_WITH_CUDA=ON or HPX_WITH_HIP=ON"
+      )
+    endif()
+    hpx_add_config_define(HPX_HAVE_DEVICE_CONDUIT_NCCL)
   endif()
   hpx_option(
     HPX_WITH_PARCELPORT_COUNTERS BOOL
@@ -2945,7 +2981,10 @@ if(HPX_WITH_DOCUMENTATION)
 endif()
 
 # this must come after docs as it creates a dependency on the target git_docs
-if(HPX_WITH_TOOLS OR HPX_WITH_TESTS_BENCHMARKS)
+if(HPX_WITH_TOOLS
+   OR HPX_WITH_TUNING_TOOL
+   OR HPX_WITH_TESTS_BENCHMARKS
+)
   add_hpx_pseudo_target(tools)
   add_subdirectory(tools)
 endif()

@@ -28,6 +28,7 @@
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/topology.hpp>
 #include <hpx/modules/tracing.hpp>
+#include <hpx/modules/tuning.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/modules/util.hpp>
 
@@ -45,6 +46,7 @@
 #include <hpx/runtime_local/thread_mapper.hpp>
 #include <hpx/version.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -56,6 +58,8 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
+#include <limits>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -63,6 +67,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #if defined(HPX_HAVE_LOGGING)
 namespace hpx::detail {
@@ -391,6 +396,29 @@ namespace hpx {
             global_on_stop_func;
         threads::policies::callback_notifier::on_error_type
             global_on_error_func;
+
+        // A file of tuned settings records its version and what it was
+        // measured on: warn if this HPX doesn't know the version, or if the
+        // file was measured on another host or with another version of HPX.
+        // The settings are used anyway, and the check never stops the
+        // runtime from starting.
+        void check_tuning_fingerprint(
+            util::section const& cfg, threads::topology const& topo)
+        {
+            try
+            {
+                std::string const warning = tuning::file_version_warning(cfg) +
+                    tuning::fingerprint_warning(cfg, topo);
+                if (!warning.empty())
+                    std::cerr << warning << std::flush;
+            }
+            catch (std::exception const& e)
+            {
+                std::cerr << "hpx: warning: the fingerprint of the tuned "
+                             "settings couldn't be checked: "
+                          << e.what() << std::endl;
+            }
+        }
     }    // namespace
 
     ///////////////////////////////////////////////////////////////////////////
@@ -660,25 +688,17 @@ namespace hpx {
             static std::uint64_t uptime = 0;
             return uptime;
         }
-    }    // namespace
 
-    void runtime::init_global_data()
-    {
-        runtime*& runtime_ = get_runtime_ptr();
-        HPX_ASSERT(!runtime_);
-        HPX_ASSERT(nullptr == threads::thread_self::get_self());
-
-        runtime_ = this;
-        runtime_uptime() = hpx::chrono::high_resolution_clock::now();
+        namespace ex = hpx::execution::experimental;
 
         // The defaults of task_size_chunk_size, the compiled ones unless the
-        // configuration gives others. A configured value outside of the range
-        // the chunking can handle (a minimal run time of up to one second, 1 to
-        // 1024 chunks per core, 1 to 4096 bytes copied per nanosecond) is
-        // ignored.
+        // configuration gives others. A configured value outside of the
+        // range the chunking can handle (a minimal run time of up to one
+        // second, 1 to 1024 chunks per core, 1 to 4096 bytes copied per
+        // nanosecond) is ignored.
+        void configure_chunk_size_defaults(
+            hpx::util::runtime_configuration const& cfg)
         {
-            namespace ex = hpx::execution::experimental;
-            ex::detail::reset_task_size_chunk_size_defaults();
             auto const defaults =
                 ex::detail::get_task_size_chunk_size_defaults();
             double const default_min_chunk_time_us =
@@ -686,7 +706,7 @@ namespace hpx {
                     defaults.min_chunk_time)
                     .count();
 
-            double min_chunk_time_us = hpx::util::get_entry_as<double>(rtcfg_,
+            double min_chunk_time_us = hpx::util::get_entry_as<double>(cfg,
                 "hpx.task_size_chunk_size.min_chunk_time_us",
                 default_min_chunk_time_us);
             // this also rejects NaN
@@ -696,7 +716,7 @@ namespace hpx {
             }
 
             std::size_t chunks_per_core = hpx::util::get_entry_as<std::size_t>(
-                rtcfg_, "hpx.task_size_chunk_size.chunks_per_core",
+                cfg, "hpx.task_size_chunk_size.chunks_per_core",
                 defaults.chunks_per_core);
             if (chunks_per_core == 0 || chunks_per_core > 1024)
             {
@@ -704,7 +724,7 @@ namespace hpx {
             }
 
             std::size_t copy_bytes_per_ns =
-                hpx::util::get_entry_as<std::size_t>(rtcfg_,
+                hpx::util::get_entry_as<std::size_t>(cfg,
                     "hpx.task_size_chunk_size.copy_bytes_per_ns",
                     defaults.copy_bytes_per_ns);
             if (copy_bytes_per_ns == 0 || copy_bytes_per_ns > 4096)
@@ -719,12 +739,189 @@ namespace hpx {
                     chunks_per_core, copy_bytes_per_ns});
         }
 
+        // The minimal time of an iteration (up to 1 us), the cost of a core
+        // and that of starting the cores (up to 1 ms each), zero if not given
+        // or out of range.
+        void configure_iteration_and_core_costs(
+            hpx::util::runtime_configuration const& cfg)
+        {
+            std::int64_t const min_iteration_time_ps =
+                hpx::util::get_entry_as<std::int64_t>(
+                    cfg, "hpx.task_size_chunk_size.min_iteration_time_ps", 0);
+            ex::detail::set_min_iteration_time_ps(
+                min_iteration_time_ps > 0 && min_iteration_time_ps <= 1000000 ?
+                    min_iteration_time_ps :
+                    0);
+
+            double const core_cost_ns = hpx::util::get_entry_as<double>(
+                cfg, "hpx.task_size_chunk_size.core_cost_ns", 0.0);
+            ex::detail::set_core_cost(std::chrono::nanoseconds(
+                core_cost_ns > 0.0 && core_cost_ns <= 1e6 ?
+                    static_cast<std::int64_t>(core_cost_ns) :
+                    0));
+
+            double const start_cost_ns = hpx::util::get_entry_as<double>(
+                cfg, "hpx.task_size_chunk_size.start_cost_ns", 0.0);
+            ex::detail::set_start_cost(std::chrono::nanoseconds(
+                start_cost_ns > 0.0 && start_cost_ns <= 1e6 ?
+                    static_cast<std::int64_t>(start_cost_ns) :
+                    0));
+        }
+
+        // The rates from which a loop's run time and so its cores follow:
+        // that of the last cache level above the first processing unit, if
+        // more than one core shares it, for loops whose whole footprint fits
+        // that cache, and that of memory for the others; a level without a
+        // configured rate takes copy_bytes_per_ns. The rates of the levels a
+        // core has to itself (L1 and L2 on most machines) don't take part: a
+        // loop's data is in them only if the same cores touched it last,
+        // which a loop doesn't know, and with their rate a loop over data
+        // that other cores wrote would run on too few cores. The two errors
+        // cost very differently: a core too many costs about a quarter to
+        // half a microsecond to start, while too few cores for data that
+        // other cores wrote can make the loop two to five times slower. So a
+        // loop's rate is never one that only data in a core's own caches
+        // reaches. Without a rate for the last level and memory,
+        // copy_bytes_per_ns is the only rate.
+        void configure_memory_rates(hpx::util::runtime_configuration const& cfg)
+        {
+            auto const level_rate = [&](std::string const& key) {
+                std::size_t const rate =
+                    hpx::util::get_entry_as<std::size_t>(cfg, key, 0);
+                return rate > 4096 ? std::size_t(0) : rate;
+            };
+            std::string const prefix =
+                "hpx.task_size_chunk_size.copy_bytes_per_ns_";
+
+            // the last level, if it is shared
+            auto const& topo = threads::get_topology();
+            threads::cache_info shared;
+            int shared_level = 0;
+            for (int level = 3; level >= 1; --level)
+            {
+                threads::cache_info const info = topo.get_cache_info(0, level);
+                if (info.size != 0 && info.cores != 0)
+                {
+                    if (info.cores > 1)
+                    {
+                        shared = info;
+                        shared_level = level;
+                    }
+                    break;
+                }
+            }
+
+            std::size_t const shared_rate = shared_level != 0 ?
+                level_rate(prefix + "l" + std::to_string(shared_level)) :
+                0;
+            std::size_t const memory_rate = level_rate(prefix + "memory");
+
+            std::vector<ex::detail::memory_rate> rates;
+            if (memory_rate != 0 || shared_rate != 0)
+            {
+                std::size_t const copy_bytes_per_ns =
+                    ex::detail::get_task_size_chunk_size_defaults()
+                        .copy_bytes_per_ns;
+                if (shared_level != 0)
+                {
+                    rates.push_back({shared.size,
+                        shared_rate != 0 ? shared_rate : copy_bytes_per_ns});
+                }
+                rates.push_back({(std::numeric_limits<std::size_t>::max)(),
+                    memory_rate != 0 ? memory_rate : copy_bytes_per_ns});
+            }
+            ex::detail::set_memory_rates(rates);
+        }
+
+        // The values of single executors:
+        // hpx.task_size_chunk_size.<executor>.min_chunk_time_us,
+        // .core_cost_ns and .start_cost_ns, and
+        // hpx.task_size_chunk_size.<executor>.<pool size>.<the same> for one
+        // number of worker threads. Values outside of the range of the
+        // global entries and subsections that are not a number are ignored.
+        void configure_executor_values(
+            hpx::util::runtime_configuration const& cfg)
+        {
+            std::vector<ex::detail::executor_min_chunk_time> executor_times;
+            auto const add_executor_time = [&](hpx::util::section const& sec,
+                                               std::string const& executor,
+                                               std::size_t const pool_size) {
+                // a value in the given unit up to 1e6 of it, else none
+                auto const value = [&](char const* key, auto unit) {
+                    double const v =
+                        hpx::util::get_entry_as<double>(sec, key, -1.0);
+                    return v >= 0.0 && v <= 1e6 ?
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::duration<double, decltype(unit)>(v)) :
+                        std::chrono::nanoseconds(-1);
+                };
+                ex::detail::executor_min_chunk_time entry{executor, pool_size,
+                    value("min_chunk_time_us", std::micro{}),
+                    value("core_cost_ns", std::nano{}),
+                    value("start_cost_ns", std::nano{})};
+                if (entry.min_chunk_time.count() >= 0 ||
+                    entry.core_cost.count() >= 0 ||
+                    entry.start_cost.count() >= 0)
+                {
+                    executor_times.push_back(HPX_MOVE(entry));
+                }
+            };
+
+            if (hpx::util::section const* const sec =
+                    cfg.get_section("hpx.task_size_chunk_size");
+                sec != nullptr)
+            {
+                for (auto const& [executor, executor_sec] : sec->get_sections())
+                {
+                    add_executor_time(executor_sec, executor, 0);
+                    for (auto const& [size, size_sec] :
+                        executor_sec.get_sections())
+                    {
+                        std::size_t const pool_size =
+                            hpx::util::from_string<std::size_t>(size, 0);
+                        if (pool_size != 0)
+                        {
+                            add_executor_time(size_sec, executor, pool_size);
+                        }
+                    }
+                }
+            }
+            ex::detail::set_executor_min_chunk_times(HPX_MOVE(executor_times));
+        }
+
 #if defined(HPX_HAVE_TRACY)
-        // Apply the runtime override for the 1-in-N task-sampling rate.
+        // The runtime override for the 1-in-N task-sampling rate.
         // Compile-time HPX_TRACING_SAMPLE_RATE is the default; a value in
         // hpx.tracing.sample_rate (from the INI or command line) wins.
-        threads::set_tracing_sample_rate(hpx::util::get_entry_as<int>(
-            rtcfg_, "hpx.tracing.sample_rate", HPX_TRACING_SAMPLE_RATE));
+        void configure_tracing_sample_rate(
+            hpx::util::runtime_configuration const& cfg)
+        {
+            threads::set_tracing_sample_rate(hpx::util::get_entry_as<int>(
+                cfg, "hpx.tracing.sample_rate", HPX_TRACING_SAMPLE_RATE));
+        }
+#endif
+    }    // namespace
+
+    void runtime::init_global_data()
+    {
+        runtime*& runtime_ = get_runtime_ptr();
+        HPX_ASSERT(!runtime_);
+        HPX_ASSERT(nullptr == threads::thread_self::get_self());
+
+        runtime_ = this;
+        runtime_uptime() = hpx::chrono::high_resolution_clock::now();
+
+        // the compiled defaults of the chunking first, the functions below
+        // replace what the configuration gives (configure_memory_rates uses
+        // the copy_bytes_per_ns that configure_chunk_size_defaults set)
+        ex::detail::reset_task_size_chunk_size_defaults();
+        configure_chunk_size_defaults(rtcfg_);
+        configure_iteration_and_core_costs(rtcfg_);
+        configure_memory_rates(rtcfg_);
+        configure_executor_values(rtcfg_);
+
+#if defined(HPX_HAVE_TRACY)
+        configure_tracing_sample_rate(rtcfg_);
 #endif
     }
 
@@ -1161,7 +1358,14 @@ namespace hpx {
     bool tolerate_node_faults()
     {
 #if defined(HPX_HAVE_FAULT_TOLERANCE)
-        return hpx::get_config_entry("hpx.enable_fault_tolerance", "0") != "0";
+        // the runtime's setting: hpx.enable_fault_tolerance, unless the
+        // application has set it with
+        // runtime_configuration::tolerate_node_faults(bool)
+        if (runtime* rt = get_runtime_ptr(); rt != nullptr)
+        {
+            return rt->get_config().tolerate_node_faults();
+        }
+        return false;
 #else
         return false;
 #endif
@@ -1531,6 +1735,12 @@ namespace hpx {
                 }
             }
 
+            // the fingerprint of a file of tuned settings, checked once for
+            // the application, by locality 0 (the distributed runtime calls
+            // this after its bootstrap, when the localities have their ids)
+            if (hpx::get_locality_id() == 0)
+                check_tuning_fingerprint(get_config(), topology_);
+
             if (call_startup)
             {
                 call_startup_functions(true);
@@ -1893,6 +2103,45 @@ namespace hpx {
 
     int runtime::finalize(double /*shutdown_timeout*/)
     {
+        // Run the pre-shutdown functions and then the shutdown functions (see
+        // hpx::register_pre_shutdown_function and
+        // hpx::register_shutdown_function) on this HPX thread, before the
+        // runtime waits for its threads to finish: they may end threads that
+        // would otherwise keep it waiting (suspended threads count as busy).
+        auto call_functions = [this](std::list<shutdown_function_type>& fs) {
+            // functions may register more functions while they run
+            while (true)
+            {
+                std::list<shutdown_function_type> functions;
+                {
+                    std::lock_guard<std::mutex> l(mtx_);
+                    functions.swap(fs);
+                }
+                if (functions.empty())
+                {
+                    break;
+                }
+
+                for (shutdown_function_type& f : functions)
+                {
+                    try
+                    {
+                        f();
+                    }
+                    catch (...)
+                    {
+                        report_error(std::current_exception());
+                    }
+                }
+            }
+        };
+
+        set_state(hpx::state::pre_shutdown);
+        call_functions(pre_shutdown_functions_);
+
+        set_state(hpx::state::shutdown);
+        call_functions(shutdown_functions_);
+
         notify_finalize();
         return 0;
     }
@@ -1940,7 +2189,16 @@ namespace hpx {
             }
 
             notify_finalize();
-            stop(false);
+
+            // Once the runtime runs, the main thread waits for this (in
+            // run(), or the application in hpx::local::stop) or already
+            // stops the runtime (an error during the shutdown): it stops the
+            // runtime, stopping it here as well would run the shutdown twice.
+            // Only an error before that stops it here.
+            if (get_state() < hpx::state::running)
+            {
+                stop(false);
+            }
 
             return report_exception;
         }
