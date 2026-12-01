@@ -16,11 +16,11 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/modules/errors.hpp>
 
-#include <hpx/components/process/util/windows/initializers/initializer_base.hpp>
+#include <hpx/process_local/windows/initializers/initializer_base.hpp>
 
 #include <string>
 
-namespace hpx::components::process::windows::initializers {
+namespace hpx::process::windows::initializers {
 
     class throw_on_error : public initializer_base
     {
@@ -52,6 +52,6 @@ namespace hpx::components::process::windows::initializers {
                 "process::on_CreateProcess_error", msg);
         }
     };
-}    // namespace hpx::components::process::windows::initializers
+}    // namespace hpx::process::windows::initializers
 
 #endif

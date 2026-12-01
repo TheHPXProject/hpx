@@ -15,7 +15,7 @@
 
 #if defined(HPX_WINDOWS)
 
-namespace hpx::components::process::windows {
+namespace hpx::process::windows {
 
     struct pipe
     {
@@ -33,6 +33,6 @@ namespace hpx::components::process::windows {
     {
         return pipe(source, sink);
     }
-}    // namespace hpx::components::process::windows
+}    // namespace hpx::process::windows
 
 #endif

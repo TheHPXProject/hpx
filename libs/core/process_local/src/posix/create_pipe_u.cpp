@@ -14,11 +14,11 @@
 #if !defined(HPX_WINDOWS)
 #include <hpx/modules/errors.hpp>
 
-#include <hpx/components/process/util/posix/create_pipe.hpp>
+#include <hpx/process_local/posix/create_pipe.hpp>
 
 #include <unistd.h>
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix {
     pipe create_pipe()
     {
         int fds[2];
@@ -44,6 +44,6 @@ namespace hpx { namespace components { namespace process { namespace posix {
         }
         return pipe(fds[0], fds[1]);
     }
-}}}}    // namespace hpx::components::process::posix
+}    // namespace hpx::process::posix
 
 #endif

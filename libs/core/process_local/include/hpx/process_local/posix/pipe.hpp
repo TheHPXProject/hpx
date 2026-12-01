@@ -14,7 +14,7 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix {
 
     struct pipe
     {
@@ -33,6 +33,6 @@ namespace hpx { namespace components { namespace process { namespace posix {
         return pipe(source, sink);
     }
 
-}}}}    // namespace hpx::components::process::posix
+}    // namespace hpx::process::posix
 
 #endif

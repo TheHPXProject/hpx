@@ -9,23 +9,53 @@
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
 // file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+/// \file hpx/process_local/create_pipe.hpp
+/// \page hpx::process::create_pipe
+/// \headerfile hpx/modules/process_local.hpp
+
 #pragma once
 
 #include <hpx/config.hpp>
 
-#if defined(HPX_WINDOWS)
-#include <hpx/components/process/util/windows/create_pipe.hpp>
+#if defined(DOXYGEN)
 
-namespace hpx::components::process::util {
+namespace hpx::process {
 
-    using windows::create_pipe;
-}    // namespace hpx::components::process::util
+    /// Creates an anonymous pipe, for instance to connect it to a standard
+    /// stream of a child process.
+    ///
+    /// \returns    The new pipe (see \a hpx::process::pipe).
+    ///
+    /// \throws hpx::exception (\a hpx::error::invalid_status) if the pipe
+    ///         couldn't be created.
+    HPX_CORE_EXPORT pipe create_pipe();
+
+    /// Creates an anonymous pipe. Errors are reported in \a ec instead of
+    /// being thrown (unless \a ec is \a hpx::throws).
+    ///
+    /// \param ec   Receives the error, if the pipe couldn't be created.
+    ///
+    /// \returns    The new pipe (see \a hpx::process::pipe).
+    HPX_CORE_EXPORT pipe create_pipe(hpx::error_code& ec);
+}    // namespace hpx::process
 
 #else
-#include <hpx/components/process/util/posix/create_pipe.hpp>
 
-namespace hpx::components::process::util {
+#if defined(HPX_WINDOWS)
+#include <hpx/process_local/windows/create_pipe.hpp>
+
+namespace hpx::process {
+
+    using windows::create_pipe;
+}    // namespace hpx::process
+
+#else
+#include <hpx/process_local/posix/create_pipe.hpp>
+
+namespace hpx::process {
 
     using posix::create_pipe;
-}    // namespace hpx::components::process::util
+}    // namespace hpx::process
 #endif
+
+#endif    // DOXYGEN

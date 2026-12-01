@@ -17,11 +17,11 @@
 #include <hpx/modules/filesystem.hpp>
 #include <hpx/modules/serialization.hpp>
 
-#include <hpx/components/process/util/windows/initializers/initializer_base.hpp>
+#include <hpx/process_local/windows/initializers/initializer_base.hpp>
 
 #include <string>
 
-namespace hpx::components::process::windows::initializers {
+namespace hpx::process::windows::initializers {
 
     template <typename String>
     class run_exe_ : public initializer_base
@@ -83,6 +83,6 @@ namespace hpx::components::process::windows::initializers {
     {
         return run_exe_<std::string>(hpx::filesystem::to_string(p));
     }
-}    // namespace hpx::components::process::windows::initializers
+}    // namespace hpx::process::windows::initializers
 
 #endif

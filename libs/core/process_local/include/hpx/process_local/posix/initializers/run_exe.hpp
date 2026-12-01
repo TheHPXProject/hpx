@@ -13,13 +13,13 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/util/posix/initializers/initializer_base.hpp>
 #include <hpx/modules/filesystem.hpp>
 #include <hpx/modules/serialization.hpp>
+#include <hpx/process_local/posix/initializers/initializer_base.hpp>
 
 #include <string>
 
-namespace hpx::components::process::posix::initializers {
+namespace hpx::process::posix::initializers {
 
     class run_exe_ : public initializer_base
     {
@@ -83,6 +83,6 @@ namespace hpx::components::process::posix::initializers {
         return run_exe_(hpx::filesystem::to_string(p));
     }
 
-}    // namespace hpx::components::process::posix::initializers
+}    // namespace hpx::process::posix::initializers
 
 #endif

@@ -15,11 +15,11 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/filesystem.hpp>
 
-#include <hpx/components/process/util/windows/shell_path.hpp>
+#include <hpx/process_local/windows/shell_path.hpp>
 
 #include <hpx/config/warnings_prefix.hpp>
 
-namespace hpx::components::process::windows {
+namespace hpx::process::windows {
 
     filesystem::path shell_path()
     {
@@ -52,7 +52,7 @@ namespace hpx::components::process::windows {
         }
         return p;
     }
-}    // namespace hpx::components::process::windows
+}    // namespace hpx::process::windows
 
 #include <hpx/config/warnings_suffix.hpp>
 

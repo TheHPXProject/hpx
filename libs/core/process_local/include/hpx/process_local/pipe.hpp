@@ -9,25 +9,52 @@
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
 // file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+/// \file hpx/process_local/pipe.hpp
+/// \page hpx::process::pipe, hpx::process::make_pipe
+/// \headerfile hpx/modules/process_local.hpp
+
 #pragma once
 
 #include <hpx/config.hpp>
 
+#if defined(DOXYGEN)
+
+namespace hpx::process {
+
+    /// The two ends of a pipe: \a source to read from, \a sink to write to
+    /// (file descriptors on POSIX systems, handles on Windows). See
+    /// \a hpx::process::create_pipe.
+    struct pipe;
+
+    /// Makes a \a pipe of the given ends.
+    ///
+    /// \param source   The end to read from.
+    /// \param sink     The end to write to.
+    ///
+    /// \returns        The pipe.
+    template <typename Handle>
+    pipe make_pipe(Handle source, Handle sink);
+}    // namespace hpx::process
+
+#else
+
 #if defined(HPX_WINDOWS)
-#include <hpx/components/process/util/windows/pipe.hpp>
-namespace hpx::components::process::util {
+#include <hpx/process_local/windows/pipe.hpp>
+namespace hpx::process {
 
     using windows::make_pipe;
     using windows::pipe;
-}    // namespace hpx::components::process::util
+}    // namespace hpx::process
 
 #else
-#include <hpx/components/process/util/posix/pipe.hpp>
+#include <hpx/process_local/posix/pipe.hpp>
 
-namespace hpx::components::process::util {
+namespace hpx::process {
 
     using posix::make_pipe;
     using posix::pipe;
-}    // namespace hpx::components::process::util
+}    // namespace hpx::process
 
 #endif
+
+#endif    // DOXYGEN

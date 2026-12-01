@@ -16,7 +16,7 @@
 #if !defined(HPX_WINDOWS)
 #include <sys/types.h>
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix {
 
     struct child
     {
@@ -32,6 +32,6 @@ namespace hpx { namespace components { namespace process { namespace posix {
         }
     };
 
-}}}}    // namespace hpx::components::process::posix
+}    // namespace hpx::process::posix
 
 #endif

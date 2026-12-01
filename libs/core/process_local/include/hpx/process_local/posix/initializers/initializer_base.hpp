@@ -14,38 +14,36 @@
 
 #if !defined(HPX_WINDOWS)
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix::initializers {
 
-    namespace initializers {
-
-        struct initializer_base
+    struct initializer_base
+    {
+        template <class PosixExecutor>
+        void on_fork_setup(PosixExecutor&) const
         {
-            template <class PosixExecutor>
-            void on_fork_setup(PosixExecutor&) const
-            {
-            }
+        }
 
-            template <class PosixExecutor>
-            void on_fork_error(PosixExecutor&) const
-            {
-            }
+        template <class PosixExecutor>
+        void on_fork_error(PosixExecutor&) const
+        {
+        }
 
-            template <class PosixExecutor>
-            void on_fork_success(PosixExecutor&) const
-            {
-            }
+        template <class PosixExecutor>
+        void on_fork_success(PosixExecutor&) const
+        {
+        }
 
-            template <class PosixExecutor>
-            void on_exec_setup(PosixExecutor&) const
-            {
-            }
+        template <class PosixExecutor>
+        void on_exec_setup(PosixExecutor&) const
+        {
+        }
 
-            template <class PosixExecutor>
-            void on_exec_error(PosixExecutor&) const
-            {
-            }
-        };
+        template <class PosixExecutor>
+        void on_exec_error(PosixExecutor&) const
+        {
+        }
+    };
 
-}}}}}    // namespace hpx::components::process::posix::initializers
+}    // namespace hpx::process::posix::initializers
 
 #endif

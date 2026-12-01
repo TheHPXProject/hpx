@@ -17,7 +17,7 @@
 #include <cstring>
 #include <utility>
 
-namespace hpx::components::process::windows {
+namespace hpx::process::windows {
 
     class child
     {
@@ -72,6 +72,6 @@ namespace hpx::components::process::windows {
             return proc_info.hProcess;
         }
     };
-}    // namespace hpx::components::process::windows
+}    // namespace hpx::process::windows
 
 #endif

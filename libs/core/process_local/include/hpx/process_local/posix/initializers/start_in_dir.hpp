@@ -13,49 +13,47 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/util/posix/initializers/initializer_base.hpp>
 #include <hpx/modules/serialization.hpp>
+#include <hpx/process_local/posix/initializers/initializer_base.hpp>
 
 #include <cerrno>
 #include <string>
 #include <unistd.h>
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix::initializers {
 
-    namespace initializers {
+    class start_in_dir : public initializer_base
+    {
+    public:
+        start_in_dir() {}
 
-        class start_in_dir : public initializer_base
+        explicit start_in_dir(std::string const& s)
+          : s_(s)
         {
-        public:
-            start_in_dir() {}
+        }
 
-            explicit start_in_dir(std::string const& s)
-              : s_(s)
+        template <class PosixExecutor>
+        void on_exec_setup(PosixExecutor& e) const
+        {
+            if (::chdir(s_.c_str()) == -1)
             {
+                e.exec_error = errno;
+                e.exec_error_origin = PosixExecutor::error_origin::chdir;
             }
+        }
 
-            template <class PosixExecutor>
-            void on_exec_setup(PosixExecutor& e) const
-            {
-                if (::chdir(s_.c_str()) == -1)
-                {
-                    e.exec_error = errno;
-                    e.exec_error_origin = PosixExecutor::error_origin::chdir;
-                }
-            }
+    private:
+        friend class hpx::serialization::access;
 
-        private:
-            friend class hpx::serialization::access;
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned const)
+        {
+            ar & s_;
+        }
 
-            template <typename Archive>
-            void serialize(Archive& ar, unsigned const)
-            {
-                ar & s_;
-            }
+        std::string s_;
+    };
 
-            std::string s_;
-        };
-
-}}}}}    // namespace hpx::components::process::posix::initializers
+}    // namespace hpx::process::posix::initializers
 
 #endif

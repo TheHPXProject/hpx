@@ -12,10 +12,10 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/util/search_path.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/filesystem.hpp>
 #include <hpx/modules/string_util.hpp>
+#include <hpx/process_local/search_path.hpp>
 
 #include <unistd.h>
 
@@ -23,7 +23,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix {
     std::string search_path(std::string const& filename, std::string path)
     {
         if (path.empty())
@@ -55,6 +55,6 @@ namespace hpx { namespace components { namespace process { namespace posix {
         }
         return result;
     }
-}}}}    // namespace hpx::components::process::posix
+}    // namespace hpx::process::posix
 
 #endif

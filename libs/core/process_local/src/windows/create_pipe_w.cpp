@@ -14,11 +14,11 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/modules/errors.hpp>
 
-#include <hpx/components/process/util/windows/create_pipe.hpp>
+#include <hpx/process_local/windows/create_pipe.hpp>
 
 #include <hpx/config/warnings_prefix.hpp>
 
-namespace hpx::components::process::windows {
+namespace hpx::process::windows {
 
     pipe create_pipe()
     {
@@ -45,7 +45,7 @@ namespace hpx::components::process::windows {
         }
         return make_pipe(handles[0], handles[1]);
     }
-}    // namespace hpx::components::process::windows
+}    // namespace hpx::process::windows
 
 #include <hpx/config/warnings_suffix.hpp>
 

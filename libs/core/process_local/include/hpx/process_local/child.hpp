@@ -9,24 +9,44 @@
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
 // file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+/// \file hpx/process_local/child.hpp
+/// \page hpx::process::child
+/// \headerfile hpx/modules/process_local.hpp
+
 #pragma once
 
 #include <hpx/config.hpp>
 
-#if defined(HPX_WINDOWS)
-#include <hpx/components/process/util/windows/child.hpp>
+#if defined(DOXYGEN)
 
-namespace hpx::components::process::util {
+namespace hpx::process {
 
-    using windows::child;
-}    // namespace hpx::components::process::util
+    /// A child process started by \a hpx::process::execute. It identifies
+    /// the process for \a hpx::process::wait_for_exit and
+    /// \a hpx::process::terminate. On POSIX systems it holds the process id
+    /// (\a pid), on Windows the PROCESS_INFORMATION of the process (whose
+    /// handles it closes when it is destroyed; it can be moved, not copied).
+    class child;
+}    // namespace hpx::process
 
 #else
-#include <hpx/components/process/util/posix/child.hpp>
 
-namespace hpx::components::process::util {
+#if defined(HPX_WINDOWS)
+#include <hpx/process_local/windows/child.hpp>
+
+namespace hpx::process {
+
+    using windows::child;
+}    // namespace hpx::process
+
+#else
+#include <hpx/process_local/posix/child.hpp>
+
+namespace hpx::process {
 
     using posix::child;
-}    // namespace hpx::components::process::util
+}    // namespace hpx::process
 
 #endif
+
+#endif    // DOXYGEN

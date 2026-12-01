@@ -14,12 +14,12 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/util/posix/child.hpp>
-#include <hpx/components/process/util/posix/executor.hpp>
+#include <hpx/process_local/posix/child.hpp>
+#include <hpx/process_local/posix/executor.hpp>
 
 #include <utility>
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix {
 
     template <typename... Ts>
     child execute(Ts&&... ts)
@@ -27,6 +27,6 @@ namespace hpx { namespace components { namespace process { namespace posix {
         return executor()(HPX_FORWARD(Ts, ts)...);
     }
 
-}}}}    // namespace hpx::components::process::posix
+}    // namespace hpx::process::posix
 
 #endif

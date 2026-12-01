@@ -16,9 +16,9 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/modules/iostream.hpp>
 
-#include <hpx/components/process/util/windows/initializers/initializer_base.hpp>
+#include <hpx/process_local/windows/initializers/initializer_base.hpp>
 
-namespace hpx::components::process::posix::initializers {
+namespace hpx::process::posix::initializers {
 
     class bind_stdout : public initializer_base
     {
@@ -41,6 +41,6 @@ namespace hpx::components::process::posix::initializers {
     private:
         hpx::iostream::file_descriptor_sink sink_;
     };
-}    // namespace hpx::components::process::posix::initializers
+}    // namespace hpx::process::posix::initializers
 
 #endif

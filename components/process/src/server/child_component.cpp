@@ -10,8 +10,7 @@
 #include <hpx/components/process/child.hpp>
 #include <hpx/components/process/server/child.hpp>
 
-#include <hpx/components/process/util/terminate.hpp>
-#include <hpx/components/process/util/wait_for_exit.hpp>
+#include <hpx/modules/process_local.hpp>
 
 #include <functional>
 
@@ -27,13 +26,13 @@ namespace hpx::components::process::server {
 
     void child::terminate()
     {
-        process::util::terminate(child_);
+        hpx::process::terminate(child_);
     }
 
     int child::wait_for_exit()
     {
-        int (*f)(process::util::child const&) =
-            &process::util::wait_for_exit<process::util::child>;
+        int (*f)(hpx::process::child const&) =
+            &hpx::process::wait_for_exit<hpx::process::child>;
         return hpx::run_as_os_thread(f, std::ref(child_)).get();
     }
 }    // namespace hpx::components::process::server

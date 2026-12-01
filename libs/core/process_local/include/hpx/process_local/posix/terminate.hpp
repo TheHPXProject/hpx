@@ -18,7 +18,7 @@
 
 #include <signal.h>
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix {
 
     template <class Process>
     void terminate(Process const& p)
@@ -44,6 +44,6 @@ namespace hpx { namespace components { namespace process { namespace posix {
         }
     }
 
-}}}}    // namespace hpx::components::process::posix
+}    // namespace hpx::process::posix
 
 #endif

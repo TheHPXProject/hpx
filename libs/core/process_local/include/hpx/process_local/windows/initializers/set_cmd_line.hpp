@@ -16,12 +16,12 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/modules/serialization.hpp>
 
-#include <hpx/components/process/util/windows/initializers/initializer_base.hpp>
+#include <hpx/process_local/windows/initializers/initializer_base.hpp>
 
 #include <memory>
 #include <string>
 
-namespace hpx::components::process::windows::initializers {
+namespace hpx::process::windows::initializers {
 
     template <typename String>
     class set_cmd_line_ : public initializer_base
@@ -71,6 +71,6 @@ namespace hpx::components::process::windows::initializers {
     {
         return set_cmd_line_<std::string>(s);
     }
-}    // namespace hpx::components::process::windows::initializers
+}    // namespace hpx::process::windows::initializers
 
 #endif

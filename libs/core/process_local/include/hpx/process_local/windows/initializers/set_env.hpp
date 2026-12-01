@@ -16,7 +16,7 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/modules/serialization.hpp>
 
-#include <hpx/components/process/util/windows/initializers/initializer_base.hpp>
+#include <hpx/process_local/windows/initializers/initializer_base.hpp>
 
 #include <cstddef>
 #include <cstring>
@@ -24,7 +24,7 @@
 #include <numeric>
 #include <vector>
 
-namespace hpx::components::process::windows::initializers {
+namespace hpx::process::windows::initializers {
 
     template <typename Range, bool Unicode>
     class set_env_ : public initializer_base
@@ -105,6 +105,6 @@ namespace hpx::components::process::windows::initializers {
     {
         return set_env_<Range, false>(envs);
     }
-}    // namespace hpx::components::process::windows::initializers
+}    // namespace hpx::process::windows::initializers
 
 #endif

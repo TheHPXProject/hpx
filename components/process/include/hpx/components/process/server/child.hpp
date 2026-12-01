@@ -13,8 +13,7 @@
 #include <hpx/modules/components_base.hpp>
 
 #include <hpx/components/process/export_definitions.hpp>
-#include <hpx/components/process/util/child.hpp>
-#include <hpx/components/process/util/execute.hpp>
+#include <hpx/modules/process_local.hpp>
 
 #include <type_traits>
 #include <utility>
@@ -29,7 +28,7 @@ namespace hpx::components::process::server {
     public:
         template <typename... Ts>
         explicit child(Ts&&... ts)
-          : child_(process::util::execute(HPX_FORWARD(Ts, ts)...))
+          : child_(hpx::process::execute(HPX_FORWARD(Ts, ts)...))
         {
         }
 
@@ -40,7 +39,7 @@ namespace hpx::components::process::server {
         HPX_DEFINE_COMPONENT_ACTION(child, wait_for_exit)
 
     private:
-        process::util::child child_;
+        hpx::process::child child_;
     };
 }    // namespace hpx::components::process::server
 

@@ -16,12 +16,11 @@
 #if !defined(HPX_WINDOWS)
 #include <hpx/modules/errors.hpp>
 
-#include <hpx/components/process/export_definitions.hpp>
-#include <hpx/components/process/util/posix/pipe.hpp>
+#include <hpx/process_local/posix/pipe.hpp>
 
-namespace hpx { namespace components { namespace process { namespace posix {
-    HPX_PROCESS_EXPORT pipe create_pipe();
-    HPX_PROCESS_EXPORT pipe create_pipe(hpx::error_code& ec);
-}}}}    // namespace hpx::components::process::posix
+namespace hpx::process::posix {
+    HPX_CORE_EXPORT pipe create_pipe();
+    HPX_CORE_EXPORT pipe create_pipe(hpx::error_code& ec);
+}    // namespace hpx::process::posix
 
 #endif

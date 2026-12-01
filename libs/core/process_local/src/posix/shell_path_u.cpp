@@ -12,11 +12,11 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/util/shell_path.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/filesystem.hpp>
+#include <hpx/process_local/shell_path.hpp>
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix {
     filesystem::path shell_path()
     {
         return "/bin/sh";
@@ -27,6 +27,6 @@ namespace hpx { namespace components { namespace process { namespace posix {
         ec = hpx::make_success_code();
         return "/bin/sh";
     }
-}}}}    // namespace hpx::components::process::posix
+}    // namespace hpx::process::posix
 
 #endif

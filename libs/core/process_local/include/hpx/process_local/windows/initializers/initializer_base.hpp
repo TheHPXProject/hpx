@@ -15,7 +15,7 @@
 
 #if defined(HPX_WINDOWS)
 
-namespace hpx::components::process::windows::initializers {
+namespace hpx::process::windows::initializers {
 
     struct initializer_base
     {
@@ -34,6 +34,6 @@ namespace hpx::components::process::windows::initializers {
         {
         }
     };
-}    // namespace hpx::components::process::windows::initializers
+}    // namespace hpx::process::windows::initializers
 
 #endif

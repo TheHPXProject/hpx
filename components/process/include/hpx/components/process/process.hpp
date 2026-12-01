@@ -10,6 +10,8 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_components.hpp>
 
+#include <hpx/modules/process_local.hpp>
+
 #include <hpx/components/process/child.hpp>
 
 #include <cstdint>
@@ -20,6 +22,10 @@
 #include <vector>
 
 namespace hpx::components::process {
+
+    // the initializers of hpx::process::execute (run_exe, set_args, ...),
+    // used with execute below as process::run_exe and so on
+    using namespace hpx::process::initializers;
 
     ///////////////////////////////////////////////////////////////////////////
     template <typename... Ts>

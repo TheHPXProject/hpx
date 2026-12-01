@@ -14,7 +14,7 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/util/child.hpp>
+#include <hpx/process_local/child.hpp>
 
 #include <cerrno>
 #include <cstdlib>
@@ -22,7 +22,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix {
 
     struct executor
     {
@@ -170,6 +170,6 @@ namespace hpx { namespace components { namespace process { namespace posix {
         pid_t child_pid = -1;
     };
 
-}}}}    // namespace hpx::components::process::posix
+}    // namespace hpx::process::posix
 
 #endif

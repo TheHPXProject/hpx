@@ -13,7 +13,7 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/util/posix/initializers/initializer_base.hpp>
+#include <hpx/process_local/posix/initializers/initializer_base.hpp>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -23,63 +23,61 @@
 #define HPX_PROCESS_POSIX_MAX_FD 32
 #endif
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix::initializers {
 
-    namespace initializers {
-
-        template <class Predicate>
-        class close_fds_if_ : public initializer_base
+    template <class Predicate>
+    class close_fds_if_ : public initializer_base
+    {
+    private:
+        static void close(int fd)
         {
-        private:
-            static void close(int fd)
-            {
-                ::fcntl(fd, F_SETFD, FD_CLOEXEC);
-            }
-
-        public:
-            explicit close_fds_if_(Predicate const& pred)
-              : pred_(pred)
-            {
-            }
-
-            template <class PosixExecutor>
-            void on_exec_setup(PosixExecutor&) const
-            {
-                for (int fd = 0; fd != upper_bound(); ++fd)
-                {
-                    if (pred_(fd))
-                    {
-                        close(fd);
-                    }
-                }
-            }
-
-        private:
-            static int upper_bound()
-            {
-                int up;
-#if defined(F_MAXFD)
-                do
-                {
-                    up = ::fcntl(0, F_MAXFD);
-                } while (up == -1 && errno == EINTR);
-                if (up == -1)
-#endif
-                    up = static_cast<int>(::sysconf(_SC_OPEN_MAX));
-                if (up == -1)
-                    up = HPX_PROCESS_POSIX_MAX_FD;
-                return up;
-            }
-
-            Predicate pred_;
-        };
-
-        template <class Predicate>
-        close_fds_if_<Predicate> close_fds_if(Predicate const& pred)
-        {
-            return close_fds_if_<Predicate>(pred);
+            ::fcntl(fd, F_SETFD, FD_CLOEXEC);
         }
 
-}}}}}    // namespace hpx::components::process::posix::initializers
+    public:
+        explicit close_fds_if_(Predicate const& pred)
+          : pred_(pred)
+        {
+        }
+
+        template <class PosixExecutor>
+        void on_exec_setup(PosixExecutor&) const
+        {
+            for (int fd = 0; fd != upper_bound(); ++fd)
+            {
+                if (pred_(fd))
+                {
+                    close(fd);
+                }
+            }
+        }
+
+    private:
+        static int upper_bound()
+        {
+            int up;
+#if defined(F_MAXFD)
+            do
+            {
+                up = ::fcntl(0, F_MAXFD);
+            } while (up == -1 && errno == EINTR);
+            if (up == -1)
+#endif
+                up = static_cast<int>(::sysconf(_SC_OPEN_MAX));
+            if (up == -1)
+                up = HPX_PROCESS_POSIX_MAX_FD;
+            return up;
+        }
+
+        Predicate pred_;
+    };
+
+    template <class Predicate>
+    close_fds_if_<Predicate> close_fds_if(Predicate const& pred)
+    {
+        return close_fds_if_<Predicate>(pred);
+    }
+
+}    // namespace hpx::process::posix::initializers
 
 #endif

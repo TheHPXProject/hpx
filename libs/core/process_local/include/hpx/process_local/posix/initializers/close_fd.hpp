@@ -13,31 +13,29 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/util/posix/initializers/initializer_base.hpp>
+#include <hpx/process_local/posix/initializers/initializer_base.hpp>
 #include <unistd.h>
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix::initializers {
 
-    namespace initializers {
-
-        class close_fd : public initializer_base
+    class close_fd : public initializer_base
+    {
+    public:
+        explicit close_fd(int fd)
+          : fd_(fd)
         {
-        public:
-            explicit close_fd(int fd)
-              : fd_(fd)
-            {
-            }
+        }
 
-            template <class PosixExecutor>
-            void on_exec_setup(PosixExecutor&) const
-            {
-                ::close(fd_);
-            }
+        template <class PosixExecutor>
+        void on_exec_setup(PosixExecutor&) const
+        {
+            ::close(fd_);
+        }
 
-        private:
-            int fd_;
-        };
+    private:
+        int fd_;
+    };
 
-}}}}}    // namespace hpx::components::process::posix::initializers
+}    // namespace hpx::process::posix::initializers
 
 #endif

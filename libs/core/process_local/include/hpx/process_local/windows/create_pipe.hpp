@@ -16,13 +16,12 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/modules/errors.hpp>
 
-#include <hpx/components/process/export_definitions.hpp>
-#include <hpx/components/process/util/windows/pipe.hpp>
+#include <hpx/process_local/windows/pipe.hpp>
 
-namespace hpx::components::process::windows {
+namespace hpx::process::windows {
 
-    HPX_PROCESS_EXPORT pipe create_pipe();
-    HPX_PROCESS_EXPORT pipe create_pipe(hpx::error_code& ec);
-}    // namespace hpx::components::process::windows
+    HPX_CORE_EXPORT pipe create_pipe();
+    HPX_CORE_EXPORT pipe create_pipe(hpx::error_code& ec);
+}    // namespace hpx::process::windows
 
 #endif

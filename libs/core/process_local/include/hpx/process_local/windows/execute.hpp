@@ -14,18 +14,18 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_WINDOWS)
-#include <hpx/components/process/util/windows/child.hpp>
-#include <hpx/components/process/util/windows/executor.hpp>
+#include <hpx/process_local/windows/child.hpp>
+#include <hpx/process_local/windows/executor.hpp>
 
 #include <utility>
 
-namespace hpx::components::process::windows {
+namespace hpx::process::windows {
 
     template <typename... Ts>
     child execute(Ts&&... ts)
     {
         return executor()(HPX_FORWARD(Ts, ts)...);
     }
-}    // namespace hpx::components::process::windows
+}    // namespace hpx::process::windows
 
 #endif

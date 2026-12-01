@@ -16,19 +16,17 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/modules/errors.hpp>
 
-#include <hpx/components/process/export_definitions.hpp>
-
 #include <string>
 
-namespace hpx::components::process::windows {
+namespace hpx::process::windows {
 
 #if defined(_UNICODE) || defined(UNICODE)
-    HPX_PROCESS_EXPORT std::wstring search_path(
+    HPX_CORE_EXPORT std::wstring search_path(
         const std::wstring& filename, std::wstring path = L"");
 #endif
 
-    HPX_PROCESS_EXPORT std::string search_path(
+    HPX_CORE_EXPORT std::string search_path(
         const std::string& filename, std::string path = "");
-}    // namespace hpx::components::process::windows
+}    // namespace hpx::process::windows
 
 #endif

@@ -14,9 +14,9 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_WINDOWS)
-#include <hpx/components/process/util/windows/initializers/initializer_base.hpp>
+#include <hpx/process_local/windows/initializers/initializer_base.hpp>
 
-namespace hpx::components::process::windows::initializers {
+namespace hpx::process::windows::initializers {
 
     class close_stdin : public initializer_base
     {
@@ -28,6 +28,6 @@ namespace hpx::components::process::windows::initializers {
             e.startup_info.dwFlags |= STARTF_USESTDHANDLES;
         }
     };
-}    // namespace hpx::components::process::windows::initializers
+}    // namespace hpx::process::windows::initializers
 
 #endif

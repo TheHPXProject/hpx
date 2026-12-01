@@ -17,12 +17,10 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/filesystem.hpp>
 
-#include <hpx/components/process/export_definitions.hpp>
+namespace hpx::process::windows {
 
-namespace hpx::components::process::windows {
-
-    HPX_PROCESS_EXPORT filesystem::path shell_path();
-    HPX_PROCESS_EXPORT filesystem::path shell_path(hpx::error_code& ec);
-}    // namespace hpx::components::process::windows
+    HPX_CORE_EXPORT filesystem::path shell_path();
+    HPX_CORE_EXPORT filesystem::path shell_path(hpx::error_code& ec);
+}    // namespace hpx::process::windows
 
 #endif

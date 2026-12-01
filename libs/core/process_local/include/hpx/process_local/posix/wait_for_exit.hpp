@@ -18,7 +18,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix {
 
     template <class Process>
     inline int wait_for_exit(Process const& p)
@@ -63,6 +63,6 @@ namespace hpx { namespace components { namespace process { namespace posix {
         return WEXITSTATUS(status);
     }
 
-}}}}    // namespace hpx::components::process::posix
+}    // namespace hpx::process::posix
 
 #endif

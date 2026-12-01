@@ -16,12 +16,12 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/modules/serialization.hpp>
 
-#include <hpx/components/process/util/windows/initializers/initializer_base.hpp>
+#include <hpx/process_local/windows/initializers/initializer_base.hpp>
 
 #include <type_traits>
 #include <utility>
 
-namespace hpx::components::process::windows::initializers {
+namespace hpx::process::windows::initializers {
 
     template <typename Handler>
     class on_CreateProcess_setup_ : public initializer_base
@@ -58,6 +58,6 @@ namespace hpx::components::process::windows::initializers {
         return on_CreateProcess_setup_<std::decay_t<Handler>>(
             HPX_FORWARD(Handler, handler));
     }
-}    // namespace hpx::components::process::windows::initializers
+}    // namespace hpx::process::windows::initializers
 
 #endif

@@ -13,17 +13,15 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/util/posix/initializers/initializer_base.hpp>
+#include <hpx/process_local/posix/initializers/initializer_base.hpp>
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix::initializers {
 
-    namespace initializers {
+    class hide_console : public initializer_base
+    {
+    public:
+    };
 
-        class hide_console : public initializer_base
-        {
-        public:
-        };
-
-}}}}}    // namespace hpx::components::process::posix::initializers
+}    // namespace hpx::process::posix::initializers
 
 #endif

@@ -18,7 +18,7 @@
 
 #include <cstdlib>
 
-namespace hpx::components::process::windows {
+namespace hpx::process::windows {
 
     template <typename Process>
     void terminate(Process const& p)
@@ -43,6 +43,6 @@ namespace hpx::components::process::windows {
             ec = hpx::make_success_code();
         }
     }
-}    // namespace hpx::components::process::windows
+}    // namespace hpx::process::windows
 
 #endif

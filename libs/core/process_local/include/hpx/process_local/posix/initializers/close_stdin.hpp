@@ -13,23 +13,21 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/util/posix/initializers/initializer_base.hpp>
+#include <hpx/process_local/posix/initializers/initializer_base.hpp>
 #include <unistd.h>
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix::initializers {
 
-    namespace initializers {
-
-        class close_stdin : public initializer_base
+    class close_stdin : public initializer_base
+    {
+    public:
+        template <class PosixExecutor>
+        void on_exec_setup(PosixExecutor&) const
         {
-        public:
-            template <class PosixExecutor>
-            void on_exec_setup(PosixExecutor&) const
-            {
-                ::close(STDIN_FILENO);
-            }
-        };
+            ::close(STDIN_FILENO);
+        }
+    };
 
-}}}}}    // namespace hpx::components::process::posix::initializers
+}    // namespace hpx::process::posix::initializers
 
 #endif

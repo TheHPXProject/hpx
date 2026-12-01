@@ -9,23 +9,48 @@
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
 // file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+/// \file hpx/process_local/search_path.hpp
+/// \page hpx::process::search_path
+/// \headerfile hpx/modules/process_local.hpp
+
 #pragma once
 
 #include <hpx/config.hpp>
 
-#if defined(HPX_WINDOWS)
-#include <hpx/components/process/util/windows/search_path.hpp>
-namespace hpx::components::process::util {
+#if defined(DOXYGEN)
 
-    using windows::search_path;
-}    // namespace hpx::components::process::util
+namespace hpx::process {
+
+    /// Finds a program in the directories of a search path.
+    ///
+    /// \param filename The name of the program (on Windows, the extensions
+    ///                 of PATHEXT are tried too).
+    /// \param path     The directories to search, separated as in the PATH
+    ///                 environment variable (default: the value of PATH).
+    ///
+    /// \returns        The full path of the program, or an empty string if
+    ///                 it wasn't found.
+    HPX_CORE_EXPORT std::string search_path(
+        std::string const& filename, std::string path = "");
+}    // namespace hpx::process
 
 #else
-#include <hpx/components/process/util/posix/search_path.hpp>
 
-namespace hpx::components::process::util {
+#if defined(HPX_WINDOWS)
+#include <hpx/process_local/windows/search_path.hpp>
+namespace hpx::process {
+
+    using windows::search_path;
+}    // namespace hpx::process
+
+#else
+#include <hpx/process_local/posix/search_path.hpp>
+
+namespace hpx::process {
 
     using posix::search_path;
-}    // namespace hpx::components::process::util
+}    // namespace hpx::process
 
 #endif
+
+#endif    // DOXYGEN

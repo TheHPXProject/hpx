@@ -4,8 +4,8 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-#include <hpx/include/process.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/process_local.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <array>
@@ -24,9 +24,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-namespace process = hpx::components::process;
+namespace process = hpx::process;
 
-namespace hpx::components::process::posix::initializers::detail {
+namespace hpx::process::posix::initializers::detail {
     struct throw_on_error_test_access
     {
         template <typename PosixExecutor, typename Read>
@@ -37,7 +37,7 @@ namespace hpx::components::process::posix::initializers::detail {
                 executor, std::forward<Read>(read_some));
         }
     };
-}    // namespace hpx::components::process::posix::initializers::detail
+}    // namespace hpx::process::posix::initializers::detail
 
 namespace {
     struct test_executor
@@ -53,7 +53,7 @@ namespace {
         pid_t child_pid = -1;
     };
 
-    void reap_child(process::util::child const& child, int expected_status)
+    void reap_child(process::child const& child, int expected_status)
     {
         int status = 0;
         pid_t pid;
@@ -143,7 +143,7 @@ namespace {
         bool caught = false;
         try
         {
-            hpx::components::process::posix::initializers::detail::
+            hpx::process::posix::initializers::detail::
                 throw_on_error_test_access::on_fork_success(
                     handler, executor, std::forward<Read>(read));
         }
@@ -174,11 +174,11 @@ namespace {
         {
             if (handler_first)
             {
-                process::util::execute(process::throw_on_error(), init...);
+                process::execute(process::throw_on_error(), init...);
             }
             else
             {
-                process::util::execute(init..., process::throw_on_error());
+                process::execute(init..., process::throw_on_error());
             }
         }
         catch (hpx::exception const& e)
@@ -269,7 +269,7 @@ namespace {
             process::set_args(std::vector<std::string>{"sleep", "10"});
         auto const start = std::chrono::steady_clock::now();
         auto child =
-            process::util::execute(exe, args, env, process::throw_on_error());
+            process::execute(exe, args, env, process::throw_on_error());
         HPX_TEST(
             std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
 
@@ -299,7 +299,7 @@ int main()
     auto const args = process::set_args(
         std::vector<std::string>{"sh", "-c", "test \"$(pwd -P)\" = /"});
 
-    auto child = process::util::execute(
+    auto child = process::execute(
         exe, args, env, process::start_in_dir("/"), process::throw_on_error());
     reap_child(child, EXIT_SUCCESS);
 
@@ -333,7 +333,7 @@ int main()
     test_successful_exec_does_not_wait(env);
 
     // Without throw_on_error the caller still observes an unsuccessful child.
-    child = process::util::execute(exe, env, process::start_in_dir(""));
+    child = process::execute(exe, env, process::start_in_dir(""));
     reap_child(child, EXIT_FAILURE);
 
     return hpx::util::report_errors();

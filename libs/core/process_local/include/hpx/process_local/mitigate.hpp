@@ -19,7 +19,7 @@
 #include <asio/posix/stream_descriptor.hpp>
 #endif
 
-namespace hpx::components::process::util {
+namespace hpx::process {
 
 #if defined(HPX_WINDOWS)
     using pipe_end = ::asio::windows::stream_handle;
@@ -44,4 +44,4 @@ namespace hpx::components::process::util {
         return "/dev/null";
 #endif
     }
-}    // namespace hpx::components::process::util
+}    // namespace hpx::process

@@ -16,7 +16,7 @@
 #include <hpx/modules/filesystem.hpp>
 #include <hpx/modules/string_util.hpp>
 
-#include <hpx/components/process/util/windows/search_path.hpp>
+#include <hpx/process_local/windows/search_path.hpp>
 
 #include <shellapi.h>
 
@@ -26,7 +26,7 @@
 #include <string>
 #include <system_error>
 
-namespace hpx::components::process::windows {
+namespace hpx::process::windows {
 
 #if defined(_UNICODE) || defined(UNICODE)
     std::wstring search_path(const std::wstring& filename, std::wstring path)
@@ -116,6 +116,6 @@ namespace hpx::components::process::windows {
         }
         return "";
     }
-}    // namespace hpx::components::process::windows
+}    // namespace hpx::process::windows
 
 #endif

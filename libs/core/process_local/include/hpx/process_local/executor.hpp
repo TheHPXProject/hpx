@@ -14,19 +14,19 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_WINDOWS)
-#include <hpx/components/process/util/windows/executor.hpp>
+#include <hpx/process_local/windows/executor.hpp>
 
-namespace hpx::components::process::util {
+namespace hpx::process {
 
     using windows::executor;
-}    // namespace hpx::components::process::util
+}    // namespace hpx::process
 
 #else
-#include <hpx/components/process/util/posix/executor.hpp>
+#include <hpx/process_local/posix/executor.hpp>
 
-namespace hpx::components::process::util {
+namespace hpx::process {
 
     using posix::executor;
-}    // namespace hpx::components::process::util
+}    // namespace hpx::process
 
 #endif

@@ -13,11 +13,11 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/util/posix/initializers/initializer_base.hpp>
 #include <hpx/modules/iostream.hpp>
+#include <hpx/process_local/posix/initializers/initializer_base.hpp>
 #include <unistd.h>
 
-namespace hpx::components::process::posix::initializers {
+namespace hpx::process::posix::initializers {
 
     class bind_stdin : public initializer_base
     {
@@ -36,6 +36,6 @@ namespace hpx::components::process::posix::initializers {
     private:
         hpx::iostream::file_descriptor_source source_;
     };
-}    // namespace hpx::components::process::posix::initializers
+}    // namespace hpx::process::posix::initializers
 
 #endif

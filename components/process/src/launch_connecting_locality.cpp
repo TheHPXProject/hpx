@@ -11,7 +11,7 @@
 
 #include <hpx/components/process/child.hpp>
 #include <hpx/components/process/process.hpp>
-#include <hpx/components/process/util/initializers.hpp>
+#include <hpx/components/process/wait_on_latch.hpp>
 
 #include <algorithm>
 #include <atomic>

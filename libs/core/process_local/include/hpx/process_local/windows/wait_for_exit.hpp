@@ -16,7 +16,7 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/modules/errors.hpp>
 
-namespace hpx::components::process::windows {
+namespace hpx::process::windows {
 
     template <typename Process>
     int wait_for_exit(Process const& p)
@@ -57,6 +57,6 @@ namespace hpx::components::process::windows {
         }
         return static_cast<int>(exit_code);
     }
-}    // namespace hpx::components::process::windows
+}    // namespace hpx::process::windows
 
 #endif

@@ -14,13 +14,12 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/export_definitions.hpp>
 
 #include <string>
 
-namespace hpx { namespace components { namespace process { namespace posix {
-    HPX_PROCESS_EXPORT std::string search_path(
+namespace hpx::process::posix {
+    HPX_CORE_EXPORT std::string search_path(
         std::string const& filename, std::string path = "");
-}}}}    // namespace hpx::components::process::posix
+}    // namespace hpx::process::posix
 
 #endif

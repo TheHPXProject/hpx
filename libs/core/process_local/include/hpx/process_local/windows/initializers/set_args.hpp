@@ -16,14 +16,14 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/modules/serialization.hpp>
 
-#include <hpx/components/process/util/windows/initializers/initializer_base.hpp>
+#include <hpx/process_local/windows/initializers/initializer_base.hpp>
 
 #include <algorithm>
 #include <sstream>
 #include <string>
 #include <utility>
 
-namespace hpx::components::process::windows::initializers {
+namespace hpx::process::windows::initializers {
 
     template <typename Range>
     class set_args_ : public initializer_base
@@ -97,6 +97,6 @@ namespace hpx::components::process::windows::initializers {
     {
         return set_args_<Range>(range);
     }
-}    // namespace hpx::components::process::windows::initializers
+}    // namespace hpx::process::windows::initializers
 
 #endif

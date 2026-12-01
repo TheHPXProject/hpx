@@ -14,9 +14,9 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_WINDOWS)
-#include <hpx/components/process/util/windows/child.hpp>
+#include <hpx/process_local/windows/child.hpp>
 
-namespace hpx::components::process::windows {
+namespace hpx::process::windows {
 
     struct executor
     {
@@ -133,6 +133,6 @@ namespace hpx::components::process::windows {
 #endif
         PROCESS_INFORMATION proc_info;
     };
-}    // namespace hpx::components::process::windows
+}    // namespace hpx::process::windows
 
 #endif

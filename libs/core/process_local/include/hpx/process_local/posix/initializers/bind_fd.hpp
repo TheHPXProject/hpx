@@ -13,40 +13,38 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/util/posix/initializers/initializer_base.hpp>
+#include <hpx/process_local/posix/initializers/initializer_base.hpp>
 #include <unistd.h>
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix::initializers {
 
-    namespace initializers {
-
-        template <class FileDescriptor>
-        class bind_fd_ : public initializer_base
+    template <class FileDescriptor>
+    class bind_fd_ : public initializer_base
+    {
+    public:
+        bind_fd_(int id, FileDescriptor const& fd)
+          : id_(id)
+          , fd_(fd)
         {
-        public:
-            bind_fd_(int id, FileDescriptor const& fd)
-              : id_(id)
-              , fd_(fd)
-            {
-            }
-
-            template <class PosixExecutor>
-            void on_exec_setup(PosixExecutor&) const
-            {
-                ::dup2(fd_.handle(), id_);
-            }
-
-        private:
-            int id_;
-            FileDescriptor fd_;
-        };
-
-        template <class FileDescriptor>
-        bind_fd_<FileDescriptor> bind_fd(int id, FileDescriptor const& fd)
-        {
-            return bind_fd_<FileDescriptor>(id, fd);
         }
 
-}}}}}    // namespace hpx::components::process::posix::initializers
+        template <class PosixExecutor>
+        void on_exec_setup(PosixExecutor&) const
+        {
+            ::dup2(fd_.handle(), id_);
+        }
+
+    private:
+        int id_;
+        FileDescriptor fd_;
+    };
+
+    template <class FileDescriptor>
+    bind_fd_<FileDescriptor> bind_fd(int id, FileDescriptor const& fd)
+    {
+        return bind_fd_<FileDescriptor>(id, fd);
+    }
+
+}    // namespace hpx::process::posix::initializers
 
 #endif

@@ -13,9 +13,9 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/util/posix/initializers/initializer_base.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/string_util.hpp>
+#include <hpx/process_local/posix/initializers/initializer_base.hpp>
 
 #include <memory>
 
@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-namespace hpx::components::process::posix::initializers {
+namespace hpx::process::posix::initializers {
 
     class set_cmd_line : public initializer_base
     {
@@ -81,6 +81,6 @@ namespace hpx::components::process::posix::initializers {
         std::shared_ptr<char*[]> cmd_line_;
     };
 
-}    // namespace hpx::components::process::posix::initializers
+}    // namespace hpx::process::posix::initializers
 
 #endif

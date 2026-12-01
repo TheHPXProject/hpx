@@ -13,42 +13,40 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/util/posix/initializers/initializer_base.hpp>
+#include <hpx/process_local/posix/initializers/initializer_base.hpp>
 
 #include <unistd.h>
 
-namespace hpx { namespace components { namespace process { namespace posix {
+namespace hpx::process::posix::initializers {
 
-    namespace initializers {
-
-        template <class Range>
-        class close_fds_ : public initializer_base
+    template <class Range>
+    class close_fds_ : public initializer_base
+    {
+    public:
+        explicit close_fds_(Range const& fds)
+          : fds_(fds)
         {
-        public:
-            explicit close_fds_(Range const& fds)
-              : fds_(fds)
-            {
-            }
-
-            template <class PosixExecutor>
-            void on_exec_setup(PosixExecutor&) const
-            {
-                for (auto& fd : fds_)
-                {
-                    ::close(fd);
-                }
-            }
-
-        private:
-            Range fds_;
-        };
-
-        template <class Range>
-        close_fds_<Range> close_fds(Range const& fds)
-        {
-            return close_fds_<Range>(fds);
         }
 
-}}}}}    // namespace hpx::components::process::posix::initializers
+        template <class PosixExecutor>
+        void on_exec_setup(PosixExecutor&) const
+        {
+            for (auto& fd : fds_)
+            {
+                ::close(fd);
+            }
+        }
+
+    private:
+        Range fds_;
+    };
+
+    template <class Range>
+    close_fds_<Range> close_fds(Range const& fds)
+    {
+        return close_fds_<Range>(fds);
+    }
+
+}    // namespace hpx::process::posix::initializers
 
 #endif

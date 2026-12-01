@@ -14,13 +14,12 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/components/process/export_definitions.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/filesystem.hpp>
 
-namespace hpx { namespace components { namespace process { namespace posix {
-    HPX_PROCESS_EXPORT filesystem::path shell_path();
-    HPX_PROCESS_EXPORT filesystem::path shell_path(hpx::error_code& ec);
-}}}}    // namespace hpx::components::process::posix
+namespace hpx::process::posix {
+    HPX_CORE_EXPORT filesystem::path shell_path();
+    HPX_CORE_EXPORT filesystem::path shell_path(hpx::error_code& ec);
+}    // namespace hpx::process::posix
 
 #endif
