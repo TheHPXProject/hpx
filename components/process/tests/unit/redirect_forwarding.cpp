@@ -1,0 +1,254 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// The forwarding of redirected standard streams (redirect_stdin,
+// redirect_stdout) of a child started on another locality, in the cases that
+// end it:
+//
+// - output larger than a pipe holds arrives completely and in order, and
+//   waiting for the child's exit returns after all of it has arrived;
+// - a child that exits without reading its input ends while the read of this
+//   locality's standard input still waits; its exit code and its output are
+//   kept;
+// - a line of this locality's standard input that arrives after a child has
+//   exited (also while that child's forwarding still asks for it) goes to the
+//   next child redirecting its input;
+// - a child terminated while it waits for input ends, and waiting for its
+//   exit returns;
+// - the runtime shuts down while the read of the standard input still waits.
+//
+// std::cin is a stream that has nothing to read (as a terminal nobody types
+// into) but the one line the test gives it, so its read waits for the rest
+// of the program. The child is this program, started with --bulk, --echo,
+// --exit or --wait (without the runtime).
+
+#include <hpx/hpx_init.hpp>
+#include <hpx/include/process.hpp>
+#include <hpx/include/runtime.hpp>
+#include <hpx/modules/prefix.hpp>
+#include <hpx/modules/testing.hpp>
+
+#include "redirect_test_helpers.hpp"
+
+#include <chrono>
+#include <cstddef>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace process = hpx::components::process;
+
+namespace {
+
+    constexpr char const* bulk_option = "--bulk";
+    constexpr char const* echo_option = "--echo";
+    constexpr char const* exit_option = "--exit";
+    constexpr char const* wait_option = "--wait";
+
+    constexpr int exit_code_of_exit = 3;
+
+    // the output of --bulk: about 1 MB, more than a pipe holds
+    std::string bulk_text()
+    {
+        std::string text;
+        for (int i = 0; i != 20000; ++i)
+        {
+            text += "line " + std::to_string(i) +
+                " of the bulk output of the child process\n";
+        }
+        return text;
+    }
+
+    std::string exe_path;
+    redirect_test::gated_buffer input;
+
+    hpx::id_type child_locality()
+    {
+        std::vector<hpx::id_type> const remotes = hpx::find_remote_localities();
+        return remotes.empty() ? hpx::find_here() : remotes.front();
+    }
+
+    double seconds_since(std::chrono::steady_clock::time_point start)
+    {
+        return std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - start)
+            .count();
+    }
+
+    void test_bulk_output()
+    {
+        redirect_test::collecting_buffer output;
+        int exit_code = -1;
+        {
+            redirect_test::swap_buffer const out(std::cout, &output);
+            process::child c =
+                process::execute(child_locality(), process::run_exe(exe_path),
+                    process::set_args(
+                        std::vector<std::string>{exe_path, bulk_option}),
+                    process::redirect_stdout(), process::throw_on_error());
+            c.wait();
+            exit_code = c.wait_for_exit(hpx::launch::sync);
+        }
+
+        HPX_TEST_EQ(exit_code, 0);
+        std::string const received = redirect_test::without_cr(output.text());
+        std::string const expected = bulk_text();
+        HPX_TEST_EQ(received.size(), expected.size());
+        HPX_TEST(received == expected);
+    }
+
+    void test_exit_without_reading_input()
+    {
+        redirect_test::collecting_buffer output;
+        int exit_code = -1;
+        double took = 0.0;
+        {
+            redirect_test::swap_buffer const out(std::cout, &output);
+            process::child c =
+                process::execute(child_locality(), process::run_exe(exe_path),
+                    process::set_args(
+                        std::vector<std::string>{exe_path, exit_option}),
+                    process::redirect_stdin(), process::redirect_stdout(),
+                    process::throw_on_error());
+            c.wait();
+
+            auto const start = std::chrono::steady_clock::now();
+            exit_code = c.wait_for_exit(hpx::launch::sync);
+            took = seconds_since(start);
+        }
+
+        std::cout << "exit without reading the input: " << took << " s"
+                  << std::endl;
+        HPX_TEST_EQ(exit_code, exit_code_of_exit);
+        HPX_TEST(output.contains("bye"));
+        HPX_TEST_LT(took, 30.0);
+    }
+
+    // starts a child that echoes a line of its input, runs it to its end:
+    // its exit code and its output
+    std::pair<int, std::string> run_echo()
+    {
+        redirect_test::collecting_buffer output;
+        int exit_code = -1;
+        {
+            redirect_test::swap_buffer const out(std::cout, &output);
+            process::child c =
+                process::execute(child_locality(), process::run_exe(exe_path),
+                    process::set_args(
+                        std::vector<std::string>{exe_path, echo_option}),
+                    process::redirect_stdin(), process::redirect_stdout(),
+                    process::throw_on_error());
+            c.wait();
+            exit_code = c.wait_for_exit(hpx::launch::sync);
+        }
+        return {exit_code, redirect_test::without_cr(output.text())};
+    }
+
+    void test_line_kept_for_next_child()
+    {
+        // a child exits without reading its input; its forwarding may still
+        // ask for a line when the line arrives
+        {
+            process::child c =
+                process::execute(child_locality(), process::run_exe(exe_path),
+                    process::set_args(
+                        std::vector<std::string>{exe_path, exit_option}),
+                    process::redirect_stdin(), process::throw_on_error());
+            c.wait();
+            HPX_TEST_EQ(c.wait_for_exit(hpx::launch::sync), exit_code_of_exit);
+        }
+        input.release("hello\n");
+
+        // the next child gets it
+        auto const [exit_code, output] = run_echo();
+        HPX_TEST_EQ(exit_code, 0);
+        HPX_TEST_EQ(output, std::string("got:hello\n"));
+    }
+
+    void test_terminate_while_waiting_for_input()
+    {
+        redirect_test::collecting_buffer output;
+        double took = 0.0;
+        {
+            redirect_test::swap_buffer const out(std::cout, &output);
+            process::child c =
+                process::execute(child_locality(), process::run_exe(exe_path),
+                    process::set_args(
+                        std::vector<std::string>{exe_path, wait_option}),
+                    process::redirect_stdin(), process::redirect_stdout(),
+                    process::throw_on_error());
+            c.wait();
+
+            // its output arrives while it waits for its input
+            HPX_TEST(output.wait_for("started"));
+
+            auto const start = std::chrono::steady_clock::now();
+            c.terminate(hpx::launch::sync);
+            c.wait_for_exit(hpx::launch::sync);
+            took = seconds_since(start);
+        }
+
+        std::cout << "terminated while waiting for input: " << took << " s"
+                  << std::endl;
+        HPX_TEST_LT(took, 30.0);
+    }
+}    // namespace
+
+int hpx_main()
+{
+    // for the rest of the program: the read the forwarding starts waits for
+    // the one line the test gives it, and after that forever
+    std::cin.rdbuf(&input);
+
+    test_bulk_output();
+    test_exit_without_reading_input();
+    test_line_kept_for_next_child();
+    test_terminate_while_waiting_for_input();
+
+    // the read of std::cin still waits, which doesn't hold up the shutdown
+    return hpx::finalize();
+}
+
+int main(int argc, char* argv[])
+{
+    // the child
+    if (argc > 1 && std::strcmp(argv[1], bulk_option) == 0)
+    {
+        std::cout << bulk_text() << std::flush;
+        return 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], echo_option) == 0)
+    {
+        std::string line;
+        std::getline(std::cin, line);
+        std::cout << "got:" << line << std::endl;
+        return 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], exit_option) == 0)
+    {
+        std::cout << "bye" << std::endl;
+        return exit_code_of_exit;
+    }
+    if (argc > 1 && std::strcmp(argv[1], wait_option) == 0)
+    {
+        std::cout << "started" << std::endl;
+        std::string line;
+        while (std::getline(std::cin, line))
+        {
+        }
+        return 0;
+    }
+
+    exe_path = hpx::util::get_executable_filename(argv[0]);
+
+    auto const start = std::chrono::steady_clock::now();
+    HPX_TEST_EQ(hpx::init(argc, argv), 0);
+    std::cout << "the runtime ran for " << seconds_since(start) << " s"
+              << std::endl;
+    return hpx::util::report_errors();
+}

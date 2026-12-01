@@ -200,6 +200,7 @@ namespace hpx::actions {
         // those of the locality that started it
         process_write_std_stream_action_id,
         process_read_std_input_action_id,
+        process_unread_std_input_action_id,
 
         last_action_id
     };

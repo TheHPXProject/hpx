@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <deque>
 #include <exception>
 #include <iostream>
 #include <memory>
@@ -78,7 +79,8 @@ namespace hpx::components::process::detail {
         // child asks for one. The thread doesn't call into HPX and isn't
         // joined: one still waiting for a line keeps neither the runtime nor
         // its thread pools from stopping. A line read after the child that
-        // asked for it has gone stays here for the next one.
+        // asked for it has gone stays here for the next one, as does a line
+        // (or its rest) a child could no longer take (see give_back).
         class std_input_reader
         {
         public:
@@ -93,10 +95,10 @@ namespace hpx::components::process::detail {
             result try_take(std::string& line)
             {
                 std::lock_guard<std::mutex> l(state_->mtx);
-                if (state_->line)
+                if (!state_->lines.empty())
                 {
-                    line = HPX_MOVE(*state_->line);
-                    state_->line.reset();
+                    line = HPX_MOVE(state_->lines.front());
+                    state_->lines.pop_front();
                     return result::line;
                 }
                 if (state_->at_end)
@@ -110,6 +112,13 @@ namespace hpx::components::process::detail {
                 return result::none_yet;
             }
 
+            // what was taken but not delivered, first in line again
+            void give_back(std::string line)
+            {
+                std::lock_guard<std::mutex> l(state_->mtx);
+                state_->lines.push_front(HPX_MOVE(line));
+            }
+
             static std_input_reader& get()
             {
                 static std_input_reader reader;
@@ -120,7 +129,7 @@ namespace hpx::components::process::detail {
             struct state
             {
                 std::mutex mtx;
-                std::optional<std::string> line;
+                std::deque<std::string> lines;
                 bool reading = false;
                 bool at_end = false;
             };
@@ -136,7 +145,7 @@ namespace hpx::components::process::detail {
 
                 std::lock_guard<std::mutex> l(s->mtx);
                 if (read)
-                    s->line = HPX_MOVE(line);
+                    s->lines.push_back(HPX_MOVE(line));
                 else
                     s->at_end = true;
                 s->reading = false;
@@ -196,6 +205,14 @@ namespace hpx::components::process::detail {
             wait.pause();
         }
     }
+
+    // Runs on the locality that called execute: what read_std_input gave a
+    // child that could no longer take it (it has gone), first in line again
+    // for the next child.
+    void unread_std_input(std::string const& rest)
+    {
+        std_input_reader::get().give_back(rest);
+    }
 }    // namespace hpx::components::process::detail
 
 HPX_PLAIN_ACTION_ID(hpx::components::process::detail::write_std_stream,
@@ -204,6 +221,9 @@ HPX_PLAIN_ACTION_ID(hpx::components::process::detail::write_std_stream,
 HPX_PLAIN_ACTION_ID(hpx::components::process::detail::read_std_input,
     hpx_components_process_read_std_input_action,
     hpx::actions::process_read_std_input_action_id)
+HPX_PLAIN_ACTION_ID(hpx::components::process::detail::unread_std_input,
+    hpx_components_process_unread_std_input_action,
+    hpx::actions::process_unread_std_input_action_id)
 
 namespace hpx::components::process::detail {
 
@@ -320,9 +340,9 @@ namespace hpx::components::process::detail {
 #endif
         }
 
-        // writes all of data into the pipe, pausing while it is full; false
-        // if the child no longer reads
-        bool write_all(pipe_handle h, std::string const& data)
+        // writes all of data into the pipe, pausing while it is full: the
+        // bytes written, fewer than all if the child no longer reads
+        std::size_t write_all(pipe_handle h, std::string const& data)
         {
             char const* p = data.data();
             std::size_t left = data.size();
@@ -331,7 +351,7 @@ namespace hpx::components::process::detail {
             {
                 std::ptrdiff_t const n = write_some(h, p, left);
                 if (n < 0)
-                    return false;
+                    break;
                 if (n == 0)
                 {
                     wait.pause();
@@ -341,7 +361,7 @@ namespace hpx::components::process::detail {
                 left -= static_cast<std::size_t>(n);
                 wait.reset();
             }
-            return true;
+            return data.size() - left;
         }
 
         // whether the child is gone (Windows: it has exited; POSIX: no
@@ -450,8 +470,19 @@ namespace hpx::components::process::detail {
                             caller);
                     if (!line)
                         break;
-                    if (!line->empty() && !write_all(sink, *line))
+                    if (line->empty())
+                        continue;
+
+                    std::size_t const written = write_all(sink, *line);
+                    if (written != line->size())
+                    {
+                        // the child has gone: what it didn't get is the
+                        // calling locality's again, for the next child
+                        hpx::sync<
+                            hpx_components_process_unread_std_input_action>(
+                            caller, line->substr(written));
                         break;
+                    }
                 }
             }
             catch (...)    // NOLINT(bugprone-empty-catch)

@@ -260,9 +260,9 @@ namespace hpx::components::process {
     /// until the child no longer reads, or until it has exited. std::cin is
     /// read by a thread of its own, one line at a time as the child asks for
     /// them; a read still waiting for a line keeps nothing from shutting
-    /// down. A line that arrives after the child has gone is kept for the
-    /// next child redirecting its input, so it is lost for other readers of
-    /// std::cin.
+    /// down. A line that arrives after the child has gone, or that a child
+    /// could no longer take because it exited, is kept for the next child
+    /// redirecting its input, so it is lost for other readers of std::cin.
     using redirect_stdin = detail::redirect<detail::std_stream::input>;
 }    // namespace hpx::components::process
 
