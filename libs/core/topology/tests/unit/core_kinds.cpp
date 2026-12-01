@@ -57,9 +57,15 @@ int main()
             ++counted[kind];
         }
     }
+    // a processing unit outside every kind hwloc knows counts as kind 0,
+    // so kind 0 is bounded by its own processing units only if the kinds
+    // cover all of them
     for (std::size_t kind = 0; kind != kinds; ++kind)
     {
-        HPX_TEST_LTE(counted[kind], topo.get_core_kind_info(kind).pus);
+        if (kind != 0 || all_pus == pus)
+        {
+            HPX_TEST_LTE(counted[kind], topo.get_core_kind_info(kind).pus);
+        }
     }
 
     // no such kind, no such processing unit
