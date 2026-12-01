@@ -405,17 +405,18 @@ namespace hpx::threads {
         }
     }    // namespace
 
-    bool start_thread_pool_watchdog(
-        std::chrono::microseconds interval, int trace_level)
+    bool start_thread_pool_watchdog(std::chrono::microseconds interval,
+        int trace_level, hpx::error_code& ec)
     {
         // the upper bound keeps the deadlines far from overflowing
         if (interval.count() <= 0 || interval > std::chrono::hours(1))
         {
-            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+            HPX_THROWS_IF(ec, hpx::error::bad_parameter,
                 "hpx::threads::start_thread_pool_watchdog",
                 "the interval must be positive and at most one hour ({} us "
                 "given)",
                 interval.count());
+            return false;
         }
 
         std::lock_guard<std::mutex> l(watchdog_mutex());
@@ -427,10 +428,14 @@ namespace hpx::threads {
         hpx::runtime const* rt = hpx::get_runtime_ptr();
         if (rt == nullptr || rt->get_state() != hpx::state::running)
         {
-            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+            HPX_THROWS_IF(ec, hpx::error::invalid_status,
                 "hpx::threads::start_thread_pool_watchdog",
                 "the runtime is not running");
+            return false;
         }
+
+        if (&ec != &hpx::throws)
+            ec = hpx::make_success_code();
 
         if (the_watchdog())
             return false;
