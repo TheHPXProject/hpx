@@ -44,6 +44,7 @@
 #include <hpx/runtime_local/termination_detection.hpp>
 #include <hpx/runtime_local/thread_hooks.hpp>
 #include <hpx/runtime_local/thread_mapper.hpp>
+#include <hpx/runtime_local/thread_pool_watchdog.hpp>
 #include <hpx/version.hpp>
 
 #include <algorithm>
@@ -596,6 +597,11 @@ namespace hpx {
         bool const threads_ran =
             thread_manager_->status() != hpx::state::initialized;
 
+#if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
+        // for the paths that don't call stop(), see stopping()
+        threads::stop_thread_pool_watchdog();
+#endif
+
         // stop all services
         thread_manager_->stop();    // stops timer_pool_ as well
 #ifdef HPX_HAVE_IO_POOL
@@ -654,6 +660,13 @@ namespace hpx {
     void runtime::stopping()
     {
         state_.store(hpx::state::stopped);
+
+#if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
+        // The watchdog reads the thread pools until it is joined; both
+        // runtimes call this before they stop the thread manager. A start
+        // after the state change above fails.
+        threads::stop_thread_pool_watchdog();
+#endif
 
         on_exit_type functions;
         {
@@ -1878,6 +1891,20 @@ namespace hpx {
             HPX_UNUSED(lbt_ << "(4th stage, local) runtime::run_helper: "
                                "bootstrap complete");
             set_state(hpx::state::running);
+
+#if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
+            // the watchdog needs running thread pools; stopping() stops it
+            if (hpx::util::get_entry_as<int>(
+                    rtcfg_, "hpx.thread_pool_watchdog.enable", 0) != 0)
+            {
+                threads::start_thread_pool_watchdog(
+                    std::chrono::microseconds(
+                        hpx::util::get_entry_as<std::int64_t>(
+                            rtcfg_, "hpx.thread_pool_watchdog.interval", 1000)),
+                    hpx::util::get_entry_as<int>(
+                        rtcfg_, "hpx.thread_pool_watchdog.trace", 1));
+            }
+#endif
 
             // Now, execute the user supplied thread function (hpx_main)
             if (!!func)
