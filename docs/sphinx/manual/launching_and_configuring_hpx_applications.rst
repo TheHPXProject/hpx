@@ -499,8 +499,8 @@ The ``hpx.thread_pool_watchdog`` configuration section
      * The time between two samples, in microseconds. The default is
        ``1000``. If the watchdog is enabled, the value must be a positive
        whole number of at most one hour (``3600000000``); for any other value
-       the watchdog is not started and a warning is logged, and the program
-       runs normally.
+       the watchdog is not started, a warning is printed to standard error,
+       and the program runs normally.
    * * ``hpx.thread_pool_watchdog.trace``
      * What the watchdog passes to the tracing backend as counters: ``0``
        nothing, ``1`` the values of each pool (the default), ``2`` also the

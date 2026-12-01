@@ -1059,10 +1059,14 @@ namespace hpx {
                 ec);
             if (ec)
             {
-                LRT_(warning).format(
+                // Printed as well as logged, like the warnings about the
+                // tuned settings, so that it is seen without HPX logging.
+                std::string const warning = hpx::util::format(
                     "thread pool watchdog: not started, invalid "
                     "hpx.thread_pool_watchdog.interval '{}': {}",
                     interval, ec.get_message());
+                LRT_(warning) << warning;
+                std::cerr << "hpx: warning: " << warning << std::endl;
             }
         }
 #endif
