@@ -80,11 +80,21 @@ jobs:
       shell: bash
       run: cmake --build build --target docs-latexpdf
 
+    # The deployment reads whether a branch or a tag was built from here: a
+    # branch and a tag may have the same name.
+    - name: Record the branch or tag built
+      shell: bash
+      env:
+        REF_TYPE: ${{ github.ref_type }}
+        REF_NAME: ${{ github.ref_name }}
+      run: printf '%s %s\n' "${REF_TYPE}" "${REF_NAME}" > build/share/hpx/docs/built_ref
+
     - name: Upload Documentation Artifacts
       uses: actions/upload-artifact@v7
       with:
         name: documentation-artifacts
         path: |
+          build/share/hpx/docs/built_ref
           build/share/hpx/docs/html
           build/share/hpx/docs/singlehtml
           build/share/hpx/docs/latexpdf/latex/HPX.pdf
