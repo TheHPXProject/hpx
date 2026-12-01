@@ -507,6 +507,14 @@ hpx_option(
   HPX_WITH_TOOLS BOOL "Build HPX tools (default: OFF)" OFF ADVANCED
   CATEGORY "Build Targets"
 )
+hpx_option(
+  HPX_WITH_TUNING_TOOL
+  BOOL
+  "Build hpx_tune, the tool that measures the machine and writes HPX settings for it, and with HPX_WITH_TESTS_UNIT its tests, independently of HPX_WITH_TOOLS (default: OFF)"
+  OFF
+  ADVANCED
+  CATEGORY "Build Targets"
+)
 
 hpx_option(
   HPX_WITH_COMPILE_ONLY_TESTS BOOL
@@ -2973,7 +2981,10 @@ if(HPX_WITH_DOCUMENTATION)
 endif()
 
 # this must come after docs as it creates a dependency on the target git_docs
-if(HPX_WITH_TOOLS OR HPX_WITH_TESTS_BENCHMARKS)
+if(HPX_WITH_TOOLS
+   OR HPX_WITH_TUNING_TOOL
+   OR HPX_WITH_TESTS_BENCHMARKS
+)
   add_hpx_pseudo_target(tools)
   add_subdirectory(tools)
 endif()

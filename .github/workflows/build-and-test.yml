@@ -71,6 +71,7 @@ jobs:
           -DHPX_WITH_GIT_BRANCH="${{ github.ref_name }}" \
           -DHPX_WITH_GIT_TAG="${{ github.ref_type == 'tag' && github.ref_name || '' }}" \
           -DHPX_WITH_TOOLS=On \
+          -DHPX_WITH_TUNING_TOOL=On \
           -DCMAKE_CXX_FLAGS="-fcolor-diagnostics" \
           -DHPX_WITH_TESTS_HEADERS=On \
           -DHPX_WITH_TESTS_BENCHMARKS=ON \

@@ -94,10 +94,42 @@ void test_uninitialized_fill_n_sent()
     test_uninitialized_fill_n_sent_async(par(task), IteratorTag());
 }
 
+// With a policy the value may be list-initialized.
+void test_uninitialized_fill_n_list_initialized()
+{
+    using namespace hpx::execution;
+
+    auto expect_filled = [](std::vector<int> const& c, std::size_t n) {
+        for (std::size_t i = 0; i < c.size(); ++i)
+            HPX_TEST_EQ(c[i], i < n ? 7 : 0);
+    };
+
+    {
+        std::vector<int> c(10, 0);
+        auto it = hpx::ranges::uninitialized_fill_n(seq, c.begin(), 4, {7});
+        HPX_TEST(it == c.begin() + 4);
+        expect_filled(c, 4);
+    }
+    {
+        std::vector<int> c(10, 0);
+        auto it = hpx::ranges::uninitialized_fill_n(par, c.begin(), 10, {7});
+        HPX_TEST(it == c.end());
+        expect_filled(c, 10);
+    }
+    {
+        std::vector<int> c(10, 0);
+        auto f =
+            hpx::ranges::uninitialized_fill_n(par(task), c.begin(), 6, {7});
+        HPX_TEST(f.get() == c.begin() + 6);
+        expect_filled(c, 6);
+    }
+}
+
 void uninitialized_fill_n_sent_test()
 {
     test_uninitialized_fill_n_sent<std::random_access_iterator_tag>();
     test_uninitialized_fill_n_sent<std::forward_iterator_tag>();
+    test_uninitialized_fill_n_list_initialized();
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)
