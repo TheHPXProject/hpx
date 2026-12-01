@@ -2333,7 +2333,7 @@ system and application performance.
        thread queue by a neighboring thread worker thread (these threads are
        executed by a different worker thread than they were initially scheduled
        on). This counter is available only if the configuration time constant
-       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``ON``).
+       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/pending-misses``
    :widths: 20 80
@@ -2369,7 +2369,7 @@ system and application performance.
        the referenced :term:`locality` failed to find pending |hpx|-threads in
        its associated queue. This counter is available only if the configuration
        time constant ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON``
-       (default: ``ON``).
+       (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/pending-accesses``
    :widths: 20 80
@@ -2405,7 +2405,7 @@ system and application performance.
        the referenced :term:`locality` looked for pending |hpx|-threads in its
        associated queue. This counter is available only if the configuration
        time constant ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON``
-       (default: ``ON``).
+       (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/stolen-from-staged``
    :widths: 20 80
@@ -2441,7 +2441,7 @@ system and application performance.
        queue by a neighboring worker thread (these threads are executed by a
        different worker thread than they were initially scheduled on). This
        counter is available only if the configuration time constant
-       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``ON``).
+       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/stolen-to-pending``
    :widths: 20 80
@@ -2477,7 +2477,7 @@ system and application performance.
        queue of the worker thread (these threads are executed by a different
        worker thread than they were initially scheduled on). This counter is
        available only if the configuration time constant
-       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``ON``).
+       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/stolen-to-staged``
    :widths: 20 80
@@ -2514,7 +2514,7 @@ system and application performance.
        queue of a neighboring worker thread (these threads are executed by a
        different worker thread than they were initially scheduled on). This
        counter is available only if the configuration time constant
-       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``ON``).
+       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/objects``
    :widths: 20 80
@@ -3697,7 +3697,9 @@ and the watchdog reads them without synchronizing with the workers. It takes
 no lock that the scheduling loop of a worker takes. It does not reset the
 counters; if they are reset by another reader (for instance with
 ``--hpx:print-counter-reset``), the counts of the sample after the reset are
-too low.
+too low, and in Debug builds an assertion in the counter functions can fail
+if the reset happens at the same moment as a read, as it already can between
+two readers of the performance counters.
 
 A program reads the values with the functions in the namespace
 ``hpx::threads``:
