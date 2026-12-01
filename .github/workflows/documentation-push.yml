@@ -113,6 +113,8 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Download Documentation Artifacts
       uses: dawidd6/action-download-artifact@v28
