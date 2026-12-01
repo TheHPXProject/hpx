@@ -3784,10 +3784,13 @@ running while the runtime is suspended. For each worker thread it reads:
 For each pool, it adds the sums over the workers, the longest queue, and the
 mean idle rate of the workers that have one. Values the build does not keep
 are ``-1``. The watchdog reads the same values as the corresponding
-performance counters and takes no lock that the scheduling loop of a worker
-takes. It does not reset the counters; if they are reset by another reader
-(for instance with ``--hpx:print-counter-reset``), the counts of the sample
-after the reset are too low.
+performance counters, in the same way: the queue lengths and steal counts are
+atomic, but the workers update the thread counts and times as plain fields,
+and the watchdog reads them without synchronizing with the workers. It takes
+no lock that the scheduling loop of a worker takes. It does not reset the
+counters; if they are reset by another reader (for instance with
+``--hpx:print-counter-reset``), the counts of the sample after the reset are
+too low.
 
 A program reads the values with the functions in the namespace
 ``hpx::threads``:
