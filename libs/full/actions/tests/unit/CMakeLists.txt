@@ -16,12 +16,14 @@ set(thread_stacksize_PARAMETERS LOCALITIES 2)
 set(thread_affinity_PARAMETERS THREADS_PER_LOCALITY 4 RUN_SERIAL)
 set(thread_affinity_LIBRARIES DEPENDENCIES PRIVATE Hwloc::hwloc)
 
-# The handler only exists in the x86 Linux coroutine context and is left out
-# with AddressSanitizer. The POSIX one (ppc64, s390x) is untested and would hang
-# on faults it doesn't report, and Boost.Context (arm, riscv) has none.
+# Only the Linux x86 and x86_64 coroutine context (context_linux_x86.hpp) has a
+# handler that ends the process on every fault; it is left out with
+# AddressSanitizer. The POSIX context returns on faults it doesn't report and
+# the fault repeats, and Boost.Context has no handler.
 if(HPX_WITH_STACKOVERFLOW_DETECTION
    AND NOT HPX_WITH_SANITIZERS
    AND NOT HPX_WITH_GENERIC_CONTEXT_COROUTINES
+   AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
    AND __target_arch MATCHES "^(i386|ix86|x86_64)$"
 )
   set(stackoverflow_tests ON)
