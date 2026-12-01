@@ -13,6 +13,7 @@
 
 #include "child.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -33,6 +34,7 @@
 #include <cerrno>
 #include <csignal>
 
+#include <poll.h>
 #include <sys/types.h>
 #include <unistd.h>
 #endif
@@ -47,11 +49,54 @@ namespace hpx_tune {
         using hpx::iostream::file_descriptor_sink;
         using hpx::iostream::file_descriptor_source;
 
-        // the lines of a child's standard output that start with the area's
-        // prefix, without it (a last line without its line end is dropped)
+        // what is in the pipe: up to size bytes, 0 at its end, or -1 if
+        // nothing came for a while (100 ms on POSIX systems, 10 ms on
+        // Windows), so that the caller can decide whether to go on waiting
+        std::ptrdiff_t read_some(
+            file_descriptor_source const& out, char* buffer, std::size_t size)
+        {
+#if defined(_WIN32)
+            HANDLE const h = out.handle();
+            DWORD available = 0;
+            if (!::PeekNamedPipe(h, nullptr, 0, nullptr, &available, nullptr))
+                return 0;    // the writers are gone
+            if (available == 0)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                return -1;
+            }
+            DWORD n = 0;
+            DWORD const wanted =
+                (std::min) (available, static_cast<DWORD>(size));
+            if (!::ReadFile(h, buffer, wanted, &n, nullptr))
+                return 0;
+            return static_cast<std::ptrdiff_t>(n);
+#else
+            pollfd p{out.handle(), POLLIN, 0};
+            int const ready = ::poll(&p, 1, 100);
+            if (ready == 0 || (ready == -1 && errno == EINTR))
+                return -1;
+            if (ready == -1)
+                return 0;
+            ssize_t n;
+            do
+            {
+                // bounded by the buffer's size
+                n = ::read(p.fd, buffer, size);    // flawfinder: ignore
+            } while (n == -1 && errno == EINTR);
+            return n < 0 ? 0 : static_cast<std::ptrdiff_t>(n);
+#endif
+        }
+
+        // The lines of a child's standard output that start with the area's
+        // prefix, without it (a last line without its line end is dropped),
+        // until the end of the pipe, or until give_up says so while nothing
+        // comes (a process that left the child's process group may keep the
+        // pipe open after the child was stopped).
         std::vector<std::string> collect_lines(
             file_descriptor_source const& out, std::string const& area,
-            std::function<void(std::string const&)> const& on_line)
+            std::function<void(std::string const&)> const& on_line,
+            std::function<bool()> const& give_up)
         {
             std::string const prefix = child_line_prefix(area);
             std::vector<std::string> lines;
@@ -73,10 +118,16 @@ namespace hpx_tune {
             char buffer[4096];
             while (true)
             {
-                std::streamsize const n = out.read(buffer, sizeof(buffer));
-                if (n <= 0)
+                std::ptrdiff_t const n = read_some(out, buffer, sizeof(buffer));
+                if (n == 0)
                     break;
-                for (std::streamsize i = 0; i != n; ++i)
+                if (n < 0)
+                {
+                    if (give_up())
+                        break;
+                    continue;
+                }
+                for (std::ptrdiff_t i = 0; i != n; ++i)
                 {
                     if (buffer[i] == '\n')
                         take_line();
@@ -164,10 +215,9 @@ namespace hpx_tune {
         {
         public:
             explicit process_tree(bool enabled)
-#if defined(_WIN32)
-              : job_(enabled ? ::CreateJobObjectW(nullptr, nullptr) : nullptr)
-#else
               : enabled_(enabled)
+#if defined(_WIN32)
+              , job_(enabled ? ::CreateJobObjectW(nullptr, nullptr) : nullptr)
 #endif
             {
 #if !defined(_WIN32)
@@ -197,22 +247,45 @@ namespace hpx_tune {
                     });
             }
 
+            // a child that can't be put into the job (a job the tool runs in
+            // may forbid it) is ended before it runs: what it starts
+            // couldn't be stopped
             auto started()
             {
                 return hpx::process::on_CreateProcess_success([this](auto& e) {
                     if (job_ == nullptr)
                         return;
-                    in_job_ = ::AssignProcessToJobObject(
-                                  job_, e.proc_info.hProcess) != 0;
-                    ::ResumeThread(e.proc_info.hThread);
+                    if (::AssignProcessToJobObject(job_, e.proc_info.hProcess))
+                    {
+                        ::ResumeThread(e.proc_info.hThread);
+                    }
+                    else
+                    {
+                        not_contained_ = true;
+                        ::TerminateProcess(e.proc_info.hProcess, 1);
+                    }
                 });
             }
 
-            // stops the child and everything it started (only the child if
-            // it couldn't be put into the job)
+            // whether a child can be started under it (a job could be had,
+            // if one is needed)
+            bool ready() const
+            {
+                return !enabled_ || job_ != nullptr;
+            }
+
+            // whether the child was ended because it couldn't be put into
+            // the job
+            bool not_contained() const
+            {
+                return not_contained_;
+            }
+
+            // stops the child and everything it started (the child alone
+            // without a job)
             void stop(hpx::process::child const& child) const
             {
-                if (in_job_)
+                if (job_ != nullptr)
                     ::TerminateJobObject(job_, timed_out_exit_code);
                 else
                     ::TerminateProcess(
@@ -264,6 +337,16 @@ namespace hpx_tune {
                 });
             }
 
+            bool ready() const
+            {
+                return true;
+            }
+
+            bool not_contained() const
+            {
+                return false;
+            }
+
             // SIGTERM to the child's process group (to the child alone if
             // there is no group)
             void stop(hpx::process::child const& child) const
@@ -293,11 +376,11 @@ namespace hpx_tune {
 #endif
 
         private:
+            bool enabled_;
 #if defined(_WIN32)
             HANDLE job_;
-            bool in_job_ = false;
+            bool not_contained_ = false;
 #else
-            bool enabled_;
             pid_t pid_ = -1;
             std::atomic<pid_t>* slot_ = nullptr;
 #endif
@@ -338,7 +421,19 @@ namespace hpx_tune {
                     }
                     if (!tree.stopped_all())
                         tree.kill();
+
+                    // what still holds the pipe left the process group:
+                    // the output is taken as it is
+                    gave_up_ = true;
                 });
+            }
+
+            // whether the collection of the output may end without the end
+            // of the pipe (the child was stopped, and the grace period is
+            // over)
+            bool gave_up() const noexcept
+            {
+                return gave_up_;
             }
 
             watchdog(watchdog const&) = delete;
@@ -368,6 +463,7 @@ namespace hpx_tune {
             std::condition_variable cv_;
             bool done_ = false;
             bool timed_out_ = false;
+            std::atomic<bool> gave_up_{false};
             std::thread thread_;
         };
 
@@ -382,7 +478,17 @@ namespace hpx_tune {
             std::string const& what, std::chrono::seconds time_limit)
         {
             process_tree tree(time_limit.count() != 0);
+            if (!tree.ready())
+            {
+                throw std::runtime_error("hpx_tune: can't start the child of "
+                                         "the " +
+                    area + " area with a time limit (no job object): " + what);
+            }
+
             hpx::process::pipe out = hpx::process::create_pipe();
+            // this process's end of the pipe, closed on every way out
+            file_descriptor_source const output_end(
+                out.source, file_descriptor::flags::close_handle);
             std::optional<hpx::process::child> child;
             {
                 // the child's end of the pipe, closed here once it has it
@@ -401,36 +507,49 @@ namespace hpx_tune {
                 }
                 catch (std::exception const&)
                 {
-                    file_descriptor_source const unread(
-                        out.source, file_descriptor::flags::close_handle);
                     cannot_start(area, what);
                 }
             }
 
+            // waits for the child (at most a year), on every way out: a child
+            // already ended by a failure is reaped
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            auto const wait_for_child = [&]() {
+                return hpx::process::wait_for_exit_for(
+                    *child, std::chrono::hours(24 * 365), ec);
+            };
+
+            if (tree.not_contained())
+            {
+                wait_for_child();
+                throw std::runtime_error("hpx_tune: the child of the " + area +
+                    " area can't be put into a job object for its time "
+                    "limit: " +
+                    what);
+            }
+
             child_output output;
-            watchdog guard(tree, *child, time_limit);
             try
             {
-                output.lines =
-                    collect_lines(file_descriptor_source(out.source,
-                                      file_descriptor::flags::close_handle),
-                        area, on_line);
+                watchdog guard(tree, *child, time_limit);
+                output.lines = collect_lines(output_end, area, on_line,
+                    [&guard]() { return guard.gave_up(); });
+
+                // on POSIX systems a child ended by a signal exits with 128 +
+                // the signal's number
+                std::optional<int> const code = wait_for_child();
+                output.exit_code = code ? *code : -1;
+                output.timed_out = guard.finish();
             }
             catch (...)
             {
-                // on_line failed: the child (and with a limit everything it
-                // started) is stopped, not left running without a watchdog
+                // the supervision failed: the child is stopped and reaped
                 tree.stop(*child);
+                tree.kill();
+                wait_for_child();
                 throw;
             }
 
-            // on POSIX systems a child ended by a signal exits with 128 + the
-            // signal's number
-            hpx::error_code ec(hpx::throwmode::lightweight);
-            std::optional<int> const code = hpx::process::wait_for_exit_for(
-                *child, std::chrono::hours(24 * 365), ec);
-            output.exit_code = code ? *code : -1;
-            output.timed_out = guard.finish();
             if (output.timed_out)
                 output.exit_code = timed_out_exit_code;
             return output;
