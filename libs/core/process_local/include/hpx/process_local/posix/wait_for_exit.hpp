@@ -15,6 +15,13 @@
 
 #if !defined(HPX_WINDOWS)
 #include <hpx/modules/errors.hpp>
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <optional>
+#include <thread>
+
 #include <sys/types.h>
 #include <sys/wait.h>
 
@@ -63,6 +70,60 @@ namespace hpx::process::posix {
         return WEXITSTATUS(status);
     }
 
+    // Waits at most rel_time for the child to exit: its exit code, or none
+    // if it still runs. waitpid(2) has no timeout, so this polls it,
+    // sleeping in between (100 us at first, doubled up to 10 ms).
+    template <class Process, typename Rep, typename Period>
+    std::optional<int> wait_for_exit_for(Process const& p,
+        std::chrono::duration<Rep, Period> const& rel_time,
+        hpx::error_code& ec = hpx::throws)
+    {
+        using clock = std::chrono::steady_clock;
+        auto const deadline = clock::now() +
+            std::chrono::duration_cast<clock::duration>(rel_time);
+        std::chrono::microseconds pause(100);
+
+        while (true)
+        {
+            int status = 0;
+            pid_t const ret = ::waitpid(p.pid, &status, WNOHANG);
+            if (ret == -1)
+            {
+                if (errno == EINTR)
+                    continue;
+
+                HPX_THROWS_IF(ec, hpx::error::invalid_status,
+                    "process::wait_for_exit_for", "waitpid(2) failed");
+                return std::nullopt;
+            }
+
+            if (ret == p.pid && (WIFEXITED(status) || WIFSIGNALED(status)))
+            {
+                if (&ec != &hpx::throws)
+                    ec = hpx::make_success_code();
+
+                // a child ended by a signal (terminate, a crash) exits with
+                // 128 + the signal's number, as in a shell
+                return WIFEXITED(status) ? WEXITSTATUS(status) :
+                                           128 + WTERMSIG(status);
+            }
+
+            // still running (or only stopped or continued)
+            auto const now = clock::now();
+            if (now >= deadline)
+            {
+                if (&ec != &hpx::throws)
+                    ec = hpx::make_success_code();
+                return std::nullopt;
+            }
+
+            std::this_thread::sleep_for(
+                (std::min) (std::chrono::duration_cast<clock::duration>(pause),
+                    deadline - now));
+            pause = (std::min) (pause * 2,
+                std::chrono::microseconds(std::chrono::milliseconds(10)));
+        }
+    }
 }    // namespace hpx::process::posix
 
 #endif

@@ -16,6 +16,9 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/modules/errors.hpp>
 
+#include <chrono>
+#include <optional>
+
 namespace hpx::process::windows {
 
     template <typename Process>
@@ -55,6 +58,46 @@ namespace hpx::process::windows {
         {
             ec = hpx::make_success_code();
         }
+        return static_cast<int>(exit_code);
+    }
+
+    // Waits at most rel_time (rounded up to whole milliseconds) for the child
+    // to exit: its exit code, or none if it still runs.
+    template <typename Process, typename Rep, typename Period>
+    std::optional<int> wait_for_exit_for(Process const& p,
+        std::chrono::duration<Rep, Period> const& rel_time,
+        hpx::error_code& ec = hpx::throws)
+    {
+        auto const ms =
+            std::chrono::ceil<std::chrono::milliseconds>(rel_time).count();
+        DWORD const wait_ms = ms <= 0                 ? 0 :
+            ms >= static_cast<decltype(ms)>(INFINITE) ? INFINITE - 1 :
+                                                        static_cast<DWORD>(ms);
+
+        DWORD const result = ::WaitForSingleObject(p.process_handle(), wait_ms);
+        if (result == WAIT_TIMEOUT)
+        {
+            if (&ec != &hpx::throws)
+                ec = hpx::make_success_code();
+            return std::nullopt;
+        }
+        if (result == WAIT_FAILED)
+        {
+            HPX_THROWS_IF(ec, hpx::error::invalid_status,
+                "process::wait_for_exit_for", "WaitForSingleObject() failed");
+            return std::nullopt;
+        }
+
+        DWORD exit_code = 1;
+        if (!::GetExitCodeProcess(p.process_handle(), &exit_code))
+        {
+            HPX_THROWS_IF(ec, hpx::error::invalid_status,
+                "process::wait_for_exit_for", "GetExitCodeProcess() failed");
+            return std::nullopt;
+        }
+
+        if (&ec != &hpx::throws)
+            ec = hpx::make_success_code();
         return static_cast<int>(exit_code);
     }
 }    // namespace hpx::process::windows

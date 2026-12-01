@@ -10,7 +10,7 @@
 // file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 /// \file hpx/process_local/wait_for_exit.hpp
-/// \page hpx::process::wait_for_exit
+/// \page hpx::process::wait_for_exit, hpx::process::wait_for_exit_for
 /// \headerfile hpx/modules/process_local.hpp
 
 #pragma once
@@ -42,6 +42,26 @@ namespace hpx::process {
     ///             it failed).
     template <typename Process>
     int wait_for_exit(Process const& p, hpx::error_code& ec);
+
+    /// Waits at most the given time for the given child process to exit.
+    /// Errors are reported in \a ec instead of being thrown (unless \a ec
+    /// is \a hpx::throws).
+    ///
+    /// \param p        The child process (see \a hpx::process::execute).
+    /// \param rel_time How long to wait at most (on Windows rounded up to
+    ///                 whole milliseconds, on POSIX systems the child is
+    ///                 checked at intervals of at most 10 ms).
+    /// \param ec       Receives the error, if waiting for the child failed.
+    ///
+    /// \returns    The exit code of the child process if it exited in time,
+    ///             otherwise (or if waiting for it failed) no value. On
+    ///             POSIX systems a child ended by a signal exits with 128 +
+    ///             the signal's number. A child that still runs can be ended
+    ///             with \a hpx::process::terminate.
+    template <typename Process, typename Rep, typename Period>
+    std::optional<int> wait_for_exit_for(Process const& p,
+        std::chrono::duration<Rep, Period> const& rel_time,
+        hpx::error_code& ec = hpx::throws);
 }    // namespace hpx::process
 
 #else
@@ -52,6 +72,7 @@ namespace hpx::process {
 namespace hpx::process {
 
     using windows::wait_for_exit;
+    using windows::wait_for_exit_for;
 }    // namespace hpx::process
 
 #else
@@ -60,6 +81,7 @@ namespace hpx::process {
 namespace hpx::process {
 
     using posix::wait_for_exit;
+    using posix::wait_for_exit_for;
 }    // namespace hpx::process
 
 #endif
