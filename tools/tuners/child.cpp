@@ -321,10 +321,14 @@ namespace hpx_tune {
                     out.sink, file_descriptor::flags::close_handle);
                 try
                 {
-                    child.emplace(hpx::process::execute(
-                        hpx::process::run_exe(exe), command_line,
-                        hpx::process::bind_stdout(child_out), tree.setup(),
-                        tree.started(), hpx::process::throw_on_error()));
+                    child.emplace(
+                        hpx::process::execute(hpx::process::run_exe(exe),
+                            command_line, hpx::process::bind_stdout(child_out),
+                            // the child gets this process's environment (on
+                            // POSIX systems it has none otherwise: no PATH, no
+                            // LD_LIBRARY_PATH, no SLURM_ variables)
+                            hpx::process::inherit_env(), tree.setup(),
+                            tree.started(), hpx::process::throw_on_error()));
                 }
                 catch (std::exception const&)
                 {
