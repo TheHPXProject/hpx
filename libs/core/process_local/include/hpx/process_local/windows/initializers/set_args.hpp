@@ -19,6 +19,7 @@
 #include <hpx/process_local/windows/initializers/initializer_base.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -45,20 +46,11 @@ namespace hpx::process::windows::initializers {
             {
                 exe_ = *it;
                 OStringStream os;
-                for (; it != end; ++it)
+                for (bool first = true; it != end; ++it, first = false)
                 {
-                    auto end = std::end(*it);
-                    if (std::find(std::begin(*it), end,
-                            static_cast<Char>(' ')) != end)
-                    {
-                        os << static_cast<Char>('"') << *it
-                           << static_cast<Char>('"');
-                    }
-                    else
-                    {
-                        os << *it;
-                    }
-                    os << static_cast<Char>(' ');
+                    if (!first)
+                        os << static_cast<Char>(' ');
+                    append_quoted(os, *it);
                 }
                 cmd_line_ = os.str();
             }
@@ -78,6 +70,49 @@ namespace hpx::process::windows::initializers {
         }
 
     private:
+        // One argument as the C runtime reads it back from the command line
+        // (CommandLineToArgvW's rules): in quotes if it is empty or has a
+        // blank or a quote, a quote escaped with a backslash, and the
+        // backslashes in front of a quote or of the closing quote doubled.
+        static void append_quoted(OStringStream& os, String const& arg)
+        {
+            constexpr Char quote = static_cast<Char>('"');
+            constexpr Char backslash = static_cast<Char>('\\');
+
+            bool const needs_quotes =
+                arg.empty() || std::any_of(arg.begin(), arg.end(), [](Char c) {
+                    return c == static_cast<Char>(' ') ||
+                        c == static_cast<Char>('\t') ||
+                        c == static_cast<Char>('\n') ||
+                        c == static_cast<Char>('\v') || c == quote;
+                });
+            if (!needs_quotes)
+            {
+                os << arg;
+                return;
+            }
+
+            os << quote;
+            std::size_t backslashes = 0;
+            for (Char const c : arg)
+            {
+                if (c == backslash)
+                {
+                    ++backslashes;
+                    continue;
+                }
+                std::size_t const n =
+                    c == quote ? 2 * backslashes + 1 : backslashes;
+                for (std::size_t i = 0; i != n; ++i)
+                    os << backslash;
+                backslashes = 0;
+                os << c;
+            }
+            for (std::size_t i = 0; i != 2 * backslashes; ++i)
+                os << backslash;
+            os << quote;
+        }
+
         friend class hpx::serialization::access;
 
         template <typename Archive>
