@@ -12,7 +12,10 @@
 
 #include <hpx/modules/process_local.hpp>
 
+#include <exception>
 #include <functional>
+#include <utility>
+#include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
 HPX_REGISTER_ACTION(hpx::components::process::server::child::terminate_action,
@@ -36,10 +39,27 @@ namespace hpx::components::process::server {
         int const exit_code = hpx::run_as_os_thread(f, std::ref(child_)).get();
 
         // all of the child's redirected output has been written once its
-        // forwarding has ended (at the end of the pipe)
-        for (auto& forwarding : forwarding_)
-            forwarding.get();
+        // forwardings have ended (at the end of their pipes): each is waited
+        // for, also after another one failed, and the first error is
+        // reported then
+        std::vector<hpx::future<void>> forwardings = HPX_MOVE(forwarding_);
         forwarding_.clear();
+
+        std::exception_ptr first_error;
+        for (auto& forwarding : forwardings)
+        {
+            try
+            {
+                forwarding.get();
+            }
+            catch (...)
+            {
+                if (!first_error)
+                    first_error = std::current_exception();
+            }
+        }
+        if (first_error)
+            std::rethrow_exception(first_error);
 
         return exit_code;
     }

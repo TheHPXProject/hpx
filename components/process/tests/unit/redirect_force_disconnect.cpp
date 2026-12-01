@@ -36,7 +36,10 @@ namespace fs = hpx::filesystem;
 
 namespace {
 
-    redirect_test::never_ready_buffer never_ready;
+    // never destroyed: the read of std::cin may still wait in it at exit
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
+    redirect_test::never_ready_buffer& never_ready =
+        *new redirect_test::never_ready_buffer;
 }    // namespace
 
 int hpx_main(hpx::program_options::variables_map& vm)
@@ -85,12 +88,18 @@ int hpx_main(hpx::program_options::variables_map& vm)
         HPX_TEST(worker_locality);
 
         auto const start = std::chrono::steady_clock::now();
+        bool disconnected = false;
         if (worker_locality)
         {
             hpx::error_code ec(hpx::throwmode::lightweight);
-            HPX_TEST_EQ(hpx::force_disconnect(worker_locality, ec), 0);
+            disconnected = hpx::force_disconnect(worker_locality, ec) == 0;
+            HPX_TEST(disconnected);
             HPX_TEST(!ec);
         }
+
+        // a worker that wasn't disconnected doesn't end by itself
+        if (!disconnected)
+            worker.terminate(hpx::launch::sync);
         exit_code = worker.wait_for_exit(hpx::launch::sync);
         took = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - start)

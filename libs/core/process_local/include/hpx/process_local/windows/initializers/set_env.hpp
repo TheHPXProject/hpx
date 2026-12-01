@@ -22,11 +22,15 @@
 #include <cstring>
 #include <iterator>
 #include <numeric>
+#include <type_traits>
 #include <vector>
 
 namespace hpx::process::windows::initializers {
 
-    HPX_CXX_CORE_EXPORT template <typename Range, bool Unicode>
+    // the environment is in UTF-16 (CREATE_UNICODE_ENVIRONMENT) for wide
+    // strings and in the code page for narrow ones, whichever of
+    // CreateProcessA and CreateProcessW starts the child
+    HPX_CXX_CORE_EXPORT template <typename Range>
     class set_env_ : public initializer_base
     {
     private:
@@ -47,7 +51,7 @@ namespace hpx::process::windows::initializers {
 
             void operator()(String const& s)
             {
-                std::memcpy(curr_, s.c_str(), s.size());
+                std::memcpy(curr_, s.c_str(), s.size() * sizeof(Char));
                 curr_ += s.size();
                 *curr_++ = 0;
             }
@@ -76,7 +80,7 @@ namespace hpx::process::windows::initializers {
         void on_CreateProcess_setup(WindowsExecutor& e) const noexcept
         {
             e.env = LPVOID(env_.data());
-            if (Unicode)
+            if constexpr (std::is_same_v<Char, wchar_t>)
                 e.creation_flags |= CREATE_UNICODE_ENVIRONMENT;
         }
 
@@ -92,19 +96,11 @@ namespace hpx::process::windows::initializers {
         std::vector<Char> env_;
     };
 
-#if defined(_UNICODE) || defined(UNICODE)
     HPX_CXX_CORE_EXPORT template <typename Range>
-    auto set_env(const Range& envs)
+    auto set_env(Range const& envs)
     {
-        return set_env_<Range, true>(envs);
+        return set_env_<Range>(envs);
     }
-#else
-    HPX_CXX_CORE_EXPORT template <typename Range>
-    auto set_env(const Range& envs)
-    {
-        return set_env_<Range, false>(envs);
-    }
-#endif
 }    // namespace hpx::process::windows::initializers
 
 #endif

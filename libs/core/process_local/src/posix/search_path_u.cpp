@@ -17,6 +17,7 @@
 #include <hpx/modules/string_util.hpp>
 #include <hpx/process_local/search_path.hpp>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cstdlib>
@@ -28,13 +29,11 @@ namespace hpx::process::posix {
     {
         if (path.empty())
         {
-            path = ::getenv("PATH");
-            if (path.empty())
-            {
-                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                    "process::search_path",
-                    "Environment variable PATH not found");
-            }
+            // without PATH, the system's default search path (as execvp
+            // and posix_spawnp use it)
+            char const* const env_path = ::getenv("PATH");
+            path = env_path != nullptr && env_path[0] != 0 ? env_path :
+                                                             "/usr/bin:/bin";
         }
 
         std::string result;
@@ -47,7 +46,11 @@ namespace hpx::process::posix {
         {
             filesystem::path p = *it;
             p /= filename;
-            if (!::access(p.c_str(), X_OK))
+            // an executable regular file (a symbolic link counts as what it
+            // points to), not a directory
+            struct stat info;
+            if (::stat(p.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
+                ::access(p.c_str(), X_OK) == 0)
             {
                 result = hpx::filesystem::to_string(p);
                 break;

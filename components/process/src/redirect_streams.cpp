@@ -105,9 +105,12 @@ namespace hpx::components::process::detail {
                     return result::end;
                 if (!state_->reading)
                 {
+                    // a thread that can't be started leaves no read
+                    // running: the next request tries again (the error
+                    // goes to the asking forwarding)
+                    std::thread reader(&read_line, state_);
+                    reader.detach();
                     state_->reading = true;
-                    // NOLINTNEXTLINE(bugprone-unused-return-value)
-                    std::thread(&read_line, state_).detach();
                 }
                 return result::none_yet;
             }
@@ -134,14 +137,23 @@ namespace hpx::components::process::detail {
                 bool at_end = false;
             };
 
-            static void read_line(std::shared_ptr<state> s)
+            // reads a line; a read that fails, also one that throws (std::cin
+            // may have exceptions enabled), is the end of the input
+            static void read_line(std::shared_ptr<state> s) noexcept
             {
                 std::string line;
-                bool const read =
-                    static_cast<bool>(std::getline(std::cin, line));
-                // a last line without its line end stays without it
-                if (read && !std::cin.eof())
-                    line += '\n';
+                bool read = false;
+                try
+                {
+                    read = static_cast<bool>(std::getline(std::cin, line));
+                    // a last line without its line end stays without it
+                    if (read && !std::cin.eof())
+                        line += '\n';
+                }
+                catch (...)
+                {
+                    read = false;
+                }
 
                 std::lock_guard<std::mutex> l(s->mtx);
                 if (read)
@@ -250,6 +262,37 @@ namespace hpx::components::process::detail {
             pipe_handle h_;
         };
 
+        // the handles of an input forwarding, closed once it ends
+        class input_handles
+        {
+        public:
+            input_handles(
+                pipe_handle sink, [[maybe_unused]] child_handle child) noexcept
+              : sink_(sink)
+#if defined(HPX_WINDOWS)
+              , child_(child)
+#endif
+            {
+            }
+            ~input_handles()
+            {
+                close_pipe_handle(sink_);
+#if defined(HPX_WINDOWS)
+                if (child_ != nullptr)
+                    ::CloseHandle(child_);
+#endif
+            }
+
+            input_handles(input_handles const&) = delete;
+            input_handles& operator=(input_handles const&) = delete;
+
+        private:
+            pipe_handle sink_;
+#if defined(HPX_WINDOWS)
+            child_handle child_;
+#endif
+        };
+
         enum class read_result
         {
             data,
@@ -257,22 +300,39 @@ namespace hpx::components::process::detail {
             end
         };
 
+        [[noreturn]] void pipe_read_failed()
+        {
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "process::forward_output",
+                "reading the child's output from its pipe failed");
+        }
+
         // what is in the pipe, without waiting for it: end once every
-        // writer has closed its end
+        // writer has closed its end; throws for any other error
         read_result read_available(pipe_handle h, std::string& chunk)
         {
             char buffer[4096];
 #if defined(HPX_WINDOWS)
             DWORD available = 0;
             if (!::PeekNamedPipe(h, nullptr, 0, nullptr, &available, nullptr))
-                return read_result::end;    // the writers are gone
+            {
+                if (::GetLastError() == ERROR_BROKEN_PIPE)
+                    return read_result::end;    // the writers are gone
+                pipe_read_failed();
+            }
             if (available == 0)
                 return read_result::none_yet;
 
             DWORD n = 0;
             DWORD const wanted =
                 (std::min) (available, static_cast<DWORD>(sizeof(buffer)));
-            if (!::ReadFile(h, buffer, wanted, &n, nullptr) || n == 0)
+            if (!::ReadFile(h, buffer, wanted, &n, nullptr))
+            {
+                if (::GetLastError() == ERROR_BROKEN_PIPE)
+                    return read_result::end;
+                pipe_read_failed();
+            }
+            if (n == 0)
                 return read_result::end;
             chunk.assign(buffer, n);
             return read_result::data;
@@ -289,9 +349,11 @@ namespace hpx::components::process::detail {
                 chunk.assign(buffer, static_cast<std::size_t>(n));
                 return read_result::data;
             }
-            if (n == -1 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            if (n == 0)
+                return read_result::end;
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
                 return read_result::none_yet;
-            return read_result::end;
+            pipe_read_failed();
 #endif
         }
 
@@ -377,16 +439,17 @@ namespace hpx::components::process::detail {
 #endif
         }
 
-        void make_nonblocking(pipe_handle h)
+        // false if the pipe end can't be made nonblocking (a forwarding
+        // must then not use it: it would block an HPX worker)
+        bool make_nonblocking(pipe_handle h)
         {
 #if defined(HPX_WINDOWS)
             // only a write end: a read end is looked at with PeekNamedPipe
             DWORD mode = PIPE_NOWAIT;
-            ::SetNamedPipeHandleState(h, &mode, nullptr, nullptr);
+            return ::SetNamedPipeHandleState(h, &mode, nullptr, nullptr) != 0;
 #else
             int const flags = ::fcntl(h, F_GETFL);
-            if (flags != -1)
-                ::fcntl(h, F_SETFL, flags | O_NONBLOCK);
+            return flags != -1 && ::fcntl(h, F_SETFL, flags | O_NONBLOCK) != -1;
 #endif
         }
     }    // namespace
@@ -421,13 +484,21 @@ namespace hpx::components::process::detail {
     hpx::future<void> forward_output(
         pipe_handle source, std_stream which, hpx::id_type const& caller)
     {
+        // source is closed on every way out, also if the forwarding can't
+        // start
+        auto guard = std::make_shared<handle_guard>(source);
 #if !defined(HPX_WINDOWS)
-        make_nonblocking(source);
+        if (!make_nonblocking(source))
+        {
+            return hpx::make_exceptional_future<void>(HPX_GET_EXCEPTION(
+                hpx::error::invalid_status, "process::forward_output",
+                "the pipe of the child's output can't be made "
+                "nonblocking"));
+        }
 #endif
         // an error (for instance, the calling locality is gone) ends the
         // forwarding and is reported by its future, so by wait_for_exit
-        return hpx::async(hpx::launch::async, [source, which, caller]() {
-            handle_guard const guard(source);
+        return hpx::async(hpx::launch::async, [guard, source, which, caller]() {
             backoff wait;
             std::string chunk;
             while (true)
@@ -453,12 +524,14 @@ namespace hpx::components::process::detail {
     void forward_input(
         pipe_handle sink, hpx::id_type const& caller, child_handle child)
     {
-        make_nonblocking(sink);
-        hpx::post([sink, caller, child]() {
-            handle_guard const guard(sink);
-#if defined(HPX_WINDOWS)
-            handle_guard const child_guard(child);
-#endif
+        // sink (and the child's handle) are closed on every way out, also
+        // if the forwarding can't start: the child then sees the end of its
+        // input
+        auto handles = std::make_shared<input_handles>(sink, child);
+        if (!make_nonblocking(sink))
+            return;
+
+        hpx::post([handles, sink, caller, child]() {
             try
             {
                 // the calling locality answers within longest_input_wait,

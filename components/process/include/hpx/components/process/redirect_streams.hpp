@@ -84,9 +84,25 @@ namespace hpx::components::process {
 #endif
 
         // the pipe while the child is started, then the forwarding of its
-        // output; shared by the copies of an initializer
+        // output; shared by the copies of an initializer. A pipe still here
+        // when the last copy goes (the start failed without reaching the
+        // error hooks, for instance when another initializer threw) is
+        // closed.
         struct redirect_state
         {
+            redirect_state() = default;
+            redirect_state(redirect_state const&) = delete;
+            redirect_state& operator=(redirect_state const&) = delete;
+
+            ~redirect_state()
+            {
+                if (pipe)
+                {
+                    close_pipe_handle(pipe->source);
+                    close_pipe_handle(pipe->sink);
+                }
+            }
+
             std::optional<hpx::process::pipe> pipe;
             hpx::future<void> forwarding;
         };
@@ -119,13 +135,17 @@ namespace hpx::components::process {
                 make_inheritable(child_end);
 
                 // the child gets all three standard handles of the startup
-                // info: the ones not redirected are those of this process
+                // info: the ones no initializer set (the executor starts
+                // them as INVALID_HANDLE_VALUE) are those of this process
                 auto& info = e.startup_info;
-                if (info.hStdInput == nullptr)
+                auto const unset = [](HANDLE h) {
+                    return h == nullptr || h == INVALID_HANDLE_VALUE;
+                };
+                if (unset(info.hStdInput))
                     info.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
-                if (info.hStdOutput == nullptr)
+                if (unset(info.hStdOutput))
                     info.hStdOutput = ::GetStdHandle(STD_OUTPUT_HANDLE);
-                if (info.hStdError == nullptr)
+                if (unset(info.hStdError))
                     info.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
                 info.dwFlags |= STARTF_USESTDHANDLES;
 
@@ -202,20 +222,25 @@ namespace hpx::components::process {
                 return is_input ? state_->pipe->source : state_->pipe->sink;
             }
 
-            // in this process, once the child has its end
+            // in this process, once the child has its end: the pipe's ends
+            // leave the state first (each is closed exactly once: the
+            // child's here, the other by the forwarding, which owns it)
             void start_forwarding(child_handle child = child_handle()) const
             {
-                close_pipe_handle(child_end_handle());
+                pipe_handle const child_end = child_end_handle();
+                hpx::process::pipe const p = *state_->pipe;
+                state_->pipe.reset();
+
+                close_pipe_handle(child_end);
                 if constexpr (is_input)
                 {
-                    forward_input(state_->pipe->sink, caller_, child);
+                    forward_input(p.sink, caller_, child);
                 }
                 else
                 {
                     state_->forwarding =
-                        forward_output(state_->pipe->source, Which, caller_);
+                        forward_output(p.source, Which, caller_);
                 }
-                state_->pipe.reset();
             }
 
             void close_pipe() const

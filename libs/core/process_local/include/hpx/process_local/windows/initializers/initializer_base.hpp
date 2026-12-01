@@ -37,17 +37,24 @@ namespace hpx::process::windows::initializers {
 
     namespace detail {
 
+        // whether an initializer has set a standard handle of the startup
+        // info (the executor starts them as INVALID_HANDLE_VALUE)
+        inline bool is_unset(HANDLE h) noexcept
+        {
+            return h == nullptr || h == INVALID_HANDLE_VALUE;
+        }
+
         // With STARTF_USESTDHANDLES the child gets all three standard handles
-        // of the startup info: the ones no bind_std* initializer set are
-        // those of this process.
+        // of the startup info: the ones no initializer set are those of this
+        // process.
         template <typename StartupInfo>
         void use_std_handles(StartupInfo& info)
         {
-            if (info.hStdInput == nullptr)
+            if (is_unset(info.hStdInput))
                 info.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
-            if (info.hStdOutput == nullptr)
+            if (is_unset(info.hStdOutput))
                 info.hStdOutput = ::GetStdHandle(STD_OUTPUT_HANDLE);
-            if (info.hStdError == nullptr)
+            if (is_unset(info.hStdError))
                 info.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
             info.dwFlags |= STARTF_USESTDHANDLES;
         }

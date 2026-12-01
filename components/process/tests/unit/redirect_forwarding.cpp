@@ -65,7 +65,9 @@ namespace {
     }
 
     std::string exe_path;
-    redirect_test::gated_buffer input;
+    // never destroyed: the read of std::cin may still wait in it at exit
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
+    redirect_test::gated_buffer& input = *new redirect_test::gated_buffer;
 
     hpx::id_type child_locality()
     {
