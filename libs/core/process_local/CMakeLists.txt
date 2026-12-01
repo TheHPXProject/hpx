@@ -175,7 +175,6 @@ add_hpx_module(
   SOURCES ${process_local_sources}
   HEADERS ${process_local_headers}
   MODULE_DEPENDENCIES
-    hpx_asio
     hpx_config
     hpx_debugging
     hpx_errors

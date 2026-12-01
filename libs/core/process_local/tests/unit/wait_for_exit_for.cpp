@@ -4,60 +4,86 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// hpx::process::wait_for_exit_for: a child that runs longer than the wait
-// gives no exit code, one that exits in time gives its exit code, and one that
-// still runs can be ended and then waited for. The child is this program,
-// started with --sleep-ms=<ms>: it sleeps that long and exits with 7.
+// hpx::process::wait_for_exit_for: a child that still runs gives no exit code,
+// one that exits in time gives its exit code, and one that still runs can be
+// ended and then waited for. The child is this program, started with
+// --wait-for-input: it reads its standard input until its end (until this
+// program closes the pipe to it) and exits with 7, so it runs exactly as long
+// as this program wants.
 
+#include <hpx/modules/iostream.hpp>
 #include <hpx/modules/prefix.hpp>
 #include <hpx/modules/process_local.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <chrono>
-#include <cstdlib>
 #include <cstring>
+#include <iostream>
 #include <optional>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace {
 
-    constexpr char const* sleep_option = "--sleep-ms=";
+    using hpx::iostream::file_descriptor;
+    using hpx::iostream::file_descriptor_sink;
+    using hpx::iostream::file_descriptor_source;
+
+    constexpr char const* wait_option = "--wait-for-input";
     constexpr int child_exit_code = 7;
 
-    hpx::process::child start_sleeping(std::string const& exe, int ms)
+    // a child that runs until the returned pipe's sink is closed
+    struct waiting_child
     {
-        std::vector<std::string> const args = {
-            exe, sleep_option + std::to_string(ms)};
-        return hpx::process::execute(hpx::process::run_exe(exe),
-            hpx::process::set_args(args), hpx::process::throw_on_error());
+        std::optional<hpx::process::child> child;
+        std::optional<file_descriptor_sink> release;
+    };
+
+    waiting_child start_waiting(std::string const& exe)
+    {
+        std::vector<std::string> const args = {exe, wait_option};
+        hpx::process::pipe in = hpx::process::create_pipe();
+
+        waiting_child result;
+        {
+            file_descriptor_source const child_in(
+                in.source, file_descriptor::flags::close_handle);
+            result.child.emplace(hpx::process::execute(
+                hpx::process::run_exe(exe), hpx::process::set_args(args),
+                hpx::process::bind_stdin(child_in),
+                hpx::process::throw_on_error()));
+        }
+        result.release.emplace(in.sink, file_descriptor::flags::close_handle);
+        return result;
     }
 }    // namespace
 
 int main(int argc, char* argv[])
 {
     // the child
-    if (argc > 1 &&
-        std::strncmp(argv[1], sleep_option, std::strlen(sleep_option)) == 0)
+    if (argc > 1 && std::strcmp(argv[1], wait_option) == 0)
     {
-        std::this_thread::sleep_for(std::chrono::milliseconds(
-            std::atoi(argv[1] + std::strlen(sleep_option))));
+        std::string line;
+        while (std::getline(std::cin, line))
+        {
+        }
         return child_exit_code;
     }
 
     std::string const exe = hpx::util::get_executable_filename(argv[0]);
 
     {
-        // still running after a short wait, exited after a long one
-        auto const child = start_sleeping(exe, 1000);
+        // still running after a short wait, exited after its release
+        waiting_child c = start_waiting(exe);
 
         std::optional<int> const early = hpx::process::wait_for_exit_for(
-            child, std::chrono::milliseconds(50));
+            *c.child, std::chrono::milliseconds(50));
         HPX_TEST(!early.has_value());
 
+        c.release.reset();    // the end of the child's input
+
         std::optional<int> const late =
-            hpx::process::wait_for_exit_for(child, std::chrono::seconds(60));
+            hpx::process::wait_for_exit_for(*c.child, std::chrono::seconds(60));
         HPX_TEST(late.has_value());
         if (late)
         {
@@ -67,23 +93,32 @@ int main(int argc, char* argv[])
 
     {
         // a child that still runs can be ended, and then waited for
-        auto const child = start_sleeping(exe, 60000);
+        waiting_child c = start_waiting(exe);
 
         HPX_TEST(!hpx::process::wait_for_exit_for(
-            child, std::chrono::milliseconds(50))
+            *c.child, std::chrono::milliseconds(50))
                 .has_value());
 
-        hpx::process::terminate(child);
+        hpx::process::terminate(*c.child);
 
         hpx::error_code ec;
         std::optional<int> const ended = hpx::process::wait_for_exit_for(
-            child, std::chrono::seconds(60), ec);
+            *c.child, std::chrono::seconds(60), ec);
         HPX_TEST(!ec);
         HPX_TEST(ended.has_value());
         if (ended)
         {
             HPX_TEST_NEQ(*ended, child_exit_code);
         }
+    }
+
+    {
+        // a wait as long as the clock allows doesn't overflow
+        waiting_child c = start_waiting(exe);
+        c.release.reset();
+        std::optional<int> const code = hpx::process::wait_for_exit_for(
+            *c.child, (std::chrono::seconds::max)());
+        HPX_TEST(code.has_value());
     }
 
     return hpx::util::report_errors();

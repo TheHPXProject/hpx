@@ -79,8 +79,14 @@ namespace hpx::process::posix {
         hpx::error_code& ec = hpx::throws)
     {
         using clock = std::chrono::steady_clock;
-        auto const deadline = clock::now() +
-            std::chrono::duration_cast<clock::duration>(rel_time);
+        // a wait too long for the clock waits for as long as it can (the
+        // comparison is in double, which doesn't overflow)
+        auto const start = clock::now();
+        auto const longest = (clock::time_point::max)() - start;
+        auto const deadline = std::chrono::duration<double>(rel_time) >=
+                std::chrono::duration<double>(longest) ?
+            (clock::time_point::max)() :
+            start + std::chrono::duration_cast<clock::duration>(rel_time);
         std::chrono::microseconds pause(100);
 
         while (true)

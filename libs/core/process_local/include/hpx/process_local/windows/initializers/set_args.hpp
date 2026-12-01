@@ -46,10 +46,10 @@ namespace hpx::process::windows::initializers {
             {
                 exe_ = *it;
                 OStringStream os;
-                for (bool first = true; it != end; ++it, first = false)
+                append_program_name(os, *it);
+                for (++it; it != end; ++it)
                 {
-                    if (!first)
-                        os << static_cast<Char>(' ');
+                    os << static_cast<Char>(' ');
                     append_quoted(os, *it);
                 }
                 cmd_line_ = os.str();
@@ -70,7 +70,25 @@ namespace hpx::process::windows::initializers {
         }
 
     private:
-        // One argument as the C runtime reads it back from the command line
+        // The program's name, the first argument, as the C runtime reads it
+        // back: up to the next blank, or between quotes as it is (without
+        // escapes, a file name has no quotes), so in quotes only if it is
+        // empty or has a blank.
+        static void append_program_name(OStringStream& os, String const& name)
+        {
+            constexpr Char quote = static_cast<Char>('"');
+            bool const needs_quotes = name.empty() ||
+                std::any_of(name.begin(), name.end(), [](Char c) {
+                    return c == static_cast<Char>(' ') ||
+                        c == static_cast<Char>('\t');
+                });
+            if (needs_quotes)
+                os << quote << name << quote;
+            else
+                os << name;
+        }
+
+        // One later argument as the C runtime reads it back from the command line
         // (CommandLineToArgvW's rules): in quotes if it is empty or has a
         // blank or a quote, a quote escaped with a backslash, and the
         // backslashes in front of a quote or of the closing quote doubled.

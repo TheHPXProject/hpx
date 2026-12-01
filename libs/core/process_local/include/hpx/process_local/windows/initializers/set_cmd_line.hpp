@@ -35,7 +35,9 @@ namespace hpx::process::windows::initializers {
         template <typename WindowsExecutor>
         void on_CreateProcess_setup(WindowsExecutor& e) const noexcept
         {
-            e.cmd_line = cmd_line_.c_str();
+            // CreateProcess takes the command line as a modifiable string
+            e.cmd_line =
+                const_cast<typename String::value_type*>(cmd_line_.c_str());
         }
 
     private:

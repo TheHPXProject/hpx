@@ -79,10 +79,13 @@ namespace hpx::process::windows::initializers {
         return start_in_dir_<std::string>(s);
     }
 
+    // with UNICODE, a path is the wide directory (above)
+#if !defined(_UNICODE) && !defined(UNICODE)
     HPX_CXX_CORE_EXPORT inline auto start_in_dir(filesystem::path const& p)
     {
         return start_in_dir_<std::string>(hpx::filesystem::to_string(p));
     }
+#endif
 }    // namespace hpx::process::windows::initializers
 
 #endif

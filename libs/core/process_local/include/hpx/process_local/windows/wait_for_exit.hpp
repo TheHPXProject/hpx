@@ -69,11 +69,16 @@ namespace hpx::process::windows {
         std::chrono::duration<Rep, Period> const& rel_time,
         hpx::error_code& ec = hpx::throws)
     {
-        auto const ms =
-            std::chrono::ceil<std::chrono::milliseconds>(rel_time).count();
-        DWORD const wait_ms = ms <= 0                 ? 0 :
-            ms >= static_cast<decltype(ms)>(INFINITE) ? INFINITE - 1 :
-                                                        static_cast<DWORD>(ms);
+        // bounded before the conversion to whole milliseconds (in double,
+        // which doesn't overflow)
+        double const ms_wanted =
+            std::chrono::duration<double, std::milli>(rel_time).count();
+        DWORD const wait_ms = ms_wanted <= 0.0 ?
+            0 :
+            ms_wanted >= static_cast<double>(INFINITE - 1) ?
+            INFINITE - 1 :
+            static_cast<DWORD>(
+                std::chrono::ceil<std::chrono::milliseconds>(rel_time).count());
 
         DWORD const result = ::WaitForSingleObject(p.process_handle(), wait_ms);
         if (result == WAIT_TIMEOUT)

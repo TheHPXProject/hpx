@@ -13,6 +13,7 @@
 #include <hpx/components/process/redirect_streams.hpp>
 
 #include <cstddef>
+#include <exception>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -42,15 +43,18 @@ namespace hpx::components::process::detail {
     }
 
     // Runs on the locality that called execute: the next line of its
-    // standard input (with its line end), none at its end. std::cin blocks,
-    // so it is read on an OS thread.
+    // standard input (with its line end, if it has one), none at its end.
+    // std::cin blocks, so it is read on an OS thread.
     std::optional<std::string> read_std_input()
     {
         return hpx::run_as_os_thread([]() -> std::optional<std::string> {
             std::string line;
             if (!std::getline(std::cin, line))
                 return std::nullopt;
-            line += '\n';
+
+            // a last line without its line end stays without it
+            if (!std::cin.eof())
+                line += '\n';
             return line;
         }).get();
     }
@@ -166,18 +170,42 @@ namespace hpx::components::process::detail {
 
     namespace {
 
+        // The thread is unregistered and the pipe end closed on every way
+        // out of the forwarding, also when it throws.
+        class forwarding_guard
+        {
+        public:
+            forwarding_guard(hpx::runtime* rt, pipe_handle h) noexcept
+              : rt_(rt)
+              , h_(h)
+            {
+            }
+            ~forwarding_guard()
+            {
+                close_pipe_handle(h_);
+                hpx::unregister_thread(rt_);
+            }
+
+            forwarding_guard(forwarding_guard const&) = delete;
+            forwarding_guard& operator=(forwarding_guard const&) = delete;
+
+        private:
+            hpx::runtime* rt_;
+            pipe_handle h_;
+        };
+
         // Runs f on an OS thread of its own, registered with the runtime (so
         // that it can call actions): the reads and writes of a pipe block
         // for as long as the child takes, which neither an HPX thread nor a
-        // thread of the I/O pool (there are few) may.
+        // thread of the I/O pool (there are few) may. f must not throw.
         template <typename F>
-        void run_on_registered_thread(char const* name, F&& f)
+        void run_on_registered_thread(char const* name, pipe_handle h, F&& f)
         {
-            std::thread([name, rt = hpx::get_runtime_ptr(),
+            std::thread([name, h, rt = hpx::get_runtime_ptr(),
                             f = HPX_FORWARD(F, f)]() mutable {
                 hpx::register_thread(rt, name);
+                forwarding_guard const guard(rt, h);
                 f();
-                hpx::unregister_thread(rt);
             }).detach();
         }
     }    // namespace
@@ -188,19 +216,30 @@ namespace hpx::components::process::detail {
         hpx::promise<void> done;
         hpx::future<void> result = done.get_future();
 
-        run_on_registered_thread("process_redirect_output",
+        run_on_registered_thread("process_redirect_output", source,
             [source, which, caller, done = HPX_MOVE(done)]() mutable {
-                // each chunk is written before the next is read, in order
-                while (true)
+                // ends here, while the thread is still registered
+                hpx::promise<void> finished = HPX_MOVE(done);
+                try
                 {
-                    std::string const chunk = read_chunk(source);
-                    if (chunk.empty())
-                        break;
-                    hpx::sync<hpx_components_process_write_std_stream_action>(
-                        caller, static_cast<int>(which), chunk);
+                    // each chunk is written before the next is read, in order
+                    while (true)
+                    {
+                        std::string const chunk = read_chunk(source);
+                        if (chunk.empty())
+                            break;
+                        hpx::sync<
+                            hpx_components_process_write_std_stream_action>(
+                            caller, static_cast<int>(which), chunk);
+                    }
+                    finished.set_value();
                 }
-                close_pipe_handle(source);
-                done.set_value();
+                catch (...)
+                {
+                    // for instance, the calling locality is gone: wait_for_exit
+                    // reports it
+                    finished.set_exception(std::current_exception());
+                }
             });
 
         return result;
@@ -208,16 +247,24 @@ namespace hpx::components::process::detail {
 
     void forward_input(pipe_handle sink, hpx::id_type const& caller)
     {
-        run_on_registered_thread("process_redirect_input", [sink, caller]() {
-            while (true)
-            {
-                std::optional<std::string> const line =
-                    hpx::sync<hpx_components_process_read_std_input_action>(
-                        caller);
-                if (!line || !write_all(sink, *line))
-                    break;
-            }
-            close_pipe_handle(sink);
-        });
+        run_on_registered_thread(
+            "process_redirect_input", sink, [sink, caller]() {
+                try
+                {
+                    while (true)
+                    {
+                        std::optional<std::string> const line = hpx::sync<
+                            hpx_components_process_read_std_input_action>(
+                            caller);
+                        if (!line || !write_all(sink, *line))
+                            break;
+                    }
+                }
+                catch (...)    // NOLINT(bugprone-empty-catch)
+                {
+                    // for instance, the calling locality is gone: the child
+                    // sees the end of its input (the pipe is closed)
+                }
+            });
     }
 }    // namespace hpx::components::process::detail

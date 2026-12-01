@@ -16,13 +16,36 @@
 
 #include <hpx/process_local/posix/create_pipe.hpp>
 
+#include <fcntl.h>
 #include <unistd.h>
 
 namespace hpx::process::posix {
+
+    namespace {
+
+        // Both ends are close-on-exec: a child gets a pipe only as a stream
+        // bound to it (bind_stdin and the others dup2 it, and dup2 doesn't
+        // copy the flag), not by inheriting it. A child that kept the other
+        // end, its own or one another thread started meanwhile, would keep
+        // the pipe from ever reaching its end.
+        int open_pipe_fds(int (&fds)[2]) noexcept
+        {
+#if defined(__linux__)
+            return ::pipe2(fds, O_CLOEXEC);
+#else
+            if (::pipe(fds) == -1)
+                return -1;
+            ::fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+            ::fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+            return 0;
+#endif
+        }
+    }    // namespace
+
     pipe create_pipe()
     {
         int fds[2];
-        if (::pipe(fds) == -1)
+        if (open_pipe_fds(fds) == -1)
         {
             HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                 "posix::create_pipe", "pipe(2) failed");
@@ -33,7 +56,7 @@ namespace hpx::process::posix {
     pipe create_pipe(hpx::error_code& ec)
     {
         int fds[2] = {0, 0};
-        if (::pipe(fds) == -1)
+        if (open_pipe_fds(fds) == -1)
         {
             HPX_THROWS_IF(ec, hpx::error::invalid_status, "posix::create_pipe",
                 "pipe(2) failed");

@@ -98,13 +98,13 @@ namespace hpx::process::windows::initializers {
     {
         return set_env_<Range, true>(envs);
     }
-#endif
-
+#else
     HPX_CXX_CORE_EXPORT template <typename Range>
     auto set_env(const Range& envs)
     {
         return set_env_<Range, false>(envs);
     }
+#endif
 }    // namespace hpx::process::windows::initializers
 
 #endif

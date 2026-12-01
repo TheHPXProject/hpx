@@ -12,20 +12,17 @@
 #pragma once
 
 #include <hpx/config.hpp>
-
-#if defined(HPX_WINDOWS)
-#include <asio/windows/stream_handle.hpp>
-#else
-#include <asio/posix/stream_descriptor.hpp>
-#endif
+#include <hpx/modules/iostream.hpp>
 
 namespace hpx::process {
 
-#if defined(HPX_WINDOWS)
-    HPX_CXX_CORE_EXPORT using pipe_end = ::asio::windows::stream_handle;
-#else
-    HPX_CXX_CORE_EXPORT using pipe_end = ::asio::posix::stream_descriptor;
-#endif
+    // An end of a pipe (see create_pipe) as a device of the iostream module,
+    // for instance for bind_stdout: pipe_source for the end to read from,
+    // pipe_sink for the end to write to.
+    HPX_CXX_CORE_EXPORT using pipe_end = hpx::iostream::file_descriptor;
+    HPX_CXX_CORE_EXPORT using pipe_source =
+        hpx::iostream::file_descriptor_source;
+    HPX_CXX_CORE_EXPORT using pipe_sink = hpx::iostream::file_descriptor_sink;
 
     HPX_CXX_CORE_EXPORT inline const char* zero_device()
     {

@@ -79,10 +79,13 @@ namespace hpx::process::windows::initializers {
         return run_exe_<std::string>(s);
     }
 
+    // with UNICODE, a path is run with its wide name (above)
+#if !defined(_UNICODE) && !defined(UNICODE)
     HPX_CXX_CORE_EXPORT inline auto run_exe(filesystem::path const& p)
     {
         return run_exe_<std::string>(hpx::filesystem::to_string(p));
     }
+#endif
 }    // namespace hpx::process::windows::initializers
 
 #endif

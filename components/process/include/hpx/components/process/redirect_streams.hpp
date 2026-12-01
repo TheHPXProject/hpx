@@ -21,6 +21,7 @@
 #include <optional>
 
 #if !defined(HPX_WINDOWS)
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -134,6 +135,8 @@ namespace hpx::components::process {
             template <typename PosixExecutor>
             void on_fork_setup(PosixExecutor&) const
             {
+                // close-on-exec (see create_pipe): a child another thread
+                // starts meanwhile doesn't keep the pipe open
                 state_->pipe.emplace(hpx::process::create_pipe());
             }
 
@@ -141,9 +144,19 @@ namespace hpx::components::process {
             template <typename PosixExecutor>
             void on_exec_setup(PosixExecutor&) const
             {
-                ::dup2(child_end_handle(), static_cast<int>(Which));
-                ::close(state_->pipe->source);
-                ::close(state_->pipe->sink);
+                int const target = static_cast<int>(Which);
+                int const child_end = child_end_handle();
+                if (child_end != target)
+                    ::dup2(child_end, target);
+
+                // the stream the child gets stays open across exec (dup2
+                // doesn't copy the flag, but the end may already be it)
+                ::fcntl(target, F_SETFD, 0);
+
+                if (state_->pipe->source != target)
+                    ::close(state_->pipe->source);
+                if (state_->pipe->sink != target)
+                    ::close(state_->pipe->sink);
             }
 
             template <typename PosixExecutor>

@@ -23,8 +23,8 @@ namespace hpx::process {
 
     /// Finds a program in the directories of a search path.
     ///
-    /// \param filename The name of the program (on Windows, the extensions
-    ///                 of PATHEXT are tried too).
+    /// \param filename The name of the program (on Windows it is also tried
+    ///                 with .exe, .com and .bat appended, in this order).
     /// \param path     The directories to search, separated as in the PATH
     ///                 environment variable (default: the value of PATH).
     ///
