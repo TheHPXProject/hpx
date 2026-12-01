@@ -125,8 +125,11 @@ namespace hpx::threads::coroutines::detail ::posix::pth {
 #include <signal.h>
 #include <strings.h>
 
+// The SIGSEGV handler prints a stack trace, which took about 16 KB of the
+// alternate stack in a GCC debug build; MINSIGSTKSZ + 4096 can be less than
+// that. SIGSTKSZ is used instead if it is larger.
 #if !defined(SEGV_STACK_SIZE)
-#define SEGV_STACK_SIZE MINSIGSTKSZ + 4096
+#define SEGV_STACK_SIZE (64 * 1024)
 #endif
 
 #endif
@@ -280,14 +283,19 @@ namespace hpx::threads::coroutines {
                     {
                         void install() noexcept
                         {
-                            // allocated once per thread; after a failed valloc
+                            // allocated once per thread; after a failed mapping
                             // the next context on this thread tries again
                             if (stack.ss_sp != nullptr)
                                 return;
 
-                            stack.ss_sp = valloc(SEGV_STACK_SIZE);
+                            std::size_t size = SEGV_STACK_SIZE;
+                            if (size < static_cast<std::size_t>(SIGSTKSZ))
+                                size = static_cast<std::size_t>(SIGSTKSZ);
+                            stack.ss_sp =
+                                coroutines::detail::posix::alloc_signal_stack(
+                                    size);
                             stack.ss_flags = 0;
-                            stack.ss_size = SEGV_STACK_SIZE;
+                            stack.ss_size = size;
                             if (stack.ss_sp != nullptr)
                                 sigaltstack(&stack, nullptr);
                         }
@@ -303,7 +311,11 @@ namespace hpx::threads::coroutines {
                                 if (sigaltstack(&disable, nullptr) != 0)
                                     return;
                             }
-                            std::free(stack.ss_sp);
+                            if (stack.ss_sp != nullptr)
+                            {
+                                coroutines::detail::posix::free_signal_stack(
+                                    stack.ss_sp, stack.ss_size);
+                            }
                         }
 
                         stack_t stack{};
