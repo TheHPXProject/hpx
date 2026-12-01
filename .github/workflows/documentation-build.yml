@@ -12,6 +12,8 @@ on:
     branches:
       - master
       - 'release**'
+    tags:
+      - 'v[0-9]*'
   workflow_dispatch:
 
 concurrency:
@@ -20,6 +22,12 @@ concurrency:
 
 jobs:
   build-documentation:
+    # A pull request whose head is a release branch of this repository would
+    # build the same commit as the push to that branch once more.
+    if: >
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !startsWith(github.head_ref, 'release')
     runs-on: ubuntu-latest
     container: stellargroup/build_env:24
     permissions:
@@ -53,7 +61,9 @@ jobs:
               -DHPX_WITH_DOCUMENTATION=ON \
               -DHPX_WITH_DOCUMENTATION_OUTPUT_FORMATS="html;singlehtml;latexpdf" \
               -DHPX_WITH_GIT_COMMIT=${{ env.sha_long }} \
-              -DHPX_WITH_GIT_COMMIT_SHORT=${{ env.sha_short }}
+              -DHPX_WITH_GIT_COMMIT_SHORT=${{ env.sha_short }} \
+              -DHPX_WITH_GIT_BRANCH="${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name || '' }}" \
+              -DHPX_WITH_GIT_TAG="${{ github.ref_type == 'tag' && github.ref_name || '' }}"
 
     - name: Build Documentation (HTML)
       timeout-minutes: 180
