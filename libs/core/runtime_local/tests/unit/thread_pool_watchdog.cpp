@@ -11,10 +11,13 @@
 #include <hpx/config.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/async_local.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/threadmanager.hpp>
+#include <hpx/modules/topology.hpp>
 #include <hpx/thread.hpp>
 
 #include <algorithm>
@@ -137,9 +140,11 @@ bool has_thread_named(std::string const& name)
     return false;
 }
 
-// The number of processing units the thread with the given name may run on,
-// or 0 if there is no such thread.
-int allowed_pus_of_thread_named(std::string const& name)
+// The processing units the thread with the given name may run on, or an empty
+// mask if there is no such thread. The CPU set holds operating system numbers;
+// a helper thread takes it over so that the topology translates it to the
+// numbers of the masks.
+hpx::threads::mask_type allowed_pus_of_thread_named(std::string const& name)
 {
     for (auto const& task :
         std::filesystem::directory_iterator("/proc/self/task"))
@@ -154,10 +159,35 @@ int allowed_pus_of_thread_named(std::string const& name)
         pid_t const tid =
             static_cast<pid_t>(std::stol(task.path().filename().string()));
         if (sched_getaffinity(tid, sizeof(set), &set) != 0)
-            return 0;
-        return CPU_COUNT(&set);
+            break;
+
+        hpx::threads::mask_type mask = hpx::threads::mask_type();
+        std::thread([&] {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            if (sched_setaffinity(0, sizeof(set), &set) == 0)
+                mask = hpx::threads::get_topology().get_cpubind_mask(ec);
+        }).join();
+        return mask;
     }
-    return 0;
+    return hpx::threads::mask_type();
+}
+
+bool same_pus(
+    hpx::threads::mask_cref_type lhs, hpx::threads::mask_cref_type rhs)
+{
+    using hpx::threads::mask_size;
+    using hpx::threads::test;
+
+    std::size_t const size = (std::max) (mask_size(lhs), mask_size(rhs));
+    for (std::size_t i = 0; i != size; ++i)
+    {
+        if ((i < mask_size(lhs) && test(lhs, i)) !=
+            (i < mask_size(rhs) && test(rhs, i)))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 // A joined thread can still be listed in /proc for a moment.
@@ -185,10 +215,21 @@ void test_running()
     HPX_TEST(has_thread_named("pool-watchdog"));
 
     // It was started from a worker, which is usually bound to one processing
-    // unit, but must not keep that binding (it is bound like the service
-    // threads).
-    if (std::thread::hardware_concurrency() > 1)
-        HPX_TEST_LT(1, allowed_pus_of_thread_named("pool-watchdog"));
+    // unit, and must be bound like the service threads instead: to the
+    // processing units of the first NUMA domain that no worker uses, or to
+    // that whole domain.
+    {
+        hpx::threads::mask_type const expected =
+            hpx::threads::get_topology().get_service_affinity_mask(
+                hpx::get_runtime()
+                    .get_thread_manager()
+                    .get_used_processing_units());
+        hpx::threads::mask_type const allowed =
+            allowed_pus_of_thread_named("pool-watchdog");
+        HPX_TEST_MSG(same_pus(expected, allowed),
+            "expected " + hpx::threads::to_string(expected) + ", allowed " +
+                hpx::threads::to_string(allowed));
+    }
 #endif
 
     // one sample for each pool, in the order of the pools
