@@ -17,6 +17,7 @@
 #include <hpx/modules/errors.hpp>
 
 #include <chrono>
+#include <cmath>
 #include <optional>
 
 namespace hpx::process::windows {
@@ -69,16 +70,16 @@ namespace hpx::process::windows {
         std::chrono::duration<Rep, Period> const& rel_time,
         hpx::error_code& ec = hpx::throws)
     {
-        // bounded before the conversion to whole milliseconds (in double,
-        // which doesn't overflow)
-        double const ms_wanted =
-            std::chrono::duration<double, std::milli>(rel_time).count();
-        DWORD const wait_ms = ms_wanted <= 0.0 ?
-            0 :
-            ms_wanted >= static_cast<double>(INFINITE - 1) ?
-            INFINITE - 1 :
-            static_cast<DWORD>(
-                std::chrono::ceil<std::chrono::milliseconds>(rel_time).count());
+        // bounded and rounded up to whole milliseconds in double, which
+        // doesn't overflow (a conversion of the duration itself can, for
+        // unusual periods)
+        double const ms_wanted = std::ceil(
+            std::chrono::duration<double, std::milli>(rel_time).count());
+        DWORD wait_ms = 0;
+        if (ms_wanted >= static_cast<double>(INFINITE - 1))
+            wait_ms = INFINITE - 1;
+        else if (ms_wanted > 0.0)
+            wait_ms = static_cast<DWORD>(ms_wanted);
 
         DWORD const result = ::WaitForSingleObject(p.process_handle(), wait_ms);
         if (result == WAIT_TIMEOUT)

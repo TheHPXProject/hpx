@@ -14,6 +14,7 @@
 #include <hpx/modules/process_local.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <cstddef>
 #include <cstring>
 #include <iostream>
 #include <optional>

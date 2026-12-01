@@ -21,6 +21,7 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -117,8 +118,37 @@ int main(int argc, char* argv[])
         waiting_child c = start_waiting(exe);
         c.release.reset();
         std::optional<int> const code = hpx::process::wait_for_exit_for(
-            *c.child, (std::chrono::seconds::max)());
+            *c.child, (std::chrono::seconds::max) ());
         HPX_TEST(code.has_value());
+    }
+
+    {
+        // a time of zero or less doesn't wait (and doesn't overflow), but
+        // still sees a child that has exited
+        waiting_child c = start_waiting(exe);
+        HPX_TEST(!hpx::process::wait_for_exit_for(
+            *c.child, (std::chrono::seconds::min) ())
+                .has_value());
+        HPX_TEST(
+            !hpx::process::wait_for_exit_for(*c.child, std::chrono::seconds(0))
+                .has_value());
+
+        // after its release the child exits: looked at without waiting,
+        // until it has (for at most a minute)
+        c.release.reset();
+        std::optional<int> code;
+        for (int i = 0; i != 6000 && !code; ++i)
+        {
+            code = hpx::process::wait_for_exit_for(
+                *c.child, (std::chrono::seconds::min) ());
+            if (!code)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        HPX_TEST(code.has_value());
+        if (code)
+        {
+            HPX_TEST_EQ(*code, child_exit_code);
+        }
     }
 
     return hpx::util::report_errors();

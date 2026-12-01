@@ -50,7 +50,7 @@ namespace hpx::process::posix {
     inline int wait_for_exit(Process const& p, hpx::error_code& ec)
     {
         pid_t ret;
-        int status;
+        int status = 0;
         do
         {
             ret = ::waitpid(p.pid, &status, 0);
@@ -61,12 +61,10 @@ namespace hpx::process::posix {
         {
             HPX_THROWS_IF(ec, hpx::error::invalid_status,
                 "process::wait_for_exit", "waitpid(2) failed");
-        }
-        else
-        {
-            ec = hpx::make_success_code();
             return -1;
         }
+
+        ec = hpx::make_success_code();
         return WEXITSTATUS(status);
     }
 
@@ -79,14 +77,21 @@ namespace hpx::process::posix {
         hpx::error_code& ec = hpx::throws)
     {
         using clock = std::chrono::steady_clock;
-        // a wait too long for the clock waits for as long as it can (the
-        // comparison is in double, which doesn't overflow)
+        // no wait (but one look) for a time of zero or less, and a wait too
+        // long for the clock waits for as long as it can: both decided
+        // before the conversion to the clock's duration (the comparison and
+        // the conversion go through double, which doesn't overflow, whatever
+        // the duration's period)
         auto const start = clock::now();
-        auto const longest = (clock::time_point::max)() - start;
-        auto const deadline = std::chrono::duration<double>(rel_time) >=
+        auto const longest = (clock::time_point::max) () - start;
+        auto const deadline = rel_time <= rel_time.zero() ?
+            start :
+            std::chrono::duration<double>(rel_time) >=
                 std::chrono::duration<double>(longest) ?
-            (clock::time_point::max)() :
-            start + std::chrono::duration_cast<clock::duration>(rel_time);
+            (clock::time_point::max) () :
+            start +
+                std::chrono::duration_cast<clock::duration>(
+                    std::chrono::duration<double>(rel_time));
         std::chrono::microseconds pause(100);
 
         while (true)

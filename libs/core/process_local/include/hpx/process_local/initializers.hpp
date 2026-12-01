@@ -17,6 +17,8 @@
 
 #include <hpx/config.hpp>
 
+#include <string>
+
 #if defined(DOXYGEN)
 
 namespace hpx::process {

@@ -53,7 +53,7 @@ namespace hpx::process::windows {
 
         child& operator=(child&& c) noexcept
         {
-            if (this == &c)
+            if (this != &c)
             {
                 if (proc_info.hProcess != INVALID_HANDLE_VALUE)
                     ::CloseHandle(proc_info.hProcess);
