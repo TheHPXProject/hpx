@@ -83,7 +83,7 @@ jobs:
               -DHPX_WITH_DOCUMENTATION_OUTPUT_FORMATS="html;singlehtml;latexpdf" \
               -DHPX_WITH_GIT_COMMIT=${{ env.sha_long }} \
               -DHPX_WITH_GIT_COMMIT_SHORT=${{ env.sha_short }} \
-              -DHPX_WITH_GIT_BRANCH="${{ (github.event_name == 'push' || inputs.ref) && env.DOCS_REF_TYPE == 'branch' && env.DOCS_REF_NAME || '' }}" \
+              -DHPX_WITH_GIT_BRANCH="${{ github.event_name != 'pull_request' && env.DOCS_REF_TYPE == 'branch' && env.DOCS_REF_NAME || '' }}" \
               -DHPX_WITH_GIT_TAG="${{ env.DOCS_REF_TYPE == 'tag' && env.DOCS_REF_NAME || '' }}"
 
     - name: Build Documentation (HTML)
@@ -101,20 +101,27 @@ jobs:
       shell: bash
       run: cmake --build build --target docs-latexpdf
 
-    # The deployment reads from here whether a branch or a tag was built (a
-    # branch and a tag may have the same name), which one, and its commit.
-    - name: Record the branch or tag built
-      shell: bash
-      run: |
-          printf '%s %s %s\n' "${DOCS_REF_TYPE}" "${DOCS_REF_NAME}" "${sha_long}" \
-              > build/share/hpx/docs/built_ref
-
     - name: Upload Documentation Artifacts
       uses: actions/upload-artifact@v7
       with:
         name: documentation-artifacts
         path: |
-          build/share/hpx/docs/built_ref
           build/share/hpx/docs/html
           build/share/hpx/docs/singlehtml
           build/share/hpx/docs/latexpdf/latex/HPX.pdf
+
+    # The deployment reads from here whether a branch or a tag was built (a
+    # branch and a tag may have the same name), which one, and its commit:
+    # a small artifact of its own, which the deployment reads before it
+    # downloads the documentation.
+    - name: Record the branch or tag built
+      shell: bash
+      run: |
+          printf '%s %s %s\n' "${DOCS_REF_TYPE}" "${DOCS_REF_NAME}" "${sha_long}" \
+              > build/built_ref
+
+    - name: Upload the branch or tag built
+      uses: actions/upload-artifact@v7
+      with:
+        name: documentation-ref
+        path: build/built_ref
