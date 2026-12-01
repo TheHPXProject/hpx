@@ -116,8 +116,8 @@ namespace hpx::threads {
     ///
     /// \note The runtime calls this at startup if hpx.thread_pool_watchdog
     ///       .enable is set. An invalid interval in the configuration then
-    ///       leaves the watchdog off and is logged as a warning. The runtime
-    ///       stops the watchdog before the thread pools stop.
+    ///       leaves the watchdog off, with a warning on standard error. The
+    ///       runtime stops the watchdog before the thread pools stop.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT bool start_thread_pool_watchdog(
         std::chrono::microseconds interval, int trace_level = 1,
         hpx::error_code& ec = hpx::throws);
