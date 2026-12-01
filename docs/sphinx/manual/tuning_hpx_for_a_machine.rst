@@ -22,7 +22,8 @@ the settings measured for the machine instead of |hpx|'s defaults.
 
 The settings come in *areas*, each of which tunes one part of |hpx| and is
 selected with an option of its own (``--idle``, :ref:`hpx_tune_idle`;
-``--chunk``, :ref:`hpx_tune_chunk`; ``--memory``, :ref:`hpx_tune_memory`). The
+``--chunk``, :ref:`hpx_tune_chunk`; ``--memory``, :ref:`hpx_tune_memory`;
+``--parcel``, :ref:`hpx_tune_parcel`). The
 measurements and the rules are those of the ``tuning`` module
 (:ref:`modules_tuning`); every setting comes from a rule over measurements,
 and where a rule has nothing to go by, the file keeps |hpx|'s default and
@@ -386,3 +387,134 @@ level's size and of one byte more, and for one beyond any cache. Each rate has
 to be the one of the file: the shared level's for a footprint that fits it,
 otherwise that of memory, each else ``copy_bytes_per_ns``. The file's rates of
 the other cache levels are reported as not used.
+
+.. _hpx_tune_parcel:
+
+The parcel area (``--parcel``)
+------------------------------
+
+The parcel area tunes whether the device conduit
+(``hpx.parcel.device_conduit``, see :ref:`ini_hpx_parcel`) moves the large
+chunks of host memory of the TCP and MPI parcelports, and from which size on.
+It exists where |hpx| is built with networking. For each parcelport compiled
+in, it measures round trips of host data between two localities, through the
+parcelport alone and with the conduit moving the host chunks, each in a child
+of two localities started with ``hpxrun.py``:
+
+``hpx.parcel.<parcelport>.conduit_host_chunks``
+    Whether the conduit moves the parcelport's host chunks: ``1`` if the
+    conduit is faster from some size on, up to the largest size measured,
+    ``0`` if it isn't faster at the largest size.
+
+``hpx.parcel.conduit_host_threshold``
+    The smallest host chunk the conduit moves: the largest of the sizes from
+    which it is faster for the parcelports that get ``1``, at least the
+    zero-copy threshold.
+
+How the settings follow from the measurements is described in
+:ref:`modules_parcel_tuning_rules`. A rule whose measurements are missing,
+wrong, or didn't go through the conduit writes nothing, and |hpx|'s default
+stays. The fastest configuration at each size is reported in the comments of
+the file only: choosing the parcelport is left to the user.
+
+The settings are measured for destinations on the same node and on other
+nodes (``--placement``), which |hpx| looks up in
+``hpx.parcel.<parcelport>.same_node``, ``hpx.parcel.<parcelport>.other_nodes``,
+``hpx.parcel.same_node`` and ``hpx.parcel.other_nodes`` before the plain
+settings. Where a setting has a value for both, the value for other nodes goes
+into the plain setting, and the value for the same node into the section for
+the same node only if it differs. Where only one destination class has a value
+(the other wasn't measured, or its rule wrote nothing), the value goes into
+the section of that class, and only if it differs from |hpx|'s default: the
+other class keeps the default. For instance, a file of the parcel area in which
+the conduit is faster for TCP between nodes only (shortened):
+
+.. code-block:: ini
+
+   [hpx.parcel.other_nodes]
+   # the size from which the conduit is faster, tcp 524288
+   conduit_host_threshold = 524288
+
+   [hpx.parcel.tcp]
+   # the conduit is faster from 512 KiB on, up to 64 MiB
+   conduit_host_chunks = 1
+
+   [hpx.parcel.tcp.same_node]
+   # the conduit isn't faster at the largest size
+   conduit_host_chunks = 0
+
+   [hpx.parcel.mpi]
+   # the conduit isn't faster at the largest size
+   conduit_host_chunks = 0
+
+The area adds to the fingerprint the parcelports and device conduits of the
+build (``parcel_parcelports``, ``parcel_conduits``), the network adapters of
+the node (``parcel_network``), and for the two-node placement the entries of
+the other node that differ from this host's (``parcel_peer_<key>``); they are
+compared by ``hpx_tune --check`` only. ``parcel_measured``, what was measured
+by placement and parcelport, is for information.
+
+.. list-table:: The options of the parcel area
+
+   * * ``--parcel-configurations``
+     * A parcelport to measure, ``tcp`` or ``mpi``; may be given more than
+       once. The default is the parcelports compiled in.
+   * * ``--placement``
+     * ``same-node``, ``same-domain``, ``cross-domain`` or ``two-nodes``; may
+       be given more than once. ``same-node`` measures every layout of the
+       two localities on this node that the topology allows (both in the
+       first NUMA domain, or one in each of the first two); the layouts
+       place the localities on cores of the whole node, so inside a Slurm
+       allocation the job and the step of the tool need all of the node's
+       processing units. ``two-nodes`` needs a Slurm allocation of two
+       nodes, a run wrapper that places the localities on two nodes
+       (``--runwrapper``) or ``--launcher``; a child whose localities ran on
+       the same node is rejected. The default is ``same-node``, and
+       ``two-nodes`` too inside a Slurm allocation of at least two nodes.
+   * * ``--sizes``
+     * The transfer sizes as ``<from>:<to>``, in bytes or with the suffixes
+       ``K`` and ``M``: the powers of 2 between them (``1K:64M`` by default).
+   * * ``--rounds``
+     * The measured round trips per size and direction (``50`` by default).
+   * * ``--passes``
+     * How many times every configuration is measured, in a new random order
+       each time (``3`` by default). At each size the rules use the median
+       of the passes that agree within 10%, if they are a majority, and leave
+       the size out otherwise.
+   * * ``--seed``
+     * The seed of the random order of the children (random by default; it is
+       written into the comments of the file).
+   * * ``--child-threads``
+     * The worker threads per locality of a child (``4`` by default).
+   * * ``--child-timeout``
+     * The seconds after which a child is stopped (``600`` by default, ``0``
+       for never), with the ``timeout`` command. Where it doesn't exist (and
+       on Windows) the children run without a time limit.
+   * * ``--hpxrun``
+     * The ``hpxrun.py`` that starts the localities of a child. The default
+       is the one of the build tree or of the installation.
+   * * ``--runwrapper``
+     * ``hpxrun.py``'s run wrapper: ``none`` (the processes on this node),
+       ``srun`` or ``mpi``. The default is ``none`` for TCP on one node and
+       ``srun`` otherwise inside a Slurm allocation, and ``none`` for TCP and
+       ``mpi`` for MPI outside one.
+   * * ``--wrapper-args-same-node``, ``--wrapper-args-two-nodes``
+     * The arguments of ``srun`` for a child on one node and on two nodes;
+       ``{threads}`` stands for ``--child-threads``, ``{cpus}`` for the
+       larger of ``--child-threads`` and half the processing units of the
+       node.
+   * * ``--launcher``
+     * Instead of ``hpxrun.py``: how to start a child of two localities,
+       ``{}`` standing for its command line, ``{nodes}`` for the number of
+       nodes, ``{threads}`` and ``{cpus}`` as above.
+   * * ``--progress``
+     * Print a line for every size a child has measured, while it runs.
+
+The check of the parcel area starts, for each parcelport and placement, a
+child of two localities with the file. It reports the settings its runtime
+took and moves data of sizes below, at and above the threshold of the
+placement's destination class (at most 64 MiB); the file holds if the data
+goes through the device conduit where the settings say so and nowhere else, in
+each direction. A check that can't move data on both sides of the threshold
+fails. A file that turns host chunks through the conduit on, where this
+build of |hpx| can't move them, fails the check.
