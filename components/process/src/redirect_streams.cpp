@@ -8,14 +8,20 @@
 #include <hpx/modules/actions.hpp>
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/async_local.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/futures.hpp>
-#include <hpx/modules/runtime_local.hpp>
+#include <hpx/modules/threading.hpp>
 
 #include <hpx/components/process/redirect_streams.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <iostream>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -26,14 +32,126 @@
 #include <csignal>
 #include <ctime>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <unistd.h>
 #endif
 
 namespace hpx::components::process::detail {
 
+    namespace {
+
+        // The pause of a forwarding that has nothing to do: 100 us at first,
+        // doubled up to 10 ms, back to the start after progress. The
+        // forwarding threads are HPX threads that never block in a read or
+        // write (so that the runtime knows them, waits for them and can
+        // stop them); they suspend in these pauses instead.
+        class backoff
+        {
+        public:
+            void pause()
+            {
+                hpx::this_thread::sleep_for(pause_);
+                pause_ = (std::min) (pause_ * 2, longest);
+            }
+
+            void reset() noexcept
+            {
+                pause_ = first;
+            }
+
+            static constexpr std::chrono::microseconds first{100};
+            static constexpr std::chrono::microseconds longest{10000};
+
+        private:
+            std::chrono::microseconds pause_ = first;
+        };
+
+        // How long the locality that called execute waits for a line of its
+        // standard input before it answers that there is none yet: its
+        // action doesn't wait for long, so that nothing waits on it after
+        // the child has gone.
+        constexpr std::chrono::milliseconds longest_input_wait{100};
+
+        // std::cin, read by an OS thread of its own (std::getline blocks,
+        // and nothing can interrupt it), one line at a time and only when a
+        // child asks for one. The thread doesn't call into HPX and isn't
+        // joined: one still waiting for a line keeps neither the runtime nor
+        // its thread pools from stopping. A line read after the child that
+        // asked for it has gone stays here for the next one.
+        class std_input_reader
+        {
+        public:
+            enum class result
+            {
+                line,
+                none_yet,
+                end
+            };
+
+            // a line if there is one, else starts a read if none runs
+            result try_take(std::string& line)
+            {
+                std::lock_guard<std::mutex> l(state_->mtx);
+                if (state_->line)
+                {
+                    line = HPX_MOVE(*state_->line);
+                    state_->line.reset();
+                    return result::line;
+                }
+                if (state_->at_end)
+                    return result::end;
+                if (!state_->reading)
+                {
+                    state_->reading = true;
+                    // NOLINTNEXTLINE(bugprone-unused-return-value)
+                    std::thread(&read_line, state_).detach();
+                }
+                return result::none_yet;
+            }
+
+            static std_input_reader& get()
+            {
+                static std_input_reader reader;
+                return reader;
+            }
+
+        private:
+            struct state
+            {
+                std::mutex mtx;
+                std::optional<std::string> line;
+                bool reading = false;
+                bool at_end = false;
+            };
+
+            static void read_line(std::shared_ptr<state> s)
+            {
+                std::string line;
+                bool const read =
+                    static_cast<bool>(std::getline(std::cin, line));
+                // a last line without its line end stays without it
+                if (read && !std::cin.eof())
+                    line += '\n';
+
+                std::lock_guard<std::mutex> l(s->mtx);
+                if (read)
+                    s->line = HPX_MOVE(line);
+                else
+                    s->at_end = true;
+                s->reading = false;
+            }
+
+            // shared with the reading thread, which may outlive the reader
+            std::shared_ptr<state> state_ = std::make_shared<state>();
+        };
+    }    // namespace
+
     // Runs on the locality that called execute: writes a chunk of the
-    // child's output to its standard output or error.
+    // child's output to its standard output or error. A failed write is
+    // reported to the forwarding (and so by wait_for_exit); the stream's
+    // state is cleared, so that the stream stays usable for the rest of
+    // the program.
     void write_std_stream(int which, std::string const& data)
     {
         std::ostream& os = which == static_cast<int>(std_stream::error) ?
@@ -41,23 +159,42 @@ namespace hpx::components::process::detail {
             std::cout;
         os.write(data.data(), static_cast<std::streamsize>(data.size()));
         os.flush();
+        if (!os)
+        {
+            os.clear();
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "process::write_std_stream",
+                "writing the child's output to this locality's standard "
+                "stream failed");
+        }
     }
 
     // Runs on the locality that called execute: the next line of its
-    // standard input (with its line end, if it has one), none at its end.
-    // std::cin blocks, so it is read on an OS thread.
+    // standard input (with its line end, if it has one), none at its end,
+    // and an empty string if no line came within longest_input_wait (a line
+    // is never empty: an empty line is its line end).
     std::optional<std::string> read_std_input()
     {
-        return hpx::run_as_os_thread([]() -> std::optional<std::string> {
+        auto const deadline =
+            std::chrono::steady_clock::now() + longest_input_wait;
+        std_input_reader& reader = std_input_reader::get();
+        backoff wait;
+        while (true)
+        {
             std::string line;
-            if (!std::getline(std::cin, line))
+            switch (reader.try_take(line))
+            {
+            case std_input_reader::result::line:
+                return line;
+            case std_input_reader::result::end:
                 return std::nullopt;
-
-            // a last line without its line end stays without it
-            if (!std::cin.eof())
-                line += '\n';
-            return line;
-        }).get();
+            case std_input_reader::result::none_yet:
+                break;
+            }
+            if (std::chrono::steady_clock::now() >= deadline)
+                return std::string();
+            wait.pause();
+        }
     }
 }    // namespace hpx::components::process::detail
 
@@ -72,16 +209,53 @@ namespace hpx::components::process::detail {
 
     namespace {
 
-        // what is in the pipe (blocks until there is something), empty at
-        // its end
-        std::string read_chunk(pipe_handle h)
+        // closes a pipe end (and on Windows the child's handle) on every way
+        // out of a forwarding
+        class handle_guard
+        {
+        public:
+            explicit handle_guard(pipe_handle h) noexcept
+              : h_(h)
+            {
+            }
+            ~handle_guard()
+            {
+                close_pipe_handle(h_);
+            }
+
+            handle_guard(handle_guard const&) = delete;
+            handle_guard& operator=(handle_guard const&) = delete;
+
+        private:
+            pipe_handle h_;
+        };
+
+        enum class read_result
+        {
+            data,
+            none_yet,
+            end
+        };
+
+        // what is in the pipe, without waiting for it: end once every
+        // writer has closed its end
+        read_result read_available(pipe_handle h, std::string& chunk)
         {
             char buffer[4096];
 #if defined(HPX_WINDOWS)
+            DWORD available = 0;
+            if (!::PeekNamedPipe(h, nullptr, 0, nullptr, &available, nullptr))
+                return read_result::end;    // the writers are gone
+            if (available == 0)
+                return read_result::none_yet;
+
             DWORD n = 0;
-            if (!::ReadFile(h, buffer, sizeof(buffer), &n, nullptr) || n == 0)
-                return {};
-            return std::string(buffer, n);
+            DWORD const wanted =
+                (std::min) (available, static_cast<DWORD>(sizeof(buffer)));
+            if (!::ReadFile(h, buffer, wanted, &n, nullptr) || n == 0)
+                return read_result::end;
+            chunk.assign(buffer, n);
+            return read_result::data;
 #else
             ssize_t n;
             do
@@ -89,33 +263,32 @@ namespace hpx::components::process::detail {
                 // bounded by the buffer's size
                 n = ::read(h, buffer, sizeof(buffer));    // flawfinder: ignore
             } while (n == -1 && errno == EINTR);
-            if (n <= 0)
-                return {};
-            return std::string(buffer, static_cast<std::size_t>(n));
+
+            if (n > 0)
+            {
+                chunk.assign(buffer, static_cast<std::size_t>(n));
+                return read_result::data;
+            }
+            if (n == -1 && (errno == EAGAIN || errno == EWOULDBLOCK))
+                return read_result::none_yet;
+            return read_result::end;
 #endif
         }
 
-        // writes all of data into the pipe; false if the child no longer
-        // reads (its end is closed)
-        bool write_all(pipe_handle h, std::string const& data)
+        // A write of what fits into the pipe now, without waiting: the
+        // bytes written (maybe 0), or -1 if the child no longer reads.
+        std::ptrdiff_t write_some(pipe_handle h, char const* p, std::size_t n)
         {
-            char const* p = data.data();
-            std::size_t left = data.size();
 #if defined(HPX_WINDOWS)
-            while (left != 0)
-            {
-                DWORD n = 0;
-                if (!::WriteFile(h, p, static_cast<DWORD>(left), &n, nullptr))
-                {
-                    return false;
-                }
-                p += n;
-                left -= n;
-            }
-            return true;
+            // the pipe end is in PIPE_NOWAIT mode (see forward_input)
+            DWORD written = 0;
+            if (!::WriteFile(h, p, static_cast<DWORD>(n), &written, nullptr))
+                return -1;
+            return static_cast<std::ptrdiff_t>(written);
 #else
             // a write into a pipe nobody reads raises SIGPIPE, which ends an
-            // HPX locality: suppress it for this write
+            // HPX locality: suppress it for this write (the thread doesn't
+            // suspend while the signal is blocked)
 #if defined(F_SETNOSIGPIPE)
             ::fcntl(h, F_SETNOSIGPIPE, 1);
 #else
@@ -125,22 +298,17 @@ namespace hpx::components::process::detail {
             sigset_t old_mask;
             pthread_sigmask(SIG_BLOCK, &pipe_signal, &old_mask);
 #endif
-            bool written = true;
-            while (left != 0)
+            ssize_t written;
+            do
             {
-                ssize_t const n = ::write(h, p, left);
-                if (n == -1)
-                {
-                    if (errno == EINTR)
-                        continue;
-                    written = false;
-                    break;
-                }
-                p += n;
-                left -= static_cast<std::size_t>(n);
-            }
+                written = ::write(h, p, n);
+            } while (written == -1 && errno == EINTR);
+
+            std::ptrdiff_t result = written;
+            if (written == -1)
+                result = errno == EAGAIN || errno == EWOULDBLOCK ? 0 : -1;
 #if !defined(F_SETNOSIGPIPE)
-            if (!written && errno == EPIPE)
+            if (written == -1 && errno == EPIPE)
             {
                 // consume the SIGPIPE this write raised
                 timespec const no_wait{0, 0};
@@ -148,7 +316,57 @@ namespace hpx::components::process::detail {
             }
             pthread_sigmask(SIG_SETMASK, &old_mask, nullptr);
 #endif
-            return written;
+            return result;
+#endif
+        }
+
+        // writes all of data into the pipe, pausing while it is full; false
+        // if the child no longer reads
+        bool write_all(pipe_handle h, std::string const& data)
+        {
+            char const* p = data.data();
+            std::size_t left = data.size();
+            backoff wait;
+            while (left != 0)
+            {
+                std::ptrdiff_t const n = write_some(h, p, left);
+                if (n < 0)
+                    return false;
+                if (n == 0)
+                {
+                    wait.pause();
+                    continue;
+                }
+                p += n;
+                left -= static_cast<std::size_t>(n);
+                wait.reset();
+            }
+            return true;
+        }
+
+        // whether the child is gone (Windows: it has exited; POSIX: no
+        // reader is left on the pipe)
+        bool child_gone([[maybe_unused]] pipe_handle sink,
+            [[maybe_unused]] child_handle child)
+        {
+#if defined(HPX_WINDOWS)
+            return ::WaitForSingleObject(child, 0) == WAIT_OBJECT_0;
+#else
+            pollfd p{sink, POLLOUT, 0};
+            return ::poll(&p, 1, 0) == 1 && (p.revents & (POLLERR | POLLHUP));
+#endif
+        }
+
+        void make_nonblocking(pipe_handle h)
+        {
+#if defined(HPX_WINDOWS)
+            // only a write end: a read end is looked at with PeekNamedPipe
+            DWORD mode = PIPE_NOWAIT;
+            ::SetNamedPipeHandleState(h, &mode, nullptr, nullptr);
+#else
+            int const flags = ::fcntl(h, F_GETFL);
+            if (flags != -1)
+                ::fcntl(h, F_SETFL, flags | O_NONBLOCK);
 #endif
         }
     }    // namespace
@@ -167,105 +385,81 @@ namespace hpx::components::process::detail {
     {
         ::SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     }
-#endif
 
-    namespace {
-
-        // The thread is unregistered and the pipe end closed on every way
-        // out of the forwarding, also when it throws.
-        class forwarding_guard
+    child_handle duplicate_child_handle(child_handle process)
+    {
+        HANDLE copy = nullptr;
+        if (!::DuplicateHandle(::GetCurrentProcess(), process,
+                ::GetCurrentProcess(), &copy, SYNCHRONIZE, FALSE, 0))
         {
-        public:
-            forwarding_guard(hpx::runtime* rt, pipe_handle h) noexcept
-              : rt_(rt)
-              , h_(h)
-            {
-            }
-            ~forwarding_guard()
-            {
-                close_pipe_handle(h_);
-                hpx::unregister_thread(rt_);
-            }
-
-            forwarding_guard(forwarding_guard const&) = delete;
-            forwarding_guard& operator=(forwarding_guard const&) = delete;
-
-        private:
-            hpx::runtime* rt_;
-            pipe_handle h_;
-        };
-
-        // Runs f on an OS thread of its own, registered with the runtime (so
-        // that it can call actions): the reads and writes of a pipe block
-        // for as long as the child takes, which neither an HPX thread nor a
-        // thread of the I/O pool (there are few) may. f must not throw.
-        template <typename F>
-        void run_on_registered_thread(char const* name, pipe_handle h, F&& f)
-        {
-            std::thread([name, h, rt = hpx::get_runtime_ptr(),
-                            f = HPX_FORWARD(F, f)]() mutable {
-                hpx::register_thread(rt, name);
-                forwarding_guard const guard(rt, h);
-                f();
-            }).detach();
+            return nullptr;
         }
-    }    // namespace
+        return copy;
+    }
+#endif
 
     hpx::future<void> forward_output(
         pipe_handle source, std_stream which, hpx::id_type const& caller)
     {
-        hpx::promise<void> done;
-        hpx::future<void> result = done.get_future();
-
-        run_on_registered_thread("process_redirect_output", source,
-            [source, which, caller, done = HPX_MOVE(done)]() mutable {
-                // ends here, while the thread is still registered
-                hpx::promise<void> finished = HPX_MOVE(done);
-                try
+#if !defined(HPX_WINDOWS)
+        make_nonblocking(source);
+#endif
+        // an error (for instance, the calling locality is gone) ends the
+        // forwarding and is reported by its future, so by wait_for_exit
+        return hpx::async(hpx::launch::async, [source, which, caller]() {
+            handle_guard const guard(source);
+            backoff wait;
+            std::string chunk;
+            while (true)
+            {
+                switch (read_available(source, chunk))
                 {
+                case read_result::data:
                     // each chunk is written before the next is read, in order
-                    while (true)
-                    {
-                        std::string const chunk = read_chunk(source);
-                        if (chunk.empty())
-                            break;
-                        hpx::sync<
-                            hpx_components_process_write_std_stream_action>(
-                            caller, static_cast<int>(which), chunk);
-                    }
-                    finished.set_value();
+                    hpx::sync<hpx_components_process_write_std_stream_action>(
+                        caller, static_cast<int>(which), chunk);
+                    wait.reset();
+                    break;
+                case read_result::none_yet:
+                    wait.pause();
+                    break;
+                case read_result::end:
+                    return;
                 }
-                catch (...)
-                {
-                    // for instance, the calling locality is gone: wait_for_exit
-                    // reports it
-                    finished.set_exception(std::current_exception());
-                }
-            });
-
-        return result;
+            }
+        });
     }
 
-    void forward_input(pipe_handle sink, hpx::id_type const& caller)
+    void forward_input(
+        pipe_handle sink, hpx::id_type const& caller, child_handle child)
     {
-        run_on_registered_thread(
-            "process_redirect_input", sink, [sink, caller]() {
-                try
+        make_nonblocking(sink);
+        hpx::post([sink, caller, child]() {
+            handle_guard const guard(sink);
+#if defined(HPX_WINDOWS)
+            handle_guard const child_guard(child);
+#endif
+            try
+            {
+                // the calling locality answers within longest_input_wait,
+                // with a line, with none yet, or with the end of its input
+                while (!child_gone(sink, child))
                 {
-                    while (true)
-                    {
-                        std::optional<std::string> const line = hpx::sync<
-                            hpx_components_process_read_std_input_action>(
+                    std::optional<std::string> const line =
+                        hpx::sync<hpx_components_process_read_std_input_action>(
                             caller);
-                        if (!line || !write_all(sink, *line))
-                            break;
-                    }
+                    if (!line)
+                        break;
+                    if (!line->empty() && !write_all(sink, *line))
+                        break;
                 }
-                catch (...)    // NOLINT(bugprone-empty-catch)
-                {
-                    // for instance, the calling locality is gone: the child
-                    // sees the end of its input (the pipe is closed)
-                }
-            });
+            }
+            catch (...)    // NOLINT(bugprone-empty-catch)
+            {
+                // for instance, the calling locality is gone, or the runtime
+                // stops: the child sees the end of its input (the pipe is
+                // closed)
+            }
+        });
     }
 }    // namespace hpx::components::process::detail

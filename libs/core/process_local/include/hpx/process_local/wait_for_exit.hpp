@@ -25,7 +25,9 @@ namespace hpx::process {
     ///
     /// \param p    The child process (see \a hpx::process::execute).
     ///
-    /// \returns    The exit code of the child process.
+    /// \returns    The exit code of the child process. On POSIX systems a
+    ///             child ended by a signal exits with 128 + the signal's
+    ///             number.
     ///
     /// \throws hpx::exception (\a hpx::error::invalid_status) if waiting
     ///         for the child failed.
@@ -38,8 +40,10 @@ namespace hpx::process {
     /// \param p    The child process (see \a hpx::process::execute).
     /// \param ec   Receives the error, if waiting for the child failed.
     ///
-    /// \returns    The exit code of the child process; if waiting for it
-    ///             failed, \a ec says so and the value has no meaning.
+    /// \returns    The exit code of the child process (on POSIX systems 128
+    ///             + the signal's number for a child ended by a signal); if
+    ///             waiting for it failed, \a ec says so and the value has no
+    ///             meaning.
     template <typename Process>
     int wait_for_exit(Process const& p, hpx::error_code& ec);
 

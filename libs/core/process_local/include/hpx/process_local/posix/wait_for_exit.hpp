@@ -27,37 +27,54 @@
 
 namespace hpx::process::posix {
 
+    namespace detail {
+
+        // whether a status of waitpid(2) says the child has ended: it exited,
+        // or a signal ended it (not only stopped or continued it)
+        inline bool has_ended(int status) noexcept
+        {
+            return WIFEXITED(status) || WIFSIGNALED(status);
+        }
+
+        // the exit code of an ended child: a child ended by a signal
+        // (terminate, a crash) exits with 128 + the signal's number, as in a
+        // shell
+        inline int exit_code_of(int status) noexcept
+        {
+            return WIFEXITED(status) ? WEXITSTATUS(status) :
+                                       128 + WTERMSIG(status);
+        }
+
+        // waits until the child has ended; -1 (errno set) if waitpid fails
+        inline pid_t wait_until_ended(pid_t pid, int& status) noexcept
+        {
+            pid_t ret;
+            do
+            {
+                ret = ::waitpid(pid, &status, 0);
+            } while ((ret == -1 && errno == EINTR) ||
+                (ret != -1 && !has_ended(status)));
+            return ret;
+        }
+    }    // namespace detail
+
     HPX_CXX_CORE_EXPORT template <class Process>
     inline int wait_for_exit(Process const& p)
     {
-        pid_t ret;
         int status = 0;
-        do
-        {
-            ret = ::waitpid(p.pid, &status, 0);
-        } while (
-            (ret == -1 && errno == EINTR) || (ret != -1 && !WIFEXITED(status)));
-
-        if (ret == -1)
+        if (detail::wait_until_ended(p.pid, status) == -1)
         {
             HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                 "process::wait_for_exit", "waitpid(2) failed");
         }
-        return WEXITSTATUS(status);
+        return detail::exit_code_of(status);
     }
 
     HPX_CXX_CORE_EXPORT template <class Process>
     inline int wait_for_exit(Process const& p, hpx::error_code& ec)
     {
-        pid_t ret;
         int status = 0;
-        do
-        {
-            ret = ::waitpid(p.pid, &status, 0);
-        } while (
-            (ret == -1 && errno == EINTR) || (ret != -1 && !WIFEXITED(status)));
-
-        if (ret == -1)
+        if (detail::wait_until_ended(p.pid, status) == -1)
         {
             HPX_THROWS_IF(ec, hpx::error::invalid_status,
                 "process::wait_for_exit", "waitpid(2) failed");
@@ -65,7 +82,7 @@ namespace hpx::process::posix {
         }
 
         ec = hpx::make_success_code();
-        return WEXITSTATUS(status);
+        return detail::exit_code_of(status);
     }
 
     // Waits at most rel_time for the child to exit: its exit code, or none
@@ -108,15 +125,11 @@ namespace hpx::process::posix {
                 return std::nullopt;
             }
 
-            if (ret == p.pid && (WIFEXITED(status) || WIFSIGNALED(status)))
+            if (ret == p.pid && detail::has_ended(status))
             {
                 if (&ec != &hpx::throws)
                     ec = hpx::make_success_code();
-
-                // a child ended by a signal (terminate, a crash) exits with
-                // 128 + the signal's number, as in a shell
-                return WIFEXITED(status) ? WEXITSTATUS(status) :
-                                           128 + WTERMSIG(status);
+                return detail::exit_code_of(status);
             }
 
             // still running (or only stopped or continued)

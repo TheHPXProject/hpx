@@ -42,22 +42,40 @@ namespace hpx::components::process {
 
         using pipe_handle = decltype(hpx::process::pipe::source);
 
+        // what the input forwarding knows of the child: on Windows a handle
+        // of its process (the forwarding closes it), unused on POSIX systems
+        // (where the pipe shows whether the child still reads)
+#if defined(HPX_WINDOWS)
+        using child_handle = HANDLE;
+#else
+        using child_handle = int;
+#endif
+
+        // The forwardings are HPX threads (the runtime waits for them and
+        // can stop them); they don't block in the pipe's reads and writes but
+        // pause between them.
+
         // Forwards what the child writes into the pipe (source) to the
         // standard output or error of the locality caller, until the end of
-        // the pipe; closes source then.
+        // the pipe; closes source then. The future reports an error of the
+        // forwarding.
         HPX_PROCESS_EXPORT hpx::future<void> forward_output(
             pipe_handle source, std_stream which, hpx::id_type const& caller);
 
         // Writes the standard input of the locality caller, line by line,
-        // into the pipe (sink) until its end or until the child no longer
-        // reads; closes sink then.
+        // into the pipe (sink) until its end, until the child no longer
+        // reads or until it has exited; closes sink (and child) then.
         HPX_PROCESS_EXPORT void forward_input(
-            pipe_handle sink, hpx::id_type const& caller);
+            pipe_handle sink, hpx::id_type const& caller, child_handle child);
 
         HPX_PROCESS_EXPORT void close_pipe_handle(pipe_handle h) noexcept;
 
 #if defined(HPX_WINDOWS)
         HPX_PROCESS_EXPORT void make_inheritable(pipe_handle h);
+        // a handle of the child's process for the input forwarding (only
+        // for waiting for it), null if it can't be had
+        HPX_PROCESS_EXPORT child_handle duplicate_child_handle(
+            child_handle process);
         using initializer_base =
             hpx::process::windows::initializers::initializer_base;
 #else
@@ -121,9 +139,13 @@ namespace hpx::components::process {
             }
 
             template <typename WindowsExecutor>
-            void on_CreateProcess_success(WindowsExecutor&) const
+            void on_CreateProcess_success(WindowsExecutor& e) const
             {
-                start_forwarding();
+                if constexpr (is_input)
+                    start_forwarding(
+                        duplicate_child_handle(e.proc_info.hProcess));
+                else
+                    start_forwarding();
             }
 
             template <typename WindowsExecutor>
@@ -181,12 +203,12 @@ namespace hpx::components::process {
             }
 
             // in this process, once the child has its end
-            void start_forwarding() const
+            void start_forwarding(child_handle child = child_handle()) const
             {
                 close_pipe_handle(child_end_handle());
                 if constexpr (is_input)
                 {
-                    forward_input(state_->pipe->sink, caller_);
+                    forward_input(state_->pipe->sink, caller_, child);
                 }
                 else
                 {
@@ -234,9 +256,13 @@ namespace hpx::components::process {
 
     /// An initializer of \a hpx::components::process::execute that feeds the
     /// standard input of the child process, line by line, from the standard
-    /// input (std::cin) of the locality that calls execute, until its end or
-    /// until the child no longer reads. Note: a read of std::cin still
-    /// waiting for a line keeps that locality from shutting down.
+    /// input (std::cin) of the locality that calls execute, until its end,
+    /// until the child no longer reads, or until it has exited. std::cin is
+    /// read by a thread of its own, one line at a time as the child asks for
+    /// them; a read still waiting for a line keeps nothing from shutting
+    /// down. A line that arrives after the child has gone is kept for the
+    /// next child redirecting its input, so it is lost for other readers of
+    /// std::cin.
     using redirect_stdin = detail::redirect<detail::std_stream::input>;
 }    // namespace hpx::components::process
 
