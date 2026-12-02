@@ -90,13 +90,15 @@ namespace hpx_tune {
 
         // The lines of a child's standard output that start with the area's
         // prefix, without it (a last line without its line end is dropped),
-        // until the end of the pipe, or until give_up says so while nothing
-        // comes (a process that left the child's process group may keep the
-        // pipe open after the child was stopped).
+        // until the end of the pipe, or until give_up says so (a process that
+        // left the child's process group may keep the pipe open after the
+        // child was stopped). After give_up what is in the pipe is still
+        // taken, up to its end if that comes now, and complete says whether
+        // the end was reached.
         std::vector<std::string> collect_lines(
             file_descriptor_source const& out, std::string const& area,
             std::function<void(std::string const&)> const& on_line,
-            std::function<bool()> const& give_up)
+            std::function<bool()> const& give_up, bool& complete)
         {
             std::string const prefix = child_line_prefix(area);
             std::vector<std::string> lines;
@@ -115,18 +117,31 @@ namespace hpx_tune {
                 line.clear();
             };
 
+            // after give_up: the reads that may still take what is in the
+            // pipe, and those that may find nothing before its end shows
+            // (bounded, as a process that left the group may go on writing)
+            int reads_left = 64;
+            int quiet_reads_left = 3;
+
             char buffer[4096];
+            complete = false;
             while (true)
             {
-                std::ptrdiff_t const n = read_some(out, buffer, sizeof(buffer));
-                if (n == 0)
-                    break;
                 // also checked while data comes: a process that left the
                 // child's process group may go on writing
-                if (give_up())
+                bool const giving_up = give_up();
+                std::ptrdiff_t const n = read_some(out, buffer, sizeof(buffer));
+                if (n == 0)
+                {
+                    complete = true;
                     break;
+                }
                 if (n < 0)
+                {
+                    if (giving_up && --quiet_reads_left == 0)
+                        break;
                     continue;
+                }
                 for (std::ptrdiff_t i = 0; i != n; ++i)
                 {
                     if (buffer[i] == '\n')
@@ -134,6 +149,8 @@ namespace hpx_tune {
                     else
                         line += buffer[i];
                 }
+                if (giving_up && --reads_left == 0)
+                    break;
             }
             return lines;
         }
@@ -562,8 +579,10 @@ namespace hpx_tune {
             try
             {
                 watchdog guard(tree, *child, time_limit);
-                output.lines = collect_lines(output_end, area, on_line,
-                    [&guard]() { return guard.gave_up(); });
+                output.lines = collect_lines(
+                    output_end, area, on_line,
+                    [&guard]() { return guard.gave_up(); },
+                    output.output_complete);
 
                 // on POSIX systems a child ended by a signal exits with 128 +
                 // the signal's number

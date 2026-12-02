@@ -489,10 +489,11 @@ by placement and parcelport, is for information.
    * * ``--child-timeout``
      * The seconds after which a child and everything it started is stopped
        (``600`` by default, ``0`` for never). On POSIX systems the child's
-       process group gets ``SIGTERM``, and ``SIGKILL`` 10 seconds later if
-       anything of it still runs; the child's output is then taken as it is,
-       even if a process that left the group still holds it open or writes
-       to it. On Windows the job object the child runs in is terminated,
+       process group gets ``SIGTERM``, and ``SIGKILL`` if anything of it
+       still runs 10 seconds later, or as soon as the child's output has
+       ended and the child has exited; the child's output is then taken as
+       it is, even if a process that left the group still holds it open or
+       writes to it. On Windows the job object the child runs in is terminated,
        which ends everything the child started at once (a child that can't
        be put into a job object, for instance because the tool runs in a job
        that forbids it, fails).

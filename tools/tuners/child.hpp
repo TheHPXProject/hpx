@@ -52,6 +52,10 @@ namespace hpx_tune {
         int exit_code = 0;
         // whether it ran out of time and was stopped
         bool timed_out = false;
+        // whether its output was collected up to its end (false if the
+        // collection was cut off after a stop, as a process that left the
+        // command's process group still held it open)
+        bool output_complete = true;
     };
 
     // Run a command line (a child of the given area, started directly or
@@ -60,9 +64,10 @@ namespace hpx_tune {
     //
     // A time limit other than zero stops the command and everything it
     // started once it has run that long: on POSIX systems the command leads
-    // a process group of its own, which gets SIGTERM, and SIGKILL 10 seconds
-    // later if anything of it still runs (as with timeout -k 10); on Windows
-    // it runs in a job object, which is terminated. Throws
+    // a process group of its own, which gets SIGTERM, and SIGKILL if anything
+    // of it still runs 10 seconds later (as with timeout -k 10), or as soon as
+    // the command's output has ended and the command has been reaped; on
+    // Windows it runs in a job object, which is terminated. Throws
     // std::runtime_error if the command can't be started.
     child_output run_command(std::string const& command,
         std::string const& area,

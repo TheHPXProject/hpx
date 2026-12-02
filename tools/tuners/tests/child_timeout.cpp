@@ -6,19 +6,21 @@
 
 // The time limit of hpx_tune's children (run_command, run_program): a command
 // that runs longer than its limit is stopped together with what it started (a
-// process it left running in the background keeps the output pipe open, so
-// the parent would wait for it too if only the command were stopped; another
-// would write a file if it ran on), its lines up to then are kept, and it reports exit code 124; a command that
-// ends in time keeps its own exit code. A command whose lines can't be taken
-// (on_line throws) is stopped too, also without a limit and when it ignores
-// SIGTERM. On POSIX systems (where setsid exists), a process that left the
-// command's process group and goes on writing doesn't keep the output's
-// collection from ending after the stop. The test doesn't start the runtime.
+// process it left running in the background keeps the output pipe open, so the
+// parent would wait for it too if only the command were stopped; it would also
+// write a file if it ran on), its lines up to then are kept, its output is
+// collected up to its end, and it reports exit code 124; a command that ends in
+// time keeps its own exit code. A command whose lines can't be taken (on_line
+// throws) is stopped too, also without a limit and when it ignores SIGTERM. On
+// POSIX systems (where setsid exists), a process that left the command's
+// process group and goes on writing doesn't keep the output's collection from
+// ending after the stop. The test doesn't start the runtime.
 
 #include <hpx/modules/testing.hpp>
 
 #include "../child.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
@@ -30,26 +32,29 @@
 
 namespace {
 
-    // written by a background process of long_command 4 seconds after its
+    // written by the background process of long_command 4 seconds after its
     // start, unless it was stopped (in the test's working directory)
     char const* const marker = "hpx_tune_child_timeout.marker";
 
-    // writes a prefixed line, starts a process in the background that waits
-    // for about a minute and one that writes the marker after 4 seconds, and
-    // waits in the foreground for about a minute (cmd.exe: ping, as it has no
-    // sleep)
+    // writes a prefixed line, starts a process in the background and waits
+    // in the foreground for about a minute (cmd.exe: ping, as it has no
+    // sleep). The background process holds the output pipe: it writes a
+    // prefixed line when it runs, the marker after 4 seconds, and then waits
+    // for about a minute.
 #if defined(_WIN32)
     std::string const long_command =
         "echo hpx_tune_timeout:started& "
-        "start /b cmd /c \"ping -n 5 127.0.0.1 > nul & "
-        "echo x> hpx_tune_child_timeout.marker\"& "
-        "start /b ping -n 61 127.0.0.1& ping -n 61 127.0.0.1";
+        "start /b cmd /c \"echo hpx_tune_timeout:ready& "
+        "ping -n 5 127.0.0.1 > nul & echo x> hpx_tune_child_timeout.marker & "
+        "ping -n 57 127.0.0.1 > nul\"& "
+        "ping -n 61 127.0.0.1";
     std::string const short_command = "echo hpx_tune_timeout:done& exit 3";
 #else
     std::string const long_command =
         "echo hpx_tune_timeout:started; "
-        "(sleep 4; echo x > hpx_tune_child_timeout.marker) & "
-        "sleep 60 & sleep 60";
+        "(echo hpx_tune_timeout:ready; sleep 4; "
+        "echo x > hpx_tune_child_timeout.marker; sleep 56) & "
+        "sleep 60";
     std::string const short_command = "echo hpx_tune_timeout:done; exit 3";
 #endif
 
@@ -91,18 +96,20 @@ int main()
 
         HPX_TEST(out.timed_out);
         HPX_TEST_EQ(out.exit_code, 124);
-        HPX_TEST_EQ(out.lines.size(), std::size_t(1));
-        if (!out.lines.empty())
-        {
-            HPX_TEST_EQ(out.lines.front(), std::string("started"));
-        }
-        // the background process was stopped too: it holds the output pipe
-        // until it exits, and without the pipe's end the collection would
-        // only end after the grace period of 10 seconds
+        // the lines of the command and of its background process (which
+        // ran when the command was stopped), in either order
+        std::vector<std::string> lines = out.lines;
+        std::sort(lines.begin(), lines.end());
+        HPX_TEST(lines == (std::vector<std::string>{"ready", "started"}));
+
+        // the background process was stopped: its output pipe reached its
+        // end, which it holds until it exits, and that ended the collection
+        // before the grace period of 10 seconds
+        HPX_TEST(out.output_complete);
         HPX_TEST_LT(took, 10.0);
 
-        // and the background processes were stopped: the marker isn't
-        // written after the time it would have been
+        // nor did it go on: the marker isn't written after the time it
+        // would have been
         std::this_thread::sleep_for(std::chrono::seconds(6) -
             std::chrono::duration_cast<std::chrono::seconds>(
                 clock::now() - start));
@@ -160,6 +167,8 @@ int main()
         std::cout << "the output of an escaped writer was taken after " << took
                   << " s\n";
         HPX_TEST(out.timed_out);
+        // the collection was cut off
+        HPX_TEST(!out.output_complete);
         // the escaped writer did write
         HPX_TEST(!out.lines.empty() && out.lines.front() == "more");
         HPX_TEST_LT(took, 40.0);
