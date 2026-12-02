@@ -67,6 +67,7 @@ Core modules
    /libs/core/plugin/docs/index.rst
    /libs/core/prefix/docs/index.rst
    /libs/core/preprocessor/docs/index.rst
+   /libs/core/process_local/docs/index.rst
    /libs/core/program_options/docs/index.rst
    /libs/core/properties/docs/index.rst
    /libs/core/resiliency/docs/index.rst
