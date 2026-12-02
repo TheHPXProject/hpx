@@ -13,7 +13,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <type_traits>
 #include <vector>
 
@@ -388,6 +390,60 @@ void test_concurrent_start_stop()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+void test_cancelled_handler_does_not_affect_restart()
+{
+    std::mutex blocker_mtx;
+    std::condition_variable blocker_cv;
+    bool release_blocker = false;
+    std::atomic<bool> blocker_entered{false};
+    std::atomic<bool> sentinel_fired{false};
+
+    hpx::util::pool_timer blocker(
+        [&]() {
+            std::unique_lock<std::mutex> l(blocker_mtx);
+            blocker_entered.store(true, std::memory_order_release);
+            blocker_cv.notify_one();
+            blocker_cv.wait(l, [&]() { return release_blocker; });
+            return false;
+        },
+        []() {}, "pool_timer_blocker", true);
+
+    HPX_TEST(blocker.start(std::chrono::milliseconds(1)));
+    HPX_TEST(wait_for_atomic([&]() {
+        return blocker_entered.load(std::memory_order_acquire);
+    }));
+
+    hpx::util::pool_timer timer(
+        []() { return false; }, []() {}, "cancelled_handler_restart", true);
+    HPX_TEST(timer.start(std::chrono::hours(1)));
+    HPX_TEST(timer.stop());
+    HPX_TEST(timer.start(std::chrono::hours(1)));
+
+    // This later expiry acts as a completion barrier. The cancelled handler is
+    // already queued while the single timer-pool worker is blocked.
+    hpx::util::pool_timer sentinel(
+        [&]() {
+            sentinel_fired.store(true, std::memory_order_release);
+            return false;
+        },
+        []() {}, "pool_timer_sentinel", true);
+    HPX_TEST(sentinel.start(std::chrono::milliseconds(10)));
+
+    {
+        std::lock_guard<std::mutex> l(blocker_mtx);
+        release_blocker = true;
+    }
+    blocker_cv.notify_one();
+
+    HPX_TEST(wait_for_atomic([&]() {
+        return sentinel_fired.load(std::memory_order_acquire);
+    }));
+    HPX_TEST(timer.is_started());
+    HPX_TEST(!timer.start(std::chrono::hours(1)));
+    HPX_TEST(timer.stop());
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
     test_default_construction();
@@ -410,6 +466,7 @@ int hpx_main()
 
     test_race_stop_before_fire();
     test_concurrent_start_stop();
+    test_cancelled_handler_does_not_affect_restart();
 
     // hpx::finalize() causes for all registered pre-shutdown and shutdown
     // functions (on all localities) to be invoked; this includes the
