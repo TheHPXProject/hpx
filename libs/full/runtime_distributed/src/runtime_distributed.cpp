@@ -248,9 +248,21 @@ namespace hpx {
 #if defined(HPX_HAVE_NETWORKING)
     namespace {
 
+        // Set while the constructor tears down a failed startup: it releases
+        // the I/O threads' error reporters (runtime_support::stopped()) and
+        // then joins them (pp->stop(true)). The globals must survive until
+        // that join completes, so report_error() must not run the teardown.
+        std::atomic<bool>& bootstrap_parcelport_joining()
+        {
+            static std::atomic<bool> flag(false);
+            return flag;
+        }
+
         void stop_bootstrap_parcelport(parcelset::parcelport* pp,
             components::server::runtime_support& runtime_support)
         {
+            // before stopped() releases the error reporters
+            bootstrap_parcelport_joining() = true;
             runtime_support.stopped();
             if (pp)
             {
@@ -263,6 +275,7 @@ namespace hpx {
                 {
                 }
             }
+            bootstrap_parcelport_joining() = false;
         }
 
         // Starts the bootstrap parcelport. One that fails is stopped, which
@@ -985,7 +998,12 @@ namespace hpx {
             // runtime (an error during the shutdown): it stops the runtime,
             // stopping it here as well would run the shutdown twice. Only an
             // error before that stops it here.
+#if defined(HPX_HAVE_NETWORKING)
+            if (get_state() < hpx::state::running &&
+                !bootstrap_parcelport_joining())
+#else
             if (get_state() < hpx::state::running)
+#endif
             {
                 stop(false);
             }
