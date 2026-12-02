@@ -140,7 +140,13 @@ namespace hpx::traits {
                         lcos::detail::registered_name_tracker>();
                     name != nullptr && !name->empty())
                 {
-                    dest.set_registered_name(HPX_MOVE(*name));
+                    // the destination's tracker is created first (which may
+                    // throw) while the source still holds the name; moving
+                    // the name into it can't throw, so one of the two always
+                    // holds it for tidy() to unregister
+                    auto& dest_name = dest.template get_extra_data<
+                        lcos::detail::registered_name_tracker>();
+                    dest_name = HPX_MOVE(*name);
                     name->clear();
                 }
 
