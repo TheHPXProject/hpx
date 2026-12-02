@@ -419,17 +419,26 @@ class Stopped(Exception):
     pass
 
 
+# Set once cleanup has raised Stopped: a later signal is passed on as well, but
+# doesn't interrupt the main thread waiting for the processes.
+stopping = False
+
+
 # Pass SIGTERM on to the processes (on Windows any signal), then let the main
 # thread wait for them and terminate. On Linux SIGINT isn't passed on (the
 # processes run in sessions of their own): the script terminates at once.
 def cleanup(child, signum, frame):
+    global stopping
     if child and ((sys.platform == 'win32') or signum != signal.SIGINT):
         for proc in started:
             try:
                 stop(proc)
             except:
                 traceback.print_exc()
-        raise Stopped()
+        if not stopping:
+            stopping = True
+            raise Stopped()
+        return
     sys.exit()
 
 
@@ -606,6 +615,9 @@ Used by the tcp parcelport only.
                 proc_watchdog.start()
                 proc_watchdogs.append(proc_watchdog)
                 which = which + 1
+        except Stopped:
+            # for the waits below
+            raise
         except:
             pass
         finally: procs_lock.release()
