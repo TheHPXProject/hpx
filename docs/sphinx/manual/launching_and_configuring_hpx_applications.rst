@@ -351,11 +351,12 @@ The |hpx| configuration section
    * * ``hpx.idle_backoff_spin_round_pauses``
      * This setting defines the number of pause instructions of a round of the
        idle spin, also of the sentinel, of the ``local-priority-tuned-fifo``
-       scheduler (the other schedulers use ``16``). The default is ``16``.
+       and ``local-workrequesting-tuned-fifo`` schedulers (the other schedulers use ``16``). The default is ``16``.
    * * ``hpx.scheduler_tuner``
      * This setting selects by name the tuner of the ``local-priority-tuned-fifo``
-       scheduler, which decides the values of the settings in
-       :ref:`ini_hpx_scheduler_policy` while the scheduler runs. The default,
+       and ``local-workrequesting-tuned-fifo`` schedulers, which decides the
+       values of the settings in :ref:`ini_hpx_scheduler_policy` while the
+       scheduler runs. The default,
        ``static``, keeps the configured values; ``recording`` keeps them as
        well and writes what the scheduler counted to a file; ``null``
        keeps them too and runs an update every
@@ -531,13 +532,16 @@ The ``hpx.threadpools`` configuration section
 The ``hpx.scheduler_policy`` configuration section
 ..................................................
 
-These settings are used by the ``local-priority-tuned-fifo`` scheduler only (see
-:ref:`schedulers`). Together with ``hpx.max_idle_backoff_time``,
+These settings are used by the ``local-priority-tuned-fifo`` and
+``local-workrequesting-tuned-fifo`` schedulers only (see :ref:`schedulers`). Together with ``hpx.max_idle_backoff_time``,
 ``hpx.min_idle_backoff_time``, ``hpx.idle_backoff_steal_check_interval`` and
 ``hpx.idle_backoff_spin_round_pauses`` they are the tunable settings of its
 rules, which its tuner (``hpx.scheduler_tuner``) may change while it runs. At
-their defaults the scheduler decides like the local priority scheduler (see
-:ref:`thread_scheduler_wake_up`). Their current values are performance counters
+their defaults the ``local-priority-tuned-fifo`` scheduler decides like the
+local priority scheduler (see :ref:`thread_scheduler_wake_up`). The
+``local-workrequesting-tuned-fifo`` scheduler ignores whether idle worker
+threads spin (``wake_if_nobody_spins`` applies always) and doesn't use
+``free_pass_after_wake``. Their current values are performance counters
 (see :ref:`scheduler_tuning_setting_performance_counters`).
 
 .. code-block:: ini
@@ -579,7 +583,8 @@ The ``hpx.scheduler_tuner`` configuration section
 .................................................
 
 These settings are read by the ``recording`` tuner of the
-``local-priority-tuned-fifo`` scheduler (``hpx.scheduler_tuner=recording``)
+``local-priority-tuned-fifo`` and ``local-workrequesting-tuned-fifo`` schedulers
+(``hpx.scheduler_tuner=recording``)
 when the scheduler of a thread pool is created. A tuner registered by an
 application reads its own entries from this section as well; as they have no
 defaults here, they are set with a ``!`` after the key, for instance
@@ -669,6 +674,18 @@ performance counters too, see :ref:`scheduler_tuning_performance_counters`):
        task size.
    * * ``steal_staged``
      * Steals from the staged queues of other worker threads that got tasks.
+   * * ``steal_request_sent``, ``steal_request_answered``,
+       ``steal_request_forwarded``, ``steal_request_failed``,
+       ``steal_request_withdrawn``
+     * The steal requests of the ``local-workrequesting-tuned-fifo`` scheduler
+       (``0`` for other schedulers): new ones sent, answered with tasks, and
+       passed on (or restarted with other victims), and those that came back to
+       their sender while it had no work (``failed``) or had work again
+       (``withdrawn``).
+   * * ``steal_tasks_sent``, ``steal_tasks_received``,
+       ``steal_answers_received``
+     * The tasks in the answers to steal requests, counted by the sender and the
+       receiver, and the answers received.
 
 The ``hpx.idle_tuning`` configuration section
 ..............................................
@@ -682,7 +699,8 @@ A pool takes the entries of
 ``hpx.min_idle_backoff_time`` and ``hpx.fast_idle_cap_time``, setting by
 setting. The scheduler is named as
 :option:`--hpx:queuing` names it; the tuner is ``hpx.scheduler_tuner`` for the
-``local-priority-tuned-fifo`` scheduler and ``none`` for all others. The
+``local-priority-tuned-fifo`` and ``local-workrequesting-tuned-fifo`` schedulers
+and ``none`` for all others. The
 section is empty by default, so that every pool uses the plain settings. Values
 that are not a number or are negative are ignored. The entries are usually
 given in a configuration file (:option:`--hpx:config`); on the command line
@@ -2288,7 +2306,8 @@ The predefined command line options for any application using
    ``static-priority``,
    ``abp-priority-fifo``,
    ``local-workrequesting-fifo``, ``local-workrequesting-lifo``,
-   ``local-workrequesting-mc``, and ``abp-priority-lifo``
+   ``local-workrequesting-mc``, ``local-workrequesting-tuned-fifo``, and
+   ``abp-priority-lifo``
    (default: ``local-priority-fifo``).
 
    .. note::
@@ -2308,6 +2327,7 @@ The predefined command line options for any application using
    :option:`--hpx:queuing`\ ``=local-workrequesting-fifo``,
    :option:`--hpx:queuing`\ ``=local-workrequesting-lifo``,
    :option:`--hpx:queuing`\ ``=local-workrequesting-mc``,
+   :option:`--hpx:queuing`\ ``=local-workrequesting-tuned-fifo``,
    :option:`--hpx:queuing`\ ``=abp-priority-fifo``, and
    :option:`--hpx:queuing`\ ``=abp-priority-lifo`` only.
 

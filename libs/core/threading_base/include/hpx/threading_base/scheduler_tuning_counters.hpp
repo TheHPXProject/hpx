@@ -37,7 +37,8 @@
 //   workers would save);
 // - how its workers' idle periods end (spinning or sleeping, finding work or
 //   not): what the backoff and spin settings decide;
-// - how often its workers steal.
+// - how often its workers steal, and what becomes of the steal requests of a
+//   work-requesting scheduler.
 //
 // A rule that comes to depend on the size adds counters of its own; the
 // names of all counters are checked against this list
@@ -113,6 +114,26 @@ namespace hpx::threads::policies {
         /// steals from the staged queues that got threads (converted before
         /// the threads exist, so not by size)
         steal_staged,
+
+        /// The steal requests of a work-requesting scheduler, counted by the
+        /// worker named. A request was sent by its thief (counted once, not
+        /// when it is passed on); it was answered with tasks by a victim;
+        /// it was passed on to another worker, returned to its thief, or
+        /// restarted by that one with other victims (forwarded); its thief got
+        /// it back while it had no work (failed) or while it had work again
+        /// (withdrawn). Each request is sent once and ends as an answer
+        /// received, failed or withdrawn, or is still under way.
+        steal_request_sent,
+        steal_request_answered,
+        steal_request_forwarded,
+        steal_request_failed,
+        steal_request_withdrawn,
+
+        /// the tasks in those answers, counted by the victim and by the thief,
+        /// and the answers the thief got
+        steal_tasks_sent,
+        steal_tasks_received,
+        steal_answers_received,
 
         count
     };

@@ -384,8 +384,8 @@ int main(int argc, char* argv[])
         };
 
         int const prev_attached = attached.load();
-        policies::register_scheduler_tuner(
-            "test_wr", [] { return std::make_unique<test_tuner>(); });
+        policies::register_scheduler_tuner("test_wr",
+            [](auto const&) { return std::make_unique<test_tuner>(); });
 
         hpx::local::init_params init_args;
         init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler_tuner=test_wr"};

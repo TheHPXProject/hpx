@@ -37,8 +37,10 @@ if(HPX_WITH_WORK_REQUESTING_SCHEDULERS)
     workrequesting_scheduler_mode
     workrequesting_staged_stealing
     workrequesting_suspend_resume
+    workrequesting_tuned
   )
   set(workrequesting_staged_stealing_PARAMETERS THREADS_PER_LOCALITY 4)
+  set(workrequesting_tuned_PARAMETERS THREADS_PER_LOCALITY 4)
   set(workrequesting_pending_boost_PARAMETERS THREADS_PER_LOCALITY 1)
 endif()
 

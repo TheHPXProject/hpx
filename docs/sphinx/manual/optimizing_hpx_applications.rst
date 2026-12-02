@@ -2669,7 +2669,8 @@ system and application performance.
        it doesn't wrap around like one 32-bit counter, and it goes down when
        the counter of one of its worker threads wraps around. Resetting the
        counter does nothing, as that would change what the tuner sees. Only a scheduler with a tuner counts (the
-       ``local-priority-tuned-fifo`` scheduler, see :ref:`schedulers`): these
+       ``local-priority-tuned-fifo`` and ``local-workrequesting-tuned-fifo``
+       schedulers, see :ref:`schedulers`): these
        counters exist only if a pool uses such a scheduler, and only for those
        pools (``total`` sums them).
 
@@ -2715,7 +2716,8 @@ system and application performance.
        each worker thread has a value of (for instance
        ``hpx.min_idle_backoff_time``), and the value of the pool for the others.
        Only a scheduler with a tuner has these settings (the
-       ``local-priority-tuned-fifo`` scheduler, see :ref:`schedulers`): these
+       ``local-priority-tuned-fifo`` and ``local-workrequesting-tuned-fifo``
+       schedulers, see :ref:`schedulers`): these
        counters exist only if a pool uses such a scheduler, and only for those
        pools.
 
