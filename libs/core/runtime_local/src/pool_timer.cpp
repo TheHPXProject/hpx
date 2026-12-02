@@ -18,6 +18,7 @@
 #include <asio/basic_waitable_timer.hpp>
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -50,15 +51,18 @@ namespace hpx::util::detail {
             hpx::chrono::steady_duration const& time_duration, bool evaluate);
         bool stop();
 
-        [[nodiscard]] constexpr bool is_started() const noexcept
+        [[nodiscard]] bool is_started() const
         {
+            std::lock_guard<mutex_type> l(mtx_);
             return is_started_;
         }
-        [[nodiscard]] constexpr bool is_terminated() const noexcept
+        [[nodiscard]] bool is_terminated() const
         {
+            std::lock_guard<mutex_type> l(mtx_);
             return is_terminated_;
         }
-        void timer_handler(std::error_code const&);
+        void timer_handler(
+            std::uint64_t generation, std::error_code const&);
 
         void terminate();    // handle system shutdown
         bool stop_locked();
@@ -79,6 +83,7 @@ namespace hpx::util::detail {
             true;    ///< flag to distinguish first start invocation
         bool is_terminated_ = false;    ///< The timer has been terminated
         bool is_stopped_ = false;
+        std::uint64_t generation_ = 0;
         deadline_timer* timer_ = nullptr;
     };
 
@@ -101,15 +106,22 @@ namespace hpx::util::detail {
     {
     }
 
-    void pool_timer::timer_handler(std::error_code const& err)
+    void pool_timer::timer_handler(
+        std::uint64_t generation, std::error_code const& err)
     {
-        if (!is_stopped_ || !is_terminated_)
+        bool call_callback = false;
         {
+            std::lock_guard<mutex_type> l(mtx_);
+            if (generation != generation_ || is_stopped_ || is_terminated_)
+                return;
+
             is_started_ = false;
-            if (!err)
-            {
-                [[maybe_unused]] auto _ = f_();
-            }
+            call_callback = !err;
+        }
+
+        if (call_callback)
+        {
+            [[maybe_unused]] auto _ = f_();
         }
     }
 
@@ -122,6 +134,7 @@ namespace hpx::util::detail {
 
         if (!is_started_)
         {
+            std::uint64_t const generation = ++generation_;
             is_stopped_ = false;
             is_started_ = true;
 
@@ -142,10 +155,14 @@ namespace hpx::util::detail {
                 }
             }
 
+            if (is_terminated_ || timer_ == nullptr)
+                return false;
+
             HPX_ASSERT(timer_ != nullptr);
             timer_->expires_at(time_duration.from_now());
             timer_->async_wait(hpx::bind_front(    //-V779
-                &pool_timer::timer_handler, this->shared_from_this()));
+                &pool_timer::timer_handler, this->shared_from_this(),
+                generation));
 
             return true;
         }
@@ -164,6 +181,7 @@ namespace hpx::util::detail {
         {
             is_started_ = false;
             is_stopped_ = true;
+            ++generation_;
 
             HPX_ASSERT(timer_ != nullptr);
             timer_->cancel();
@@ -174,20 +192,29 @@ namespace hpx::util::detail {
 
     void pool_timer::terminate()
     {
-        std::unique_lock<mutex_type> l(mtx_);
-        if (!is_terminated_)
+        deadline_timer* timer = nullptr;
         {
-            is_terminated_ = true;
-            stop_locked();
+            std::lock_guard<mutex_type> l(mtx_);
+            if (is_terminated_)
+                return;
 
-            if (on_term_)
+            is_terminated_ = true;
+            ++generation_;
+            if (is_started_ && !is_stopped_)
             {
-                l.unlock();
-                on_term_();
+                is_started_ = false;
+                is_stopped_ = true;
+                HPX_ASSERT(timer_ != nullptr);
+                timer_->cancel();
             }
+
+            timer = timer_;
+            timer_ = nullptr;
         }
-        delete timer_;
-        timer_ = nullptr;
+
+        std::unique_ptr<deadline_timer> timer_guard(timer);
+        if (on_term_)
+            on_term_();
     }
 
     pool_timer::~pool_timer()
