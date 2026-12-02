@@ -419,8 +419,9 @@ class Stopped(Exception):
     pass
 
 
-# Set once cleanup has raised Stopped: a later signal is passed on as well, but
-# doesn't interrupt the main thread waiting for the processes.
+# Set by the first cleanup (before it passes the signal on): a later signal,
+# also one interrupting that cleanup, is passed on as well, but only the first
+# cleanup raises Stopped, so the waits for the processes aren't interrupted.
 stopping = False
 
 
@@ -430,13 +431,14 @@ stopping = False
 def cleanup(child, signum, frame):
     global stopping
     if child and ((sys.platform == 'win32') or signum != signal.SIGINT):
+        first = not stopping
+        stopping = True
         for proc in started:
             try:
                 stop(proc)
             except:
                 traceback.print_exc()
-        if not stopping:
-            stopping = True
+        if first:
             raise Stopped()
         return
     sys.exit()
