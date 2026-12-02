@@ -18,6 +18,8 @@
 #include <hpx/schedulers/local_workrequesting_scheduler.hpp>
 #include <hpx/schedulers/lockfree_queue_backends.hpp>
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string_view>
@@ -26,10 +28,72 @@
 
 namespace hpx::threads::policies {
 
+    /// The rules of the local workrequesting scheduler with tunable settings
+    /// and a tuner (see tuned_scheduling_rules), which also count what becomes
+    /// of the steal requests.
+    HPX_CXX_CORE_EXPORT class tuned_workrequesting_rules
+      : public tuned_scheduling_rules
+    {
+    public:
+        /// the rules scheduler_base::idle_callback_with_rules is instantiated
+        /// for
+        using idle_rules = tuned_scheduling_rules;
+
+        /// the scheduler wakes up single workers (see wake_for_small) for
+        /// small threads, steal requests and their answers
+        static constexpr bool tunes_wake = true;
+
+        explicit tuned_workrequesting_rules(std::size_t const num_workers)
+          : tuned_scheduling_rules(num_workers)
+        {
+        }
+
+        /// The worker sent a new steal request.
+        void on_request_sent(std::size_t const worker) const noexcept
+        {
+            count(worker, scheduler_counter::steal_request_sent);
+        }
+
+        /// The worker answered a steal request with the given number of tasks.
+        void on_request_answered(
+            std::size_t const worker, std::uint32_t const tasks) const noexcept
+        {
+            count(worker, scheduler_counter::steal_request_answered);
+            count(worker, scheduler_counter::steal_tasks_sent, tasks);
+        }
+
+        /// The worker passed on a steal request (or restarted its own one).
+        void on_request_forwarded(std::size_t const worker) const noexcept
+        {
+            count(worker, scheduler_counter::steal_request_forwarded);
+        }
+
+        /// The worker got its own steal request back and has no work.
+        void on_request_failed(std::size_t const worker) const noexcept
+        {
+            count(worker, scheduler_counter::steal_request_failed);
+        }
+
+        /// The worker got its own steal request back, but has work by now.
+        void on_request_withdrawn(std::size_t const worker) const noexcept
+        {
+            count(worker, scheduler_counter::steal_request_withdrawn);
+        }
+
+        /// The worker received the answer to its steal request.
+        void on_tasks_received(
+            std::size_t const worker, std::uint32_t const tasks) const noexcept
+        {
+            count(worker, scheduler_counter::steal_answers_received);
+            count(worker, scheduler_counter::steal_tasks_received, tasks);
+        }
+    };
+
     /// The local workrequesting scheduler with tunable rules
     /// (local-workrequesting-tuned-fifo). It places, queues, and requests
-    /// tasks as the local workrequesting scheduler does, while taking the rules
-    /// that control idle backoff behavior from scheduling_policy. The numbers
+    /// tasks as the local workrequesting scheduler does, but takes the rules
+    /// that decide whom to wake up and what an idle worker does from
+    /// scheduling_policy. The numbers
     /// and switches of these rules are tunable settings (see
     /// scheduler_tuning_parameters), which the tuner selected with
     /// hpx.scheduler_tuner may change while the scheduler runs.
@@ -40,11 +104,11 @@ namespace hpx::threads::policies {
             default_local_workrequesting_scheduler_terminated_queue>
     class local_workrequesting_tuned_scheduler final
       : public local_workrequesting_scheduler<Mutex, PendingQueuing,
-            StagedQueuing, TerminatedQueuing, tuned_scheduling_rules>
+            StagedQueuing, TerminatedQueuing, tuned_workrequesting_rules>
     {
     public:
         using base_type = local_workrequesting_scheduler<Mutex, PendingQueuing,
-            StagedQueuing, TerminatedQueuing, tuned_scheduling_rules>;
+            StagedQueuing, TerminatedQueuing, tuned_workrequesting_rules>;
 
         // the parameters of the local workrequesting scheduler, and the
         // values the settings of the rules start with
@@ -69,7 +133,7 @@ namespace hpx::threads::policies {
         {
             this->rules_.register_parameters(
                 this->thread_queue_init_, init.policy_init_);
-            this->rules_.set_tuner(create_scheduler_tuner("static"));
+            driver_.set_tuner(create_scheduler_tuner("static"));
         }
 
         static constexpr std::string_view get_scheduler_name() noexcept
@@ -81,7 +145,7 @@ namespace hpx::threads::policies {
         /// (see hpx.scheduler_tuner). Called before the workers start.
         void set_tuner(std::unique_ptr<scheduler_tuner> tuner)
         {
-            this->rules_.set_tuner(HPX_MOVE(tuner));
+            driver_.set_tuner(HPX_MOVE(tuner));
         }
 
         /// The tunable settings of the rules of this scheduler.
@@ -95,6 +159,24 @@ namespace hpx::threads::policies {
         {
             return this->rules_.parameters();
         }
+
+        /// The tunable settings of the rules of this scheduler.
+        [[nodiscard]] scheduler_tuning_parameters const*
+        find_tuning_parameters() const noexcept override
+        {
+            return &this->rules_.parameters();
+        }
+
+        /// What this scheduler counted for its tuner.
+        [[nodiscard]] scheduler_tuning_counters const* get_tuning_counters()
+            const noexcept override
+        {
+            return &this->rules_.counters();
+        }
+
+    private:
+        scheduler_tuner_driver driver_{
+            *this, this->rules_, "local_workrequesting_tuned_scheduler"};
     };
 }    // namespace hpx::threads::policies
 

@@ -611,8 +611,8 @@ int main(int argc, char* argv[])
         };
 
         int const prev_attached = attached.load();
-        policies::register_scheduler_tuner(
-            "test_wr", [] { return std::make_unique<test_tuner>(); });
+        policies::register_scheduler_tuner("test_wr",
+            [](auto const&) { return std::make_unique<test_tuner>(); });
 
         hpx::local::init_params init_args;
         init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler_tuner=test_wr"};
@@ -620,6 +620,31 @@ int main(int argc, char* argv[])
             hpx::resource::scheduling_policy::local_workrequesting_tuned_fifo);
         HPX_TEST_EQ(hpx::local::init(run_wr_tuned, argc, argv, init_args), 0);
         HPX_TEST_EQ(attached.load(), prev_attached + 1);
+    }
+
+    // the same for the tuned work-requesting scheduler: its tuner changes
+    // hpx.scheduler_policy.wake_one_max_size in update and in attach (the
+    // tuners were registered above)
+    {
+        hpx::local::init_params init_args;
+        init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler_tuner=wake_size"};
+        use_tuned_scheduler(init_args,
+            hpx::resource::scheduling_policy::local_workrequesting_tuned_fifo);
+        HPX_TEST_EQ(hpx::local::init(
+                        test_wake_one_max_size_runtime, argc, argv, init_args),
+            0);
+    }
+
+    {
+        hpx::local::init_params init_args;
+        init_args.cfg = {"hpx.os_threads=2",
+            "hpx.scheduler_tuner=attach_wake_size",
+            "hpx.scheduler_policy.wake_one_max_size=small"};
+        use_tuned_scheduler(init_args,
+            hpx::resource::scheduling_policy::local_workrequesting_tuned_fifo);
+        HPX_TEST_EQ(hpx::local::init(
+                        test_wake_one_max_size_attach, argc, argv, init_args),
+            0);
     }
 #endif
 

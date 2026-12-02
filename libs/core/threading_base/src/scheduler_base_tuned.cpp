@@ -4,7 +4,7 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The idle callback of the local-priority-tuned-fifo scheduler is instantiated
+// The idle callback of the schedulers with tunable settings is instantiated
 // here, apart from the one of the other schedulers, so that its code doesn't
 // change where the code for the other schedulers is placed.
 

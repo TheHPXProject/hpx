@@ -4,8 +4,8 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The local-priority-tuned-fifo scheduler is created here, apart from the
-// other schedulers, so that its code doesn't change where the code for the
+// The schedulers with tunable settings are created here, apart from the
+// other schedulers, so that their code doesn't change where the code for the
 // other schedulers is placed.
 
 #include <hpx/config.hpp>
@@ -56,6 +56,28 @@ namespace hpx::threads {
                 "invalid value of {}: '{}' (expected unknown, nano, small, "
                 "medium or large)",
                 key, value);
+        }
+
+        // The tuner hpx.scheduler_tuner of the given pool. It reads its own
+        // entries (hpx.scheduler_tuner.<key>) from the runtime configuration
+        // while it is created; it gets the name of its pool to tell pools
+        // apart.
+        std::unique_ptr<policies::scheduler_tuner> create_tuner(
+            util::runtime_configuration const& cfg,
+            std::string const& pool_name)
+        {
+            policies::scheduler_tuner_context context;
+            context.pool_name = pool_name;
+            context.lookup = [&cfg](std::string_view const key,
+                                 std::string_view const default_value) {
+                return hpx::util::get_entry_as<std::string>(cfg,
+                    "hpx.scheduler_tuner." + std::string(key),
+                    std::string(default_value));
+            };
+            return policies::create_scheduler_tuner(
+                hpx::util::get_entry_as<std::string>(
+                    cfg, "hpx.scheduler_tuner", "static"),
+                context);
         }
     }    // namespace
 
@@ -117,23 +139,8 @@ namespace hpx::threads {
                 static_cast<policies::numa_sensitive_mode>(numa_sensitive)),
             get_scheduling_policy_init_parameters());
 
-        // The tuner reads its own entries (hpx.scheduler_tuner.<key>) from
-        // the runtime configuration while it is created; it gets the name of
-        // its pool to tell pools apart.
-        policies::scheduler_tuner_context context;
-        context.pool_name = thread_pool_init.name_;
-        context.lookup = [this](std::string_view const key,
-                             std::string_view const default_value) {
-            return hpx::util::get_entry_as<std::string>(rtcfg_,
-                "hpx.scheduler_tuner." + std::string(key),
-                std::string(default_value));
-        };
-
         auto sched = std::make_unique<local_sched_type>(init);
-        sched->set_tuner(policies::create_scheduler_tuner(
-            hpx::util::get_entry_as<std::string>(
-                rtcfg_, "hpx.scheduler_tuner", "static"),
-            context));
+        sched->set_tuner(create_tuner(rtcfg_, thread_pool_init.name_));
 
         auto const full_mask =
             hpx::resource::get_partitioner().get_pool_pus_mask(
@@ -184,9 +191,7 @@ namespace hpx::threads {
             get_scheduling_policy_init_parameters());
 
         auto sched = std::make_unique<local_sched_type>(init);
-        sched->set_tuner(policies::create_scheduler_tuner(
-            hpx::util::get_entry_as<std::string>(
-                rtcfg_, "hpx.scheduler_tuner", "static")));
+        sched->set_tuner(create_tuner(rtcfg_, thread_pool_init.name_));
 
         auto const full_mask =
             hpx::resource::get_partitioner().get_pool_pus_mask(
