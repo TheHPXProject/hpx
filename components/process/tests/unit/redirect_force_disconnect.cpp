@@ -34,7 +34,33 @@
 namespace process = hpx::components::process;
 namespace fs = hpx::filesystem;
 
+// invoked on the worker (see redirect_force_disconnect_worker.cpp)
+bool worker_is_running()
+{
+    return hpx::is_running();
+}
+HPX_PLAIN_ACTION(worker_is_running, worker_is_running_action)
+
 namespace {
+
+    // waits (at most a minute) until the worker's runtime is running: only
+    // then can it be disconnected
+    bool wait_for_worker_startup(hpx::id_type const& id)
+    {
+        auto const deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        do
+        {
+            hpx::future<bool> running =
+                hpx::async<worker_is_running_action>(id);
+            if (running.wait_until(deadline) != hpx::future_status::ready)
+                return false;
+            if (running.get())
+                return true;
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } while (std::chrono::steady_clock::now() < deadline);
+        return false;
+    }
 
     // never destroyed: the read of std::cin may still wait in it at exit
     // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
@@ -87,12 +113,21 @@ int hpx_main(hpx::program_options::variables_map& vm)
         }
         HPX_TEST(worker_locality);
 
+        bool const running =
+            worker_locality && wait_for_worker_startup(worker_locality);
+        HPX_TEST(running);
+
         auto const start = std::chrono::steady_clock::now();
         bool disconnected = false;
-        if (worker_locality)
+        if (running)
         {
             hpx::error_code ec(hpx::throwmode::lightweight);
             disconnected = hpx::force_disconnect(worker_locality, ec) == 0;
+            if (!disconnected || ec)
+            {
+                std::cerr << "force_disconnect failed: " << ec.get_message()
+                          << std::endl;
+            }
             HPX_TEST(disconnected);
             HPX_TEST(!ec);
         }
@@ -100,7 +135,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
         // a worker that wasn't disconnected doesn't end by itself
         if (!disconnected)
             worker.terminate(hpx::launch::sync);
-        exit_code = worker.wait_for_exit(hpx::launch::sync);
+        exit_code =
+            redirect_test::exit_code_within(worker, std::chrono::seconds(60))
+                .value_or(-1);
         took = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - start)
                    .count();

@@ -16,6 +16,7 @@
 #include <hpx/components/process/export_definitions.hpp>
 #include <hpx/modules/process_local.hpp>
 
+#include <atomic>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -57,6 +58,9 @@ namespace hpx::components::process::server {
 
         hpx::process::child child_;
         std::vector<hpx::future<void>> forwarding_;
+        // set once wait_for_exit has collected the child's exit (on POSIX
+        // systems its pid may then belong to another process)
+        std::atomic<bool> exited_{false};
     };
 }    // namespace hpx::components::process::server
 

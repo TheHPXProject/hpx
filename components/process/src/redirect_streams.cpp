@@ -152,10 +152,15 @@ namespace hpx::components::process::detail {
                 }
                 catch (...)
                 {
+                    // what was read before the exception (a last line
+                    // without its line end, with eofbit in the exception
+                    // mask) is kept; the input ends either way
                     read = false;
                 }
 
                 std::lock_guard<std::mutex> l(s->mtx);
+                if (!read && !line.empty())
+                    s->lines.push_back(line);
                 if (read)
                     s->lines.push_back(HPX_MOVE(line));
                 else
@@ -466,7 +471,13 @@ namespace hpx::components::process::detail {
 #if defined(HPX_WINDOWS)
     void make_inheritable(pipe_handle h)
     {
-        ::SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        if (!::SetHandleInformation(
+                h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status, "process::redirect",
+                "the child's end of the pipe can't be "
+                "made inheritable");
+        }
     }
 
     child_handle duplicate_child_handle(child_handle process)
@@ -485,8 +496,17 @@ namespace hpx::components::process::detail {
         pipe_handle source, std_stream which, hpx::id_type const& caller)
     {
         // source is closed on every way out, also if the forwarding can't
-        // start
-        auto guard = std::make_shared<handle_guard>(source);
+        // start (and if the guard itself can't be allocated)
+        std::shared_ptr<handle_guard> guard;
+        try
+        {
+            guard = std::make_shared<handle_guard>(source);
+        }
+        catch (...)
+        {
+            close_pipe_handle(source);
+            throw;
+        }
 #if !defined(HPX_WINDOWS)
         if (!make_nonblocking(source))
         {
@@ -521,15 +541,29 @@ namespace hpx::components::process::detail {
         });
     }
 
-    void forward_input(
+    hpx::future<void> forward_input(
         pipe_handle sink, hpx::id_type const& caller, child_handle child)
     {
         // sink (and the child's handle) are closed on every way out, also
-        // if the forwarding can't start: the child then sees the end of its
-        // input
-        auto handles = std::make_shared<input_handles>(sink, child);
+        // if the forwarding can't start (and if the owner itself can't be
+        // allocated): the child then sees the end of its input
+        std::shared_ptr<input_handles> handles;
+        try
+        {
+            handles = std::make_shared<input_handles>(sink, child);
+        }
+        catch (...)
+        {
+            input_handles const owner(sink, child);
+            throw;
+        }
+
         if (!make_nonblocking(sink))
-            return;
+        {
+            return hpx::make_exceptional_future<void>(HPX_GET_EXCEPTION(
+                hpx::error::invalid_status, "process::forward_input",
+                "the pipe of the child's input can't be made nonblocking"));
+        }
 
         hpx::post([handles, sink, caller, child]() {
             try
@@ -565,5 +599,8 @@ namespace hpx::components::process::detail {
                 // closed)
             }
         });
+
+        // the forwarding has started: nothing to wait for
+        return {};
     }
 }    // namespace hpx::components::process::detail

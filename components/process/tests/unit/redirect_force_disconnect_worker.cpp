@@ -17,6 +17,15 @@
 
 #include <iostream>
 
+// The startup latch is released before the worker has finished starting its
+// runtime; the console waits for the running state with this action before
+// it disconnects the worker (see redirect_force_disconnect.cpp).
+bool worker_is_running()
+{
+    return hpx::is_running();
+}
+HPX_PLAIN_ACTION(worker_is_running, worker_is_running_action)
+
 int hpx_main()
 {
     std::cout << "worker:started" << std::endl;

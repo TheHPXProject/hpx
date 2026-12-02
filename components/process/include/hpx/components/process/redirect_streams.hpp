@@ -64,8 +64,10 @@ namespace hpx::components::process {
 
         // Writes the standard input of the locality caller, line by line,
         // into the pipe (sink) until its end, until the child no longer
-        // reads or until it has exited; closes sink (and child) then.
-        HPX_PROCESS_EXPORT void forward_input(
+        // reads or until it has exited; closes sink (and child) then. The
+        // forwarding isn't waited for: the future is valid only if it
+        // couldn't start, and then holds the error (for wait_for_exit).
+        HPX_PROCESS_EXPORT hpx::future<void> forward_input(
             pipe_handle sink, hpx::id_type const& caller, child_handle child);
 
         HPX_PROCESS_EXPORT void close_pipe_handle(pipe_handle h) noexcept;
@@ -119,8 +121,8 @@ namespace hpx::components::process {
             {
             }
 
-            // the forwarding of the child's output (none for its input,
-            // which is not waited for)
+            // the forwarding of the child's output (for its input, which is
+            // not waited for, only an error that kept it from starting)
             [[nodiscard]] hpx::future<void> forwarding() const
             {
                 return HPX_MOVE(state_->forwarding);
@@ -132,21 +134,26 @@ namespace hpx::components::process {
             {
                 state_->pipe.emplace(hpx::process::create_pipe());
                 pipe_handle const child_end = child_end_handle();
-                make_inheritable(child_end);
+                make_inheritable(child_end);    // throws if it can't be
 
                 // the child gets all three standard handles of the startup
                 // info: the ones no initializer set (the executor starts
-                // them as INVALID_HANDLE_VALUE) are those of this process
+                // them as INVALID_HANDLE_VALUE) are those of this process,
+                // made inheritable (a child gets only inheritable handles)
                 auto& info = e.startup_info;
-                auto const unset = [](HANDLE h) {
-                    return h == nullptr || h == INVALID_HANDLE_VALUE;
+                auto const fallback = [](HANDLE& h, DWORD which) {
+                    if (h != nullptr && h != INVALID_HANDLE_VALUE)
+                        return;
+                    h = ::GetStdHandle(which);
+                    if (h != nullptr && h != INVALID_HANDLE_VALUE)
+                    {
+                        ::SetHandleInformation(
+                            h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+                    }
                 };
-                if (unset(info.hStdInput))
-                    info.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
-                if (unset(info.hStdOutput))
-                    info.hStdOutput = ::GetStdHandle(STD_OUTPUT_HANDLE);
-                if (unset(info.hStdError))
-                    info.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
+                fallback(info.hStdInput, STD_INPUT_HANDLE);
+                fallback(info.hStdOutput, STD_OUTPUT_HANDLE);
+                fallback(info.hStdError, STD_ERROR_HANDLE);
                 info.dwFlags |= STARTF_USESTDHANDLES;
 
                 if constexpr (Which == std_stream::input)
@@ -234,7 +241,7 @@ namespace hpx::components::process {
                 close_pipe_handle(child_end);
                 if constexpr (is_input)
                 {
-                    forward_input(p.sink, caller_, child);
+                    state_->forwarding = forward_input(p.sink, caller_, child);
                 }
                 else
                 {

@@ -18,12 +18,16 @@
 //   next child redirecting its input;
 // - a child terminated while it waits for input ends, and waiting for its
 //   exit returns;
-// - the runtime shuts down while the read of the standard input still waits.
+// - the standard streams of a child that aren't redirected are those of its
+//   locality's process, usable in the child;
+// - a last line without its line end, read when std::cin throws at its end
+//   (eofbit in its exception mask), reaches the next child.
 //
 // std::cin is a stream that has nothing to read (as a terminal nobody types
-// into) but the one line the test gives it, so its read waits for the rest
-// of the program. The child is this program, started with --bulk, --echo,
-// --exit or --wait (without the runtime).
+// into) but the lines the test gives it, until the test ends it. The child is
+// this program, started with --bulk, --check-streams, --echo, --exit or
+// --wait (without the runtime). redirect_force_disconnect checks a shutdown
+// while the read of std::cin still waits.
 
 #include <hpx/hpx_init.hpp>
 #include <hpx/include/process.hpp>
@@ -41,11 +45,47 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <fcntl.h>
+#endif
+
 namespace process = hpx::components::process;
 
 namespace {
 
+    // whether this process's standard input and error are usable, as text
+    std::string std_streams_usable()
+    {
+#if defined(_WIN32)
+        auto const usable = [](DWORD which) {
+            HANDLE const h = ::GetStdHandle(which);
+            if (h == nullptr || h == INVALID_HANDLE_VALUE)
+                return false;
+            ::SetLastError(NO_ERROR);
+            return ::GetFileType(h) != FILE_TYPE_UNKNOWN ||
+                ::GetLastError() == NO_ERROR;
+        };
+        bool const in = usable(STD_INPUT_HANDLE);
+        bool const err = usable(STD_ERROR_HANDLE);
+#else
+        bool const in = ::fcntl(0, F_GETFD) != -1;
+        bool const err = ::fcntl(2, F_GETFD) != -1;
+#endif
+        return std::string("stdin:") + (in ? "1" : "0") +
+            " stderr:" + (err ? "1" : "0");
+    }
+}    // namespace
+
+// what the process of the child's locality has (its children get these
+// streams unless they are redirected)
+HPX_PLAIN_ACTION(std_streams_usable, std_streams_usable_action)
+
+namespace {
+
     constexpr char const* bulk_option = "--bulk";
+    constexpr char const* check_streams_option = "--check-streams";
     constexpr char const* echo_option = "--echo";
     constexpr char const* exit_option = "--exit";
     constexpr char const* wait_option = "--wait";
@@ -95,7 +135,9 @@ namespace {
                     process::redirect_stdout(), process::inherit_env(),
                     process::throw_on_error());
             c.wait();
-            exit_code = c.wait_for_exit(hpx::launch::sync);
+            exit_code =
+                redirect_test::exit_code_within(c, std::chrono::seconds(60))
+                    .value_or(-1);
         }
 
         HPX_TEST_EQ(exit_code, 0);
@@ -121,7 +163,9 @@ namespace {
             c.wait();
 
             auto const start = std::chrono::steady_clock::now();
-            exit_code = c.wait_for_exit(hpx::launch::sync);
+            exit_code =
+                redirect_test::exit_code_within(c, std::chrono::seconds(60))
+                    .value_or(-1);
             took = seconds_since(start);
         }
 
@@ -147,7 +191,9 @@ namespace {
                     process::redirect_stdin(), process::redirect_stdout(),
                     process::inherit_env(), process::throw_on_error());
             c.wait();
-            exit_code = c.wait_for_exit(hpx::launch::sync);
+            exit_code =
+                redirect_test::exit_code_within(c, std::chrono::seconds(60))
+                    .value_or(-1);
         }
         return {exit_code, redirect_test::without_cr(output.text())};
     }
@@ -164,7 +210,10 @@ namespace {
                     process::redirect_stdin(), process::inherit_env(),
                     process::throw_on_error());
             c.wait();
-            HPX_TEST_EQ(c.wait_for_exit(hpx::launch::sync), exit_code_of_exit);
+            HPX_TEST_EQ(
+                redirect_test::exit_code_within(c, std::chrono::seconds(60))
+                    .value_or(-1),
+                exit_code_of_exit);
         }
         input.release("hello\n");
 
@@ -193,7 +242,9 @@ namespace {
 
             auto const start = std::chrono::steady_clock::now();
             c.terminate(hpx::launch::sync);
-            c.wait_for_exit(hpx::launch::sync);
+            HPX_TEST(
+                redirect_test::exit_code_within(c, std::chrono::seconds(60))
+                    .has_value());
             took = seconds_since(start);
         }
 
@@ -201,26 +252,74 @@ namespace {
                   << std::endl;
         HPX_TEST_LT(took, 30.0);
     }
+
+    void test_unredirected_streams()
+    {
+        // only the output is redirected: the child's input and error are
+        // those of its locality's process
+        hpx::id_type const where = child_locality();
+        std::string const expected =
+            hpx::sync<std_streams_usable_action>(where);
+
+        redirect_test::collecting_buffer output;
+        int exit_code = -1;
+        {
+            redirect_test::swap_buffer const out(std::cout, &output);
+            process::child c = process::execute(where,
+                process::run_exe(exe_path),
+                process::set_args(
+                    std::vector<std::string>{exe_path, check_streams_option}),
+                process::redirect_stdout(), process::throw_on_error());
+            c.wait();
+            exit_code =
+                redirect_test::exit_code_within(c, std::chrono::seconds(60))
+                    .value_or(-1);
+        }
+
+        std::cout << "the child's streams: " << output.text()
+                  << "its locality's: " << expected << std::endl;
+        HPX_TEST_EQ(exit_code, 0);
+        HPX_TEST_EQ(redirect_test::without_cr(output.text()), expected + "\n");
+    }
+
+    void test_last_line_at_end()
+    {
+        // std::cin throws at its end (see hpx_main) after the last line,
+        // which has no line end
+        input.release("tail");
+        input.close();
+
+        auto const [exit_code, output] = run_echo();
+        HPX_TEST_EQ(exit_code, 0);
+        HPX_TEST_EQ(output, std::string("got:tail\n"));
+    }
 }    // namespace
 
 int hpx_main()
 {
     // for the rest of the program: the read the forwarding starts waits for
-    // the one line the test gives it, and after that forever
+    // the lines the test gives it, and throws at the end of the input
+    std::cin.exceptions(std::ios::eofbit);
     std::cin.rdbuf(&input);
 
     test_bulk_output();
     test_exit_without_reading_input();
     test_line_kept_for_next_child();
     test_terminate_while_waiting_for_input();
+    test_unredirected_streams();
+    test_last_line_at_end();
 
-    // the read of std::cin still waits, which doesn't hold up the shutdown
     return hpx::finalize();
 }
 
 int main(int argc, char* argv[])
 {
     // the child
+    if (argc > 1 && std::strcmp(argv[1], check_streams_option) == 0)
+    {
+        std::cout << std_streams_usable() << std::endl;
+        return 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], bulk_option) == 0)
     {
         std::cout << bulk_text() << std::flush;

@@ -29,14 +29,19 @@ namespace hpx::components::process::server {
 
     void child::terminate()
     {
-        hpx::process::terminate(child_);
+        // a child whose exit was collected is gone (on POSIX systems its pid
+        // may already be another process's)
+        if (!exited_)
+            hpx::process::terminate(child_);
     }
 
     int child::wait_for_exit()
     {
-        int (*f)(hpx::process::child const&) =
-            &hpx::process::wait_for_exit<hpx::process::child>;
-        int const exit_code = hpx::run_as_os_thread(f, std::ref(child_)).get();
+        int const exit_code = hpx::run_as_os_thread([this]() {
+            int const code = hpx::process::wait_for_exit(child_);
+            exited_ = true;
+            return code;
+        }).get();
 
         // all of the child's redirected output has been written once its
         // forwardings have ended (at the end of their pipes): each is waited

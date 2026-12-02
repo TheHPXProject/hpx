@@ -82,6 +82,8 @@ namespace hpx::process::windows::initializers {
             e.env = LPVOID(env_.data());
             if constexpr (std::is_same_v<Char, wchar_t>)
                 e.creation_flags |= CREATE_UNICODE_ENVIRONMENT;
+            else
+                e.creation_flags &= ~DWORD(CREATE_UNICODE_ENVIRONMENT);
         }
 
     private:

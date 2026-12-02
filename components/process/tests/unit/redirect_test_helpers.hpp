@@ -8,12 +8,14 @@
 
 #pragma once
 
+#include <hpx/include/process.hpp>
 #include <hpx/thread.hpp>
 
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <mutex>
+#include <optional>
 #include <streambuf>
 #include <string>
 #include <utility>
@@ -38,7 +40,8 @@ namespace redirect_test {
     };
 
     // a stream buffer with nothing to read until text is given to it: a read
-    // waits until then, gets the text, and waits again after it
+    // waits until then, gets the text, and waits again after it, until the
+    // buffer is closed (its end, once the text given is read)
     class gated_buffer : public std::streambuf
     {
     public:
@@ -51,11 +54,22 @@ namespace redirect_test {
             cv_.notify_all();
         }
 
+        void close()
+        {
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                closed_ = true;
+            }
+            cv_.notify_all();
+        }
+
     protected:
         int_type underflow() override
         {
             std::unique_lock<std::mutex> l(mtx_);
-            cv_.wait(l, [this] { return !pending_.empty(); });
+            cv_.wait(l, [this] { return !pending_.empty() || closed_; });
+            if (pending_.empty())
+                return traits_type::eof();
             current_ = std::move(pending_);
             pending_.clear();
             setg(current_.data(), current_.data(),
@@ -68,7 +82,22 @@ namespace redirect_test {
         std::condition_variable cv_;
         std::string pending_;
         std::string current_;
+        bool closed_ = false;
     };
+
+    // the child's exit code if it exits within the limit; otherwise it is
+    // terminated (so that nothing waits for it any longer) and there is none
+    inline std::optional<int> exit_code_within(
+        hpx::components::process::child& c, std::chrono::seconds limit)
+    {
+        hpx::future<int> code = c.wait_for_exit();
+        if (code.wait_for(limit) == hpx::future_status::timeout)
+        {
+            c.terminate(hpx::launch::sync);
+            return std::nullopt;
+        }
+        return code.get();
+    }
 
     // collects what is written to it; readable while it is written
     class collecting_buffer : public std::streambuf

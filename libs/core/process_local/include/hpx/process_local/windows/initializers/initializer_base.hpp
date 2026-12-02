@@ -44,6 +44,18 @@ namespace hpx::process::windows::initializers {
             return h == nullptr || h == INVALID_HANDLE_VALUE;
         }
 
+        // a standard handle of this process, made inheritable (a child gets
+        // only inheritable handles; this process's standard handles may not
+        // be, for instance a file it opened itself)
+        inline HANDLE inheritable_std_handle(DWORD which) noexcept
+        {
+            HANDLE const h = ::GetStdHandle(which);
+            if (!is_unset(h))
+                ::SetHandleInformation(
+                    h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+            return h;
+        }
+
         // With STARTF_USESTDHANDLES the child gets all three standard handles
         // of the startup info: the ones no initializer set are those of this
         // process.
@@ -51,11 +63,11 @@ namespace hpx::process::windows::initializers {
         void use_std_handles(StartupInfo& info)
         {
             if (is_unset(info.hStdInput))
-                info.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
+                info.hStdInput = inheritable_std_handle(STD_INPUT_HANDLE);
             if (is_unset(info.hStdOutput))
-                info.hStdOutput = ::GetStdHandle(STD_OUTPUT_HANDLE);
+                info.hStdOutput = inheritable_std_handle(STD_OUTPUT_HANDLE);
             if (is_unset(info.hStdError))
-                info.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
+                info.hStdError = inheritable_std_handle(STD_ERROR_HANDLE);
             info.dwFlags |= STARTF_USESTDHANDLES;
         }
     }    // namespace detail
