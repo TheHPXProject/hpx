@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <exception>
 #include <set>
+#include <string>
 
 namespace ex = hpx::execution::experimental;
 
@@ -96,13 +97,27 @@ int main(int argc, char* argv[])
 {
     hpx::local::init_params init_args;
     init_args.rp_callback = [](hpx::resource::partitioner& rp,
-                                hpx::program_options::variables_map const&) {
+                                hpx::program_options::variables_map const& vm) {
         rp.create_thread_pool(
             "custom", hpx::resource::scheduling_policy::local_priority_fifo);
 
-        // the first PU stays with the default pool, the other PUs used go
-        // to the custom pool
-        std::size_t const num_threads = rp.get_number_requested_threads();
+        // The number of worker threads: get_number_requested_threads() is
+        // the number of cores they need, which is smaller if several of them
+        // share a core (e.g. --hpx:threads=2 --hpx:cores=1). Use the number
+        // given with --hpx:threads, if any.
+        std::size_t num_threads = rp.get_number_requested_threads();
+        if (vm.count("hpx:threads") != 0)
+        {
+            std::string const threads = vm["hpx:threads"].as<std::string>();
+            if (!threads.empty() &&
+                threads.find_first_not_of("0123456789") == std::string::npos)
+            {
+                num_threads = std::stoul(threads);
+            }
+        }
+
+        // the first PU stays with the default pool, the PUs of the other
+        // worker threads go to the custom pool
         std::size_t num_pus = 0;
         for (auto const& d : rp.numa_domains())
         {
