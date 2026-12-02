@@ -424,9 +424,20 @@ namespace hpx {
             std::rethrow_exception(error);
         }
 
-        agas_client_.initialize(
-            reinterpret_cast<std::uint64_t>(runtime_support_.get()));
-        parcel_handler_.initialize();
+        try
+        {
+            agas_client_.initialize(
+                reinterpret_cast<std::uint64_t>(runtime_support_.get()));
+            parcel_handler_.initialize();
+        }
+        catch (...)
+        {
+            // the bootstrap parcelport runs by now: join it before the
+            // constructor's error handler clears the globals
+            std::exception_ptr const error = std::current_exception();
+            stop_bootstrap_parcelport(pp.get(), *runtime_support_);
+            std::rethrow_exception(error);
+        }
 
         // the construction went through: from here on a startup error is
         // torn down by the reporter again
