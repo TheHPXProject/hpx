@@ -23,7 +23,6 @@
 #include <cstddef>
 #include <cstdlib>
 #include <iostream>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -53,6 +52,11 @@ namespace {
         "trap '' TERM; echo hpx_tune_timeout:line; sleep 15";
 #endif
 
+    // thrown by on_line
+    struct on_line_failed
+    {
+    };
+
     double seconds_since(std::chrono::steady_clock::time_point start)
     {
         return std::chrono::duration<double>(
@@ -80,9 +84,10 @@ int main()
         {
             HPX_TEST_EQ(out.lines.front(), std::string("started"));
         }
-        // the background process was stopped too (the grace period before
-        // SIGKILL is 10 seconds)
-        HPX_TEST_LT(took, 30.0);
+        // the background process was stopped too: it holds the output pipe
+        // until it exits, and without the pipe's end the collection would
+        // only end after the grace period of 10 seconds
+        HPX_TEST_LT(took, 10.0);
     }
 
     {
@@ -108,12 +113,10 @@ int main()
         bool thrown = false;
         try
         {
-            hpx_tune::run_command(
-                stubborn_command, "timeout", [](std::string const&) {
-                    throw std::runtime_error("on_line failed");
-                });
+            hpx_tune::run_command(stubborn_command, "timeout",
+                [](std::string const&) { throw on_line_failed(); });
         }
-        catch (std::runtime_error const&)
+        catch (on_line_failed const&)
         {
             thrown = true;
         }
@@ -138,6 +141,8 @@ int main()
         std::cout << "the output of an escaped writer was taken after " << took
                   << " s\n";
         HPX_TEST(out.timed_out);
+        // the escaped writer did write
+        HPX_TEST(!out.lines.empty() && out.lines.front() == "more");
         HPX_TEST_LT(took, 40.0);
     }
 #endif

@@ -145,13 +145,22 @@ namespace hpx_tune {
                 area + " area: " + program);
         }
 
-        // a program without a directory is looked for on the PATH
+        // a program without a directory is looked for on the PATH; one that
+        // isn't found there (or without a PATH) is started by its name
         std::string find_program(std::string const& program)
         {
-            if (program.find_first_of("/\\") != std::string::npos)
+            if (program.find_first_of(HPX_PATH_DELIMITERS) != std::string::npos)
                 return program;
-            std::string found = hpx::process::search_path(program);
-            return found.empty() ? program : found;
+            try
+            {
+                std::string found = hpx::process::search_path(program);
+                return found.empty() ? program : found;
+            }
+            catch (std::exception const&)
+            {
+                // no PATH (Windows)
+                return program;
+            }
         }
 
         // the exit code of a child that ran out of time (as with the timeout
@@ -401,11 +410,14 @@ namespace hpx_tune {
                 if (time_limit.count() == 0)
                     return;
 
-                thread_ = std::thread([this, &tree, &child, time_limit]() {
+                // a limit of more than ten years is none in practice (and
+                // longer ones would overflow the clock's time points)
+                auto const limit = (std::min) (time_limit,
+                    std::chrono::seconds(std::chrono::hours(24 * 365 * 10)));
+                thread_ = std::thread([this, &tree, &child, limit]() {
                     {
                         std::unique_lock<std::mutex> lock(mtx_);
-                        if (cv_.wait_for(
-                                lock, time_limit, [this] { return done_; }))
+                        if (cv_.wait_for(lock, limit, [this] { return done_; }))
                         {
                             return;
                         }
