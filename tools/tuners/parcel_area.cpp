@@ -774,15 +774,29 @@ namespace hpx_tune {
                     return child_result{};
                 }
                 child_result r = parse_child(out.lines);
-                // the two-node placement needs the localities on two nodes
-                std::string const host = entry_of(r.here, "host_name");
-                if (placement == "two-nodes" && r.complete && !host.empty() &&
-                    host == entry_of(r.peer, "host_name"))
+                // the two-node placement needs the localities on two nodes,
+                // told apart by their host names: a locality without one
+                // (topology::get_host_name found none) could be on the same
+                // node as the other
+                if (placement == "two-nodes" && r.complete)
                 {
-                    std::cerr << "hpx_tune: " << what
-                              << ": both localities ran on " << host
-                              << ", not on two nodes\n";
-                    return child_result{};
+                    std::string const host = entry_of(r.here, "host_name");
+                    std::string const peer = entry_of(r.peer, "host_name");
+                    if (host.empty() || peer.empty())
+                    {
+                        std::cerr << "hpx_tune: " << what
+                                  << ": a locality reported no host name, "
+                                     "so it can't be told that they ran on "
+                                     "two nodes\n";
+                        return child_result{};
+                    }
+                    if (host == peer)
+                    {
+                        std::cerr << "hpx_tune: " << what
+                                  << ": both localities ran on " << host
+                                  << ", not on two nodes\n";
+                        return child_result{};
+                    }
                 }
                 return r;
             }
