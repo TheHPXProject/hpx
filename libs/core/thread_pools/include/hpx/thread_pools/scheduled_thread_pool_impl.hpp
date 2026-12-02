@@ -629,7 +629,8 @@ namespace hpx::threads::detail {
                 auto ep = hpx::get_exception_info(e) ?
                     std::current_exception() :
                     hpx::detail::get_exception(hpx::exception(e),
-                        "scheduled_thread_pool::thread_func", __FILE__, __LINE__);
+                        "scheduled_thread_pool::thread_func", __FILE__,
+                        __LINE__);
                 report_error(global_thread_num, ep);
                 return;
             }
