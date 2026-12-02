@@ -79,8 +79,16 @@ namespace hpx::execution::experimental {
                 {
                     // destroying the last shared_ptr orders this after the
                     // decrements in operator() of all copies
-                    limiting_.count_down(
-                        unstarted_.load(std::memory_order_relaxed));
+                    auto const unstarted =
+                        unstarted_.load(std::memory_order_relaxed);
+
+                    // A completed launch has nothing left to release. Its
+                    // future holds a copy of the wrapper and may outlive the
+                    // limiting_executor, which mustn't be accessed then.
+                    if (unstarted != 0)
+                    {
+                        limiting_.count_down(unstarted);
+                    }
                 }
 
                 limiting_executor& limiting_;
