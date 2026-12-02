@@ -1063,14 +1063,17 @@ The ``hpx.parcel`` configuration section
        parcelport on networks the conduit can use directly (RDMA). The
        default is ``1``: with the default device conduit (``auto``, ``ucx``
        unless |hpx| uses MPI), large host chunks go through UCX. Conduits
-       that move device memory only (``nccl``) ignore it.
+       that move device memory only (``nccl``) ignore it. ``hpx_tune`` measures
+       it for the TCP and MPI parcelports of a machine (see
+       :ref:`hpx_tune_parcel`).
    * * ``hpx.parcel.conduit_host_threshold``
      * This property defines the smallest chunk of host memory (in bytes) the
        device conduit moves if ``hpx.parcel.conduit_host_chunks`` is set; the
        same for all parcelports. ``hpx.parcel.same_node.conduit_host_threshold``
        and ``hpx.parcel.other_nodes.conduit_host_threshold`` (both defaulting
        to this value) set it for destinations on the sender's node and on
-       other nodes. The default is ``1048576``.
+       other nodes. The default is ``1048576``. ``hpx_tune`` measures it for
+       a machine (see :ref:`hpx_tune_parcel`).
    * * ``hpx.parcel.fast_path``
      * This property defines whether a parcelport that sends parcels
        immediately (MPI, LCI or LCW with ``sendimm=1`` in its section)
