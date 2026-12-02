@@ -41,8 +41,8 @@ set(scheduler_priority_check_PARAMETERS THREADS_PER_LOCALITY -1)
 # the default pool and two workers of the pool "work"
 set(shutdown_left_work_PARAMETERS THREADS_PER_LOCALITY 3)
 set(shutdown_suspended_pus_PARAMETERS THREADS_PER_LOCALITY 4)
-# the default pool (offset 0) and two workers of the pool "custom" (offset 1)
-set(worker_thread_num_pools_PARAMETERS THREADS_PER_LOCALITY 3)
+# the default pool (offset 0) and the other workers in the pool "custom"
+set(worker_thread_num_pools_PARAMETERS THREADS_PER_LOCALITY 2)
 
 if(CMAKE_SYSTEM_NAME MATCHES "Linux")
   set(additional_parameters "--hpx:ini=hpx.stacks.use_guard_pages=0")
