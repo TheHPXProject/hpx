@@ -32,10 +32,12 @@
 #include <assert.h>
 #endif
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
 #if defined(DOXYGEN)
 /// \def HPX_ASSERT(expr, msg)
