@@ -42,29 +42,47 @@ namespace hpx::collectives::detail {
     // own data wrapped in a single row.
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT template <typename T>
-    uniform_rows<T> subtree_gather_at_top_rep(
+    hpx::future<uniform_rows<T>> subtree_gather_at_top_rep_async(
         hierarchical_communicator const& comms, std::vector<T>&& local_result,
         generation_arg const generation)
     {
         HPX_ASSERT(comms.size() != 0);
 
-        uniform_rows<T> result(HPX_MOVE(local_result), 1);
+        if (comms.size() == 1)
+        {
+            return hpx::make_ready_future(
+                uniform_rows<T>(HPX_MOVE(local_result), 1));
+        }
 
         // Walk bottom-up from leaf (size()-1) to level 1, skipping level 0
         // (the inter-group communicator). At every subtree level this site
-        // is the root of the communicator, so we call gather_here. For a
-        // single-level subtree (size() == 1, e.g. the arity >= num_sites
-        // case) the loop body simply does not execute and the site's own
-        // data is returned.
-        for (std::size_t i = comms.size() - 1; i != 0; --i)
+        // is the root of the communicator, so we call gather_here.
+        std::size_t const last = comms.size() - 1;
+        hpx::future<uniform_rows<T>> f = gather_here_impl<uniform_rows<T>>(
+            comms.get(last), uniform_rows<T>(HPX_MOVE(local_result), 1),
+            comms.site(last), generation, generation_mode::single_step);
+
+        for (std::size_t i = last - 1; i != 0; --i)
         {
-            result = gather_here_impl<uniform_rows<T>>(comms.get(i),
-                HPX_MOVE(result), comms.site(i), generation,
-                generation_mode::single_step)
-                         .get();
+            f = f.then(hpx::launch::async,
+                [comm = comms.get(i), site = comms.site(i), generation](
+                    hpx::future<uniform_rows<T>>&& prev) {
+                    return gather_here_impl<uniform_rows<T>>(comm, prev.get(),
+                        site, generation, generation_mode::single_step);
+                });
         }
 
-        return result;
+        return f;
+    }
+
+    HPX_CXX_EXPORT template <typename T>
+    uniform_rows<T> subtree_gather_at_top_rep(
+        hierarchical_communicator const& comms, std::vector<T>&& local_result,
+        generation_arg const generation)
+    {
+        return subtree_gather_at_top_rep_async(
+            comms, HPX_MOVE(local_result), generation)
+            .get();
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -80,28 +98,52 @@ namespace hpx::collectives::detail {
     // gather_there at the topmost level.
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT template <typename T>
-    void subtree_send_to_top_rep(hierarchical_communicator const& comms,
-        std::vector<T>&& local_result, generation_arg const generation)
+    hpx::future<void> subtree_send_to_top_rep_async(
+        hierarchical_communicator const& comms, std::vector<T>&& local_result,
+        generation_arg const generation)
     {
         HPX_ASSERT(comms.size() != 0);
 
-        uniform_rows<T> data(HPX_MOVE(local_result), 1);
+        if (comms.size() == 1)
+        {
+            return gather_there(comms.get(0),
+                uniform_rows<T>(HPX_MOVE(local_result), 1), comms.site(0),
+                generation, generation_mode::single_step);
+        }
 
         // Walk bottom-up from leaf to level 1, calling gather_here
         // (each intermediate rep gathers from its children).
-        for (std::size_t i = comms.size() - 1; i != 0; --i)
+        std::size_t const last = comms.size() - 1;
+        hpx::future<uniform_rows<T>> f = gather_here_impl<uniform_rows<T>>(
+            comms.get(last), uniform_rows<T>(HPX_MOVE(local_result), 1),
+            comms.site(last), generation, generation_mode::single_step);
+
+        for (std::size_t i = last - 1; i != 0; --i)
         {
-            data =
-                gather_here_impl<uniform_rows<T>>(comms.get(i), HPX_MOVE(data),
-                    comms.site(i), generation, generation_mode::single_step)
-                    .get();
+            f = f.then(hpx::launch::async,
+                [comm = comms.get(i), site = comms.site(i), generation](
+                    hpx::future<uniform_rows<T>>&& prev) {
+                    return gather_here_impl<uniform_rows<T>>(comm, prev.get(),
+                        site, generation, generation_mode::single_step);
+                });
         }
 
         // At the topmost level (level 0 in this site's vector, which is
         // a subtree-internal communicator, NOT the inter-group one),
         // send to the subtree root via gather_there.
-        gather_there(comms.get(0), HPX_MOVE(data), comms.site(0), generation,
-            generation_mode::single_step)
+        return f.then(hpx::launch::async,
+            [comm = comms.get(0), site = comms.site(0), generation](
+                hpx::future<uniform_rows<T>>&& prev) {
+                return gather_there(comm, prev.get(), site, generation,
+                    generation_mode::single_step);
+            });
+    }
+
+    HPX_CXX_EXPORT template <typename T>
+    void subtree_send_to_top_rep(hierarchical_communicator const& comms,
+        std::vector<T>&& local_result, generation_arg const generation)
+    {
+        subtree_send_to_top_rep_async(comms, HPX_MOVE(local_result), generation)
             .get();
     }
 
@@ -130,22 +172,25 @@ namespace hpx::collectives::detail {
             return hpx::make_ready_future(HPX_MOVE(data).unwrap_row());
         }
 
-        // Walk top-down from level 1 through size()-2, partitioning and
+        // Walk top-down from level 1 through size()-1, partitioning and
         // scattering at each level. At each level, this site is the root of
         // the communicator.
-        for (std::size_t i = 1; i < comms.size() - 1; ++i)
+        hpx::future<uniform_rows<T>> f =
+            scatter_rows_to(comms.get(1), HPX_MOVE(data), comms.site(1),
+                generation, generation_mode::single_step);
+
+        for (std::size_t i = 2; i < comms.size(); ++i)
         {
-            data = scatter_rows_to(comms.get(i), HPX_MOVE(data), comms.site(i),
-                generation, generation_mode::single_step)
-                       .get();
+            f = f.then(hpx::launch::async,
+                [comm = comms.get(i), site = comms.site(i), generation](
+                    hpx::future<uniform_rows<T>>&& prev) {
+                    return scatter_rows_to(comm, prev.get(), site, generation,
+                        generation_mode::single_step);
+                });
         }
 
-        // At the leaf level (size()-1), scatter asynchronously and return
-        // the future directly.
         return hpx::make_future<std::vector<T>>(
-            scatter_rows_to(comms.back(), HPX_MOVE(data), comms.last_site(),
-                generation, generation_mode::single_step),
-            [](uniform_rows<T>&& result) {
+            HPX_MOVE(f), [](uniform_rows<T>&& result) {
                 return HPX_MOVE(result).unwrap_row();
             });
     }
@@ -168,38 +213,22 @@ namespace hpx::collectives::detail {
 
         auto [current_communicator, current_site] = comms[0];
 
-        // A direct leaf of the top representative receives exactly its own row
-        // as a future, returned directly.
-        if (comms.size() == 1)
+        hpx::future<uniform_rows<T>> f =
+            scatter_rows_from<T>(current_communicator, current_site, generation,
+                generation_mode::single_step);
+
+        for (std::size_t i = 1; i < comms.size(); ++i)
         {
-            return hpx::make_future<std::vector<T>>(
-                scatter_rows_from<T>(current_communicator, current_site,
-                    generation, generation_mode::single_step),
-                [](uniform_rows<T>&& result) {
-                    return HPX_MOVE(result).unwrap_row();
+            f = f.then(hpx::launch::async,
+                [comm = comms.get(i), site = comms.site(i), generation](
+                    hpx::future<uniform_rows<T>>&& prev) {
+                    return scatter_rows_to(comm, prev.get(), site, generation,
+                        generation_mode::single_step);
                 });
         }
 
-        // An intermediate representative receives rows for its subtree to
-        // scatter further down.
-        uniform_rows<T> data = scatter_rows_from<T>(current_communicator,
-            current_site, generation, generation_mode::single_step)
-                                   .get();
-
-        // Walk down through intermediate levels.
-        for (std::size_t i = 1; i < comms.size() - 1; ++i)
-        {
-            data = scatter_rows_to(comms.get(i), HPX_MOVE(data), comms.site(i),
-                generation, generation_mode::single_step)
-                       .get();
-        }
-
-        // At the leaf level, scatter asynchronously and return the future
-        // directly.
         return hpx::make_future<std::vector<T>>(
-            scatter_rows_to(comms.back(), HPX_MOVE(data), comms.last_site(),
-                generation, generation_mode::single_step),
-            [](uniform_rows<T>&& result) {
+            HPX_MOVE(f), [](uniform_rows<T>&& result) {
                 return HPX_MOVE(result).unwrap_row();
             });
     }
