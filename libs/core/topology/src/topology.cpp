@@ -1841,6 +1841,98 @@ namespace hpx::threads {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // The kinds of cores come from hwloc's cpukinds (hwloc 2.4 and later). If
+    // hwloc has no information about them, all cores are of one kind.
+    std::size_t topology::get_number_of_core_kinds() const
+    {
+#if HWLOC_API_VERSION >= 0x00020400
+        std::unique_lock<mutex_type> lk(topo_mtx);
+        int const kinds = hwloc_cpukinds_get_nr(topo, 0);
+        if (kinds > 0)
+        {
+            return static_cast<std::size_t>(kinds);
+        }
+#endif
+        return 1;
+    }
+
+    std::size_t topology::get_core_kind(
+        [[maybe_unused]] std::size_t const num_pu) const
+    {
+#if HWLOC_API_VERSION >= 0x00020400
+        std::unique_lock<mutex_type> lk(topo_mtx);
+        if (hwloc_cpukinds_get_nr(topo, 0) <= 0)
+        {
+            return 0;
+        }
+
+        hwloc_obj_t const pu_obj = hwloc_get_obj_by_type(
+            topo, HWLOC_OBJ_PU, static_cast<unsigned>(num_pu));
+        if (pu_obj == nullptr || pu_obj->cpuset == nullptr)
+        {
+            return 0;
+        }
+
+        int const kind = hwloc_cpukinds_get_by_cpuset(topo, pu_obj->cpuset, 0);
+        return kind > 0 ? static_cast<std::size_t>(kind) : 0;
+#else
+        return 0;
+#endif
+    }
+
+    core_kind topology::get_core_kind_info(std::size_t const kind) const
+    {
+        core_kind info;
+        info.index = kind;
+
+#if HWLOC_API_VERSION >= 0x00020400
+        {
+            std::unique_lock<mutex_type> lk(topo_mtx);
+            int const kinds = hwloc_cpukinds_get_nr(topo, 0);
+            if (kinds > 0)
+            {
+                if (kind >= static_cast<std::size_t>(kinds))
+                {
+                    return info;
+                }
+
+                hwloc_bitmap_t cpuset = hwloc_bitmap_alloc();
+                if (cpuset == nullptr)
+                {
+                    return info;
+                }
+
+                int efficiency = -1;
+                unsigned nr_infos = 0;
+                hwloc_info_s* infos = nullptr;
+                if (hwloc_cpukinds_get_info(topo, static_cast<unsigned>(kind),
+                        cpuset, &efficiency, &nr_infos, &infos, 0) == 0)
+                {
+                    info.efficiency = efficiency;
+                    int const pus = hwloc_bitmap_weight(cpuset);
+                    info.pus = pus > 0 ? static_cast<std::size_t>(pus) : 0;
+                    for (unsigned i = 0; i != nr_infos; ++i)
+                    {
+                        info.infos.emplace_back(
+                            infos[i].name != nullptr ? infos[i].name : "",
+                            infos[i].value != nullptr ? infos[i].value : "");
+                    }
+                }
+                hwloc_bitmap_free(cpuset);
+                return info;
+            }
+        }
+#endif
+        // hwloc doesn't know the kinds: one kind of all processing units,
+        // whose efficiency is unknown
+        if (kind == 0)
+        {
+            info.pus = get_number_of_pus();
+        }
+        return info;
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
     hwloc_bitmap_t topology::mask_to_bitmap(
         mask_cref_type mask, hwloc_obj_type_t htype, unsigned* count) const
     {
