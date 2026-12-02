@@ -324,13 +324,25 @@ def hpx_threads():
             continue
         sched = sched.dereference()
         sched = sched.cast(sched.dynamic_type)
-        for tmap in thread_maps(sched, 8, set()):
-            for tid in children(tmap):
-                thrd = field(tid, "thrd_")
-                addr = int(thrd) if thrd is not None else 0
-                if addr != 0 and addr not in seen_threads:
-                    seen_threads.add(addr)
-                    yield name, addr
+        # a map that can't be read completely (e.g. a node missing from a core
+        # file) ends with what was read, the other maps follow; queues that
+        # can't be read end the pool's maps, the other pools follow
+        try:
+            for tmap in thread_maps(sched, 8, set()):
+                try:
+                    for tid in children(tmap):
+                        thrd = field(tid, "thrd_")
+                        addr = int(thrd) if thrd is not None else 0
+                        if addr != 0 and addr not in seen_threads:
+                            seen_threads.add(addr)
+                            yield name, addr
+                except gdb.error as e:
+                    gdb.write("a thread map of pool %s can't be read "
+                              "completely, its other threads are left out: "
+                              "%s\n" % (name, e))
+        except gdb.error as e:
+            gdb.write("the queues of pool %s can't be read completely, the "
+                      "pool's other threads are left out: %s\n" % (name, e))
 
 
 ###############################################################################
@@ -524,7 +536,10 @@ def _jump_fcontext_address():
 def fcontext_layout():
     arch = arch_name()
     start = _jump_fcontext_address()
-    key = (arch, start)
+    # also the program and the library jump_fcontext is in: two inferiors may
+    # have it at the same address with different versions of Boost.Context
+    key = (arch, gdb.current_progspace().filename,
+           gdb.solib_name(start) if start is not None else None, start)
     if key in _fcontext_layouts:
         return _fcontext_layouts[key]
     layout = None
@@ -645,12 +660,30 @@ class State:
                 "unwinder')" % thread.addr)
 
     def saved(self):
-        """what is shown now, for reinstate"""
-        return self.unwinder.os_thread, self.unwinder.values
+        """what is shown now and the selected frame's level, for
+        reinstate"""
+        try:
+            level = gdb.selected_frame().level()
+        except gdb.error:
+            level = None
+        return self.unwinder.os_thread, self.unwinder.values, level
 
     def reinstate(self, saved):
-        self.unwinder.os_thread, self.unwinder.values = saved
+        """shows again what saved() saw, and selects the frame of the same
+        level (invalidating the frames selects frame #0) if it's there"""
+        self.unwinder.os_thread, self.unwinder.values, level = saved
         gdb.invalidate_cached_frames()
+        if not level:
+            return
+        try:
+            frame = gdb.newest_frame()
+            for _ in range(level):
+                frame = frame.older()
+                if frame is None:
+                    return
+            frame.select()
+        except gdb.error:
+            pass
 
     def restore(self):
         if self.unwinder.values is None:
@@ -718,11 +751,34 @@ def check_has_stack(thread):
     except gdb.GdbError as e:
         gdb.write("%s\n" % e)
         return False
-    if start == 0:
+    if start == 0 or is_startup_context(thread):
         gdb.write("HPX thread 0x%x has not run yet: it has no stack to show\n"
                   % thread.addr)
         return False
     return True
+
+
+def is_startup_context(thread):
+    """Whether the thread's saved context is one set up for a task that hasn't
+    run yet (a stackful thread reused for a new task gets one): its pc is
+    where the context starts, in make_fcontext (Boost.Context's trampoline)
+    or at the start of a function (HPX's own context), not a return address
+    behind a context switch as for a thread that yielded."""
+    start, layout = thread.saved_context()
+    if layout is HPX_X86_64_CONTEXT or "pc" not in layout:
+        pc_offset = HPX_X86_64_CONTEXT["pc"]
+    else:
+        pc_offset = layout["pc"]
+    try:
+        pc = read_word(start + pc_offset)
+        symbol = gdb.execute("info symbol 0x%x" % pc, to_string=True)
+    except gdb.error:
+        return False
+    # "<name> + <offset> in section <s>" or "<name> in section <s>"
+    m = re.match(r"(\S+)( \+ \d+)? in section", symbol)
+    if m is None:
+        return False
+    return m.group(1) == "make_fcontext" or m.group(2) is None
 
 
 ###############################################################################
@@ -799,19 +855,21 @@ the program does that too)."""
         thread = HpxThread(parse_thread_id(argv[0]))
         if not check_has_stack(thread):
             return
+        # everything that can fail before the overlay is shown, or inside
+        # the rollback block
+        message = "HPX thread 0x%x (%s) in OS thread %d from frame #1 on " \
+            "(frame #0 is the OS thread's own), 'hpx thread restore' to " \
+            "go back\n" % (thread.addr, thread.description(),
+                           gdb.selected_thread().num)
         saved = state.saved()
         try:
             state.load(thread)
             state.confirm(thread)
+            frame = gdb.execute("frame 1", to_string=True)
         except BaseException:
             state.reinstate(saved)
             raise
-        gdb.write("HPX thread 0x%x (%s) in OS thread %d from frame #1 on "
-                  "(frame #0 is the OS thread's own), 'hpx thread restore' "
-                  "to go back\n" % (
-                      thread.addr, thread.description(),
-                      gdb.selected_thread().num))
-        gdb.execute("frame 1", to_string=False)
+        gdb.write(message + frame)
 
 
 class HpxThreadRestore(gdb.Command):
@@ -861,7 +919,10 @@ e.g. suspended or pending) that have a stack to show."""
             state.confirm(thread)
             # frame #0 is the OS thread's own frame, the HPX thread's stack
             # starts at #1
-            out = gdb.execute("bt %d" % (frames + 1), to_string=True)
+            # no frame filter may hide frame #1, and the count is hex so
+            # that 'set input-radix' doesn't change it
+            out = gdb.execute("bt -no-filters 0x%x" % (frames + 1),
+                              to_string=True)
             lines = out.splitlines()
             start = next((i for i, line in enumerate(lines)
                           if line.startswith("#1 ")), None)
@@ -886,6 +947,10 @@ e.g. suspended or pending) that have a stack to show."""
         if count <= 0:
             raise gdb.GdbError("the number of frames must be positive: %s"
                                % text)
+        # gdb's count is an int, and the OS thread's frame #0 adds one
+        if count > 2**31 - 2:
+            raise gdb.GdbError("the number of frames must be at most %d: %s"
+                               % (2**31 - 2, text))
         return count
 
     def invoke(self, arg, from_tty):
