@@ -128,6 +128,8 @@ namespace hpx::threads {
                 return "local-workrequesting-lifo";
             case resource::scheduling_policy::local_workrequesting_mc:
                 return "local-workrequesting-mc";
+            case resource::scheduling_policy::local_workrequesting_tuned_fifo:
+                return "local-workrequesting-tuned-fifo";
             case resource::scheduling_policy::static_:
                 return "static";
             case resource::scheduling_policy::static_priority:
@@ -165,7 +167,7 @@ namespace hpx::threads {
 
         // The name of a pool's section of the idle tuning table,
         // hpx.idle_tuning.<scheduler>.<tuner>, where the tuner is
-        // hpx.scheduler_tuner for the tuned scheduler and "none" for all
+        // hpx.scheduler_tuner for the tuned schedulers and "none" for all
         // others; empty for a scheduler that has no name there.
         std::string idle_tuning_table(util::runtime_configuration const& cfg,
             resource::scheduling_policy const policy)
@@ -174,8 +176,12 @@ namespace hpx::threads {
             if (scheduler == nullptr)
                 return {};
 
-            std::string const tuner = policy ==
-                    resource::scheduling_policy::local_priority_tuned_fifo ?
+            bool const tuned = policy ==
+                    resource::scheduling_policy::local_priority_tuned_fifo ||
+                policy ==
+                    resource::scheduling_policy::
+                        local_workrequesting_tuned_fifo;
+            std::string const tuner = tuned ?
                 hpx::util::get_entry_as<std::string>(
                     cfg, "hpx.scheduler_tuner", "static") :
                 std::string("none");
