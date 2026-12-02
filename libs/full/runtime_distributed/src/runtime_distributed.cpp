@@ -252,6 +252,10 @@ namespace hpx {
         // the I/O threads' error reporters (runtime_support::stopped()) and
         // then joins them (pp->stop(true)). The globals must survive until
         // that join completes, so report_error() must not run the teardown.
+        // A second reporter cannot wait for the join either --
+        // notify_waiting_main() only blocks its first caller -- so the flag
+        // covers the whole construction and the constructor is the only owner
+        // of the teardown.
         std::atomic<bool>& bootstrap_parcelport_joining()
         {
             static std::atomic<bool> flag(false);
@@ -261,8 +265,8 @@ namespace hpx {
         void stop_bootstrap_parcelport(parcelset::parcelport* pp,
             components::server::runtime_support& runtime_support)
         {
-            // before stopped() releases the error reporters
-            bootstrap_parcelport_joining() = true;
+            // before stopped() releases the error reporters; the flag is owned
+            // by the constructor, which sets it in initialize_agas()
             runtime_support.stopped();
             if (pp)
             {
@@ -275,7 +279,6 @@ namespace hpx {
                 {
                 }
             }
-            bootstrap_parcelport_joining() = false;
         }
 
         // Starts the bootstrap parcelport. One that fails is stopped, which
@@ -311,6 +314,11 @@ namespace hpx {
     void runtime_distributed::initialize_agas()
     {
 #if defined(HPX_HAVE_NETWORKING)
+        // From here on the constructor owns the teardown of a failed startup:
+        // it joins the bootstrap parcelport I/O threads before
+        // deinit_global_data() clears the globals.
+        bootstrap_parcelport_joining() = true;
+
         std::shared_ptr<parcelset::parcelport> const pp =
             parcel_handler_.get_bootstrap_parcelport();
 
@@ -419,6 +427,10 @@ namespace hpx {
         agas_client_.initialize(
             reinterpret_cast<std::uint64_t>(runtime_support_.get()));
         parcel_handler_.initialize();
+
+        // the construction went through: from here on a startup error is
+        // torn down by the reporter again
+        bootstrap_parcelport_joining() = false;
 #else
         if (agas_client_.is_bootstrap())
         {
