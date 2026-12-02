@@ -533,13 +533,30 @@ def _jump_fcontext_address():
         return None
 
 
+def _image_of(address):
+    """What identifies the image at address for the layout cache: its build
+    id, or else the program space (an image is replaced in a program space
+    only when its symbols are reloaded, which clears the cache)."""
+    progspace = gdb.current_progspace()
+    if address is None:
+        return progspace
+    try:
+        objfile = progspace.objfile_for_address(address)
+    except (AttributeError, gdb.error):
+        # objfile_for_address is there since gdb 9
+        objfile = None
+    build_id = objfile.build_id if objfile is not None else None
+    return build_id if build_id else progspace
+
+
 def fcontext_layout():
     arch = arch_name()
     start = _jump_fcontext_address()
-    # also the program and the library jump_fcontext is in: two inferiors may
-    # have it at the same address with different versions of Boost.Context
-    key = (arch, gdb.current_progspace().filename,
-           gdb.solib_name(start) if start is not None else None, start)
+    # also the image jump_fcontext is in (its build id, or else the program
+    # space, which is the inferior's): two inferiors may have it at the same
+    # address and with the same file names, but with different versions of
+    # Boost.Context
+    key = (arch, _image_of(start), start)
     if key in _fcontext_layouts:
         return _fcontext_layouts[key]
     layout = None
@@ -774,8 +791,9 @@ def is_startup_context(thread):
         symbol = gdb.execute("info symbol 0x%x" % pc, to_string=True)
     except gdb.error:
         return False
-    # "<name> + <offset> in section <s>" or "<name> in section <s>"
-    m = re.match(r"(\S+)( \+ \d+)? in section", symbol)
+    # "<name> + <offset> in section <s>" or "<name> in section <s>"; the name
+    # may contain spaces (a template's arguments, "(anonymous namespace)")
+    m = re.match(r"(.+?)( \+ \d+)? in section ", symbol)
     if m is None:
         return False
     return m.group(1) == "make_fcontext" or m.group(2) is None
