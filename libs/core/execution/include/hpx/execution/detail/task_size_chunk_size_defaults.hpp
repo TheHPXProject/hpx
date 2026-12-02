@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/topology.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -102,9 +103,11 @@ namespace hpx::execution::experimental::detail {
     // The values configured for one executor with
     // hpx.task_size_chunk_size.<executor>.min_chunk_time_us, .core_cost_ns
     // and .start_cost_ns (pool_size 0, for every number of worker threads),
-    // or for one number of its worker threads with
-    // hpx.task_size_chunk_size.<executor>.<pool_size>; a negative value is
-    // not configured.
+    // for one number of its worker threads with
+    // hpx.task_size_chunk_size.<executor>.<pool_size>, or for pools of one
+    // composition with hpx.task_size_chunk_size.<executor>.<composition>
+    // (see composition_name; pool_size is then the number of its worker
+    // threads); a negative value is not configured.
     HPX_CXX_CORE_EXPORT struct executor_min_chunk_time
     {
         std::string executor;
@@ -112,7 +115,41 @@ namespace hpx::execution::experimental::detail {
         std::chrono::nanoseconds min_chunk_time = std::chrono::nanoseconds(-1);
         std::chrono::nanoseconds core_cost = std::chrono::nanoseconds(-1);
         std::chrono::nanoseconds start_cost = std::chrono::nanoseconds(-1);
+
+        // the number of worker threads per kind of core, by kind, if the
+        // values are for pools of that composition, else empty
+        std::vector<std::size_t> composition = {};
     };
+
+    // The composition of a pool: the number of its worker threads on cores
+    // of each kind (topology::get_core_kind), by kind, up to the last kind
+    // it has worker threads of. Its name, as a configuration section, lists
+    // <number>k<kind> for each kind with worker threads, joined by '_': for
+    // instance 5k0_5k1 for 5 worker threads on cores of kind 0 and 5 on
+    // cores of kind 1, or 10k1 for 10 on cores of kind 1.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string composition_name(
+        std::vector<std::size_t> const& composition);
+
+    // The composition of the given name, or an empty one if the name isn't
+    // one (no kind more than once, every number above 0).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::size_t>
+    parse_composition(std::string_view name);
+
+    // The composition of the pool of the given processing units, given the
+    // kind of core of each processing unit (see set_core_kinds; a
+    // processing unit without one is of kind 0).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::size_t>
+    get_pool_composition(hpx::threads::mask_cref_type pus);
+
+    // Replace the kind of core of each processing unit, by its number. Not
+    // thread safe: the runtime calls it at startup, if values for pools of
+    // a composition are configured.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_core_kinds(
+        std::vector<std::size_t> kinds);
+
+    // Whether values for pools of a composition are configured.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT bool
+    has_executor_compositions() noexcept;
 
     // What running a loop on more than one core costs on an executor: the
     // minimal run time of a chunk, what each core costs and what starting
@@ -134,6 +171,13 @@ namespace hpx::execution::experimental::detail {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
     get_executor_chunking_costs(
         std::string_view executor, std::size_t pool_size) noexcept;
+
+    // The costs configured for the executor with the given name whose pool
+    // has the given processing units, each from the entry for the pool's
+    // composition if there is one, else as above for their number.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
+    get_executor_chunking_costs(
+        std::string_view executor, hpx::threads::mask_cref_type pus) noexcept;
 
     // The minimal run time of a chunk configured for the executor with the
     // given name and number of worker threads: the entry for that number if

@@ -976,6 +976,24 @@ defaults compiled into |hpx|.
      * The values of these properties define the same costs for one executor
        that runs on ``<pool size>`` worker threads, in place of the entries
        above. Not set by default.
+   * * ``hpx.task_size_chunk_size.<executor>.<composition>.min_chunk_time_us``,
+       ``hpx.task_size_chunk_size.<executor>.<composition>.core_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.<composition>.start_cost_ns``
+     * The values of these properties define the same values for one
+       executor whose worker threads run on cores of the given kinds, for
+       processors with cores of more than one kind (for instance
+       performance and efficiency cores). ``<composition>`` lists the number
+       of worker threads on cores of each kind as ``<number>k<kind>``,
+       joined by ``_``: ``5k0_5k1`` for 5 worker threads on cores of kind 0
+       and 5 on cores of kind 1, ``10k1`` for 10 on cores of kind 1. The
+       kinds are those of the topology, from 0 for the most energy
+       efficient where it can rank them. An executor whose pool has the
+       given composition uses these values in place of those for its number
+       of worker threads, whatever the pool is called: the values describe
+       the cores, not the application's pools. On a machine whose cores
+       are all of one kind, no ``<composition>`` is written: such values
+       are given as the entries for ``<pool size>``, and entries for a
+       ``<composition>`` are ignored there. Not set by default.
 
 The ``hpx.components`` configuration section
 ............................................
