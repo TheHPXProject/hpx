@@ -49,9 +49,16 @@ namespace hpx_tune {
         using hpx::iostream::file_descriptor_sink;
         using hpx::iostream::file_descriptor_source;
 
+        [[noreturn]] void output_read_failed()
+        {
+            throw std::runtime_error(
+                "hpx_tune: reading a child's output failed");
+        }
+
         // what is in the pipe: up to size bytes, 0 at its end, or -1 if
         // nothing came for a while (100 ms on POSIX systems, 10 ms on
-        // Windows), so that the caller can decide whether to go on waiting
+        // Windows), so that the caller can decide whether to go on waiting;
+        // throws if reading fails
         std::ptrdiff_t read_some(
             file_descriptor_source const& out, char* buffer, std::size_t size)
         {
@@ -59,7 +66,11 @@ namespace hpx_tune {
             HANDLE const h = out.handle();
             DWORD available = 0;
             if (!::PeekNamedPipe(h, nullptr, 0, nullptr, &available, nullptr))
-                return 0;    // the writers are gone
+            {
+                if (::GetLastError() == ERROR_BROKEN_PIPE)
+                    return 0;    // the writers are gone
+                output_read_failed();
+            }
             if (available == 0)
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -69,7 +80,11 @@ namespace hpx_tune {
             DWORD const wanted =
                 (std::min) (available, static_cast<DWORD>(size));
             if (!::ReadFile(h, buffer, wanted, &n, nullptr))
-                return 0;
+            {
+                if (::GetLastError() == ERROR_BROKEN_PIPE)
+                    return 0;
+                output_read_failed();
+            }
             return static_cast<std::ptrdiff_t>(n);
 #else
             pollfd p{out.handle(), POLLIN, 0};
@@ -77,14 +92,16 @@ namespace hpx_tune {
             if (ready == 0 || (ready == -1 && errno == EINTR))
                 return -1;
             if (ready == -1)
-                return 0;
+                output_read_failed();
             ssize_t n;
             do
             {
                 // bounded by the buffer's size
                 n = ::read(p.fd, buffer, size);    // flawfinder: ignore
             } while (n == -1 && errno == EINTR);
-            return n < 0 ? 0 : static_cast<std::ptrdiff_t>(n);
+            if (n < 0)
+                output_read_failed();
+            return static_cast<std::ptrdiff_t>(n);    // 0 at the end
 #endif
         }
 
