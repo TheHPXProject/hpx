@@ -26,11 +26,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <memory>
+#include <optional>
 #include <string>
+#include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #if defined(__linux__) && defined(HPX_WITH_PTHREAD_SETNAME_NP)
+#include <cerrno>
 #include <filesystem>
 
 #include <sched.h>
@@ -141,28 +146,48 @@ bool has_thread_named(std::string const& name)
     return false;
 }
 
-// The processing units the thread with the given id may run on. The CPU set
-// holds operating system numbers; a helper thread takes it over so that the
-// topology translates it to the numbers of the masks.
-hpx::threads::mask_type allowed_pus_of(pid_t tid)
+// The processing units the thread with the given id may run on, or nothing if
+// they can't be read; error then says why. The CPU set holds operating system
+// numbers; a helper thread takes it over so that the topology translates it to
+// the numbers of the masks.
+std::optional<hpx::threads::mask_type> allowed_pus_of(
+    pid_t tid, std::string& error)
 {
-    cpu_set_t set;
-    CPU_ZERO(&set);
-    hpx::threads::mask_type mask = hpx::threads::mask_type();
-    if (sched_getaffinity(tid, sizeof(set), &set) != 0)
-        return mask;
+    // cpu_set_t has room for CPU_SETSIZE CPUs only, too few for some machines
+    std::size_t const cpus = (std::max) (static_cast<std::size_t>(CPU_SETSIZE),
+        hpx::threads::get_topology().get_number_of_pus());
+    std::size_t const size = CPU_ALLOC_SIZE(cpus);
+    std::unique_ptr<cpu_set_t, void (*)(cpu_set_t*)> const set(
+        CPU_ALLOC(cpus), [](cpu_set_t* s) { CPU_FREE(s); });
+    if (!set || sched_getaffinity(tid, size, set.get()) != 0)
+    {
+        error = "sched_getaffinity: " + std::system_category().message(errno);
+        return std::nullopt;
+    }
 
+    std::optional<hpx::threads::mask_type> mask;
     std::thread([&] {
         hpx::error_code ec(hpx::throwmode::lightweight);
-        if (sched_setaffinity(0, sizeof(set), &set) == 0)
-            mask = hpx::threads::get_topology().get_cpubind_mask(ec);
+        if (sched_setaffinity(0, size, set.get()) != 0)
+        {
+            error =
+                "sched_setaffinity: " + std::system_category().message(errno);
+            return;
+        }
+        hpx::threads::mask_type m =
+            hpx::threads::get_topology().get_cpubind_mask(ec);
+        if (ec)
+            error = "get_cpubind_mask: " + ec.get_message();
+        else
+            mask = std::move(m);
     }).join();
     return mask;
 }
 
-// The processing units the thread with the given name may run on, or an empty
-// mask if there is no such thread.
-hpx::threads::mask_type allowed_pus_of_thread_named(std::string const& name)
+// The processing units the thread with the given name may run on, or nothing
+// if there is no such thread or they can't be read.
+std::optional<hpx::threads::mask_type> allowed_pus_of_thread_named(
+    std::string const& name, std::string& error)
 {
     for (auto const& task :
         std::filesystem::directory_iterator("/proc/self/task"))
@@ -172,10 +197,12 @@ hpx::threads::mask_type allowed_pus_of_thread_named(std::string const& name)
         if (std::getline(comm, n) && n == name)
         {
             return allowed_pus_of(
-                static_cast<pid_t>(std::stol(task.path().filename().string())));
+                static_cast<pid_t>(std::stol(task.path().filename().string())),
+                error);
         }
     }
-    return hpx::threads::mask_type();
+    error = "no thread named " + name;
+    return std::nullopt;
 }
 
 bool same_pus(
@@ -227,14 +254,25 @@ void test_running()
     {
         hpx::threads::mask_type const used =
             hpx::get_runtime().get_thread_manager().get_used_processing_units();
-        hpx::threads::mask_type const expected = hpx::threads::any(used) ?
-            hpx::threads::get_topology().get_service_affinity_mask(used) :
-            allowed_pus_of(getpid());
-        hpx::threads::mask_type const allowed =
-            allowed_pus_of_thread_named("pool-watchdog");
-        HPX_TEST_MSG(same_pus(expected, allowed),
-            "expected " + hpx::threads::to_string(expected) + ", allowed " +
-                hpx::threads::to_string(allowed));
+        std::string error;
+        std::optional<hpx::threads::mask_type> const expected =
+            hpx::threads::any(used) ?
+            std::optional<hpx::threads::mask_type>(
+                hpx::threads::get_topology().get_service_affinity_mask(used)) :
+            allowed_pus_of(getpid(), error);
+        std::optional<hpx::threads::mask_type> const allowed =
+            allowed_pus_of_thread_named("pool-watchdog", error);
+
+        // Not being able to read a mask fails the check rather than skipping
+        // it, so that the binding can't go untested without notice.
+        HPX_TEST_MSG(expected && allowed,
+            "the processing units couldn't be read: " + error);
+        if (expected && allowed)
+        {
+            HPX_TEST_MSG(same_pus(*expected, *allowed),
+                "expected " + hpx::threads::to_string(*expected) +
+                    ", allowed " + hpx::threads::to_string(*allowed));
+        }
     }
 #endif
 
