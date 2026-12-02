@@ -86,7 +86,9 @@ namespace redirect_test {
     };
 
     // the child's exit code if it exits within the limit; otherwise it is
-    // terminated (so that nothing waits for it any longer) and there is none
+    // terminated (so that nothing waits for it any longer) and there is none.
+    // After a termination its exit is waited for (a while) too, so that its
+    // output has been forwarded before the caller restores its streams.
     inline std::optional<int> exit_code_within(
         hpx::components::process::child& c, std::chrono::seconds limit)
     {
@@ -94,6 +96,8 @@ namespace redirect_test {
         if (code.wait_for(limit) == hpx::future_status::timeout)
         {
             c.terminate(hpx::launch::sync);
+            // (the test fails anyway: the outcome doesn't matter)
+            (void) code.wait_for(std::chrono::seconds(10));
             return std::nullopt;
         }
         return code.get();

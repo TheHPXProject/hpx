@@ -36,7 +36,9 @@ namespace hpx::components::process::server {
         explicit child(Ts&&... ts)
           : child_(hpx::process::execute(ts...))
         {
-            (collect_forwarding(ts), ...);
+            std::vector<hpx::future<void>> forwardings;
+            (collect_forwarding(forwardings, ts), ...);
+            forwarded_ = all_forwarded(HPX_MOVE(forwardings));
         }
 
         void terminate();
@@ -47,17 +49,25 @@ namespace hpx::components::process::server {
 
     private:
         template <typename T>
-        void collect_forwarding(T const& t)
+        static void collect_forwarding(
+            std::vector<hpx::future<void>>& forwardings, T const& t)
         {
             if constexpr (requires { t.forwarding(); })
             {
                 if (hpx::future<void> f = t.forwarding(); f.valid())
-                    forwarding_.push_back(HPX_MOVE(f));
+                    forwardings.push_back(HPX_MOVE(f));
             }
         }
 
+        // ready once all forwardings have ended (each is waited for, also
+        // after another one failed); holds the first error then
+        static hpx::shared_future<void> all_forwarded(
+            std::vector<hpx::future<void>>&& forwardings);
+
         hpx::process::child child_;
-        std::vector<hpx::future<void>> forwarding_;
+        // shared by all waiters: every wait_for_exit returns only after the
+        // child's output has been forwarded
+        hpx::shared_future<void> forwarded_;
         // set once wait_for_exit has collected the child's exit (on POSIX
         // systems its pid may then belong to another process)
         std::atomic<bool> exited_{false};

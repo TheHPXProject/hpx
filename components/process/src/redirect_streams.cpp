@@ -80,7 +80,7 @@ namespace hpx::components::process::detail {
         // joined: one still waiting for a line keeps neither the runtime nor
         // its thread pools from stopping. A line read after the child that
         // asked for it has gone stays here for the next one, as does a line
-        // (or its rest) a child could no longer take (see give_back).
+        // (or its rest) a child could no longer take (see settle).
         class std_input_reader
         {
         public:
@@ -91,7 +91,11 @@ namespace hpx::components::process::detail {
                 end
             };
 
-            // a line if there is one, else starts a read if none runs
+            // a line if there is one, else starts a read if none runs. A line
+            // taken is on loan until the forwarding that took it settles it
+            // (it was delivered, or it is given back); the end of the input
+            // is reported only once no line is on loan, as one given back
+            // still goes to the next child.
             result try_take(std::string& line)
             {
                 std::lock_guard<std::mutex> l(state_->mtx);
@@ -99,10 +103,12 @@ namespace hpx::components::process::detail {
                 {
                     line = HPX_MOVE(state_->lines.front());
                     state_->lines.pop_front();
+                    ++state_->on_loan;
                     return result::line;
                 }
                 if (state_->at_end)
-                    return result::end;
+                    return state_->on_loan == 0 ? result::end :
+                                                  result::none_yet;
                 if (!state_->reading)
                 {
                     // a thread that can't be started leaves no read
@@ -115,11 +121,15 @@ namespace hpx::components::process::detail {
                 return result::none_yet;
             }
 
-            // what was taken but not delivered, first in line again
-            void give_back(std::string line)
+            // settles a line on loan: what of it wasn't delivered (if
+            // anything) is first in line again
+            void settle(std::string rest)
             {
                 std::lock_guard<std::mutex> l(state_->mtx);
-                state_->lines.push_front(HPX_MOVE(line));
+                if (state_->on_loan != 0)
+                    --state_->on_loan;
+                if (!rest.empty())
+                    state_->lines.push_front(HPX_MOVE(rest));
             }
 
             static std_input_reader& get()
@@ -133,6 +143,7 @@ namespace hpx::components::process::detail {
             {
                 std::mutex mtx;
                 std::deque<std::string> lines;
+                std::size_t on_loan = 0;
                 bool reading = false;
                 bool at_end = false;
             };
@@ -198,12 +209,15 @@ namespace hpx::components::process::detail {
     // Runs on the locality that called execute: the next line of its
     // standard input (with its line end, if it has one), none at its end,
     // and an empty string if no line came within longest_input_wait (a line
-    // is never empty: an empty line is its line end).
-    std::optional<std::string> read_std_input()
+    // is never empty: an empty line is its line end). The asking forwarding
+    // says whether it delivered the line it took before (which settles it).
+    std::optional<std::string> read_std_input(bool delivered)
     {
         auto const deadline =
             std::chrono::steady_clock::now() + longest_input_wait;
         std_input_reader& reader = std_input_reader::get();
+        if (delivered)
+            reader.settle({});
         backoff wait;
         while (true)
         {
@@ -223,12 +237,13 @@ namespace hpx::components::process::detail {
         }
     }
 
-    // Runs on the locality that called execute: what read_std_input gave a
-    // child that could no longer take it (it has gone), first in line again
-    // for the next child.
+    // Runs on the locality that called execute: settles the line
+    // read_std_input gave a forwarding that asks for no further line. What
+    // its child could no longer take (it has gone) is first in line again
+    // for the next child; nothing is left of a delivered line.
     void unread_std_input(std::string const& rest)
     {
-        std_input_reader::get().give_back(rest);
+        std_input_reader::get().settle(rest);
     }
 }    // namespace hpx::components::process::detail
 
@@ -569,12 +584,16 @@ namespace hpx::components::process::detail {
             try
             {
                 // the calling locality answers within longest_input_wait,
-                // with a line, with none yet, or with the end of its input
+                // with a line, with none yet, or with the end of its input;
+                // a line taken is settled with the next request, or else
+                // before the forwarding ends
+                bool delivered = false;
                 while (!child_gone(sink, child))
                 {
                     std::optional<std::string> const line =
                         hpx::sync<hpx_components_process_read_std_input_action>(
-                            caller);
+                            caller, delivered);
+                    delivered = false;
                     if (!line)
                         break;
                     if (line->empty())
@@ -590,6 +609,12 @@ namespace hpx::components::process::detail {
                             caller, line->substr(written));
                         break;
                     }
+                    delivered = true;
+                }
+                if (delivered)
+                {
+                    hpx::sync<hpx_components_process_unread_std_input_action>(
+                        caller, std::string());
                 }
             }
             catch (...)    // NOLINT(bugprone-empty-catch)

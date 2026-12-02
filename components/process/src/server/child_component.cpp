@@ -5,6 +5,8 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/config.hpp>
+#include <hpx/modules/async_combinators.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/runtime_local.hpp>
 
 #include <hpx/components/process/child.hpp>
@@ -12,7 +14,6 @@
 
 #include <hpx/modules/process_local.hpp>
 
-#include <exception>
 #include <functional>
 #include <utility>
 #include <vector>
@@ -26,6 +27,23 @@ HPX_REGISTER_ACTION(
     hpx_components_process_server_child_wait_for_exit)
 
 namespace hpx::components::process::server {
+
+    hpx::shared_future<void> child::all_forwarded(
+        std::vector<hpx::future<void>>&& forwardings)
+    {
+        return hpx::when_all(HPX_MOVE(forwardings))
+            .then(hpx::launch::sync,
+                [](hpx::future<std::vector<hpx::future<void>>> all) {
+                    std::vector<hpx::future<void>> ended = all.get();
+                    for (auto& forwarding : ended)
+                    {
+                        // the first error is reported
+                        if (forwarding.has_exception())
+                            forwarding.get();
+                    }
+                })
+            .share();
+    }
 
     void child::terminate()
     {
@@ -44,27 +62,8 @@ namespace hpx::components::process::server {
         }).get();
 
         // all of the child's redirected output has been written once its
-        // forwardings have ended (at the end of their pipes): each is waited
-        // for, also after another one failed, and the first error is
-        // reported then
-        std::vector<hpx::future<void>> forwardings = HPX_MOVE(forwarding_);
-        forwarding_.clear();
-
-        std::exception_ptr first_error;
-        for (auto& forwarding : forwardings)
-        {
-            try
-            {
-                forwarding.get();
-            }
-            catch (...)
-            {
-                if (!first_error)
-                    first_error = std::current_exception();
-            }
-        }
-        if (first_error)
-            std::rethrow_exception(first_error);
+        // forwardings have ended (at the end of their pipes)
+        forwarded_.get();
 
         return exit_code;
     }
