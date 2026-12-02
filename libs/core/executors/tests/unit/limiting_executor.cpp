@@ -241,7 +241,23 @@ void test_lower_threshold_zero()
 // elements it hasn't started yet. The tasks in flight counted for them are
 // released once the launch is done, so that wait_all(), a follow-up task,
 // and the destructor don't wait for them forever.
-void test_bulk_exception()
+//
+// With all processing units, the other workers may have run all remaining
+// elements before the exception is seen. With a single processing unit, one
+// worker runs the elements in turn and drops the ones left after the first
+// one throws, so some elements are certainly skipped.
+hpx::execution::parallel_executor make_base_executor(std::size_t num_cores)
+{
+    hpx::execution::parallel_executor base;
+    if (num_cores == 0)
+    {
+        return base;
+    }
+    return hpx::execution::experimental::with_processing_units_count(
+        base, num_cores);
+}
+
+void test_bulk_exception(std::size_t const num_cores)
 {
     std::size_t const size = 20;
 
@@ -249,7 +265,7 @@ void test_bulk_exception()
     {
         std::atomic<std::size_t> ran{0};
         {
-            hpx::execution::parallel_executor base;
+            auto base = make_base_executor(num_cores);
             limiting_parallel_executor exec(base, 1, 100);
 
             std::vector<int> const shape(size, 1);
@@ -296,8 +312,13 @@ void test_bulk_exception()
                 }
             }(futures);
             HPX_TEST(caught);
-            std::cout << "bulk_async_execute: " << ran.load() << " of " << size
+            std::cout << "bulk_async_execute (" << num_cores
+                      << " cores): " << ran.load() << " of " << size
                       << " elements ran\n";
+            if (num_cores == 1)
+            {
+                HPX_TEST_LT(ran.load(), size);
+            }
 
             exec.wait_all();
             test_follow_up_task(exec);
@@ -309,7 +330,7 @@ void test_bulk_exception()
     {
         std::atomic<std::size_t> ran{0};
         {
-            hpx::execution::parallel_executor base;
+            auto base = make_base_executor(num_cores);
             limiting_parallel_executor exec(base, 1, 100);
 
             std::vector<int> const shape(size, 1);
@@ -335,8 +356,13 @@ void test_bulk_exception()
                     std::string::npos;
             }
             HPX_TEST(caught);
-            std::cout << "bulk_then_execute: " << ran.load() << " of " << size
+            std::cout << "bulk_then_execute (" << num_cores
+                      << " cores): " << ran.load() << " of " << size
                       << " elements ran\n";
+            if (num_cores == 1)
+            {
+                HPX_TEST_LT(ran.load(), size);
+            }
 
             exec.wait_all();
             test_follow_up_task(exec);
@@ -346,12 +372,54 @@ void test_bulk_exception()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// The future of a bulk launch holds a copy of the function the limiting
+// executor wraps around the elements. A completed launch has nothing left to
+// release when that copy goes away, so the future may outlive the executor.
+void test_bulk_future_outlives_executor()
+{
+    std::size_t const size = 20;
+    std::atomic<std::size_t> ran{0};
+
+    hpx::future<void> then_result;
+    {
+        std::vector<int> const shape(size, 1);
+        hpx::execution::parallel_executor base;
+
+        // bulk_async_execute returns one future or one per element
+        auto async_result = [&] {
+            limiting_parallel_executor exec(base, 1, 100);
+            auto futures = hpx::parallel::execution::bulk_async_execute(
+                exec, [&ran](int i) { ran += static_cast<std::size_t>(i); },
+                shape);
+            hpx::wait_all(futures);
+
+            hpx::shared_future<void> predecessor = hpx::make_ready_future();
+            then_result = hpx::parallel::execution::bulk_then_execute(
+                exec,
+                [&ran](int i, hpx::shared_future<void> const&) {
+                    ran += static_cast<std::size_t>(i);
+                },
+                shape, predecessor);
+            then_result.wait();
+
+            return futures;
+        }();    // the executor is destroyed here, the futures are not
+
+        HPX_TEST_EQ(ran.load(), 2 * size);
+    }    // the futures of bulk_async_execute are destroyed here
+    HPX_TEST(then_result.is_ready());
+    then_result.get();
+}    // the future of bulk_then_execute is destroyed here
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
     test_limit();
     test_bulk();
     test_lower_threshold_zero();
-    test_bulk_exception();
+    test_bulk_exception(0);
+    test_bulk_exception(1);
+    test_bulk_future_outlives_executor();
 
     return hpx::local::finalize();
 }
