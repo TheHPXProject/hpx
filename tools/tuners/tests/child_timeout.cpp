@@ -9,7 +9,11 @@
 // process it left running in the background keeps the output pipe open, so
 // the parent would wait for it too if only the command were stopped), its
 // lines up to then are kept, and it reports exit code 124; a command that
-// ends in time keeps its own exit code. The test doesn't start the runtime.
+// ends in time keeps its own exit code. A command whose lines can't be taken
+// (on_line throws) is stopped too, also without a limit and when it ignores
+// SIGTERM. On POSIX systems (where setsid exists), a process that left the
+// command's process group and goes on writing doesn't keep the output's
+// collection from ending after the stop. The test doesn't start the runtime.
 
 #include <hpx/modules/testing.hpp>
 
@@ -17,7 +21,9 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -36,6 +42,23 @@ namespace {
         "echo hpx_tune_timeout:started; sleep 60 & sleep 60";
     std::string const short_command = "echo hpx_tune_timeout:done; exit 3";
 #endif
+
+    // writes a prefixed line and then waits for 15 seconds, ignoring
+    // SIGTERM (on POSIX systems)
+#if defined(_WIN32)
+    std::string const stubborn_command =
+        "echo hpx_tune_timeout:line& ping -n 16 127.0.0.1";
+#else
+    std::string const stubborn_command =
+        "trap '' TERM; echo hpx_tune_timeout:line; sleep 15";
+#endif
+
+    double seconds_since(std::chrono::steady_clock::time_point start)
+    {
+        return std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - start)
+            .count();
+    }
 }    // namespace
 
 int main()
@@ -77,6 +100,47 @@ int main()
         HPX_TEST(!out.timed_out);
         HPX_TEST_EQ(out.exit_code, 3);
     }
+
+    {
+        // on_line throws, without a limit: the command is stopped (killed,
+        // as it ignores SIGTERM) and reaped before the exception goes on
+        auto const start = clock::now();
+        bool thrown = false;
+        try
+        {
+            hpx_tune::run_command(
+                stubborn_command, "timeout", [](std::string const&) {
+                    throw std::runtime_error("on_line failed");
+                });
+        }
+        catch (std::runtime_error const&)
+        {
+            thrown = true;
+        }
+        double const took = seconds_since(start);
+        std::cout << "a failed on_line ended the command after " << took
+                  << " s\n";
+        HPX_TEST(thrown);
+        HPX_TEST_LT(took, 10.0);
+    }
+
+#if !defined(_WIN32)
+    if (std::system("command -v setsid > /dev/null 2>&1") == 0)
+    {
+        // a process in a session of its own goes on writing into the
+        // output; the collection ends after the stop and the grace period
+        auto const start = clock::now();
+        hpx_tune::child_output const out = hpx_tune::run_command(
+            "setsid sh -c 'while :; do echo hpx_tune_timeout:more; "
+            "sleep 0.05; done' & sleep 60",
+            "timeout", {}, std::chrono::seconds(2));
+        double const took = seconds_since(start);
+        std::cout << "the output of an escaped writer was taken after " << took
+                  << " s\n";
+        HPX_TEST(out.timed_out);
+        HPX_TEST_LT(took, 40.0);
+    }
+#endif
 
     return hpx::util::report_errors();
 }

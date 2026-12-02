@@ -490,11 +490,12 @@ by placement and parcelport, is for information.
      * The seconds after which a child and everything it started is stopped
        (``600`` by default, ``0`` for never). On POSIX systems the child's
        process group gets ``SIGTERM``, and ``SIGKILL`` 10 seconds later if
-       anything of it still runs; on Windows the job object the child runs
-       in is terminated (a child that can't be put into a job object, for
-       instance because the tool runs in a job that forbids it, fails). Ten
-       seconds after that the child's output is taken as it is, even if a
-       process that left its process group still holds it open.
+       anything of it still runs; the child's output is then taken as it is,
+       even if a process that left the group still holds it open or writes
+       to it. On Windows the job object the child runs in is terminated,
+       which ends everything the child started at once (a child that can't
+       be put into a job object, for instance because the tool runs in a job
+       that forbids it, fails).
    * * ``--hpxrun``
      * The ``hpxrun.py`` that starts the localities of a child. The default
        is the one of the build tree or of the installation.

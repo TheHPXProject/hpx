@@ -121,12 +121,12 @@ namespace hpx_tune {
                 std::ptrdiff_t const n = read_some(out, buffer, sizeof(buffer));
                 if (n == 0)
                     break;
+                // also checked while data comes: a process that left the
+                // child's process group may go on writing
+                if (give_up())
+                    break;
                 if (n < 0)
-                {
-                    if (give_up())
-                        break;
                     continue;
-                }
                 for (std::ptrdiff_t i = 0; i != n; ++i)
                 {
                     if (buffer[i] == '\n')
@@ -255,11 +255,11 @@ namespace hpx_tune {
                 return hpx::process::on_CreateProcess_success([this](auto& e) {
                     if (job_ == nullptr)
                         return;
-                    if (::AssignProcessToJobObject(job_, e.proc_info.hProcess))
-                    {
-                        ::ResumeThread(e.proc_info.hThread);
-                    }
-                    else
+                    // a child that can't be put into the job or can't be
+                    // resumed is ended (and the launch fails)
+                    if (!::AssignProcessToJobObject(
+                            job_, e.proc_info.hProcess) ||
+                        ::ResumeThread(e.proc_info.hThread) == DWORD(-1))
                     {
                         not_contained_ = true;
                         ::TerminateProcess(e.proc_info.hProcess, 1);
@@ -298,7 +298,7 @@ namespace hpx_tune {
                 return true;
             }
 
-            void kill() const {}
+            void kill(hpx::process::child const&) const {}
 #else
             // the initializers of hpx::process::execute that make the child
             // the leader of a process group (both the child and the parent
@@ -361,10 +361,11 @@ namespace hpx_tune {
                 return pid_ <= 0 || (::kill(-pid_, 0) == -1 && errno == ESRCH);
             }
 
-            void kill() const
+            // SIGKILL to the child's process group (to the child alone if
+            // there is no group)
+            void kill(hpx::process::child const& child) const
             {
-                if (pid_ > 0)
-                    ::kill(-pid_, SIGKILL);
+                signal(child, SIGKILL);
             }
 
         private:
@@ -420,7 +421,7 @@ namespace hpx_tune {
                         std::this_thread::sleep_for(poll);
                     }
                     if (!tree.stopped_all())
-                        tree.kill();
+                        tree.kill(child);
 
                     // what still holds the pipe left the process group:
                     // the output is taken as it is
@@ -545,7 +546,7 @@ namespace hpx_tune {
             {
                 // the supervision failed: the child is stopped and reaped
                 tree.stop(*child);
-                tree.kill();
+                tree.kill(*child);
                 wait_for_child();
                 throw;
             }
