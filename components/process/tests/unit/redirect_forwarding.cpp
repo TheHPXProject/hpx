@@ -10,6 +10,8 @@
 //
 // - output larger than a pipe holds arrives completely and in order, and
 //   waiting for the child's exit returns after all of it has arrived;
+// - two overlapping waits for a child's exit both get its exit code, each
+//   after all of its output has arrived;
 // - a child that exits without reading its input ends while the read of this
 //   locality's standard input still waits; its exit code and its output are
 //   kept;
@@ -40,6 +42,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstring>
+#include <initializer_list>
 #include <iostream>
 #include <string>
 #include <utility>
@@ -145,6 +148,42 @@ namespace {
         std::string const expected = bulk_text();
         HPX_TEST_EQ(received.size(), expected.size());
         HPX_TEST(received == expected);
+    }
+
+    void test_overlapping_waits()
+    {
+        // two waits for the same child: both get its exit code, and each
+        // returns only after all of its output has been forwarded
+        redirect_test::collecting_buffer output;
+        std::string const expected = bulk_text();
+        {
+            redirect_test::swap_buffer const out(std::cout, &output);
+            process::child c =
+                process::execute(child_locality(), process::run_exe(exe_path),
+                    process::set_args(
+                        std::vector<std::string>{exe_path, bulk_option}),
+                    process::redirect_stdout(), process::inherit_env(),
+                    process::throw_on_error());
+            c.wait();
+
+            hpx::future<int> first = c.wait_for_exit();
+            hpx::future<int> second = c.wait_for_exit();
+            for (hpx::future<int>* wait : {&first, &second})
+            {
+                if (wait->wait_for(std::chrono::seconds(60)) ==
+                    hpx::future_status::timeout)
+                {
+                    HPX_TEST(false);
+                    redirect_test::exit_code_within(c, std::chrono::seconds(0));
+                    return;
+                }
+                // the output was complete when this wait returned
+                std::size_t const received =
+                    redirect_test::without_cr(output.text()).size();
+                HPX_TEST_EQ(wait->get(), 0);
+                HPX_TEST_EQ(received, expected.size());
+            }
+        }
     }
 
     void test_exit_without_reading_input()
@@ -303,6 +342,7 @@ int hpx_main()
     std::cin.rdbuf(&input);
 
     test_bulk_output();
+    test_overlapping_waits();
     test_exit_without_reading_input();
     test_line_kept_for_next_child();
     test_terminate_while_waiting_for_input();

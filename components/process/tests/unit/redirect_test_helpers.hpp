@@ -14,6 +14,8 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdlib>
+#include <iostream>
 #include <mutex>
 #include <optional>
 #include <streambuf>
@@ -96,8 +98,16 @@ namespace redirect_test {
         if (code.wait_for(limit) == hpx::future_status::timeout)
         {
             c.terminate(hpx::launch::sync);
-            // (the test fails anyway: the outcome doesn't matter)
-            (void) code.wait_for(std::chrono::seconds(10));
+            if (code.wait_for(std::chrono::seconds(10)) ==
+                hpx::future_status::timeout)
+            {
+                // the forwarding still runs and may write into the
+                // caller's buffers: the test ends here, without unwinding
+                std::cerr << "a terminated child's output is still being "
+                             "forwarded\n"
+                          << std::flush;
+                std::abort();
+            }
             return std::nullopt;
         }
         return code.get();

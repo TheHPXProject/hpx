@@ -21,6 +21,7 @@
 #include <deque>
 #include <exception>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -382,9 +383,12 @@ namespace hpx::components::process::detail {
         std::ptrdiff_t write_some(pipe_handle h, char const* p, std::size_t n)
         {
 #if defined(HPX_WINDOWS)
-            // the pipe end is in PIPE_NOWAIT mode (see forward_input)
+            // the pipe end is in PIPE_NOWAIT mode (see forward_input); a
+            // request fits into a DWORD (the caller writes the rest)
+            DWORD const request = static_cast<DWORD>((std::min) (n,
+                std::size_t((std::numeric_limits<DWORD>::max)())));
             DWORD written = 0;
-            if (!::WriteFile(h, p, static_cast<DWORD>(n), &written, nullptr))
+            if (!::WriteFile(h, p, request, &written, nullptr))
                 return -1;
             return static_cast<std::ptrdiff_t>(written);
 #else
