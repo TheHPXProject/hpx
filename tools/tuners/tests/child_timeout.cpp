@@ -7,8 +7,8 @@
 // The time limit of hpx_tune's children (run_command, run_program): a command
 // that runs longer than its limit is stopped together with what it started (a
 // process it left running in the background keeps the output pipe open, so
-// the parent would wait for it too if only the command were stopped), its
-// lines up to then are kept, and it reports exit code 124; a command that
+// the parent would wait for it too if only the command were stopped; another
+// would write a file if it ran on), its lines up to then are kept, and it reports exit code 124; a command that
 // ends in time keeps its own exit code. A command whose lines can't be taken
 // (on_line throws) is stopped too, also without a limit and when it ignores
 // SIGTERM. On POSIX systems (where setsid exists), a process that left the
@@ -22,23 +22,34 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
 
-    // writes a prefixed line, starts a process in the background and waits
-    // in the foreground, both for about a minute (cmd.exe: ping, as it has no
+    // written by a background process of long_command 4 seconds after its
+    // start, unless it was stopped (in the test's working directory)
+    char const* const marker = "hpx_tune_child_timeout.marker";
+
+    // writes a prefixed line, starts a process in the background that waits
+    // for about a minute and one that writes the marker after 4 seconds, and
+    // waits in the foreground for about a minute (cmd.exe: ping, as it has no
     // sleep)
 #if defined(_WIN32)
     std::string const long_command =
         "echo hpx_tune_timeout:started& "
+        "start /b cmd /c \"ping -n 5 127.0.0.1 > nul & "
+        "echo x> hpx_tune_child_timeout.marker\"& "
         "start /b ping -n 61 127.0.0.1& ping -n 61 127.0.0.1";
     std::string const short_command = "echo hpx_tune_timeout:done& exit 3";
 #else
     std::string const long_command =
-        "echo hpx_tune_timeout:started; sleep 60 & sleep 60";
+        "echo hpx_tune_timeout:started; "
+        "(sleep 4; echo x > hpx_tune_child_timeout.marker) & "
+        "sleep 60 & sleep 60";
     std::string const short_command = "echo hpx_tune_timeout:done; exit 3";
 #endif
 
@@ -70,6 +81,7 @@ int main()
     using clock = std::chrono::steady_clock;
 
     {
+        std::filesystem::remove(marker);
         auto const start = clock::now();
         hpx_tune::child_output const out = hpx_tune::run_command(
             long_command, "timeout", {}, std::chrono::seconds(2));
@@ -88,6 +100,13 @@ int main()
         // until it exits, and without the pipe's end the collection would
         // only end after the grace period of 10 seconds
         HPX_TEST_LT(took, 10.0);
+
+        // and the background processes were stopped: the marker isn't
+        // written after the time it would have been
+        std::this_thread::sleep_for(std::chrono::seconds(6) -
+            std::chrono::duration_cast<std::chrono::seconds>(
+                clock::now() - start));
+        HPX_TEST(!std::filesystem::exists(marker));
     }
 
     {

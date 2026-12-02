@@ -301,12 +301,21 @@ namespace hpx_tune {
                         child.process_handle(), timed_out_exit_code);
             }
 
-            // whether anything of it may still run after stop
+            // whether nothing of it runs any more (a job's processes end
+            // shortly after it was terminated; without a job only the child
+            // was stopped, and the wait for it tells)
             bool stopped_all() const
             {
-                return true;
+                if (job_ == nullptr)
+                    return true;
+                JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info = {};
+                return !::QueryInformationJobObject(job_,
+                           JobObjectBasicAccountingInformation, &info,
+                           sizeof(info), nullptr) ||
+                    info.ActiveProcesses == 0;
             }
 
+            // a terminated job ends all of its processes
             void kill(hpx::process::child const&) const {}
 #else
             // the initializers of hpx::process::execute that make the child
@@ -425,12 +434,20 @@ namespace hpx_tune {
                     }
                     tree.stop(child);
 
+                    // The grace period ends early once the output has been
+                    // collected and the child reaped (finish): what is left
+                    // of the group then are processes that closed their
+                    // output, or exited ones nobody has reaped yet (in a
+                    // container whose first process doesn't reap them),
+                    // and the SIGKILL below ends the former at once.
                     constexpr auto grace = std::chrono::seconds(10);
                     constexpr auto poll = std::chrono::milliseconds(100);
                     for (auto waited = std::chrono::milliseconds(0);
                         waited < grace && !tree.stopped_all(); waited += poll)
                     {
-                        std::this_thread::sleep_for(poll);
+                        std::unique_lock<std::mutex> lock(mtx_);
+                        if (cv_.wait_for(lock, poll, [this] { return done_; }))
+                            break;
                     }
                     if (!tree.stopped_all())
                         tree.kill(child);
