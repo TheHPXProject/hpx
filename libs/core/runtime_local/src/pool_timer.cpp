@@ -129,7 +129,7 @@ namespace hpx::util::detail {
         hpx::chrono::steady_duration const& time_duration, bool /* evaluate_ */)
     {
         std::unique_lock<mutex_type> l(mtx_);
-        if (is_terminated_)
+        if (is_terminated_ || timer_ == nullptr)
             return false;
 
         if (!is_started_)
@@ -155,7 +155,8 @@ namespace hpx::util::detail {
                 }
             }
 
-            if (is_terminated_ || timer_ == nullptr)
+            if (generation != generation_ || is_terminated_ ||
+                timer_ == nullptr)
                 return false;
 
             HPX_ASSERT(timer_ != nullptr);

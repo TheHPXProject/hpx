@@ -16,6 +16,7 @@ set(tests
 
 set(pool_timer_PARAMETERS
     THREADS_PER_LOCALITY 4
+    TIMEOUT 60
     ARGS --hpx:ini=hpx.threadpools.timer_pool_size=1
 )
 set(thread_mapper_PARAMETERS THREADS_PER_LOCALITY 4)
