@@ -78,6 +78,19 @@ if(HPX_WITH_DEVICE_CONDUIT_UCX)
     RUN_SERIAL
   )
 
+  # with the fast path on: the parcels with large host chunks must still move
+  # them through the conduit (only parcelports that send immediately use it)
+  add_hpx_unit_test(
+    "modules.device_conduit_ucx" host_chunks_fast_path
+    EXECUTABLE host_chunks
+    PSEUDO_DEPS_NAME host_chunks
+    LOCALITIES 2
+    THREADS_PER_LOCALITY 4
+    PARCELPORTS mpi lci lcw
+    RUN_SERIAL
+    ARGS --hpx:ini=hpx.parcel.fast_path!=1 --hpx:ini=hpx.parcel.mpi.sendimm!=1
+  )
+
   # host chunks through the conduit by destination class (the localities of the
   # test on one node): on for the same node, off for other nodes, and the other
   # way round

@@ -1888,6 +1888,30 @@ struct hpx::traits::get_task_time<
     }
 };
 
+template <typename ExPolicy, typename F, typename S, typename Tuple>
+struct hpx::traits::get_task_bytes<
+    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
+{
+    [[nodiscard]] static constexpr std::size_t call(
+        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
+            f) noexcept
+    {
+        return get_task_bytes<std::decay_t<F>>::call(f.f_);
+    }
+};
+
+template <typename ExPolicy, typename F, typename S, typename Tuple>
+struct hpx::traits::get_task_bytes_factor<
+    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
+{
+    [[nodiscard]] static constexpr float call(
+        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
+            f) noexcept
+    {
+        return get_task_bytes_factor<std::decay_t<F>>::call(f.f_);
+    }
+};
+
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
 namespace hpx::traits {
 

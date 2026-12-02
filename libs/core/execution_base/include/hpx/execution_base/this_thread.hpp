@@ -11,13 +11,13 @@
 #include <hpx/execution_base/agent_base.hpp>
 #include <hpx/execution_base/agent_ref.hpp>
 #include <hpx/execution_base/sender.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/type_support.hpp>
 
 #ifdef HPX_HAVE_SPINLOCK_DEADLOCK_DETECTION
 #include <hpx/execution_base/detail/spinlock_deadlock_detection.hpp>
-#include <hpx/modules/errors.hpp>
 #endif
 
 #include <chrono>
@@ -119,12 +119,18 @@ namespace hpx::util {
         }
     }    // namespace detail
 
-    HPX_CXX_CORE_EXPORT template <bool AllowTimedSuspension, typename Predicate>
+    // yield_while<Yield> never suspends the calling thread: with Yield it
+    // spins and then yields, without it only spins. It is for the waits of
+    // locks, which may be held together with other locks, and of the timer
+    // code itself. yield_while(predicate, name, true) below also suspends the
+    // calling thread for a short time after a few rounds of yielding (see
+    // detail::yield_while_suspending).
+    HPX_CXX_CORE_EXPORT template <bool Yield, typename Predicate>
     void yield_while(Predicate&& predicate, char const* thread_name = nullptr)
     {
         for (std::size_t k = 0; predicate(); ++k)
         {
-            if constexpr (AllowTimedSuspension)
+            if constexpr (Yield)
             {
                 detail::yield_k(k, thread_name);
             }
@@ -135,13 +141,68 @@ namespace hpx::util {
         }
     }
 
+    namespace detail {
+
+        // The number of rounds yield_while yields before it suspends for a
+        // short time, and the time it suspends for each round after that.
+        inline constexpr std::size_t yield_while_suspend_after = 64;
+        inline constexpr std::chrono::microseconds yield_while_suspend_time{
+            100};
+
+        // An HPX thread that only yields goes back into its queue right away
+        // (execution_agent::yield_k never suspends): a thread with a lower
+        // priority on the same core doesn't run meanwhile, and the predicate
+        // may wait for just that thread. After a few rounds this suspends the
+        // calling thread for a short time instead (an OS thread sleeps). As
+        // with an aborted yield, an aborted suspension throws yield_aborted.
+        HPX_CXX_CORE_EXPORT template <typename Predicate>
+        void yield_while_suspending(
+            Predicate&& predicate, char const* thread_name)
+        {
+            for (std::size_t k = 0; predicate(); ++k)
+            {
+                if (k < yield_while_suspend_after)
+                {
+                    detail::yield_k(k, thread_name);
+                }
+                else
+                {
+#ifdef HPX_HAVE_SPINLOCK_DEADLOCK_DETECTION
+                    if (get_spinlock_break_on_deadlock_enabled() &&
+                        k > get_spinlock_deadlock_detection_limit())
+                    {
+                        HPX_THROW_EXCEPTION(hpx::error::deadlock, thread_name,
+                            "possible deadlock detected");
+                    }
+#endif
+                    // an aborted suspension ends the wait as an aborted
+                    // yield does (execution_agent::do_yield)
+                    char const* const desc =
+                        thread_name ? thread_name : "hpx::util::yield_while";
+                    if (hpx::execution_base::this_thread::agent().sleep_for(
+                            yield_while_suspend_time,
+                            hpx::move_only_function<bool()>{},
+                            desc) == hpx::threads::thread_restart_state::abort)
+                    {
+                        HPX_THROW_EXCEPTION(hpx::error::yield_aborted, desc,
+                            "the waiting thread was aborted while suspended");
+                    }
+                }
+            }
+        }
+    }    // namespace detail
+
+    // With allow_timed_suspension the calling thread suspends for a short
+    // time after a few rounds of yielding (see detail::yield_while_suspending),
+    // otherwise it only spins (yield_while<false>).
     HPX_CXX_CORE_EXPORT template <typename Predicate>
     void yield_while(Predicate&& predicate, char const* thread_name = nullptr,
         bool allow_timed_suspension = true)
     {
         if (allow_timed_suspension)
         {
-            yield_while<true>(HPX_FORWARD(Predicate, predicate), thread_name);
+            detail::yield_while_suspending(
+                HPX_FORWARD(Predicate, predicate), thread_name);
         }
         else
         {

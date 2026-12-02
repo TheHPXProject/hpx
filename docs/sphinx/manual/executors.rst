@@ -846,6 +846,17 @@ than its bytes multiplies them by a factor measured on one core: 1.5 for
 decide what to do with an element, a branch that mispredicts on unordered
 data). Consecutive loops over the same data are then sized alike. Logical operations, ``std::divides`` and ``std::modulus`` stay nano.
 
+How fast a core moves data depends on where the data is. With the entries
+``copy_bytes_per_ns_l1`` to ``copy_bytes_per_ns_memory`` of
+``hpx.task_size_chunk_size`` (see :ref:`ini_hpx_task_size_chunk_size`),
+``task_size_chunk_size`` takes the rate from the loop's footprint: the rate of
+the last cache (``hpx::threads::topology::get_cache_info``) if the whole
+loop's data fits it, else that of memory, whatever cores the loop runs on. The
+caches a core has to itself hold its share of the data only if the same core
+touched it last, so their rates are not used. A time given with
+``hpx::timed_task`` is used as it is. ``hpx_tune`` measures these rates for a
+machine (see :ref:`hpx_tune_memory`).
+
 By default, ``task_size_chunk_size`` makes chunks of at least 2.5
 microseconds and gives each core 8 of them. Values given to its
 constructor replace these defaults for one loop, the configuration entries
@@ -859,16 +870,19 @@ the form of these configuration entries.
 The default minimal run time suits ``parallel_executor``, which starts a task
 and a future for each chunk. An executor that starts chunks with less
 overhead can ask for a minimal run time of its own
-(``hpx::execution::experimental::get_min_chunk_time``), which replaces the
+(``hpx::execution::experimental::get_chunking_costs``, which also gives what
+running a loop on more cores costs on the executor), which replaces the
 default for its loops (a value given to the constructor still wins). The
 executors of |hpx| ask for the value configured with
 ``hpx.task_size_chunk_size.<executor>.min_chunk_time_us``, or for one number
 of worker threads with
 ``hpx.task_size_chunk_size.<executor>.<pool size>.min_chunk_time_us``, where
 ``<executor>`` is ``parallel`` for ``parallel_executor``, ``fork_join`` for
-``fork_join_executor``, ``suspending_fork_join`` for
-``suspending_fork_join_executor`` and ``shared_suspending_fork_join`` for
-``shared_suspending_fork_join_executor``:
+``fork_join_executor`` and ``suspending_fork_join`` for
+``suspending_fork_join_executor`` and
+``shared_suspending_fork_join_executor`` (which asks the
+``parallel_executor`` it runs a loop through while its shared instance runs
+another one):
 
 .. code-block:: ini
 
@@ -878,8 +892,10 @@ of worker threads with
    [hpx.task_size_chunk_size.fork_join.32]
    min_chunk_time_us = 0.8
 
-Without such an entry, the executor's loops use the default. These entries
-are not predefined, so on the command line (``--hpx:ini``) they need a ``!``
+Without such an entry, the executor's loops use the default. ``hpx_tune``
+measures these values, and the costs of a core and of starting the cores, for
+each executor and pool size of a machine (see :ref:`hpx_tune_chunk`). These
+entries are not predefined, so on the command line (``--hpx:ini``) they need a ``!``
 after the key, for instance
 ``--hpx:ini=hpx.task_size_chunk_size.fork_join.min_chunk_time_us!=0.5``.
 

@@ -551,21 +551,26 @@ namespace hpx::execution {
             return this->get_first_core();
         }
 
-        // the minimal run time of a chunk configured for this executor
-        // (hpx.task_size_chunk_size.parallel), or the default one
-        [[nodiscard]] std::chrono::nanoseconds query(
-            experimental::get_min_chunk_time_t) const noexcept
+        // the minimal run time of a chunk and what more than one core costs
+        // on this executor (hpx.task_size_chunk_size.parallel), or the
+        // defaults
+        [[nodiscard]] experimental::chunking_costs query(
+            experimental::get_chunking_costs_t) const noexcept
         {
             try
             {
-                return experimental::detail::get_executor_min_chunk_time(
-                    "parallel", this->get_num_cores());
+                // the composition of the pool only if values for one are
+                // configured: the mask is built on every call
+                return experimental::detail::has_executor_compositions() ?
+                    experimental::detail::get_executor_chunking_costs(
+                        "parallel", this->pu_mask()) :
+                    experimental::detail::get_executor_chunking_costs(
+                        "parallel", this->get_num_cores());
             }
             catch (...)
             {
                 // the runtime isn't running
-                return experimental::detail::get_task_size_chunk_size_defaults()
-                    .min_chunk_time;
+                return experimental::detail::get_default_chunking_costs();
             }
         }
 
@@ -896,21 +901,26 @@ namespace hpx::execution {
             return this->get_first_core();
         }
 
-        // the minimal run time of a chunk configured for this executor
-        // (hpx.task_size_chunk_size.parallel), or the default one
-        [[nodiscard]] std::chrono::nanoseconds query(
-            experimental::get_min_chunk_time_t) const noexcept
+        // the minimal run time of a chunk and what more than one core costs
+        // on this executor (hpx.task_size_chunk_size.parallel), or the
+        // defaults
+        [[nodiscard]] experimental::chunking_costs query(
+            experimental::get_chunking_costs_t) const noexcept
         {
             try
             {
-                return experimental::detail::get_executor_min_chunk_time(
-                    "parallel", this->get_num_cores());
+                // the composition of the pool only if values for one are
+                // configured: the mask is built on every call
+                return experimental::detail::has_executor_compositions() ?
+                    experimental::detail::get_executor_chunking_costs(
+                        "parallel", this->pu_mask()) :
+                    experimental::detail::get_executor_chunking_costs(
+                        "parallel", this->get_num_cores());
             }
             catch (...)
             {
                 // the runtime isn't running
-                return experimental::detail::get_task_size_chunk_size_defaults()
-                    .min_chunk_time;
+                return experimental::detail::get_default_chunking_costs();
             }
         }
 

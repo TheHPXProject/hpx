@@ -171,6 +171,7 @@ namespace hpx::util {
                 HPX_PP_EXPAND(HPX_IDLE_LOOP_COUNT_MAX)) "}",
             "max_busy_loop_count = ${HPX_MAX_BUSY_LOOP_COUNT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_BUSY_LOOP_COUNT_MAX)) "}",
+            "fast_idle_cap_time = ${HPX_FAST_IDLE_CAP_TIME:0}",
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
             "max_idle_backoff_time = "
             "${HPX_MAX_IDLE_BACKOFF_TIME:" HPX_PP_STRINGIZE(
@@ -286,6 +287,27 @@ namespace hpx::util {
             "free_pass_after_wake = "
             "${HPX_SCHEDULER_POLICY_FREE_PASS_AFTER_WAKE:1}",
 
+            // the entries of the "recording" tuner (see hpx.scheduler_tuner
+            // and hpx::threads::policies::file_recording_tuner): the ms
+            // between its rows, its file (empty: scheduler-tuning-<pool>.csv),
+            // and whether it writes the counts since the last row (deltas) or
+            // since the start (totals); record: if set, the rows of what the
+            // scheduler counted and what the selected tuner decided are
+            // written after each of its updates to <record>-<pool>.csv (see
+            // hpx::threads::policies::recorded); a tuner of its own adds
+            // entries here with a '!' after the key
+            // (hpx.scheduler_tuner.<key>!=<value>)
+            "[hpx.scheduler_tuner]",
+            "period = ${HPX_SCHEDULER_TUNER_PERIOD:100}",
+            "file = ${HPX_SCHEDULER_TUNER_FILE}",
+            "columns = ${HPX_SCHEDULER_TUNER_COLUMNS:deltas}",
+            "record = ${HPX_SCHEDULER_TUNER_RECORD}",
+
+            // the startup check of the fingerprint of tuned settings (see
+            // hpx_tune), registered so that --hpx:ini can turn it off
+            "[hpx.tuning]",
+            "check_fingerprint = 1",
+
             "[hpx.thread_queue]",
             "max_thread_count = ${HPX_THREAD_QUEUE_MAX_THREAD_COUNT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_THREAD_QUEUE_MAX_THREAD_COUNT)) "}",
@@ -332,6 +354,18 @@ namespace hpx::util {
             "chunks_per_core = ${HPX_TASK_SIZE_CHUNK_SIZE_CHUNKS_PER_CORE}",
             "copy_bytes_per_ns = "
             "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS}",
+            "copy_bytes_per_ns_l1 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L1}",
+            "copy_bytes_per_ns_l2 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L2}",
+            "copy_bytes_per_ns_l3 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L3}",
+            "copy_bytes_per_ns_memory = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_MEMORY}",
+            "min_iteration_time_ps = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_MIN_ITERATION_TIME_PS}",
+            "core_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CORE_COST_NS}",
+            "start_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_START_COST_NS}",
 
             "[hpx.commandline]",
             // enable aliasing
@@ -787,8 +821,6 @@ namespace hpx::util {
       , large_stacksize(HPX_LARGE_STACK_SIZE)
       , huge_stacksize(HPX_HUGE_STACK_SIZE)
       , need_to_call_pre_initialize(true)
-      , need_to_initialize_tolerate_node_faults(true)
-      , tolerate_node_faults_value(false)
 #if defined(__linux) || defined(linux) || defined(__linux__)
       , argv0(argv0_)
 #endif
@@ -1299,11 +1331,11 @@ namespace hpx::util {
 
     bool runtime_configuration::tolerate_node_faults()
     {
-        // ignore the benign data races around loading/setting the values from
-        // the booleans
-        if (!need_to_initialize_tolerate_node_faults)
+        std::uint8_t state =
+            tolerate_node_faults_.state.load(std::memory_order_acquire);
+        if (state != tolerate_node_faults_state::unknown)
         {
-            return tolerate_node_faults_value;
+            return state == tolerate_node_faults_state::enabled;
         }
 
         bool value = false;
@@ -1314,10 +1346,16 @@ namespace hpx::util {
             value = !entry.empty() && entry != "0";
         }
 
-        tolerate_node_faults_value = value;
-        need_to_initialize_tolerate_node_faults = false;
-
-        return value;
+        // store the configuration's value only if nothing was set meanwhile
+        // (tolerate_node_faults(bool) or another thread's first call)
+        if (tolerate_node_faults_.state.compare_exchange_strong(state,
+                value ? tolerate_node_faults_state::enabled :
+                        tolerate_node_faults_state::disabled,
+                std::memory_order_acq_rel, std::memory_order_acquire))
+        {
+            return value;
+        }
+        return state == tolerate_node_faults_state::enabled;
     }
 
     ///////////////////////////////////////////////////////////////////////////
