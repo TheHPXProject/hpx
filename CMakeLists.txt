@@ -355,8 +355,10 @@ hpx_option(
   ADVANCED
 )
 hpx_option(
-  HPX_WITH_CXX_MODULE_STD BOOL
-  "Enable 'import std;' for C++ module interface units (default: OFF)." OFF
+  HPX_WITH_CXX_MODULE_STD
+  BOOL
+  "Enable 'import std;' for C++ module interface units (experimental until all core modules are converted, default: OFF)."
+  OFF
   ADVANCED
 )
 if(HPX_WITH_CXX_MODULES)
