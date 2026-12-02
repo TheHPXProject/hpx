@@ -49,8 +49,11 @@
 #include <signal.h>
 #include <strings.h>
 
+// The SIGSEGV handler prints a stack trace, which took about 16 KB of the
+// alternate stack in a GCC debug build; MINSIGSTKSZ + 4096 can be less than
+// that. SIGSTKSZ is used instead if it is larger.
 #if !defined(SEGV_STACK_SIZE)
-#define SEGV_STACK_SIZE MINSIGSTKSZ + 4096
+#define SEGV_STACK_SIZE (static_cast<std::size_t>(64) * 1024)
 #endif
 
 #endif
@@ -103,17 +106,24 @@ namespace hpx::threads::coroutines {
         ucontext_t* uc_ctx = static_cast<ucontext_t*>(ctxptr);
         char* sigsegv_ptr = static_cast<char*>(infoptr->si_addr);
 
-        // https://www.gnu.org/software/libc/manual/html_node/Signal-Stack.html
-        //
-        char* stk_ptr = static_cast<char*>(uc_ctx->uc_stack.ss_sp);
+        // A stack overflow faults next to the stack pointer of the faulting
+        // code (a push, a call or a store into a new frame), wherever the frame
+        // ended up. uc_stack only describes the signal stack this handler runs
+        // on, and a large frame can skip past the coroutine's guard page.
+#if defined(__x86_64__)
+        auto const sp = uc_ctx->uc_mcontext.gregs[REG_RSP];
+#else
+        auto const sp = uc_ctx->uc_mcontext.gregs[REG_ESP];
+#endif
+        char* stk_ptr =
+            reinterpret_cast<char*>(static_cast<std::uintptr_t>(sp));
 
         std::ptrdiff_t addr_delta = (sigsegv_ptr > stk_ptr) ?
             (sigsegv_ptr - stk_ptr) :
             (stk_ptr - sigsegv_ptr);
 
-        // check the stack addresses, if they're < 10 apart, terminate program
-        // should filter segmentation faults caused by coroutine stack overflows
-        // from 'genuine' stack overflows
+        // faults that are not close to the stack pointer, like a null pointer
+        // dereference, are not reported as a stack overflow
         if (static_cast<size_t>(addr_delta) <
             coroutine_stackoverflow_addr_epsilon)
         {
@@ -500,14 +510,18 @@ namespace hpx::threads::coroutines::detail::lx {
                 {
                     void install() noexcept
                     {
-                        // allocated once per thread; after a failed valloc the
+                        // allocated once per thread; after a failed mapping the
                         // next context on this thread tries again
                         if (stack.ss_sp != nullptr)
                             return;
 
-                        stack.ss_sp = valloc(SEGV_STACK_SIZE);
+                        std::size_t size = SEGV_STACK_SIZE;
+                        if (size < static_cast<std::size_t>(SIGSTKSZ))
+                            size = static_cast<std::size_t>(SIGSTKSZ);
+                        stack.ss_sp =
+                            coroutines::detail::posix::alloc_signal_stack(size);
                         stack.ss_flags = 0;
-                        stack.ss_size = SEGV_STACK_SIZE;
+                        stack.ss_size = size;
                         if (stack.ss_sp != nullptr)
                             sigaltstack(&stack, nullptr);
                     }
@@ -523,7 +537,11 @@ namespace hpx::threads::coroutines::detail::lx {
                             if (sigaltstack(&disable, nullptr) != 0)
                                 return;
                         }
-                        std::free(stack.ss_sp);
+                        if (stack.ss_sp != nullptr)
+                        {
+                            coroutines::detail::posix::free_signal_stack(
+                                stack.ss_sp, stack.ss_size);
+                        }
                     }
 
                     stack_t stack{};
