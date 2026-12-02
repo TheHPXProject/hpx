@@ -1,4 +1,5 @@
 //  Copyright (c) 2022 Gregor Daiss
+//  Copyright (c) 2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -17,6 +18,7 @@
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/modules/concurrency.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/threading_base.hpp>
 
@@ -24,12 +26,15 @@
 #include <atomic>
 #include <cstddef>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <hpx/async_sycl/detail/sycl_event_callback.hpp>
+#include <hpx/async_sycl/sycl_polling_helper.hpp>
 #ifndef __SYCL_DEVICE_ONLY__
 
 namespace hpx { namespace sycl { namespace experimental { namespace detail {
@@ -54,8 +59,8 @@ namespace hpx { namespace sycl { namespace experimental { namespace detail {
     // This default queue serves the purpose of keeping the SYCL runtime alive
     // while the event polling is activated. Without it, each time we create a
     // temporary SYCL event might re-initialize the entire SYCL runtime at
-    // heavy cost (as observed with hipsycl) The optional will be set during
-    // the register_polling and will be reset during unregister_polling For
+    // heavy cost (as observed with hipsycl) The optional is set when polling
+    // is enabled (see ensure_polling) and reset when the runtime stops. For
     // hipsycl, it further serves the purpose of flushing the DAG, preventing
     // deadlocks from lazy kernel invocation.
     std::optional<::sycl::queue>& get_default_queue()
@@ -63,8 +68,8 @@ namespace hpx { namespace sycl { namespace experimental { namespace detail {
         static std::optional<::sycl::queue> default_queue;
         return default_queue;
     }
-    // Default queue is protected by this mutex un/register_polling need a
-    // unique_lock, however, for merely flushing the runtime dag, a shared_lock
+    // Default queue is protected by this mutex, setting and resetting it need
+    // a unique_lock, however, for merely flushing the runtime dag, a shared_lock
     // should suffice
     using sycl_default_queue_mutex_type = hpx::shared_mutex;
     sycl_default_queue_mutex_type& get_default_queue_mtx()
@@ -117,10 +122,6 @@ namespace hpx { namespace sycl { namespace experimental { namespace detail {
     /// Add event_callback into queue for checking
     void add_to_event_callback_queue(event_callback&& continuation)
     {
-        HPX_ASSERT_MSG(get_register_polling_count() != 0,
-            "SYCL event polling has not been enabled on any pool. Make sure "
-            "that SYCL event polling is enabled on at least one thread pool.");
-
         get_event_callback_queue().enqueue(HPX_MOVE(continuation));
     }
     // In case event_callback was not done when exiting the queue
@@ -137,9 +138,13 @@ namespace hpx { namespace sycl { namespace experimental { namespace detail {
 
     // Adds an event callback directly for a given event
     // (event needs to be from the queue in question when using hipsycl)
+    void ensure_polling();
+
     void add_event_callback(
         event_callback_function_type&& f, ::sycl::event event)
     {
+        ensure_polling();
+
         detail::add_to_event_callback_queue(event_callback{event, HPX_MOVE(f)});
 
 #if defined(__HIPSYCL__)
@@ -290,15 +295,6 @@ namespace hpx { namespace sycl { namespace experimental { namespace detail {
 #if defined(HPX_DEBUG)
         ++get_register_polling_count();
 #endif
-        std::unique_lock<detail::sycl_default_queue_mutex_type> queue_write_lk(
-            detail::get_default_queue_mtx());
-        auto& optional_queue = get_default_queue();
-        HPX_ASSERT_MSG(!(optional_queue.has_value()),
-            "Error: Internal SYCL queue was already existing when activating "
-            "the SYCL event polling. This is likely due to improper disabling "
-            "of previous event polling");
-        optional_queue.emplace(
-            ::sycl::default_selector_v, ::sycl::property::queue::in_order{});
         auto* sched = pool.get_scheduler();
         sched->add_polling_function(&polling_function);
     }
@@ -329,15 +325,114 @@ namespace hpx { namespace sycl { namespace experimental { namespace detail {
 #endif
         auto* sched = pool.get_scheduler();
         sched->remove_polling_function(&polling_function);
+    }
 
-        std::unique_lock<detail::sycl_default_queue_mutex_type> queue_write_lk(
-            detail::get_default_queue_mtx());
-        auto& optional_queue = get_default_queue();
-        HPX_ASSERT_MSG(optional_queue.has_value(),
-            "Error: Internal SYCL queue was already deleted when deactivating "
-            "the SYCL event polling. This is likely due to repeated disabling "
-            "of the event polling");
-        optional_queue.reset();
+    namespace {
+
+        // Polling for the events is registered with the scheduler of one
+        // thread pool, on first use (see ensure_polling): the pool
+        // set_polling_pool names, else the one the configuration entry
+        // hpx.sycl.polling_pool names, else the first pool. The events of all
+        // threads go to the same queue, which that pool polls.
+        struct polling_state
+        {
+            std::mutex mtx;
+            std::string pool_name;    // set by set_polling_pool
+            std::atomic<bool> registered{false};
+            hpx::threads::thread_pool_base* pool = nullptr;
+        };
+
+        polling_state& get_polling_state()
+        {
+            static polling_state state;
+            return state;
+        }
+
+        hpx::threads::thread_pool_base& find_polling_pool(
+            std::string const& pool_name)
+        {
+            std::string const name = !pool_name.empty() ?
+                pool_name :
+                hpx::get_config_entry("hpx.sycl.polling_pool", "");
+            if (name.empty())
+            {
+                return hpx::resource::get_thread_pool(0);
+            }
+            return hpx::resource::get_thread_pool(name);
+        }
+    }    // namespace
+
+    // Create the default queue and register polling with the pool's scheduler
+    // before the first event is queued. Both stay until the runtime stops: the
+    // work producing an event may outlive any scope of the application, for
+    // instance hpx_main of a locality other than the first one. A runtime
+    // started later on registers again.
+    void ensure_polling()
+    {
+        auto& state = get_polling_state();
+        if (state.registered.load(std::memory_order_acquire))
+        {
+            return;
+        }
+
+        std::lock_guard<std::mutex> l(state.mtx);
+        if (state.registered.load(std::memory_order_relaxed))
+        {
+            return;
+        }
+
+        {
+            std::unique_lock<sycl_default_queue_mutex_type> queue_write_lk(
+                get_default_queue_mtx());
+            get_default_queue().emplace(::sycl::default_selector_v,
+                ::sycl::property::queue::in_order{});
+        }
+
+        auto& pool = find_polling_pool(state.pool_name);
+        register_polling(pool);
+        state.pool = &pool;
+
+        // Unlike a shutdown function, this can be registered at any time,
+        // also while the runtime shuts down. It runs while the runtime stops,
+        // under a lock of the runtime: it must not take state.mtx, which is
+        // held here while registering it. No events are added any more then.
+        hpx::register_on_exit([] {
+            get_polling_state().registered.store(
+                false, std::memory_order_release);
+
+            std::unique_lock<sycl_default_queue_mutex_type> queue_write_lk(
+                get_default_queue_mtx());
+            get_default_queue().reset();
+        });
+
+        state.registered.store(true, std::memory_order_release);
     }
 }}}}    // namespace hpx::sycl::experimental::detail
+
+namespace hpx::sycl::experimental {
+
+    void set_polling_pool(std::string const& pool_name)
+    {
+        auto& state = detail::get_polling_state();
+        std::lock_guard<std::mutex> l(state.mtx);
+        state.pool_name = pool_name;
+
+        if (!state.registered.load(std::memory_order_relaxed))
+        {
+            return;    // polling is registered on first use
+        }
+
+        // move polling to the new pool: the events queued so far are polled
+        // there as well, as all of them are in the same queue
+        auto& pool = detail::find_polling_pool(pool_name);
+        if (&pool != state.pool)
+        {
+            pool.get_scheduler()->add_polling_function(
+                &detail::polling_function);
+            state.pool->get_scheduler()->remove_polling_function(
+                &detail::polling_function);
+            state.pool = &pool;
+        }
+    }
+}    // namespace hpx::sycl::experimental
 #endif

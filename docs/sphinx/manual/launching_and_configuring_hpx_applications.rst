@@ -474,6 +474,29 @@ The ``hpx.tracing`` configuration section
        the next task creation. Only present on Tracy builds
        (``HPX_WITH_TRACY=ON``).
 
+The ``hpx.cuda`` configuration section
+......................................
+
+.. code-block:: ini
+
+   [hpx.cuda]
+   polling_pool = ${HPX_CUDA_POLLING_POOL:}
+
+.. _ini_hpx_cuda:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.cuda.polling_pool``
+     * The thread pool that polls for the completion of the work |hpx|
+       waits for on a GPU (for instance through
+       ``hpx::cuda::experimental::get_future_with_event``), empty (the
+       default) for the first pool. The polling is enabled on this pool the
+       first time it is needed and stays enabled until the runtime stops;
+       ``hpx::cuda::experimental::set_polling_pool`` moves it to another
+       pool. Only present when |hpx| was built with CUDA or HIP.
+
 The ``hpx.hip`` configuration section
 .....................................
 
@@ -501,6 +524,50 @@ The ``hpx.hip`` configuration section
        ``hpx_main``, which has a large stack (``hpx.stacks.large_size``), and
        takes about two seconds per device. Only present when |hpx| was built
        with HIP.
+
+The ``hpx.mpi`` configuration section
+.....................................
+
+.. code-block:: ini
+
+   [hpx.mpi]
+   polling_pool = ${HPX_MPI_POLLING_POOL:}
+
+.. _ini_hpx_mpi:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.mpi.polling_pool``
+     * The thread pool that polls for the completion of MPI requests (for instance those waited for through
+       ``hpx::mpi::experimental::get_future``), empty (the
+       default) for the first pool. The polling is enabled on this pool the
+       first time it is needed and stays enabled until the runtime stops;
+       ``hpx::mpi::experimental::set_polling_pool`` moves it to another pool. Only present when |hpx| was built
+       with asynchronous MPI support (``HPX_WITH_ASYNC_MPI=ON``).
+
+The ``hpx.sycl`` configuration section
+......................................
+
+.. code-block:: ini
+
+   [hpx.sycl]
+   polling_pool = ${HPX_SYCL_POLLING_POOL:}
+
+.. _ini_hpx_sycl:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.sycl.polling_pool``
+     * The thread pool that polls for the completion of SYCL events (for instance those waited for through
+       ``hpx::sycl::experimental::get_future``), empty (the
+       default) for the first pool. The polling is enabled on this pool the
+       first time it is needed and stays enabled until the runtime stops;
+       ``hpx::sycl::experimental::set_polling_pool`` moves it to another pool. Only present when |hpx| was built
+       with SYCL.
 
 The ``hpx.threadpools`` configuration section
 .............................................

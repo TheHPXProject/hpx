@@ -1,7 +1,7 @@
 //  Copyright (c) 2023 Gregor Daiss
 //  Copyright (c) 2021 ETH Zurich
 //  Copyright (c) 2020 John Biddiscombe
-//  Copyright (c) 2016 Hartmut Kaiser
+//  Copyright (c) 2016-2026 Hartmut Kaiser
 //  Copyright (c) 2016 Thomas Heller
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -13,11 +13,13 @@
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/async_cuda/cuda_event.hpp>
+#include <hpx/async_cuda/cuda_polling_helper.hpp>
 #include <hpx/async_cuda/custom_gpu_api.hpp>
 #include <hpx/async_cuda/detail/cuda_debug.hpp>
 #include <hpx/async_cuda/detail/cuda_event_callback.hpp>
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/threading_base.hpp>
 
@@ -25,6 +27,7 @@
 #include <atomic>
 #include <cstddef>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -108,9 +111,82 @@ namespace hpx::cuda::experimental::detail {
             debug::dec<3>(get_number_of_active_events()));
     }
 
+    namespace {
+
+        // Polling for the events is registered with the scheduler of one
+        // thread pool, on first use (see ensure_polling): the pool
+        // set_polling_pool names, else the one the configuration entry
+        // hpx.cuda.polling_pool names, else the first pool. The events of all
+        // devices and of all threads go to the same queue, which that pool
+        // polls.
+        struct polling_state
+        {
+            std::mutex mtx;
+            std::string pool_name;    // set by set_polling_pool
+            std::atomic<bool> registered{false};
+            hpx::threads::thread_pool_base* pool = nullptr;
+        };
+
+        polling_state& get_polling_state()
+        {
+            static polling_state state;
+            return state;
+        }
+
+        hpx::threads::thread_pool_base& find_polling_pool(
+            std::string const& pool_name)
+        {
+            std::string const name = !pool_name.empty() ?
+                pool_name :
+                hpx::get_config_entry("hpx.cuda.polling_pool", "");
+            if (name.empty())
+            {
+                return hpx::resource::get_thread_pool(0);
+            }
+            return hpx::resource::get_thread_pool(name);
+        }
+
+        // Register polling with the pool's scheduler before the first event
+        // is queued. It stays registered for the lifetime of the runtime: the
+        // work producing an event may outlive any scope of the application,
+        // for instance hpx_main of a locality other than the first one. A
+        // runtime started later on registers again.
+        void ensure_polling()
+        {
+            auto& state = get_polling_state();
+            if (state.registered.load(std::memory_order_acquire))
+            {
+                return;
+            }
+
+            std::lock_guard<std::mutex> l(state.mtx);
+            if (state.registered.load(std::memory_order_relaxed))
+            {
+                return;
+            }
+
+            auto& pool = find_polling_pool(state.pool_name);
+            register_polling(pool);
+            state.pool = &pool;
+
+            // Unlike a shutdown function, this can be registered at any time,
+            // also while the runtime shuts down. It runs while the runtime
+            // stops, under a lock of the runtime: it must not take state.mtx,
+            // which is held here while registering it.
+            hpx::register_on_exit([] {
+                get_polling_state().registered.store(
+                    false, std::memory_order_release);
+            });
+
+            state.registered.store(true, std::memory_order_release);
+        }
+    }    // namespace
+
     void add_event_callback(
         event_callback_function_type&& f, cudaStream_t stream, int device)
     {
+        ensure_polling();
+
         cudaEvent_t event;
         if (!cuda_event_pool::get_event_pool().pop(event, device))
         {
@@ -294,3 +370,29 @@ namespace hpx::cuda::experimental::detail {
         sched->remove_polling_function(&polling_function);
     }
 }    // namespace hpx::cuda::experimental::detail
+
+namespace hpx::cuda::experimental {
+
+    void set_polling_pool(std::string const& pool_name)
+    {
+        auto& state = detail::get_polling_state();
+        std::lock_guard<std::mutex> l(state.mtx);
+        state.pool_name = pool_name;
+
+        if (!state.registered.load(std::memory_order_relaxed))
+        {
+            return;    // polling is registered on first use
+        }
+
+        // move polling to the new pool: the events queued so far are polled
+        // there as well, as all of them are in the same queue
+        auto& pool = detail::find_polling_pool(pool_name);
+        if (&pool != state.pool)
+        {
+            detail::register_polling(pool);
+            state.pool->get_scheduler()->remove_polling_function(
+                &detail::polling_function);
+            state.pool = &pool;
+        }
+    }
+}    // namespace hpx::cuda::experimental

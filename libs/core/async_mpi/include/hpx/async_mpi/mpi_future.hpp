@@ -1,4 +1,5 @@
 //  Copyright (c) 2019 John Biddiscombe
+//  Copyright (c) 2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -249,18 +250,45 @@ namespace hpx::mpi::experimental {
         });
     }
 
+    /// \brief Selects the thread pool that polls for the completion of MPI
+    ///        requests.
+    ///
+    /// HPX turns the completion of an MPI request (for instance one waited
+    /// for through hpx::mpi::experimental::get_future) into a ready future by
+    /// polling for it. The polling is enabled automatically the first time it
+    /// is needed and stays enabled until the runtime stops, or until
+    /// hpx::mpi::experimental::finalize finalizes MPI. By default, the pool
+    /// named by the configuration entry hpx.mpi.polling_pool polls, or the
+    /// first pool if that entry is not given. The requests of all threads go
+    /// to the same queue, which this one pool polls.
+    ///
+    /// \param pool_name The name of the pool to poll on from now on, an
+    ///                  empty name for the default one.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_polling_pool(
+        std::string const& pool_name);
+
     // initialize the hpx::mpi background request handler All ranks should call
-    // this function, but only one thread per rank needs to do so
+    // this function, but only one thread per rank needs to do so. Polling for
+    // requests does not need it, it is enabled automatically (see
+    // set_polling_pool). A non-empty pool name selects the pool that polls,
+    // as set_polling_pool does.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void init(bool init_mpi = false,
         std::string const& pool_name = "", bool init_errorhandler = false);
 
     // -----------------------------------------------------------------
+    // Frees the error handler init installed and finalizes MPI if init
+    // initialized it, after stopping the polling for requests. The pool name
+    // is not used any more.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void finalize(
         std::string const& pool_name = "");
 
     // -----------------------------------------------------------------
     // This RAII helper class assumes that MPI initialization/finalization is
-    // handled elsewhere
+    // handled elsewhere. It is not needed for polling any more, which is
+    // enabled automatically (see set_polling_pool), and does not disable it
+    // when it goes away. A non-empty pool name selects the pool that polls,
+    // for the lifetime of the runtime. It installs an error handler for the
+    // scope of the object if asked to.
     HPX_CXX_CORE_EXPORT struct [[nodiscard]] enable_user_polling
     {
         enable_user_polling(
