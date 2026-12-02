@@ -71,6 +71,47 @@ foreach(example_program ${example_programs})
 
 endforeach()
 
+# the examples running on a GPU (thrust::device_vector partitions)
+if((HPX_WITH_CUDA OR HPX_WITH_HIP) AND HPX_WITH_THRUST)
+  set(gpu_example_programs 1d_stencil_9)
+  if(HPX_WITH_DISTRIBUTED_RUNTIME)
+    list(APPEND gpu_example_programs 1d_stencil_10)
+  endif()
+
+  set(1d_stencil_9_PARAMETERS THREADS_PER_LOCALITY 4)
+  set(1d_stencil_10_PARAMETERS THREADS_PER_LOCALITY 4)
+  set(1d_stencil_10_FLAGS COMPONENT_DEPENDENCIES iostreams)
+
+  # the examples include thrust headers directly: with modules built as static
+  # libraries, hpx_core links hpx_thrust privately and doesn't forward the
+  # include directories of rocThrust
+  set(gpu_example_dependencies)
+  if(HPX_WITH_HIP AND TARGET roc::rocthrust)
+    set(gpu_example_dependencies roc::rocthrust)
+  endif()
+
+  foreach(example_program ${gpu_example_programs})
+    set(sources ${example_program}.cu)
+
+    source_group("Source Files" FILES ${sources})
+
+    add_hpx_executable(
+      ${example_program} INTERNAL_FLAGS
+      SOURCES ${sources} ${${example_program}_FLAGS}
+      DEPENDENCIES ${gpu_example_dependencies}
+      FOLDER "Examples/1D Stencil"
+    )
+
+    add_hpx_example_target_dependencies("1d_stencil" ${example_program})
+
+    if(HPX_WITH_TESTS AND HPX_WITH_TESTS_EXAMPLES)
+      add_hpx_example_test(
+        "1d_stencil" ${example_program} ${${example_program}_PARAMETERS}
+      )
+    endif()
+  endforeach()
+endif()
+
 if(HPX_WITH_EXAMPLES_OPENMP)
   set_target_properties(
     1d_stencil_1_omp PROPERTIES COMPILE_FLAGS "${OpenMP_CXX_FLAGS}"
