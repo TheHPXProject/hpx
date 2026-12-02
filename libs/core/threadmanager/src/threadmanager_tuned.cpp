@@ -4,8 +4,8 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The local-priority-tuned-fifo scheduler is created here, apart from the
-// other schedulers, so that its code doesn't change where the code for the
+// The schedulers with tunable settings are created here, apart from the
+// other schedulers, so that their code doesn't change where the code for the
 // other schedulers is placed.
 
 #include <hpx/config.hpp>
@@ -60,6 +60,64 @@ namespace hpx::threads {
                 "invalid value of {}: '{}' (expected unknown, nano, small, "
                 "medium or large)",
                 key, value);
+        }
+
+        // The values the settings of the rules of a tuned scheduler start
+        // with: those of the configuration, the pool's cap of the fast idle
+        // rounds (hpx.fast_idle_cap_time, or the pool's entry of the idle
+        // tuning table), which becomes a setting a tuner can read, and the
+        // starting scale of the rounds before a step from the pool's section
+        // of the idle tuning table
+        // (hpx.idle_tuning.<scheduler>.<tuner>[.<workers>]), which takes
+        // precedence over hpx.idle_backoff_rounds_scale, as the table's idle
+        // settings do over the plain ones.
+        policies::scheduling_policy_init_parameters tuned_policy_init(
+            util::runtime_configuration const& cfg,
+            policies::scheduling_policy_init_parameters policy_init,
+            thread_pool_init_parameters const& thread_pool_init,
+            resource::scheduling_policy const policy)
+        {
+            policy_init.fast_idle_cap_time_ =
+                static_cast<float>(thread_pool_init.fast_idle_cap_time_);
+            if (std::string const scale = detail::idle_tuning_entry(cfg, policy,
+                    thread_pool_init.num_threads_, "idle_backoff_rounds_scale");
+                !scale.empty())
+            {
+                policy_init.idle_backoff_rounds_scale_ =
+                    hpx::util::from_string<float>(scale);
+            }
+            return policy_init;
+        }
+
+        // The tuner hpx.scheduler_tuner of the given pool. It reads its own
+        // entries from the pool's section of the idle tuning table, else
+        // from the runtime configuration (hpx.scheduler_tuner.<key>), while
+        // it is created; it gets the name of its pool to tell pools apart.
+        std::unique_ptr<policies::scheduler_tuner> create_tuner(
+            util::runtime_configuration const& cfg,
+            thread_pool_init_parameters const& thread_pool_init,
+            resource::scheduling_policy const policy)
+        {
+            policies::scheduler_tuner_context context;
+            context.pool_name = thread_pool_init.name_;
+            context.lookup = [&cfg, policy,
+                                 num_threads = thread_pool_init.num_threads_](
+                                 std::string_view const key,
+                                 std::string_view const default_value) {
+                if (std::string tuned = detail::idle_tuning_entry(
+                        cfg, policy, num_threads, std::string(key));
+                    !tuned.empty())
+                {
+                    return tuned;
+                }
+                return hpx::util::get_entry_as<std::string>(cfg,
+                    "hpx.scheduler_tuner." + std::string(key),
+                    std::string(default_value));
+            };
+            return policies::create_scheduler_tuner(
+                hpx::util::get_entry_as<std::string>(
+                    cfg, "hpx.scheduler_tuner", "static"),
+                context);
         }
     }    // namespace
 
@@ -123,62 +181,19 @@ namespace hpx::threads {
         using local_sched_type =
             hpx::threads::policies::local_priority_tuned_scheduler<>;
 
-        // the pool's cap of the fast idle rounds (hpx.fast_idle_cap_time, or
-        // the pool's entry of the idle tuning table) becomes a setting a
-        // tuner can read
-        policies::scheduling_policy_init_parameters policy_init =
-            get_scheduling_policy_init_parameters();
-        policy_init.fast_idle_cap_time_ =
-            static_cast<float>(thread_pool_init.fast_idle_cap_time_);
-
-        // The pool's section of the idle tuning table
-        // (hpx.idle_tuning.local-priority-tuned-fifo.<tuner>[.<workers>])
-        // may give the starting scale of the rounds before a step, and the
-        // tuner's own entries: an entry there takes precedence over
-        // hpx.idle_backoff_rounds_scale and hpx.scheduler_tuner.<key>, as the
-        // table's idle settings do over the plain ones.
-        std::size_t const num_threads = thread_pool_init.num_threads_;
-        if (std::string const scale = detail::idle_tuning_entry(rtcfg_,
-                resource::scheduling_policy::local_priority_tuned_fifo,
-                num_threads, "idle_backoff_rounds_scale");
-            !scale.empty())
-        {
-            policy_init.idle_backoff_rounds_scale_ =
-                hpx::util::from_string<float>(scale);
-        }
-
+        constexpr auto policy =
+            resource::scheduling_policy::local_priority_tuned_fifo;
         local_sched_type::init_parameter_type init(
             local_sched_type::base_type::init_parameter_type(
                 thread_pool_init.num_threads_, thread_pool_init.affinity_data_,
                 num_high_priority_queues, thread_queue_init,
                 "core-local_priority_tuned_scheduler",
                 static_cast<policies::numa_sensitive_mode>(numa_sensitive)),
-            policy_init);
-
-        // The tuner reads its own entries (hpx.scheduler_tuner.<key>) from
-        // the runtime configuration while it is created; it gets the name of
-        // its pool to tell pools apart.
-        policies::scheduler_tuner_context context;
-        context.pool_name = thread_pool_init.name_;
-        context.lookup = [this, num_threads](std::string_view const key,
-                             std::string_view const default_value) {
-            if (std::string tuned = detail::idle_tuning_entry(rtcfg_,
-                    resource::scheduling_policy::local_priority_tuned_fifo,
-                    num_threads, std::string(key));
-                !tuned.empty())
-            {
-                return tuned;
-            }
-            return hpx::util::get_entry_as<std::string>(rtcfg_,
-                "hpx.scheduler_tuner." + std::string(key),
-                std::string(default_value));
-        };
+            tuned_policy_init(rtcfg_, get_scheduling_policy_init_parameters(),
+                thread_pool_init, policy));
 
         auto sched = std::make_unique<local_sched_type>(init);
-        sched->set_tuner(policies::create_scheduler_tuner(
-            hpx::util::get_entry_as<std::string>(
-                rtcfg_, "hpx.scheduler_tuner", "static"),
-            context));
+        sched->set_tuner(create_tuner(rtcfg_, thread_pool_init, policy));
 
         auto const full_mask =
             hpx::resource::get_partitioner().get_pool_pus_mask(
@@ -220,18 +235,19 @@ namespace hpx::threads {
         using local_sched_type =
             hpx::threads::policies::local_workrequesting_tuned_scheduler<>;
 
+        constexpr auto policy =
+            resource::scheduling_policy::local_workrequesting_tuned_fifo;
         local_sched_type::init_parameter_type init(
             local_sched_type::base_type::init_parameter_type(
                 thread_pool_init.num_threads_, thread_pool_init.affinity_data_,
                 num_high_priority_queues, thread_queue_init,
                 "core-local_workrequesting_tuned_scheduler-fifo",
                 static_cast<policies::numa_sensitive_mode>(numa_sensitive)),
-            get_scheduling_policy_init_parameters());
+            tuned_policy_init(rtcfg_, get_scheduling_policy_init_parameters(),
+                thread_pool_init, policy));
 
         auto sched = std::make_unique<local_sched_type>(init);
-        sched->set_tuner(policies::create_scheduler_tuner(
-            hpx::util::get_entry_as<std::string>(
-                rtcfg_, "hpx.scheduler_tuner", "static")));
+        sched->set_tuner(create_tuner(rtcfg_, thread_pool_init, policy));
 
         auto const full_mask =
             hpx::resource::get_partitioner().get_pool_pus_mask(
