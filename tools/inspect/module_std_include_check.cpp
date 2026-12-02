@@ -29,6 +29,7 @@ namespace {
         "preprocessor",
         "properties",
         "tag_invoke",
+        "type_support",
     };
 
     struct std_header
