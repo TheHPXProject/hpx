@@ -10,8 +10,8 @@
 //
 // - output larger than a pipe holds arrives completely and in order, and
 //   waiting for the child's exit returns after all of it has arrived;
-// - two overlapping waits for a child's exit both get its exit code, each
-//   after all of its output has arrived;
+// - two overlapping waits for a child's exit both get its exit code, and
+//   neither returns while its output is held back on its way;
 // - a child that exits without reading its input ends while the read of this
 //   locality's standard input still waits; its exit code and its output are
 //   kept;
@@ -152,22 +152,31 @@ namespace {
 
     void test_overlapping_waits()
     {
-        // two waits for the same child: both get its exit code, and each
-        // returns only after all of its output has been forwarded
+        // two waits for the same child: both get its exit code, and neither
+        // returns before its output has been written here (held back until
+        // the test lets it through)
         redirect_test::collecting_buffer output;
-        std::string const expected = bulk_text();
+        output.close_gate();
         {
             redirect_test::swap_buffer const out(std::cout, &output);
             process::child c =
                 process::execute(child_locality(), process::run_exe(exe_path),
                     process::set_args(
-                        std::vector<std::string>{exe_path, bulk_option}),
+                        std::vector<std::string>{exe_path, exit_option}),
                     process::redirect_stdout(), process::inherit_env(),
                     process::throw_on_error());
             c.wait();
 
             hpx::future<int> first = c.wait_for_exit();
             hpx::future<int> second = c.wait_for_exit();
+
+            // the child exits at once (its output fits into the pipe), but
+            // its output can't be written yet
+            hpx::this_thread::sleep_for(std::chrono::seconds(1));
+            HPX_TEST(!first.is_ready());
+            HPX_TEST(!second.is_ready());
+            output.open_gate();
+
             for (hpx::future<int>* wait : {&first, &second})
             {
                 if (wait->wait_for(std::chrono::seconds(60)) ==
@@ -177,11 +186,10 @@ namespace {
                     redirect_test::exit_code_within(c, std::chrono::seconds(0));
                     return;
                 }
-                // the output was complete when this wait returned
-                std::size_t const received =
-                    redirect_test::without_cr(output.text()).size();
-                HPX_TEST_EQ(wait->get(), 0);
-                HPX_TEST_EQ(received, expected.size());
+                // the output was there when this wait returned
+                bool const written = output.contains("bye");
+                HPX_TEST_EQ(wait->get(), exit_code_of_exit);
+                HPX_TEST(written);
             }
         }
     }

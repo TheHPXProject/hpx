@@ -11,6 +11,7 @@
 #include <hpx/include/process.hpp>
 #include <hpx/thread.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -129,6 +130,18 @@ namespace redirect_test {
             return text_.find(what) != std::string::npos;
         }
 
+        // while the gate is closed, a write waits (as an HPX thread) until it
+        // is opened again
+        void close_gate()
+        {
+            gate_closed_ = true;
+        }
+
+        void open_gate()
+        {
+            gate_closed_ = false;
+        }
+
         // waits (at most a minute) until the text contains what
         bool wait_for(std::string const& what)
         {
@@ -150,6 +163,7 @@ namespace redirect_test {
         {
             if (!traits_type::eq_int_type(c, traits_type::eof()))
             {
+                pass_gate();
                 std::lock_guard<std::mutex> l(mtx_);
                 text_ += traits_type::to_char_type(c);
             }
@@ -158,14 +172,22 @@ namespace redirect_test {
 
         std::streamsize xsputn(char const* s, std::streamsize n) override
         {
+            pass_gate();
             std::lock_guard<std::mutex> l(mtx_);
             text_.append(s, static_cast<std::size_t>(n));
             return n;
         }
 
     private:
+        void pass_gate() const
+        {
+            while (gate_closed_)
+                hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
         std::mutex mtx_;
         std::string text_;
+        std::atomic<bool> gate_closed_{false};
     };
 
     // swaps the buffer of a standard stream for the given one while alive
