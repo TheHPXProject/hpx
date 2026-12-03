@@ -180,20 +180,20 @@ namespace hpx_tune {
         }
 
         // a program without a directory is looked for on the PATH; one that
-        // isn't found there (or without a PATH) is started by its name
+        // isn't found there (or without a PATH) is started by its name, the
+        // empty string here
         std::string find_program(std::string const& program)
         {
             if (program.find_first_of(HPX_PATH_DELIMITERS) != std::string::npos)
                 return program;
             try
             {
-                std::string found = hpx::process::search_path(program);
-                return found.empty() ? program : found;
+                return hpx::process::search_path(program);
             }
             catch (std::exception const&)
             {
                 // no PATH (Windows)
-                return program;
+                return {};
             }
         }
 
@@ -532,14 +532,16 @@ namespace hpx_tune {
         };
 
         // Starts the program exe with the given command line (an initializer
-        // of hpx::process::execute), collects the prefixed lines of its
-        // standard output and waits for it, at most for the time limit
-        // (zero: no limit). Its standard error is the parent's.
-        template <typename CommandLine>
+        // of hpx::process::execute) and the further initializers, collects
+        // the prefixed lines of its standard output and waits for it, at
+        // most for the time limit (zero: no limit). Its standard error is the
+        // parent's.
+        template <typename CommandLine, typename... Initializers>
         child_output run(std::string const& exe,
             CommandLine const& command_line, std::string const& area,
             std::function<void(std::string const&)> const& on_line,
-            std::string const& what, std::chrono::seconds time_limit)
+            std::string const& what, std::chrono::seconds time_limit,
+            Initializers const&... initializers)
         {
             process_tree tree(time_limit.count() != 0);
             if (!tree.ready())
@@ -562,7 +564,8 @@ namespace hpx_tune {
                 {
                     child.emplace(
                         hpx::process::execute(hpx::process::run_exe(exe),
-                            command_line, hpx::process::bind_stdout(child_out),
+                            command_line, initializers...,
+                            hpx::process::bind_stdout(child_out),
                             // the child gets this process's environment (on
                             // POSIX systems it has none otherwise: no PATH, no
                             // LD_LIBRARY_PATH, no SLURM_ variables)
@@ -682,8 +685,27 @@ namespace hpx_tune {
     {
         if (argv.empty())
             cannot_start(area, "(no program)");
-        return run(find_program(argv.front()), hpx::process::set_args(argv),
-            area, on_line, argv.front(), time_limit);
+        std::string const program = find_program(argv.front());
+        if (!program.empty())
+        {
+            return run(program, hpx::process::set_args(argv), area, on_line,
+                argv.front(), time_limit);
+        }
+#if defined(_WIN32)
+        // A program that wasn't found is left to CreateProcess's own search
+        // (the application's directory, the current one, the system
+        // directories, then the PATH): it searches only for the first word
+        // of the command line, not for an application name, which set_args
+        // and run_exe set, so the name is taken back after them.
+        return run(argv.front(), hpx::process::set_args(argv), area, on_line,
+            argv.front(), time_limit,
+            hpx::process::on_CreateProcess_setup(
+                [](auto& e) { e.exe = nullptr; }));
+#else
+        // execve(2) of the name, as it is
+        return run(argv.front(), hpx::process::set_args(argv), area, on_line,
+            argv.front(), time_limit);
+#endif
     }
 
     std::vector<std::string> child_arguments(

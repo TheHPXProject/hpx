@@ -496,7 +496,10 @@ by placement and parcelport, is for information.
        writes to it. On Windows the job object the child runs in is terminated,
        which ends everything the child started at once (a child that can't
        be put into a job object, for instance because the tool runs in a job
-       that forbids it, fails).
+       that forbids it, fails); the tool then takes what is in the pipe with a
+       few more reads and the child's output as it is, also if a process
+       outside the job still holds the pipe open and more output is still
+       coming.
    * * ``--hpxrun``
      * The ``hpxrun.py`` that starts the localities of a child. The default
        is the one of the build tree or of the installation.

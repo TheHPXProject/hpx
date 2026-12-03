@@ -253,6 +253,34 @@ void test_run_program()
         thrown = true;
     }
     HPX_TEST(thrown);
+
+#if defined(_WIN32)
+    // a program name that isn't on the PATH is left to CreateProcess's own
+    // search, which also looks in the system directory
+    {
+        char const* const old_path = std::getenv("PATH");
+        std::string const saved = old_path != nullptr ? old_path : "";
+        _putenv_s("PATH", HPX_TUNE_TEST_DIRECTORY);
+        hpx_tune::child_output found;
+        bool started = true;
+        try
+        {
+            found = hpx_tune::run_program(
+                {"cmd", "/c", "echo", hpx_tune::child_line_prefix("test") + "x"},
+                "test");
+        }
+        catch (std::runtime_error const&)
+        {
+            started = false;
+        }
+        _putenv_s("PATH", saved.c_str());
+        HPX_TEST(started);
+        HPX_TEST_EQ(found.exit_code, 0);
+        HPX_TEST_EQ(found.lines.size(), std::size_t(1));
+        if (!found.lines.empty())
+            HPX_TEST_EQ(found.lines.front(), std::string("x"));
+    }
+#endif
 }
 
 int main(int argc, char* argv[])
