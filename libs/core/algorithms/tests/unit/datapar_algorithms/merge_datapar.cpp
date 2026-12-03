@@ -294,6 +294,30 @@ static_assert(!vectorized<simd_policy, int, std::less<>, int (*)(int)>);
 static_assert(!vectorized<simd_policy, int, std::less<>, hpx::identity,
     std::deque<int>::iterator>);
 
+// the other policies take the kernel with the native pack, except with the
+// emulation (slower than the scalar merge there)
+using seq_policy = hpx::execution::sequenced_policy;
+using par_policy = hpx::execution::parallel_policy;
+
+#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
+    defined(HPX_HAVE_DATAPAR_EVE)
+static_assert(vectorized<seq_policy, int>);
+static_assert(vectorized<par_policy, std::uint16_t, std::greater<>>);
+static_assert(
+    vectorized<hpx::execution::parallel_unsequenced_policy, std::int64_t>);
+static_assert(vectorized<
+    std::decay_t<decltype(hpx::execution::par(hpx::execution::task))>, int>);
+#else
+static_assert(!vectorized<seq_policy, int>);
+static_assert(!vectorized<par_policy, int>);
+#endif
+
+static_assert(!vectorized<seq_policy, double>);
+static_assert(!vectorized<par_policy, int, std::less_equal<>>);
+static_assert(!vectorized<par_policy, int, std::less<>, int (*)(int)>);
+static_assert(!vectorized<seq_policy, int, std::less<>, hpx::identity,
+    std::deque<int>::iterator>);
+
 ///////////////////////////////////////////////////////////////////////////////
 template <typename ExPolicy>
 void test_merge(ExPolicy const& policy)
@@ -323,6 +347,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_merge(fixed_size_simd<4>);
     test_merge(par_fixed_size_simd<8>);
     test_merge(fixed_size_simd<16>(task));
+
+    // the other policies use the kernel where it applies, see above
+    test_merge(seq);
+    test_merge(par);
+    test_merge(par_unseq);
+    test_merge(unseq);
+    test_merge(par(task));
 
     return hpx::local::finalize();
 }

@@ -6,7 +6,7 @@
 
 /// \file known_operations.hpp
 /// Comparators and projections whose effect on packs the datapar algorithms
-/// know.
+/// know, and the policies that take their vector kernels.
 
 #pragma once
 
@@ -98,6 +98,20 @@ namespace hpx::parallel::detail {
     inline constexpr bool datapar_identity_v =
         std::is_same_v<std::decay_t<Proj>, hpx::identity> ||
         std::is_same_v<std::decay_t<Proj>, std::identity>;
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Whether a policy takes a vector kernel whose result can't differ from
+    // the scalar algorithm's. The vectorpack policies (simd, par_simd, ...)
+    // always do. The other policies (seq, par, ...) do where the backend has
+    // fast pack operations: the emulation runs each pack operation as a loop
+    // over the lanes, which is slower than the scalar algorithm.
+    template <typename ExPolicy>
+    inline constexpr bool datapar_policy_takes_kernel_v =
+#if defined(HPX_HAVE_DATAPAR_EMULATION)
+        hpx::is_vectorpack_execution_policy_v<std::decay_t<ExPolicy>>;
+#else
+        true;
+#endif
 }    // namespace hpx::parallel::detail
 
 #endif
