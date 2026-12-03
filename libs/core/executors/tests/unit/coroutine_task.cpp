@@ -22,6 +22,7 @@
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -753,6 +754,355 @@ void test_receiver_environment_query()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// 9a. P3552R3 with_error with error types other than std::exception_ptr
+
+// with_error<E>::type is remove_cvref_t<E> (an array type isn't decayed)
+static_assert(std::is_same_v<ex::with_error<int const&>::type, int>);
+static_assert(std::is_same_v<ex::with_error<int const (&)[2]>::type, int[2]>);
+
+struct error_code_task_env
+{
+    // std::error_code is the only error, there is no std::exception_ptr
+    using error_types =
+        ex::completion_signatures<ex::set_error_t(std::error_code)>;
+};
+
+ex::task<int, error_code_task_env> yielding_error_code_coroutine()
+{
+    co_await ex::just();
+    co_yield ex::with_error(std::make_error_code(std::errc::timed_out));
+    co_return 0;
+}
+
+struct error_code_receiver
+{
+    using receiver_concept = ex::receiver_t;
+    std::error_code* received;
+
+    void set_value(int) && noexcept
+    {
+        HPX_TEST(false);
+    }
+
+    void set_error(std::error_code ec) && noexcept
+    {
+        *received = ec;
+    }
+
+    void set_stopped() && noexcept
+    {
+        HPX_TEST(false);
+    }
+};
+
+// the error is delivered as a pointer
+struct string_error_task_env
+{
+    using error_types = ex::completion_signatures<ex::set_error_t(char const*)>;
+};
+
+template <typename Task, typename Error>
+concept can_yield_error = requires(typename Task::promise_type& promise,
+    ex::with_error<Error>& error) { promise.yield_value(HPX_MOVE(error)); };
+
+// an array owned by with_error must not be delivered as a pointer, which would
+// dangle once the with_error object is gone
+using string_error_task = ex::task<int, string_error_task_env>;
+static_assert(!can_yield_error<string_error_task, char const[4]>);
+static_assert(!can_yield_error<string_error_task, char[4]>);
+static_assert(!can_yield_error<string_error_task, char const (&)[4]>);
+
+static_assert(can_yield_error<string_error_task, char const*>);
+static_assert(
+    can_yield_error<ex::task<int, error_code_task_env>, std::error_code>);
+static_assert(
+    can_yield_error<ex::task<int, custom_error_task_env>, custom_error_type>);
+
+// a string literal isn't owned: it is deduced as a pointer to the literal
+static_assert(std::is_same_v<decltype(ex::with_error{"abc"}),
+    ex::with_error<char const*>>);
+
+string_error_task yielding_string_literal_coroutine()
+{
+    co_await ex::just();
+    co_yield ex::with_error{"abc"};
+    co_return 0;
+}
+
+struct string_error_receiver
+{
+    using receiver_concept = ex::receiver_t;
+    char const** received;
+
+    void set_value(int) && noexcept
+    {
+        HPX_TEST(false);
+    }
+
+    void set_error(char const* message) && noexcept
+    {
+        *received = message;
+    }
+
+    void set_stopped() && noexcept
+    {
+        HPX_TEST(false);
+    }
+};
+
+void test_with_error_string_literal()
+{
+    char const* received = nullptr;
+    {
+        auto op = ex::connect(yielding_string_literal_coroutine(),
+            string_error_receiver{&received});
+        ex::start(op);
+    }
+
+    // the literal outlives the coroutine frame
+    HPX_TEST(received != nullptr);
+    if (received != nullptr)
+    {
+        HPX_TEST_EQ(std::string(received), std::string("abc"));
+    }
+}
+
+void test_with_error_code()
+{
+    // the receiver gets the std::error_code itself
+    {
+        std::error_code received;
+        auto op = ex::connect(
+            yielding_error_code_coroutine(), error_code_receiver{&received});
+        ex::start(op);
+        HPX_TEST(received == std::make_error_code(std::errc::timed_out));
+    }
+
+    // sync_wait reports it as std::system_error
+    bool caught = false;
+    try
+    {
+        (void) tt::sync_wait(yielding_error_code_coroutine());
+    }
+    catch (std::system_error const& e)
+    {
+        caught = true;
+        HPX_TEST(e.code() == std::make_error_code(std::errc::timed_out));
+    }
+    HPX_TEST(caught);
+}
+
+// a task awaiting a task that completes with a custom error sees it thrown
+ex::task<int, custom_error_task_env> inner_custom_error_coroutine(int code)
+{
+    co_await ex::just();
+    co_yield ex::with_error(custom_error_type{code});
+    co_return 0;
+}
+
+ex::task<int> outer_catching_custom_error()
+{
+    try
+    {
+        co_await inner_custom_error_coroutine(7);
+    }
+    catch (custom_error_type const& e)
+    {
+        co_return e.code;
+    }
+    co_return -1;
+}
+
+ex::task<int> outer_propagating_custom_error()
+{
+    int const val = co_await inner_custom_error_coroutine(8);
+    co_return val;
+}
+
+void test_nested_with_error()
+{
+    auto res = tt::sync_wait(outer_catching_custom_error());
+    HPX_TEST(res.has_value());
+    HPX_TEST_EQ(hpx::get<0>(res.value()), 7);
+
+    // not caught: the outer task completes with it as std::exception_ptr
+    bool caught = false;
+    try
+    {
+        (void) tt::sync_wait(outer_propagating_custom_error());
+    }
+    catch (custom_error_type const& e)
+    {
+        caught = true;
+        HPX_TEST_EQ(e.code, 8);
+    }
+    HPX_TEST(caught);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// 9b. P3552R3 custom Environment of a task
+inline constexpr struct env_value_query_t : ex::forwarding_query_t
+{
+    template <typename Env>
+        requires requires(
+            Env const& env, env_value_query_t const& self) { env.query(self); }
+    int operator()(Env const& env) const noexcept
+    {
+        return env.query(*this);
+    }
+} env_value_query{};
+
+// constructed from the environment of the receiver: it keeps twice the
+// value the receiver's environment has for test_receiver_tag
+struct env_from_receiver
+{
+    int value;
+
+    template <typename Env>
+        requires requires(Env const& env) { test_receiver_tag(env); }
+    explicit env_from_receiver(Env const& env) noexcept
+      : value(2 * test_receiver_tag(env))
+    {
+    }
+
+    int query(env_value_query_t) const noexcept
+    {
+        return value;
+    }
+};
+
+// default constructed: no constructor from a receiver's environment
+struct default_constructed_env
+{
+    int value = 5;
+
+    int query(env_value_query_t) const noexcept
+    {
+        return value;
+    }
+};
+
+template <typename Env>
+ex::task<int, Env> task_reading_env_value()
+{
+    int const val = co_await ex::read_env(env_value_query);
+    co_return val;
+}
+
+struct int_receiver
+{
+    using receiver_concept = ex::receiver_t;
+    int* received;
+
+    custom_receiver_env get_env() const noexcept
+    {
+        return custom_receiver_env{21};
+    }
+
+    void set_value(int val) && noexcept
+    {
+        *received = val;
+    }
+
+    void set_error(std::exception_ptr) && noexcept
+    {
+        HPX_TEST(false);
+    }
+
+    void set_stopped() && noexcept
+    {
+        HPX_TEST(false);
+    }
+};
+
+void test_custom_environment()
+{
+    // the Environment is constructed from the receiver's environment
+    static_assert(
+        std::is_constructible_v<env_from_receiver, custom_receiver_env const&>);
+    {
+        int received = 0;
+        auto op = ex::connect(task_reading_env_value<env_from_receiver>(),
+            int_receiver{&received});
+        ex::start(op);
+        HPX_TEST_EQ(received, 42);
+    }
+
+    // the Environment is default constructed, as it can't be constructed
+    // from the environment of sync_wait's receiver
+    auto res = tt::sync_wait(task_reading_env_value<default_constructed_env>());
+    HPX_TEST(res.has_value());
+    HPX_TEST_EQ(hpx::get<0>(res.value()), 5);
+}
+
+// Constructed from the environment of the receiver or of the parent task: it
+// adds one to the value found there, so that every step is visible.
+template <typename Scheduler>
+struct propagated_env
+{
+    using scheduler_type = Scheduler;
+
+    int value;
+
+    template <typename Env>
+        requires requires(Env const& env) { env_value_query(env); }
+    explicit propagated_env(Env const& env) noexcept
+      : value(env_value_query(env) + 1)
+    {
+    }
+
+    int query(env_value_query_t) const noexcept
+    {
+        return value;
+    }
+};
+
+template <typename Env>
+ex::task<int, Env> parent_task_reading_env_value()
+{
+    int const child = co_await task_reading_env_value<Env>();
+    int const own = co_await ex::read_env(env_value_query);
+
+    HPX_TEST_EQ(own, 6);
+    co_return child;
+}
+
+// the task scheduler runs everything inline
+struct scheduler_and_value_env : default_constructed_env
+{
+    using default_constructed_env::query;
+
+    ex::task_scheduler query(ex::get_scheduler_t) const noexcept
+    {
+        return ex::task_scheduler(ex::inline_scheduler{});
+    }
+};
+
+struct env_value_receiver : int_receiver
+{
+    scheduler_and_value_env get_env() const noexcept
+    {
+        return {};
+    }
+};
+
+// outer receiver (5) -> parent task (6) -> child task (7)
+template <typename Scheduler>
+void test_nested_custom_environment()
+{
+    using env_type = propagated_env<Scheduler>;
+
+    // neither task can fall back to a default constructed Environment
+    static_assert(!std::is_default_constructible_v<env_type>);
+
+    int received = 0;
+    auto op = ex::connect(parent_task_reading_env_value<env_type>(),
+        env_value_receiver{{&received}});
+    ex::start(op);
+    HPX_TEST_EQ(received, 7);
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // 10. P3552R3 change_coroutine_scheduler
 ex::task<void> task_changing_scheduler(
     ex::task_scheduler orig_sch, ex::task_scheduler target_sch)
@@ -1015,6 +1365,12 @@ int hpx_main()
     test_reference_task();
     test_environment_traits();
     test_receiver_environment_query();
+    test_with_error_code();
+    test_with_error_string_literal();
+    test_nested_with_error();
+    test_custom_environment();
+    test_nested_custom_environment<ex::inline_scheduler>();
+    test_nested_custom_environment<ex::task_scheduler>();
     test_change_coroutine_scheduler();
     test_sync_wait_runs_task_on_its_run_loop();
     test_scheduler_affinity();
