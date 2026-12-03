@@ -12,7 +12,9 @@
 #include <hpx/thread.hpp>
 
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading_base.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <string>
@@ -291,6 +293,79 @@ void test_if_other_thread_has_shared_lock_try_lock_upgrade_returns_true()
     writer.join();
 }
 
+// Wait until the given condition holds. The timeout only limits how long a
+// failing test takes.
+template <typename F>
+bool wait_until_true(F&& f)
+{
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!f())
+    {
+        if (std::chrono::steady_clock::now() > deadline)
+        {
+            return false;
+        }
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
+// A thread waiting in lock_upgrade gets the lock as soon as the upgrade lock is
+// released, even if other threads still hold shared locks.
+template <typename Release>
+void test_waiting_upgrade_is_woken(Release&& release)
+{
+    hpx::shared_mutex rw_mutex;
+    std::atomic<bool> started(false);
+    std::atomic<bool> acquired(false);
+
+    rw_mutex.lock_upgrade();
+
+    // this thread holds the shared lock as well, on behalf of a reader
+    HPX_TEST(rw_mutex.try_lock_shared());
+
+    hpx::thread waiter([&] {
+        started = true;
+        rw_mutex.lock_upgrade();
+        acquired = true;
+        rw_mutex.unlock_upgrade();
+    });
+
+    // wait for the other thread to be queued
+    auto const id = waiter.native_handle();
+    HPX_TEST(wait_until_true([&] {
+        return started.load() &&
+            hpx::threads::get_thread_state(id).state() ==
+            hpx::threads::thread_schedule_state::suspended;
+    }));
+    HPX_TEST(!acquired.load());
+
+    release(rw_mutex);
+
+    // the reader still holds the shared lock
+    HPX_TEST(wait_until_true([&] { return acquired.load(); }));
+
+    rw_mutex.unlock_shared();
+    waiter.join();
+    HPX_TEST(acquired.load());
+}
+
+void test_unlock_upgrade_wakes_waiting_upgrade()
+{
+    test_waiting_upgrade_is_woken(
+        [](hpx::shared_mutex& rw_mutex) { rw_mutex.unlock_upgrade(); });
+}
+
+void test_unlock_upgrade_and_lock_shared_wakes_waiting_upgrade()
+{
+    test_waiting_upgrade_is_woken([](hpx::shared_mutex& rw_mutex) {
+        rw_mutex.unlock_upgrade_and_lock_shared();
+        // one of the two shared locks is left for the reader
+        rw_mutex.unlock_shared();
+    });
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
@@ -303,6 +378,8 @@ int hpx_main()
     test_if_no_thread_has_lock_try_lock_upgrade_returns_true();
     test_if_other_thread_has_shared_lock_try_lock_shared_returns_true();
     test_if_other_thread_has_shared_lock_try_lock_upgrade_returns_true();
+    test_unlock_upgrade_wakes_waiting_upgrade();
+    test_unlock_upgrade_and_lock_shared_wakes_waiting_upgrade();
 
     return hpx::local::finalize();
 }
