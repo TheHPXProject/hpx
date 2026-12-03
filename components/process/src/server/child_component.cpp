@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/async_combinators.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/synchronization.hpp>
