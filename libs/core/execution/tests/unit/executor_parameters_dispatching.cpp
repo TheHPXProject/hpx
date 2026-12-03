@@ -773,6 +773,9 @@ void test_runs_on_one_core()
         params_count = 0;
         exec_count = 0;
 
+        static_assert(ex::has_query_v<test_executor_own_cores_lvalue&,
+            ex::processing_units_count_t, test_one_core&,
+            hpx::chrono::steady_duration const&, std::size_t>);
         static_assert(!ex::has_query_v<test_executor_own_cores_lvalue,
             ex::processing_units_count_t, test_one_core&,
             hpx::chrono::steady_duration const&, std::size_t>);
