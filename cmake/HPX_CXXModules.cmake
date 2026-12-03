@@ -75,6 +75,22 @@ macro(hpx_check_cxx_modules_support)
                   "Current standard: C++${HPX_CXX_STANDARD}"
         )
       endif()
+      if(NOT CMAKE_CXX_COMPILER_IMPORT_STD)
+        if(CMAKE_VERSION VERSION_LESS "4.5")
+          hpx_error(
+            "HPX_WITH_CXX_MODULE_STD=ON requires CMake 'import std;' support. "
+            "For CMake 3.30-4.4, pass -DCMAKE_EXPERIMENTAL_CXX_IMPORT_STD=<uuid> "
+            "for your CMake version before project(), and ensure your compiler "
+            "and standard library support 'import std;'."
+          )
+        else()
+          hpx_error(
+            "HPX_WITH_CXX_MODULE_STD=ON is not supported by the current "
+            "compiler and standard library (CMAKE_CXX_COMPILER_IMPORT_STD is "
+            "empty)."
+          )
+        endif()
+      endif()
     endif()
   endif()
 endmacro()
