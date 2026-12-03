@@ -795,6 +795,78 @@ struct error_code_receiver
     }
 };
 
+// the error is delivered as a pointer
+struct string_error_task_env
+{
+    using error_types = ex::completion_signatures<ex::set_error_t(char const*)>;
+};
+
+template <typename Task, typename Error>
+concept can_yield_error = requires(typename Task::promise_type& promise,
+    ex::with_error<Error>& error) { promise.yield_value(HPX_MOVE(error)); };
+
+// an array owned by with_error must not be delivered as a pointer, which would
+// dangle once the with_error object is gone
+using string_error_task = ex::task<int, string_error_task_env>;
+static_assert(!can_yield_error<string_error_task, char const[4]>);
+static_assert(!can_yield_error<string_error_task, char[4]>);
+static_assert(!can_yield_error<string_error_task, char const (&)[4]>);
+
+static_assert(can_yield_error<string_error_task, char const*>);
+static_assert(
+    can_yield_error<ex::task<int, error_code_task_env>, std::error_code>);
+static_assert(
+    can_yield_error<ex::task<int, custom_error_task_env>, custom_error_type>);
+
+// a string literal isn't owned: it is deduced as a pointer to the literal
+static_assert(std::is_same_v<decltype(ex::with_error{"abc"}),
+    ex::with_error<char const*>>);
+
+string_error_task yielding_string_literal_coroutine()
+{
+    co_await ex::just();
+    co_yield ex::with_error{"abc"};
+    co_return 0;
+}
+
+struct string_error_receiver
+{
+    using receiver_concept = ex::receiver_t;
+    char const** received;
+
+    void set_value(int) && noexcept
+    {
+        HPX_TEST(false);
+    }
+
+    void set_error(char const* message) && noexcept
+    {
+        *received = message;
+    }
+
+    void set_stopped() && noexcept
+    {
+        HPX_TEST(false);
+    }
+};
+
+void test_with_error_string_literal()
+{
+    char const* received = nullptr;
+    {
+        auto op = ex::connect(yielding_string_literal_coroutine(),
+            string_error_receiver{&received});
+        ex::start(op);
+    }
+
+    // the literal outlives the coroutine frame
+    HPX_TEST(received != nullptr);
+    if (received != nullptr)
+    {
+        HPX_TEST_EQ(std::string(received), std::string("abc"));
+    }
+}
+
 void test_with_error_code()
 {
     // the receiver gets the std::error_code itself
@@ -961,6 +1033,73 @@ void test_custom_environment()
     auto res = tt::sync_wait(task_reading_env_value<default_constructed_env>());
     HPX_TEST(res.has_value());
     HPX_TEST_EQ(hpx::get<0>(res.value()), 5);
+}
+
+// Constructed from the environment of the receiver or of the parent task: it
+// adds one to the value found there, so that every step is visible.
+template <typename Scheduler>
+struct propagated_env
+{
+    using scheduler_type = Scheduler;
+
+    int value;
+
+    template <typename Env>
+        requires requires(Env const& env) { env_value_query(env); }
+    explicit propagated_env(Env const& env) noexcept
+      : value(env_value_query(env) + 1)
+    {
+    }
+
+    int query(env_value_query_t) const noexcept
+    {
+        return value;
+    }
+};
+
+template <typename Env>
+ex::task<int, Env> parent_task_reading_env_value()
+{
+    int const child = co_await task_reading_env_value<Env>();
+    int const own = co_await ex::read_env(env_value_query);
+
+    HPX_TEST_EQ(own, 6);
+    co_return child;
+}
+
+// the task scheduler runs everything inline
+struct scheduler_and_value_env : default_constructed_env
+{
+    using default_constructed_env::query;
+
+    ex::task_scheduler query(ex::get_scheduler_t) const noexcept
+    {
+        return ex::task_scheduler(ex::inline_scheduler{});
+    }
+};
+
+struct env_value_receiver : int_receiver
+{
+    scheduler_and_value_env get_env() const noexcept
+    {
+        return {};
+    }
+};
+
+// outer receiver (5) -> parent task (6) -> child task (7)
+template <typename Scheduler>
+void test_nested_custom_environment()
+{
+    using env_type = propagated_env<Scheduler>;
+
+    // neither task can fall back to a default constructed Environment
+    static_assert(!std::is_default_constructible_v<env_type>);
+
+    int received = 0;
+    auto op = ex::connect(parent_task_reading_env_value<env_type>(),
+        env_value_receiver{{&received}});
+    ex::start(op);
+    HPX_TEST_EQ(received, 7);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1227,8 +1366,11 @@ int hpx_main()
     test_environment_traits();
     test_receiver_environment_query();
     test_with_error_code();
+    test_with_error_string_literal();
     test_nested_with_error();
     test_custom_environment();
+    test_nested_custom_environment<ex::inline_scheduler>();
+    test_nested_custom_environment<ex::task_scheduler>();
     test_change_coroutine_scheduler();
     test_sync_wait_runs_task_on_its_run_loop();
     test_scheduler_affinity();

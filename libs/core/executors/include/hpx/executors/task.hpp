@@ -734,8 +734,11 @@ namespace hpx::execution::experimental {
                 return hpx::noop_coroutine();
             }
 
+            // An array is owned by the with_error object, it must not be
+            // stored as a pointer (or a view) that outlives that object.
             template <typename Error>
-                requires valid_task_error<Error, error_types>
+                requires(!std::is_array_v<std::remove_cvref_t<Error>> &&
+                    valid_task_error<Error, error_types>)
             auto yield_value(with_error<Error> e) noexcept
             {
                 using target_error_t = matching_error_t<Error, error_types>;
