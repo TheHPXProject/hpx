@@ -720,8 +720,9 @@ namespace hpx::parallel {
         }
 
         // The sequential merge of one range (all of it, or one chunk of the
-        // parallel merge) under the given execution policy. Vectorpack
-        // policies customize it (hpx_invoke, datapar/merge.hpp).
+        // parallel merge) under the given execution policy. The vector kernel
+        // customizes it (hpx_invoke, datapar/merge.hpp) for the vectorpack
+        // policies and for all merges datapar_merge_applies accepts.
         HPX_CXX_CORE_EXPORT template <typename ExPolicy>
         struct sequential_merge_t final
           : hpx::detail::tag_dispatch<sequential_merge_t<ExPolicy>,

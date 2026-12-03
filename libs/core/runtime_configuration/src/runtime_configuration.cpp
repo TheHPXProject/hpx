@@ -237,6 +237,30 @@ namespace hpx::util {
             "enable = 1",
 #endif
 
+#if defined(HPX_HAVE_CUDA) || defined(HPX_HAVE_HIP)
+            // the thread pool polling for the completion of the work HPX
+            // waits for on a GPU, empty for the first pool (see
+            // libs/core/async_cuda/src/cuda_event_callback.cpp)
+            "[hpx.cuda]",
+            "polling_pool = ${HPX_CUDA_POLLING_POOL:}",
+#endif
+
+#if defined(HPX_HAVE_ASYNC_MPI)
+            // the thread pool polling for the completion of MPI requests,
+            // empty for the first pool (see
+            // libs/core/async_mpi/src/mpi_future.cpp)
+            "[hpx.mpi]",
+            "polling_pool = ${HPX_MPI_POLLING_POOL:}",
+#endif
+
+#if defined(HPX_HAVE_SYCL)
+            // the thread pool polling for the completion of SYCL events,
+            // empty for the first pool (see
+            // libs/core/async_sycl/src/sycl_event_callback.cpp)
+            "[hpx.sycl]",
+            "polling_pool = ${HPX_SYCL_POLLING_POOL:}",
+#endif
+
 #if defined(HPX_HAVE_HIP)
             // devices whose HIP runtime kernels are built at startup: none,
             // current or all (see libs/core/async_cuda/src/hip_warmup.cpp)

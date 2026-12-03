@@ -134,6 +134,24 @@ void test_contains_subrange()
     }
 }
 
+// The predicate takes the projected types, not the element types (#8156)
+struct projected_item
+{
+    int value;
+};
+
+void test_contains_subrange_projection()
+{
+    std::vector<projected_item> c1{{1}, {2}, {3}, {4}};
+    std::vector<int> c2{2, 3};
+    auto pred = [](int a, int b) { return a == b; };
+
+    HPX_TEST(hpx::ranges::contains_subrange(c1.begin(), c1.end(), c2.begin(),
+        c2.end(), pred, &projected_item::value));
+    HPX_TEST(
+        hpx::ranges::contains_subrange(c1, c2, pred, &projected_item::value));
+}
+
 void contains_subrange_test()
 {
     test_contains_subrange<std::random_access_iterator_tag>();
@@ -421,6 +439,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     contains_subrange_test();
     contains_subrange_exception_test();
     contains_subrange_bad_alloc_test();
+    test_contains_subrange_projection();
 
     return hpx::local::finalize();
 }

@@ -334,8 +334,11 @@ its own in the file (else for the default pool sizes), a child process with a
 pool of that size. Each executor's minimal run time
 (``hpx::execution::experimental::get_chunking_costs``) has to be the one of
 the section the runtime takes for it, ``task_size_chunk_size`` has to chunk a
-loop by it, and the executor's costs of a core and of starting the cores have
-to be those of the file.
+loop by it and run it on the cores the executor's costs give it (one core for a
+loop shorter than the cost of starting the cores, the square root of the loop's
+time over the cost of a core with such a cost, else the cores that get chunks of
+the minimal run time), and the executor's costs of a core and of starting the
+cores have to be those of the file.
 
 .. _hpx_tune_memory:
 

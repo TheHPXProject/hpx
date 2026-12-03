@@ -143,6 +143,15 @@ file type, as the HTML comment at the top of this file does for Markdown.
   and return `hpx::util::report_errors()`; a test of the local runtime
   starts it with `hpx::local::init`.
 
+## Debugging hangs
+
+- gdb sees only OS threads; in a hung HPX program they usually sit idle in
+  their scheduling loops while the HPX threads that matter are suspended.
+  `tools/gdb/hpx.py` lists the HPX threads and shows their stacks
+  (`hpx list threads`, `hpx bt all`, `hpx thread <id>`); see
+  `tools/gdb/README.md` for how to use it, also on core files and in
+  containers, and for diagnostics that don't hide timing-dependent hangs.
+
 ## PR / contribution workflow
 
 - Prefer coherent, reviewable slices.

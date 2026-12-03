@@ -17,6 +17,7 @@ set(tests
     explicit_scheduler_executor
     fork_join_executor
     fork_join_executor_from
+    fork_join_executor_pools
     limiting_executor
     parallel_executor
     parallel_executor_parameters
@@ -74,6 +75,15 @@ foreach(test ${tests})
   add_hpx_unit_test("modules.executors" ${test} ${${test}_PARAMETERS})
 
 endforeach()
+
+# fork_join_executor on a thread pool that doesn't start at worker thread 0
+add_hpx_unit_test(
+  "modules.executors" fork_join_executor_pools_offset
+  EXECUTABLE fork_join_executor_pools
+  PSEUDO_DEPS_NAME fork_join_executor_pools
+  THREADS_PER_LOCALITY 4
+  ARGS --pool-offset
+)
 
 if(HPX_WITH_CXX_MODULES
    AND HPX_WITH_CXX20_COROUTINES

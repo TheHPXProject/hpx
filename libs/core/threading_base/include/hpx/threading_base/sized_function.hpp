@@ -36,14 +36,14 @@ namespace hpx::threads {
         // (callers detect which arguments f takes)
         template <typename... Ts>
             requires(hpx::is_invocable_v<F&, Ts...>)
-        decltype(auto) operator()(Ts&&... ts)
+        HPX_HOST_DEVICE decltype(auto) operator()(Ts&&... ts)
         {
             return HPX_INVOKE(f, HPX_FORWARD(Ts, ts)...);
         }
 
         template <typename... Ts>
             requires(hpx::is_invocable_v<F const&, Ts...>)
-        decltype(auto) operator()(Ts&&... ts) const
+        HPX_HOST_DEVICE decltype(auto) operator()(Ts&&... ts) const
         {
             return HPX_INVOKE(f, HPX_FORWARD(Ts, ts)...);
         }
@@ -54,7 +54,8 @@ namespace hpx::threads {
     ///
     /// \param f Function whose task is expected to run for about \a Size
     HPX_CXX_CORE_EXPORT template <task_size Size, typename F>
-    constexpr sized_function<std::decay_t<F>, Size> with_task_size(F&& f)
+    HPX_HOST_DEVICE constexpr sized_function<std::decay_t<F>, Size>
+    with_task_size(F&& f)
     {
         return {HPX_FORWARD(F, f)};
     }
@@ -65,7 +66,8 @@ namespace hpx::threads {
     ///
     /// \param f Function to wrap
     HPX_CXX_CORE_EXPORT template <typename F>
-    constexpr sized_function<std::decay_t<F>, task_size::nano> nano_task(F&& f)
+    HPX_HOST_DEVICE constexpr sized_function<std::decay_t<F>, task_size::nano>
+    nano_task(F&& f)
     {
         return {HPX_FORWARD(F, f)};
     }
@@ -74,8 +76,8 @@ namespace hpx::threads {
     ///
     /// \param f Function to wrap
     HPX_CXX_CORE_EXPORT template <typename F>
-    constexpr sized_function<std::decay_t<F>, task_size::small_> small_task(
-        F&& f)
+    HPX_HOST_DEVICE constexpr sized_function<std::decay_t<F>, task_size::small_>
+    small_task(F&& f)
     {
         return {HPX_FORWARD(F, f)};
     }
@@ -84,8 +86,8 @@ namespace hpx::threads {
     ///
     /// \param f Function to wrap
     HPX_CXX_CORE_EXPORT template <typename F>
-    constexpr sized_function<std::decay_t<F>, task_size::medium> medium_task(
-        F&& f)
+    HPX_HOST_DEVICE constexpr sized_function<std::decay_t<F>, task_size::medium>
+    medium_task(F&& f)
     {
         return {HPX_FORWARD(F, f)};
     }
@@ -94,8 +96,8 @@ namespace hpx::threads {
     ///
     /// \param f Function to wrap
     HPX_CXX_CORE_EXPORT template <typename F>
-    constexpr sized_function<std::decay_t<F>, task_size::large> large_task(
-        F&& f)
+    HPX_HOST_DEVICE constexpr sized_function<std::decay_t<F>, task_size::large>
+    large_task(F&& f)
     {
         return {HPX_FORWARD(F, f)};
     }
@@ -115,14 +117,14 @@ namespace hpx::threads {
         // (callers detect which arguments f takes)
         template <typename... Ts>
             requires(hpx::is_invocable_v<F&, Ts...>)
-        decltype(auto) operator()(Ts&&... ts)
+        HPX_HOST_DEVICE decltype(auto) operator()(Ts&&... ts)
         {
             return HPX_INVOKE(f, HPX_FORWARD(Ts, ts)...);
         }
 
         template <typename... Ts>
             requires(hpx::is_invocable_v<F const&, Ts...>)
-        decltype(auto) operator()(Ts&&... ts) const
+        HPX_HOST_DEVICE decltype(auto) operator()(Ts&&... ts) const
         {
             return HPX_INVOKE(f, HPX_FORWARD(Ts, ts)...);
         }
@@ -250,14 +252,14 @@ namespace hpx::threads::detail {
         // (callers detect which arguments f takes)
         template <typename... Ts>
             requires(hpx::is_invocable_v<F&, Ts...>)
-        decltype(auto) operator()(Ts&&... ts)
+        HPX_HOST_DEVICE decltype(auto) operator()(Ts&&... ts)
         {
             return HPX_INVOKE(f, HPX_FORWARD(Ts, ts)...);
         }
 
         template <typename... Ts>
             requires(hpx::is_invocable_v<F const&, Ts...>)
-        decltype(auto) operator()(Ts&&... ts) const
+        HPX_HOST_DEVICE decltype(auto) operator()(Ts&&... ts) const
         {
             return HPX_INVOKE(f, HPX_FORWARD(Ts, ts)...);
         }

@@ -1,5 +1,6 @@
 ..
     Copyright (C) 2018 Mikael Simberg
+    Copyright (C) 2026 Hartmut Kaiser
 
     SPDX-License-Identifier: BSL-1.0
     Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -23,7 +24,8 @@ optimizations but keeps debugging symbols. This can often compress call stacks
 significantly. On the other hand, stepping through the code can also be more
 difficult because of statements being reordered and variables being optimized
 away. Also, note that because |hpx| implements user-space threads and context
-switching, call stacks may not always be complete in a debugger.
+switching, a debugger only shows the call stacks of the threads that run at
+the moment; see :ref:`debugging_hpx_threads` for the others.
 
 |hpx| launches not only worker threads but also a few helper threads. The first
 thread is the main thread, which typically does no work in an |hpx| application,
@@ -42,6 +44,112 @@ can be helpful:
 
 Non-stop mode allows users to have a single thread stop on a breakpoint without
 stopping all other threads as well.
+
+.. _debugging_hpx_threads:
+
+Inspecting |hpx| threads with ``gdb``
+=====================================
+
+A debugger only knows the operating system threads of a process. The |hpx|
+threads that are suspended at the moment (waiting for a future, a lock or a
+condition variable) or that wait in the queues of the schedulers are not among
+them, and ``thread apply all bt`` doesn't show their call stacks. In a hung
+|hpx| application all operating system threads often just sit in the
+scheduling loops of their thread pools, while the threads that matter are
+suspended |hpx| threads.
+
+The file ``tools/gdb/hpx.py`` in the |hpx| source tree adds ``gdb`` commands
+for the |hpx| threads of an application. Load it at the ``gdb`` prompt, or add
+the line to ``~/.gdbinit``:
+
+.. code-block:: text
+
+   source <hpx source directory>/tools/gdb/hpx.py
+
+The commands are:
+
+``hpx list threads [text]``
+   One line per |hpx| thread: its id, thread pool, state, restart state,
+   priority, parent thread, description (what it runs) and what it waits for.
+   With ``text``, only the lines that contain it.
+
+``hpx thread info <id>``
+   All data of one |hpx| thread.
+
+``hpx bt <id> [n]``
+   The call stack (``n`` frames, 40 by default) of the |hpx| thread ``<id>``.
+
+``hpx bt all [state] [n]``
+   The call stacks of all |hpx| threads that have one, or only of those in
+   ``state`` (for instance ``suspended`` or ``pending``).
+
+``hpx thread <id>``, ``hpx thread restore``
+   Show the call stack of the |hpx| thread ``<id>`` in the selected operating
+   system thread, from frame ``#1`` on (frame ``#0`` stays the operating system
+   thread's own frame), so that ``frame``, ``up``, ``down`` and
+   ``info locals`` work on it. ``hpx thread restore`` shows the operating
+   system thread's own call stack again, continuing the application does that
+   as well.
+
+The id of an |hpx| thread is the address of its thread data (what
+``hpx::threads::get_self_id_data()`` returns in the thread). An ``<id>`` is a
+number or a variable that holds it: a variable of the program, a member of one
+(``a.b``, ``p->b``) or a convenience variable (``$t``). Other expressions are
+refused, so that no code of the program runs.
+
+The commands don't call any function of the application and don't change its
+registers. They work on running applications, on applications that hang while
+holding locks, and on core files (see :ref:`debugging_core`). They need the
+debugging information of |hpx| (a ``Debug`` or ``RelWithDebInfo`` build). The
+call stacks of suspended threads are supported with |hpx|'s own context
+switching on x86-64 Linux and with Boost.Context
+(:option:`HPX_WITH_GENERIC_CONTEXT_COROUTINES:BOOL`, used on AArch64 for
+instance).
+
+On a running application, all its threads have to be stopped while the
+``hpx`` commands run, as in ``gdb``'s default all-stop mode. In non-stop mode
+(see above), stop them with ``interrupt -a`` first: otherwise an |hpx| thread
+can resume while a command reads its state and its call stack, and the command
+shows a stale or inconsistent call stack. ``set non-stop off`` has to be given
+before the application is started or attached to.
+
+For example, an application that hangs in the destructor of an executor
+(output shortened):
+
+.. code-block:: text
+
+   (gdb) hpx list threads
+   thread             pool       state       restart   priority parent             description / waits on
+   0x7f9fd001fc00     default    pending     signaled  normal   0x0                hpx_main / suspending_fork_join_executor::stop_workers
+   0x7f9fd8020b60     default    pending     signaled  low      0x7f9fd001fc00     suspending_fork_join_executor: thread (0) / <unknown>
+   2 HPX threads
+   (gdb) hpx bt all 6
+   == HPX thread 0x7f9fd001fc00 (default, pending), hpx_main / suspending_fork_join_executor::stop_workers
+   #1  ... in hpx::threads::coroutines::detail::lx::swap_context (from=..., to=...) at .../context_linux_x86.hpp:614
+   #2  ... in hpx::threads::coroutines::detail::context_base<...>::do_yield (this=...) at .../context_base.hpp:394
+   ...
+   #6  ... in hpx::threads::execution_agent::do_yield (this=..., desc=... "suspending_fork_join_executor::stop_workers", ...)
+   == HPX thread 0x7f9fd8020b60 (default, pending), suspending_fork_join_executor: thread (0) / <unknown>
+   HPX thread 0x7f9fd8020b60 has not run yet: it has no stack to show
+
+``hpx_main`` waits in a loop that yields (it is pending again and again) for
+the executor's worker thread, which has a lower priority and has never run.
+
+Some things to keep in mind:
+
+* An |hpx| thread in the state ``active`` runs on an operating system thread
+  at the moment. Its saved registers are out of date, its call stack is that of
+  an operating system thread (``info threads``, ``thread apply all bt``). A
+  thread that waits in a loop that yields is active or pending most of the
+  time.
+* A thread that has not run yet has no call stack. The data of a terminated
+  thread may already belong to a new thread.
+* To attach to an application that runs in a container, use the ``gdb`` of the
+  host and ``set sysroot /proc/<pid>/root`` before ``attach <pid>``.
+
+``tools/gdb/README.md`` describes how the commands find the threads and their
+call stacks, and has more notes on debugging hangs, for instance on adding
+diagnostics that don't make a hang that depends on timing go away.
 
 Using sanitizers with |hpx| applications
 ========================================
@@ -96,3 +204,6 @@ in the shell. Now the debugger can be started up with:
 
 The debugger should now display the last state of the application. The default
 file name for core files is ``core``.
+The commands for |hpx| threads (see :ref:`debugging_hpx_threads`) work on
+core files as well. A core file of a hung application can be written with
+``gcore <pid>`` (or ``gcore`` in ``gdb`` after attaching to it).
