@@ -43,7 +43,8 @@ namespace hpx::parallel::detail {
         hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes>;
 
     // Whether the vector kernel merges these ranges. It needs contiguous
-    // ranges of the same integral type (equal elements are then
+    // ranges of elements that aren't volatile (it loads and stores whole
+    // packs) and of the same integral type (equal elements are then
     // indistinguishable, so the kernel's order of equal elements from both
     // inputs, which differs from std::merge's, can't be observed; floating
     // point (-0.0 and +0.0) and projections could observe it), a comparator
@@ -66,7 +67,13 @@ namespace hpx::parallel::detail {
         if constexpr (datapar_policy_takes_kernel_v<ExPolicy> &&
             hpx::traits::is_contiguous_iterator_v<Iter1> &&
             hpx::traits::is_contiguous_iterator_v<Iter2> &&
-            hpx::traits::is_contiguous_iterator_v<OutIter>)
+            hpx::traits::is_contiguous_iterator_v<OutIter> &&
+            !std::is_volatile_v<
+                std::remove_reference_t<std::iter_reference_t<Iter1>>> &&
+            !std::is_volatile_v<
+                std::remove_reference_t<std::iter_reference_t<Iter2>>> &&
+            !std::is_volatile_v<
+                std::remove_reference_t<std::iter_reference_t<OutIter>>>)
         {
             using T = std::iter_value_t<Iter1>;
             if constexpr (std::is_same_v<T, std::iter_value_t<Iter2>> &&

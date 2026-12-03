@@ -248,6 +248,26 @@ void test_merge_fallbacks(ExPolicy const& policy)
         });
         HPX_TEST(std::equal(dest.begin(), dest.end(), expected.begin()));
     }
+
+    // volatile elements: the kernel can't load and store them as packs
+    {
+        std::vector<int> v1 = make_input<int>(1000, 0, 100, std::less<>());
+        std::vector<int> v2 = make_input<int>(777, 0, 100, std::less<>());
+
+        std::vector<int> expected(v1.size() + v2.size());
+        std::merge(
+            v1.begin(), v1.end(), v2.begin(), v2.end(), expected.begin());
+
+        std::vector<int> dest(expected.size());
+        int volatile* const first1 = v1.data();
+        int volatile* const first2 = v2.data();
+        int volatile* const out = dest.data();
+        get_result(policy, [&] {
+            return hpx::merge(policy, first1, first1 + v1.size(), first2,
+                first2 + v2.size(), out, std::less<>());
+        });
+        HPX_TEST(dest == expected);
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -293,6 +313,8 @@ static_assert(!vectorized<simd_policy, std::int64_t, std::greater<int>>);
 static_assert(!vectorized<simd_policy, int, std::less<>, int (*)(int)>);
 static_assert(!vectorized<simd_policy, int, std::less<>, hpx::identity,
     std::deque<int>::iterator>);
+static_assert(
+    !vectorized<simd_policy, int, std::less<>, hpx::identity, int volatile*>);
 
 // the other policies take the kernel with the native pack, except with the
 // emulation (slower than the scalar merge there)
@@ -317,6 +339,8 @@ static_assert(!vectorized<par_policy, int, std::less_equal<>>);
 static_assert(!vectorized<par_policy, int, std::less<>, int (*)(int)>);
 static_assert(!vectorized<seq_policy, int, std::less<>, hpx::identity,
     std::deque<int>::iterator>);
+static_assert(
+    !vectorized<seq_policy, int, std::less<>, hpx::identity, int volatile*>);
 
 ///////////////////////////////////////////////////////////////////////////////
 template <typename ExPolicy>
