@@ -559,8 +559,13 @@ namespace hpx::execution {
         {
             try
             {
-                return experimental::detail::get_executor_chunking_costs(
-                    "parallel", this->get_num_cores());
+                // the composition of the pool only if values for one are
+                // configured: the mask is built on every call
+                return experimental::detail::has_executor_compositions() ?
+                    experimental::detail::get_executor_chunking_costs(
+                        "parallel", this->pu_mask()) :
+                    experimental::detail::get_executor_chunking_costs(
+                        "parallel", this->get_num_cores());
             }
             catch (...)
             {
@@ -904,8 +909,13 @@ namespace hpx::execution {
         {
             try
             {
-                return experimental::detail::get_executor_chunking_costs(
-                    "parallel", this->get_num_cores());
+                // the composition of the pool only if values for one are
+                // configured: the mask is built on every call
+                return experimental::detail::has_executor_compositions() ?
+                    experimental::detail::get_executor_chunking_costs(
+                        "parallel", this->pu_mask()) :
+                    experimental::detail::get_executor_chunking_costs(
+                        "parallel", this->get_num_cores());
             }
             catch (...)
             {
