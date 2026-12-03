@@ -621,10 +621,10 @@ void test_mark_end_execution()
 ///////////////////////////////////////////////////////////////////////////////
 // runs_on_one_core
 
-struct test_executor_runs_on_one_core : hpx::execution::parallel_executor
+// not derived from parallel_executor, whose query(runs_on_one_core_t, ...)
+// would be used instead of the member
+struct test_executor_runs_on_one_core
 {
-    test_executor_runs_on_one_core() = default;
-
     template <typename Parameters>
     bool runs_on_one_core(Parameters&&, hpx::chrono::steady_duration const&,
         std::size_t) const noexcept
@@ -637,6 +637,28 @@ struct test_executor_runs_on_one_core : hpx::execution::parallel_executor
 template <>
 struct hpx::execution::experimental::is_two_way_executor<
     test_executor_runs_on_one_core> : std::true_type
+{
+};
+
+// an executor that chooses the number of cores of a loop itself, without
+// asking the parameters
+struct test_executor_own_cores
+{
+    template <typename Parameters>
+        requires(hpx::executor_parameters<Parameters>)
+    std::size_t query(hpx::execution::experimental::processing_units_count_t,
+        Parameters&&,
+        hpx::chrono::steady_duration const& = hpx::chrono::null_duration,
+        std::size_t = 0) const
+    {
+        ++exec_count;
+        return 4;
+    }
+};
+
+template <>
+struct hpx::execution::experimental::is_two_way_executor<
+    test_executor_own_cores> : std::true_type
 {
 };
 
@@ -702,6 +724,34 @@ void test_runs_on_one_core()
 
         HPX_TEST_EQ(params_count, static_cast<std::size_t>(0));
         HPX_TEST_EQ(exec_count, static_cast<std::size_t>(1));
+    }
+
+    // the executor chooses the number of cores itself: its choice is used,
+    // the parameters aren't asked
+    {
+        params_count = 0;
+        exec_count = 0;
+
+        HPX_TEST(!ex::runs_on_one_core(test_one_core{},
+            test_executor_own_cores{}, hpx::chrono::null_duration, 10));
+
+        HPX_TEST_EQ(params_count, static_cast<std::size_t>(0));
+        HPX_TEST_EQ(exec_count, static_cast<std::size_t>(0));
+    }
+
+    // the sequenced and fork-join executors let the parameters tell, as the
+    // parallel executor does
+    {
+        params_count = 0;
+        exec_count = 0;
+
+        HPX_TEST(ex::runs_on_one_core(test_one_core{},
+            hpx::execution::seq.executor(), hpx::chrono::null_duration, 10));
+        HPX_TEST(ex::runs_on_one_core(test_one_core{}, ex::fork_join_executor{},
+            hpx::chrono::null_duration, 10));
+
+        HPX_TEST_EQ(params_count, static_cast<std::size_t>(2));
+        HPX_TEST_EQ(exec_count, static_cast<std::size_t>(0));
     }
 
     // neither tells: the default, false

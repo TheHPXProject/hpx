@@ -286,6 +286,20 @@ namespace hpx::execution::experimental::detail {
 
     inline constexpr get_runs_on_one_core_t get_runs_on_one_core{};
 
+    HPX_HAS_MEMBER_XXX_TRAIT_DEF(processing_units_count)
+
+    // Whether the executor chooses the number of cores or chunks of a loop
+    // itself: it customizes processing_units_count, maximal_number_of_chunks,
+    // or get_chunk_size. Its choice is then used, not the one the parameters
+    // tell with runs_on_one_core (unless the executor customizes that too).
+    template <typename Executor, typename Parameters>
+    inline constexpr bool executor_chooses_loop_shape_v =
+        has_query_v<Executor, processing_units_count_t, Parameters,
+            hpx::chrono::steady_duration const&, std::size_t> ||
+        has_processing_units_count_v<Executor> ||
+        has_maximal_number_of_chunks_v<Executor> ||
+        has_get_chunk_size_v<Executor>;
+
     ///////////////////////////////////////////////////////////////////////
     // customization point for interface runs_on_one_core()
     template <typename Parameters, typename Executor_>
@@ -298,12 +312,27 @@ namespace hpx::execution::experimental::detail {
             hpx::chrono::steady_duration const& iteration_duration,
             std::size_t num_tasks) noexcept
         {
-            auto get_prop = get_runs_on_one_core(HPX_FORWARD(Executor, exec),
-                params, runs_on_one_core_property{});
+            if constexpr (!has_runs_on_one_core_v<Executor_> &&
+                executor_chooses_loop_shape_v<Executor_, Parameters&>)
+            {
+                return false;
+            }
+            else
+            {
+                auto get_prop =
+                    get_runs_on_one_core(HPX_FORWARD(Executor, exec), params,
+                        runs_on_one_core_property{});
 
-            return get_prop.first.runs_on_one_core(
-                HPX_FORWARD(decltype(get_prop.second), get_prop.second),
-                iteration_duration, num_tasks);
+                static_assert(
+                    noexcept(get_prop.first.runs_on_one_core(
+                        HPX_FORWARD(decltype(get_prop.second), get_prop.second),
+                        iteration_duration, num_tasks)),
+                    "runs_on_one_core must be noexcept");
+
+                return get_prop.first.runs_on_one_core(
+                    HPX_FORWARD(decltype(get_prop.second), get_prop.second),
+                    iteration_duration, num_tasks);
+            }
         }
 
         template <typename AnyParameters, typename Executor>
@@ -316,6 +345,30 @@ namespace hpx::execution::experimental::detail {
                 HPX_FORWARD(Executor, exec), iteration_duration, num_tasks);
         }
     };
+
+    // What the parameters tell with runs_on_one_core, false if they can't
+    // tell; for an executor whose processing_units_count lets the parameters
+    // choose the number of cores of a loop (it forwards
+    // query(runs_on_one_core_t, ...) to this)
+    HPX_CXX_CORE_EXPORT template <typename Parameters, typename Executor>
+    constexpr bool parameters_runs_on_one_core(Parameters& params,
+        Executor const& exec,
+        hpx::chrono::steady_duration const& iteration_duration,
+        std::size_t num_tasks) noexcept
+    {
+        auto& p = hpx::util::unwrap_ref(params);
+        if constexpr (has_runs_on_one_core_v<std::decay_t<decltype(p)>>)
+        {
+            static_assert(noexcept(p.runs_on_one_core(
+                              exec, iteration_duration, num_tasks)),
+                "runs_on_one_core must be noexcept");
+            return p.runs_on_one_core(exec, iteration_duration, num_tasks);
+        }
+        else
+        {
+            return false;
+        }
+    }
 
     ///////////////////////////////////////////////////////////////////////
     // define member traits
@@ -369,10 +422,6 @@ namespace hpx::execution::experimental::detail {
             call(static_cast<Parameters&>(params), HPX_FORWARD(Executor, exec));
         }
     };
-
-    ///////////////////////////////////////////////////////////////////////
-    // define member traits
-    HPX_HAS_MEMBER_XXX_TRAIT_DEF(processing_units_count)
 
     ///////////////////////////////////////////////////////////////////////
     // default property implementation allowing to handle
@@ -928,6 +977,10 @@ namespace hpx::execution::experimental::detail {
         {
             auto& wrapped =
                 static_cast<unwrapper<Wrapper> const*>(this)->member_.get();
+            static_assert(
+                noexcept(wrapped.runs_on_one_core(HPX_FORWARD(Executor, exec),
+                    iteration_duration, num_tasks)),
+                "runs_on_one_core must be noexcept");
             return wrapped.runs_on_one_core(
                 HPX_FORWARD(Executor, exec), iteration_duration, num_tasks);
         }

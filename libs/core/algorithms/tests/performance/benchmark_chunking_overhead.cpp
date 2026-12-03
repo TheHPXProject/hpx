@@ -155,6 +155,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
 {
     std::size_t const size = vm["size"].as<std::size_t>();
     repetitions = vm["repetitions"].as<std::size_t>();
+    if (size == 0)
+    {
+        // the measurements read the merged element at index size
+        std::cerr << "--size must be at least 1\n";
+        hpx::local::finalize();
+        return 1;
+    }
 
     std::vector<int> v1(size), v2(size), dest(2 * size);
     for (std::size_t i = 0; i != size; ++i)

@@ -550,18 +550,30 @@ namespace hpx::execution::experimental {
                 supports_wrapping_runs_on_one_core_v<Wrapping, Wrapped,
                     Executor>)
             {
+                static_assert(noexcept(wrapping.runs_on_one_core(wrapped,
+                                  HPX_FORWARD(Executor, exec),
+                                  iteration_duration, num_tasks)),
+                    "runs_on_one_core must be noexcept");
                 return wrapping.runs_on_one_core(wrapped,
                     HPX_FORWARD(Executor, exec), iteration_duration, num_tasks);
             }
             else if constexpr (wrapping_chooses &&
                 supports_runs_on_one_core_v<Wrapping, Executor>)
             {
+                static_assert(noexcept(wrapping.runs_on_one_core(
+                                  HPX_FORWARD(Executor, exec),
+                                  iteration_duration, num_tasks)),
+                    "runs_on_one_core must be noexcept");
                 return wrapping.runs_on_one_core(
                     HPX_FORWARD(Executor, exec), iteration_duration, num_tasks);
             }
             else if constexpr (wrapped_chooses &&
                 supports_runs_on_one_core_v<Wrapped, Executor>)
             {
+                static_assert(noexcept(wrapped.runs_on_one_core(
+                                  HPX_FORWARD(Executor, exec),
+                                  iteration_duration, num_tasks)),
+                    "runs_on_one_core must be noexcept");
                 return wrapped.runs_on_one_core(
                     HPX_FORWARD(Executor, exec), iteration_duration, num_tasks);
             }
