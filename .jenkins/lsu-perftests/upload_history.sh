@@ -112,6 +112,12 @@ main_readme() {
         "the graph, and the ringed points are the medians that changed (red" \
         "slower, green faster)."
     echo
+    echo "The [heatmap](https://thehpxproject.github.io/hpx-performance/)" \
+        "shows all measurements over all master commits on one page," \
+        "colored by the change of their median time. It is built from" \
+        "\`timeline.csv\` after every push (\`heatmap/\` and" \
+        "\`.github/workflows/heatmap.yml\` of this repository)."
+    echo
     echo "## Layout"
     echo
     echo "- \`<year>/<node>/<commit date>-<commit>-b<build>/\`: one run, with" \
