@@ -137,25 +137,12 @@ namespace hpx::components::process {
                 make_inheritable(child_end);    // throws if it can't be
 
                 // the child gets all three standard handles of the startup
-                // info: the ones no initializer set (the executor starts
-                // them as INVALID_HANDLE_VALUE) are those of this process,
-                // made inheritable (a child gets only inheritable handles)
-                auto& info = e.startup_info;
-                auto const fallback = [](HANDLE& h, DWORD which) {
-                    if (h != nullptr && h != INVALID_HANDLE_VALUE)
-                        return;
-                    h = ::GetStdHandle(which);
-                    if (h != nullptr && h != INVALID_HANDLE_VALUE)
-                    {
-                        ::SetHandleInformation(
-                            h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
-                    }
-                };
-                fallback(info.hStdInput, STD_INPUT_HANDLE);
-                fallback(info.hStdOutput, STD_OUTPUT_HANDLE);
-                fallback(info.hStdError, STD_ERROR_HANDLE);
-                info.dwFlags |= STARTF_USESTDHANDLES;
+                // info: the ones no initializer set are those of this
+                // process (inheritable duplicates the launch owns)
+                hpx::process::windows::initializers::detail::use_std_handles(
+                    e);
 
+                auto& info = e.startup_info;
                 if constexpr (Which == std_stream::input)
                     info.hStdInput = child_end;
                 else if constexpr (Which == std_stream::output)

@@ -50,6 +50,23 @@ namespace hpx::process::windows {
             startup_info.hStdError = INVALID_HANDLE_VALUE;
         }
 
+        // the launch's duplicates of this process's standard handles are
+        // closed when it is over (the child has its own copies once it was
+        // started), also when an initializer threw
+        ~executor()
+        {
+            for (HANDLE const h : std_handle_copies)
+            {
+                if (h != nullptr)
+                    ::CloseHandle(h);
+            }
+        }
+
+        executor(executor const&) = delete;
+        executor(executor&&) = delete;
+        executor& operator=(executor const&) = delete;
+        executor& operator=(executor&&) = delete;
+
         struct call_on_CreateProcess_setup
         {
             executor& e_;
@@ -132,6 +149,10 @@ namespace hpx::process::windows {
         STARTUPINFO startup_info;
 #endif
         PROCESS_INFORMATION proc_info;
+        // inheritable duplicates of this process's standard input, output
+        // and error, made for this launch where no initializer gave the
+        // child a handle of its own (initializers::detail::use_std_handles)
+        HANDLE std_handle_copies[3] = {nullptr, nullptr, nullptr};
     };
 }    // namespace hpx::process::windows
 

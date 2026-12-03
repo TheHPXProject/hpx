@@ -18,6 +18,12 @@
 #include <functional>
 #include <mutex>
 #include <utility>
+
+#if !defined(HPX_WINDOWS)
+#include <cerrno>
+#include <sys/types.h>
+#include <sys/wait.h>
+#endif
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -50,9 +56,42 @@ namespace hpx::components::process::server {
     void child::terminate()
     {
         // a child whose exit was collected is gone (on POSIX systems its pid
-        // may already be another process's)
+        // may already be another process's); the exit is collected under
+        // the same lock, so it can't be collected between the check and the
+        // signal
+        std::lock_guard<hpx::spinlock> l(reap_mtx_);
         if (!exited_)
             hpx::process::terminate(child_);
+    }
+
+    int child::collect_exit()
+    {
+#if !defined(HPX_WINDOWS)
+        // Waits for the child's end without collecting it: until it is
+        // collected (below, under the lock terminate takes) its pid can't
+        // be reused, and collecting an ended child doesn't block.
+        siginfo_t info{};
+        int ret;
+        do
+        {
+            ret = ::waitid(P_PID, static_cast<id_t>(child_.pid), &info,
+                WEXITED | WNOWAIT);
+        } while (ret == -1 && errno == EINTR);
+        if (ret != -1)
+        {
+            std::lock_guard<hpx::spinlock> l(reap_mtx_);
+            int const code = hpx::process::wait_for_exit(child_);
+            exited_ = true;
+            return code;
+        }
+        // the wait failed: collecting the child without the lock reports
+        // the error (or waits, as it would have without this)
+#endif
+        // on Windows the child's handle keeps its id from being reused
+        // until the handle is closed, so no lock is needed
+        int const code = hpx::process::wait_for_exit(child_);
+        exited_ = true;
+        return code;
     }
 
     int child::wait_for_exit()
@@ -65,11 +104,9 @@ namespace hpx::components::process::server {
             std::lock_guard<hpx::mutex> l(exit_mtx_);
             if (!exit_code_.valid())
             {
-                exit_code_ = hpx::run_as_os_thread([this]() {
-                    int const code = hpx::process::wait_for_exit(child_);
-                    exited_ = true;
-                    return code;
-                }).share();
+                exit_code_ =
+                    hpx::run_as_os_thread([this]() { return collect_exit(); })
+                        .share();
             }
             exit_code = exit_code_;
         }

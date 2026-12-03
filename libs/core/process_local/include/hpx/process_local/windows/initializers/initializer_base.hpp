@@ -44,30 +44,54 @@ namespace hpx::process::windows::initializers {
             return h == nullptr || h == INVALID_HANDLE_VALUE;
         }
 
-        // a standard handle of this process, made inheritable (a child gets
-        // only inheritable handles; this process's standard handles may not
-        // be, for instance a file it opened itself)
-        inline HANDLE inheritable_std_handle(DWORD which) noexcept
+        // A standard handle of this process for a child (which gets only
+        // inheritable handles; this process's standard handles may not be,
+        // for instance a file it opened itself): an inheritable duplicate,
+        // owned by the launch (the executor closes it when the launch is
+        // over), so that this process's own handle stays as it is and later
+        // children don't inherit it. The handle itself if it can't be
+        // duplicated (the child gets what it got without the duplicate).
+        template <typename WindowsExecutor>
+        HANDLE inheritable_std_handle(
+            WindowsExecutor& e, DWORD which, HANDLE& copy) noexcept
         {
             HANDLE const h = ::GetStdHandle(which);
-            if (!is_unset(h))
-                ::SetHandleInformation(
-                    h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
-            return h;
+            if (is_unset(h))
+                return h;
+            if (copy == nullptr &&
+                !::DuplicateHandle(::GetCurrentProcess(), h,
+                    ::GetCurrentProcess(), &copy, 0, TRUE,
+                    DUPLICATE_SAME_ACCESS))
+            {
+                copy = nullptr;
+                return h;
+            }
+            e.inherit_handles = TRUE;
+            return copy;
         }
 
         // With STARTF_USESTDHANDLES the child gets all three standard handles
         // of the startup info: the ones no initializer set are those of this
-        // process.
-        template <typename StartupInfo>
-        void use_std_handles(StartupInfo& info)
+        // process (inheritable duplicates of them).
+        HPX_CXX_CORE_EXPORT template <typename WindowsExecutor>
+        void use_std_handles(WindowsExecutor& e)
         {
+            auto& info = e.startup_info;
             if (is_unset(info.hStdInput))
-                info.hStdInput = inheritable_std_handle(STD_INPUT_HANDLE);
+            {
+                info.hStdInput = inheritable_std_handle(
+                    e, STD_INPUT_HANDLE, e.std_handle_copies[0]);
+            }
             if (is_unset(info.hStdOutput))
-                info.hStdOutput = inheritable_std_handle(STD_OUTPUT_HANDLE);
+            {
+                info.hStdOutput = inheritable_std_handle(
+                    e, STD_OUTPUT_HANDLE, e.std_handle_copies[1]);
+            }
             if (is_unset(info.hStdError))
-                info.hStdError = inheritable_std_handle(STD_ERROR_HANDLE);
+            {
+                info.hStdError = inheritable_std_handle(
+                    e, STD_ERROR_HANDLE, e.std_handle_copies[2]);
+            }
             info.dwFlags |= STARTF_USESTDHANDLES;
         }
     }    // namespace detail
