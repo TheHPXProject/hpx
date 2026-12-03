@@ -238,8 +238,10 @@ namespace hpx::util::detail {
                 result = f_();    // invoke the supplied function
             }
 
-            // some other thread might already have started the timer
-            if (nullptr == id_ && result)
+            // some other thread might already have started the timer, and a
+            // stop (or termination) while f_ ran ends the timer here: it is
+            // not started while it evaluates, so stop has no thread to abort
+            if (nullptr == id_ && result && !is_stopped_ && !is_terminated_)
             {
                 HPX_ASSERT(!is_started_);
                 schedule_thread(l);    // wait and repeat

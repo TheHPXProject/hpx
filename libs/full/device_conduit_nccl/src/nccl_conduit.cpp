@@ -1803,7 +1803,13 @@ namespace hpx::parcelset::device_conduits {
             std::string text;
             for (std::size_t i = 0; i != v.size() && i != 8; ++i)
             {
-                text += (i == 0 ? "" : ",") + std::to_string(v[i]);
+                // appended separately: GCC 12 reports -Wrestrict for a
+                // string literal that may be empty plus a std::string
+                if (i != 0)
+                {
+                    text += ',';
+                }
+                text += std::to_string(v[i]);
             }
             return v.size() > 8 ? text + ",..." : text;
         };

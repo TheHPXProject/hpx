@@ -356,8 +356,13 @@ The |hpx| configuration section
      * This setting selects by name the tuner of the ``local-priority-tuned-fifo``
        scheduler, which decides the values of the settings in
        :ref:`ini_hpx_scheduler_policy` while the scheduler runs. The default,
-       ``static``, keeps the configured values. Other tuners can be registered
-       with ``hpx::threads::policies::register_scheduler_tuner``.
+       ``static``, keeps the configured values; ``recording`` keeps them as
+       well and writes what the scheduler counted to a file; ``null``
+       keeps them too and runs an update every
+       ``hpx.scheduler_tuner.period`` milliseconds that does nothing, which
+       shows what the updates alone cost, see :ref:`ini_hpx_scheduler_tuner`.
+       Other tuners can be registered with
+       ``hpx::threads::policies::register_scheduler_tuner``.
    * * ``hpx.default_scheduler_mode``
      * This setting defines the scheduler mode of the default thread pool as a
        number (the bitwise or of the values of
@@ -532,7 +537,8 @@ These settings are used by the ``local-priority-tuned-fifo`` scheduler only (see
 ``hpx.idle_backoff_spin_round_pauses`` they are the tunable settings of its
 rules, which its tuner (``hpx.scheduler_tuner``) may change while it runs. At
 their defaults the scheduler decides like the local priority scheduler (see
-:ref:`thread_scheduler_wake_up`).
+:ref:`thread_scheduler_wake_up`). Their current values are performance counters
+(see :ref:`scheduler_tuning_setting_performance_counters`).
 
 .. code-block:: ini
 
@@ -568,6 +574,101 @@ their defaults the scheduler decides like the local priority scheduler (see
    * * ``hpx.scheduler_policy.free_pass_after_wake``
      * If ``1``, a worker thread woken up by new work may steal once without
        the early minima (see :ref:`thread_scheduler_pending_steal`).
+
+The ``hpx.scheduler_tuner`` configuration section
+.................................................
+
+These settings are read by the ``recording`` tuner of the
+``local-priority-tuned-fifo`` scheduler (``hpx.scheduler_tuner=recording``)
+when the scheduler of a thread pool is created. A tuner registered by an
+application reads its own entries from this section as well; as they have no
+defaults here, they are set with a ``!`` after the key, for instance
+``--hpx:ini=hpx.scheduler_tuner.my_setting!=1``.
+
+.. code-block:: ini
+
+   [hpx.scheduler_tuner]
+   period = ${HPX_SCHEDULER_TUNER_PERIOD:100}
+   file = ${HPX_SCHEDULER_TUNER_FILE}
+   columns = ${HPX_SCHEDULER_TUNER_COLUMNS:deltas}
+   record = ${HPX_SCHEDULER_TUNER_RECORD}
+
+.. _ini_hpx_scheduler_tuner:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.scheduler_tuner.period``
+     * The time between two rows of the file in milliseconds (greater than
+       ``0``). The default is ``100``.
+   * * ``hpx.scheduler_tuner.file``
+     * The CSV file the tuner writes, created anew when the scheduler is
+       created. If empty (the default), ``scheduler-tuning-<pool>.csv`` in the
+       current directory, named after the thread pool.
+   * * ``hpx.scheduler_tuner.columns``
+     * ``deltas`` (the default) writes the counts since the previous row,
+       ``totals`` the counts since the start.
+   * * ``hpx.scheduler_tuner.record``
+     * If set, the rows the ``recording`` tuner writes are written for the
+       tuner selected with ``hpx.scheduler_tuner`` to ``<record>-<pool>.csv``:
+       after each of its updates (every ``hpx.scheduler_tuner.period``
+       milliseconds for a tuner without an update period), with the values
+       of the settings as the tuner decided them. Every tuner of |hpx|
+       supports it; a tuner registered by an application does if its factory
+       creates it with ``hpx::threads::policies::make_scheduler_tuner``,
+       otherwise creating it fails. Empty by default.
+
+Every period the tuner writes one row for each worker thread of the pool and
+one for the threads from outside the pool (``external``). A row has the time in
+milliseconds since the tuner was created (``ms``), the pool (``pool``), the
+worker thread (``worker``), the counters, and the values of the tunable
+settings the worker thread decided with (named after their configuration
+entries; empty for ``external``). The counters are written while they are
+counted, so a row is approximate. The scheduler keeps them as 32-bit numbers
+that wrap around; the tuner writes the differences between its readings, and
+adds them up for ``totals``, so neither wraps, as long as no counter advances by
+``2^32`` or more between two readings (a period too long for a busy pool loses
+counts). The update only formats the rows, as it runs on a worker thread: they
+reach the file at most once a second, written by a thread of the I/O pool, and
+the last ones when the scheduler is destroyed. They are (and are available as
+performance counters too, see :ref:`scheduler_tuning_performance_counters`):
+
+.. _scheduler_tuning_counters:
+
+.. list-table::
+
+   * * Counters
+     * Description
+   * * ``created_<size>``
+     * Threads created, by task size (``unknown``, ``nano``, ``small``,
+       ``medium``, ``large``, see :ref:`task_sizes`).
+   * * ``run_<size>``
+     * Threads handed to a worker thread to run, by task size.
+   * * ``wake_none``, ``wake_target_if_sleeping``, ``wake_one``, ``wake_all``
+     * What the scheduler decided to wake up for a new thread up to
+       ``hpx.scheduler_policy.wake_one_max_size``.
+   * * ``wake_by_creator``
+     * New threads above that size or without a size, for which the creator
+       wakes up sleeping worker threads as before.
+   * * ``woke_sleeper``
+     * Decisions to wake up a worker thread that found one asleep.
+   * * ``sleeper_woken_while_spinning``, ``sleeper_woken_with_sentinel``
+     * New threads that woke up the sleeping worker thread they were queued
+       for while another idle worker thread spun, or while the sentinel spun.
+   * * ``idle_spin_own_work``, ``idle_spin_work_to_steal``,
+       ``idle_spin_ran_out``, ``idle_sentinel``, ``idle_work_before_wait``,
+       ``idle_wait_notified``, ``idle_wait_timed_out``
+     * How the idle periods of the worker threads ended: while spinning, work
+       was found in its own queues or work to steal, or the spin ran out; it
+       spun as the sentinel; work was found before it waited; its wait was
+       ended by a notification or ran out (see
+       :ref:`thread_scheduler_idle_backoff`).
+   * * ``stolen_<size>``
+     * Threads stolen from the pending queues of other worker threads, by
+       task size.
+   * * ``steal_staged``
+     * Steals from the staged queues of other worker threads that got tasks.
 
 The ``hpx.idle_tuning`` configuration section
 ..............................................
@@ -875,6 +976,24 @@ defaults compiled into |hpx|.
      * The values of these properties define the same costs for one executor
        that runs on ``<pool size>`` worker threads, in place of the entries
        above. Not set by default.
+   * * ``hpx.task_size_chunk_size.<executor>.<composition>.min_chunk_time_us``,
+       ``hpx.task_size_chunk_size.<executor>.<composition>.core_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.<composition>.start_cost_ns``
+     * The values of these properties define the same values for one
+       executor whose worker threads run on cores of the given kinds, for
+       processors with cores of more than one kind (for instance
+       performance and efficiency cores). ``<composition>`` lists the number
+       of worker threads on cores of each kind as ``<number>k<kind>``,
+       joined by ``_``: ``5k0_5k1`` for 5 worker threads on cores of kind 0
+       and 5 on cores of kind 1, ``10k1`` for 10 on cores of kind 1. The
+       kinds are those of the topology, from 0 for the most energy
+       efficient where it can rank them. An executor whose pool has the
+       given composition uses these values in place of those for its number
+       of worker threads, whatever the pool is called: the values describe
+       the cores, not the application's pools. On a machine whose cores
+       are all of one kind, no ``<composition>`` is written: such values
+       are given as the entries for ``<pool size>``, and entries for a
+       ``<composition>`` are ignored there. Not set by default.
 
 The ``hpx.components`` configuration section
 ............................................

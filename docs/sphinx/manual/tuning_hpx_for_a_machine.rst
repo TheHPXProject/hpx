@@ -469,7 +469,8 @@ by placement and parcelport, is for information.
        processing units. ``two-nodes`` needs a Slurm allocation of two
        nodes, a run wrapper that places the localities on two nodes
        (``--runwrapper``) or ``--launcher``; a child whose localities ran on
-       the same node is rejected. The default is ``same-node``, and
+       the same node is rejected, and so is one with a locality that reports
+       no host name (it can't be told apart). The default is ``same-node``, and
        ``two-nodes`` too inside a Slurm allocation of at least two nodes.
    * * ``--sizes``
      * The transfer sizes as ``<from>:<to>``, in bytes or with the suffixes

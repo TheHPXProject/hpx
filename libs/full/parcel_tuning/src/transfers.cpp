@@ -153,17 +153,30 @@ namespace hpx::tuning {
             {
                 return;
             }
+            // both directions: a set primes this locality's sending to the
+            // remote one, a get the remote locality's sending to this one
+            // (without it, the first gets of a size the conduit moves went
+            // through the parcelport)
             std::vector<std::uint8_t> const& data =
                 detail::transfer_pattern(size);
+            bool set_primed = false;
+            bool get_primed = false;
             auto const deadline =
                 std::chrono::steady_clock::now() + std::chrono::seconds(5);
-            while (std::chrono::steady_clock::now() < deadline)
+            while (!(set_primed && get_primed) &&
+                std::chrono::steady_clock::now() < deadline)
             {
-                std::uint64_t const before = conduit_chunks();
-                hpx_tuning_transfer_set_action()(remote, data, size);
-                if (conduit_chunks() != before)
+                if (!set_primed)
                 {
-                    return;
+                    std::uint64_t const before = conduit_chunks();
+                    hpx_tuning_transfer_set_action()(remote, data, size);
+                    set_primed = conduit_chunks() != before;
+                }
+                if (!get_primed)
+                {
+                    std::uint64_t const before = conduit_chunks();
+                    hpx_tuning_transfer_get_action()(remote, size);
+                    get_primed = conduit_chunks() != before;
                 }
             }
         }

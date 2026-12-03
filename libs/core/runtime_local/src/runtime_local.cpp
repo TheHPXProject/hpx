@@ -63,6 +63,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -834,18 +835,24 @@ namespace hpx {
         }
 
         // The values of single executors:
-        // hpx.task_size_chunk_size.<executor>.min_chunk_time_us,
-        // .core_cost_ns and .start_cost_ns, and
-        // hpx.task_size_chunk_size.<executor>.<pool size>.<the same> for one
-        // number of worker threads. Values outside of the range of the
-        // global entries and subsections that are not a number are ignored.
+        // hpx.task_size_chunk_size.<executor>.min_chunk_time_us, .core_cost_ns
+        // and .start_cost_ns, hpx.task_size_chunk_size.<executor>.<pool
+        // size>.<the same> for one number of worker threads, and
+        // hpx.task_size_chunk_size.<executor>.<composition>.<the same> for
+        // pools of one composition (the number of worker threads per kind of
+        // core, see composition_name), with the kinds of the cores from the
+        // topology, if it has more than one kind. Values outside of the range
+        // of the global entries and subsections that are neither a number nor a
+        // composition are ignored.
         void configure_executor_values(
             hpx::util::runtime_configuration const& cfg)
         {
             std::vector<ex::detail::executor_min_chunk_time> executor_times;
             auto const add_executor_time = [&](hpx::util::section const& sec,
                                                std::string const& executor,
-                                               std::size_t const pool_size) {
+                                               std::size_t const pool_size,
+                                               std::vector<std::size_t>
+                                                   composition = {}) {
                 // a value in the given unit up to 1e6 of it, else none
                 auto const value = [&](char const* key, auto unit) {
                     double const v =
@@ -858,7 +865,7 @@ namespace hpx {
                 ex::detail::executor_min_chunk_time entry{executor, pool_size,
                     value("min_chunk_time_us", std::micro{}),
                     value("core_cost_ns", std::nano{}),
-                    value("start_cost_ns", std::nano{})};
+                    value("start_cost_ns", std::nano{}), HPX_MOVE(composition)};
                 if (entry.min_chunk_time.count() >= 0 ||
                     entry.core_cost.count() >= 0 ||
                     entry.start_cost.count() >= 0)
@@ -866,6 +873,13 @@ namespace hpx {
                     executor_times.push_back(HPX_MOVE(entry));
                 }
             };
+
+            // A pool's composition says more than its number of worker
+            // threads only where the cores are of more than one kind:
+            // elsewhere the sections for compositions are ignored, and those
+            // for numbers of worker threads hold the values.
+            bool const kinds_differ =
+                hpx::threads::create_topology().get_number_of_core_kinds() > 1;
 
             if (hpx::util::section const* const sec =
                     cfg.get_section("hpx.task_size_chunk_size");
@@ -882,11 +896,43 @@ namespace hpx {
                         if (pool_size != 0)
                         {
                             add_executor_time(size_sec, executor, pool_size);
+                            continue;
+                        }
+                        if (!kinds_differ)
+                        {
+                            continue;
+                        }
+
+                        std::vector<std::size_t> composition =
+                            ex::detail::parse_composition(size);
+                        if (!composition.empty())
+                        {
+                            std::size_t const workers =
+                                std::accumulate(composition.begin(),
+                                    composition.end(), std::size_t(0));
+                            add_executor_time(size_sec, executor, workers,
+                                HPX_MOVE(composition));
                         }
                     }
                 }
             }
+
+            // the kinds of the cores, if a value is for pools of a
+            // composition
+            bool const compositions = std::any_of(executor_times.begin(),
+                executor_times.end(),
+                [](auto const& entry) { return !entry.composition.empty(); });
             ex::detail::set_executor_min_chunk_times(HPX_MOVE(executor_times));
+            if (compositions)
+            {
+                auto const& topo = hpx::threads::create_topology();
+                std::vector<std::size_t> kinds(topo.get_number_of_pus());
+                for (std::size_t pu = 0; pu != kinds.size(); ++pu)
+                {
+                    kinds[pu] = topo.get_core_kind(pu);
+                }
+                ex::detail::set_core_kinds(HPX_MOVE(kinds));
+            }
         }
 
 #if defined(HPX_HAVE_TRACY)
