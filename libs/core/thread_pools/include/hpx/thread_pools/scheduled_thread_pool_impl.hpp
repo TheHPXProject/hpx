@@ -621,7 +621,7 @@ namespace hpx::threads::detail {
                 // argument, so HPX_GET_EXCEPTION(e.code(), ...) would drop it.
                 auto ep = hpx::get_exception_info(e) ?
                     std::current_exception() :
-                    hpx::detail::get_exception(hpx::exception(e),
+                    hpx::detail::get_exception(e,
                         "scheduled_thread_pool::thread_func", __FILE__,
                         __LINE__);
                 report_error(global_thread_num, ep);
