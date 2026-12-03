@@ -1361,6 +1361,15 @@ namespace hpx::execution::experimental {
             return shared_data::get_first_core(shared_data_->pu_mask_);
         }
 
+        // the smallest of the chunking costs this executor may get (see
+        // has_configured_chunking_costs_v)
+        [[nodiscard]] static experimental::detail::chunking_cost_bounds query(
+            experimental::detail::get_chunking_cost_bounds_t) noexcept
+        {
+            return experimental::detail::get_chunking_cost_bounds(
+                experimental::detail::chunking_cost_executor::fork_join);
+        }
+
         // the minimal run time of a chunk and what more than one core costs
         // on this executor (hpx.task_size_chunk_size.fork_join), or the
         // defaults

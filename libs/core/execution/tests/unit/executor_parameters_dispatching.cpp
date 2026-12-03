@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -618,6 +619,126 @@ void test_mark_end_execution()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// runs_on_one_core
+
+struct test_executor_runs_on_one_core : hpx::execution::parallel_executor
+{
+    test_executor_runs_on_one_core() = default;
+
+    template <typename Parameters>
+    bool runs_on_one_core(Parameters&&, hpx::chrono::steady_duration const&,
+        std::size_t) const noexcept
+    {
+        ++exec_count;
+        return true;
+    }
+};
+
+template <>
+struct hpx::execution::experimental::is_two_way_executor<
+    test_executor_runs_on_one_core> : std::true_type
+{
+};
+
+// runs_on_one_core tells what processing_units_count and get_chunk_size
+// would choose, so a parameters object exposing it exposes those as well
+struct test_one_core
+{
+    template <typename Executor>
+    bool runs_on_one_core(Executor&&, hpx::chrono::steady_duration const&,
+        std::size_t num_tasks) const noexcept
+    {
+        ++params_count;
+        return num_tasks < 100;
+    }
+
+    template <typename Executor>
+    std::size_t processing_units_count(Executor&&,
+        hpx::chrono::steady_duration const&, std::size_t num_tasks) const
+    {
+        return num_tasks < 100 ? 1 : 4;
+    }
+
+    template <typename Executor>
+    std::size_t get_chunk_size(Executor&&, hpx::chrono::steady_duration const&,
+        std::size_t cores, std::size_t num_tasks) const
+    {
+        return (num_tasks + cores - 1) / cores;
+    }
+};
+
+template <>
+struct hpx::execution::experimental::is_executor_parameters<test_one_core>
+  : std::true_type
+{
+};
+
+///////////////////////////////////////////////////////////////////////////////
+void test_runs_on_one_core()
+{
+    namespace ex = hpx::execution::experimental;
+
+    // the parameters object tells
+    {
+        params_count = 0;
+        exec_count = 0;
+
+        HPX_TEST(ex::runs_on_one_core(test_one_core{},
+            hpx::execution::par.executor(), hpx::chrono::null_duration, 10));
+        HPX_TEST(!ex::runs_on_one_core(test_one_core{},
+            hpx::execution::par.executor(), hpx::chrono::null_duration, 100));
+
+        HPX_TEST_EQ(params_count, static_cast<std::size_t>(2));
+        HPX_TEST_EQ(exec_count, static_cast<std::size_t>(0));
+    }
+
+    // the executor tells first
+    {
+        params_count = 0;
+        exec_count = 0;
+
+        HPX_TEST(ex::runs_on_one_core(test_one_core{},
+            test_executor_runs_on_one_core{}, hpx::chrono::null_duration, 100));
+
+        HPX_TEST_EQ(params_count, static_cast<std::size_t>(0));
+        HPX_TEST_EQ(exec_count, static_cast<std::size_t>(1));
+    }
+
+    // neither tells: the default, false
+    {
+        params_count = 0;
+        exec_count = 0;
+
+        HPX_TEST(!ex::runs_on_one_core(test_thread_distribution{},
+            hpx::execution::par.executor(), hpx::chrono::null_duration, 1));
+
+        HPX_TEST_EQ(params_count, static_cast<std::size_t>(0));
+        HPX_TEST_EQ(exec_count, static_cast<std::size_t>(0));
+    }
+
+    // a reference to the parameters object, and the parameters object joined
+    // with another one
+    {
+        params_count = 0;
+        exec_count = 0;
+
+        test_one_core params;
+        HPX_TEST(ex::runs_on_one_core(std::ref(params),
+            hpx::execution::par.executor(), hpx::chrono::null_duration, 10));
+        HPX_TEST(ex::runs_on_one_core(
+            ex::join_executor_parameters(params, test_thread_distribution{}),
+            hpx::execution::par.executor(), hpx::chrono::null_duration, 10));
+        HPX_TEST(ex::runs_on_one_core(
+            ex::join_executor_parameters(
+                std::ref(params), test_thread_distribution{}),
+            hpx::execution::par.executor(), hpx::chrono::null_duration, 10));
+
+        HPX_TEST_EQ(params_count, static_cast<std::size_t>(3));
+        HPX_TEST_EQ(exec_count, static_cast<std::size_t>(0));
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
     test_get_chunk_size();
@@ -625,6 +746,7 @@ int hpx_main()
     test_maximal_number_of_chunks();
     test_reset_thread_distribution();
     test_processing_units_count();
+    test_runs_on_one_core();
     test_mark_begin_execution();
     test_mark_end_of_scheduling();
     test_mark_end_execution();

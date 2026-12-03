@@ -250,6 +250,21 @@ namespace hpx::execution::experimental {
             p.processing_units_count(ip, e, d, std::size_t{});
         };
 
+    // wrapping runs_on_one_core
+    HPX_CXX_CORE_EXPORT template <typename Params, typename Executor>
+    inline constexpr bool supports_runs_on_one_core_v = requires(
+        Params&& p, Executor&& e, hpx::chrono::steady_duration const& d) {
+        p.runs_on_one_core(e, d, std::size_t{});
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename Params, typename InnerParams,
+        typename Executor>
+    inline constexpr bool supports_wrapping_runs_on_one_core_v =
+        requires(Params&& p, InnerParams&& ip, Executor&& e,
+            hpx::chrono::steady_duration const& d) {
+            p.runs_on_one_core(ip, e, d, std::size_t{});
+        };
+
     // wrapping reset_thread_distribution
     HPX_CXX_CORE_EXPORT template <typename Params, typename Executor>
     inline constexpr bool supports_reset_thread_distribution_v =
@@ -503,6 +518,57 @@ namespace hpx::execution::experimental {
                 // Default implementation when neither has processing_units_count
                 return hpx::execution::experimental::processing_units_count(
                     exec, iteration_duration, num_tasks);
+            }
+        }
+
+        // wrapping runs_on_one_core: told by the parameters object whose
+        // processing_units_count and get_chunk_size are used (see above),
+        // else it can't be told
+        template <typename Executor>
+        constexpr bool runs_on_one_core(Executor&& exec,
+            hpx::chrono::steady_duration const& iteration_duration,
+            std::size_t const num_tasks) const noexcept
+        {
+            constexpr bool wrapping_chooses =
+                (supports_wrapping_processing_units_count_v<Wrapping, Wrapped,
+                     Executor> ||
+                    supports_processing_units_count_v<Wrapping, Executor>) &&
+                (supports_wrapping_get_chunk_size_v<Wrapping, Wrapped,
+                     Executor> ||
+                    supports_get_chunk_size_v<Wrapping, Executor>);
+            constexpr bool wrapped_chooses =
+                !supports_wrapping_processing_units_count_v<Wrapping, Wrapped,
+                    Executor> &&
+                !supports_processing_units_count_v<Wrapping, Executor> &&
+                !supports_wrapping_get_chunk_size_v<Wrapping, Wrapped,
+                    Executor> &&
+                !supports_get_chunk_size_v<Wrapping, Executor> &&
+                supports_processing_units_count_v<Wrapped, Executor> &&
+                supports_get_chunk_size_v<Wrapped, Executor>;
+
+            if constexpr (wrapping_chooses &&
+                supports_wrapping_runs_on_one_core_v<Wrapping, Wrapped,
+                    Executor>)
+            {
+                return wrapping.runs_on_one_core(wrapped,
+                    HPX_FORWARD(Executor, exec), iteration_duration, num_tasks);
+            }
+            else if constexpr (wrapping_chooses &&
+                supports_runs_on_one_core_v<Wrapping, Executor>)
+            {
+                return wrapping.runs_on_one_core(
+                    HPX_FORWARD(Executor, exec), iteration_duration, num_tasks);
+            }
+            else if constexpr (wrapped_chooses &&
+                supports_runs_on_one_core_v<Wrapped, Executor>)
+            {
+                return wrapped.runs_on_one_core(
+                    HPX_FORWARD(Executor, exec), iteration_duration, num_tasks);
+            }
+            else
+            {
+                return detail::runs_on_one_core_property::runs_on_one_core(
+                    HPX_FORWARD(Executor, exec), iteration_duration, num_tasks);
             }
         }
 

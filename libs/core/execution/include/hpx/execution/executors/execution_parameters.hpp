@@ -261,6 +261,64 @@ namespace hpx::execution::experimental::detail {
 
     ///////////////////////////////////////////////////////////////////////
     // define member traits
+    HPX_HAS_MEMBER_XXX_TRAIT_DEF(runs_on_one_core)
+
+    ///////////////////////////////////////////////////////////////////////
+    // default property implementation allowing to handle runs_on_one_core
+    struct runs_on_one_core_property
+    {
+        // default implementation
+        template <typename Target>
+        HPX_FORCEINLINE static constexpr bool runs_on_one_core(
+            Target&&, hpx::chrono::steady_duration const&, std::size_t) noexcept
+        {
+            // can't be told: the implementation determines the number of
+            // cores and chunks of the loop
+            return false;
+        }
+    };
+
+    //////////////////////////////////////////////////////////////////////
+    // Generate a type that is guaranteed to support runs_on_one_core
+    using get_runs_on_one_core_t =
+        get_parameters_property_t<runs_on_one_core_property,
+            has_runs_on_one_core_t>;
+
+    inline constexpr get_runs_on_one_core_t get_runs_on_one_core{};
+
+    ///////////////////////////////////////////////////////////////////////
+    // customization point for interface runs_on_one_core()
+    template <typename Parameters, typename Executor_>
+    struct runs_on_one_core_fn_helper<Parameters, Executor_,
+        std::enable_if_t<hpx::traits::is_executor_any_v<Executor_>>>
+    {
+        template <typename Executor>
+        HPX_FORCEINLINE static constexpr bool call(Parameters& params,
+            Executor&& exec,
+            hpx::chrono::steady_duration const& iteration_duration,
+            std::size_t num_tasks) noexcept
+        {
+            auto get_prop = get_runs_on_one_core(HPX_FORWARD(Executor, exec),
+                params, runs_on_one_core_property{});
+
+            return get_prop.first.runs_on_one_core(
+                HPX_FORWARD(decltype(get_prop.second), get_prop.second),
+                iteration_duration, num_tasks);
+        }
+
+        template <typename AnyParameters, typename Executor>
+        HPX_FORCEINLINE static constexpr bool call(AnyParameters params,
+            Executor&& exec,
+            hpx::chrono::steady_duration const& iteration_duration,
+            std::size_t num_tasks) noexcept
+        {
+            return call(static_cast<Parameters&>(params),
+                HPX_FORWARD(Executor, exec), iteration_duration, num_tasks);
+        }
+    };
+
+    ///////////////////////////////////////////////////////////////////////
+    // define member traits
     HPX_HAS_MEMBER_XXX_TRAIT_DEF(reset_thread_distribution)
 
     ///////////////////////////////////////////////////////////////////////
@@ -855,6 +913,28 @@ namespace hpx::execution::experimental::detail {
 
     ///////////////////////////////////////////////////////////////////////
     template <typename T, typename Wrapper, typename Enable = void>
+    struct runs_on_one_core_call_helper
+    {
+    };
+
+    template <typename T, typename Wrapper>
+    struct runs_on_one_core_call_helper<T, Wrapper,
+        std::enable_if_t<has_runs_on_one_core_v<T>>>
+    {
+        template <typename Executor>
+        HPX_FORCEINLINE bool runs_on_one_core(Executor&& exec,
+            hpx::chrono::steady_duration const& iteration_duration,
+            std::size_t num_tasks) const noexcept
+        {
+            auto& wrapped =
+                static_cast<unwrapper<Wrapper> const*>(this)->member_.get();
+            return wrapped.runs_on_one_core(
+                HPX_FORWARD(Executor, exec), iteration_duration, num_tasks);
+        }
+    };
+
+    ///////////////////////////////////////////////////////////////////////
+    template <typename T, typename Wrapper, typename Enable = void>
     struct reset_thread_distribution_call_helper
     {
     };
@@ -918,6 +998,7 @@ namespace hpx::execution::experimental::detail {
       , mark_end_execution_call_helper<T, std::reference_wrapper<T>>
       , mark_partition_call_helper<T, std::reference_wrapper<T>>
       , processing_units_count_call_helper<T, std::reference_wrapper<T>>
+      , runs_on_one_core_call_helper<T, std::reference_wrapper<T>>
       , reset_thread_distribution_call_helper<T, std::reference_wrapper<T>>
       , collect_execution_parameters_call_helper<T, std::reference_wrapper<T>>
     {
@@ -957,7 +1038,20 @@ namespace hpx::execution::experimental::detail {
         HPX_STATIC_ASSERT_ON_PARAMETERS_AMBIGUITY(mark_end_execution);
         HPX_STATIC_ASSERT_ON_PARAMETERS_AMBIGUITY(mark_partition);
         HPX_STATIC_ASSERT_ON_PARAMETERS_AMBIGUITY(processing_units_count);
+        HPX_STATIC_ASSERT_ON_PARAMETERS_AMBIGUITY(runs_on_one_core);
         HPX_STATIC_ASSERT_ON_PARAMETERS_AMBIGUITY(maximal_number_of_chunks);
+
+        // runs_on_one_core tells what processing_units_count and
+        // get_chunk_size of the same parameters object would choose
+        static_assert(
+            hpx::util::all_of_v<std::bool_constant<
+                !has_runs_on_one_core_v<::hpx::util::decay_unwrap_t<Params>> ||
+                (has_processing_units_count_v<
+                     ::hpx::util::decay_unwrap_t<Params>> &&
+                    has_get_chunk_size_v<
+                        ::hpx::util::decay_unwrap_t<Params>>)>...>,
+            "An executor parameters type exposing runs_on_one_core has to "
+            "expose processing_units_count and get_chunk_size as well");
         HPX_STATIC_ASSERT_ON_PARAMETERS_AMBIGUITY(reset_thread_distribution);
         HPX_STATIC_ASSERT_ON_PARAMETERS_AMBIGUITY(collect_execution_parameters);
 

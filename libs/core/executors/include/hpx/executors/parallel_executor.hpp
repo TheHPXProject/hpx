@@ -551,6 +551,15 @@ namespace hpx::execution {
             return this->get_first_core();
         }
 
+        // the smallest of the chunking costs this executor may get (see
+        // has_configured_chunking_costs_v)
+        [[nodiscard]] static experimental::detail::chunking_cost_bounds query(
+            experimental::detail::get_chunking_cost_bounds_t) noexcept
+        {
+            return experimental::detail::get_chunking_cost_bounds(
+                experimental::detail::chunking_cost_executor::parallel);
+        }
+
         // the minimal run time of a chunk and what more than one core costs
         // on this executor (hpx.task_size_chunk_size.parallel), or the
         // defaults
@@ -899,6 +908,15 @@ namespace hpx::execution {
             experimental::get_first_core_t) const noexcept
         {
             return this->get_first_core();
+        }
+
+        // the smallest of the chunking costs this executor may get (see
+        // has_configured_chunking_costs_v)
+        [[nodiscard]] static experimental::detail::chunking_cost_bounds query(
+            experimental::detail::get_chunking_cost_bounds_t) noexcept
+        {
+            return experimental::detail::get_chunking_cost_bounds(
+                experimental::detail::chunking_cost_executor::parallel);
         }
 
         // the minimal run time of a chunk and what more than one core costs
