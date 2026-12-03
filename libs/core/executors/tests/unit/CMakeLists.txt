@@ -84,3 +84,17 @@ add_hpx_unit_test(
   THREADS_PER_LOCALITY 4
   ARGS --pool-offset
 )
+
+if(HPX_WITH_CXX_MODULES
+   AND HPX_WITH_CXX20_COROUTINES
+   AND (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+)
+  # Clang (last tested version is v23.1.6) crashes compiling the following tests
+  # when C++ module support is enabled.
+  set(failing_clang_tests coroutine_task)
+  foreach(test ${failing_clang_tests})
+    target_compile_definitions(
+      ${test}_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+  endforeach()
+endif()

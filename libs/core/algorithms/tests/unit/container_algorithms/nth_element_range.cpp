@@ -46,7 +46,8 @@ void test_nth_element_sent(IteratorTag)
     std::shuffle(c.begin(), c.end(), gen);
     std::vector<std::size_t> d = c;
 
-    auto rand_index = std::rand() % TEST_SIZE;
+    // nth inside the range, which ends before the last element
+    auto rand_index = std::rand() % (TEST_SIZE - 1);
 
     auto result = hpx::ranges::nth_element(iterator(std::begin(c)),
         iterator(std::begin(c) + rand_index),
@@ -85,7 +86,8 @@ void test_nth_element_sent(ExPolicy policy, IteratorTag)
     std::shuffle(c.begin(), c.end(), gen);
     std::vector<std::size_t> d = c;
 
-    auto rand_index = std::rand() % TEST_SIZE;
+    // nth inside the range, which ends before the last element
+    auto rand_index = std::rand() % (TEST_SIZE - 1);
 
     auto result = hpx::ranges::nth_element(policy, iterator(std::begin(c)),
         iterator(std::begin(c) + rand_index),
@@ -243,7 +245,8 @@ void test_nth_element_sent_projection(ExPolicy policy, IteratorTag)
     for (std::size_t i = 0; i < TEST_SIZE; ++i)
         c[i].val = TEST_SIZE - i;
 
-    auto rand_index = std::rand() % TEST_SIZE;
+    // nth inside the range, which ends before the last element
+    auto rand_index = std::rand() % (TEST_SIZE - 1);
 
     auto result = hpx::ranges::nth_element(policy, iterator(std::begin(c)),
         iterator(std::begin(c) + rand_index),

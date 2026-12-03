@@ -1,0 +1,59 @@
+// Copyright (c) 2006, 2007 Julio M. Merino Vidal
+// Copyright (c) 2008 Ilya Sokolov, Boris Schaeling
+// Copyright (c) 2009 Boris Schaeling
+// Copyright (c) 2010 Felipe Tanus, Boris Schaeling
+// Copyright (c) 2011, 2012 Jeff Flinn, Boris Schaeling
+//
+//  SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0. (See accompanying
+// file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+#include <hpx/config.hpp>
+
+#if !defined(HPX_WINDOWS)
+#include <hpx/process_local/posix/initializers/initializer_base.hpp>
+
+namespace hpx::process::posix::initializers {
+
+    HPX_CXX_CORE_EXPORT template <class IOService>
+    class notify_io_service_ : public initializer_base
+    {
+    public:
+        explicit notify_io_service_(IOService& io_service)
+          : io_service_(io_service)
+        {
+        }
+
+        template <class PosixExecutor>
+        void on_fork_setup(PosixExecutor&) const
+        {
+            io_service_.notify_fork(IOService::fork_prepare);
+        }
+
+        template <class PosixExecutor>
+        void on_fork_success(PosixExecutor&) const
+        {
+            io_service_.notify_fork(IOService::fork_parent);
+        }
+
+        template <class PosixExecutor>
+        void on_exec_setup(PosixExecutor&) const
+        {
+            io_service_.notify_fork(IOService::fork_child);
+        }
+
+    private:
+        IOService& io_service_;
+    };
+
+    HPX_CXX_CORE_EXPORT template <class IOService>
+    notify_io_service_<IOService> notify_io_service(IOService& io_service)
+    {
+        return notify_io_service_<IOService>(io_service);
+    }
+
+}    // namespace hpx::process::posix::initializers
+
+#endif

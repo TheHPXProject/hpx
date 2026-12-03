@@ -818,6 +818,28 @@ namespace hpx::ranges {
             hpx::detail::tag_parallel_algorithm<remove_copy_t>>;
         using base_type::operator();
 
+        // The overloads below take a list-initialized value. They pass on
+        // exactly the arguments of the call (the projection with its value
+        // category, and no projection when the call has none), so that a
+        // customization written for the same call is still found.
+
+        /// \brief Supports list-initialized values in policy iterator calls.
+        template <typename ExPolicy, typename I, typename Sent, typename O,
+            typename T = std::remove_cvref_t<std::iter_reference_t<I>>>
+            requires(hpx::is_execution_policy_v<ExPolicy> &&
+                std::forward_iterator<I> && std::sentinel_for<Sent, I> &&
+                requires(
+                    ExPolicy&& policy, I first, Sent last, O dest, T&& value) {
+                    invoke_default(HPX_FORWARD(ExPolicy, policy), first, last,
+                        dest, HPX_FORWARD(T, value));
+                })
+        decltype(auto) operator()(
+            ExPolicy&& policy, I first, Sent last, O dest, T&& value) const
+        {
+            return base_type::operator()(HPX_FORWARD(ExPolicy, policy), first,
+                last, dest, HPX_FORWARD(T, value));
+        }
+
         /// \brief Supports list-initialized values in policy iterator calls.
         template <typename ExPolicy, typename I, typename Sent, typename O,
             typename Proj = hpx::identity,
@@ -826,15 +848,32 @@ namespace hpx::ranges {
             requires(hpx::is_execution_policy_v<ExPolicy> &&
                 std::forward_iterator<I> && std::sentinel_for<Sent, I> &&
                 requires(ExPolicy&& policy, I first, Sent last, O dest,
-                    T&& value, Proj proj) {
+                    T&& value, Proj&& proj) {
                     invoke_default(HPX_FORWARD(ExPolicy, policy), first, last,
-                        dest, HPX_FORWARD(T, value), HPX_MOVE(proj));
+                        dest, HPX_FORWARD(T, value), HPX_FORWARD(Proj, proj));
                 })
         decltype(auto) operator()(ExPolicy&& policy, I first, Sent last, O dest,
-            T&& value, Proj proj = Proj()) const
+            T&& value, Proj&& proj) const
         {
             return base_type::operator()(HPX_FORWARD(ExPolicy, policy), first,
-                last, dest, HPX_FORWARD(T, value), HPX_MOVE(proj));
+                last, dest, HPX_FORWARD(T, value), HPX_FORWARD(Proj, proj));
+        }
+
+        /// \brief Supports list-initialized values in policy range calls.
+        template <typename ExPolicy, typename Rng, typename O,
+            typename T =
+                std::remove_cvref_t<std::ranges::range_reference_t<Rng>>>
+            requires(hpx::is_execution_policy_v<ExPolicy> &&
+                std::ranges::forward_range<Rng> &&
+                requires(ExPolicy&& policy, Rng&& rng, O dest, T&& value) {
+                    invoke_default(HPX_FORWARD(ExPolicy, policy),
+                        HPX_FORWARD(Rng, rng), dest, HPX_FORWARD(T, value));
+                })
+        decltype(auto) operator()(
+            ExPolicy&& policy, Rng&& rng, O dest, T&& value) const
+        {
+            return base_type::operator()(HPX_FORWARD(ExPolicy, policy),
+                HPX_FORWARD(Rng, rng), dest, HPX_FORWARD(T, value));
         }
 
         /// \brief Supports list-initialized values in policy range calls.
@@ -845,17 +884,17 @@ namespace hpx::ranges {
             requires(hpx::is_execution_policy_v<ExPolicy> &&
                 std::ranges::forward_range<Rng> &&
                 requires(ExPolicy&& policy, Rng&& rng, O dest, T&& value,
-                    Proj proj) {
+                    Proj&& proj) {
                     invoke_default(HPX_FORWARD(ExPolicy, policy),
                         HPX_FORWARD(Rng, rng), dest, HPX_FORWARD(T, value),
-                        HPX_MOVE(proj));
+                        HPX_FORWARD(Proj, proj));
                 })
-        decltype(auto) operator()(ExPolicy&& policy, Rng&& rng, O dest,
-            T&& value, Proj proj = Proj()) const
+        decltype(auto) operator()(
+            ExPolicy&& policy, Rng&& rng, O dest, T&& value, Proj&& proj) const
         {
             return base_type::operator()(HPX_FORWARD(ExPolicy, policy),
                 HPX_FORWARD(Rng, rng), dest, HPX_FORWARD(T, value),
-                HPX_MOVE(proj));
+                HPX_FORWARD(Proj, proj));
         }
     } remove_copy{};
 }    // namespace hpx::ranges

@@ -17,7 +17,8 @@
 #   runs.tsv         the index of all runs, one line per run
 #   timeline.csv     the medians of all measurements of all runs (see
 #                    tools/perftests_ci/perftests_history.py)
-#   timeline/        the graphs of the README.md, one per benchmark (see
+#   timeline/        the graphs of the README.md, one per benchmark, and a
+#                    page for each graph with the table of its changes (see
 #                    tools/perftests_ci/perftests_timeline.py)
 #   <year>/README.md the runs of the year, the newest commit first
 #   <year>/<node>/<commit date>-<commit>-b<build>/
@@ -104,11 +105,12 @@ main_readme() {
         "LSU (see \`.jenkins/lsu-perftests\` and \`tools/perftests_ci\` in" \
         "the HPX repository). The graphs below show the median time of every" \
         "measurement over the master commits in their order, labeled with" \
-        "their pull requests (or the commits without one); lower is faster." \
-        "The table below each graph lists the commits after which a median" \
-        "changed, the numbered commits are marked on the graph, and the" \
-        "ringed points are the medians that changed (red slower, green" \
-        "faster)."
+        "their pull requests (or the commits without one), on a log scale" \
+        "of their age, so that the recent commits are spread out; lower is" \
+        "faster. Each graph links to a page with the table of the commits" \
+        "after which a median changed; the numbered commits are marked on" \
+        "the graph, and the ringed points are the medians that changed (red" \
+        "slower, green faster)."
     echo
     echo "## Layout"
     echo
@@ -121,7 +123,8 @@ main_readme() {
     echo "- \`runs.tsv\`: all runs. \`timeline.csv\`: the medians of all" \
         "measurements of all runs, as written by" \
         "\`tools/perftests_ci/perftests_history.py\`, which rebuilds it from" \
-        "the run directories. \`timeline/\`: the graphs below, drawn by" \
+        "the run directories. \`timeline/\`: the graphs below and the" \
+        "pages with their tables, written by" \
         "\`tools/perftests_ci/perftests_timeline.py\`."
     echo
     echo "## Runs"
@@ -133,9 +136,11 @@ main_readme() {
     echo
     echo "## Performance over time"
     echo
-    # The links of the graphs and the runs are relative to timeline/
+    # The links of the graphs, their pages and the runs are relative to
+    # timeline/
     if [[ -s "${data}/timeline/README-timeline.md" ]]; then
-        sed -e 's|](\([^/)]*\.svg\))|](timeline/\1)|' -e 's|](\.\./|](|g' \
+        sed -e 's|](\([^/)]*\.svg\))|](timeline/\1)|g' \
+            -e 's|](\([^/)]*\.md\))|](timeline/\1)|g' -e 's|](\.\./|](|g' \
             "${data}/timeline/README-timeline.md"
     else
         echo "The graphs couldn't be drawn yet."
