@@ -127,6 +127,24 @@ void test_find_if_projection()
         c.begin() + 1);
 }
 
+// A predicate passed as an lvalue may only be callable as an lvalue
+struct lvalue_pred
+{
+    bool operator()(int v) &
+    {
+        return v == 2;
+    }
+};
+
+void test_find_if_lvalue_pred()
+{
+    std::vector<int> c{1, 2, 3, 2};
+    lvalue_pred pred;
+
+    HPX_TEST(hpx::ranges::find_if(hpx::execution::seq, c.begin(), c.end(),
+                 pred) == c.begin() + 1);
+}
+
 void find_if_test()
 {
     test_find_if<std::random_access_iterator_tag>();
@@ -366,6 +384,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     find_if_exception_test();
     find_if_bad_alloc_test();
     test_find_if_projection();
+    test_find_if_lvalue_pred();
     return hpx::local::finalize();
 }
 
