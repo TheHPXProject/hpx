@@ -494,7 +494,11 @@ by placement and parcelport, is for information.
        still runs 10 seconds later, or as soon as the child's output has
        ended and the child has exited; the child's output is then taken as
        it is, even if a process that left the group still holds it open or
-       writes to it. On Windows the job object the child runs in is terminated,
+       writes to it. The group is in the background of the tool's terminal:
+       a child reads ``/dev/null`` instead of the terminal and ignores
+       ``SIGTTOU``, so that reading or writing the terminal doesn't stop it
+       (``--child-timeout 0`` keeps the child in the tool's group, with the
+       tool's standard input). On Windows the job object the child runs in is terminated,
        which ends everything the child started at once (a child that can't
        be put into a job object, for instance because the tool runs in a job
        that forbids it, fails); the tool then takes what is in the pipe with a

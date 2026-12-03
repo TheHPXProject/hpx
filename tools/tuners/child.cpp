@@ -35,6 +35,7 @@
 #include <cerrno>
 #include <csignal>
 
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -392,14 +393,35 @@ namespace hpx_tune {
             // a terminated job ends all of its processes
             void kill(hpx::process::child const&) const {}
 #else
-            // the initializers of hpx::process::execute that make the child
+            // The initializers of hpx::process::execute that make the child
             // the leader of a process group (both the child and the parent
-            // set it, so that it is set before either goes on)
+            // set it, so that it is set before either goes on). That group
+            // is in the background of the tool's terminal, if it has one,
+            // where reading the terminal stops a process (SIGTTIN), and so
+            // does writing to it if the terminal says so (tostop, SIGTTOU):
+            // the child reads /dev/null instead of a terminal, and ignores
+            // SIGTTOU (as what it starts does), so that it writes to the
+            // terminal as it would in the foreground. (Only async-signal-safe
+            // calls: this runs between fork and exec.)
             auto setup() const
             {
                 return hpx::process::on_exec_setup([enabled = enabled_](auto&) {
-                    if (enabled)
-                        ::setpgid(0, 0);
+                    if (!enabled)
+                        return;
+                    ::setpgid(0, 0);
+                    if (::isatty(STDIN_FILENO))
+                    {
+                        int const fd = ::open("/dev/null", O_RDONLY);
+                        if (fd > STDIN_FILENO)
+                        {
+                            ::dup2(fd, STDIN_FILENO);
+                            ::close(fd);
+                        }
+                    }
+                    struct sigaction ignore = {};
+                    ignore.sa_handler = SIG_IGN;
+                    ::sigemptyset(&ignore.sa_mask);
+                    ::sigaction(SIGTTOU, &ignore, nullptr);
                 });
             }
 
@@ -486,13 +508,17 @@ namespace hpx_tune {
 #endif
         };
 
-        // Waits until the child has ended without collecting its exit: on
-        // POSIX systems its pid (and the id of its process group) can't be
-        // reused until it is collected. A failure is left to the wait that
-        // collects it. (On Windows the child's handle keeps its id.)
-        void wait_for_end([[maybe_unused]] hpx::process::child const& child)
+        // Waits until the child has ended, also where it closed its output
+        // and goes on running (the watchdog stops it at its limit), without
+        // collecting its exit: on POSIX systems its pid (and the id of its
+        // process group) can't be reused until it is collected; on Windows
+        // the child's handle keeps its id. A failure is left to the wait
+        // that collects it.
+        void wait_for_end(hpx::process::child const& child)
         {
-#if !defined(_WIN32)
+#if defined(_WIN32)
+            ::WaitForSingleObject(child.process_handle(), INFINITE);
+#else
             siginfo_t info{};
             while (::waitid(P_PID, static_cast<id_t>(child.pid), &info,
                        WEXITED | WNOWAIT) == -1 &&

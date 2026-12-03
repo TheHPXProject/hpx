@@ -15,8 +15,10 @@
 // what it started) and when it ignores SIGTERM. On
 // POSIX systems (where setsid exists), a process that left the command's
 // process group and goes on writing doesn't keep the output's collection from
-// ending after the stop. The test doesn't start the runtime.
+// ending after the stop. A child that closes its output and goes on running is
+// stopped at its limit as well. The test doesn't start the runtime.
 
+#include <hpx/modules/prefix.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include "../child.hpp"
@@ -25,13 +27,24 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace {
+
+    // the test started as a child of itself: it closes its standard output
+    // and goes on running for 30 seconds
+    constexpr char const* linger_option = "--close-output-and-linger";
 
     // written by the background process of long_command 4 seconds after its
     // start, unless it was stopped (in the test's working directory)
@@ -85,9 +98,35 @@ namespace {
     }
 }    // namespace
 
-int main()
+int main(int argc, char* argv[])
 {
     using clock = std::chrono::steady_clock;
+
+    if (argc > 1 && std::strcmp(argv[1], linger_option) == 0)
+    {
+#if defined(_WIN32)
+        _close(1);
+#else
+        close(1);
+#endif
+        std::this_thread::sleep_for(std::chrono::seconds(30));
+        return 0;
+    }
+
+    {
+        // a child that closes its output and goes on running is stopped at
+        // its limit too: the end of its output doesn't end the supervision
+        auto const start = clock::now();
+        hpx_tune::child_output const out = hpx_tune::run_program(
+            {hpx::util::get_executable_filename(), linger_option}, "timeout",
+            {}, std::chrono::seconds(2));
+        double const took = seconds_since(start);
+        std::cout << "a child without output was stopped after " << took
+                  << " s\n";
+        HPX_TEST(out.timed_out);
+        HPX_TEST_EQ(out.exit_code, 124);
+        HPX_TEST_LT(took, 15.0);
+    }
 
     {
         std::filesystem::remove(marker);
