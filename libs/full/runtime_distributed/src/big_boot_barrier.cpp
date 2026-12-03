@@ -422,9 +422,9 @@ namespace hpx::agas {
 using hpx::agas::notify_worker_action;
 using hpx::agas::register_worker_action;
 
-// The two startup actions acquire a lock on the big boot barrier spanning
-// possible suspensions. Using thread_priority::bound ensures that the lock is
-// released by the same thread that acquired it.
+// notify_worker holds the barrier lock across possible suspensions.
+// Bound priority keeps it on the OS thread that acquired the lock.
+// Keep register_worker bound as well.
 HPX_ACTION_HAS_BOUND_PRIORITY(register_worker_action)
 HPX_ACTION_HAS_BOUND_PRIORITY(notify_worker_action)
 
@@ -438,6 +438,24 @@ namespace hpx::agas {
     // remote call to AGAS
     void register_worker(registration_header const& header)
     {
+        big_boot_barrier& bbb = get_big_boot_barrier();
+
+        // If registration exits before taking the lock below, preserve the
+        // original scoped_lock's notification on the way out.
+        struct notify_on_early_exit
+        {
+            big_boot_barrier& barrier;
+            bool active = true;
+
+            ~notify_on_early_exit()
+            {
+                if (active)
+                {
+                    big_boot_barrier::scoped_lock lock(barrier);
+                }
+            }
+        } notify_guard{bbb};
+
         agas::addressing_service& agas_client = naming::get_agas_client();
 
         if (HPX_UNLIKELY(agas_client.is_connecting()))
@@ -492,14 +510,16 @@ namespace hpx::agas {
         std::uint32_t first_core =
             rt.assign_cores(header.hostname, header.cores_needed);
 
-        big_boot_barrier& bbb = get_big_boot_barrier();
-
         parcelset::locality dest;
         notification_header hdr;
         {
             // This lock acquires the bbb mutex on creation. When it goes out of
             // scope, its dtor calls big_boot_barrier::notify(). Release it
             // before apply_late(), which may suspend the calling HPX thread.
+            // The scoped lock now owns the notification. Disable the
+            // early-exit guard before constructing it, as on the base branch
+            // a failed lock acquisition does not run a lock destructor.
+            notify_guard.active = false;
             big_boot_barrier::scoped_lock lock(bbb);
 
             // register all ids
@@ -830,19 +850,10 @@ namespace hpx::agas {
     ///////////////////////////////////////////////////////////////////////////////
     struct bbb_tag;
 
-    namespace {
-        std::mutex& big_boot_barrier_mutex()
-        {
-            static std::mutex mtx;
-            return mtx;
-        }
-    }    // namespace
-
     void create_big_boot_barrier(parcelset::parcelport* pp_,
         parcelset::endpoints_type const& endpoints_,
         util::runtime_configuration const& ini_)
     {
-        std::lock_guard<std::mutex> l(big_boot_barrier_mutex());
         util::reinitializable_static<std::shared_ptr<big_boot_barrier>, bbb_tag>
             bbb;
         if (bbb.get())
@@ -856,22 +867,15 @@ namespace hpx::agas {
 
     void destroy_big_boot_barrier()
     {
-        std::shared_ptr<big_boot_barrier> ptr;
-        {
-            std::lock_guard<std::mutex> l(big_boot_barrier_mutex());
-            util::reinitializable_static<std::shared_ptr<big_boot_barrier>,
-                bbb_tag>
-                bbb;
-            // called from ~addressing_service, also when the runtime's
-            // construction failed before the barrier was created
-            ptr.swap(bbb.get());
-        }
-        ptr.reset();
+        util::reinitializable_static<std::shared_ptr<big_boot_barrier>, bbb_tag>
+            bbb;
+        // called from ~addressing_service, also when the runtime's
+        // construction failed before the barrier was created
+        bbb.get().reset();
     }
 
     big_boot_barrier& get_big_boot_barrier()
     {
-        std::lock_guard<std::mutex> l(big_boot_barrier_mutex());
         util::reinitializable_static<std::shared_ptr<big_boot_barrier>, bbb_tag>
             bbb;
         if (!bbb.get())
