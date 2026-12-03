@@ -31,6 +31,7 @@
 
 #include <cstddef>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -255,12 +256,36 @@ void test_run_program()
     HPX_TEST(thrown);
 
 #if defined(_WIN32)
-    // a program name that isn't on the PATH is left to CreateProcess's own
-    // search, which also looks in the system directory
+    // a program named with its directory but without its extension is
+    // started as CreateProcess does it, with .exe appended
     {
+        std::string cmake = HPX_TUNE_CMAKE_COMMAND;
+        if (cmake.size() > 4 && cmake.compare(cmake.size() - 4, 4, ".exe") == 0)
+        {
+            cmake.resize(cmake.size() - 4);
+        }
+        hpx_tune::child_output const out = hpx_tune::run_program(
+            {cmake, "-E", "echo", hpx_tune::child_line_prefix("test") + "y"},
+            "test");
+        HPX_TEST_EQ(out.exit_code, 0);
+        HPX_TEST_EQ(out.lines.size(), std::size_t(1));
+        if (!out.lines.empty())
+            HPX_TEST_EQ(out.lines.front(), std::string("y"));
+    }
+
+    // a bare program name is left to CreateProcess's own search, which looks
+    // in the system directory before the PATH: a program of that name on the
+    // PATH (here a copy of CMake named cmd.exe) isn't taken
+    {
+        std::filesystem::path const decoys =
+            std::filesystem::path(HPX_TUNE_TEST_DIRECTORY) / "lookup_decoys";
+        std::filesystem::create_directories(decoys);
+        std::filesystem::copy_file(HPX_TUNE_CMAKE_COMMAND, decoys / "cmd.exe",
+            std::filesystem::copy_options::overwrite_existing);
+
         char const* const old_path = std::getenv("PATH");
         std::string const saved = old_path != nullptr ? old_path : "";
-        _putenv_s("PATH", HPX_TUNE_TEST_DIRECTORY);
+        _putenv_s("PATH", decoys.string().c_str());
         hpx_tune::child_output found;
         bool started = true;
         try
@@ -279,6 +304,70 @@ void test_run_program()
         HPX_TEST_EQ(found.lines.size(), std::size_t(1));
         if (!found.lines.empty())
             HPX_TEST_EQ(found.lines.front(), std::string("x"));
+    }
+#else
+    // a bare program name is looked for as execvp does: in the PATH's
+    // entries in their order, an empty entry being the working directory,
+    // and not at all in the working directory otherwise. Two scripts of the
+    // same name, one in the working directory and one in a directory of
+    // their own, tell which one ran.
+    {
+        std::string const name = "hpx_tune_lookup_probe";
+        std::filesystem::path const in_cwd =
+            std::filesystem::current_path() / name;
+        std::filesystem::path const dir =
+            std::filesystem::path(HPX_TUNE_TEST_DIRECTORY) / "lookup_probes";
+        std::filesystem::create_directories(dir);
+        auto const write_probe = [](std::filesystem::path const& file,
+                                     std::string const& which) {
+            {
+                std::ofstream out(file);
+                out << "#!/bin/sh\necho " << hpx_tune::child_line_prefix("test")
+                    << which << "\n";
+            }
+            std::filesystem::permissions(file,
+                std::filesystem::perms::owner_all |
+                    std::filesystem::perms::group_read |
+                    std::filesystem::perms::group_exec |
+                    std::filesystem::perms::others_read |
+                    std::filesystem::perms::others_exec);
+        };
+        write_probe(in_cwd, "cwd");
+        write_probe(dir / name, "dir");
+
+        // the probe that ran with the given PATH, "none" if none started
+        auto const run_with_path = [&](std::string const& path) {
+            hpx_tune::child_output out;
+            ::setenv("PATH", path.c_str(), 1);
+            try
+            {
+                out = hpx_tune::run_program({name}, "test");
+            }
+            catch (std::runtime_error const&)
+            {
+                out.lines = {"none"};
+            }
+            return out.lines.empty() ? std::string("(no line)") :
+                                       out.lines.front();
+        };
+
+        char const* const old_path = std::getenv("PATH");
+        bool const had_path = old_path != nullptr;
+        std::string const saved = had_path ? old_path : "";
+
+        HPX_TEST_EQ(run_with_path(dir.string()), std::string("dir"));
+        HPX_TEST_EQ(run_with_path(":" + dir.string()), std::string("cwd"));
+        HPX_TEST_EQ(run_with_path(dir.string() + ":"), std::string("dir"));
+        // only in the working directory, which isn't on the PATH
+        HPX_TEST_EQ(
+            run_with_path("/hpx_tune_no_such_directory"), std::string("none"));
+
+        if (had_path)
+            ::setenv("PATH", saved.c_str(), 1);
+        else
+            ::unsetenv("PATH");
+        std::filesystem::remove(in_cwd);
+        std::filesystem::remove_all(dir);
     }
 #endif
 }

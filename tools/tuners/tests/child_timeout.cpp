@@ -11,7 +11,8 @@
 // write a file if it ran on), its lines up to then are kept, its output is
 // collected up to its end, and it reports exit code 124; a command that ends in
 // time keeps its own exit code. A command whose lines can't be taken (on_line
-// throws) is stopped too, also without a limit and when it ignores SIGTERM. On
+// throws) is stopped too, also without a limit (then the command alone, not
+// what it started) and when it ignores SIGTERM. On
 // POSIX systems (where setsid exists), a process that left the command's
 // process group and goes on writing doesn't keep the output's collection from
 // ending after the stop. The test doesn't start the runtime.
@@ -59,13 +60,16 @@ namespace {
 #endif
 
     // writes a prefixed line and then waits for 15 seconds, ignoring
-    // SIGTERM (on POSIX systems)
+    // SIGTERM (on POSIX systems). Without a time limit only the command
+    // itself is stopped, so the shell execs the wait (POSIX), or the wait
+    // gets none of the test's standard handles (cmd.exe can't exec): what
+    // is left doesn't keep CTest waiting.
 #if defined(_WIN32)
     std::string const stubborn_command =
-        "echo hpx_tune_timeout:line& ping -n 16 127.0.0.1";
+        "echo hpx_tune_timeout:line& ping -n 16 127.0.0.1 < nul > nul 2>&1";
 #else
     std::string const stubborn_command =
-        "trap '' TERM; echo hpx_tune_timeout:line; sleep 15";
+        "trap '' TERM; echo hpx_tune_timeout:line; exec sleep 15";
 #endif
 
     // thrown by on_line
@@ -157,11 +161,16 @@ int main()
     if (std::system("command -v setsid > /dev/null 2>&1") == 0)
     {
         // a process in a session of its own goes on writing into the
-        // output; the collection ends after the stop and the grace period
+        // output; the collection ends after the stop and the grace period.
+        // The writer ends once a write fails (its output was closed, also
+        // where SIGPIPE is ignored) and after 1200 lines (about a minute,
+        // longer than the deadline below) in any case, and doesn't hold
+        // this process's standard input and error.
         auto const start = clock::now();
         hpx_tune::child_output const out = hpx_tune::run_command(
-            "setsid sh -c 'while :; do echo hpx_tune_timeout:more; "
-            "sleep 0.05; done' & sleep 60",
+            "setsid sh -c 'i=0; while [ $i -lt 1200 ] && "
+            "echo hpx_tune_timeout:more; do i=$((i + 1)); sleep 0.05; "
+            "done' < /dev/null 2> /dev/null & sleep 60",
             "timeout", {}, std::chrono::seconds(2));
         double const took = seconds_since(start);
         std::cout << "the output of an escaped writer was taken after " << took

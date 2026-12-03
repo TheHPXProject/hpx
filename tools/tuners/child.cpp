@@ -18,6 +18,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdlib>
 #include <exception>
 #include <functional>
 #include <mutex>
@@ -35,7 +36,9 @@
 #include <csignal>
 
 #include <poll.h>
+#include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -179,23 +182,60 @@ namespace hpx_tune {
                 area + " area: " + program);
         }
 
-        // a program without a directory is looked for on the PATH; one that
-        // isn't found there (or without a PATH) is started by its name, the
-        // empty string here
+#if !defined(_WIN32)
+        // A program without a directory is looked for as execvp(3) and
+        // posix_spawnp(3) do: in the entries of the PATH in their order (an
+        // empty entry is the working directory), or of the system's default
+        // search path if PATH isn't set. The first executable regular file
+        // is taken; none found is the empty string (it isn't started).
         std::string find_program(std::string const& program)
         {
-            if (program.find_first_of(HPX_PATH_DELIMITERS) != std::string::npos)
+            if (program.find('/') != std::string::npos)
                 return program;
-            try
+
+            std::string path;
+            if (char const* const env_path = ::getenv("PATH"))
             {
-                return hpx::process::search_path(program);
+                path = env_path;    // also an empty one (one empty entry)
             }
-            catch (std::exception const&)
+            else
             {
-                // no PATH (Windows)
-                return {};
+                std::size_t const size = ::confstr(_CS_PATH, nullptr, 0);
+                if (size > 1)
+                {
+                    path.resize(size);
+                    ::confstr(_CS_PATH, path.data(), size);
+                    path.resize(size - 1);
+                }
+                else
+                {
+                    path = "/bin:/usr/bin";
+                }
             }
+
+            for (std::size_t begin = 0;;)
+            {
+                std::size_t const end = path.find(':', begin);
+                // (the last entry: npos - begin, the rest of the string)
+                std::string const dir = path.substr(begin, end - begin);
+                // in the working directory: ./program, so that execve(2)
+                // takes it from there too
+                std::string const candidate =
+                    (dir.empty() ? std::string(".") : dir) + "/" + program;
+                struct stat info;
+                if (::stat(candidate.c_str(), &info) == 0 &&
+                    S_ISREG(info.st_mode) &&
+                    ::access(candidate.c_str(), X_OK) == 0)
+                {
+                    return candidate;
+                }
+                if (end == std::string::npos)
+                    break;
+                begin = end + 1;
+            }
+            return {};
         }
+#endif
 
         // the exit code of a child that ran out of time (as with the timeout
         // command)
@@ -421,9 +461,16 @@ namespace hpx_tune {
             }
 
         private:
+            // The group's id is the child's pid. Neither can be reused while
+            // the child hasn't been reaped (run reaps it only after the
+            // watchdog is done) or anything of the group runs, so a group
+            // that is gone isn't replaced by the child's pid alone: that may
+            // have been reaped.
             void signal(hpx::process::child const& child, int sig) const
             {
-                if (pid_ <= 0 || ::kill(-pid_, sig) == -1)
+                if (pid_ > 0)
+                    ::kill(-pid_, sig);
+                else
                     ::kill(child.pid, sig);
             }
 #endif
@@ -439,6 +486,22 @@ namespace hpx_tune {
 #endif
         };
 
+        // Waits until the child has ended without collecting its exit: on
+        // POSIX systems its pid (and the id of its process group) can't be
+        // reused until it is collected. A failure is left to the wait that
+        // collects it. (On Windows the child's handle keeps its id.)
+        void wait_for_end([[maybe_unused]] hpx::process::child const& child)
+        {
+#if !defined(_WIN32)
+            siginfo_t info{};
+            while (::waitid(P_PID, static_cast<id_t>(child.pid), &info,
+                       WEXITED | WNOWAIT) == -1 &&
+                errno == EINTR)
+            {
+            }
+#endif
+        }
+
         // Stops a child (and everything it started) once it has run longer
         // than its time limit, from a thread of its own (the tool's process
         // doesn't run the HPX runtime): anything that still runs 10 seconds
@@ -450,7 +513,7 @@ namespace hpx_tune {
             watchdog(process_tree& tree, hpx::process::child const& child,
                 std::chrono::seconds time_limit)
             {
-                if (time_limit.count() == 0)
+                if (time_limit.count() <= 0)
                     return;
 
                 // a limit of more than ten years is none in practice (and
@@ -469,7 +532,7 @@ namespace hpx_tune {
                     tree.stop(child);
 
                     // The grace period ends early once the output has been
-                    // collected and the child reaped (finish): what is left
+                    // collected and the child has ended (finish): what is left
                     // of the group then are processes that closed their
                     // output, or exited ones nobody has reaped yet (in a
                     // container whose first process doesn't reap them),
@@ -534,8 +597,8 @@ namespace hpx_tune {
         // Starts the program exe with the given command line (an initializer
         // of hpx::process::execute) and the further initializers, collects
         // the prefixed lines of its standard output and waits for it, at
-        // most for the time limit (zero: no limit). Its standard error is the
-        // parent's.
+        // most for the time limit (zero or less: no limit). Its standard
+        // error is the parent's.
         template <typename CommandLine, typename... Initializers>
         child_output run(std::string const& exe,
             CommandLine const& command_line, std::string const& area,
@@ -543,7 +606,7 @@ namespace hpx_tune {
             std::string const& what, std::chrono::seconds time_limit,
             Initializers const&... initializers)
         {
-            process_tree tree(time_limit.count() != 0);
+            process_tree tree(time_limit.count() > 0);
             if (!tree.ready())
             {
                 throw std::runtime_error("hpx_tune: can't start the child of "
@@ -578,12 +641,16 @@ namespace hpx_tune {
                 }
             }
 
-            // waits for the child (at most a year), on every way out: a child
-            // already ended by a failure is reaped
-            hpx::error_code ec(hpx::throwmode::lightweight);
-            auto const wait_for_child = [&]() {
-                return hpx::process::wait_for_exit_for(
-                    *child, std::chrono::hours(24 * 365), ec);
+            // waits for the child, for as long as it runs (the watchdog, if
+            // any, ends it at its limit), on every way out: a child already
+            // ended by a failure is reaped. None if its exit can't be
+            // collected.
+            auto const wait_for_child = [&]() -> std::optional<int> {
+                hpx::error_code ec(hpx::throwmode::lightweight);
+                int const code = hpx::process::wait_for_exit(*child, ec);
+                if (ec)
+                    return std::nullopt;
+                return code;
             };
 
             if (tree.not_contained())
@@ -604,11 +671,16 @@ namespace hpx_tune {
                     [&guard]() { return guard.gave_up(); },
                     output.output_complete);
 
+                // The watchdog is done before the child is reaped: until then
+                // the child's pid (and its group's id) can't be another
+                // process's, so the watchdog never signals one.
+                wait_for_end(*child);
+                output.timed_out = guard.finish();
+
                 // on POSIX systems a child ended by a signal exits with 128 +
                 // the signal's number
                 std::optional<int> const code = wait_for_child();
                 output.exit_code = code ? *code : -1;
-                output.timed_out = guard.finish();
             }
             catch (...)
             {
@@ -685,25 +757,26 @@ namespace hpx_tune {
     {
         if (argv.empty())
             cannot_start(area, "(no program)");
-        std::string const program = find_program(argv.front());
-        if (!program.empty())
-        {
-            return run(program, hpx::process::set_args(argv), area, on_line,
-                argv.front(), time_limit);
-        }
 #if defined(_WIN32)
-        // A program that wasn't found is left to CreateProcess's own search
-        // (the application's directory, the current one, the system
-        // directories, then the PATH): it searches only for the first word
-        // of the command line, not for an application name, which set_args
-        // and run_exe set, so the name is taken back after them.
+        // The program is left to CreateProcess, as it reads the first word
+        // of the command line: a name with a directory is that file (with
+        // .exe appended if it has no extension), a bare name is searched
+        // for in its order (the application's directory, the current one,
+        // the system directories, then the PATH), also if the PATH has a
+        // program of that name. It does neither for an application name,
+        // which set_args and run_exe set, so the name is taken back after
+        // them.
         return run(argv.front(), hpx::process::set_args(argv), area, on_line,
             argv.front(), time_limit,
             hpx::process::on_CreateProcess_setup(
                 [](auto& e) { e.exe = nullptr; }));
 #else
-        // execve(2) of the name, as it is
-        return run(argv.front(), hpx::process::set_args(argv), area, on_line,
+        // a bare name that isn't found isn't started (as with execvp, also
+        // if the working directory has a file of that name)
+        std::string const program = find_program(argv.front());
+        if (program.empty())
+            cannot_start(area, argv.front());
+        return run(program, hpx::process::set_args(argv), area, on_line,
             argv.front(), time_limit);
 #endif
     }
