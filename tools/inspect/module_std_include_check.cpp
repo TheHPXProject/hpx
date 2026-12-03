@@ -312,14 +312,38 @@ namespace boost { namespace inspect {
 
         std::istringstream stream(contents);
         std::string line;
-        std::size_t line_number = 0;
+        std::size_t physical_line_number = 0;
         bool in_block_comment = false;
         bool in_raw_string = false;
         std::string raw_delimiter;
 
         while (std::getline(stream, line))
         {
-            ++line_number;
+            ++physical_line_number;
+            std::size_t const line_number = physical_line_number;
+
+            if (!line.empty() && line.back() == '\r')
+            {
+                line.pop_back();
+            }
+
+            // Splice backslash-newline continuations into logical lines,
+            // skipping lines that begin inside a raw string literal.
+            while (!in_raw_string && !line.empty() && line.back() == '\\')
+            {
+                std::string next_line;
+                if (!std::getline(stream, next_line))
+                {
+                    break;
+                }
+                ++physical_line_number;
+                if (!next_line.empty() && next_line.back() == '\r')
+                {
+                    next_line.pop_back();
+                }
+                line.pop_back();
+                line += next_line;
+            }
 
             std::string clean_line;
             strip_line_comments(line, in_block_comment, in_raw_string,
