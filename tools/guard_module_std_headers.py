@@ -23,6 +23,7 @@ import argparse
 import os
 import re
 import sys
+import tempfile
 
 
 HEADER_DEF_RE = re.compile(
@@ -74,184 +75,261 @@ INCLUDE_RE = re.compile(r"^\s*#\s*include\s*<([a-zA-Z0-9_/.]+)>(.*)$")
 CONFIG_RE = re.compile(r"^\s*#\s*include\s*<hpx/config\.hpp>")
 
 
-def strip_line_comments(
-    line, in_block_comment, in_line_comment, in_raw_string, raw_delimiter
-):
-    """Strip comments from line while tracking multi-line comment & string states."""
-    if in_line_comment:
-        stripped = line.rstrip("\r\n")
-        if stripped.endswith("\\"):
-            return "", in_block_comment, True, in_raw_string, raw_delimiter
-        return "", in_block_comment, False, in_raw_string, raw_delimiter
+def scan_logical_lines(lines):
+    """Scan physical lines into spliced logical lines and comment metadata.
 
-    clean = []
-    i = 0
-    n = len(line)
-    in_string = False
-    in_char = False
+    Performs C++ phase-2 line splicing outside raw strings so split comment
+    delimiters (e.g. ``/\\`` + ``*``) and spliced directives (e.g. ``#if \\`` +
+    ``0``) are recognized while preserving physical line indices and exact
+    block-comment opener/closer positions.
+    """
+    n_lines = len(lines)
+    starts_in_block_comment = [False] * n_lines
+    ends_in_block_comment = [False] * n_lines
+    ends_in_line_comment = [False] * n_lines
+    # For each physical line ending inside a block comment, record (line, col)
+    # of its opening /* delimiter.
+    open_pos_at_line_end = [None] * n_lines
+    # For each physical line that closes a spanning block comment, record the
+    # column immediately after the closing */ delimiter.
+    close_col_on_line = [None] * n_lines
+    logical_lines = []
 
-    while i < n:
-        if in_block_comment:
-            if i + 1 < n and line[i] == "*" and line[i + 1] == "/":
-                in_block_comment = False
-                i += 2
-                if not clean or clean[-1] != " ":
-                    clean.append(" ")
-            else:
-                i += 1
-        elif in_raw_string:
-            end_marker = ")" + raw_delimiter + '"'
-            if line[i : i + len(end_marker)] == end_marker:
-                in_raw_string = False
-                raw_delimiter = ""
-                i += len(end_marker)
-            else:
-                i += 1
-        elif in_string:
-            if line[i] == "\\" and i + 1 < n:
-                clean.append(line[i : i + 2])
-                i += 2
-            elif line[i] == '"':
-                in_string = False
-                clean.append(line[i])
-                i += 1
-            else:
-                clean.append(line[i])
-                i += 1
-        elif in_char:
-            if line[i] == "\\" and i + 1 < n:
-                clean.append(line[i : i + 2])
-                i += 2
-            elif line[i] == "'":
-                in_char = False
-                clean.append(line[i])
-                i += 1
-            else:
-                clean.append(line[i])
-                i += 1
-        else:
-            if i + 1 < n and line[i] == "/" and line[i + 1] == "*":
-                in_block_comment = True
-                i += 2
-            elif i + 1 < n and line[i] == "/" and line[i + 1] == "/":
-                stripped = line.rstrip("\r\n")
-                if stripped.endswith("\\"):
-                    in_line_comment = True
+    in_block_comment = False
+    in_line_comment = False
+    in_raw_string = False
+    raw_delimiter = ""
+    current_open_pos = None
+
+    def next_token(li, ci):
+        """Return (ch, next_li, next_ci, spliced) skipping C++ line splices."""
+        line = lines[li]
+        # Inside a raw string, backslashes are literal (phase 2 is reverted).
+        if not in_raw_string:
+            while li < n_lines:
+                line = lines[li]
+                rem = line[ci:]
+                if rem in ("\\\n", "\\\r\n"):
+                    ends_in_block_comment[li] = in_block_comment
+                    ends_in_line_comment[li] = in_line_comment
+                    if in_block_comment:
+                        open_pos_at_line_end[li] = current_open_pos
+                    li += 1
+                    ci = 0
+                    if li < n_lines:
+                        starts_in_block_comment[li] = in_block_comment
+                    continue
                 break
-            elif i + 1 < n and line[i] == "R" and line[i + 1] == '"':
-                paren_pos = line.find("(", i + 2)
-                if paren_pos != -1:
-                    raw_delimiter = line[i + 2 : paren_pos]
-                    in_raw_string = True
-                    i = paren_pos + 1
+        if li >= n_lines:
+            return None, li, ci, False
+        line = lines[li]
+        return line[ci], li, ci, True
+
+    li = 0
+    ci = 0
+    while li < n_lines:
+        start_phys = li
+        if ci == 0:
+            starts_in_block_comment[li] = in_block_comment
+
+        clean = []
+        in_string = False
+        in_char = False
+
+        while li < n_lines:
+            ch, cur_li, cur_ci, ok = next_token(li, ci)
+            if not ok:
+                li = cur_li
+                ci = cur_ci
+                break
+
+            line = lines[cur_li]
+            # End of physical (and logical) line
+            if ch in ("\n", "\r"):
+                # Advance past \r\n or \n
+                if ch == "\r" and cur_ci + 1 < len(line) and line[cur_ci + 1] == "\n":
+                    next_ci = cur_ci + 2
                 else:
-                    clean.append(line[i])
-                    i += 1
-            elif line[i] == '"':
+                    next_ci = cur_ci + 1
+                ends_in_block_comment[cur_li] = in_block_comment
+                if in_block_comment:
+                    open_pos_at_line_end[cur_li] = current_open_pos
+                if in_line_comment:
+                    in_line_comment = False
+                ends_in_line_comment[cur_li] = False
+                end_phys = cur_li
+                li = cur_li + (1 if next_ci >= len(line) else 0)
+                ci = 0 if next_ci >= len(line) else next_ci
+                break
+
+            if in_line_comment:
+                ci = cur_ci + 1
+                li = cur_li
+                continue
+
+            if in_block_comment:
+                if ch == "*":
+                    ch2, li2, ci2, ok2 = next_token(cur_li, cur_ci + 1)
+                    if ok2 and ch2 == "/":
+                        in_block_comment = False
+                        current_open_pos = None
+                        if starts_in_block_comment[li2] or li2 > start_phys:
+                            close_col_on_line[li2] = ci2 + 1
+                        if not clean or clean[-1] != " ":
+                            clean.append(" ")
+                        li = li2
+                        ci = ci2 + 1
+                        continue
+                li = cur_li
+                ci = cur_ci + 1
+                continue
+
+            if in_raw_string:
+                end_marker = ")" + raw_delimiter + '"'
+                # Raw strings do not use line splicing, so slice directly.
+                if line[cur_ci : cur_ci + len(end_marker)] == end_marker:
+                    in_raw_string = False
+                    raw_delimiter = ""
+                    li = cur_li
+                    ci = cur_ci + len(end_marker)
+                else:
+                    li = cur_li
+                    ci = cur_ci + 1
+                continue
+
+            if in_string:
+                if ch == "\\":
+                    ch2, li2, ci2, ok2 = next_token(cur_li, cur_ci + 1)
+                    if ok2 and ch2 not in ("\n", "\r"):
+                        clean.append(ch)
+                        clean.append(ch2)
+                        li = li2
+                        ci = ci2 + 1
+                        continue
+                elif ch == '"':
+                    in_string = False
+                clean.append(ch)
+                li = cur_li
+                ci = cur_ci + 1
+                continue
+
+            if in_char:
+                if ch == "\\":
+                    ch2, li2, ci2, ok2 = next_token(cur_li, cur_ci + 1)
+                    if ok2 and ch2 not in ("\n", "\r"):
+                        clean.append(ch)
+                        clean.append(ch2)
+                        li = li2
+                        ci = ci2 + 1
+                        continue
+                elif ch == "'":
+                    in_char = False
+                clean.append(ch)
+                li = cur_li
+                ci = cur_ci + 1
+                continue
+
+            # Normal code state
+            if ch == "/":
+                ch2, li2, ci2, ok2 = next_token(cur_li, cur_ci + 1)
+                if ok2 and ch2 == "*":
+                    in_block_comment = True
+                    current_open_pos = (cur_li, cur_ci)
+                    li = li2
+                    ci = ci2 + 1
+                    continue
+                if ok2 and ch2 == "/":
+                    in_line_comment = True
+                    li = li2
+                    ci = ci2 + 1
+                    continue
+
+            if ch == "R":
+                ch2, li2, ci2, ok2 = next_token(cur_li, cur_ci + 1)
+                if ok2 and ch2 == '"':
+                    paren_pos = lines[li2].find("(", ci2 + 1)
+                    if paren_pos != -1:
+                        raw_delimiter = lines[li2][ci2 + 1 : paren_pos]
+                        in_raw_string = True
+                        li = li2
+                        ci = paren_pos + 1
+                        continue
+
+            if ch == '"':
                 in_string = True
-                clean.append(line[i])
-                i += 1
-            elif line[i] == "'":
-                # In C++, an apostrophe between digits is a numeric digit separator,
-                # not the start of a character literal (e.g. 1'000).
+                clean.append(ch)
+                li = cur_li
+                ci = cur_ci + 1
+                continue
+
+            if ch == "'":
+                next_ch, _, _, ok2 = next_token(cur_li, cur_ci + 1)
                 is_digit_separator = (
                     clean
                     and (clean[-1].isalnum() or clean[-1] in "._")
-                    and (
-                        i + 1 < n
-                        and (line[i + 1].isalnum() or line[i + 1] == "'")
-                    )
+                    and (ok2 and (next_ch.isalnum() or next_ch == "'"))
                 )
-                if is_digit_separator:
-                    clean.append(line[i])
-                    i += 1
-                else:
+                if not is_digit_separator:
                     in_char = True
-                    clean.append(line[i])
-                    i += 1
-            else:
-                clean.append(line[i])
-                i += 1
+                clean.append(ch)
+                li = cur_li
+                ci = cur_ci + 1
+                continue
+
+            clean.append(ch)
+            li = cur_li
+            ci = cur_ci + 1
+        else:
+            # EOF without trailing newline
+            end_phys = n_lines - 1
+            ends_in_block_comment[end_phys] = in_block_comment
+            if in_block_comment:
+                open_pos_at_line_end[end_phys] = current_open_pos
+            ends_in_line_comment[end_phys] = in_line_comment
+
+        raw_logical = "".join(lines[start_phys : end_phys + 1])
+        logical_lines.append(
+            (start_phys, end_phys, "".join(clean).strip(), raw_logical)
+        )
 
     return (
-        "".join(clean).strip(),
-        in_block_comment,
-        in_line_comment,
-        in_raw_string,
-        raw_delimiter,
+        logical_lines,
+        starts_in_block_comment,
+        ends_in_block_comment,
+        ends_in_line_comment,
+        open_pos_at_line_end,
+        close_col_on_line,
     )
 
 
 def guard_file(filepath):
     """Apply include guards around standard library includes in filepath."""
-    with open(filepath, "r", encoding="utf-8") as f:
+    with open(filepath, "r", encoding="utf-8", newline="") as f:
         content = f.read()
 
+    if not content:
+        return 0
+
+    file_eol = "\r\n" if "\r\n" in content else "\n"
+    guard_open = GUARD_OPEN.replace("\n", file_eol)
+    guard_close = GUARD_CLOSE.replace("\n", file_eol)
+    config_inc = f"#include <hpx/config.hpp>{file_eol}{file_eol}"
+
     lines = content.splitlines(keepends=True)
+
+    (
+        logical_lines,
+        starts_in_block_comment,
+        ends_in_block_comment,
+        ends_in_line_comment,
+        open_pos_at_line_end,
+        close_col_on_line,
+    ) = scan_logical_lines(lines)
 
     unguarded_ranges = []
     unguarded_insert_anchor = {}
     unconditional_config_idx = None
-    in_block_comment = False
-    in_line_comment = False
-    in_raw_string = False
-    raw_delimiter = ""
     if_stack = []
-    starts_in_block_comment = [False] * len(lines)
-    ends_in_block_comment = [False] * len(lines)
-    ends_in_line_comment = [False] * len(lines)
-
-    # First pass: track per-physical-line comment/raw-string state and build
-    # logical preprocessing lines (splicing backslash-newline continuations
-    # outside raw strings) while retaining physical [start_idx, end_idx] spans.
-    logical_lines = []
-    i = 0
-    while i < len(lines):
-        start_phys = i
-        logical_clean_parts = []
-        logical_raw_parts = []
-
-        while i < len(lines):
-            line = lines[i]
-            starts_in_block_comment[i] = in_block_comment
-            was_in_raw = in_raw_string
-            (
-                clean_part,
-                in_block_comment,
-                in_line_comment,
-                in_raw_string,
-                raw_delimiter,
-            ) = strip_line_comments(
-                line,
-                in_block_comment,
-                in_line_comment,
-                in_raw_string,
-                raw_delimiter,
-            )
-            ends_in_block_comment[i] = in_block_comment
-            ends_in_line_comment[i] = in_line_comment
-            logical_raw_parts.append(line)
-
-            stripped_eol = line.rstrip("\r\n")
-            if not was_in_raw and stripped_eol.endswith("\\"):
-                if clean_part.endswith("\\"):
-                    clean_part = clean_part[:-1]
-                logical_clean_parts.append(clean_part)
-                i += 1
-                continue
-            logical_clean_parts.append(clean_part)
-            break
-
-        end_phys = min(i, len(lines) - 1)
-        logical_lines.append(
-            (
-                start_phys,
-                end_phys,
-                "".join(logical_clean_parts).strip(),
-                "".join(logical_raw_parts),
-            )
-        )
-        i += 1
 
     for start_phys, end_phys, clean, raw_logical in logical_lines:
         if not clean:
@@ -343,7 +421,7 @@ def guard_file(filepath):
 
     # Apply guards backwards so line numbers remain valid
     for start_idx, end_idx, inc_start, inc_end in reversed(expanded_ranges):
-        line_ending = "\r\n" if lines[end_idx].endswith("\r\n") else "\n"
+        line_ending = "\r\n" if lines[end_idx].endswith("\r\n") else file_eol
         if not lines[end_idx].endswith(("\n", "\r\n")):
             lines[end_idx] += line_ending
 
@@ -354,39 +432,40 @@ def guard_file(filepath):
             and end_idx > 0
             and ends_in_block_comment[end_idx - 1]
             and not ends_in_block_comment[end_idx]
+            and close_col_on_line[end_idx] is not None
         ):
-            close_pos = lines[end_idx].find("*/")
-            if close_pos != -1:
-                after = lines[end_idx][close_pos + 2 :]
-                if after.strip():
-                    lines[end_idx] = (
-                        lines[end_idx][: close_pos + 2] + line_ending
-                    )
-                    lines.insert(end_idx + 1, after.lstrip(" \t"))
+            close_col = close_col_on_line[end_idx]
+            after = lines[end_idx][close_col:]
+            if after.strip():
+                lines[end_idx] = lines[end_idx][:close_col] + line_ending
+                lines.insert(end_idx + 1, after.lstrip(" \t"))
 
-        lines.insert(end_idx + 1, GUARD_CLOSE)
+        lines.insert(end_idx + 1, guard_close)
 
         # If start_idx was expanded before the first include and opens a
-        # spanning block comment with leading code, split before /*.
+        # spanning block comment with leading code, split at recorded opener.
         if (
             start_idx < inc_start
             and start_idx + 1 < num_orig_lines
             and starts_in_block_comment[start_idx + 1]
             and not starts_in_block_comment[start_idx]
+            and open_pos_at_line_end[start_idx] is not None
         ):
-            open_pos = lines[start_idx].rfind("/*")
-            if open_pos != -1:
-                before = lines[start_idx][:open_pos]
+            open_li, open_col = open_pos_at_line_end[start_idx]
+            if open_li == start_idx:
+                before = lines[start_idx][:open_col]
                 if before.strip():
                     open_ending = (
-                        "\r\n" if lines[start_idx].endswith("\r\n") else "\n"
+                        "\r\n"
+                        if lines[start_idx].endswith("\r\n")
+                        else file_eol
                     )
-                    after_open = lines[start_idx][open_pos:]
+                    after_open = lines[start_idx][open_col:]
                     lines[start_idx] = before.rstrip(" \t") + open_ending
                     lines.insert(start_idx + 1, after_open)
                     start_idx += 1
 
-        lines.insert(start_idx, GUARD_OPEN)
+        lines.insert(start_idx, guard_open)
         if start_idx <= first_guard_anchor:
             first_guard_anchor = start_idx
 
@@ -400,10 +479,28 @@ def guard_file(filepath):
             and starts_in_block_comment[first_guard_anchor]
         ):
             first_guard_anchor -= 1
-        lines.insert(first_guard_anchor, "#include <hpx/config.hpp>\n\n")
+        lines.insert(first_guard_anchor, config_inc)
 
-    with open(filepath, "w", encoding="utf-8") as f:
-        f.writelines(lines)
+    target_path = os.path.realpath(filepath)
+    target_dir = os.path.dirname(target_path)
+    st_mode = os.stat(target_path).st_mode
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            newline="",
+            dir=target_dir,
+            delete=False,
+        ) as f:
+            tmp_path = f.name
+            f.writelines(lines)
+        os.chmod(tmp_path, st_mode)
+        os.replace(tmp_path, target_path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
 
     return len(unguarded_ranges)
 
@@ -455,6 +552,7 @@ def main():
 
     total_modified = 0
     total_guarded = 0
+    had_missing = False
 
     for target in args.targets:
         if os.path.isfile(target):
@@ -465,6 +563,7 @@ def main():
             files = list(find_headers(search_dir))
         else:
             print(f"Error: target not found: {target}", file=sys.stderr)
+            had_missing = True
             continue
 
         for filepath in files:
@@ -478,6 +577,8 @@ def main():
         f"Applied include guards: modified {total_modified} file(s), "
         f"guarded {total_guarded} include(s)."
     )
+    if had_missing:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
