@@ -72,6 +72,7 @@ set(tests
     for_loop_reduction
     for_loop_reduction_async
     for_loop_strided
+    for_loop_strided_chunk_size
     generate
     generaten
     heap_operations
