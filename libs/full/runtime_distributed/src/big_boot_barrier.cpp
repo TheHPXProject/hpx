@@ -640,13 +640,10 @@ namespace hpx::agas {
     void big_boot_barrier::spin()
     {
         std::unique_lock<std::mutex> lock(mtx);
-        while (connected != 0 && !aborted)
+        while (connected != 0)
         {
             cond.wait(lock);    //-V1089
         }
-
-        if (aborted)
-            return;
 
         // pre-cache all known locality endpoints in local AGAS on locality 0 as well
         if (service_mode::bootstrap == service_type)
@@ -700,13 +697,6 @@ namespace hpx::agas {
         // the root just waits until all localities have connected
         spin();
     }    // }}}
-
-    void big_boot_barrier::abort()
-    {
-        std::lock_guard<std::mutex> lock(mtx);
-        aborted = true;
-        cond.notify_all();
-    }
 
     namespace detail {
 
@@ -786,7 +776,7 @@ namespace hpx::agas {
         bool notify = false;
         {
             std::lock_guard<std::mutex> lk(mtx, std::adopt_lock);
-            if (agas_client.get_status() == hpx::state::starting && !aborted)
+            if (agas_client.get_status() == hpx::state::starting)
             {
                 --connected;
                 if (connected == 0)
@@ -877,20 +867,6 @@ namespace hpx::agas {
             ptr.swap(bbb.get());
         }
         ptr.reset();
-    }
-
-    void abort_big_boot_barrier()
-    {
-        std::shared_ptr<big_boot_barrier> ptr;
-        {
-            std::lock_guard<std::mutex> l(big_boot_barrier_mutex());
-            util::reinitializable_static<std::shared_ptr<big_boot_barrier>,
-                bbb_tag>
-                bbb;
-            ptr = bbb.get();
-        }
-        if (ptr)
-            ptr->abort();
     }
 
     big_boot_barrier& get_big_boot_barrier()
