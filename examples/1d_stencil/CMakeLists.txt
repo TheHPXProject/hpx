@@ -73,14 +73,14 @@ endforeach()
 
 # the examples running on a GPU (thrust::device_vector partitions)
 if((HPX_WITH_CUDA OR HPX_WITH_HIP) AND HPX_WITH_THRUST)
-  set(gpu_example_programs 1d_stencil_9)
+  set(gpu_example_programs 1d_stencil_4_gpu)
   if(HPX_WITH_DISTRIBUTED_RUNTIME)
-    list(APPEND gpu_example_programs 1d_stencil_10)
+    list(APPEND gpu_example_programs 1d_stencil_8_gpu)
   endif()
 
-  set(1d_stencil_9_PARAMETERS THREADS_PER_LOCALITY 4)
-  set(1d_stencil_10_PARAMETERS THREADS_PER_LOCALITY 4)
-  set(1d_stencil_10_FLAGS COMPONENT_DEPENDENCIES iostreams)
+  set(1d_stencil_4_gpu_PARAMETERS THREADS_PER_LOCALITY 4)
+  set(1d_stencil_8_gpu_PARAMETERS THREADS_PER_LOCALITY 4)
+  set(1d_stencil_8_gpu_FLAGS COMPONENT_DEPENDENCIES iostreams)
 
   # the examples include thrust headers directly: with modules built as static
   # libraries, hpx_core links hpx_thrust privately and doesn't forward the

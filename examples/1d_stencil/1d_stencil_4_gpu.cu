@@ -5,8 +5,9 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// This is the ninth in a series of examples demonstrating the development of
-// a fully distributed solver for a simple 1D heat distribution problem.
+// This is the GPU version of the fourth in a series of examples demonstrating
+// the development of a fully distributed solver for a simple 1D heat
+// distribution problem.
 //
 // This example builds on example four. It is still fully local, but it keeps
 // the partitions in GPU memory (thrust::device_vector) and computes each time
@@ -243,7 +244,7 @@ struct stepper
     typedef hpx::shared_future<partition_data> partition;
     typedef std::vector<partition> space;
 
-    //[stepper_9
+    //[stepper_4_gpu
     // The partitioned operator, it invokes the heat operators above on all
     // elements of a partition.
     static partition_data heat_part(partition_data const& left,

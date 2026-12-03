@@ -4,14 +4,15 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// This is the tenth in a series of examples demonstrating the development
-// of a fully distributed solver for a simple 1D heat distribution problem.
+// This is the GPU version of the eighth in a series of examples demonstrating
+// the development of a fully distributed solver for a simple 1D heat
+// distribution problem.
 //
 // This example builds upon example eight and keeps the partitions in GPU
-// memory, as example nine does: each locality computes its partitions on its
-// GPU. The partitions are thrust::device_vector, which HPX serializes: the
-// boundary elements a locality sends to its neighbors and the partitions
-// gathered at the end travel as device data.
+// memory, as the GPU version of example four does: each locality computes its
+// partitions on its GPU. The partitions are thrust::device_vector, which HPX
+// serializes: the boundary elements a locality sends to its neighbors and the
+// partitions gathered at the end travel as device data.
 
 #include <hpx/config.hpp>
 #include <hpx/hpx.hpp>
@@ -45,8 +46,8 @@ double k = 0.5;    // heat transfer coefficient
 double dt = 1.;    // time step
 double dx = 1.;    // grid spacing
 
-char const* stepper_basename = "/1d_stencil_10/stepper/";
-char const* gather_basename = "/1d_stencil_10/gather/";
+char const* stepper_basename = "/1d_stencil_8_gpu/stepper/";
+char const* gather_basename = "/1d_stencil_8_gpu/gather/";
 
 ///////////////////////////////////////////////////////////////////////////////
 // The partitions' data lives in GPU memory, from HPX's pools of device memory
@@ -589,7 +590,7 @@ struct stepper : hpx::components::client_base<stepper, stepper_server>
 };
 
 ///////////////////////////////////////////////////////////////////////////////
-//[stepper_10
+//[stepper_8_gpu
 // The partitioned operator, it invokes the heat operators above on all elements
 // of a partition.
 partition stepper_server::heat_part(

@@ -29,19 +29,19 @@ temperature of the current segment in the next timestep as shown by
 
    Heat diffusion example program flow.
 
-We parallelize this code over the following eight examples, and then move it
-onto GPUs in two more:
+We parallelize this code over the following eight examples. Examples 4 and 8
+also have versions that run on GPUs:
 
 * :download:`Example 1 <../../examples/1d_stencil/1d_stencil_1.cpp>`
 * :download:`Example 2 <../../examples/1d_stencil/1d_stencil_2.cpp>`
 * :download:`Example 3 <../../examples/1d_stencil/1d_stencil_3.cpp>`
 * :download:`Example 4 <../../examples/1d_stencil/1d_stencil_4.cpp>`
+* :download:`Example 4 on GPUs <../../examples/1d_stencil/1d_stencil_4_gpu.cu>`
 * :download:`Example 5 <../../examples/1d_stencil/1d_stencil_5.cpp>`
 * :download:`Example 6 <../../examples/1d_stencil/1d_stencil_6.cpp>`
 * :download:`Example 7 <../../examples/1d_stencil/1d_stencil_7.cpp>`
 * :download:`Example 8 <../../examples/1d_stencil/1d_stencil_8.cpp>`
-* :download:`Example 9 <../../examples/1d_stencil/1d_stencil_9.cu>`
-* :download:`Example 10 <../../examples/1d_stencil/1d_stencil_10.cu>`
+* :download:`Example 8 on GPUs <../../examples/1d_stencil/1d_stencil_8_gpu.cu>`
 
 The first example is straight serial code. In this code we instantiate a vector
 ``U`` that contains two vectors of doubles as seen in the structure
@@ -145,6 +145,60 @@ As a partition already is computed by one |hpx| thread, ``hpx::execution::seq``
 computes its elements on that thread. ``1d_stencil_4_parallel`` is the same
 example with ``hpx::execution::par``, which computes the elements of each
 partition in parallel as well.
+
+``1d_stencil_4_gpu`` runs example 4 on GPUs. It is built only if |hpx| was
+configured with CUDA or HIP (``HPX_WITH_CUDA`` or ``HPX_WITH_HIP``) and with
+Thrust support (``HPX_WITH_THRUST``). It is written such that it differs from
+example 4 mainly in two places: the type of the vector holding a partition's
+data and the execution policy the |hpx| parallel algorithms run with. Both are
+defined at the top of each example:
+
+.. code-block:: c++
+
+    // 1d_stencil_4
+    using vector_type = std::vector<double>;
+    inline constexpr auto policy = hpx::execution::seq;
+
+    // 1d_stencil_4_gpu
+    using vector_type = hpx::thrust::device_vector<double>;
+    inline constexpr auto policy = hpx::thrust::thrust_device;
+
+The only other difference is how ``1d_stencil_4_gpu`` waits for the
+algorithms, see below. Comparing the two examples side by side shows what
+moving the work onto a GPU actually takes.
+
+In ``1d_stencil_4_gpu``, the data of a partition lives in GPU memory, in an
+``hpx::thrust::device_vector<double>``. This is a ``thrust::device_vector``
+whose memory comes from |hpx|'s pools of device memory, so that allocating it
+is cheap. Creating a ``device_vector`` of a given size initializes its elements
+with a kernel and waits for it, so the store of example 4, which hands out the
+vectors of finished time steps again, matters even more here. The heat
+operators ``heat_interior`` and ``heat_boundary`` now run on the GPU, for each
+element of a partition, as do the initial values. ``heat_part`` launches them
+as shown below.
+
+.. literalinclude:: ../../examples/1d_stencil/1d_stencil_4_gpu.cu
+   :language: c++
+   :start-after: //[stepper_4_gpu
+   :end-before: //]
+
+The calls go through the |hpx| parallel algorithm ``hpx::for_each_n``. Given a
+Thrust execution policy, |hpx| hands the call to the corresponding Thrust
+algorithm. ``hpx::thrust::thrust_device`` runs the algorithm on the GPU and
+waits for it, as ``hpx::execution::seq`` does on the CPU, and example 4 calls
+its algorithms just like that. On the GPU, however, waiting this way would keep
+the core that runs ``heat_part`` busy until the GPU has run the kernel.
+``1d_stencil_4_gpu`` therefore uses
+``hpx::thrust::thrust_device(hpx::execution::task)``, which makes the
+algorithms return futures instead. ``heat_part`` launches both
+kernels before it waits for them, and waiting with ``.get()`` suspends only the
+|hpx| thread running ``heat_part``: the core computes other partitions
+meanwhile. |hpx| learns that a kernel has finished by polling the GPU's events,
+which it enables automatically.
+
+This way, ``heat_part`` keeps the form it has in example 4: it takes the
+partitions' data and returns the new partition, and the dataflow graph stays
+exactly as it was.
 
 Example 4 finally shows good results. This code scales equivalently to the
 OpenMP version. While these results are promising, there are more opportunities
@@ -262,90 +316,35 @@ gathered together on :term:`locality` 0 and added into a vector of spaces
 
    Insert performance of ``stencil_8``.
 
-Example 8 completes the part of this example series which takes the serial
-code of example 1 and incrementally morphs it into a fully distributed parallel
-code. This evolution was guided by the simple principles of futurization, the
-knowledge of grainsize, and utilization of components. Applying these
-techniques easily facilitates the scalable parallelization of most
-applications.
-
-Examples 9 and 10 take the last step and run the computation on GPUs. They
-are built only if |hpx| was configured with CUDA or HIP
-(``HPX_WITH_CUDA`` or ``HPX_WITH_HIP``) and with Thrust support
-(``HPX_WITH_THRUST``); example 10 also needs the distributed runtime. Example 9
-is example 4 with its partitions on the GPU, and example 10 is example 8 with
-its partitions on the GPU. The examples are written such that they differ
-mainly in two places: the type of the vector holding a partition's data and
-the execution policy the |hpx| parallel algorithms run with. Both are defined
-at the top of each example:
-
-.. code-block:: c++
-
-    // examples 4 and 8
-    using vector_type = std::vector<double>;
-    inline constexpr auto policy = hpx::execution::seq;
-
-    // examples 9 and 10
-    using vector_type = hpx::thrust::device_vector<double>;
-    inline constexpr auto policy = hpx::thrust::thrust_device;
-
-The only other difference is how the GPU examples wait for the algorithms, see
-below. Comparing the examples side by side shows what moving the work onto a
-GPU actually takes.
-
-In example 9, the data of a partition lives in GPU memory, in an
-``hpx::thrust::device_vector<double>``. This is a ``thrust::device_vector``
-whose memory comes from |hpx|'s pools of device memory, so that allocating it
-is cheap. Creating a ``device_vector`` of a given size initializes its elements
-with a kernel and waits for it, so the store of example 4, which hands out the
-vectors of finished time steps again, matters even more here. The heat
-operators ``heat_interior`` and ``heat_boundary`` now run on the GPU, for each
-element of a partition, as do the initial values. ``heat_part`` launches them
-as shown below.
-
-.. literalinclude:: ../../examples/1d_stencil/1d_stencil_9.cu
-   :language: c++
-   :start-after: //[stepper_9
-   :end-before: //]
-
-The calls go through the |hpx| parallel algorithm ``hpx::for_each_n``. Given a
-Thrust execution policy, |hpx| hands the call to the corresponding Thrust
-algorithm. ``hpx::thrust::thrust_device`` runs the algorithm on the GPU and
-waits for it, as ``hpx::execution::seq`` does on the CPU, and example 4 calls
-its algorithms just like that. On the GPU, however, waiting this way would keep
-the core that runs ``heat_part`` busy until the GPU has run the kernel. Example
-9 therefore uses ``hpx::thrust::thrust_device(hpx::execution::task)``, which
-makes the algorithms return futures instead. ``heat_part`` launches both
-kernels before it waits for them, and waiting with ``.get()`` suspends only the
-|hpx| thread running ``heat_part``: the core computes other partitions
-meanwhile. |hpx| learns that a kernel has finished by polling the GPU's events,
-which it enables automatically.
-
-This way, ``heat_part`` keeps the form it has in example 4: it takes the
-partitions' data and returns the new partition, and the dataflow graph stays
-exactly as it was.
-
-Example 10 does the same for example 8. The components, the client classes,
-the time step loop, the gathering of the results at the end and
-``partition_data`` with its allocator and proxies are those of example 8; only
-the vector a ``partition_data`` shares is now an
+``1d_stencil_8_gpu`` does the same for example 8. It needs the distributed
+runtime in addition to what ``1d_stencil_4_gpu`` needs. The components, the
+client classes, the time step loop, the gathering of the results at the end
+and ``partition_data`` with its allocator and proxies are those of example 8;
+only the vector a ``partition_data`` shares is now an
 ``hpx::thrust::device_vector<double>``. |hpx| serializes a
 ``thrust::device_vector`` as device data, so the boundary elements and the
 partitions gathered at the end travel between the GPUs of the localities.
 
 ``heat_part`` keeps the structure of example 8, as shown below.
 
-.. literalinclude:: ../../examples/1d_stencil/1d_stencil_10.cu
+.. literalinclude:: ../../examples/1d_stencil/1d_stencil_8_gpu.cu
    :language: c++
-   :start-after: //[stepper_10
+   :start-after: //[stepper_8_gpu
    :end-before: //]
 
 The interior elements of a partition are computed as soon as the partition's
-data is there, by ``heat_interior``. As in example 9, the algorithm is waited
-for through its future, which suspends the continuation; the continuation
+data is there, by ``heat_interior``. As in ``1d_stencil_4_gpu``, the
+algorithm is waited for through its future, which suspends the continuation;
+the continuation
 therefore runs on an |hpx| thread of its own (``hpx::launch::async``). The two
 elements at the ends of the partition, computed by ``heat_boundary``, need the
 neighbors' boundary elements as well, which may come from another
 :term:`locality`. The lambda waits for them with ``.get()`` as well and then
 creates the new partition component exactly as example 8 does.
+
+Example 8 completes this example series, which takes the serial code of example 1
+and incrementally morphs it into a fully distributed parallel code. This
+evolution was guided by the simple principles of futurization, the knowledge of
+grainsize, and utilization of components. Applying these techniques easily
+facilitates the scalable parallelization of most applications.
 
