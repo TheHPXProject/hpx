@@ -65,9 +65,6 @@ Asynchronous Execution with Futures
     #include <hpx/modules/thrust.hpp>
 
     int hpx_main() {
-        // Required for async operations
-        hpx::cuda::experimental::enable_user_polling polling_guard("default");
-        
         hpx::thrust::thrust_task_policy task{};
         thrust::device_vector<int> d_vec(1000, 1);
         

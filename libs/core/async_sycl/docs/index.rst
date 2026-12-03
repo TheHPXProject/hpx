@@ -20,6 +20,10 @@ The creation of the HPX futures using SYCL events is based on the same event pol
 integration uses. Each registered event gets an associated callback and gets inserted into a callback vector to
 be polled by the scheduler in between tasks. Once the polling reveals the event is complete, the callback will be
 called, which in turn sets the future to ready (see sycl_event_callback.cpp).
+The polling is enabled automatically the first time an event is registered and stays enabled until the runtime stops.
+It runs on the thread pool named by the configuration entry ``hpx.sycl.polling_pool``, or on the first pool if that
+entry is not given; ``hpx::sycl::experimental::set_polling_pool`` moves it to another pool.
+``hpx::sycl::experimental::enable_user_polling`` is not needed any more.
 There are multiple adaptions for HipSYCL for this: To keep the runtime alive (avoiding the repeated on-the-fly creation of
 the runtime during the polling), we keep a default queue. Furthermore, we flush the internal SYCL DAG to ensure
 that the launched SYCL function is actually being executed.
