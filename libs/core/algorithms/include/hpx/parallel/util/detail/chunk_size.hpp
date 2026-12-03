@@ -330,30 +330,54 @@ namespace hpx::parallel::util::detail {
         return iteration_duration;
     }
 
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
-        typename IterOrR, typename Stride = std::size_t>
-    hpx::util::iterator_range<chunk_size_iterator<IterOrR>>
-    get_bulk_iteration_shape(ExPolicy& policy, F const& f, IterOrR& it_or_r,
-        std::size_t& count, std::size_t& cores, Stride s = Stride(1))
+    HPX_CXX_CORE_EXPORT template <typename Size, typename Stride>
+    [[nodiscard]] HPX_HOST_DEVICE constexpr std::size_t iteration_count(
+        Size const size, Stride const stride) noexcept
     {
-        if (count == 0)
+        HPX_ASSERT(stride > 0);
+        auto const count = static_cast<std::size_t>(size);
+        auto const step = static_cast<std::size_t>(stride);
+        if (step == 1)
         {
-            cores = 1;
-            auto it = chunk_size_iterator(it_or_r, 1);
-            return hpx::util::iterator_range(it, it);
+            return count;
         }
+        return count / step + (count % step != 0 ? 1 : 0);
+    }
 
-        auto const iteration_duration =
-            get_iteration_duration(policy, f, count);
-        std::size_t const elements =
-            get_iteration_elements<ExPolicy, IterOrR>(f, iteration_duration);
-        std::size_t const groups = (count + elements - 1) / elements;
+    HPX_CXX_CORE_EXPORT template <typename Stride>
+    [[nodiscard]] constexpr std::size_t strided_chunk_distance(
+        std::size_t const chunk_calls, std::size_t const remaining_distance,
+        Stride const stride) noexcept
+    {
+        HPX_ASSERT(stride > 0);
+        if (chunk_calls == 0 || remaining_distance == 0)
+        {
+            return 0;
+        }
+        auto const step = static_cast<std::size_t>(stride);
+        if (step == 1)
+        {
+            return (std::min) (chunk_calls, remaining_distance);
+        }
+        return chunk_calls > remaining_distance / step ? remaining_distance :
+                                                         chunk_calls * step;
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
+        typename Stride>
+    std::size_t compute_strided_chunk_parameters(ExPolicy& policy, F const& f,
+        hpx::chrono::steady_duration const& iteration_duration,
+        std::size_t const elements, std::size_t const count,
+        Stride const stride, std::size_t& cores, std::size_t& max_chunks)
+    {
+        // the stride helpers are reused to group calls by elements
+        std::size_t const num_calls = iteration_count(count, stride);
+        std::size_t const groups = iteration_count(num_calls, elements);
 
         auto const duration_for_cores = get_iteration_duration_for_cores(
             policy, f, iteration_duration, groups);
 
-        // one chunk on one core, what the parameters would choose
-        std::size_t max_chunks = 1;
+        max_chunks = 1;
         std::size_t chunk_size = groups;
         if (runs_on_one_core(policy, duration_for_cores, groups))
         {
@@ -376,16 +400,77 @@ namespace hpx::parallel::util::detail {
             adjust_chunk_size_and_max_chunks(
                 cores, groups, max_chunks, chunk_size);
         }
-        chunk_size = (std::min) (chunk_size * elements, count);
+        chunk_size = strided_chunk_distance(chunk_size, num_calls, elements);
+        return strided_chunk_distance(chunk_size, count, stride);
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Stride>
+    std::size_t init_variable_chunk_parameters(ExPolicy& policy,
+        std::size_t const count, Stride const stride, std::size_t& cores)
+    {
+        std::size_t const num_calls = iteration_count(count, stride);
+
+        cores = hpx::execution::experimental::processing_units_count(
+            policy.parameters(), policy.executor(), hpx::chrono::null_duration,
+            num_calls);
+
+        std::size_t max_chunks =
+            hpx::execution::experimental::maximal_number_of_chunks(
+                policy.parameters(), policy.executor(), cores, num_calls);
+
+        // we should not consider more chunks than we have elements
+        if (max_chunks != 0)
+        {
+            max_chunks = (std::min) (max_chunks, num_calls);
+        }
+        return max_chunks;
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Stride>
+    std::size_t next_variable_strided_chunk(ExPolicy& policy,
+        std::size_t const cores, std::size_t& max_chunks,
+        std::size_t const count, Stride const stride)
+    {
+        std::size_t const remaining_calls =
+            iteration_count(count, stride);
+        std::size_t chunk_size = hpx::execution::experimental::get_chunk_size(
+            policy.parameters(), policy.executor(), hpx::chrono::null_duration,
+            cores, remaining_calls);
+
+        // make sure, chunk size and max_chunks are consistent
+        adjust_chunk_size_and_max_chunks(
+            cores, remaining_calls, max_chunks, chunk_size, true);
+
+        return strided_chunk_distance(chunk_size, count, stride);
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
+        typename IterOrR, typename Stride = std::size_t>
+    hpx::util::iterator_range<chunk_size_iterator<IterOrR>>
+    get_bulk_iteration_shape(ExPolicy& policy, F const& f, IterOrR& it_or_r,
+        std::size_t& count, std::size_t& cores, Stride s = Stride(1))
+    {
+        if (count == 0)
+        {
+            cores = 1;
+            auto it = chunk_size_iterator(it_or_r, 1);
+            return hpx::util::iterator_range(it, it);
+        }
+
+        Stride stride = s;
+        std::size_t const num_calls = iteration_count(count, stride);
+        auto const iteration_duration =
+            get_iteration_duration(policy, f, num_calls);
+        std::size_t const elements = static_cast<std::size_t>(stride) == 1 ?
+            get_iteration_elements<ExPolicy, IterOrR>(f, iteration_duration) :
+            std::size_t(1);
+
+        std::size_t max_chunks = 0;
+        std::size_t const chunk_size =
+            compute_strided_chunk_parameters(policy, f, iteration_duration,
+                elements, count, stride, cores, max_chunks);
 
         auto last = next_or_subrange(it_or_r, count, 0);
-        Stride stride = s;
-
-        if (stride != 1)
-        {
-            chunk_size = (std::max) (static_cast<std::size_t>(stride),
-                (chunk_size + stride - 1) / stride * stride);
-        }
 
         // Report the calculated parameters to the corresponding parameters
         // object.
@@ -422,30 +507,28 @@ namespace hpx::parallel::util::detail {
             if (test_chunk_size == 0)
                 return 0;
 
-            if (stride != 1)
-            {
-                // rounding up
-                test_chunk_size = (std::max) (static_cast<std::size_t>(stride),
-                    (test_chunk_size + stride - 1) / stride * stride);
-            }
+            std::size_t const test_distance =
+                strided_chunk_distance(test_chunk_size, count, stride);
+            if (test_distance == 0)
+                return 0;
 
-            // the test chunk must not run past the end of the sequence
-            test_chunk_size = (std::min) (count, test_chunk_size);
+            add_ready_future(workitems, f1, it_or_r, test_distance);
 
-            add_ready_future(workitems, f1, it_or_r, test_chunk_size);
+            count -= test_distance;
+            it_or_r = next_or_subrange(it_or_r, test_distance, count);
 
-            count -= test_chunk_size;
-            it_or_r = next_or_subrange(it_or_r, test_chunk_size, count);
-
-            return test_chunk_size;
+            return iteration_count(test_distance, stride);
         };
+
+        std::size_t const initial_calls =
+            iteration_count(count, stride);
 
         // note: running the test function will modify 'count'
         auto iteration_duration =
             hpx::execution::experimental::measure_iteration(policy.parameters(),
                 policy.executor(),
                 hpx::threads::detail::with_task_size_of(test_function, f1),
-                count);
+                initial_calls);
 
         // the test chunk may have covered all elements
         if (count == 0)
@@ -455,27 +538,12 @@ namespace hpx::parallel::util::detail {
             return hpx::util::iterator_range(it, it);
         }
 
-        cores = hpx::execution::experimental::processing_units_count(
-            policy.parameters(), policy.executor(), iteration_duration, count);
-
-        std::size_t max_chunks =
-            hpx::execution::experimental::maximal_number_of_chunks(
-                policy.parameters(), policy.executor(), cores, count);
-
-        std::size_t chunk_size =
-            hpx::execution::experimental::get_chunk_size(policy.parameters(),
-                policy.executor(), iteration_duration, cores, count);
-
-        // make sure, chunk size and max_chunks are consistent
-        adjust_chunk_size_and_max_chunks(cores, count, max_chunks, chunk_size);
+        std::size_t max_chunks = 0;
+        std::size_t const chunk_size =
+            compute_strided_chunk_parameters(policy, f1, iteration_duration,
+                std::size_t(1), count, stride, cores, max_chunks);
 
         auto last = next_or_subrange(it_or_r, count, 0);
-
-        if (stride != 1)
-        {
-            chunk_size = (std::max) (static_cast<std::size_t>(stride),
-                (chunk_size + stride - 1) / stride * stride);
-        }
 
         // Report the calculated parameters to the corresponding parameters
         // object.
@@ -507,47 +575,18 @@ namespace hpx::parallel::util::detail {
             return shape;
         }
 
-        cores = hpx::execution::experimental::processing_units_count(
-            policy.parameters(), policy.executor(), hpx::chrono::null_duration,
-            count);
-
-        std::size_t max_chunks =
-            hpx::execution::experimental::maximal_number_of_chunks(
-                policy.parameters(), policy.executor(), cores, count);
-
         Stride stride = s;
-
-        // we should not consider more chunks than we have elements
-        if (max_chunks != 0)
-        {
-            max_chunks = (std::min) (max_chunks, count);
-        }
+        std::size_t max_chunks =
+            init_variable_chunk_parameters(policy, count, stride, cores);
 
         while (count != 0)
         {
-            std::size_t chunk_size =
-                hpx::execution::experimental::get_chunk_size(
-                    policy.parameters(), policy.executor(),
-                    hpx::chrono::null_duration, cores, count);
-
-            // make sure, chunk size and max_chunks are consistent
-            adjust_chunk_size_and_max_chunks(
-                cores, count, max_chunks, chunk_size, true);
-
-            if (stride != 1)
-            {
-                chunk_size = (std::max) (static_cast<std::size_t>(stride),
-                    (chunk_size + stride - 1) / stride * stride);
-            }
-
-            // in last chunk, consider only remaining number of elements
-            std::size_t chunk = (std::min) (chunk_size, count);
+            std::size_t const chunk = next_variable_strided_chunk(
+                policy, cores, max_chunks, count, stride);
 
             shape.emplace_back(it_or_r, chunk);
 
-            chunk = (std::min) (count, chunk);
             count -= chunk;
-
             it_or_r = next_or_subrange(it_or_r, chunk, count);
         }
 
@@ -630,49 +669,20 @@ namespace hpx::parallel::util::detail {
             return hpx::util::iterator_range(it, it);
         }
 
+        Stride stride = s;
+        std::size_t const num_calls = iteration_count(count, stride);
         auto const iteration_duration =
-            get_iteration_duration(policy, f, count);
-        std::size_t const elements =
-            get_iteration_elements<ExPolicy, FwdIter>(f, iteration_duration);
-        std::size_t const groups = (count + elements - 1) / elements;
+            get_iteration_duration(policy, f, num_calls);
+        std::size_t const elements = static_cast<std::size_t>(stride) == 1 ?
+            get_iteration_elements<ExPolicy, FwdIter>(f, iteration_duration) :
+            std::size_t(1);
 
-        auto const duration_for_cores = get_iteration_duration_for_cores(
-            policy, f, iteration_duration, groups);
-
-        // one chunk on one core, what the parameters would choose
-        std::size_t max_chunks = 1;
-        std::size_t chunk_size = groups;
-        if (runs_on_one_core(policy, duration_for_cores, groups))
-        {
-            cores = 1;
-        }
-        else
-        {
-            cores = hpx::execution::experimental::processing_units_count(
-                policy.parameters(), policy.executor(), duration_for_cores,
-                groups);
-
-            max_chunks = hpx::execution::experimental::maximal_number_of_chunks(
-                policy.parameters(), policy.executor(), cores, groups);
-
-            chunk_size = hpx::execution::experimental::get_chunk_size(
-                policy.parameters(), policy.executor(), iteration_duration,
-                cores, groups);
-
-            // make sure, chunk size and max_chunks are consistent
-            adjust_chunk_size_and_max_chunks(
-                cores, groups, max_chunks, chunk_size);
-        }
-        chunk_size = (std::min) (chunk_size * elements, count);
+        std::size_t max_chunks = 0;
+        std::size_t const chunk_size =
+            compute_strided_chunk_parameters(policy, f, iteration_duration,
+                elements, count, stride, cores, max_chunks);
 
         FwdIter last = parallel::detail::next(begin, count);
-        Stride stride = s;
-
-        if (stride != 1)
-        {
-            chunk_size = (std::max) (static_cast<std::size_t>(stride),
-                (chunk_size + stride - 1) / stride * stride);
-        }
 
         // Report the calculated parameters to the corresponding parameters
         // object.
@@ -682,9 +692,6 @@ namespace hpx::parallel::util::detail {
 
         // update executor with new values
         update_policy_processing_units_count(policy, cores);
-
-        using iterator =
-            parallel::util::detail::chunk_size_idx_iterator<FwdIter>;
 
         iterator shape_begin(begin, chunk_size, count, 0, 0);
         iterator shape_end(last, chunk_size, count, count, 0);
@@ -701,20 +708,22 @@ namespace hpx::parallel::util::detail {
     // needn't be copied to rebind its executor to the core, as the shape
     // functions do.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename IterOrR,
-        typename F>
+        typename F, typename Stride = std::size_t>
     bool is_one_core_loop(ExPolicy& policy, F const& f, std::size_t const count,
-        std::size_t const chunk_size)
+        std::size_t const chunk_size, Stride const stride = Stride(1))
     {
         if (count == 0)
         {
             return false;
         }
 
+        std::size_t const num_calls = iteration_count(count, stride);
         auto const iteration_duration =
-            get_iteration_duration(policy, f, count);
-        std::size_t const elements =
-            get_iteration_elements<ExPolicy, IterOrR>(f, iteration_duration);
-        std::size_t const groups = (count + elements - 1) / elements;
+            get_iteration_duration(policy, f, num_calls);
+        std::size_t const elements = static_cast<std::size_t>(stride) == 1 ?
+            get_iteration_elements<ExPolicy, IterOrR>(f, iteration_duration) :
+            std::size_t(1);
+        std::size_t const groups = iteration_count(num_calls, elements);
         if (!runs_on_one_core(policy,
                 get_iteration_duration_for_cores(
                     policy, f, iteration_duration, groups),
@@ -756,16 +765,18 @@ namespace hpx::parallel::util::detail {
     get_one_core_shape_idx(ExPolicy& policy, F const& f, FwdIter begin,
         std::size_t const count, Stride const s = Stride(1))
     {
-        // the chunk size get_bulk_iteration_shape_idx gives one chunk
-        std::size_t chunk_size = count;
-        Stride stride = s;
-        if (stride != 1)
+        if (count == 0)
         {
-            chunk_size = (std::max) (static_cast<std::size_t>(stride),
-                (chunk_size + stride - 1) / stride * stride);
+            return std::nullopt;
         }
 
-        if (!is_one_core_loop<ExPolicy, FwdIter>(policy, f, count, chunk_size))
+        Stride stride = s;
+        std::size_t const num_calls = iteration_count(count, stride);
+        std::size_t const chunk_size =
+            strided_chunk_distance(num_calls, count, stride);
+
+        if (!is_one_core_loop<ExPolicy, FwdIter>(
+                policy, f, count, chunk_size, stride))
         {
             return std::nullopt;
         }
@@ -803,32 +814,31 @@ namespace hpx::parallel::util::detail {
             if (test_chunk_size == 0)
                 return 0;
 
-            if (stride != 1)
-            {
-                test_chunk_size = (std::max) (static_cast<std::size_t>(stride),
-                    (test_chunk_size + stride - 1) / stride * stride);
-            }
-
-            // the test chunk must not run past the end of the sequence
-            test_chunk_size = (std::min) (count, test_chunk_size);
+            std::size_t const test_distance =
+                strided_chunk_distance(test_chunk_size, count, stride);
+            if (test_distance == 0)
+                return 0;
 
             add_ready_future_idx(
-                workitems, f1, begin, base_idx, test_chunk_size);
+                workitems, f1, begin, base_idx, test_distance);
 
-            begin = parallel::detail::next(begin, test_chunk_size);
+            begin = parallel::detail::next(begin, count, test_distance);
 
-            base_idx += test_chunk_size;
-            count -= test_chunk_size;
+            base_idx += test_distance;
+            count -= test_distance;
 
-            return test_chunk_size;
+            return iteration_count(test_distance, stride);
         };
+
+        std::size_t const initial_calls =
+            iteration_count(count, stride);
 
         // note: running the test function will modify 'count'
         auto iteration_duration =
             hpx::execution::experimental::measure_iteration(policy.parameters(),
                 policy.executor(),
                 hpx::threads::detail::with_task_size_of(test_function, f1),
-                count);
+                initial_calls);
 
         // the test chunk may have covered all elements
         if (count == 0)
@@ -838,27 +848,12 @@ namespace hpx::parallel::util::detail {
             return hpx::util::iterator_range(it, it);
         }
 
-        cores = hpx::execution::experimental::processing_units_count(
-            policy.parameters(), policy.executor(), iteration_duration, count);
-
-        std::size_t max_chunks =
-            hpx::execution::experimental::maximal_number_of_chunks(
-                policy.parameters(), policy.executor(), cores, count);
+        std::size_t max_chunks = 0;
+        std::size_t const chunk_size =
+            compute_strided_chunk_parameters(policy, f1, iteration_duration,
+                std::size_t(1), count, stride, cores, max_chunks);
 
         FwdIter last = parallel::detail::next(begin, count);
-
-        std::size_t chunk_size =
-            hpx::execution::experimental::get_chunk_size(policy.parameters(),
-                policy.executor(), iteration_duration, cores, count);
-
-        // make sure, chunk size and max_chunks are consistent
-        adjust_chunk_size_and_max_chunks(cores, count, max_chunks, chunk_size);
-
-        if (stride != 1)
-        {
-            chunk_size = (std::max) (static_cast<std::size_t>(stride),
-                (chunk_size + stride - 1) / stride * stride);
-        }
 
         // Report the calculated parameters to the corresponding parameters
         // object.
@@ -868,9 +863,6 @@ namespace hpx::parallel::util::detail {
 
         // update executor with new values
         update_policy_processing_units_count(policy, cores);
-
-        using iterator =
-            parallel::util::detail::chunk_size_idx_iterator<FwdIter>;
 
         iterator shape_begin(begin, chunk_size, count, 0, base_idx);
         iterator shape_end(last, chunk_size, count, count, base_idx);
@@ -893,46 +885,18 @@ namespace hpx::parallel::util::detail {
             return shape;
         }
 
-        cores = hpx::execution::experimental::processing_units_count(
-            policy.parameters(), policy.executor(), hpx::chrono::null_duration,
-            count);
-
-        std::size_t max_chunks =
-            hpx::execution::experimental::maximal_number_of_chunks(
-                policy.parameters(), policy.executor(), cores, count);
-
         Stride stride = s;
-
-        // we should not consider more chunks than we have elements
-        if (max_chunks != 0)
-        {
-            max_chunks = (std::min) (max_chunks, count);
-        }
+        std::size_t max_chunks =
+            init_variable_chunk_parameters(policy, count, stride, cores);
 
         std::size_t base_idx = 0;
         while (count != 0)
         {
-            std::size_t chunk_size =
-                hpx::execution::experimental::get_chunk_size(
-                    policy.parameters(), policy.executor(),
-                    hpx::chrono::null_duration, cores, count);
-
-            // make sure, chunk size and max_chunks are consistent
-            adjust_chunk_size_and_max_chunks(
-                cores, count, max_chunks, chunk_size, true);
-
-            if (stride != 1)
-            {
-                chunk_size = (std::max) (static_cast<std::size_t>(stride),
-                    (chunk_size + stride - 1) / stride * stride);
-            }
-
-            // in last chunk, consider only remaining number of elements
-            std::size_t chunk = (std::min) (chunk_size, count);
+            std::size_t const chunk = next_variable_strided_chunk(
+                policy, cores, max_chunks, count, stride);
 
             shape.emplace_back(first, chunk, base_idx);
 
-            // modifies 'chunk'
             first = parallel::detail::next(first, count, chunk);
 
             count -= chunk;
