@@ -960,14 +960,16 @@ namespace hpx::parallel {
             // asynchronous policy get copies.
             constexpr bool is_async =
                 hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>;
-            auto const for_chunks = [](auto const& t) {
+            // (not a reference to const: the parameters' mark_partition may
+            // change them)
+            auto const for_chunks = [](auto& t) {
                 if constexpr (is_async)
                 {
                     return t;
                 }
                 else
                 {
-                    return std::cref(t);
+                    return std::ref(t);
                 }
             };
             auto params = for_chunks(policy.parameters());
