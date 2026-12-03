@@ -79,6 +79,9 @@ from subprocess import Popen
 
 # Our global list of processes we started
 procs = []
+# Every process started with Popen (procs loses those that ended), for a stop
+# by a signal
+started = []
 def subproc(cmd):
     kwargs = {}
     if sys.platform == 'win32':
@@ -117,6 +120,7 @@ def subproc(cmd):
 
     proc = Popen(cmd, **kwargs)
     procs.append(proc)
+    started.append(proc)
 
     handler = functools.partial(cleanup, proc)
     signal.signal(signal.SIGINT, handler)
@@ -390,8 +394,8 @@ def check_options(parser, options, args):
         sys.exit(1)
 
 
-# Send a SIGTERM/SIGBRAK to proc and wait for it to terminate.
-def term(proc):
+# Send a SIGTERM/SIGBREAK to proc.
+def stop(proc):
     if sys.platform == 'win32':
         try:
             proc.send_signal(signal.CTRL_BREAK_EVENT)
@@ -399,19 +403,45 @@ def term(proc):
             proc.terminate()
     else:
         proc.terminate()
+
+
+# Send a SIGTERM/SIGBREAK to proc and wait for it to terminate.
+def term(proc):
+    stop(proc)
     proc.wait()
 
 
-# Stop the sub-process child if signum is SIGTERM. Then terminate.
+# Raised in the main thread by cleanup once the signal is passed on: the main
+# thread then waits for the processes. The handler doesn't wait itself, as it
+# may have interrupted Popen.wait() in the main thread, and waiting again
+# there blocks on the wait's lock, which isn't reentrant.
+class Stopped(Exception):
+    pass
+
+
+# Set by the first cleanup (before it passes the signal on): a later signal,
+# also one interrupting that cleanup, is passed on as well, but only the first
+# cleanup raises Stopped, so the waits for the processes aren't interrupted.
+stopping = False
+
+
+# Pass SIGTERM on to the processes (on Windows any signal), then let the main
+# thread wait for them and terminate. On Linux SIGINT isn't passed on (the
+# processes run in sessions of their own): the script terminates at once.
 def cleanup(child, signum, frame):
-    try:
-        if child and ((sys.platform == 'win32') or signum != signal.SIGINT):
-            # Forward SIGTERM on Linux or any signal on Windows
-            term(child)
-    except:
-        traceback.print_exc()
-    finally:
-        sys.exit()
+    global stopping
+    if child and ((sys.platform == 'win32') or signum != signal.SIGINT):
+        first = not stopping
+        stopping = True
+        for proc in started:
+            try:
+                stop(proc)
+            except:
+                traceback.print_exc()
+        if first:
+            raise Stopped()
+        return
+    sys.exit()
 
 
 if __name__ == '__main__':
@@ -533,64 +563,73 @@ Used by the tcp parcelport only.
         print('Warning: --wrapper-args is ignored with the run wrapper '
               + options.runwrapper, file=sys.stderr)
 
-    run(cmd, options.runwrapper, options.localities, nodes, options.verbose,
-        wrapper_args, options.defaultport)
+    try:
+        run(cmd, options.runwrapper, options.localities, nodes, options.verbose,
+            wrapper_args, options.defaultport)
 
-    if options.expected == 0:
-        ret_expected = (lambda ret : True if ret == 0 else False)
-    else:
-        ret_expected = (lambda ret : False if ret == 0 else True)
+        if options.expected == 0:
+            ret_expected = (lambda ret : True if ret == 0 else False)
+        else:
+            ret_expected = (lambda ret : False if ret == 0 else True)
 
-    if len(procs) == 1:
-        procs[0].wait()
-        ret = procs[0].returncode
-        if not ret_expected(ret):
-            # Output which process failed
-            msg = 'Process 0 failed with an unexpected error '
-            msg += 'code of ' + str(ret) + ' (expected ' + str(options.expected)
-            msg += ')'
-            print(msg, file=sys.stderr)
-            sys.exit(1)
-        sys.exit(0)
-
-    procs_lock = threading.Lock()
-    returncode = 0
-
-    def wait_on_proc(proc, which):
-        global returncode
-        proc.wait()
-        ret = proc.returncode
-        procs_lock.acquire()
-        try:
+        if len(procs) == 1:
+            procs[0].wait()
+            ret = procs[0].returncode
             if not ret_expected(ret):
-                returncode = 1
                 # Output which process failed
-                msg = 'Process ' + str(which) + ' failed with an unexpected error '
+                msg = 'Process 0 failed with an unexpected error '
                 msg += 'code of ' + str(ret) + ' (expected ' + str(options.expected)
                 msg += ')'
-                print(msg)
-                while procs:
-                    nextproc = procs.pop(0)
-                    if nextproc != proc:
-                        term(nextproc)
+                print(msg, file=sys.stderr)
+                sys.exit(1)
+            sys.exit(0)
+
+        procs_lock = threading.Lock()
+        returncode = 0
+
+        def wait_on_proc(proc, which):
+            global returncode
+            proc.wait()
+            ret = proc.returncode
+            procs_lock.acquire()
+            try:
+                if not ret_expected(ret):
+                    returncode = 1
+                    # Output which process failed
+                    msg = 'Process ' + str(which) + ' failed with an unexpected error '
+                    msg += 'code of ' + str(ret) + ' (expected ' + str(options.expected)
+                    msg += ')'
+                    print(msg)
+                    while procs:
+                        nextproc = procs.pop(0)
+                        if nextproc != proc:
+                            term(nextproc)
+            except:
+                pass
+            finally: procs_lock.release()
+
+        which = 0
+        proc_watchdogs = []
+        procs_lock.acquire()
+        try:
+            for proc in procs:
+                proc_watchdog = threading.Thread(target=wait_on_proc, args=(proc, which))
+                proc_watchdog.start()
+                proc_watchdogs.append(proc_watchdog)
+                which = which + 1
+        except Stopped:
+            # for the waits below
+            raise
         except:
             pass
         finally: procs_lock.release()
 
-    which = 0
-    proc_watchdogs = []
-    procs_lock.acquire()
-    try:
-        for proc in procs:
-            proc_watchdog = threading.Thread(target=wait_on_proc, args=(proc, which))
-            proc_watchdog.start()
-            proc_watchdogs.append(proc_watchdog)
-            which = which + 1
-    except:
-        pass
-    finally: procs_lock.release()
+        for proc_watchdog in proc_watchdogs:
+            proc_watchdog.join()
 
-    for proc_watchdog in proc_watchdogs:
-        proc_watchdog.join()
-
-    sys.exit(returncode)
+        sys.exit(returncode)
+    except Stopped:
+        # stopped by a signal (see cleanup): the processes it was passed on to
+        for proc in started:
+            proc.wait()
+        sys.exit()
