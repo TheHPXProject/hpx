@@ -359,7 +359,9 @@ foreach(lib ${HPX_LIBS})
   # creation can move here as well.
   if(HPX_WITH_CXX_MODULES)
     add_library(hpx_${lib}_module STATIC)
-    if(HPX_WITH_CXX_MODULE_STD AND CMAKE_CXX_COMPILER_IMPORT_STD)
+    if(HPX_WITH_CXX_MODULE_STD AND (CMAKE_CXX_COMPILER_IMPORT_STD
+                                    OR NOT CMAKE_VERSION VERSION_LESS "4.5")
+    )
       set_target_properties(hpx_${lib}_module PROPERTIES CXX_MODULE_STD ON)
     endif()
     set_target_properties(
