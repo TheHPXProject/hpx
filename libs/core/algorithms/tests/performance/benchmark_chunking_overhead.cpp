@@ -162,6 +162,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
         hpx::local::finalize();
         return 1;
     }
+    if (repetitions == 0)
+    {
+        // the times are divided by the number of repetitions
+        std::cerr << "--repetitions must be at least 1\n";
+        hpx::local::finalize();
+        return 1;
+    }
 
     std::vector<int> v1(size), v2(size), dest(2 * size);
     for (std::size_t i = 0; i != size; ++i)

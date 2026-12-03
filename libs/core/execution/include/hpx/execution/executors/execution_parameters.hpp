@@ -292,13 +292,16 @@ namespace hpx::execution::experimental::detail {
     // itself: it customizes processing_units_count, maximal_number_of_chunks,
     // or get_chunk_size. Its choice is then used, not the one the parameters
     // tell with runs_on_one_core (unless the executor customizes that too).
+    // The query is tested on an lvalue of the executor, as the loops pass it
+    // to processing_units_count.
     template <typename Executor, typename Parameters>
     inline constexpr bool executor_chooses_loop_shape_v =
-        has_query_v<Executor, processing_units_count_t, Parameters,
+        has_query_v<std::remove_reference_t<Executor>&,
+            processing_units_count_t, Parameters,
             hpx::chrono::steady_duration const&, std::size_t> ||
-        has_processing_units_count_v<Executor> ||
-        has_maximal_number_of_chunks_v<Executor> ||
-        has_get_chunk_size_v<Executor>;
+        has_processing_units_count_v<std::decay_t<Executor>> ||
+        has_maximal_number_of_chunks_v<std::decay_t<Executor>> ||
+        has_get_chunk_size_v<std::decay_t<Executor>>;
 
     ///////////////////////////////////////////////////////////////////////
     // customization point for interface runs_on_one_core()
@@ -313,7 +316,7 @@ namespace hpx::execution::experimental::detail {
             std::size_t num_tasks) noexcept
         {
             if constexpr (!has_runs_on_one_core_v<Executor_> &&
-                executor_chooses_loop_shape_v<Executor_, Parameters&>)
+                executor_chooses_loop_shape_v<Executor, Parameters&>)
             {
                 return false;
             }

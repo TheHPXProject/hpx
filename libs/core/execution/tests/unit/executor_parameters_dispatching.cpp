@@ -662,6 +662,34 @@ struct hpx::execution::experimental::is_two_way_executor<
 {
 };
 
+// the same, with a query that can be called on lvalues only
+struct test_executor_own_cores_lvalue
+{
+    template <typename Parameters>
+        requires(hpx::executor_parameters<Parameters>)
+    std::size_t query(hpx::execution::experimental::processing_units_count_t,
+        Parameters&&,
+        hpx::chrono::steady_duration const& = hpx::chrono::null_duration,
+        std::size_t = 0) const&
+    {
+        ++exec_count;
+        return 4;
+    }
+
+    template <typename Parameters>
+        requires(hpx::executor_parameters<Parameters>)
+    std::size_t query(hpx::execution::experimental::processing_units_count_t,
+        Parameters&&,
+        hpx::chrono::steady_duration const& = hpx::chrono::null_duration,
+        std::size_t = 0) const&& = delete;
+};
+
+template <>
+struct hpx::execution::experimental::is_two_way_executor<
+    test_executor_own_cores_lvalue> : std::true_type
+{
+};
+
 // runs_on_one_core tells what processing_units_count and get_chunk_size
 // would choose, so a parameters object exposing it exposes those as well
 struct test_one_core
@@ -734,6 +762,26 @@ void test_runs_on_one_core()
 
         HPX_TEST(!ex::runs_on_one_core(test_one_core{},
             test_executor_own_cores{}, hpx::chrono::null_duration, 10));
+
+        HPX_TEST_EQ(params_count, static_cast<std::size_t>(0));
+        HPX_TEST_EQ(exec_count, static_cast<std::size_t>(0));
+    }
+
+    // the same for an executor whose query can be called on lvalues only,
+    // as the loops call it
+    {
+        params_count = 0;
+        exec_count = 0;
+
+        static_assert(!ex::has_query_v<test_executor_own_cores_lvalue,
+            ex::processing_units_count_t, test_one_core&,
+            hpx::chrono::steady_duration const&, std::size_t>);
+
+        test_executor_own_cores_lvalue const exec;
+        HPX_TEST(!ex::runs_on_one_core(
+            test_one_core{}, exec, hpx::chrono::null_duration, 10));
+        HPX_TEST(!ex::runs_on_one_core(test_one_core{},
+            test_executor_own_cores_lvalue{}, hpx::chrono::null_duration, 10));
 
         HPX_TEST_EQ(params_count, static_cast<std::size_t>(0));
         HPX_TEST_EQ(exec_count, static_cast<std::size_t>(0));
