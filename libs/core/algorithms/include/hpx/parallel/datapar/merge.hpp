@@ -25,8 +25,9 @@
 
 // The kernel needs vector_pack_min/max/generate, which these backends provide.
 // The emulation runs each pack operation as a loop over the lanes, which
-// makes the kernel slower than the scalar merge; it is enabled there anyway,
-// like the other datapar algorithms, so that it is tested with MSVC.
+// makes the kernel slower than the scalar merge; it is enabled there anyway
+// for the vectorpack policies, like the other datapar algorithms, so that it
+// is tested with MSVC (see datapar_policy_takes_kernel_v).
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
     defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_EVE)
 #define HPX_DATAPAR_MERGE_KERNEL 1
@@ -42,21 +43,37 @@ namespace hpx::parallel::detail {
         hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes>;
 
     // Whether the vector kernel merges these ranges. It needs contiguous
-    // ranges of the same integral type (equal elements are then
+    // ranges of elements that aren't volatile (it loads and stores whole
+    // packs) and of the same integral type (equal elements are then
     // indistinguishable, so the kernel's order of equal elements from both
     // inputs, which differs from std::merge's, can't be observed; floating
     // point (-0.0 and +0.0) and projections could observe it), a comparator
     // whose order on T is known (datapar_order_v) and a pack of more than one
-    // lane.
+    // lane. These comparators compare builtin integers (std::less and
+    // std::greater can't be specialized for them), so the kernel, which
+    // doesn't call them for each pair of elements, gives the same result as
+    // the scalar merge.
+    //
+    // The vectorpack policies (simd, par_simd, ...) merge with the pack they
+    // name. As the result can't differ from the scalar merge, the other
+    // policies (seq, par, ...) take the kernel as well, with the native pack,
+    // where datapar_policy_takes_kernel_v allows it.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Iter2, typename OutIter, typename Comp, typename Proj1,
         typename Proj2>
     constexpr bool datapar_merge_applies() noexcept
     {
 #if defined(HPX_DATAPAR_MERGE_KERNEL)
-        if constexpr (hpx::traits::is_contiguous_iterator_v<Iter1> &&
+        if constexpr (datapar_policy_takes_kernel_v<ExPolicy> &&
+            hpx::traits::is_contiguous_iterator_v<Iter1> &&
             hpx::traits::is_contiguous_iterator_v<Iter2> &&
-            hpx::traits::is_contiguous_iterator_v<OutIter>)
+            hpx::traits::is_contiguous_iterator_v<OutIter> &&
+            !std::is_volatile_v<
+                std::remove_reference_t<std::iter_reference_t<Iter1>>> &&
+            !std::is_volatile_v<
+                std::remove_reference_t<std::iter_reference_t<Iter2>>> &&
+            !std::is_volatile_v<
+                std::remove_reference_t<std::iter_reference_t<OutIter>>>)
         {
             using T = std::iter_value_t<Iter1>;
             if constexpr (std::is_same_v<T, std::iter_value_t<Iter2>> &&
@@ -201,10 +218,14 @@ namespace hpx::parallel::detail {
 #endif
 
     ///////////////////////////////////////////////////////////////////////////
+    // Chosen for all policies whose merge datapar_merge_applies accepts; the
+    // other merges keep sequential_merge_t's default.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Sent1, typename Iter2, typename Sent2, typename OutIter,
         typename Comp, typename Proj1, typename Proj2>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_merge_applies<ExPolicy, Iter1, Iter2, OutIter, Comp, Proj1,
+                Proj2>())
     constexpr util::in_in_out_result<Iter1, Iter2, OutIter> hpx_invoke(
         sequential_merge_t<ExPolicy>, Iter1 first1, Sent1 last1, Iter2 first2,
         Sent2 last2, OutIter dest, Comp&& comp, Proj1&& proj1, Proj2&& proj2)
