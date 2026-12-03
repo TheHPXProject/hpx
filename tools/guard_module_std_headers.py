@@ -189,7 +189,7 @@ def guard_file(filepath):
 
     lines = content.splitlines(keepends=True)
 
-    unguarded_indices = []
+    unguarded_ranges = []
     unguarded_insert_anchor = {}
     unconditional_config_idx = None
     in_block_comment = False
@@ -199,34 +199,76 @@ def guard_file(filepath):
     if_stack = []
     starts_in_block_comment = [False] * len(lines)
     ends_in_block_comment = [False] * len(lines)
+    ends_in_line_comment = [False] * len(lines)
 
-    for i, line in enumerate(lines):
-        starts_in_block_comment[i] = in_block_comment
-        (
-            clean,
-            in_block_comment,
-            in_line_comment,
-            in_raw_string,
-            raw_delimiter,
-        ) = strip_line_comments(
-            line,
-            in_block_comment,
-            in_line_comment,
-            in_raw_string,
-            raw_delimiter,
+    # First pass: track per-physical-line comment/raw-string state and build
+    # logical preprocessing lines (splicing backslash-newline continuations
+    # outside raw strings) while retaining physical [start_idx, end_idx] spans.
+    logical_lines = []
+    i = 0
+    while i < len(lines):
+        start_phys = i
+        logical_clean_parts = []
+        logical_raw_parts = []
+
+        while i < len(lines):
+            line = lines[i]
+            starts_in_block_comment[i] = in_block_comment
+            was_in_raw = in_raw_string
+            (
+                clean_part,
+                in_block_comment,
+                in_line_comment,
+                in_raw_string,
+                raw_delimiter,
+            ) = strip_line_comments(
+                line,
+                in_block_comment,
+                in_line_comment,
+                in_raw_string,
+                raw_delimiter,
+            )
+            ends_in_block_comment[i] = in_block_comment
+            ends_in_line_comment[i] = in_line_comment
+            logical_raw_parts.append(line)
+
+            stripped_eol = line.rstrip("\r\n")
+            if not was_in_raw and stripped_eol.endswith("\\"):
+                if clean_part.endswith("\\"):
+                    clean_part = clean_part[:-1]
+                logical_clean_parts.append(clean_part)
+                i += 1
+                continue
+            logical_clean_parts.append(clean_part)
+            break
+
+        end_phys = min(i, len(lines) - 1)
+        logical_lines.append(
+            (
+                start_phys,
+                end_phys,
+                "".join(logical_clean_parts).strip(),
+                "".join(logical_raw_parts),
+            )
         )
-        ends_in_block_comment[i] = in_block_comment
+        i += 1
+
+    for start_phys, end_phys, clean, raw_logical in logical_lines:
         if not clean:
             continue
 
         if CONFIG_RE.match(clean) and not if_stack:
             if unconditional_config_idx is None:
-                unconditional_config_idx = i
+                unconditional_config_idx = start_phys
 
         if GUARD_RE.match(clean):
-            if_stack.append({"is_guard": True, "in_else": False, "start_idx": i})
+            if_stack.append(
+                {"is_guard": True, "in_else": False, "start_idx": start_phys}
+            )
         elif IF_RE.match(clean):
-            if_stack.append({"is_guard": False, "in_else": False, "start_idx": i})
+            if_stack.append(
+                {"is_guard": False, "in_else": False, "start_idx": start_phys}
+            )
         elif ELIF_ELSE_RE.match(clean):
             if if_stack and if_stack[-1]["is_guard"]:
                 if_stack[-1]["in_else"] = True
@@ -237,7 +279,7 @@ def guard_file(filepath):
         m = INCLUDE_RE.match(clean)
         if m:
             header = m.group(1)
-            if "hpxinspect:nostdincludeguard" in line:
+            if "hpxinspect:nostdincludeguard" in raw_logical:
                 continue
             if header in MACRO_HEADERS:
                 continue
@@ -245,25 +287,25 @@ def guard_file(filepath):
                 f["is_guard"] and not f["in_else"] for f in if_stack
             )
             if header in STANDARD_HEADERS and not is_guarded:
-                unguarded_indices.append(i)
-                unguarded_insert_anchor[i] = (
-                    if_stack[0]["start_idx"] if if_stack else i
+                unguarded_ranges.append((start_phys, end_phys))
+                unguarded_insert_anchor[(start_phys, end_phys)] = (
+                    if_stack[0]["start_idx"] if if_stack else start_phys
                 )
 
-    if not unguarded_indices:
+    if not unguarded_ranges:
         return 0
 
     # Group contiguous blocks of unguarded includes
     groups = []
     current_group = []
-    for idx in unguarded_indices:
+    for inc_span in unguarded_ranges:
         if not current_group:
-            current_group.append(idx)
-        elif idx == current_group[-1] + 1:
-            current_group.append(idx)
+            current_group.append(inc_span)
+        elif inc_span[0] == current_group[-1][1] + 1:
+            current_group.append(inc_span)
         else:
             groups.append(current_group)
-            current_group = [idx]
+            current_group = [inc_span]
     if current_group:
         groups.append(current_group)
 
@@ -274,14 +316,14 @@ def guard_file(filepath):
     # that were expanded past the guarded includes themselves.
     expanded_ranges = []
     for grp in groups:
-        inc_start = grp[0]
-        inc_end = grp[-1]
+        inc_start = grp[0][0]
+        inc_end = grp[-1][1]
         start_idx = inc_start
         end_idx = inc_end
         while start_idx > 0 and starts_in_block_comment[start_idx]:
             start_idx -= 1
-        while (
-            end_idx + 1 < len(lines) and ends_in_block_comment[end_idx]
+        while end_idx + 1 < len(lines) and (
+            ends_in_block_comment[end_idx] or ends_in_line_comment[end_idx]
         ):
             end_idx += 1
         if expanded_ranges and start_idx <= expanded_ranges[-1][1]:
@@ -351,7 +393,7 @@ def guard_file(filepath):
     # Ensure <hpx/config.hpp> is included unconditionally before every guard
     if (
         unconditional_config_idx is None
-        or unconditional_config_idx > groups[0][0]
+        or unconditional_config_idx > groups[0][0][0]
     ):
         while (
             first_guard_anchor > 0
@@ -363,7 +405,7 @@ def guard_file(filepath):
     with open(filepath, "w", encoding="utf-8") as f:
         f.writelines(lines)
 
-    return len(unguarded_indices)
+    return len(unguarded_ranges)
 
 
 REPO_ROOT = os.path.realpath(
