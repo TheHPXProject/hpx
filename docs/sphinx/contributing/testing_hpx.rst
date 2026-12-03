@@ -95,7 +95,14 @@ README of the repository shows as a graph per benchmark over time (drawn by
 ``tools/perftests_ci/perftests_timeline.py`` with every new run).
 ``tools/perftests_ci/perftests_history.py`` rebuilds ``timeline.csv`` from the
 run directories of a clone of the repository, optionally for one node, one
-benchmark or a range of dates.
+benchmark or a range of dates. ``arguments.csv`` lists the arguments the
+benchmarks ran with (threads, executions, and the values of their options),
+one row per benchmark and change, read by
+``tools/perftests_ci/perftests_arguments.py`` from the HPX tree at the commit
+of each run; the graphs show them as their titles and on the page of each
+benchmark. A
+`heatmap <https://thehpxproject.github.io/hpx-performance/>`_ shows all
+measurements over all commits on one page.
 
 Issue tracker
 =============

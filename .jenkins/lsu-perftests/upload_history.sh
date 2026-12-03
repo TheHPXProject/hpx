@@ -17,6 +17,10 @@
 #   runs.tsv         the index of all runs, one line per run
 #   timeline.csv     the medians of all measurements of all runs (see
 #                    tools/perftests_ci/perftests_history.py)
+#   arguments.csv    the arguments the benchmarks ran with, one line per
+#                    benchmark and change, read from the HPX tree at the
+#                    commits of the runs (see
+#                    tools/perftests_ci/perftests_arguments.py)
 #   timeline/        the graphs of the README.md, one per benchmark, and a
 #                    page for each graph with the table of its changes (see
 #                    tools/perftests_ci/perftests_timeline.py)
@@ -262,6 +266,22 @@ add_run() {
     perftest_log "Added $(($(wc -l < "${data}/timeline.csv") - 1 - \
         rows_before)) measurements to timeline.csv," \
         "$(($(wc -l < "${data}/timeline.csv") - 1)) in all"
+    # The arguments the benchmarks of the run ran with, if they changed:
+    # read from the commit in the git repository of this tree, which has it
+    if python3 "${tools_dir}/perftests_arguments.py" "${src_dir}" \
+        "${data}/timeline.csv" --known "${data}/arguments.csv" \
+        --run "${target}" --no-header > "${work_dir}/arguments.csv"; then
+        if [[ ! -s "${data}/arguments.csv" ]]; then
+            python3 "${tools_dir}/perftests_arguments.py" --header-only \
+                > "${data}/arguments.csv"
+        fi
+        cat "${work_dir}/arguments.csv" >> "${data}/arguments.csv"
+        perftest_log "Added $(grep -c . "${work_dir}/arguments.csv")" \
+            "changes of the arguments to arguments.csv"
+    else
+        echo "Warning: could not read the arguments of the benchmarks," \
+            "arguments.csv is left as it was" >&2
+    fi
     perftest_log "Drawing the graphs of all benchmarks over time" \
         "(Python environment ${python_env})"
     if ! (
@@ -277,7 +297,8 @@ add_run() {
             source "${python_env}/bin/activate"
         fi
         set -u
-        python3 "${tools_dir}/perftests_timeline.py" "${data}/timeline.csv" \
+        python3 "${tools_dir}/perftests_timeline.py" \
+            --arguments "${data}/arguments.csv" "${data}/timeline.csv" \
             "${data}/timeline" >&2
     ); then
         echo "Warning: could not draw the graphs of the performance" \
