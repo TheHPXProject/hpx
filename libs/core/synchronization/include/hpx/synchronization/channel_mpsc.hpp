@@ -200,7 +200,7 @@ namespace hpx::lcos::local {
         std::size_t close()
         {
             bool expected = false;
-            if (!closed_.compare_exchange_weak(expected, true))
+            if (!closed_.compare_exchange_strong(expected, true))
             {
                 HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                     "hpx::lcos::local::base_channel_mpsc::close",
