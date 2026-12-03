@@ -202,6 +202,14 @@ void test_merge_fallbacks(ExPolicy const& policy)
             make_input<int>(777, 0, 100, comp), comp);
     }
 
+    // a comparator of another type: it converts the values first, which
+    // changes their order (negative values come after the positive ones)
+    {
+        auto comp = std::less<unsigned>();
+        test_merge_inputs(policy, make_input<int>(1000, -50, 100, comp),
+            make_input<int>(777, -50, 100, comp), comp);
+    }
+
     // a projection: equal keys of different elements keep their order
     {
         auto proj = [](int x) { return x < 0 ? -x : x; };
@@ -262,6 +270,9 @@ static_assert(vectorized<par_simd_policy, std::int8_t>);
 static_assert(vectorized<simd_policy, std::uint32_t, std::greater<>>);
 static_assert(vectorized<simd_policy, std::int64_t, hpx::ranges::less>);
 static_assert(vectorized<simd_policy, int, std::ranges::less, std::identity>);
+static_assert(vectorized<simd_policy, int, std::less<int>>);
+static_assert(
+    vectorized<simd_policy, std::uint8_t, std::greater<std::uint8_t>>);
 static_assert(vectorized<
     std::decay_t<decltype(hpx::execution::simd(hpx::execution::task))>, int>);
 #if !defined(HPX_HAVE_DATAPAR_EVE)
@@ -277,6 +288,8 @@ static_assert(!vectorized<par_simd_policy, int>);
 static_assert(!vectorized<simd_policy, double>);
 static_assert(!vectorized<simd_policy, bool>);
 static_assert(!vectorized<simd_policy, int, std::less_equal<>>);
+static_assert(!vectorized<simd_policy, int, std::less<unsigned>>);
+static_assert(!vectorized<simd_policy, std::int64_t, std::greater<int>>);
 static_assert(!vectorized<simd_policy, int, std::less<>, int (*)(int)>);
 static_assert(!vectorized<simd_policy, int, std::less<>, hpx::identity,
     std::deque<int>::iterator>);
