@@ -10,6 +10,7 @@
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/modules/affinity.hpp>
+#include <hpx/modules/allocator_support.hpp>
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
@@ -906,17 +907,55 @@ namespace hpx::threads::policies {
             }
             }
 
-#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
-            if (this->wakes_up_for(size))
+            // A scheduler with a tuner counts the new thread by its size
+            // (see scheduler_tuning_counters), for the share of sized threads
+            // a tuner looks at. The count needs the creating worker's number,
+            // so it is read once here for both the count and the wake up. A
+            // thread created from outside this pool has no worker of its own
+            // and is counted in the shared counters. The default scheduler
+            // (fixed rules) counts nothing and reads the number only for nano
+            // and small threads, as before.
+            if constexpr (Rules::counts)
             {
-                wake_up_for_small(num_thread, priority, placed_by_caller);
-            }
+                // a creation that failed (see thread_queue::create_thread,
+                // reported in ec if the caller passed one) left no thread to
+                // count or wake up for
+                if (&ec != &throws && ec)
+                {
+                    return;
+                }
+
+                std::size_t const caller = calling_worker();
+                rules_.on_created(caller, size);
+                if (this->wakes_up_for(size))
+                {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+                    wake_up_for_small(
+                        num_thread, caller, priority, placed_by_caller);
 #endif
+                }
+                else
+                {
+                    // create_thread and create_work call do_some_work for
+                    // it right after this returns (see wakes_up_for)
+                    rules_.on_wake_by_creator(caller);
+                }
+            }
+            else
+            {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+                if (this->wakes_up_for(size))
+                {
+                    wake_up_for_small(num_thread, calling_worker(), priority,
+                        placed_by_caller);
+                }
+#endif
+            }
         }
 
-#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
         // the number of the calling worker if it belongs to this scheduler's
-        // pool, -1 otherwise
+        // pool, -1 otherwise (used to wake up workers and, with a tuner, to
+        // count new threads)
         std::size_t calling_worker() const noexcept
         {
             auto const nums = threads::detail::get_thread_nums_tss();
@@ -926,6 +965,7 @@ namespace hpx::threads::policies {
                 static_cast<std::size_t>(-1);
         }
 
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
         // Wake up a worker for a new nano or small thread queued for worker
         // num_thread (create_thread and create_work leave this to the
         // scheduler, see wakes_up_for). The rules decide whom to wake up (see
@@ -939,18 +979,52 @@ namespace hpx::threads::policies {
         // the calling worker. A thread that round-robin placement put there
         // may belong to a caller that waits for it without yielding, so one
         // sleeping worker is woken up for it.
+        //
+        // With a tuner, each decision is reported for the caller, and
+        // whether it woke up a sleeping worker (wake_if_sleeping and
+        // wake_one tell). For the fixed rules nothing is reported, and the
+        // return values are ignored as before.
         void wake_up_for_small(std::size_t const num_thread,
-            thread_priority const priority, bool const placed_by_caller)
+            std::size_t const caller, thread_priority const priority,
+            bool const placed_by_caller)
         {
-            switch (rules_.wake_for_small(thread_queue_init_, num_thread,
-                calling_worker(), priority, placed_by_caller,
-                [&] { return this->has_spinning_worker(); }))
+            wake_action const action = rules_.wake_for_small(thread_queue_init_,
+                num_thread, caller, priority, placed_by_caller,
+                [&] { return this->has_spinning_worker(); });
+            if constexpr (Rules::counts)
+            {
+                rules_.on_wake_decision(caller, action);
+            }
+
+            switch (action)
             {
             case wake_action::none:
                 break;
 
             case wake_action::target_if_sleeping:
-                this->wake_if_sleeping(num_thread);
+                if constexpr (Rules::counts)
+                {
+                    if (this->wake_if_sleeping(num_thread))
+                    {
+                        // The thread was queued for a sleeping worker
+                        // (round-robin placement, or a thread created from
+                        // outside the pool), which now has to wake up. If
+                        // another worker spins, or the sentinel does, an
+                        // awake worker could have run it instead: these are
+                        // the events a placement that prefers awake workers
+                        // would save. The two loads are made only after a
+                        // wake up, which costs much more than they do, and
+                        // only by a scheduler with a tuner; they are
+                        // approximate, since a worker may start or stop
+                        // spinning right after the wake up.
+                        rules_.on_woke_target_sleeper(caller,
+                            this->has_spinning_worker(), this->has_sentinel());
+                    }
+                }
+                else
+                {
+                    this->wake_if_sleeping(num_thread);
+                }
                 break;
 
             case wake_action::one:
@@ -959,7 +1033,17 @@ namespace hpx::threads::policies {
                 // goes on with its own). An idle worker that spins finds
                 // them, but if all of them sleep, one is woken up, which
                 // then spins for a while (waking up resets its backoff).
-                this->wake_one((num_thread + 1) % num_queues_);
+                if constexpr (Rules::counts)
+                {
+                    if (this->wake_one((num_thread + 1) % num_queues_))
+                    {
+                        rules_.on_woke_sleeper(caller);
+                    }
+                }
+                else
+                {
+                    this->wake_one((num_thread + 1) % num_queues_);
+                }
                 break;
 
             case wake_action::all:
@@ -1021,6 +1105,12 @@ namespace hpx::threads::policies {
                         victim_min_tasks(num_thread, idx, q, min_tasks, false)))
                 {
                     increment_counters(q, this_queue);
+                    // one thread taken from the pending queue of the victim,
+                    // counted by its size
+                    if constexpr (Rules::counts)
+                    {
+                        rules_.on_stolen(num_thread, size_of(thrd));
+                    }
                     hpx::tracing::work_stolen(num_thread, idx, thrd);
                     return true;
                 }
@@ -1042,6 +1132,10 @@ namespace hpx::threads::policies {
                         q->get_next_thread(thrd, true, true))
                     {
                         increment_counters(q, this_high_priority_queue);
+                        if constexpr (Rules::counts)
+                        {
+                            rules_.on_stolen(num_thread, size_of(thrd));
+                        }
                         hpx::tracing::work_stolen(num_thread, idx, thrd);
                         return true;
                     }
@@ -1067,6 +1161,14 @@ namespace hpx::threads::policies {
             }
         }
 
+        // The size of a thread (only reported by a scheduler with a tuner),
+        // kept by thread_data from the hint it was created with.
+        static threads::task_size size_of(
+            threads::thread_id_ref_type const& thrd) noexcept
+        {
+            return get_thread_id_data(thrd)->get_task_size();
+        }
+
         // Return the next thread to be executed, return false if none is
         // available
         bool get_next_thread(std::size_t num_thread, bool const running,
@@ -1078,6 +1180,17 @@ namespace hpx::threads::policies {
             if (found)
                 this->clear_free_pass(num_thread);
 #endif
+            // With a tuner, count the thread this worker runs next by its
+            // size (kept by thread_data from the hint it was created with).
+            // Together with the threads created this shows how much of the
+            // work is sized, and of which size.
+            if constexpr (Rules::counts)
+            {
+                if (found)
+                {
+                    rules_.on_run(num_thread, size_of(thrd));
+                }
+            }
             return found;
         }
 
@@ -1908,6 +2021,13 @@ namespace hpx::threads::policies {
                 if (0 != added)
                 {
                     increment_counters(q, this_queue);
+                    // staged threads of the victim were converted into
+                    // threads in this worker's queues (counted once per
+                    // victim, not per thread)
+                    if constexpr (Rules::counts)
+                    {
+                        rules_.on_staged_steal(num_thread);
+                    }
                     return true;
                 }
                 return false;
@@ -1937,6 +2057,10 @@ namespace hpx::threads::policies {
                     if (0 != added)
                     {
                         increment_counters(q, this_high_priority_queue);
+                        if constexpr (Rules::counts)
+                        {
+                            rules_.on_staged_steal(num_thread);
+                        }
                         return true;
                     }
                 }
@@ -2394,14 +2518,16 @@ namespace hpx::threads::policies {
 
         // The queues of each worker. The pointers are not written once the
         // worker has started, so they are packed densely: a thief finds all
-        // queues of a victim in one cache line.
+        // queues of a victim in one cache line. All workers read them in
+        // every round, so the buffer has pages of its own (see
+        // util::page_allocator).
         struct worker_queues
         {
             thread_queue_type* bound_queue_ = nullptr;
             thread_queue_type* queue_ = nullptr;
             thread_queue_type* high_priority_queue_ = nullptr;
         };
-        std::vector<worker_queues> queues_;
+        std::vector<worker_queues, util::page_allocator<worker_queues>> queues_;
 
         // NUMA domain index for each worker thread, indexed by thread number.
         // Populated during on_start_thread(); used for NUMA-hint routing in
@@ -2420,17 +2546,23 @@ namespace hpx::threads::policies {
         };
         std::vector<util::aligned_line_data<victims>> victims_;
 
-        // Aligned to the destructive interference size (see thread_queue).
-        thread_queue_type low_priority_queue_;
+        // Frequent writes to a cache line make the other lines of the same
+        // memory page miss more often (probably through the L2 streamer,
+        // which works within a page). The members above are read by all
+        // workers all the time, the low priority queue and curr_queue_ below
+        // are written while the workers run. So the members below start on a
+        // page of their own, and the scheduler starts at a page boundary
+        // (this alignment applies to the whole object): without that, which
+        // of its lines share a page would depend on where the scheduler was
+        // allocated, and with it the idle and spawn times.
+        static constexpr std::size_t page_size = util::memory_page_size;
 
-        // Round-robin counter for threads created without a placement hint.
-        // It is written by every spawning thread. It starts at least one page
-        // (4 KB) after the beginning of the object, so that it is never on
-        // the page of the scheduler's first cache line, which all workers
-        // read all the time: frequent writes to a line make other lines of
-        // the same page miss more often (probably through the L2 streamer,
-        // which works within a page).
-        char curr_queue_page_offset_[4096];
+        // Also aligned to the destructive interference size (see
+        // thread_queue).
+        alignas(page_size) thread_queue_type low_priority_queue_;
+
+        // Round-robin counter for threads created without a placement hint,
+        // written by every spawning thread.
         util::aligned_line_data<std::atomic<std::size_t>> curr_queue_;
 
         // The rules for new nano and small threads (see wake_up_for_small).

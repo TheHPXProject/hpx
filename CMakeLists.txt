@@ -354,6 +354,13 @@ hpx_option(
   HPX_WITH_CXX_MODULES BOOL "Enable exposing C++20 modules (default: OFF)." OFF
   ADVANCED
 )
+hpx_option(
+  HPX_WITH_CXX_MODULE_STD
+  BOOL
+  "Enable 'import std;' for C++ module interface units (experimental until all core modules are converted, default: OFF)."
+  OFF
+  ADVANCED
+)
 if(HPX_WITH_CXX_MODULES)
   include(HPX_CXXModules)
   hpx_check_cxx_modules_support()
@@ -363,8 +370,15 @@ if(HPX_WITH_CXX_MODULES)
   )
   hpx_add_config_define(HPX_HAVE_CXX_MODULES)
 
+  if(HPX_WITH_CXX_MODULE_STD)
+    hpx_add_config_define(HPX_HAVE_CXX_MODULE_STD)
+  endif()
+
   set(HPX_WITH_CXX_MODULES_OPTION SCAN_FOR_MODULES ON)
 else()
+  if(HPX_WITH_CXX_MODULE_STD)
+    hpx_error("HPX_WITH_CXX_MODULE_STD requires HPX_WITH_CXX_MODULES=ON")
+  endif()
   hpx_info("HPX will be built and used with traditional headers only.")
 endif()
 
@@ -505,6 +519,14 @@ hpx_option(
 )
 hpx_option(
   HPX_WITH_TOOLS BOOL "Build HPX tools (default: OFF)" OFF ADVANCED
+  CATEGORY "Build Targets"
+)
+hpx_option(
+  HPX_WITH_TUNING_TOOL
+  BOOL
+  "Build hpx_tune, the tool that measures the machine and writes HPX settings for it, and with HPX_WITH_TESTS_UNIT its tests, independently of HPX_WITH_TOOLS (default: OFF)"
+  OFF
+  ADVANCED
   CATEGORY "Build Targets"
 )
 
@@ -2973,7 +2995,10 @@ if(HPX_WITH_DOCUMENTATION)
 endif()
 
 # this must come after docs as it creates a dependency on the target git_docs
-if(HPX_WITH_TOOLS OR HPX_WITH_TESTS_BENCHMARKS)
+if(HPX_WITH_TOOLS
+   OR HPX_WITH_TUNING_TOOL
+   OR HPX_WITH_TESTS_BENCHMARKS
+)
   add_hpx_pseudo_target(tools)
   add_subdirectory(tools)
 endif()

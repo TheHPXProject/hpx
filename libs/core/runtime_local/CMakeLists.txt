@@ -137,6 +137,7 @@ add_hpx_module(
     hpx_timing
     hpx_topology
     hpx_tracing
+    hpx_tuning
     hpx_type_support
     hpx_util
     hpx_version

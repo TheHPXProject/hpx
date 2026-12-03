@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/allocator_support.hpp>
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
@@ -386,6 +387,23 @@ namespace hpx::threads::policies {
 
         virtual void on_start_thread(std::size_t num_thread) = 0;
         virtual void on_stop_thread(std::size_t num_thread) = 0;
+
+        /// What this scheduler counts for its tuner (see
+        /// scheduler_tuning_counters), nullptr if it doesn't count.
+        [[nodiscard]] virtual scheduler_tuning_counters const*
+        get_tuning_counters() const noexcept
+        {
+            return nullptr;
+        }
+
+        /// The tunable settings of this scheduler (see
+        /// scheduler_tuning_parameters), nullptr if it has none.
+        [[nodiscard]] virtual scheduler_tuning_parameters const*
+        find_tuning_parameters() const noexcept
+        {
+            return nullptr;
+        }
+
         virtual void on_error(
             std::size_t num_thread, std::exception_ptr const& e) = 0;
 
@@ -556,6 +574,13 @@ namespace hpx::threads::policies {
             return spinning_workers_.data_.load(std::memory_order_relaxed) != 0;
         }
 
+        // Does an idle worker spin as the sentinel (see spin_as_sentinel)?
+        // Not counted by has_spinning_worker; read only to count events.
+        bool has_sentinel() const noexcept
+        {
+            return sentinel_.data_.worker.load(std::memory_order_relaxed) != 0;
+        }
+
         // Wake up one sleeping worker (one that announced itself in
         // sleep_mask_), the given one if it sleeps, otherwise the next one
         // after it. Returns whether a worker was woken up.
@@ -613,6 +638,12 @@ namespace hpx::threads::policies {
         // per occupied slot and the functions. Every worker reads them in
         // every round of its scheduling loop, so they are on a cache line of
         // their own, apart from the data around them that changes often.
+        // They also start a memory page of their own, followed by the
+        // derived scheduler's members that are read all the time: frequent
+        // writes to a cache line make the other lines of the same page miss
+        // more often (probably through the L2 streamer, which works within a
+        // page), and the members above (spinning_workers_, sentinel_,
+        // wake_start_) are written while the workers run.
         struct polling_registry
         {
             std::atomic<std::uint32_t> active{0};
@@ -620,7 +651,8 @@ namespace hpx::threads::policies {
                 max_polling_functions>
                 functions{};
         };
-        util::aligned_line_data<polling_registry> polling_;
+        alignas(util::memory_page_size)
+            util::aligned_line_data<polling_registry> polling_;
 
         // serializes the changes of the registry
         std::mutex polling_mtx_;

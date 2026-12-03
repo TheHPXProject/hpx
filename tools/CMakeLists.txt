@@ -8,6 +8,10 @@ if(HPX_WITH_TOOLS)
   set(subdirs hpxdep inspect)
 endif()
 
+if(HPX_WITH_TUNING_TOOL)
+  set(subdirs ${subdirs} tuners)
+endif()
+
 if(HPX_WITH_TESTS_BENCHMARKS)
   set(subdirs ${subdirs} perftests_ci)
 endif()

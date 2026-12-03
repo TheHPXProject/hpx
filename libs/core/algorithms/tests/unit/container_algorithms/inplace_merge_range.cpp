@@ -166,6 +166,42 @@ void test_inplace_merge_async(ExPolicy policy, DataType)
     HPX_TEST(equality);
 }
 
+template <typename Sentinel>
+void test_inplace_merge_sentinel()
+{
+    using base_iterator = std::vector<int>::iterator;
+    using iterator =
+        test::test_iterator<base_iterator, std::random_access_iterator_tag>;
+
+    std::vector<int> values{1, 3, 5, 2, 4, 6};
+    std::vector<int> const expected{1, 2, 3, 4, 5, 6};
+    auto const middle = iterator(values.begin() + 3);
+
+    auto result = hpx::ranges::inplace_merge(
+        iterator(values.begin()), middle, Sentinel(iterator(values.end())));
+
+    HPX_TEST(result == iterator(values.end()));
+    HPX_TEST(values == expected);
+}
+
+template <typename Sentinel, typename ExPolicy>
+void test_inplace_merge_sentinel(ExPolicy&& policy)
+{
+    using base_iterator = std::vector<int>::iterator;
+    using iterator =
+        test::test_iterator<base_iterator, std::random_access_iterator_tag>;
+
+    std::vector<int> values{1, 3, 5, 2, 4, 6};
+    std::vector<int> const expected{1, 2, 3, 4, 5, 6};
+    auto const middle = iterator(values.begin() + 3);
+
+    auto result = hpx::ranges::inplace_merge(policy, iterator(values.begin()),
+        middle, Sentinel(iterator(values.end())));
+
+    HPX_TEST(result == iterator(values.end()));
+    HPX_TEST(values == expected);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 template <typename ExPolicy, typename IteratorTag, typename DataType>
 void test_inplace_merge_stable(
@@ -239,6 +275,17 @@ void test_inplace_merge()
 {
     test_inplace_merge<int>();
     test_inplace_merge<user_defined_type>();
+
+    using iterator = test::test_iterator<std::vector<int>::iterator,
+        std::random_access_iterator_tag>;
+    using sentinel = test::sentinel_from_iterator<iterator>;
+    using sized_sentinel = test::sized_sentinel_from_iterator<iterator>;
+
+    test_inplace_merge_sentinel<sentinel>();
+    test_inplace_merge_sentinel<sentinel>(hpx::execution::par);
+    test_inplace_merge_sentinel<sized_sentinel>(hpx::execution::seq);
+    test_inplace_merge_sentinel<sized_sentinel>(hpx::execution::par);
+    test_inplace_merge_sentinel<sized_sentinel>(hpx::execution::par_unseq);
 }
 
 template <typename IteratorTag, typename DataType>

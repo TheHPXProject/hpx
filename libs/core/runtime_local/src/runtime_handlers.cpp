@@ -162,6 +162,21 @@ namespace hpx::detail {
         return get_thread_pool("timer-pool")->get_io_service();
     }
 
+    // the I/O pool, for work that may block (nullptr if there is none)
+    ::asio::io_context* get_default_io_service()
+    {
+#if defined(HPX_HAVE_IO_POOL)
+        if (get_runtime_ptr() != nullptr)
+        {
+            if (util::io_service_pool* pool = get_thread_pool("io-pool"))
+            {
+                return &pool->get_io_service();
+            }
+        }
+#endif
+        return nullptr;
+    }
+
     threads::mask_type get_pu_mask(
         threads::topology& /* topo */, std::size_t thread_num)
     {
