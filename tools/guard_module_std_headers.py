@@ -190,14 +190,18 @@ def guard_file(filepath):
     lines = content.splitlines(keepends=True)
 
     unguarded_indices = []
-    has_config_include = False
+    unguarded_insert_anchor = {}
+    unconditional_config_idx = None
     in_block_comment = False
     in_line_comment = False
     in_raw_string = False
     raw_delimiter = ""
     if_stack = []
+    starts_in_block_comment = [False] * len(lines)
+    ends_in_block_comment = [False] * len(lines)
 
     for i, line in enumerate(lines):
+        starts_in_block_comment[i] = in_block_comment
         (
             clean,
             in_block_comment,
@@ -211,16 +215,18 @@ def guard_file(filepath):
             in_raw_string,
             raw_delimiter,
         )
+        ends_in_block_comment[i] = in_block_comment
         if not clean:
             continue
 
-        if CONFIG_RE.match(clean):
-            has_config_include = True
+        if CONFIG_RE.match(clean) and not if_stack:
+            if unconditional_config_idx is None:
+                unconditional_config_idx = i
 
         if GUARD_RE.match(clean):
-            if_stack.append({"is_guard": True, "in_else": False})
+            if_stack.append({"is_guard": True, "in_else": False, "start_idx": i})
         elif IF_RE.match(clean):
-            if_stack.append({"is_guard": False, "in_else": False})
+            if_stack.append({"is_guard": False, "in_else": False, "start_idx": i})
         elif ELIF_ELSE_RE.match(clean):
             if if_stack and if_stack[-1]["is_guard"]:
                 if_stack[-1]["in_else"] = True
@@ -240,6 +246,9 @@ def guard_file(filepath):
             )
             if header in STANDARD_HEADERS and not is_guarded:
                 unguarded_indices.append(i)
+                unguarded_insert_anchor[i] = (
+                    if_stack[0]["start_idx"] if if_stack else i
+                )
 
     if not unguarded_indices:
         return 0
@@ -258,21 +267,98 @@ def guard_file(filepath):
     if current_group:
         groups.append(current_group)
 
-    # Apply guards backwards so line numbers remain valid
-    for grp in reversed(groups):
-        start_idx = grp[0]
-        end_idx = grp[-1]
+    first_guard_anchor = unguarded_insert_anchor[groups[0][0]]
 
+    # Compute expanded guard ranges and merge any overlapping ranges.
+    # Also track (min_inc, max_inc) so boundary splits only happen on lines
+    # that were expanded past the guarded includes themselves.
+    expanded_ranges = []
+    for grp in groups:
+        inc_start = grp[0]
+        inc_end = grp[-1]
+        start_idx = inc_start
+        end_idx = inc_end
+        while start_idx > 0 and starts_in_block_comment[start_idx]:
+            start_idx -= 1
+        while (
+            end_idx + 1 < len(lines) and ends_in_block_comment[end_idx]
+        ):
+            end_idx += 1
+        if expanded_ranges and start_idx <= expanded_ranges[-1][1]:
+            prev_start, prev_end, prev_inc_start, prev_inc_end = (
+                expanded_ranges[-1]
+            )
+            expanded_ranges[-1] = (
+                prev_start,
+                max(prev_end, end_idx),
+                min(prev_inc_start, inc_start),
+                max(prev_inc_end, inc_end),
+            )
+        else:
+            expanded_ranges.append((start_idx, end_idx, inc_start, inc_end))
+
+    num_orig_lines = len(lines)
+
+    # Apply guards backwards so line numbers remain valid
+    for start_idx, end_idx, inc_start, inc_end in reversed(expanded_ranges):
+        line_ending = "\r\n" if lines[end_idx].endswith("\r\n") else "\n"
         if not lines[end_idx].endswith(("\n", "\r\n")):
-            lines[end_idx] += "\n"
+            lines[end_idx] += line_ending
+
+        # If end_idx was expanded past the last include and closes a spanning
+        # block comment with trailing code, split after */ outside the guard.
+        if (
+            end_idx > inc_end
+            and end_idx > 0
+            and ends_in_block_comment[end_idx - 1]
+            and not ends_in_block_comment[end_idx]
+        ):
+            close_pos = lines[end_idx].find("*/")
+            if close_pos != -1:
+                after = lines[end_idx][close_pos + 2 :]
+                if after.strip():
+                    lines[end_idx] = (
+                        lines[end_idx][: close_pos + 2] + line_ending
+                    )
+                    lines.insert(end_idx + 1, after.lstrip(" \t"))
 
         lines.insert(end_idx + 1, GUARD_CLOSE)
-        lines.insert(start_idx, GUARD_OPEN)
 
-    # If <hpx/config.hpp> was not included, add it before the first guard
-    if not has_config_include:
-        first_guard_idx = groups[0][0]
-        lines.insert(first_guard_idx, "#include <hpx/config.hpp>\n\n")
+        # If start_idx was expanded before the first include and opens a
+        # spanning block comment with leading code, split before /*.
+        if (
+            start_idx < inc_start
+            and start_idx + 1 < num_orig_lines
+            and starts_in_block_comment[start_idx + 1]
+            and not starts_in_block_comment[start_idx]
+        ):
+            open_pos = lines[start_idx].rfind("/*")
+            if open_pos != -1:
+                before = lines[start_idx][:open_pos]
+                if before.strip():
+                    open_ending = (
+                        "\r\n" if lines[start_idx].endswith("\r\n") else "\n"
+                    )
+                    after_open = lines[start_idx][open_pos:]
+                    lines[start_idx] = before.rstrip(" \t") + open_ending
+                    lines.insert(start_idx + 1, after_open)
+                    start_idx += 1
+
+        lines.insert(start_idx, GUARD_OPEN)
+        if start_idx <= first_guard_anchor:
+            first_guard_anchor = start_idx
+
+    # Ensure <hpx/config.hpp> is included unconditionally before every guard
+    if (
+        unconditional_config_idx is None
+        or unconditional_config_idx > groups[0][0]
+    ):
+        while (
+            first_guard_anchor > 0
+            and starts_in_block_comment[first_guard_anchor]
+        ):
+            first_guard_anchor -= 1
+        lines.insert(first_guard_anchor, "#include <hpx/config.hpp>\n\n")
 
     with open(filepath, "w", encoding="utf-8") as f:
         f.writelines(lines)
@@ -280,12 +366,35 @@ def guard_file(filepath):
     return len(unguarded_indices)
 
 
+REPO_ROOT = os.path.realpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+)
+PROTECTED_INCLUDE_DIRS = tuple(
+    os.path.realpath(os.path.join(REPO_ROOT, "libs", "core", mod, "include"))
+    for mod in ("config", "config_registry")
+)
+
+
+def is_protected_header(filepath):
+    """Return True if filepath is under a protected module include directory."""
+    resolved = os.path.realpath(filepath)
+    for protected_dir in PROTECTED_INCLUDE_DIRS:
+        try:
+            if os.path.commonpath([resolved, protected_dir]) == protected_dir:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def find_headers(path):
-    """Yield all C++ header files in path."""
+    """Yield all non-protected C++ header files in path."""
     for root, _, files in os.walk(path):
         for f in files:
             if f.endswith((".hpp", ".h", ".hxx", ".ipp")):
-                yield os.path.join(root, f)
+                filepath = os.path.join(root, f)
+                if not is_protected_header(filepath):
+                    yield filepath
 
 
 def main():
@@ -307,7 +416,7 @@ def main():
 
     for target in args.targets:
         if os.path.isfile(target):
-            files = [target]
+            files = [] if is_protected_header(target) else [target]
         elif os.path.isdir(target):
             include_dir = os.path.join(target, "include")
             search_dir = include_dir if os.path.isdir(include_dir) else target
