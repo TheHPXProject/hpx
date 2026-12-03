@@ -310,6 +310,7 @@ namespace hpx {
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <iterator>
 #include <list>
 #include <ratio>
@@ -951,8 +952,26 @@ namespace hpx::parallel {
 
             using result_type = util::in_in_out_result<Iter1, Iter2, Iter3>;
 
-            auto params = policy.parameters();
-            auto exec = policy.executor();
+            // The chunks use the parameters and the executor only to mark
+            // their partitions. Those of a synchronous policy run before this
+            // function returns: they refer to the policy's (copying an
+            // executor may cost a reference count), and the policy stays
+            // here instead of being moved to the partitioner. Those of an
+            // asynchronous policy get copies.
+            constexpr bool is_async =
+                hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>;
+            auto const for_chunks = [](auto const& t) {
+                if constexpr (is_async)
+                {
+                    return t;
+                }
+                else
+                {
+                    return std::cref(t);
+                }
+            };
+            auto params = for_chunks(policy.parameters());
+            auto exec = for_chunks(policy.executor());
 
             auto merge_chunk = [dest, comp, proj1, proj2, first1, first2, len1,
                                    len2, params,
@@ -969,13 +988,16 @@ namespace hpx::parallel {
                         first1, len1, first2, len2, k1, comp, proj1, proj2);
 
                     hpx::execution::experimental::mark_partition(
-                        params, exec, idx, partition_phase::start, chunk);
+                        hpx::util::unwrap_ref(params),
+                        hpx::util::unwrap_ref(exec), idx,
+                        partition_phase::start, chunk);
                     sequential_merge_t<std::decay_t<ExPolicy>>{}(
                         std::next(first1, a0), std::next(first1, a1),
                         std::next(first2, b0), std::next(first2, b1),
                         std::next(dest, k0), comp, proj1, proj2);
                     hpx::execution::experimental::mark_partition(
-                        params, exec, idx, partition_phase::end);
+                        hpx::util::unwrap_ref(params),
+                        hpx::util::unwrap_ref(exec), idx, partition_phase::end);
                 }
             };
 
@@ -1004,9 +1026,18 @@ namespace hpx::parallel {
             std::size_t const len = len1 + len2;
             hpx::util::counting_iterator<std::size_t> first(std::size_t{0});
 
-            return util::foreach_partitioner<std::decay_t<ExPolicy>>::call(
-                HPX_FORWARD(ExPolicy, policy), first, len, HPX_MOVE(f1),
-                HPX_MOVE(f2), get_diagonal_index(len));
+            if constexpr (is_async)
+            {
+                return util::foreach_partitioner<std::decay_t<ExPolicy>>::call(
+                    HPX_FORWARD(ExPolicy, policy), first, len, HPX_MOVE(f1),
+                    HPX_MOVE(f2), get_diagonal_index(len));
+            }
+            else
+            {
+                return util::foreach_partitioner<std::decay_t<ExPolicy>>::call(
+                    policy, first, len, HPX_MOVE(f1), HPX_MOVE(f2),
+                    get_diagonal_index(len));
+            }
         }
 
         ///////////////////////////////////////////////////////////////////////
