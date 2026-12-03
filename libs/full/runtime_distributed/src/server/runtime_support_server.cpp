@@ -821,9 +821,6 @@ namespace hpx::components::server {
         std::unique_lock<std::mutex> l(mtx_);
         if (!stop_called_)
         {
-            // push pending logs
-            components::cleanup_logging();
-
             HPX_ASSERT(!terminated_);
 
             applier::applier& appl = hpx::applier::get_applier();
@@ -833,6 +830,18 @@ namespace hpx::components::server {
             error_code ec(throwmode::lightweight);
 
             stop_called_ = true;
+
+            try
+            {
+                unlock_guard<std::mutex> ul(mtx_);
+                // push pending logs without holding std::mutex mtx_
+                components::cleanup_logging();
+            }
+            catch (...)
+            {
+                stop_called_ = false;
+                throw;
+            }
 
             {
                 unlock_guard<std::mutex> ul(mtx_);
