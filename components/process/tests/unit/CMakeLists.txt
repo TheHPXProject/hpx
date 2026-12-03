@@ -42,10 +42,13 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
 
   set(redirect_force_disconnect_FLAGS DEPENDENCIES process_component)
   set(redirect_force_disconnect_PARAMETERS
-      RUN_SERIAL TIMEOUT 300
+      RUN_SERIAL
+      TIMEOUT
+      300
       --launch=$<TARGET_FILE:redirect_force_disconnect_worker>
       # Force use of the TCP parcelport
-      --hpx:ini=hpx.parcel.tcp.priority=1000 --hpx:ini=hpx.parcel.bootstrap=tcp
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
   )
   set(launch_connecting_locality_PARAMETERS
       RUN_SERIAL --launch=$<TARGET_FILE:worker_connecting_locality>
