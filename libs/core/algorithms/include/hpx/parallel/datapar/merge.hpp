@@ -14,6 +14,7 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/merge.hpp>
+#include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
 #include <cstddef>
@@ -34,58 +35,6 @@
 namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
-    // The order a comparator gives on packs: comparators known to compare
-    // lane values with < (ascending) or > (descending); others are not
-    // vectorized (datapar_merge_order_v is 0).
-    HPX_CXX_CORE_EXPORT template <typename Comp>
-    struct datapar_merge_order : std::integral_constant<int, 0>
-    {
-    };
-
-    template <typename T>
-    struct datapar_merge_order<std::less<T>> : std::integral_constant<int, 1>
-    {
-    };
-
-    template <typename T>
-    struct datapar_merge_order<std::greater<T>> : std::integral_constant<int, 2>
-    {
-    };
-
-    template <>
-    struct datapar_merge_order<std::ranges::less>
-      : std::integral_constant<int, 1>
-    {
-    };
-
-    template <>
-    struct datapar_merge_order<std::ranges::greater>
-      : std::integral_constant<int, 2>
-    {
-    };
-
-    template <>
-    struct datapar_merge_order<hpx::parallel::detail::less>
-      : std::integral_constant<int, 1>
-    {
-    };
-
-    template <>
-    struct datapar_merge_order<hpx::parallel::detail::greater>
-      : std::integral_constant<int, 2>
-    {
-    };
-
-    HPX_CXX_CORE_EXPORT template <typename Comp>
-    inline constexpr int datapar_merge_order_v =
-        datapar_merge_order<std::decay_t<Comp>>::value;
-
-    HPX_CXX_CORE_EXPORT template <typename Proj>
-    inline constexpr bool datapar_merge_identity_v =
-        std::is_same_v<std::decay_t<Proj>, hpx::identity> ||
-        std::is_same_v<std::decay_t<Proj>, std::identity>;
-
-    ///////////////////////////////////////////////////////////////////////////
     // The pack type a policy merges T in: the native pack for simd and
     // par_simd, fixed_size_simd<T, N> for (par_)fixed_size_simd<N>.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename T>
@@ -97,7 +46,8 @@ namespace hpx::parallel::detail {
     // indistinguishable, so the kernel's order of equal elements from both
     // inputs, which differs from std::merge's, can't be observed; floating
     // point (-0.0 and +0.0) and projections could observe it), a comparator
-    // known to work on packs and a pack of more than one lane.
+    // whose order on T is known (datapar_order_v) and a pack of more than one
+    // lane.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Iter2, typename OutIter, typename Comp, typename Proj1,
         typename Proj2>
@@ -112,9 +62,8 @@ namespace hpx::parallel::detail {
             if constexpr (std::is_same_v<T, std::iter_value_t<Iter2>> &&
                 std::is_same_v<T, std::iter_value_t<OutIter>> &&
                 std::is_integral_v<T> && !std::is_same_v<T, bool> &&
-                datapar_merge_order_v<Comp> != 0 &&
-                datapar_merge_identity_v<Proj1> &&
-                datapar_merge_identity_v<Proj2>)
+                datapar_order_v<Comp, T> != datapar_order::none &&
+                datapar_identity_v<Proj1> && datapar_identity_v<Proj2>)
             {
                 return traits::is_vector_pack_v<
                     datapar_merge_pack_t<ExPolicy, T>>;
@@ -267,7 +216,7 @@ namespace hpx::parallel::detail {
             using T = std::iter_value_t<Iter1>;
             using kernel =
                 datapar_merge_kernel<datapar_merge_pack_t<ExPolicy, T>,
-                    datapar_merge_order_v<Comp> == 2>;
+                    datapar_order_v<Comp, T> == datapar_order::descending>;
 
             auto end1 = first1;
             auto const len1 = detail::advance_and_get_distance(end1, last1);
