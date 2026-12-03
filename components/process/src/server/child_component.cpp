@@ -21,6 +21,9 @@
 
 #if !defined(HPX_WINDOWS)
 #include <cerrno>
+#include <chrono>
+#include <thread>
+
 #include <sys/types.h>
 #include <sys/wait.h>
 #endif
@@ -84,14 +87,47 @@ namespace hpx::components::process::server {
             exited_ = true;
             return code;
         }
-        // the wait failed: collecting the child without the lock reports
-        // the error (or waits, as it would have without this)
-#endif
+        // The wait failed: the child is polled for instead, each time under
+        // the lock, so that it is still collected under it, and terminate
+        // can signal it in between.
+        while (true)
+        {
+            {
+                std::lock_guard<hpx::spinlock> l(reap_mtx_);
+                int status = 0;
+                pid_t const pid = ::waitpid(child_.pid, &status, WNOHANG);
+                if (pid == -1 && errno != EINTR)
+                {
+                    // it can't be collected here: its pid isn't signaled
+                    // any more either
+                    int const error = errno;
+                    exited_ = true;
+                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                        "process::server::child::collect_exit",
+                        "waitpid(2) failed with error {}", error);
+                }
+                // as hpx::process::wait_for_exit: a child ended by a signal
+                // exits with 128 + the signal's number
+                if (pid == child_.pid && WIFEXITED(status))
+                {
+                    exited_ = true;
+                    return WEXITSTATUS(status);
+                }
+                if (pid == child_.pid && WIFSIGNALED(status))
+                {
+                    exited_ = true;
+                    return 128 + WTERMSIG(status);
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+#else
         // on Windows the child's handle keeps its id from being reused
         // until the handle is closed, so no lock is needed
         int const code = hpx::process::wait_for_exit(child_);
         exited_ = true;
         return code;
+#endif
     }
 
     int child::wait_for_exit()

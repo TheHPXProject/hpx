@@ -113,6 +113,61 @@ namespace {
         HPX_TEST_EQ(from_out.rfind("out:hello", 0), std::size_t(0));
         HPX_TEST_EQ(from_err.rfind("err:hello", 0), std::size_t(0));
     }
+
+    // A child whose standard error is closed has none, also where it binds
+    // other streams after the close: nothing reaches this process's
+    // standard error (a file here).
+    void test_closed_stderr(std::string const& exe)
+    {
+        std::string const name = exe + ".closed.txt";
+        HANDLE const file = ::CreateFileA(name.c_str(), GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        HPX_TEST(file != INVALID_HANDLE_VALUE);
+        if (file == INVALID_HANDLE_VALUE)
+            return;
+
+        HANDLE const saved = ::GetStdHandle(STD_ERROR_HANDLE);
+        ::SetStdHandle(STD_ERROR_HANDLE, file);
+
+        hpx::process::pipe in = hpx::process::create_pipe();
+        hpx::process::pipe out = hpx::process::create_pipe();
+        std::optional<hpx::process::child> child;
+        {
+            file_descriptor_source child_in(
+                in.source, file_descriptor::flags::close_handle);
+            file_descriptor_sink child_out(
+                out.sink, file_descriptor::flags::close_handle);
+            std::vector<std::string> const args = {exe, echo_option};
+            child.emplace(hpx::process::execute(hpx::process::run_exe(exe),
+                hpx::process::set_args(args), hpx::process::close_stderr(),
+                hpx::process::bind_stdin(child_in),
+                hpx::process::bind_stdout(child_out),
+                hpx::process::inherit_env(), hpx::process::throw_on_error()));
+        }
+        ::SetStdHandle(STD_ERROR_HANDLE, saved);
+
+        {
+            file_descriptor_sink to_child(
+                in.sink, file_descriptor::flags::close_handle);
+            std::string const line = "hello\n";
+            to_child.write(
+                line.data(), static_cast<std::streamsize>(line.size()));
+        }
+        std::string const from_out = read_all(file_descriptor_source(
+            out.source, file_descriptor::flags::close_handle));
+        HPX_TEST_EQ(hpx::process::wait_for_exit(*child), 0);
+        ::CloseHandle(file);
+
+        std::ifstream written(name);
+        std::string const from_err((std::istreambuf_iterator<char>(written)),
+            std::istreambuf_iterator<char>());
+        written.close();
+        std::remove(name.c_str());
+
+        HPX_TEST_EQ(from_out.rfind("out:hello", 0), std::size_t(0));
+        HPX_TEST(from_err.empty());
+    }
 #endif
 }    // namespace
 
@@ -173,6 +228,7 @@ int main(int argc, char* argv[])
 
 #if defined(HPX_WINDOWS)
     test_non_inheritable_stderr(exe);
+    test_closed_stderr(exe);
 #endif
 
     return hpx::util::report_errors();

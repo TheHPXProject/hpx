@@ -45,9 +45,8 @@ namespace hpx::process::windows {
             ZeroMemory(&startup_info, sizeof(STARTUPINFO));
             startup_info.cb = sizeof(STARTUPINFO);
 #endif
-            startup_info.hStdInput = INVALID_HANDLE_VALUE;
-            startup_info.hStdOutput = INVALID_HANDLE_VALUE;
-            startup_info.hStdError = INVALID_HANDLE_VALUE;
+            // the standard handles start as nullptr (not set by an
+            // initializer); close_std* sets INVALID_HANDLE_VALUE
         }
 
         // the launch's duplicates of this process's standard handles are
@@ -120,7 +119,11 @@ namespace hpx::process::windows {
         {
             (call_on_CreateProcess_setup(*this)(ts), ...);
 
-            if (!::CreateProcess(exe, cmd_line, proc_attrs, thread_attrs,
+            // a failure to give the child this process's standard handles
+            // is reported as a failure of the launch (GetLastError is that
+            // of DuplicateHandle)
+            if (!use_std_handles() ||
+                !::CreateProcess(exe, cmd_line, proc_attrs, thread_attrs,
                     inherit_handles, creation_flags, env, work_dir,
                     &startup_info, &proc_info))
             {
@@ -134,6 +137,52 @@ namespace hpx::process::windows {
             return child(proc_info);
         }
 
+    private:
+        // With STARTF_USESTDHANDLES (set by an initializer that gave the
+        // child a standard handle of its own, or closed one) the child gets
+        // all three standard handles of the startup info. The ones no
+        // initializer set are inheritable duplicates of this process's own
+        // (which may not be inheritable, for instance a file it opened
+        // itself), owned by the launch, so that this process's handles stay
+        // as they are. They are made once all initializers have set theirs:
+        // a stream an initializer replaced isn't passed on as well. False if
+        // a duplicate can't be made.
+        bool use_std_handles() noexcept
+        {
+            if (!(startup_info.dwFlags & STARTF_USESTDHANDLES))
+                return true;
+            return use_std_handle(startup_info.hStdInput, STD_INPUT_HANDLE,
+                       std_handle_copies[0]) &&
+                use_std_handle(startup_info.hStdOutput, STD_OUTPUT_HANDLE,
+                    std_handle_copies[1]) &&
+                use_std_handle(startup_info.hStdError, STD_ERROR_HANDLE,
+                    std_handle_copies[2]);
+        }
+
+        bool use_std_handle(HANDLE& h, DWORD which, HANDLE& copy) noexcept
+        {
+            if (h != nullptr)
+                return true;    // set or closed by an initializer
+
+            HANDLE const own = ::GetStdHandle(which);
+            if (own == nullptr || own == INVALID_HANDLE_VALUE)
+            {
+                h = own;    // this process has none either
+                return true;
+            }
+            if (!::DuplicateHandle(::GetCurrentProcess(), own,
+                    ::GetCurrentProcess(), &copy, 0, TRUE,
+                    DUPLICATE_SAME_ACCESS))
+            {
+                copy = nullptr;
+                return false;
+            }
+            h = copy;
+            inherit_handles = TRUE;
+            return true;
+        }
+
+    public:
         LPCTSTR exe;
         LPTSTR cmd_line;
         LPSECURITY_ATTRIBUTES proc_attrs;
@@ -151,7 +200,7 @@ namespace hpx::process::windows {
         PROCESS_INFORMATION proc_info;
         // inheritable duplicates of this process's standard input, output
         // and error, made for this launch where no initializer gave the
-        // child a handle of its own (initializers::detail::use_std_handles)
+        // child a handle of its own (use_std_handles)
         HANDLE std_handle_copies[3] = {nullptr, nullptr, nullptr};
     };
 }    // namespace hpx::process::windows
