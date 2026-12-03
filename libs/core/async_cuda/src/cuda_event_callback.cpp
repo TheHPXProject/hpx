@@ -125,12 +125,53 @@ namespace hpx::cuda::experimental::detail {
             std::string pool_name;    // set by set_polling_pool
             std::atomic<bool> registered{false};
             hpx::threads::thread_pool_base* pool = nullptr;
+
+            // whether the running runtime calls on_runtime_exit when it
+            // stops, and whether a runtime has stopped since the pool was
+            // last selected: a pool selected while an earlier runtime ran
+            // is not used by a runtime started later on
+            std::atomic<bool> exit_registered{false};
+            std::atomic<bool> runtime_stopped{false};
         };
 
         polling_state& get_polling_state()
         {
             static polling_state state;
             return state;
+        }
+
+        // Forget the pool selected while an earlier runtime ran. Called
+        // with state.mtx held.
+        void forget_stopped_runtime(polling_state& state)
+        {
+            if (state.runtime_stopped.exchange(
+                    false, std::memory_order_acquire))
+            {
+                state.pool_name.clear();
+                state.pool = nullptr;
+            }
+        }
+
+        // Called when the runtime stops, under a lock of the runtime: it must
+        // not take state.mtx, which is held while registering it.
+        void on_runtime_exit()
+        {
+            auto& state = get_polling_state();
+            state.runtime_stopped.store(true, std::memory_order_release);
+            state.registered.store(false, std::memory_order_release);
+            state.exit_registered.store(false, std::memory_order_release);
+        }
+
+        // Make the running runtime call on_runtime_exit when it stops.
+        // Unlike a shutdown function, this can be registered at any time,
+        // also while the runtime shuts down. Called with state.mtx held.
+        void register_exit(polling_state& state)
+        {
+            if (!state.exit_registered.load(std::memory_order_relaxed) &&
+                hpx::register_on_exit(&on_runtime_exit))
+            {
+                state.exit_registered.store(true, std::memory_order_relaxed);
+            }
         }
 
         hpx::threads::thread_pool_base& find_polling_pool(
@@ -165,18 +206,13 @@ namespace hpx::cuda::experimental::detail {
                 return;
             }
 
+            forget_stopped_runtime(state);
+
             auto& pool = find_polling_pool(state.pool_name);
             register_polling(pool);
             state.pool = &pool;
 
-            // Unlike a shutdown function, this can be registered at any time,
-            // also while the runtime shuts down. It runs while the runtime
-            // stops, under a lock of the runtime: it must not take state.mtx,
-            // which is held here while registering it.
-            hpx::register_on_exit([] {
-                get_polling_state().registered.store(
-                    false, std::memory_order_release);
-            });
+            register_exit(state);
 
             state.registered.store(true, std::memory_order_release);
         }
@@ -377,6 +413,8 @@ namespace hpx::cuda::experimental {
     {
         auto& state = detail::get_polling_state();
         std::lock_guard<std::mutex> l(state.mtx);
+        detail::forget_stopped_runtime(state);
+        detail::register_exit(state);
         state.pool_name = pool_name;
 
         if (!state.registered.load(std::memory_order_relaxed))

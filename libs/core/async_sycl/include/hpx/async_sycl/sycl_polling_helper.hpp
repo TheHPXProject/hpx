@@ -36,6 +36,9 @@ namespace hpx { namespace sycl { namespace experimental {
     /// the first pool if that entry is not given. The events of all threads
     /// go to the same queue, which this one pool polls.
     ///
+    /// The selection holds while the runtime runs: a runtime started later
+    /// on polls on its default pool again.
+    ///
     /// \param pool_name The name of the pool to poll on from now on, an
     ///                  empty name for the default one.
     HPX_CORE_EXPORT void set_polling_pool(std::string const& pool_name);

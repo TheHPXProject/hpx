@@ -30,6 +30,9 @@ namespace hpx::cuda::experimental {
     /// that entry is not given. The events of all devices go to the same
     /// queue, which this one pool polls.
     ///
+    /// The selection holds while the runtime runs: a runtime started later
+    /// on polls on its default pool again.
+    ///
     /// \param pool_name The name of the pool to poll on from now on, an
     ///                  empty name for the default one.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_polling_pool(

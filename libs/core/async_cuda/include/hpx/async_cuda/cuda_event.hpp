@@ -49,7 +49,7 @@ namespace hpx::cuda::experimental {
             {
                 // a device whose events were never created has none to
                 // destroy, and setting it would create a context on it
-                if (!initialized_[device])
+                if (!used_[device])
                     continue;
 
                 // don't let an error left from an earlier asynchronous
@@ -75,13 +75,15 @@ namespace hpx::cuda::experimental {
 
             // create the device's initial events on its first use
             std::call_once(init_flags_[device], [&] {
+                // set first: if creating an event throws, the pool keeps
+                // the events created so far, which the destructor frees
+                used_[device] = true;
                 with_device(device, [&] {
                     for (std::size_t i = 0; i < initial_events_in_pool; ++i)
                     {
                         add_event_to_pool(device);
                     }
                 });
-                initialized_[device] = true;
             });
 
             // pop an event off the pool, if that fails, create a new one
@@ -119,7 +121,7 @@ namespace hpx::cuda::experimental {
                 "CUDA polling enabled and called, yet no CUDA device found!");
             init_flags_ = std::make_unique<std::once_flag[]>(
                 static_cast<std::size_t>(max_number_devices_));
-            initialized_ = std::make_unique<bool[]>(
+            used_ = std::make_unique<bool[]>(
                 static_cast<std::size_t>(max_number_devices_));
             for (int device = 0; device < max_number_devices_; device++)
             {
@@ -156,9 +158,10 @@ namespace hpx::cuda::experimental {
         }
         int max_number_devices_;
 
-        // whether a device's initial events have been created
+        // whether a device's initial events have been created, and whether
+        // the pool has created events on the device
         std::unique_ptr<std::once_flag[]> init_flags_;
-        std::unique_ptr<bool[]> initialized_;
+        std::unique_ptr<bool[]> used_;
 
         // One pool per GPU - each pool is dynamically sized and can grow if needed
         std::deque<hpx::lockfree::stack<cudaEvent_t>> free_lists_;
