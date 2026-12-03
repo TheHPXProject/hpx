@@ -54,6 +54,7 @@ namespace hpx::agas {
         std::condition_variable cond;
         std::mutex mtx;
         std::size_t connected;
+        bool aborted = false;
 
         using thunk_type = hpx::move_only_function<void()>*;
         hpx::lockfree::queue<thunk_type,
@@ -121,6 +122,8 @@ namespace hpx::agas {
 
         void wait_bootstrap();
 
+        void abort();
+
         /// Wait for a hosted (non-bootstrap) locality to register itself with
         /// AGAS during startup.
         ///
@@ -152,6 +155,8 @@ namespace hpx::agas {
         util::runtime_configuration const& ini_);
 
     HPX_CXX_EXPORT HPX_EXPORT void destroy_big_boot_barrier();
+
+    HPX_CXX_EXPORT HPX_EXPORT void abort_big_boot_barrier();
 
     HPX_CXX_EXPORT HPX_EXPORT big_boot_barrier& get_big_boot_barrier();
 }    // namespace hpx::agas
