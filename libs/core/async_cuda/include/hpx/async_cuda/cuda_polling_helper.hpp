@@ -31,7 +31,8 @@ namespace hpx::cuda::experimental {
     /// queue, which this one pool polls.
     ///
     /// The selection holds while the runtime runs: a runtime started later
-    /// on polls on its default pool again.
+    /// on polls on its default pool again. A selection made while no runtime
+    /// exists is used by the next runtime.
     ///
     /// \param pool_name The name of the pool to poll on from now on, an
     ///                  empty name for the default one.

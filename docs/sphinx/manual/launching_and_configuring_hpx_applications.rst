@@ -540,12 +540,14 @@ The ``hpx.mpi`` configuration section
    * * Property
      * Description
    * * ``hpx.mpi.polling_pool``
-     * The thread pool that polls for the completion of MPI requests (for instance those waited for through
-       ``hpx::mpi::experimental::get_future``), empty (the
-       default) for the first pool. The polling is enabled on this pool the
-       first time it is needed and stays enabled until the runtime stops;
-       ``hpx::mpi::experimental::set_polling_pool`` moves it to another pool. Only present when |hpx| was built
-       with asynchronous MPI support (``HPX_WITH_ASYNC_MPI=ON``).
+     * The thread pool that polls for the completion of MPI requests (for
+       instance those waited for through
+       ``hpx::mpi::experimental::get_future``), empty (the default) for the
+       first pool. The polling is enabled on this pool the first time it is
+       needed and stays enabled until the runtime stops;
+       ``hpx::mpi::experimental::set_polling_pool`` moves it to another pool.
+       Only present when |hpx| was built with asynchronous MPI support
+       (``HPX_WITH_ASYNC_MPI=ON``).
 
 The ``hpx.sycl`` configuration section
 ......................................
@@ -562,12 +564,13 @@ The ``hpx.sycl`` configuration section
    * * Property
      * Description
    * * ``hpx.sycl.polling_pool``
-     * The thread pool that polls for the completion of SYCL events (for instance those waited for through
-       ``hpx::sycl::experimental::get_future``), empty (the
-       default) for the first pool. The polling is enabled on this pool the
-       first time it is needed and stays enabled until the runtime stops;
-       ``hpx::sycl::experimental::set_polling_pool`` moves it to another pool. Only present when |hpx| was built
-       with SYCL.
+     * The thread pool that polls for the completion of SYCL events (for
+       instance those waited for through
+       ``hpx::sycl::experimental::get_future``), empty (the default) for the
+       first pool. The polling is enabled on this pool the first time it is
+       needed and stays enabled until the runtime stops;
+       ``hpx::sycl::experimental::set_polling_pool`` moves it to another pool.
+       Only present when |hpx| was built with SYCL.
 
 The ``hpx.threadpools`` configuration section
 .............................................

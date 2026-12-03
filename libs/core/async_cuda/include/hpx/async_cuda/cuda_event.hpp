@@ -130,18 +130,32 @@ namespace hpx::cuda::experimental {
         }
 
         // Runs f with the given device set, restoring the current device
-        // afterwards: avoids confusion about HPX switching devices for the
-        // current thread.
+        // afterwards, also if f throws: avoids confusion about HPX switching
+        // devices for the current thread.
         template <typename F>
         static void with_device(int const device, F&& f)
         {
             int original_device = -1;
             check_cuda_error(cudaGetDevice(&original_device));
-            if (original_device != device)
-                check_cuda_error(cudaSetDevice(device));
-            f();
-            if (original_device != device)
-                check_cuda_error(cudaSetDevice(original_device));
+            if (original_device == device)
+            {
+                f();
+                return;
+            }
+
+            check_cuda_error(cudaSetDevice(device));
+            try
+            {
+                f();
+            }
+            catch (...)
+            {
+                // an error here must not replace the one f reported
+                [[maybe_unused]] cudaError_t const err =
+                    cudaSetDevice(original_device);
+                throw;
+            }
+            check_cuda_error(cudaSetDevice(original_device));
         }
 
         void add_event_to_pool(int const device)
