@@ -20,8 +20,9 @@
 #     program_options default values, overridden by those arguments.
 #
 # The runs and their benchmarks are taken from the time line (timeline-csv/,
-# split by month, or a single file, see perftests_history.py), the commits from a git repository of HPX that has
-# them (only the commits, trees and the few files read are needed). The CSV
+# split by month, or a single file, see perftests_history.py), the commits
+# from a git repository of HPX that has them (only the commits, trees and the
+# few files read are needed). The CSV
 # has the columns of arguments.csv in the data repository: the settings of a
 # row hold from its commit (first_parent_count) on, until the next row of the
 # benchmark. upload_history.sh extends it with the changes of every new run
