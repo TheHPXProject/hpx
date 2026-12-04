@@ -267,8 +267,11 @@ add_run() {
         rows_before)) measurements to timeline.csv," \
         "$(($(wc -l < "${data}/timeline.csv") - 1)) in all"
     # The arguments the benchmarks of the run ran with, if they changed:
-    # read from the commit in the git repository of this tree, which has it
-    if python3 "${tools_dir}/perftests_arguments.py" "${src_dir}" \
+    # read from the commit in the git repository of this tree, which has it;
+    # a backfill runs a copy of the scripts without the repository, its
+    # commits are checked out in PERFTEST_BACKFILL_SRC (see backfill.sh)
+    if python3 "${tools_dir}/perftests_arguments.py" \
+        "${PERFTEST_BACKFILL_SRC:-${src_dir}}" \
         "${data}/timeline.csv" --known "${data}/arguments.csv" \
         --run "${target}" --no-header > "${work_dir}/arguments.csv"; then
         if [[ ! -s "${data}/arguments.csv" ]]; then

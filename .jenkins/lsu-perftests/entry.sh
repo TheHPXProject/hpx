@@ -159,16 +159,17 @@ idle_candidate_node() {
     return 1
 }
 
+# The history compares the runs with each other, so they all run on the same
+# node (the first one, if none is configured), also those of the backfill
+history_node="${configuration_slurm_history_node:-}"
+if [[ -z "${history_node}" ]]; then
+    history_node="${configuration_slurm_nodes%% *}"
+fi
 configuration_slurm_nodelist=""
 node_status=0
 if [[ "${perftest_history}" == 1 ]]; then
-    # The history compares the runs with each other, so they all run on the
-    # same node (the first one, if none is configured), waiting in the queue
-    # for it if needed
-    configuration_slurm_nodelist="${configuration_slurm_history_node:-}"
-    if [[ -z "${configuration_slurm_nodelist}" ]]; then
-        configuration_slurm_nodelist="${configuration_slurm_nodes%% *}"
-    fi
+    # waiting in the queue for the history node if needed
+    configuration_slurm_nodelist="${history_node}"
     perftest_log "The runs of the history all run on" \
         "${configuration_slurm_nodelist}, waiting for it if it is busy"
 else
@@ -412,12 +413,14 @@ set -x
 # A master build also adds the runs of the master commits missing from the
 # performance history (builds that never ran, or whose run failed or wasn't
 # uploaded), once it gets the history node again. This comes after the status
-# is set: it may take hours, and its failures only show in the log.
+# is set: it may take hours, and its failures only show in the log. The runs
+# are made on the history node, also if this build ran elsewhere (a commit that
+# changes only the documentation).
 if [[ "${perftest_backfill}" == 1 ]]; then
     perftest_log "Looking for master commits missing from the performance" \
         "history"
     if ! configuration_slurm_partition="${configuration_slurm_partition}" \
-        configuration_slurm_nodelist="${configuration_slurm_nodelist}" \
+        configuration_slurm_nodelist="${history_node}" \
         ./.jenkins/lsu-perftests/backfill_history.sh; then
         echo "Warning: could not add all missing runs to the performance" \
             "history" >&2

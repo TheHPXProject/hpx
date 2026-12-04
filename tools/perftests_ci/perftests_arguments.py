@@ -26,7 +26,9 @@
 # row hold from its commit (first_parent_count) on, until the next row of the
 # benchmark. upload_history.sh extends it with the changes of every new run
 # (using --known, --run and --no-header), perftests_timeline.py shows them
-# with the graphs.
+# with the graphs. A run a backfill adds before runs already known that
+# changes the settings gets a second row at the next run, with the settings
+# of before. The exit code is 1 if a commit could not be read.
 #
 # Usage: perftests_arguments.py <HPX git repository> <timeline.csv>
 #            [--known <arguments.csv>] [--run <directory>] [--no-header]
@@ -246,10 +248,14 @@ def main():
     if not args.repository or not args.timeline:
         parser.error('the repository and timeline.csv are needed')
 
-    # the runs in the order of their commits, with their benchmarks
+    # the runs in the order of their commits, with their benchmarks, and the
+    # commits of all runs of each benchmark
     runs = {}
+    commits = {}
     with open(args.timeline, newline='') as f:
         for r in csv.DictReader(f):
+            commits.setdefault(r['benchmark'], {})[
+                int(r['first_parent_count'])] = r
             if args.run and r['directory'] != args.run.rstrip('/'):
                 continue
             run = runs.setdefault(r['directory'], {
@@ -276,6 +282,26 @@ def main():
         return max(before, key=lambda r: int(r['first_parent_count']),
             default=None)
 
+    def restored(benchmark, first_parent_count):
+        """A run added (with --run) before runs already known, by a backfill,
+        changes the settings of those up to the next change: the row giving
+        the later runs their settings back, if they differ."""
+        if not args.run:
+            return None
+        later = sorted(n for n in commits.get(benchmark, {})
+            if n > first_parent_count)
+        if not later:
+            return None
+        current = in_effect(benchmark, later[0])
+        if current is None or \
+                int(current['first_parent_count']) > first_parent_count:
+            return None
+        r = commits[benchmark][later[0]]
+        return {**current, 'commit': r['commit'],
+            'first_parent_count': later[0],
+            'pull_request': r['pull_request']}
+
+    status = 0
     out = open(args.output, 'w', newline='') if args.output else sys.stdout
     writer = csv.DictWriter(out, fieldnames=COLUMNS, lineterminator='\n')
     if not args.no_header:
@@ -287,6 +313,7 @@ def main():
         except subprocess.CalledProcessError:
             print(f"Skipping {directory}: commit {run['commit']} not found",
                 file=sys.stderr)
+            status = 1
             continue
         for benchmark in sorted(run['benchmarks']):
             row = {'commit': run['commit'],
@@ -296,12 +323,15 @@ def main():
             current = in_effect(benchmark, run['first_parent_count'])
             if current is not None and same(current, row):
                 continue
-            writer.writerow(row)
-            changes.setdefault(benchmark, []).append(
-                {k: str(v) for k, v in row.items()})
+            restore = restored(benchmark, run['first_parent_count'])
+            for r in [row] + ([restore] if restore and not same(restore, row)
+                    else []):
+                writer.writerow({k: r[k] for k in COLUMNS})
+                changes.setdefault(benchmark, []).append(
+                    {k: str(v) for k, v in r.items()})
     if args.output:
         out.close()
-    return 0
+    return status
 
 
 if __name__ == '__main__':

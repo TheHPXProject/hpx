@@ -11,6 +11,7 @@
 # first parent are all under docs/ or Markdown or reStructuredText files. Such
 # a commit can't change the performance, so it gets no run in the history.
 # Commits that change anything else, or whose changes can't be read, are kept.
+# A file moved into docs/ counts as changed at both paths.
 #
 # Usage: without_docs_only.sh <git repository> < commits > commits
 
@@ -18,11 +19,14 @@ set -uo pipefail
 repo="${1:?the git repository}"
 
 docs_only() {
-    local files
-    files=$(git -C "${repo}" diff --name-only "$1^1" "$1" 2> /dev/null) ||
-        return 1
-    [[ -n "${files}" ]] || return 1
-    ! grep -qvE '^docs/|\.(rst|md)$' <<< "${files}"
+    local file found=0
+    # the paths as they are (-z doesn't quote them), both of a rename
+    while IFS= read -r -d '' file; do
+        [[ "${file}" == docs/* || "${file}" =~ \.(rst|md)$ ]] || return 1
+        found=1
+    done < <(git -C "${repo}" diff --no-renames --name-only -z "$1^1" "$1" \
+        2> /dev/null)
+    [[ "${found}" == 1 ]]
 }
 
 while read -r commit; do
