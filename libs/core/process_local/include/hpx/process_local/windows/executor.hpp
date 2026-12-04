@@ -16,6 +16,10 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/process_local/windows/child.hpp>
 
+#include <algorithm>
+#include <memory>
+#include <vector>
+
 namespace hpx::process::windows {
 
     HPX_CXX_CORE_EXPORT struct executor
@@ -54,6 +58,11 @@ namespace hpx::process::windows {
         // started), also when an initializer threw
         ~executor()
         {
+#if (_WIN32_WINNT >= 0x0600)
+            if (startup_info_ex.lpAttributeList != nullptr)
+                ::DeleteProcThreadAttributeList(
+                    startup_info_ex.lpAttributeList);
+#endif
             for (HANDLE const h : std_handle_copies)
             {
                 if (h != nullptr)
@@ -119,10 +128,11 @@ namespace hpx::process::windows {
         {
             (call_on_CreateProcess_setup(*this)(ts), ...);
 
-            // a failure to give the child this process's standard handles
-            // is reported as a failure of the launch (GetLastError is that
-            // of DuplicateHandle)
-            if (!use_std_handles() ||
+            // a failure to give the child this process's standard handles,
+            // or to limit what it inherits to them, is reported as a
+            // failure of the launch (GetLastError is that of the call that
+            // failed)
+            if (!use_std_handles() || !inherit_std_handles_only() ||
                 !::CreateProcess(exe, cmd_line, proc_attrs, thread_attrs,
                     inherit_handles, creation_flags, env, work_dir,
                     &startup_info, &proc_info))
@@ -178,9 +188,68 @@ namespace hpx::process::windows {
                 return false;
             }
             h = copy;
+            return true;
+        }
+
+        // A child that gets standard handles (STARTF_USESTDHANDLES)
+        // inherits those and nothing else (PROC_THREAD_ATTRIBUTE_HANDLE_LIST):
+        // a handle this process made inheritable for another child, for
+        // instance the end of a pipe that another thread is starting a
+        // child with, isn't inherited as well and so can't keep that pipe
+        // open. The initializers that set standard handles make them
+        // inheritable but leave inherit_handles alone; an initializer that
+        // sets inherit_handles itself gets every inheritable handle, as
+        // before. False if the list can't be set up.
+        bool inherit_std_handles_only()
+        {
+            if (!(startup_info.dwFlags & STARTF_USESTDHANDLES) ||
+                inherit_handles)
+            {
+                return true;
+            }
+
+            // the distinct handles to pass on (stdout and stderr can be
+            // the same, which the list must not contain twice)
+            for (HANDLE const h : {startup_info.hStdInput,
+                     startup_info.hStdOutput, startup_info.hStdError})
+            {
+                if (h != nullptr && h != INVALID_HANDLE_VALUE &&
+                    std::find(inherited.begin(), inherited.end(), h) ==
+                        inherited.end())
+                {
+                    inherited.push_back(h);
+                }
+            }
+            if (inherited.empty())
+                return true;    // all closed: nothing to inherit
+
+#if (_WIN32_WINNT >= 0x0600)
+            SIZE_T size = 0;
+            ::InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+            attribute_list.reset(new char[size]);
+            auto const list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
+                attribute_list.get());
+            if (!::InitializeProcThreadAttributeList(list, 1, 0, &size))
+                return false;
+            startup_info_ex.lpAttributeList = list;    // deleted by ~executor
+
+            if (!::UpdateProcThreadAttribute(list, 0,
+                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited.data(),
+                    inherited.size() * sizeof(HANDLE), nullptr, nullptr))
+            {
+                return false;
+            }
+            creation_flags |= EXTENDED_STARTUPINFO_PRESENT;
+#endif
             inherit_handles = TRUE;
             return true;
         }
+
+        // the handles the child inherits, and the attribute list that names
+        // them (inherit_std_handles_only); both live until the launch is
+        // over
+        std::vector<HANDLE> inherited;
+        std::unique_ptr<char[]> attribute_list;
 
     public:
         LPCTSTR exe;

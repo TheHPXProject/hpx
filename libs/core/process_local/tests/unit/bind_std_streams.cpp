@@ -168,6 +168,58 @@ namespace {
         HPX_TEST_EQ(from_out.rfind("out:hello", 0), std::size_t(0));
         HPX_TEST(from_err.empty());
     }
+
+    // A child with bound streams inherits those and no other handle: a pipe
+    // end this process made inheritable meanwhile (as a launch on another
+    // thread does with the pipe end it gives its child) isn't inherited, so
+    // the pipe reaches its end once this process closes that end, while the
+    // child still runs (it waits for its input).
+    void test_inherits_own_handles_only(std::string const& exe)
+    {
+        hpx::process::pipe const other = hpx::process::create_pipe();
+        HPX_TEST(::SetHandleInformation(other.sink, HANDLE_FLAG_INHERIT,
+                     HANDLE_FLAG_INHERIT) != 0);
+
+        hpx::process::pipe in = hpx::process::create_pipe();
+        hpx::process::pipe out = hpx::process::create_pipe();
+        std::optional<hpx::process::child> child;
+        {
+            file_descriptor_source child_in(
+                in.source, file_descriptor::flags::close_handle);
+            file_descriptor_sink child_out(
+                out.sink, file_descriptor::flags::close_handle);
+            std::vector<std::string> const args = {exe, echo_option};
+            child.emplace(hpx::process::execute(hpx::process::run_exe(exe),
+                hpx::process::set_args(args),
+                hpx::process::bind_stdin(child_in),
+                hpx::process::bind_stdout(child_out),
+                hpx::process::inherit_env(), hpx::process::throw_on_error()));
+        }
+
+        // the child runs (it waits for its input); with this process's end
+        // closed, nothing holds the other pipe's sink, which a peek reports
+        // as a broken pipe (without waiting)
+        ::CloseHandle(other.sink);
+        DWORD available = 0;
+        BOOL const peeked = ::PeekNamedPipe(
+            other.source, nullptr, 0, nullptr, &available, nullptr);
+        DWORD const error = ::GetLastError();
+        HPX_TEST(!peeked);
+        HPX_TEST_EQ(error, DWORD(ERROR_BROKEN_PIPE));
+        ::CloseHandle(other.source);
+
+        {
+            file_descriptor_sink to_child(
+                in.sink, file_descriptor::flags::close_handle);
+            std::string const line = "hello\n";
+            to_child.write(
+                line.data(), static_cast<std::streamsize>(line.size()));
+        }
+        std::string const from_out = read_all(file_descriptor_source(
+            out.source, file_descriptor::flags::close_handle));
+        HPX_TEST_EQ(hpx::process::wait_for_exit(*child), 0);
+        HPX_TEST_EQ(from_out.rfind("out:hello", 0), std::size_t(0));
+    }
 #endif
 }    // namespace
 
@@ -229,6 +281,7 @@ int main(int argc, char* argv[])
 #if defined(HPX_WINDOWS)
     test_non_inheritable_stderr(exe);
     test_closed_stderr(exe);
+    test_inherits_own_handles_only(exe);
 #endif
 
     return hpx::util::report_errors();

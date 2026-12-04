@@ -138,7 +138,9 @@ namespace hpx::components::process {
 
                 // the child gets all three standard handles of the startup
                 // info: the executor gives it this process's for the ones
-                // no initializer set
+                // no initializer set, and lets it inherit these three
+                // handles only, so that a child another thread starts
+                // meanwhile doesn't inherit this pipe end
                 auto& info = e.startup_info;
                 if constexpr (Which == std_stream::input)
                     info.hStdInput = child_end;
@@ -147,7 +149,6 @@ namespace hpx::components::process {
                 else
                     info.hStdError = child_end;
                 info.dwFlags |= STARTF_USESTDHANDLES;
-                e.inherit_handles = true;
             }
 
             template <typename WindowsExecutor>
