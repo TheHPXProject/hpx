@@ -337,9 +337,26 @@ namespace hpx {
 
             void cancel() override
             {
-                if (auto const id = claim())
+                // Interrupt the thread before taking over the completion: if
+                // that throws (interrupts are disabled for the thread), the
+                // future is still made ready once the thread exits. The copy
+                // keeps the thread alive meanwhile. Interrupting may reschedule
+                // the thread, so it is done without holding the lock.
+                threads::thread_id_ref_type id;
                 {
-                    threads::interrupt_thread(id.noref());
+                    std::scoped_lock<mutex_type> l(mtx_);
+                    id = id_;
+                }
+                if (!id)
+                {
+                    return;    // ready already
+                }
+
+                threads::interrupt_thread(id.noref());
+
+                // the thread may have exited in the meantime
+                if (claim())
+                {
                     this->set_error(hpx::error::thread_cancelled,
                         "thread_task_base::cancel", "future has been canceled");
                 }
@@ -358,6 +375,8 @@ namespace hpx {
             // Only the first caller (the exit callback or cancel) gets the
             // thread id, it makes this future ready. That takes the lock of
             // this future, so it is done after the lock is released here.
+            // Nothing that can throw comes between a successful claim and
+            // making the future ready.
             threads::thread_id_ref_type claim()
             {
                 std::scoped_lock<mutex_type> l(mtx_);
