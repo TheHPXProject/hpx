@@ -538,6 +538,34 @@ namespace hpx::parallel {
                 {
                     // This code enables the compiler to generate conditional
                     // mov operations instead of branches
+#if defined(HPX_CLANG_VERSION)
+                    Iter1 next1 = std::next(first1);
+                    Iter2 next2 = std::next(first2);
+
+                    // Hide that next1 and next2 are first1 + 1 and first2 + 1.
+                    // Otherwise clang turns the selects below into
+                    // first + flag, a lea on the loop-carried dependency, and
+                    // such a lea takes 3 cycles instead of 1 on many x86 cores
+                    // when the pointer ends up in rbp or r13.
+                    if constexpr (std::is_pointer_v<Iter1> &&
+                        std::is_pointer_v<Iter2>)
+                    {
+                        __asm__("" : "+r"(next1));
+                        __asm__("" : "+r"(next2));
+                    }
+
+                    value_type1 val1 = *first1;
+                    value_type2 const val2 = *first2;
+
+                    bool const take2 =
+                        static_cast<bool>(HPX_INVOKE(comp, val2, val1));
+                    if (take2)
+                    {
+                        val1 = val2;
+                    }
+                    first1 = take2 ? first1 : next1;
+                    first2 = take2 ? next2 : first2;
+#else
                     Iter1 const next1 = std::next(first1);
                     Iter2 const next2 = std::next(first2);
 
@@ -553,6 +581,7 @@ namespace hpx::parallel {
                     {
                         first1 = next1;
                     }
+#endif
 
                     *dest = HPX_MOVE(val1);
                     ++dest;
