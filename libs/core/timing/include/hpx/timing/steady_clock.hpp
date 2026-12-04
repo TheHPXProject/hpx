@@ -55,6 +55,7 @@ namespace hpx::chrono {
         value_type _abs_time;
     };
 
+    /// Represents a duration measured by the steady clock.
     HPX_CXX_CORE_EXPORT class steady_duration
     {
         using value_type = steady_clock::duration;

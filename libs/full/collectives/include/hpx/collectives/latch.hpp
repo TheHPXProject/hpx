@@ -67,6 +67,7 @@ namespace hpx::distributed {
           : base_type(id)
         {
         }
+        /// Creates a client for the latch identified by the shared future.
         latch(hpx::shared_future<hpx::id_type>&& id)
           : base_type(HPX_MOVE(id))
         {

@@ -47,6 +47,7 @@ namespace hpx::serialization {
     }    // namespace detail
 #endif
 
+    /// Wraps a derived object for serialization through its base class.
     HPX_CXX_CORE_EXPORT template <typename Derived, typename Base,
         typename Enable = void>
     struct base_object_type

@@ -85,6 +85,7 @@ namespace hpx::threads {
     };
     // clang-format on
 
+    /// Writes a thread scheduling state to the stream.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::ostream& operator<<(
         std::ostream& os, thread_schedule_state t);
 
@@ -153,6 +154,7 @@ namespace hpx::threads {
     };
     // clang-format on
 
+    /// Writes a thread priority to the stream.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::ostream& operator<<(
         std::ostream& os, thread_priority t);
 
@@ -179,6 +181,7 @@ namespace hpx::threads {
         abort = 4         ///< The thread needs to be aborted
     };
 
+    /// Writes a thread restart state to the stream.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::ostream& operator<<(
         std::ostream& os, thread_restart_state t);
 
@@ -208,6 +211,7 @@ namespace hpx::threads {
         maximal = huge,       ///< use maximally stack size
     };
 
+    /// Writes a thread stack-size category to the stream.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::ostream& operator<<(
         std::ostream& os, thread_stacksize t);
 
@@ -300,6 +304,7 @@ namespace hpx::threads {
         do_not_combine_tasks = 2
     };
 
+    /// Returns whether the hint requests that functions not be shared.
     HPX_CXX_CORE_EXPORT constexpr bool do_not_share_function(
         thread_sharing_hint hint) noexcept
     {
@@ -308,6 +313,7 @@ namespace hpx::threads {
                 thread_sharing_hint::do_not_share_function);
     }
 
+    /// Returns whether the hint requests that tasks not be combined.
     HPX_CXX_CORE_EXPORT constexpr bool do_not_combine_tasks(
         thread_sharing_hint hint) noexcept
     {
@@ -315,6 +321,7 @@ namespace hpx::threads {
             static_cast<std::int8_t>(thread_sharing_hint::do_not_combine_tasks);
     }
 
+    /// Combines thread-sharing hints.
     HPX_CXX_CORE_EXPORT constexpr thread_sharing_hint operator|(
         thread_sharing_hint lhs, thread_sharing_hint rhs) noexcept
     {
@@ -323,7 +330,7 @@ namespace hpx::threads {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    /// \enum thread_placement_hint
+    /// \enum thread_execution_hint
     ///
     /// The type of hint given to the scheduler related running a thread as a
     /// child directly in the context of the parent thread
@@ -337,6 +344,7 @@ namespace hpx::threads {
         run_as_child = 1,
     };
 
+    /// Returns whether the hint requests execution as a child.
     HPX_CXX_CORE_EXPORT constexpr bool run_as_child(
         thread_execution_hint hint) noexcept
     {
@@ -494,54 +502,65 @@ namespace hpx::threads {
 
         // gcc V9 requires to store the bits as integers instead of directly
         // storing the enums
+        /// Returns the scheduling hint mode.
         [[nodiscard]] constexpr thread_schedule_hint_mode mode() const noexcept
         {
             return static_cast<thread_schedule_hint_mode>(mode_bits);
         }
+        /// Sets the scheduling hint mode.
         constexpr void mode(thread_schedule_hint_mode bits) noexcept
         {
             mode_bits = static_cast<std::uint8_t>(bits);
         }
 
+        /// Returns the task-size hint.
         [[nodiscard]] constexpr threads::task_size task_size() const noexcept
         {
             return static_cast<threads::task_size>(task_size_bits);
         }
+        /// Sets the task-size hint.
         constexpr void task_size(threads::task_size bits) noexcept
         {
             task_size_bits = static_cast<std::uint8_t>(bits);
         }
 
+        /// Returns the thread-placement hint.
         [[nodiscard]] constexpr thread_placement_hint placement_mode()
             const noexcept
         {
             return static_cast<thread_placement_hint>(placement_mode_bits);
         }
+        /// Sets the thread-placement hint.
         constexpr void placement_mode(thread_placement_hint bits) noexcept
         {
             placement_mode_bits = static_cast<std::uint8_t>(bits);
         }
 
+        /// Returns the thread-sharing hint.
         [[nodiscard]] constexpr thread_sharing_hint sharing_mode()
             const noexcept
         {
             return static_cast<thread_sharing_hint>(sharing_mode_bits);
         }
+        /// Sets the thread-sharing hint.
         constexpr void sharing_mode(thread_sharing_hint bits) noexcept
         {
             sharing_mode_bits = static_cast<std::uint8_t>(bits);
         }
 
+        /// Returns the child-execution hint.
         [[nodiscard]] constexpr thread_execution_hint runs_as_child_mode()
             const noexcept
         {
             return static_cast<thread_execution_hint>(runs_as_child_mode_bits);
         }
+        /// Sets the child-execution hint.
         constexpr void runs_as_child_mode(thread_execution_hint bits) noexcept
         {
             runs_as_child_mode_bits = static_cast<std::uint8_t>(bits);
         }
 
+        /// Sets a scheduling hint for the given local thread number.
         constexpr void schedule_hint(std::int16_t core) noexcept
         {
             mode(thread_schedule_hint_mode::thread);

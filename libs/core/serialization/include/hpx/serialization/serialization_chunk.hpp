@@ -21,6 +21,7 @@
 namespace hpx::serialization {
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Stores a buffer index or a pointer to external chunk data.
     HPX_CXX_CORE_EXPORT union chunk_data
     {
         std::size_t index_;    // position inside the data buffer //-V117
@@ -46,6 +47,7 @@ namespace hpx::serialization {
         device = 1
     };
 
+    /// Describes a contiguous chunk of serialized data.
     HPX_CXX_CORE_EXPORT struct serialization_chunk
     {
         chunk_data data_;     // index or pointer

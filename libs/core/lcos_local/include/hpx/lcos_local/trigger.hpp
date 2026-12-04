@@ -234,9 +234,8 @@ namespace hpx::lcos::local {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    // Note: This type is not thread-safe. It has to be protected from
-    //       concurrent access by different threads by the code using instances
-    //       of this type.
+    /// A local trigger that requires external synchronization for concurrent
+    /// access.
     HPX_CXX_CORE_EXPORT struct trigger : public base_trigger<hpx::no_mutex>
     {
     private:
