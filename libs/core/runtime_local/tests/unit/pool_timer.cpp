@@ -438,9 +438,8 @@ void test_cancelled_handler_does_not_affect_restart()
     }
     blocker_cv.notify_one();
 
-    HPX_TEST(wait_for_atomic([&]() {
-        return sentinel_fired.load(std::memory_order_acquire);
-    }));
+    HPX_TEST(wait_for_atomic(
+        [&]() { return sentinel_fired.load(std::memory_order_acquire); }));
     HPX_TEST(timer.is_started());
     HPX_TEST(!timer.start(std::chrono::hours(1)));
     HPX_TEST(timer.stop());

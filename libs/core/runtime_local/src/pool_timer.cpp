@@ -61,8 +61,7 @@ namespace hpx::util::detail {
             std::lock_guard<mutex_type> l(mtx_);
             return is_terminated_;
         }
-        void timer_handler(
-            std::uint64_t generation, std::error_code const&);
+        void timer_handler(std::uint64_t generation, std::error_code const&);
 
         void terminate();    // handle system shutdown
         bool stop_locked();
