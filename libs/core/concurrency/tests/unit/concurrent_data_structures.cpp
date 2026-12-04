@@ -11,11 +11,74 @@
 
 #include <atomic>
 #include <cstddef>
-#include <iostream>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
+
+template <typename T>
+struct tracking_allocator
+{
+    using value_type = T;
+    using propagate_on_container_move_assignment = std::false_type;
+
+    int id = 0;
+
+    static inline int last_allocation_id = -1;
+    static inline int allocation_count = 0;
+
+    tracking_allocator() = default;
+
+    explicit tracking_allocator(int id)
+      : id(id)
+    {
+    }
+
+    template <typename U>
+    tracking_allocator(tracking_allocator<U> const& other)
+      : id(other.id)
+    {
+    }
+
+    T* allocate(std::size_t count)
+    {
+        last_allocation_id = id;
+        ++allocation_count;
+        return std::allocator<T>{}.allocate(count);
+    }
+
+    void deallocate(T* ptr, std::size_t count)
+    {
+        std::allocator<T>{}.deallocate(ptr, count);
+    }
+
+    template <typename U>
+    bool operator==(tracking_allocator<U> const& other) const
+    {
+        return id == other.id;
+    }
+};
+
+void test_concurrent_vector_allocator_construction()
+{
+    using allocator_type = tracking_allocator<int>;
+    using vector_type = hpx::concurrent::concurrent_vector<int, allocator_type>;
+
+    vector_type source(allocator_type{42});
+    source.push_back(7);
+
+    allocator_type::last_allocation_id = -1;
+    vector_type copy(source);
+    HPX_TEST_EQ(allocator_type::last_allocation_id, 42);
+    HPX_TEST_EQ(static_cast<int>(copy[0].get()), 7);
+
+    int const allocations_before_move = allocator_type::allocation_count;
+    vector_type moved(std::move(source));
+    HPX_TEST_EQ(allocator_type::allocation_count, allocations_before_move);
+    HPX_TEST_EQ(static_cast<int>(moved[0].get()), 7);
+}
 
 void test_concurrent_vector()
 {
@@ -477,6 +540,7 @@ void test_move_assignment()
 
 int hpx_main(hpx::program_options::variables_map&)
 {
+    test_concurrent_vector_allocator_construction();
     test_concurrent_vector();
     test_concurrent_vector_reserve();
     test_concurrent_vector_grow_by();
@@ -493,13 +557,12 @@ int hpx_main(hpx::program_options::variables_map&)
     test_concurrent_queue();
     test_move_assignment();
 
-    std::cout << "All concurrent data structure tests PASSED!" << std::endl;
-
     return hpx::finalize();
 }
 
 int main(int argc, char* argv[])
 {
     hpx::init_params init_args;
-    return hpx::init(hpx_main, argc, argv, init_args);
+    HPX_TEST_EQ(hpx::init(hpx_main, argc, argv, init_args), 0);
+    return hpx::util::report_errors();
 }
