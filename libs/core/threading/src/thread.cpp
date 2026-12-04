@@ -313,18 +313,20 @@ namespace hpx {
 
         public:
             explicit thread_task_base(threads::thread_id_ref_type const& id)
+              : id_(id)
             {
-                if (threads::add_thread_exit_callback(id.noref(),
-                        hpx::bind_front(&thread_task_base::thread_exit_function,
-                            future_base_type(this))))
-                {
-                    id_ = id;
-                }
             }
 
-            bool valid() const noexcept
+            // Make this future ready once the thread exits. Called once this
+            // object is owned by an intrusive_ptr: the exit callback holds a
+            // reference to it, and if the callback can't be added (the thread
+            // has exited already) the reference is dropped again. Returns
+            // false if the thread has exited already.
+            bool attach()
             {
-                return id_ != threads::invalid_thread_id;
+                return threads::add_thread_exit_callback(id_.noref(),
+                    hpx::bind_front(&thread_task_base::thread_exit_function,
+                        future_base_type(this)));
             }
 
             // cancellation support
@@ -335,24 +337,31 @@ namespace hpx {
 
             void cancel() override
             {
-                std::scoped_lock<mutex_type> l(mtx_);
-                if (!this->is_ready())
+                if (auto const id = claim())
                 {
-                    threads::interrupt_thread(id_.noref());
+                    threads::interrupt_thread(id.noref());
                     this->set_error(hpx::error::thread_cancelled,
                         "thread_task_base::cancel", "future has been canceled");
-                    id_ = threads::invalid_thread_id;
                 }
             }
 
         protected:
             void thread_exit_function()
             {
-                // might have been finished or canceled
-                std::scoped_lock<mutex_type> l(mtx_);
-                if (!this->is_ready())
+                // might have been canceled already
+                if (claim())
+                {
                     this->set_data(result_type());
-                id_ = threads::invalid_thread_id;
+                }
+            }
+
+            // Only the first caller (the exit callback or cancel) gets the
+            // thread id, it makes this future ready. That takes the lock of
+            // this future, so it is done after the lock is released here.
+            threads::thread_id_ref_type claim()
+            {
+                std::scoped_lock<mutex_type> l(mtx_);
+                return std::exchange(id_, threads::thread_id_ref_type());
             }
 
         private:
@@ -371,12 +380,10 @@ namespace hpx {
 
         detail::thread_task_base* p = new detail::thread_task_base(id_);
         hpx::intrusive_ptr<lcos::detail::future_data<void>> base(p);
-        if (!p->valid())
+        if (!p->attach())
         {
-            HPX_THROWS_IF(ec, hpx::error::thread_resource_error,
-                "thread::get_future",
-                "Could not create future as thread has been terminated.");
-            return {};
+            // the thread has exited already
+            return hpx::make_ready_future();
         }
 
         using traits::future_access;
