@@ -7,6 +7,7 @@
 set(tests
     background_scheduler
     cross_pool_injection
+    default_scheduler_mode
     named_pool_executor
     resource_partitioner_info
     scheduler_binding_check
@@ -28,6 +29,7 @@ set(tests
 set(background_scheduler_PARAMETERS THREADS_PER_LOCALITY 2)
 
 set(cross_pool_injection_PARAMETERS THREADS_PER_LOCALITY -1 TIMEOUT 300)
+set(default_scheduler_mode_PARAMETERS THREADS_PER_LOCALITY 2)
 set(scheduler_binding_check_PARAMETERS THREADS_PER_LOCALITY -1)
 
 set(named_pool_executor_PARAMETERS THREADS_PER_LOCALITY 4)
