@@ -78,11 +78,13 @@ run that reports all measurements.
 Every CI run also keeps all of its results packed as references of its node
 (``perftests-reports/references/<node>.tar.gz`` in the Jenkins artifacts).
 
-The performance tests also run for the commits of the master branch, always
-on the same node (``configuration_slurm_history_node`` in
+The performance tests also run for the commits of the master branch that
+change more than the documentation (the files under ``docs/`` and the Markdown
+and reStructuredText files), always on the same node
+(``configuration_slurm_history_node`` in
 ``.jenkins/lsu-perftests/slurm-constraint-perftests.sh``, a node the build
-matrix doesn't use) and always reporting all measurements. Each of these runs is
-added to the performance history in
+matrix doesn't use) and always reporting all measurements. Each of these runs
+is added to the performance history in
 `hpx-performance <https://github.com/TheHPXProject/hpx-performance>`_
 (``.jenkins/lsu-perftests/upload_history.sh``): a directory
 ``<year>/<node>/<commit date>-<commit>-b<build>`` with all results, their

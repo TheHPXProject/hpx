@@ -26,6 +26,7 @@ source .jenkins/lsu-perftests/report_common.sh
 source .jenkins/lsu-perftests/slurm-constraint-${configuration_name}.sh
 
 perftest_history=0
+perftest_backfill=0
 if [[ -z "${ghprbPullId:-}" ]]; then
     # Set name of branch if not building a pull request
     export git_local_branch=$(echo ${GIT_BRANCH} | cut -f2 -d'/')
@@ -35,14 +36,24 @@ if [[ -z "${ghprbPullId:-}" ]]; then
     # history: all measurements are reported (and plotted), and batch.sh
     # records the run, which is uploaded to the performance data repository
     # below (see upload_history.sh). Older master builds are not cancelled,
-    # each of them is a point of the history.
+    # each of them is a point of the history. A commit that changes only the
+    # documentation can't change the performance: it is built as any branch,
+    # without a run in the history (see backfill/without_docs_only.sh).
     if [[ "${git_local_branch}" == "master" ]]; then
-        perftest_history=1
-        export HPX_PERFTESTS_HISTORY=1
-        export HPX_PERFTESTS_REPORT_ALL=1
-        perftest_log "Build ${BUILD_NUMBER:-} of master commit" \
-            "${GIT_COMMIT:-unknown}, its results are added to the" \
-            "performance history"
+        perftest_backfill=1
+        if [[ -n "${GIT_COMMIT:-}" && -z "$(echo "${GIT_COMMIT}" |
+            ./.jenkins/lsu-perftests/backfill/without_docs_only.sh .)" ]]; then
+            perftest_log "Build ${BUILD_NUMBER:-} of master commit" \
+                "${GIT_COMMIT}, which changes only the documentation: its" \
+                "results are not added to the performance history"
+        else
+            perftest_history=1
+            export HPX_PERFTESTS_HISTORY=1
+            export HPX_PERFTESTS_REPORT_ALL=1
+            perftest_log "Build ${BUILD_NUMBER:-} of master commit" \
+                "${GIT_COMMIT:-unknown}, its results are added to the" \
+                "performance history"
+        fi
     else
         perftest_log "Build ${BUILD_NUMBER:-} of branch ${git_local_branch}," \
             "commit ${GIT_COMMIT:-unknown}"
@@ -402,7 +413,7 @@ set -x
 # performance history (builds that never ran, or whose run failed or wasn't
 # uploaded), once it gets the history node again. This comes after the status
 # is set: it may take hours, and its failures only show in the log.
-if [[ "${perftest_history}" == 1 ]]; then
+if [[ "${perftest_backfill}" == 1 ]]; then
     perftest_log "Looking for master commits missing from the performance" \
         "history"
     if ! configuration_slurm_partition="${configuration_slurm_partition}" \
