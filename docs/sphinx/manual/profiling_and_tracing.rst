@@ -414,6 +414,14 @@ and of the receiving trace. Always use both halves of the id: the lower half
 alone starts again on every locality. ``L#unknown`` means that the locality was
 not known yet, for example for parcels sent during startup.
 
+With :option:`HPX_WITH_PARCEL_PROFILING`\ ``=ON``, the MPI parcelport also
+writes the id of the first parcel of a message and the number of parcels in the
+message into the header of the message, as three 64-bit integers at byte offset
+8 (``msb``, ``lsb``, number of parcels). A tool that records the MPI messages
+inside the MPI library can read them from the header message (MPI tag 0) and
+link the message to its parcels. The header also holds the MPI tag of the
+further messages of the same parcels, for example their zero-copy chunks.
+
 When several localities run on the same machine, every Tracy client needs its
 own port. If ``TRACY_PORT`` is not set and port 8086 is taken, a client tries
 the next ports (8087, 8088, ... up to 8105). Each locality then appears as its

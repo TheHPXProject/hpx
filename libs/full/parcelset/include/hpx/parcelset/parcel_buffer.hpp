@@ -87,6 +87,11 @@ namespace hpx::parcelset {
             data_size_ = 0;
             header_size_ = 0;
             conduit_sends_.reset();
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+            parcel_id_msb_ = 0;
+            parcel_id_lsb_ = 0;
+            num_parcels_ = 0;
+#endif
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
             data_point_ = parcelset::data_point();
 #endif
@@ -110,6 +115,14 @@ namespace hpx::parcelset {
         // the device conduit's sends, if it sends some of the message's
         // chunks: the write handlers wait for them (see encode_parcels)
         std::shared_ptr<detail::conduit_sends> conduit_sends_;
+
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+        // id of the first parcel of the message and number of parcels, for
+        // parcelports that pass them on in their message header
+        std::uint64_t parcel_id_msb_ = 0;
+        std::uint64_t parcel_id_lsb_ = 0;
+        std::uint64_t num_parcels_ = 0;
+#endif
 
         /// Counters and their data containers.
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
