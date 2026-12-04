@@ -1443,6 +1443,15 @@ namespace hpx::execution::experimental {
             return shared_data::get_first_core(shared_data_->pu_mask_);
         }
 
+        // the smallest of the chunking costs this executor may get (see
+        // has_configured_chunking_costs_v)
+        [[nodiscard]] static experimental::detail::chunking_cost_bounds query(
+            experimental::detail::get_chunking_cost_bounds_t) noexcept
+        {
+            return experimental::detail::get_chunking_cost_bounds(
+                experimental::detail::chunking_cost_executor::fork_join);
+        }
+
         // the minimal run time of a chunk and what more than one core costs
         // on this executor (hpx.task_size_chunk_size.fork_join), or the
         // defaults
@@ -1451,6 +1460,18 @@ namespace hpx::execution::experimental {
         {
             return experimental::detail::get_executor_chunking_costs(
                 "fork_join", shared_data_->pu_mask_);
+        }
+
+        // the parameters choose the number of cores of a loop (see
+        // processing_units_count below), so they tell whether it runs on one
+        template <typename Parameters>
+            requires(hpx::executor_parameters<Parameters>)
+        [[nodiscard]] constexpr bool query(experimental::runs_on_one_core_t,
+            Parameters&& params, hpx::chrono::steady_duration const& iter_dur,
+            std::size_t num_tasks) const noexcept
+        {
+            return experimental::detail::parameters_runs_on_one_core(
+                params, *this, iter_dur, num_tasks);
         }
 
         template <typename Parameters>

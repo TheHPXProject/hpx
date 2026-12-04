@@ -422,9 +422,9 @@ namespace hpx::agas {
 using hpx::agas::notify_worker_action;
 using hpx::agas::register_worker_action;
 
-// The two startup actions acquire a lock on the big boot barrier spanning
-// possible suspensions. Using thread_priority::bound ensures that the lock is
-// released by the same thread that acquired it.
+// notify_worker holds the barrier lock across possible suspensions.
+// Bound priority keeps it on the OS thread that acquired the lock.
+// Keep register_worker bound as well.
 HPX_ACTION_HAS_BOUND_PRIORITY(register_worker_action)
 HPX_ACTION_HAS_BOUND_PRIORITY(notify_worker_action)
 
@@ -438,9 +438,23 @@ namespace hpx::agas {
     // remote call to AGAS
     void register_worker(registration_header const& header)
     {
-        // This lock acquires the bbb mutex on creation. When it goes out of scope,
-        // its dtor calls big_boot_barrier::notify().
-        big_boot_barrier::scoped_lock lock(get_big_boot_barrier());
+        big_boot_barrier& bbb = get_big_boot_barrier();
+
+        // If registration exits before taking the lock below, preserve the
+        // original scoped_lock's notification on the way out.
+        struct notify_on_early_exit
+        {
+            big_boot_barrier& barrier;
+            bool active = true;
+
+            ~notify_on_early_exit()
+            {
+                if (active)
+                {
+                    big_boot_barrier::scoped_lock lock(barrier);
+                }
+            }
+        } notify_guard{bbb};
 
         agas::addressing_service& agas_client = naming::get_agas_client();
 
@@ -496,53 +510,61 @@ namespace hpx::agas {
         std::uint32_t first_core =
             rt.assign_cores(header.hostname, header.cores_needed);
 
-        big_boot_barrier& bbb = get_big_boot_barrier();
-
-        // register all ids
-        detail::assigned_id_sequence assigned_ids(header.typenames);
-
-        notification_header hdr(prefix, bbb.here(), locality_addr, primary_addr,
-            component_addr, symbol_addr, rt.get_config().get_num_localities(),
-            first_core, bbb.get_endpoints(), assigned_ids);
-
         parcelset::locality dest;
-        parcelset::locality here = bbb.here();
-        for (auto const& endpoint : header.endpoints | std::views::values)
+        notification_header hdr;
         {
-            if (endpoint.type() == here.type())
+            // This lock acquires the bbb mutex on creation. When it goes out of
+            // scope, its dtor calls big_boot_barrier::notify(). Release it
+            // before apply_late(), which may suspend the calling HPX thread.
+            // The scoped lock now owns the notification. Disable the
+            // early-exit guard before constructing it, as on the base branch
+            // a failed lock acquisition does not run a lock destructor.
+            notify_guard.active = false;
+            big_boot_barrier::scoped_lock lock(bbb);
+
+            // register all ids
+            detail::assigned_id_sequence assigned_ids(header.typenames);
+
+            hdr = notification_header(prefix, bbb.here(), locality_addr,
+                primary_addr, component_addr, symbol_addr,
+                rt.get_config().get_num_localities(), first_core,
+                bbb.get_endpoints(), assigned_ids);
+
+            parcelset::locality here = bbb.here();
+            for (auto const& endpoint : header.endpoints | std::views::values)
             {
-                dest = endpoint;
-                break;
+                if (endpoint.type() == here.type())
+                {
+                    dest = endpoint;
+                    break;
+                }
+            }
+
+            // collect endpoints from all registering localities
+            bbb.add_locality_endpoints(
+                naming::get_locality_id_from_gid(prefix), header.endpoints);
+
+            if (agas_client.get_status() == hpx::state::starting)
+            {
+                // delay the final response until the runtime system is up and running
+                hpx::move_only_function<void()>* thunk =
+                    new hpx::move_only_function<void()>(util::one_shot(
+                        hpx::bind_front(&big_boot_barrier::apply_notification,
+                            &bbb, 0, naming::get_locality_id_from_gid(prefix),
+                            dest, HPX_MOVE(hdr))));
+                bbb.add_thunk(thunk);
+
+                // leaving through here releases the bbb lock (scoped_lock's
+                // dtor calls big_boot_barrier::notify()) and keeps the
+                // moved-from 'hdr' off the code path below
+                return;
             }
         }
 
-        // collect endpoints from all registering localities
-        bbb.add_locality_endpoints(
-            naming::get_locality_id_from_gid(prefix), header.endpoints);
-
-        if (agas_client.get_status() != hpx::state::starting)
-        {
-            // We can just send the parcel now, the connecting locality isn't a part
-            // of startup synchronization.
-            get_big_boot_barrier().apply_late(0,
-                naming::get_locality_id_from_gid(prefix), dest,
-                notify_worker_action(), HPX_MOVE(hdr));
-        }
-
-        else
-        {
-            // AGAS is starting up; this locality is participating in startup
-            // synchronization.
-
-            // delay the final response until the runtime system is up and running
-            hpx::move_only_function<void()>* thunk =
-                new hpx::move_only_function<void()>(util::one_shot(
-                    hpx::bind_front(&big_boot_barrier::apply_notification,
-                        &get_big_boot_barrier(), 0,
-                        naming::get_locality_id_from_gid(prefix), dest,
-                        HPX_MOVE(hdr))));
-            get_big_boot_barrier().add_thunk(thunk);
-        }
+        // We can just send the parcel now, the connecting locality isn't a
+        // part of startup synchronization.
+        bbb.apply_late(0, naming::get_locality_id_from_gid(prefix), dest,
+            notify_worker_action(), HPX_MOVE(hdr));
     }
 
     // AGAS callback to client (first round trip response)
@@ -638,7 +660,7 @@ namespace hpx::agas {
     void big_boot_barrier::spin()
     {
         std::unique_lock<std::mutex> lock(mtx);
-        while (connected)
+        while (connected != 0)
         {
             cond.wait(lock);    //-V1089
         }
