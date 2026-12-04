@@ -392,14 +392,16 @@ namespace hpx::ranges {
                     HPX_MOVE(proj1), HPX_MOVE(proj2));
             };
 
-            if constexpr (std::ranges::sized_range<Rng1>)
+            if constexpr (std::ranges::sized_range<Rng1> &&
+                !std::ranges::forward_range<Rng1>)
             {
                 // A sized single-pass range may only support size before begin.
                 auto const distance1 = std::ranges::distance(rng1);
                 auto first1 =
                     std::counted_iterator(std::ranges::begin(rng1), distance1);
 
-                if constexpr (std::ranges::sized_range<Rng2>)
+                if constexpr (std::ranges::sized_range<Rng2> &&
+                    !std::ranges::forward_range<Rng2>)
                 {
                     auto const distance2 = std::ranges::distance(rng2);
                     auto first2 = std::counted_iterator(
@@ -414,7 +416,8 @@ namespace hpx::ranges {
                         hpx::util::begin(rng2), hpx::util::end(rng2));
                 }
             }
-            else if constexpr (std::ranges::sized_range<Rng2>)
+            else if constexpr (std::ranges::sized_range<Rng2> &&
+                !std::ranges::forward_range<Rng2>)
             {
                 auto const distance2 = std::ranges::distance(rng2);
                 auto first2 =

@@ -129,6 +129,30 @@ struct sized_stream_range
     }
 };
 
+struct sized_forward_range
+{
+    std::vector<int> values;
+    std::size_t size_calls = 0;
+
+    auto begin() const
+    {
+        return values.begin();
+    }
+
+    auto end() const
+    {
+        return values.end();
+    }
+
+    std::size_t size()
+    {
+        ++size_calls;
+        return values.size();
+    }
+};
+
+static_assert(std::ranges::forward_range<sized_forward_range>);
+static_assert(std::ranges::sized_range<sized_forward_range>);
 static_assert(std::forward_iterator<std::forward_list<int>::iterator>);
 static_assert(std::sentinel_for<unsized_forward_sentinel,
     std::forward_list<int>::iterator>);
@@ -212,6 +236,16 @@ void test_ends_with_iterator_constraints()
     std::istringstream mixed_range_suffix_stream("3");
     sized_stream_range mixed_suffix_range{&mixed_range_suffix_stream, 1};
     HPX_TEST(hpx::ranges::ends_with(values_range, mixed_suffix_range));
+
+    sized_forward_range forward_values{{1, 2, 3}};
+    sized_forward_range forward_suffix{{3}};
+    HPX_TEST(hpx::ranges::ends_with(forward_values, forward_suffix));
+    HPX_TEST_EQ(forward_values.size_calls, std::size_t{0});
+
+    std::istringstream mixed_range_first_stream("1 2 3");
+    sized_stream_range mixed_first_range{&mixed_range_first_stream, 3};
+    HPX_TEST(hpx::ranges::ends_with(mixed_first_range, forward_suffix));
+    HPX_TEST_EQ(forward_suffix.size_calls, std::size_t{0});
 }
 
 ////////////////////////////////////////////////////////////////////////////
