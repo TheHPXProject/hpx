@@ -149,7 +149,7 @@ main_readme() {
     # The links of the graphs, their pages and the runs are relative to
     # timeline/
     if [[ -s "${data}/timeline/README-timeline.md" ]]; then
-        sed -e 's|](\([^/)]*\.svg\))|](timeline/\1)|g' \
+        sed -e 's|](\([^/) ]*\.svg\)\( "[^"]*"\)\{0,1\})|](timeline/\1\2)|g' \
             -e 's|](\([^/)]*\.md\))|](timeline/\1)|g' -e 's|](\.\./|](|g' \
             "${data}/timeline/README-timeline.md"
     else
