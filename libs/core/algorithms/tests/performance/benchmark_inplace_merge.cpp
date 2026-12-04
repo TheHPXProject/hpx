@@ -63,8 +63,11 @@ void run_benchmark(std::size_t vector_left_size, std::size_t vector_right_size,
 
     // initialize data
     using namespace hpx::execution;
-    hpx::generate(par, first, middle, random_fill(random_range));
-    hpx::generate(par, middle, last, random_fill(random_range));
+    // generate sequentially: a parallel generate copies random_fill for
+    // each worker, the copies repeat the same numbers, and the input would
+    // depend on which worker fills which part
+    hpx::generate(seq, first, middle, random_fill(random_range));
+    hpx::generate(seq, middle, last, random_fill(random_range));
     hpx::sort(par, first, middle);
     hpx::sort(par, middle, last);
     org_c = c;
