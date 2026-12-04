@@ -615,16 +615,7 @@ namespace hpx::threads::detail {
                     "std::system_error: {}, aborted thread execution",
                     id_.name(), global_thread_num, e.what());
 
-                // Keep the original std::system_error (error code and custom
-                // message) and attach the diagnostic info to it: the
-                // std::error_code overload of get_exception ignores its message
-                // argument, so HPX_GET_EXCEPTION(e.code(), ...) would drop it.
-                auto ep = hpx::get_exception_info(e) ?
-                    std::current_exception() :
-                    hpx::detail::get_exception(hpx::exception(e),
-                        "scheduled_thread_pool::thread_func", __FILE__,
-                        __LINE__);
-                report_error(global_thread_num, ep);
+                report_error(global_thread_num, std::current_exception());
                 return;
             }
             catch (std::exception const& e)
