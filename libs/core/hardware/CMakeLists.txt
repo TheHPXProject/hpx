@@ -8,6 +8,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 # Default location is $HPX_ROOT/libs/hardware/include
 set(hardware_headers
+    hpx/hardware/page_size.hpp
     hpx/hardware/timestamp/bgq.hpp
     hpx/hardware/timestamp/cuda.hpp
     hpx/hardware/timestamp/linux_generic.hpp
