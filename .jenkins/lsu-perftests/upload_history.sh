@@ -119,7 +119,7 @@ main_readme() {
     echo "The [heatmap](https://thehpxproject.github.io/hpx-performance/)" \
         "shows all measurements over all master commits on one page," \
         "colored by the change of their median time. It is built from" \
-        "\`timeline.csv\` after every push (\`heatmap/\` and" \
+        "\`timeline.csv\` whenever it changes (\`heatmap/\` and" \
         "\`.github/workflows/heatmap.yml\` of this repository)."
     echo
     echo "## Layout"
