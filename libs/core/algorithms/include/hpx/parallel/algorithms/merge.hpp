@@ -546,12 +546,16 @@ namespace hpx::parallel {
                     // Otherwise clang turns the selects below into
                     // first + flag, a lea on the loop-carried dependency, and
                     // such a lea takes 3 cycles instead of 1 on many x86 cores
-                    // when the pointer ends up in rbp or r13.
+                    // when the pointer ends up in rbp or r13. Constant
+                    // evaluation can't evaluate asm, so it skips them.
                     if constexpr (std::is_pointer_v<Iter1> &&
                         std::is_pointer_v<Iter2>)
                     {
-                        __asm__("" : "+r"(next1));
-                        __asm__("" : "+r"(next2));
+                        if (!std::is_constant_evaluated())
+                        {
+                            __asm__("" : "+r"(next1));
+                            __asm__("" : "+r"(next2));
+                        }
                     }
 
                     value_type1 val1 = *first1;
