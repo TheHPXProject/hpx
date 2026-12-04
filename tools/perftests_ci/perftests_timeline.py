@@ -6,8 +6,9 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-# Plots the performance of every benchmark over time from timeline.csv of the
-# performance data repository (see perftests_history.py and
+# Plots the performance of every benchmark over time from the time line of the
+# performance data repository (the directory timeline-csv/, split by month, or
+# a single file; see perftests_history.py and
 # .jenkins/lsu-perftests/upload_history.sh): one graph per benchmark, with
 # the median time of each of its measurements (one line per measurement and
 # executor) for every run, over the master commits in their order (labeled
@@ -56,7 +57,7 @@
 #
 # Usage: perftests_timeline.py [--threshold <percent>] [--window <runs>]
 #            [--runs <runs>] [--labels <commits>] [--arguments <file.csv>]
-#            <timeline.csv> <output directory>
+#            <time line directory or file> <output directory>
 
 import argparse
 import csv
@@ -65,6 +66,8 @@ import math
 import os
 import statistics
 import sys
+
+from perftests_history import read_timeline_rows
 
 import matplotlib
 matplotlib.use('Agg')
@@ -114,22 +117,21 @@ def read_timeline(path):
     # parent count, date, pull request)
     benchmarks = {}
     commits = {}
-    with open(path, newline='') as f:
-        for row in csv.DictReader(f):
-            try:
-                median = float(row['median'])
-                when = datetime.datetime.fromisoformat(row['commit_date'])
-                count = int(row['first_parent_count'])
-            except (KeyError, ValueError):
-                continue
-            commit = row['commit']
-            commits.setdefault(commit, (count, when,
-                row.get('pull_request', '')))
-            series = benchmarks.setdefault(row['benchmark'], {})
-            # Several nodes only get a line of their own if there are several
-            key = (row['name'], row['executor'], row['node'])
-            series.setdefault(key, []).append(
-                (commit, median, row.get('directory', '')))
+    for row in read_timeline_rows(path):
+        try:
+            median = float(row['median'])
+            when = datetime.datetime.fromisoformat(row['commit_date'])
+            count = int(row['first_parent_count'])
+        except (KeyError, ValueError):
+            continue
+        commit = row['commit']
+        commits.setdefault(commit, (count, when,
+            row.get('pull_request', '')))
+        series = benchmarks.setdefault(row['benchmark'], {})
+        # Several nodes only get a line of their own if there are several
+        key = (row['name'], row['executor'], row['node'])
+        series.setdefault(key, []).append(
+            (commit, median, row.get('directory', '')))
     return benchmarks, commits
 
 

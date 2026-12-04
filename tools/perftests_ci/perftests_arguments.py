@@ -19,8 +19,8 @@
 #   - the command line options the benchmark declares with
 #     program_options default values, overridden by those arguments.
 #
-# The runs and their benchmarks are taken from timeline.csv (see
-# perftests_history.py), the commits from a git repository of HPX that has
+# The runs and their benchmarks are taken from the time line (timeline-csv/,
+# split by month, or a single file, see perftests_history.py), the commits from a git repository of HPX that has
 # them (only the commits, trees and the few files read are needed). The CSV
 # has the columns of arguments.csv in the data repository: the settings of a
 # row hold from its commit (first_parent_count) on, until the next row of the
@@ -30,7 +30,7 @@
 # changes the settings gets a second row at the next run, with the settings
 # of before. The exit code is 1 if a commit could not be read.
 #
-# Usage: perftests_arguments.py <HPX git repository> <timeline.csv>
+# Usage: perftests_arguments.py <HPX git repository> <time line>
 #            [--known <arguments.csv>] [--run <directory>] [--no-header]
 #            [--output <file.csv>]
 #        perftests_arguments.py --header-only
@@ -40,6 +40,8 @@ import csv
 import re
 import subprocess
 import sys
+
+from perftests_history import read_timeline_rows
 
 # a row per benchmark and change of its settings: the settings hold from the
 # commit (first_parent_count) of the row on, until the next row of the
@@ -231,7 +233,7 @@ def main():
         description='arguments of the performance tests of the history')
     parser.add_argument('repository', nargs='?', help='git repository of HPX')
     parser.add_argument('timeline', nargs='?',
-        help='timeline.csv of the history')
+        help='time line of the history (directory split by month or file)')
     parser.add_argument('--header-only', action='store_true',
         help='only write the header of the CSV')
     parser.add_argument('--known', default=None,
@@ -246,23 +248,22 @@ def main():
             lineterminator='\n').writeheader()
         return 0
     if not args.repository or not args.timeline:
-        parser.error('the repository and timeline.csv are needed')
+        parser.error('the repository and the time line are needed')
 
     # the runs in the order of their commits, with their benchmarks, and the
     # commits of all runs of each benchmark
     runs = {}
     commits = {}
-    with open(args.timeline, newline='') as f:
-        for r in csv.DictReader(f):
-            commits.setdefault(r['benchmark'], {})[
-                int(r['first_parent_count'])] = r
-            if args.run and r['directory'] != args.run.rstrip('/'):
-                continue
-            run = runs.setdefault(r['directory'], {
-                'commit': r['commit'], 'pull_request': r['pull_request'],
-                'first_parent_count': int(r['first_parent_count']),
-                'run_started': r['run_started'], 'benchmarks': set()})
-            run['benchmarks'].add(r['benchmark'])
+    for r in read_timeline_rows(args.timeline):
+        commits.setdefault(r['benchmark'], {})[
+            int(r['first_parent_count'])] = r
+        if args.run and r['directory'] != args.run.rstrip('/'):
+            continue
+        run = runs.setdefault(r['directory'], {
+            'commit': r['commit'], 'pull_request': r['pull_request'],
+            'first_parent_count': int(r['first_parent_count']),
+            'run_started': r['run_started'], 'benchmarks': set()})
+        run['benchmarks'].add(r['benchmark'])
 
     # the changes known so far, by benchmark
     changes = {}

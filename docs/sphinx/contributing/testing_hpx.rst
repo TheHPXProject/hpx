@@ -92,10 +92,11 @@ medians, the comparison with the references (without the plots, which
 ``perftests_plot.py`` can draw again from the results), and the commit (hash,
 dates, pull request), when the benchmarks ran, the Jenkins build and the
 configuration in ``metadata.json``. ``runs.tsv`` lists all runs, and
-``timeline.csv`` the medians of all measurements of all runs, which the
-README of the repository shows as a graph per benchmark over time (drawn by
+``timeline-csv/`` the medians of all measurements of all runs, a file
+``<year>-<month>.csv`` per month of the commit dates, which the README of the
+repository shows as a graph per benchmark over time (drawn by
 ``tools/perftests_ci/perftests_timeline.py`` with every new run).
-``tools/perftests_ci/perftests_history.py`` rebuilds ``timeline.csv`` from the
+``tools/perftests_ci/perftests_history.py`` rebuilds them from the
 run directories of a clone of the repository, optionally for one node, one
 benchmark or a range of dates. ``arguments.csv`` lists the arguments the
 benchmarks ran with (threads, executions, and the values of their options),
