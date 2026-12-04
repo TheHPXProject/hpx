@@ -405,7 +405,7 @@ namespace hpx::traits {
         static constexpr std::size_t call(
             hpx::detail::action_invoker<Action> const&) noexcept
         {
-            return reinterpret_cast<std::size_t>(&Action::invoker);
+            return 0;
         }
     };
 
