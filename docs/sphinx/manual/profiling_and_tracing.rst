@@ -395,6 +395,12 @@ id that travels with it, and sends these messages:
    * * Message
      * Color
      * When
+   * * ``Parcel Created: id=<msb>:<lsb> to=L#<locality> thread=0x<thread>
+       action=<name>``
+     * orange
+     * A parcel was created for sending (its id was assigned), before it is
+       serialized. ``<thread>`` is the |hpx| thread that created it, or 0 if
+       |hpx| did not record it.
    * * ``Parcel Send: id=<msb>:<lsb> size=<bytes> to=L#<locality>``
      * blue
      * A parcel was sent.
@@ -408,6 +414,11 @@ id that travels with it, and sends these messages:
        parcel, or for parcels that were routed through AGAS. ``<thread>`` is
        the parent of the |hpx| thread that sent the parcel, or 0 if |hpx| did
        not record it.
+   * * ``Parcel Action Done: id=<msb>:<lsb>``
+     * teal
+     * The direct action of a received parcel has run. Direct actions run on
+       the thread that received the parcel, unless its stack is too small.
+       Other actions run as tasks of their own and have no such message.
 
 To follow a parcel, search for its id in the *Messages* window of the sending
 and of the receiving trace. Always use both halves of the id: the lower half
@@ -604,12 +615,16 @@ Tasks and markers use the ITT domain ``hpx``.
 * **Parcels**: the parcel layer records the events ``send_parcel``,
   ``recv_parcel`` and ``parcel_scheduled`` (see *Events* below). With
   :option:`HPX_WITH_PARCEL_PROFILING`\ ``=ON``, |hpx| also records a marker
-  for each parcel: ``parcel_send`` when its write completed, ``parcel_recv``
-  when it arrived, and ``parcel_scheduled`` when its action was put on the
-  scheduler later than the receive. Each marker has the parcel id as the
-  metadata ``parcel_id_msb`` and ``parcel_id_lsb``. ``parcel_send`` also has
-  ``size`` and ``target_locality``, ``parcel_recv`` has ``source_locality``,
-  and ``parcel_scheduled`` has ``source_locality`` and ``source_thread``. A
+  for each parcel: ``parcel_created`` when it was created for sending,
+  ``parcel_send`` when its write completed, ``parcel_recv`` when it arrived,
+  ``parcel_scheduled`` when its action was put on the scheduler later than the
+  receive, and ``parcel_action_done`` when its direct action has run. Each
+  marker has the parcel id as the metadata ``parcel_id_msb`` and
+  ``parcel_id_lsb``. ``parcel_created`` also has ``target_locality``,
+  ``parent_thread`` and the name of the action as the string ``action``,
+  ``parcel_send`` has ``size`` and ``target_locality``,
+  ``parcel_recv`` has ``source_locality``, and ``parcel_scheduled`` has
+  ``source_locality`` and ``source_thread``. A
   locality that is not known yet is left out. To follow a parcel, match the id
   of a ``parcel_send`` marker with a ``parcel_recv`` marker in the trace of the
   other locality, using both halves of the id.

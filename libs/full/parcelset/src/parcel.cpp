@@ -671,6 +671,17 @@ namespace hpx::parcelset::detail {
         action_->load_schedule(ar, HPX_MOVE(data_.dest_), p.first, p.second,
             num_thread, deferred_schedule);
 
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+        // a direct action has run inline, unless it was deferred
+        if (!deferred_schedule &&
+            action_->get_action_type() ==
+                hpx::actions::action_flavor::direct_action)
+        {
+            hpx::tracing::parcel_action_done(
+                data_.parcel_id_.get_msb(), data_.parcel_id_.get_lsb());
+        }
+#endif
+
         // a direct action that is deferred isn't scheduled yet
         return deferred_schedule ? loaded::kept : loaded::scheduled;
     }
@@ -713,6 +724,16 @@ namespace hpx::parcelset::detail {
         // continuation support, this is handled in the transfer action
         action_->schedule_thread(
             HPX_MOVE(data_.dest_), p.first, p.second, num_thread);
+
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+        // a direct action has run inline
+        if (action_->get_action_type() ==
+            hpx::actions::action_flavor::direct_action)
+        {
+            hpx::tracing::parcel_action_done(
+                data_.parcel_id_.get_msb(), data_.parcel_id_.get_lsb());
+        }
+#endif
         return false;
     }
 
