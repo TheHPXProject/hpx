@@ -11,10 +11,12 @@
 #if defined(HPX_HAVE_DATAPAR)
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/find.hpp>
 #include <hpx/parallel/datapar/handle_local_exceptions.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
+#include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/datapar/loop.hpp>
 #include <hpx/parallel/datapar/zip_iterator.hpp>
 #include <hpx/parallel/util/cancellation_token.hpp>
@@ -330,6 +332,13 @@ namespace hpx::parallel::detail {
                 typename std::iterator_traits<Iter1>::difference_type;
             difference_type diff = detail::distance(first2, last2);
             difference_type count = detail::distance(first1, last1);
+
+            // an empty or a too long sequence is not found
+            if (diff == 0 || diff > count)
+            {
+                return detail::advance_to_sentinel(first1, last1);
+            }
+
             util::cancellation_token<difference_type,
                 std::greater<difference_type>>
                 tok(-1);
@@ -393,12 +402,15 @@ namespace hpx::parallel::detail {
         sequential_find_end_t<ExPolicy>, Iter1 first1, Sent1 last1,
         Iter2 first2, Sent2 last2, Pred&& op, Proj1&& proj1, Proj2&& proj2)
     {
-        if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          hpx::util::zip_iterator<Iter1, Iter2>>::value)
+        using zip_iterator = hpx::util::zip_iterator<Iter1, Iter2>;
+        if constexpr (datapar_zip_predicate_applies<zip_iterator, Pred, Proj1,
+                          Proj2>())
         {
             return datapar_find_end_t<ExPolicy>::call(first1, last1, first2,
-                last2, HPX_FORWARD(Pred, op), HPX_FORWARD(Proj1, proj1),
-                HPX_FORWARD(Proj2, proj2));
+                last2,
+                datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
+                    HPX_FORWARD(Pred, op)),
+                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
         }
         else
         {
@@ -420,11 +432,14 @@ namespace hpx::parallel::detail {
         std::size_t base_idx, std::size_t part_size, std::size_t diff,
         Token& tok, Pred&& op, Proj1&& proj1, Proj2&& proj2)
     {
-        if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          hpx::util::zip_iterator<Iter1, Iter2>>::value)
+        using zip_iterator = hpx::util::zip_iterator<Iter1, Iter2>;
+        if constexpr (datapar_zip_predicate_applies<zip_iterator, Pred, Proj1,
+                          Proj2>())
         {
             return datapar_find_end_t<ExPolicy>::call(it, first2, base_idx,
-                part_size, diff, tok, HPX_FORWARD(Pred, op),
+                part_size, diff, tok,
+                datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
+                    HPX_FORWARD(Pred, op)),
                 HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
         }
         else
