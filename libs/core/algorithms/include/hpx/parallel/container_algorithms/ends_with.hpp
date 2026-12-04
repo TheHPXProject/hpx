@@ -397,13 +397,14 @@ namespace hpx::ranges {
             {
                 // A sized single-pass range may only support size before begin.
                 auto const distance1 = std::ranges::distance(rng1);
-                auto first1 =
-                    std::counted_iterator(std::ranges::begin(rng1), distance1);
 
                 if constexpr (std::ranges::sized_range<Rng2> &&
                     !std::ranges::forward_range<Rng2>)
                 {
+                    // Read both sizes before begin in case the ranges alias.
                     auto const distance2 = std::ranges::distance(rng2);
+                    auto first1 = std::counted_iterator(
+                        std::ranges::begin(rng1), distance1);
                     auto first2 = std::counted_iterator(
                         std::ranges::begin(rng2), distance2);
 
@@ -412,6 +413,8 @@ namespace hpx::ranges {
                 }
                 else
                 {
+                    auto first1 = std::counted_iterator(
+                        std::ranges::begin(rng1), distance1);
                     return call_ends_with(first1, std::default_sentinel,
                         hpx::util::begin(rng2), hpx::util::end(rng2));
                 }
