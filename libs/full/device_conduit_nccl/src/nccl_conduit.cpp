@@ -591,6 +591,9 @@ namespace hpx::parcelset::device_conduits {
                 stream = nullptr;
             }
             initializing = false;
+#else
+            // NCCL: the communicator is aborted below, nothing is deferred
+            (void) deferred;
 #endif
             device_guard const g(device);
             if (comm != nullptr)
