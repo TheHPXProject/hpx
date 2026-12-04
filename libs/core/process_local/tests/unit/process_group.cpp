@@ -196,7 +196,7 @@ namespace {
 
         auto const start = clock::now();
         HPX_TEST(!hpx::process::read_pipe(p.source, buffer, sizeof(buffer),
-            (std::chrono::milliseconds::min)())
+            (std::chrono::milliseconds::min) ())
                 .has_value());
         HPX_TEST(!hpx::process::read_pipe(
             p.source, buffer, sizeof(buffer), std::chrono::milliseconds(-1))
