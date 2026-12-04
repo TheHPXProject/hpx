@@ -965,6 +965,29 @@ namespace hpx::execution::experimental {
             return 0;
         }
 
+        // The smallest of the chunking costs this executor may get (see
+        // has_configured_chunking_costs_v): for a shared executor also those
+        // of the parallel_executor it runs its loops through while its
+        // shared instance is busy.
+        [[nodiscard]] static experimental::detail::chunking_cost_bounds query(
+            experimental::detail::get_chunking_cost_bounds_t) noexcept
+        {
+            auto const bounds =
+                experimental::detail::get_chunking_cost_bounds(experimental::
+                        detail::chunking_cost_executor::suspending_fork_join);
+            if constexpr (Shared)
+            {
+                return experimental::detail::min_chunking_cost_bounds(bounds,
+                    experimental::detail::get_chunking_cost_bounds(
+                        experimental::detail::chunking_cost_executor::
+                            parallel));
+            }
+            else
+            {
+                return bounds;
+            }
+        }
+
         // The minimal run time of a chunk and what more than one core costs
         // on this executor, for the number of its PUs
         // (hpx.task_size_chunk_size.suspending_fork_join, for the shared
@@ -1001,10 +1024,21 @@ namespace hpx::execution::experimental {
         // woken.
         [[nodiscard]] basic_suspending_fork_join_executor query(
             experimental::with_processing_units_count_t tag,
-            std::size_t const num_cores) const
+            std::size_t const num_cores) const&
         {
             auto exec = *this;
             exec.parallel_exec_ = tag(parallel_exec_, num_cores);
+            return exec;
+        }
+
+        // the same from an executor that isn't used anymore, without copying
+        // it (and the shared data)
+        [[nodiscard]] basic_suspending_fork_join_executor query(
+            experimental::with_processing_units_count_t tag,
+            std::size_t const num_cores) &&
+        {
+            basic_suspending_fork_join_executor exec(HPX_MOVE(*this));
+            exec.parallel_exec_ = tag(exec.parallel_exec_, num_cores);
             return exec;
         }
 
@@ -1019,6 +1053,18 @@ namespace hpx::execution::experimental {
             auto exec = *this;
             exec.parallel_exec_ = tag(parallel_exec_, first_core);
             return exec;
+        }
+
+        // the parameters choose the number of cores of a loop (see
+        // processing_units_count below), so they tell whether it runs on one
+        template <typename Parameters>
+            requires(hpx::executor_parameters<Parameters>)
+        [[nodiscard]] constexpr bool query(experimental::runs_on_one_core_t,
+            Parameters&& params, hpx::chrono::steady_duration const& iter_dur,
+            std::size_t num_tasks) const noexcept
+        {
+            return experimental::detail::parameters_runs_on_one_core(
+                params, *this, iter_dur, num_tasks);
         }
 
         template <typename Parameters>

@@ -46,11 +46,12 @@ namespace hpx::execution::experimental {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    // with_error: P3552 error yield value wrapper
+    // with_error: P3552 error yield value wrapper. co_yield with_error(e)
+    // completes the task with set_error(e), without throwing an exception.
     HPX_CXX_CORE_EXPORT template <typename Error>
     struct with_error
     {
-        using type = std::decay_t<Error>;
+        using type = std::remove_cvref_t<Error>;
         type error;
     };
 
@@ -733,8 +734,11 @@ namespace hpx::execution::experimental {
                 return hpx::noop_coroutine();
             }
 
+            // An array is owned by the with_error object, it must not be
+            // stored as a pointer (or a view) that outlives that object.
             template <typename Error>
-                requires valid_task_error<Error, error_types>
+                requires(!std::is_array_v<std::remove_cvref_t<Error>> &&
+                    valid_task_error<Error, error_types>)
             auto yield_value(with_error<Error> e) noexcept
             {
                 using target_error_t = matching_error_t<Error, error_types>;

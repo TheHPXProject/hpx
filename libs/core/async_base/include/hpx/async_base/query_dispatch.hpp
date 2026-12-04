@@ -13,13 +13,15 @@
 
 namespace hpx::execution::experimental {
 
-    template <typename Target, typename Tag, typename... Args>
+    HPX_CXX_CORE_EXPORT template <typename Target, typename Tag,
+        typename... Args>
     inline constexpr bool has_query_v =
         requires(Target&& target, Tag tag, Args&&... args) {
             HPX_FORWARD(Target, target).query(tag, HPX_FORWARD(Args, args)...);
         };
 
-    template <typename Target, typename Tag, typename... Args>
+    HPX_CXX_CORE_EXPORT template <typename Target, typename Tag,
+        typename... Args>
     using query_result_t = decltype(std::declval<Target>().query(
         std::declval<Tag>(), std::declval<Args>()...));
 
