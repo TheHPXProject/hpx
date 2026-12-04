@@ -37,11 +37,6 @@
 #include <string>
 #include <sys/param.h>
 
-// Fix for musl. Use linux/param.h for EXEC_PAGESIZE
-#ifdef __linux__
-#include <linux/param.h>
-#endif
-
 #if defined(HPX_HAVE_STACKOVERFLOW_DETECTION)
 
 #include <cstdlib>
@@ -308,9 +303,6 @@ namespace hpx::threads::coroutines::detail::lx {
     class x86_linux_context_impl : public x86_linux_context_impl_base
     {
     public:
-        static constexpr std::size_t const default_stack_size =
-            static_cast<std::size_t>(4) * EXEC_PAGESIZE;
-
         using context_impl_base = x86_linux_context_impl_base;
 
         // Create a context that on restore invokes Functor on a new stack. The
@@ -318,7 +310,8 @@ namespace hpx::threads::coroutines::detail::lx {
         // NOLINTNEXTLINE(bugprone-crtp-constructor-accessibility)
         explicit x86_linux_context_impl(std::ptrdiff_t stack_size = -1)
           : m_stack_size(stack_size == -1 ?
-                    static_cast<std::ptrdiff_t>(default_stack_size) :
+                    static_cast<std::ptrdiff_t>(
+                        4 * hpx::util::hardware::page_size()) :
                     stack_size)
           , m_stack(nullptr)
         {
@@ -329,12 +322,14 @@ namespace hpx::threads::coroutines::detail::lx {
             if (m_stack != nullptr)
                 return;
 
-            if (0 != (m_stack_size % EXEC_PAGESIZE))
+            auto const page =
+                static_cast<std::ptrdiff_t>(hpx::util::hardware::page_size());
+            if (0 != (m_stack_size % page))
             {
                 throw std::runtime_error(
                     hpx::util::format("stack size of {1} is not page "
                                       "aligned, page size is {2}",
-                        m_stack_size, EXEC_PAGESIZE));
+                        m_stack_size, page));
             }
 
             if (0 >= m_stack_size)
