@@ -16,8 +16,10 @@
 #include <hpx/modules/schedulers.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/thread.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -326,6 +328,153 @@ void test_concurrent_set_all_get()
     }
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// A tuner may change hpx.scheduler_policy.wake_one_max_size while the
+// scheduler runs: the threads created after its update are woken up for as
+// the new value says.
+std::atomic<std::uint32_t> wake_one_max_size_target{0};
+std::atomic<std::uint32_t> wake_one_max_size_applied{0};
+
+struct wake_size_tuner final : policies::scheduler_tuner
+{
+    void attach(policies::scheduler_tuning_parameters& parameters) override
+    {
+        id = parameters.find("hpx.scheduler_policy.wake_one_max_size");
+        HPX_TEST_NEQ(id, policies::scheduler_tuning_parameters::npos);
+    }
+
+    [[nodiscard]] std::chrono::milliseconds update_period() const override
+    {
+        return std::chrono::milliseconds(1);
+    }
+
+    void update(policies::scheduler_tuning_counters const&,
+        policies::scheduler_tuning_parameters& parameters) override
+    {
+        std::uint32_t const target = wake_one_max_size_target.load();
+        parameters.set_all(id, target);
+        wake_one_max_size_applied = parameters.get<std::uint32_t>(id);
+    }
+
+    std::size_t id = policies::scheduler_tuning_parameters::npos;
+};
+
+// let the tuner set the given size, wait until it has done so
+void apply_wake_one_max_size(hpx::threads::task_size const size)
+{
+    auto const value = static_cast<std::uint32_t>(size);
+    wake_one_max_size_target = value;
+    wake_one_max_size_applied = static_cast<std::uint32_t>(-1);
+
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (wake_one_max_size_applied.load() != value &&
+        std::chrono::steady_clock::now() < deadline)
+    {
+        hpx::this_thread::yield();
+    }
+    HPX_TEST_EQ(wake_one_max_size_applied.load(), value);
+}
+
+// the given counter of all workers and of the threads from outside the pool
+std::uint64_t total(policies::scheduler_tuning_counters const& counters,
+    policies::scheduler_counter const c)
+{
+    std::uint64_t sum =
+        counters.get(policies::scheduler_tuning_counters::external, c);
+    for (std::size_t w = 0; w != counters.num_workers(); ++w)
+    {
+        sum += counters.get(w, c);
+    }
+    return sum;
+}
+
+// the wake ups the rules decided (wake_one_max_size and smaller threads)
+std::uint64_t wake_decisions(policies::scheduler_tuning_counters const& c)
+{
+    using counter = policies::scheduler_counter;
+    return total(c, counter::wake_none) +
+        total(c, counter::wake_target_if_sleeping) +
+        total(c, counter::wake_one) + total(c, counter::wake_all);
+}
+
+constexpr std::size_t num_wake_tasks = 50;
+
+// create threads of the given size, and wait for them
+void create_sized(hpx::threads::task_size const size)
+{
+    std::atomic<std::size_t> done{0};
+    for (std::size_t i = 0; i != num_wake_tasks; ++i)
+    {
+        hpx::threads::thread_init_data data(
+            hpx::threads::make_thread_function_nullary([&done] { ++done; }),
+            "wake_one_max_size", hpx::threads::thread_priority::normal,
+            hpx::threads::thread_schedule_hint(size));
+        hpx::threads::register_work(data);
+    }
+    while (done.load() != num_wake_tasks)
+    {
+        hpx::this_thread::yield();
+    }
+}
+
+// the threads of the given size are woken up for by the rules (or by their
+// creator) after the tuner has set the given largest size
+void check_wake_one_max_size(policies::scheduler_base const& scheduler,
+    policies::scheduler_tuning_counters const& counters,
+    hpx::threads::task_size const max_size, hpx::threads::task_size const size)
+{
+    bool const by_rules = size != hpx::threads::task_size::unknown &&
+        max_size != hpx::threads::task_size::unknown && size <= max_size;
+    HPX_TEST_EQ(scheduler.wakes_up_for(size), by_rules);
+
+    using counter = policies::scheduler_counter;
+    std::uint64_t const decisions = wake_decisions(counters);
+    std::uint64_t const by_creator = total(counters, counter::wake_by_creator);
+
+    create_sized(size);
+
+    if (by_rules)
+    {
+        HPX_TEST_LTE(decisions + num_wake_tasks, wake_decisions(counters));
+    }
+    else
+    {
+        // other threads of the runtime are unsized, they don't count here
+        HPX_TEST_EQ(decisions, wake_decisions(counters));
+        HPX_TEST_LTE(by_creator + num_wake_tasks,
+            total(counters, counter::wake_by_creator));
+    }
+}
+
+int test_wake_one_max_size_runtime()
+{
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+    using hpx::threads::task_size;
+
+    auto const& scheduler =
+        *hpx::threads::get_self_id_data()->get_scheduler_base();
+    auto const* counters = scheduler.get_tuning_counters();
+    HPX_TEST(counters != nullptr);
+    if (counters == nullptr)
+        return hpx::local::finalize();
+
+    for (task_size const max_size : {task_size::unknown, task_size::small_,
+             task_size::large, task_size::nano, task_size::medium})
+    {
+        apply_wake_one_max_size(max_size);
+        for (task_size const size : {task_size::nano, task_size::small_,
+                 task_size::medium, task_size::large})
+        {
+            check_wake_one_max_size(scheduler, *counters, max_size, size);
+        }
+    }
+    // unsized threads are always woken up for by their creator
+    HPX_TEST(!scheduler.wakes_up_for(task_size::unknown));
+#endif
+    return hpx::local::finalize();
+}
+
 int main(int argc, char* argv[])
 {
     test_storage();
@@ -356,6 +505,20 @@ int main(int argc, char* argv[])
         use_tuned_scheduler(init_args);
         HPX_TEST_EQ(
             hpx::local::init(test_custom_tuner, argc, argv, init_args), 0);
+    }
+
+    {
+        policies::register_scheduler_tuner(
+            "wake_size", [](policies::scheduler_tuner_context const&) {
+                return std::make_unique<wake_size_tuner>();
+            });
+
+        hpx::local::init_params init_args;
+        init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler_tuner=wake_size"};
+        use_tuned_scheduler(init_args);
+        HPX_TEST_EQ(hpx::local::init(
+                        test_wake_one_max_size_runtime, argc, argv, init_args),
+            0);
     }
 
     return hpx::util::report_errors();

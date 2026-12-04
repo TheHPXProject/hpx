@@ -221,6 +221,18 @@ namespace hpx::threads::policies {
             return get<T>(0, id);
         }
 
+        /// The value of the given setting that holds for the whole pool,
+        /// for code that reads it directly (relaxed) without access to the
+        /// settings (see scheduler_base::wakes_up_for). It stays valid as
+        /// long as the settings do.
+        [[nodiscard]] std::atomic<tuning_value> const& value_of(
+            std::size_t id) const noexcept
+        {
+            HPX_ASSERT(id < infos_.size() && !infos_[id].per_worker);
+            // set_all keeps the values of all workers equal
+            return values_[0].data_[id];
+        }
+
         /// Change the given setting for the given worker, with a value of
         /// the type of the setting. The value is clamped to the range of the
         /// setting. If a NaN value is passed, the setting is set to its

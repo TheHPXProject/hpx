@@ -48,9 +48,7 @@ namespace hpx::threads::policies {
     ///
     /// The settings start with the values of init_parameter: those of the
     /// local priority queue scheduler and scheduling_policy_init_parameters,
-    /// which only this scheduler reads. The largest size of new threads that
-    /// wake up at most one worker (hpx.scheduler_policy.wake_one_max_size) is
-    /// taken once when the scheduler is created; a tuner can't change it yet.
+    /// which only this scheduler reads.
     HPX_CXX_CORE_EXPORT template <typename Mutex = std::mutex,
         typename PendingQueuing = lockfree_fifo,
         typename StagedQueuing = concurrentqueue_fifo,
@@ -87,7 +85,12 @@ namespace hpx::threads::policies {
             this->rules_.register_parameters(
                 this->thread_queue_init_, init.policy_init_);
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
-            this->wake_one_max_size_ = init.policy_init_.wake_one_max_size_;
+            // the tuner may change it while the scheduler runs
+            auto const& parameters = this->rules_.parameters();
+            std::size_t const wake_one_max_size =
+                parameters.find("hpx.scheduler_policy.wake_one_max_size");
+            HPX_ASSERT(wake_one_max_size != scheduler_tuning_parameters::npos);
+            this->set_wake_one_max_size(parameters.value_of(wake_one_max_size));
 #endif
             this->rules_.set_tuner(create_scheduler_tuner("static"));
         }
