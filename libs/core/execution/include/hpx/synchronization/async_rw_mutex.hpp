@@ -42,6 +42,7 @@ namespace hpx::experimental {
             hpx::detail::small_vector<
                 hpx::move_only_function<void(shared_state_ptr_type)>, 1>
                 continuations;
+            bool ready = false;
 
             async_rw_mutex_shared_state() = default;
 
@@ -75,21 +76,17 @@ namespace hpx::experimental {
                         }
                     }
 
-                    for (auto& continuation : continuations)
-                    {
-                        continuation(next_state);
-                    }
-                    continuations.clear();
-                    next_state.reset();
+                    auto* next = next_state.get();
+                    next->make_ready(HPX_MOVE(next_state));
                 }
             }
 
             ~async_rw_mutex_shared_state()
             {
-                // The last state does not have a next state. If this state has
-                // a next state it must always have continuations.
-                HPX_ASSERT((continuations.empty() && !next_state) ||
-                    (!continuations.empty() && next_state));
+                // Continuations are only queued while the state is not ready,
+                // and a state becomes ready before it can be destroyed (the
+                // previous state holds on to it until then).
+                HPX_ASSERT(continuations.empty());
 
                 // This state must always have either a value or an exception
                 // set by the time it is destructed. If there is no next state
@@ -121,11 +118,37 @@ namespace hpx::experimental {
                 next_state = HPX_MOVE(state);
             }
 
+            // Marks this state as ready, i.e. the previous access is done and
+            // the value (or exception) has been passed on to this state, and
+            // runs the continuations that were waiting for that.
+            void make_ready(shared_state_ptr_type self) noexcept
+            {
+                decltype(continuations) waiting;
+                {
+                    std::lock_guard<hpx::mutex> l(mtx);
+                    HPX_ASSERT(!ready);
+                    ready = true;
+                    waiting.swap(continuations);
+                }
+                for (auto& continuation : waiting)
+                {
+                    continuation(self);
+                }
+            }
+
+            // Queues the continuation if this state is not ready yet. Returns
+            // false (and leaves the continuation untouched) if the state is
+            // already ready, in which case the caller runs it directly.
             template <typename F>
-            void add_continuation(F&& continuation)
+            bool add_continuation_if_not_ready(F& continuation)
             {
                 std::lock_guard<hpx::mutex> l(mtx);
-                continuations.emplace_back(HPX_FORWARD(F, continuation));
+                if (ready)
+                {
+                    return false;
+                }
+                continuations.emplace_back(HPX_MOVE(continuation));
+                return true;
             }
         };
 
@@ -140,6 +163,7 @@ namespace hpx::experimental {
             hpx::detail::small_vector<
                 hpx::move_only_function<void(shared_state_ptr_type)>, 1>
                 continuations;
+            bool ready = false;
 
             async_rw_mutex_shared_state() = default;
 
@@ -154,20 +178,19 @@ namespace hpx::experimental {
 
             void release() noexcept
             {
-                for (auto& continuation : continuations)
+                if (HPX_LIKELY(next_state))
                 {
-                    continuation(next_state);
+                    auto* next = next_state.get();
+                    next->make_ready(HPX_MOVE(next_state));
                 }
-                continuations.clear();
-                next_state.reset();
             }
 
             ~async_rw_mutex_shared_state()
             {
-                // The last state does not have a next state. If this state has
-                // a next state it must always have continuations.
-                HPX_ASSERT((continuations.empty() && !next_state) ||
-                    (!continuations.empty() && next_state));
+                // Continuations are only queued while the state is not ready,
+                // and a state becomes ready before it can be destroyed (the
+                // previous state holds on to it until then).
+                HPX_ASSERT(continuations.empty());
 
                 release();
             }
@@ -180,11 +203,33 @@ namespace hpx::experimental {
                 next_state = HPX_MOVE(state);
             }
 
+            // See make_ready in the non-void state above.
+            void make_ready(shared_state_ptr_type self) noexcept
+            {
+                decltype(continuations) waiting;
+                {
+                    std::lock_guard<hpx::mutex> l(mtx);
+                    HPX_ASSERT(!ready);
+                    ready = true;
+                    waiting.swap(continuations);
+                }
+                for (auto& continuation : waiting)
+                {
+                    continuation(self);
+                }
+            }
+
+            // See add_continuation_if_not_ready in the non-void state above.
             template <typename F>
-            void add_continuation(F&& continuation)
+            bool add_continuation_if_not_ready(F& continuation)
             {
                 std::lock_guard<hpx::mutex> l(mtx);
-                continuations.emplace_back(HPX_FORWARD(F, continuation));
+                if (ready)
+                {
+                    return false;
+                }
+                continuations.emplace_back(HPX_MOVE(continuation));
+                return true;
             }
         };
 
@@ -367,26 +412,30 @@ namespace hpx::experimental {
 
     // Implementation details:
     //
-    // The async_rw_mutex protects access to a given resource using two
-    // reference counted shared states, the current and the previous state. Each
-    // shared state guards access to the next stage; when the shared state goes
-    // out of scope it triggers continuations for the next stage.
+    // The async_rw_mutex protects access to a given resource using a chain of
+    // reference counted shared states, one per access (consecutive read-only
+    // accesses share one state). Each shared state holds on to the state of
+    // the next access. When a shared state goes out of scope it passes the
+    // value on to the next state and marks that state as ready, which runs
+    // the continuations waiting on it.
     //
-    // When read-write access is required a sender is created which holds on to
-    // the newly created shared state for the read-write access and the previous
-    // state. When the sender is connected to a receiver, a callback is added to
-    // the previous shared state's destructor. The callback holds the new state,
-    // and passes a wrapper holding the shared state to set_value. Once the
-    // receiver which receives the wrapper has let the wrapper go out of scope
-    // (and all other references to the shared state are out of scope), the new
-    // shared state will again trigger its continuations.
+    // A sender only holds on to the shared state of its own access. When the
+    // sender is started it adds a continuation to that state, or runs it right
+    // away if the state is already ready. The continuation passes a wrapper
+    // holding the shared state to set_value. Once the receiver has let the
+    // wrapper go out of scope (and all other references to the shared state
+    // are out of scope), the next state is made ready.
     //
-    // When read-only access is required and the previous access was read-only
-    // the procedure is the same as for read-write access. When read-only access
-    // follows a previous read-only access the shared state is reused between
-    // all consecutive read-only accesses, such that multiple read-only accesses
-    // can run concurrently, and the next access (which must be read-write) is
-    // triggered once all instances of that shared state have gone out of scope.
+    // When read-only access follows a previous read-only access the shared
+    // state is reused between all consecutive read-only accesses, such that
+    // multiple read-only accesses can run concurrently, and the next access
+    // (which must be read-write) is triggered once all instances of that
+    // shared state have gone out of scope.
+    //
+    // The mutex itself only keeps the state of the latest access. It does not
+    // keep earlier states alive, so an access can run without a later access
+    // being requested. A sender that is dropped without being started simply
+    // releases its reference.
     //
     // The protected value is moved from state to state and is released when the
     // last shared state is destroyed.
@@ -425,47 +474,48 @@ namespace hpx::experimental {
 
         sender<detail::async_rw_mutex_access_type::read> read()
         {
+            // Consecutive read accesses share the same state, so a new state
+            // is only needed after a read-write access.
             if (prev_access == detail::async_rw_mutex_access_type::readwrite)
             {
-                prev_state = HPX_MOVE(state);
-                state = std::allocate_shared<shared_state_type, allocator_type>(
-                    alloc);
+                new_state();
                 prev_access = detail::async_rw_mutex_access_type::read;
-
-                // Only the first access has no previous shared state. When
-                // there is a previous state we set the next state so that the
-                // value can be passed from the previous state to the next
-                // state.
-                if (HPX_LIKELY(prev_state))
-                {
-                    prev_state->set_next_state(state);
-                }
             }
-            return {prev_state, state};
+            return {state};
         }
 
         sender<detail::async_rw_mutex_access_type::readwrite> readwrite()
         {
-            prev_state = HPX_MOVE(state);
+            new_state();
+            prev_access = detail::async_rw_mutex_access_type::readwrite;
+            return {state};
+        }
+
+    private:
+        // Creates the state for the next access. The previous state makes it
+        // ready once the previous access is done. The mutex does not keep the
+        // previous state alive, only the senders and accesses using it do.
+        void new_state()
+        {
+            auto prev_state = HPX_MOVE(state);
             state =
                 std::allocate_shared<shared_state_type, allocator_type>(alloc);
-            prev_access = detail::async_rw_mutex_access_type::readwrite;
 
-            // Only the first access has no previous shared state. When there is
-            // a previous state we set the next state so that the value can be
-            // passed from the previous state to the next state.
+            // Only the first access has no previous shared state, so it is
+            // ready right away.
             if (HPX_LIKELY(prev_state))
             {
                 prev_state->set_next_state(state);
             }
-            return {HPX_MOVE(prev_state), state};
+            else
+            {
+                state->make_ready(nullptr);
+            }
         }
 
-    private:
         template <detail::async_rw_mutex_access_type AccessType>
         struct sender
         {
-            shared_state_ptr_type prev_state;
             shared_state_ptr_type state;
 
             using access_type =
@@ -510,14 +560,11 @@ namespace hpx::experimental {
             struct operation_state
             {
                 std::decay_t<R> r;
-                shared_state_ptr_type prev_state;
                 shared_state_ptr_type state;
 
                 template <typename R_>
-                operation_state(R_&& r, shared_state_ptr_type prev_state,
-                    shared_state_ptr_type state)
+                operation_state(R_&& r, shared_state_ptr_type state)
                   : r(HPX_FORWARD(R_, r))
-                  , prev_state(HPX_MOVE(prev_state))
                   , state(HPX_MOVE(state))
                 {
                 }
@@ -547,20 +594,16 @@ namespace hpx::experimental {
                             }
                         };
 
-                    if (prev_state)
+                    // The continuation may run on another thread as soon as it
+                    // is queued, and that may end the lifetime of this
+                    // operation state, so we don't touch any members after
+                    // queueing it.
+                    auto s = HPX_MOVE(state);
+                    if (!s->add_continuation_if_not_ready(continuation))
                     {
-                        prev_state->add_continuation(HPX_MOVE(continuation));
-
-                        // We release prev_state here to allow continuations to
-                        // run. The operation state may otherwise keep it alive
-                        // longer than needed.
-                        prev_state.reset();
-                    }
-                    else
-                    {
-                        // There is no previous state on the first access. We
-                        // can immediately trigger the continuation.
-                        continuation(HPX_MOVE(state));
+                        // The previous access is already done (or there was
+                        // none). We can trigger the continuation right away.
+                        continuation(HPX_MOVE(s));
                     }
                 }
             };
@@ -568,8 +611,7 @@ namespace hpx::experimental {
             template <typename R>
             auto connect(R&& r) &&
             {
-                return operation_state<R>{
-                    HPX_FORWARD(R, r), HPX_MOVE(prev_state), HPX_MOVE(state)};
+                return operation_state<R>{HPX_FORWARD(R, r), HPX_MOVE(state)};
             }
         };
 
@@ -578,7 +620,6 @@ namespace hpx::experimental {
         detail::async_rw_mutex_access_type prev_access =
             detail::async_rw_mutex_access_type::readwrite;
 
-        shared_state_ptr_type prev_state;
         shared_state_ptr_type state;
     };
 
@@ -627,40 +668,36 @@ namespace hpx::experimental {
 
         sender<detail::async_rw_mutex_access_type::read> read()
         {
+            // Consecutive read accesses share the same state, so a new state
+            // is only needed after a read-write access.
             if (prev_access == detail::async_rw_mutex_access_type::readwrite)
             {
-                prev_state = HPX_MOVE(state);
-                state = std::allocate_shared<shared_state_type, allocator_type>(
-                    alloc);
+                new_state();
                 prev_access = detail::async_rw_mutex_access_type::read;
-
-                // Only the first access has no previous shared state. When
-                // there is a previous state we set the next state so that the
-                // value can be passed from the previous state to the next
-                // state. When there is no previous state we need to move the
-                // value to the first state.
-                if (HPX_LIKELY(prev_state))
-                {
-                    prev_state->set_next_state(state);
-                }
-                else
-                {
-                    move_value_to_first_state();
-                }
             }
-            return {prev_state, state};
+            return {state};
         }
 
         sender<detail::async_rw_mutex_access_type::readwrite> readwrite()
         {
-            prev_state = HPX_MOVE(state);
+            new_state();
+            prev_access = detail::async_rw_mutex_access_type::readwrite;
+            return {state};
+        }
+
+    private:
+        // Creates the state for the next access. The previous state passes the
+        // value on and makes the new state ready once the previous access is
+        // done. The mutex does not keep the previous state alive, only the
+        // senders and accesses using it do.
+        void new_state()
+        {
+            auto prev_state = HPX_MOVE(state);
             state =
                 std::allocate_shared<shared_state_type, allocator_type>(alloc);
 
-            // Only the first access has no previous shared state. When there is
-            // a previous state we set the next state so that the value can be
-            // passed from the previous state to the next state. When there is
-            // no previous state we need to move the value to the first state.
+            // Only the first access has no previous shared state. It gets the
+            // value directly and is ready right away.
             if (HPX_LIKELY(prev_state))    //-V1051
             {
                 prev_state->set_next_state(state);
@@ -668,12 +705,10 @@ namespace hpx::experimental {
             else
             {
                 move_value_to_first_state();
+                state->make_ready(nullptr);
             }
-            prev_access = detail::async_rw_mutex_access_type::readwrite;
-            return {HPX_MOVE(prev_state), state};
         }
 
-    private:
         // The first access moves the value into its shared state. If that
         // throws, the state is dropped (with the exception, as a shared state
         // must hold a value or an exception when it is destroyed) and the
@@ -701,7 +736,6 @@ namespace hpx::experimental {
         template <detail::async_rw_mutex_access_type AccessType>
         struct sender
         {
-            shared_state_ptr_type prev_state;
             shared_state_ptr_type state;
 
             using access_type =
@@ -747,14 +781,11 @@ namespace hpx::experimental {
             struct operation_state
             {
                 std::decay_t<R> r;
-                shared_state_ptr_type prev_state;
                 shared_state_ptr_type state;
 
                 template <typename R_>
-                operation_state(R_&& r, shared_state_ptr_type prev_state,
-                    shared_state_ptr_type state)
+                operation_state(R_&& r, shared_state_ptr_type state)
                   : r(HPX_FORWARD(R_, r))
-                  , prev_state(HPX_MOVE(prev_state))
                   , state(HPX_MOVE(state))
                 {
                 }
@@ -794,19 +825,16 @@ namespace hpx::experimental {
                             }
                         };
 
-                    if (prev_state)
+                    // The continuation may run on another thread as soon as it
+                    // is queued, and that may end the lifetime of this
+                    // operation state, so we don't touch any members after
+                    // queueing it.
+                    auto s = HPX_MOVE(state);
+                    if (!s->add_continuation_if_not_ready(continuation))
                     {
-                        prev_state->add_continuation(HPX_MOVE(continuation));
-                        // We release prev_state here to allow continuations to
-                        // run. The operation state may otherwise keep it alive
-                        // longer than needed.
-                        prev_state.reset();
-                    }
-                    else
-                    {
-                        // There is no previous state on the first access. We
-                        // can immediately trigger the continuation.
-                        continuation(HPX_MOVE(state));
+                        // The previous access is already done (or there was
+                        // none). We can trigger the continuation right away.
+                        continuation(HPX_MOVE(s));
                     }
                 }
             };
@@ -814,8 +842,7 @@ namespace hpx::experimental {
             template <typename R>
             auto connect(R&& r) &&
             {
-                return operation_state<R>{
-                    HPX_FORWARD(R, r), HPX_MOVE(prev_state), HPX_MOVE(state)};
+                return operation_state<R>{HPX_FORWARD(R, r), HPX_MOVE(state)};
             }
         };
 
@@ -825,7 +852,6 @@ namespace hpx::experimental {
         detail::async_rw_mutex_access_type prev_access =
             detail::async_rw_mutex_access_type::readwrite;
 
-        shared_state_ptr_type prev_state;
         shared_state_ptr_type state;
     };
 }    // namespace hpx::experimental

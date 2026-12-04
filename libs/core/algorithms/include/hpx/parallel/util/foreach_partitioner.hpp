@@ -35,10 +35,12 @@
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {
 
+    // Takes the policy by value: its executor is rebound to the cores the
+    // shape gets.
     HPX_CXX_CORE_EXPORT template <typename ChunkResult, typename ExPolicy,
         typename FwdIter, typename F, typename ReShape>
-    auto foreach_partition(ExPolicy policy, FwdIter first, std::size_t count,
-        F&& f, ReShape&& reshape)
+    auto foreach_partition_shaped(ExPolicy policy, FwdIter first,
+        std::size_t count, F&& f, ReShape&& reshape)
     {
         using Result = partitioner_result_t<ChunkResult>;
 
@@ -153,6 +155,40 @@ namespace hpx::parallel::util::detail {
 
             return std::make_pair(HPX_MOVE(inititems), HPX_MOVE(workitems));
         }
+    }
+
+    // A synchronous loop that runs on one core, as one chunk, runs through
+    // the executor's sync_execute on the policy it is given, which needs
+    // neither a copy of it nor its executor rebound to the core (see
+    // get_one_core_shape_idx). Other loops get their shape on a copy of the
+    // policy.
+    HPX_CXX_CORE_EXPORT template <typename ChunkResult, typename ExPolicy,
+        typename FwdIter, typename F, typename ReShape>
+    auto foreach_partition(ExPolicy&& policy, FwdIter first, std::size_t count,
+        F&& f, ReShape&& reshape)
+    {
+        using policy_type = std::decay_t<ExPolicy>;
+        using Result = partitioner_result_t<ChunkResult>;
+
+        if constexpr (may_run_on_one_core_v<policy_type, Result>)
+        {
+            if (auto shape =
+                    detail::get_one_core_shape_idx(policy, f, first, count))
+            {
+                std::size_t const iterations = detail::iterations_per_chunk(
+                    count, *shape,
+                    detail::elements_per_task_size<policy_type, FwdIter>(f));
+                auto&& reshaped = reshape(HPX_MOVE(*shape), std::size_t(1));
+                return execution::sync_execute(policy.executor(),
+                    partitioner_iteration<Result, F>{
+                        HPX_FORWARD(F, f), iterations},
+                    *std::begin(HPX_MOVE(reshaped)));
+            }
+        }
+
+        return foreach_partition_shaped<ChunkResult>(
+            policy_type(HPX_FORWARD(ExPolicy, policy)), first, count,
+            HPX_FORWARD(F, f), HPX_FORWARD(ReShape, reshape));
     }
 
     ///////////////////////////////////////////////////////////////////////

@@ -145,44 +145,37 @@ namespace hpx::execution::experimental {
             hpx::chrono::steady_duration const& iteration_duration,
             std::size_t const count) const
         {
-            std::size_t const available_pus =
-                hpx::execution::experimental::processing_units_count(
-                    exec, iteration_duration, count);
-
             if (!iteration_duration)
             {
-                return available_pus;
+                return hpx::execution::experimental::processing_units_count(
+                    exec, iteration_duration, count);
             }
             // in picoseconds: an iteration may run for less than a
             // nanosecond
             auto const per_iteration = iteration_duration.as_picoseconds();
+            double const work = work_of(iteration_duration, count);
 
-            // the loop's time on one core in picoseconds (in double, which
-            // doesn't overflow)
-            double const work = static_cast<double>(per_iteration.count()) *
-                static_cast<double>(count);
-
-            // what more than one core costs on this executor, in
-            // picoseconds
+            // what more than one core costs on this executor; a loop too
+            // short for a second core runs on the calling thread, without
+            // asking the executor for its cores
             auto const costs =
                 hpx::execution::experimental::get_chunking_costs(exec);
-            double const core_cost =
-                static_cast<double>(costs.core_cost.count()) * 1000.0;
-            double const start_cost =
-                static_cast<double>(costs.start_cost.count()) * 1000.0;
-
-            // a loop shorter than what starting the cores costs runs on the
-            // calling thread
-            if (start_cost > 0.0 && work < start_cost)
+            if (work < single_core_work(costs))
             {
                 return 1;
             }
+
+            std::size_t const available_pus =
+                hpx::execution::experimental::processing_units_count(
+                    exec, iteration_duration, count);
 
             // with a cost per core: the cores that make the loop shortest if
             // each costs that much, the square root of the loop's time on
             // one core over the cost
             std::size_t const max_cores =
                 (std::max) (available_pus, std::size_t(1));
+            double const core_cost =
+                static_cast<double>(costs.core_cost.count()) * 1000.0;
             if (core_cost > 0.0)
             {
                 double const cores = std::sqrt(work / core_cost);
@@ -202,6 +195,56 @@ namespace hpx::execution::experimental {
             std::size_t const cores =
                 iterations_per_core == 0 ? count : count / iterations_per_core;
             return std::clamp(cores, std::size_t(1), max_cores);
+        }
+
+        // Whether processing_units_count returns 1 for a loop of count
+        // iterations of the given run time on the executor (see
+        // hpx::execution::experimental::runs_on_one_core): the loop is too
+        // short for a second core with the executor's costs. For an executor
+        // whose costs are configured ones (see has_configured_chunking_costs_v)
+        // that is told without asking it for them, from the smallest costs it
+        // may get: with the smallest cost of a core if it may get one, and
+        // without a cost of a core if it may get none (without a minimal run
+        // time of a chunk and a number of chunks per core of its own, a time
+        // computed with the costs). Other executors are asked for their costs
+        // (get_chunking_costs, the defaults for an executor that has none of
+        // its own).
+        template <typename Executor>
+        bool runs_on_one_core(Executor const& exec,
+            hpx::chrono::steady_duration const& iteration_duration,
+            std::size_t const count) const noexcept
+        {
+            if (!iteration_duration)
+            {
+                return false;
+            }
+            double const work = work_of(iteration_duration, count);
+
+            if constexpr (detail::has_configured_chunking_costs_v<Executor>)
+            {
+                auto const bounds = detail::get_chunking_cost_bounds(exec);
+                if (min_chunk_time_ < duration::zero() && chunks_per_core_ == 0)
+                {
+                    return work < bounds.single_core_work;
+                }
+
+                if (bounds.core_cost.count() > 0 &&
+                    !(work < single_core_work({bounds.min_chunk_time,
+                                 bounds.core_cost, bounds.start_cost})))
+                {
+                    return false;
+                }
+                return !bounds.without_core_cost ||
+                    work < single_core_work({bounds.min_chunk_time,
+                               std::chrono::nanoseconds(0), bounds.start_cost});
+            }
+            else
+            {
+                // the first test of processing_units_count
+                return work <
+                    single_core_work(
+                        hpx::execution::experimental::get_chunking_costs(exec));
+            }
         }
 
         // chunks_per_core chunks per core, none shorter than min_chunk_time.
@@ -243,6 +286,40 @@ namespace hpx::execution::experimental {
 
     private:
         /// \cond NOINTERNAL
+        // the loop's time on one core in picoseconds (in double, which
+        // doesn't overflow): an iteration may run for less than a nanosecond
+        static constexpr double work_of(
+            hpx::chrono::steady_duration const& iteration_duration,
+            std::size_t const count) noexcept
+        {
+            return static_cast<double>(
+                       iteration_duration.as_picoseconds().count()) *
+                static_cast<double>(count);
+        }
+
+        // The time of a loop on one core in picoseconds below which it runs
+        // on one core with the given costs (see processing_units_count): the
+        // start cost, and what a second core needs, with a cost of a core 4
+        // times that (fewer than two cores, the square root of the time over
+        // the cost), else chunks_per_core chunks of the minimal run time (a
+        // single core's iterations).
+        double single_core_work(chunking_costs const& costs) const noexcept
+        {
+            double const start_cost =
+                static_cast<double>(costs.start_cost.count()) * 1000.0;
+            if (costs.core_cost.count() > 0)
+            {
+                return (std::max) (start_cost,
+                    4.0 * static_cast<double>(costs.core_cost.count()) *
+                        1000.0);
+            }
+            auto const [min_chunk_time, chunks_per_core] =
+                get_values(costs.min_chunk_time);
+            return (std::max) (start_cost,
+                static_cast<double>(to_picoseconds(min_chunk_time).count()) *
+                    static_cast<double>(chunks_per_core));
+        }
+
         using duration = hpx::chrono::steady_clock::duration;
         using rep = duration::rep;
         using ps_rep = hpx::chrono::picoseconds::rep;
