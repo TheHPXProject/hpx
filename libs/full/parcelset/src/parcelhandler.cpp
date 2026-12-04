@@ -1425,6 +1425,12 @@ namespace hpx::parcelset {
     bool parcelhandler::initialize_parcel(parcel& p)
     {
         init_parcel(p);
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+        hpx::tracing::parcel_created(p.parcel_id().get_msb(),
+            p.parcel_id().get_lsb(), p.get_action_name(),
+            p.destination_locality_id(),
+            reinterpret_cast<std::uint64_t>(p.get_parent_thread_id().get()));
+#endif
 
         naming::address& addr = p.addr();
         return addr || agas::resolve_local(p.destination(), addr);

@@ -148,12 +148,13 @@ std::size_t bulk(std::vector<char> const& data)
 HPX_PLAIN_ACTION(bulk)
 
 // Parcel ids, as msb/lsb pairs, of this locality's markers named 'name' whose
-// peer locality (target of a send, source otherwise) is 'peer'.
+// peer locality (target of a send or creation, source otherwise) is 'peer'.
 std::vector<std::uint64_t> parcel_ids(
     std::string const& name, std::uint32_t peer)
 {
-    char const* key =
-        name == "parcel_send" ? "target_locality" : "source_locality";
+    char const* key = name == "parcel_send" || name == "parcel_created" ?
+        "target_locality" :
+        "source_locality";
     std::vector<std::uint64_t> ids;
     for (auto const& m : parcel_markers())
     {
@@ -206,6 +207,16 @@ std::string check_markers()
         if (m.name == "parcel_scheduled" &&
             m.metadata.count("source_thread") == 0)
             errors += m.name + ": source thread missing\n";
+        if (m.name == "parcel_created" &&
+            m.metadata.count("parent_thread") == 0)
+            errors += m.name + ": parent thread missing\n";
+        if (m.name == "parcel_created")
+        {
+            // the recorded value is the length of the name
+            auto const it = m.metadata.find("action");
+            if (it == m.metadata.end() || it->second == 0)
+                errors += m.name + ": action name missing\n";
+        }
     }
     return errors;
 }
@@ -272,6 +283,26 @@ int hpx_main()
         hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     HPX_TEST_EQ(missing, std::size_t(0));
+
+    // A parcel is created before it is sent, so every received one has a
+    // creation marker here.
+    id_set const created = to_set(parcel_ids("parcel_created", peer_id));
+    for (auto const& id : received_set)
+        HPX_TEST_EQ(created.count(id), std::size_t(1));
+
+    // This holds for everything a locality sends, also for the parcels of the
+    // startup, which do not go through the parcelhandler.
+    id_set const sent_here = to_set(parcel_ids("parcel_send", peer_id));
+    id_set const created_here = to_set(parcel_ids("parcel_created", peer_id));
+    for (auto const& id : sent_here)
+        HPX_TEST_EQ(created_here.count(id), std::size_t(1));
+
+    std::vector<std::uint64_t> const sent_peer =
+        parcel_ids_action()(peer, "parcel_send", here_id);
+    id_set const created_peer =
+        to_set(parcel_ids_action()(peer, "parcel_created", here_id));
+    for (auto const& id : to_set(sent_peer))
+        HPX_TEST_EQ(created_peer.count(id), std::size_t(1));
 
     std::string const local_errors = check_markers();
     HPX_TEST_MSG(local_errors.empty(), local_errors.c_str());
