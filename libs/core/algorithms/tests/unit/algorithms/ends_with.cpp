@@ -233,6 +233,10 @@ void test_ends_with_iterator_constraints()
     sized_stream_range sized_suffix_range{&sized_range_suffix_stream, 1};
     HPX_TEST(hpx::ranges::ends_with(sized_first, sized_suffix_range));
 
+    std::istringstream empty_stream;
+    sized_stream_range empty_range{&empty_stream, 0};
+    HPX_TEST(hpx::ranges::ends_with(empty_range, empty_range));
+
     std::istringstream mixed_range_suffix_stream("3");
     sized_stream_range mixed_suffix_range{&mixed_range_suffix_stream, 1};
     HPX_TEST(hpx::ranges::ends_with(values_range, mixed_suffix_range));
