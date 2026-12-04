@@ -17,6 +17,7 @@
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/is_heap.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
+#include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/cancellation_token.hpp>
 
 #include <cstddef>
@@ -26,47 +27,6 @@
 #include <utility>
 
 namespace hpx::parallel::detail {
-
-    template <typename Comp>
-    struct is_known_pack_comparator : std::false_type
-    {
-    };
-
-    template <>
-    struct is_known_pack_comparator<std::less<void>> : std::true_type
-    {
-    };
-
-    template <>
-    struct is_known_pack_comparator<std::greater<void>> : std::true_type
-    {
-    };
-
-    template <>
-    struct is_known_pack_comparator<hpx::parallel::detail::less>
-      : std::true_type
-    {
-    };
-
-    template <>
-    struct is_known_pack_comparator<hpx::parallel::detail::greater>
-      : std::true_type
-    {
-    };
-
-    template <>
-    struct is_known_pack_comparator<std::ranges::less> : std::true_type
-    {
-    };
-
-    template <>
-    struct is_known_pack_comparator<std::ranges::greater> : std::true_type
-    {
-    };
-
-    template <typename Comp>
-    inline constexpr bool is_known_pack_comparator_v =
-        is_known_pack_comparator<std::decay_t<Comp>>::value;
 
     template <bool Known, typename Comp, typename Proj, typename Vector>
     struct is_heap_datapar_compatible_impl : std::false_type
@@ -87,20 +47,21 @@ namespace hpx::parallel::detail {
         };
     };
 
-    template <typename Comp, typename Proj>
+    template <typename Comp, typename Proj, typename T>
     inline constexpr bool is_heap_datapar_compatible_types_v =
-        is_known_pack_comparator_v<Comp> &&
-        std::is_same_v<std::decay_t<Proj>, hpx::identity>;
+        datapar_order_v<Comp, T> != datapar_order::none &&
+        datapar_identity_v<Proj>;
 
-    template <typename Comp, typename Proj, typename Vector>
+    template <typename Comp, typename Proj, typename T, typename Vector>
     inline constexpr bool is_heap_datapar_compatible_impl_v =
         is_heap_datapar_compatible_impl<
-            is_heap_datapar_compatible_types_v<Comp, Proj>, Comp, Proj,
+            is_heap_datapar_compatible_types_v<Comp, Proj, T>, Comp, Proj,
             Vector>::value;
 
-    HPX_CXX_CORE_EXPORT template <typename Comp, typename Proj, typename Vector>
+    HPX_CXX_CORE_EXPORT template <typename Comp, typename Proj, typename T,
+        typename Vector>
     inline constexpr bool is_heap_datapar_compatible_v =
-        is_heap_datapar_compatible_impl_v<Comp, Proj, Vector>;
+        is_heap_datapar_compatible_impl_v<Comp, Proj, T, Vector>;
 
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
@@ -134,7 +95,8 @@ namespace hpx::parallel::detail {
 
                 constexpr bool can_vectorize = (num_lanes > 1) &&
                     (num_lanes % 2 == 0) &&
-                    is_heap_datapar_compatible_v<Comp, Proj, vector_type>;
+                    is_heap_datapar_compatible_v<Comp, Proj, value_type,
+                        vector_type>;
 
                 if constexpr (!can_vectorize)
                 {
@@ -252,7 +214,8 @@ namespace hpx::parallel::detail {
 
                 constexpr bool can_vectorize = (num_lanes > 1) &&
                     (num_lanes % 2 == 0) &&
-                    is_heap_datapar_compatible_v<Comp, Proj, vector_type>;
+                    is_heap_datapar_compatible_v<Comp, Proj, value_type,
+                        vector_type>;
 
                 if constexpr (!can_vectorize)
                 {

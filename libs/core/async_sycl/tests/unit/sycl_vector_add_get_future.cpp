@@ -154,10 +154,7 @@ void VectorAdd(sycl::queue& q, std::vector<size_t> const& a_vector,
 
 int hpx_main(int, char*[])
 {
-    // Enable polling for the future
-    hpx::sycl::experimental::detail::register_polling(
-        hpx::resource::get_thread_pool(0));
-    std::cout << "SYCL Future polling enabled!\n";
+    // polling for the futures is enabled automatically
 
     // Sanity Test 0: Kind of superfluous check, but without that macro defined
     // event polling won't work. Might as well make sure...
@@ -197,10 +194,6 @@ int hpx_main(int, char*[])
     static_assert(vector_size >= 6, "vector_size unreasonably small");
     print_vector_results(a, b, add_parallel);
 
-    // Cleanup
-    std::cout << "Disabling SYCL future polling.\n";
-    hpx::sycl::experimental::detail::unregister_polling(
-        hpx::resource::get_thread_pool(0));
     return hpx::finalize();
 }
 

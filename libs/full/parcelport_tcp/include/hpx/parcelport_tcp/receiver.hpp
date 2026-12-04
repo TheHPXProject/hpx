@@ -332,6 +332,18 @@ namespace hpx::parcelset::policies::tcp {
                             buffer_.transmission_chunks_[zero_copy_chunks++]
                                 .second);
 
+                        // A failed decode leaves this address null. Reading it
+                        // is undefined, so close the connection instead.
+                        if (chunk_size != 0 && c.data() == nullptr)
+                        {
+                            handler(::asio::error::make_error_code(
+                                ::asio::error::fault));
+                            --operation_in_flight_;
+                            buffer_ = parcel_buffer_type();
+                            parcels_.clear();
+                            return;
+                        }
+
                         HPX_ASSERT_MSG(
                             c.data() != nullptr && c.size() == chunk_size,
                             "zero-copy chunk buffers should have been "

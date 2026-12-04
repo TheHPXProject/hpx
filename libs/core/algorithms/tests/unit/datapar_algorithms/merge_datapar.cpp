@@ -202,6 +202,14 @@ void test_merge_fallbacks(ExPolicy const& policy)
             make_input<int>(777, 0, 100, comp), comp);
     }
 
+    // a comparator of another type: it converts the values first, which
+    // changes their order (negative values come after the positive ones)
+    {
+        auto comp = std::less<unsigned>();
+        test_merge_inputs(policy, make_input<int>(1000, -50, 100, comp),
+            make_input<int>(777, -50, 100, comp), comp);
+    }
+
     // a projection: equal keys of different elements keep their order
     {
         auto proj = [](int x) { return x < 0 ? -x : x; };
@@ -240,6 +248,26 @@ void test_merge_fallbacks(ExPolicy const& policy)
         });
         HPX_TEST(std::equal(dest.begin(), dest.end(), expected.begin()));
     }
+
+    // volatile elements: the kernel can't load and store them as packs
+    {
+        std::vector<int> v1 = make_input<int>(1000, 0, 100, std::less<>());
+        std::vector<int> v2 = make_input<int>(777, 0, 100, std::less<>());
+
+        std::vector<int> expected(v1.size() + v2.size());
+        std::merge(
+            v1.begin(), v1.end(), v2.begin(), v2.end(), expected.begin());
+
+        std::vector<int> dest(expected.size());
+        int volatile* const first1 = v1.data();
+        int volatile* const first2 = v2.data();
+        int volatile* const out = dest.data();
+        get_result(policy, [&] {
+            return hpx::merge(policy, first1, first1 + v1.size(), first2,
+                first2 + v2.size(), out, std::less<>());
+        });
+        HPX_TEST(dest == expected);
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -262,6 +290,9 @@ static_assert(vectorized<par_simd_policy, std::int8_t>);
 static_assert(vectorized<simd_policy, std::uint32_t, std::greater<>>);
 static_assert(vectorized<simd_policy, std::int64_t, hpx::ranges::less>);
 static_assert(vectorized<simd_policy, int, std::ranges::less, std::identity>);
+static_assert(vectorized<simd_policy, int, std::less<int>>);
+static_assert(
+    vectorized<simd_policy, std::uint8_t, std::greater<std::uint8_t>>);
 static_assert(vectorized<
     std::decay_t<decltype(hpx::execution::simd(hpx::execution::task))>, int>);
 #if !defined(HPX_HAVE_DATAPAR_EVE)
@@ -277,9 +308,39 @@ static_assert(!vectorized<par_simd_policy, int>);
 static_assert(!vectorized<simd_policy, double>);
 static_assert(!vectorized<simd_policy, bool>);
 static_assert(!vectorized<simd_policy, int, std::less_equal<>>);
+static_assert(!vectorized<simd_policy, int, std::less<unsigned>>);
+static_assert(!vectorized<simd_policy, std::int64_t, std::greater<int>>);
 static_assert(!vectorized<simd_policy, int, std::less<>, int (*)(int)>);
 static_assert(!vectorized<simd_policy, int, std::less<>, hpx::identity,
     std::deque<int>::iterator>);
+static_assert(
+    !vectorized<simd_policy, int, std::less<>, hpx::identity, int volatile*>);
+
+// the other policies take the kernel with the native pack, except with the
+// emulation (slower than the scalar merge there)
+using seq_policy = hpx::execution::sequenced_policy;
+using par_policy = hpx::execution::parallel_policy;
+
+#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
+    defined(HPX_HAVE_DATAPAR_EVE)
+static_assert(vectorized<seq_policy, int>);
+static_assert(vectorized<par_policy, std::uint16_t, std::greater<>>);
+static_assert(
+    vectorized<hpx::execution::parallel_unsequenced_policy, std::int64_t>);
+static_assert(vectorized<
+    std::decay_t<decltype(hpx::execution::par(hpx::execution::task))>, int>);
+#else
+static_assert(!vectorized<seq_policy, int>);
+static_assert(!vectorized<par_policy, int>);
+#endif
+
+static_assert(!vectorized<seq_policy, double>);
+static_assert(!vectorized<par_policy, int, std::less_equal<>>);
+static_assert(!vectorized<par_policy, int, std::less<>, int (*)(int)>);
+static_assert(!vectorized<seq_policy, int, std::less<>, hpx::identity,
+    std::deque<int>::iterator>);
+static_assert(
+    !vectorized<seq_policy, int, std::less<>, hpx::identity, int volatile*>);
 
 ///////////////////////////////////////////////////////////////////////////////
 template <typename ExPolicy>
@@ -310,6 +371,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_merge(fixed_size_simd<4>);
     test_merge(par_fixed_size_simd<8>);
     test_merge(fixed_size_simd<16>(task));
+
+    // the other policies use the kernel where it applies, see above
+    test_merge(seq);
+    test_merge(par);
+    test_merge(par_unseq);
+    test_merge(unseq);
+    test_merge(par(task));
 
     return hpx::local::finalize();
 }

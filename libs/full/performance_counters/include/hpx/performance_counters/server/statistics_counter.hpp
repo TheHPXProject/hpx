@@ -93,6 +93,12 @@ namespace hpx::performance_counters::server {
         // base time interval in milliseconds
         hpx::util::interval_timer timer_;
 
+        // whether this counter runs: the timer can't tell, it doesn't count
+        // as started while it evaluates (guarded by start_stop_mtx_, held
+        // by start() and stop() throughout)
+        hpx::mutex start_stop_mtx_;
+        bool running_ = false;
+
         // name of base counter to be queried
         std::string base_counter_name_;
         hpx::id_type base_counter_id_;

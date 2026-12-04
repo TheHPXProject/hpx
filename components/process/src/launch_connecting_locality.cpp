@@ -11,7 +11,7 @@
 
 #include <hpx/components/process/child.hpp>
 #include <hpx/components/process/process.hpp>
-#include <hpx/components/process/util/initializers.hpp>
+#include <hpx/components/process/wait_on_latch.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -73,8 +73,10 @@ namespace {
 
 namespace hpx::components::process {
 
-    // Launch the given executable as a connecting HPX locality
-    child launch_connecting_locality(std::string const& to_launch,
+    // What launch_connecting_locality starts: the executable, its arguments
+    // and environment, and the startup latch it waits for
+    detail::connecting_locality_launch detail::prepare_connecting_locality(
+        std::string const& to_launch,
         std::vector<std::string> const& outer_args,
         std::vector<std::string> const& outer_env,
         std::optional<std::uint64_t> spawn_id)
@@ -136,17 +138,29 @@ namespace hpx::components::process {
         }
         set_env_var(env, "HPX_ON_STARTUP_WAIT_ON_LATCH", stem);
 
-        // clang-format off
-        process::child c = process::execute(hpx::find_here(),
-            process::run_exe(hpx::filesystem::to_string(to_launch)),
-            process::set_args(args),
-            process::set_env(env),
-            process::start_in_dir(
-                hpx::filesystem::to_string(exe.parent_path())),
-            process::throw_on_error(),
-            process::wait_on_latch(stem));
-        // clang-format on
+        return connecting_locality_launch{hpx::filesystem::to_string(exe),
+            hpx::filesystem::to_string(exe.parent_path()), HPX_MOVE(args),
+            HPX_MOVE(env), HPX_MOVE(stem)};
+    }
 
-        return c;
+    // Launch the given executable as a connecting HPX locality
+    child launch_connecting_locality(std::string const& to_launch,
+        std::vector<std::string> const& outer_args,
+        std::vector<std::string> const& outer_env,
+        std::optional<std::uint64_t> spawn_id)
+    {
+        detail::connecting_locality_launch const launch =
+            detail::prepare_connecting_locality(
+                to_launch, outer_args, outer_env, spawn_id);
+
+        // clang-format off
+        return process::execute(hpx::find_here(),
+            process::run_exe(launch.executable),
+            process::set_args(launch.args),
+            process::set_env(launch.env),
+            process::start_in_dir(launch.directory),
+            process::throw_on_error(),
+            process::wait_on_latch(launch.latch));
+        // clang-format on
     }
 }    // namespace hpx::components::process

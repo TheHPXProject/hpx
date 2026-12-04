@@ -387,6 +387,23 @@ namespace hpx::threads::policies {
 
         virtual void on_start_thread(std::size_t num_thread) = 0;
         virtual void on_stop_thread(std::size_t num_thread) = 0;
+
+        /// What this scheduler counts for its tuner (see
+        /// scheduler_tuning_counters), nullptr if it doesn't count.
+        [[nodiscard]] virtual scheduler_tuning_counters const*
+        get_tuning_counters() const noexcept
+        {
+            return nullptr;
+        }
+
+        /// The tunable settings of this scheduler (see
+        /// scheduler_tuning_parameters), nullptr if it has none.
+        [[nodiscard]] virtual scheduler_tuning_parameters const*
+        find_tuning_parameters() const noexcept
+        {
+            return nullptr;
+        }
+
         virtual void on_error(
             std::size_t num_thread, std::exception_ptr const& e) = 0;
 
@@ -555,6 +572,13 @@ namespace hpx::threads::policies {
             // worker, or for a sleeper's backoff period to end (at most
             // max_idle_backoff_time), and is never lost.
             return spinning_workers_.data_.load(std::memory_order_relaxed) != 0;
+        }
+
+        // Does an idle worker spin as the sentinel (see spin_as_sentinel)?
+        // Not counted by has_spinning_worker; read only to count events.
+        bool has_sentinel() const noexcept
+        {
+            return sentinel_.data_.worker.load(std::memory_order_relaxed) != 0;
         }
 
         // Wake up one sleeping worker (one that announced itself in

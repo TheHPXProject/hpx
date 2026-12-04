@@ -39,6 +39,10 @@ namespace hpx::execution::experimental {
 
         template <typename Parameters, typename Executor,
             typename Enable = void>
+        struct runs_on_one_core_fn_helper;
+
+        template <typename Parameters, typename Executor,
+            typename Enable = void>
         struct reset_thread_distribution_fn_helper;
 
         template <typename Parameters, typename Executor,
@@ -198,6 +202,76 @@ namespace hpx::execution::experimental {
                 HPX_FORWARD(Executor, exec), cores, num_tasks);
         }
     } maximal_number_of_chunks{};
+
+    /// Return whether a loop runs on one core, as one chunk, told without
+    /// determining the number of its cores and chunks.
+    ///
+    /// \param params   [in] The executor parameters object to use for
+    ///                 telling whether the loop of \a num_tasks tasks runs on
+    ///                 one core.
+    /// \param exec     [in] The executor object which will be used
+    ///                 for scheduling of the loop iterations.
+    /// \param iteration_duration [in] The time one of the tasks require to be
+    ///                 executed.
+    /// \param num_tasks [in] The number of tasks of the loop.
+    ///
+    /// \note This calls exec.query(runs_on_one_core, params,
+    ///       iteration_duration, num_tasks) if it exists, else
+    ///       exec.runs_on_one_core(params, iteration_duration, num_tasks) if
+    ///       that exists. Otherwise, an executor that chooses the number of
+    ///       cores or chunks of a loop itself (it customizes
+    ///       processing_units_count, maximal_number_of_chunks, or
+    ///       get_chunk_size) makes this return false, so that its choice is
+    ///       used; an executor that lets the parameters choose tells so by
+    ///       forwarding this query to them, as the parallel and fork-join
+    ///       executors do. Else this calls params.runs_on_one_core(exec,
+    ///       iteration_duration, num_tasks) if it exists, and returns false
+    ///       otherwise.
+    ///
+    /// \note Customizations of runs_on_one_core must be noexcept; a
+    ///       customization that isn't is rejected at compile time.
+    ///
+    /// \return Whether processing_units_count returns 1 for the loop and
+    ///         get_chunk_size gives it one chunk, so that they don't have to
+    ///         be called; false if that can't be told cheaply.
+    ///
+    HPX_CXX_CORE_EXPORT inline constexpr struct runs_on_one_core_t final
+    {
+        // Primary: executor has .query() method
+        template <typename Parameters, typename Executor>
+            requires(hpx::executor_parameters<Parameters> &&
+                has_query_v<Executor, runs_on_one_core_t, Parameters,
+                    hpx::chrono::steady_duration const&, std::size_t>)
+        HPX_FORCEINLINE bool operator()(Parameters&& params, Executor&& exec,
+            hpx::chrono::steady_duration const& iteration_duration,
+            std::size_t num_tasks) const noexcept
+        {
+            static_assert(noexcept(HPX_FORWARD(Executor, exec)
+                                  .query(*this, HPX_FORWARD(Parameters, params),
+                                      iteration_duration, num_tasks)),
+                "an executor's query(runs_on_one_core_t, ...) must be "
+                "noexcept");
+            return HPX_FORWARD(Executor, exec)
+                .query(*this, HPX_FORWARD(Parameters, params),
+                    iteration_duration, num_tasks);
+        }
+
+        // Fallback: use fn_helper
+        template <typename Parameters, typename Executor>
+            requires(hpx::executor_parameters<Parameters> &&
+                hpx::executor_any<Executor> &&
+                !has_query_v<Executor, runs_on_one_core_t, Parameters,
+                    hpx::chrono::steady_duration const&, std::size_t>)
+        HPX_FORCEINLINE bool operator()(Parameters&& params, Executor&& exec,
+            hpx::chrono::steady_duration const& iteration_duration,
+            std::size_t num_tasks) const noexcept
+        {
+            return detail::runs_on_one_core_fn_helper<
+                hpx::util::decay_unwrap_t<Parameters>,
+                std::decay_t<Executor>>::call(HPX_FORWARD(Parameters, params),
+                HPX_FORWARD(Executor, exec), iteration_duration, num_tasks);
+        }
+    } runs_on_one_core{};
 
     /// Reset the internal round robin thread distribution scheme for the
     /// given executor.

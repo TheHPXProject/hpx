@@ -14,6 +14,9 @@
 #include <hpx/execution/detail/task_size_chunk_size_defaults.hpp>
 #include <hpx/modules/async_base.hpp>
 
+#include <concepts>
+#include <type_traits>
+
 namespace hpx::execution::experimental {
 
     /// What running a loop on more than one core costs on an executor: the
@@ -21,21 +24,6 @@ namespace hpx::execution::experimental {
     /// (\a core_cost) and what starting the cores costs (\a start_cost),
     /// zero if not known. They are asked for together.
     HPX_CXX_CORE_EXPORT using chunking_costs = detail::chunking_costs;
-
-    /// \cond NOINTERNAL
-    namespace detail {
-
-        HPX_CXX_CORE_EXPORT struct get_chunking_costs_fallback
-        {
-            template <typename Target, typename... Args>
-            HPX_FORCEINLINE chunking_costs operator()(
-                Target&&, Args&&...) const noexcept
-            {
-                return get_default_chunking_costs();
-            }
-        };
-    }    // namespace detail
-    /// \endcond
 
     /// What running a loop on more than one core costs on the executor: the
     /// defaults of \a task_size_chunk_size (see
@@ -74,10 +62,61 @@ namespace hpx::execution::experimental {
     ///     start_cost_ns = 20000
     /// \endcode
     ///
+    /// It never throws: an executor answers it with a query that is
+    /// declared \a noexcept.
     HPX_CXX_CORE_EXPORT inline constexpr struct get_chunking_costs_t final
-      : hpx::execution::experimental::detail::query_first_tag_fallback<
-            get_chunking_costs_t, detail::get_chunking_costs_fallback>
     {
-        constexpr get_chunking_costs_t() = default;
+        template <typename Executor>
+        HPX_FORCEINLINE chunking_costs operator()(
+            Executor const& exec) const noexcept
+        {
+            if constexpr (hpx::execution::experimental::has_query_v<
+                              Executor const&, get_chunking_costs_t>)
+            {
+                static_assert(noexcept(exec.query(get_chunking_costs_t{})),
+                    "the get_chunking_costs query of an executor must be "
+                    "noexcept");
+                return exec.query(get_chunking_costs_t{});
+            }
+            else
+            {
+                return detail::get_default_chunking_costs();
+            }
+        }
     } get_chunking_costs{};
+
+    /// \cond NOINTERNAL
+    namespace detail {
+
+        // The query for the smallest of the chunking costs an executor may
+        // get (see get_chunking_cost_bounds).
+        HPX_CXX_CORE_EXPORT struct get_chunking_cost_bounds_t final
+        {
+        };
+
+        // Whether the chunking costs of the executor are configured ones
+        // (see get_executor_chunking_costs) or the defaults, and the number
+        // of cores it runs a loop on is the one the parameters object gives
+        // (processing_units_count), which then can tell from the smallest
+        // of the costs it may get alone that a loop runs on one core. The
+        // executors of HPX that are such answer get_chunking_cost_bounds_t
+        // with those.
+        HPX_CXX_CORE_EXPORT template <typename Executor>
+        inline constexpr bool has_configured_chunking_costs_v =
+            requires(std::decay_t<Executor> const& exec) {
+                {
+                    exec.query(get_chunking_cost_bounds_t{})
+                } -> std::same_as<chunking_cost_bounds>;
+            };
+
+        // The smallest of the chunking costs such an executor may get.
+        template <typename Executor>
+            requires(has_configured_chunking_costs_v<Executor>)
+        chunking_cost_bounds get_chunking_cost_bounds(
+            Executor const& exec) noexcept
+        {
+            return exec.query(get_chunking_cost_bounds_t{});
+        }
+    }    // namespace detail
+    /// \endcond
 }    // namespace hpx::execution::experimental

@@ -1264,6 +1264,11 @@ html_theme_options = {
     "use_issues_button": True
 }
 
+# The version of a release under the logo in the sidebar (none for a release
+# candidate or a branch)
+if "@HPX_CONF_DOCUMENTATION_RELEASE@" != "":
+    html_theme_options["logo"] = {"text": "@HPX_CONF_DOCUMENTATION_RELEASE@"}
+
 # The name of an image file (relative to this directory) to place at the top
 # of the sidebar.
 html_logo = '_static/images/HPX_STELLAR_blue.png'

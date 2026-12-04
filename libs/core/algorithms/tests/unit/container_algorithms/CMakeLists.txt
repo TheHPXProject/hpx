@@ -69,6 +69,7 @@ set(tests
     is_sorted_until_range
     is_sorted_until_range_exception
     lexicographical_compare_range
+    list_initialized_forwarding
     make_heap_range
     max_element_range
     merge_range

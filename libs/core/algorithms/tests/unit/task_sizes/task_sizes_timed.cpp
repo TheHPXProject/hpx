@@ -202,8 +202,8 @@ namespace {
 
         // from the configuration: data in memory at 8 bytes per ns, data
         // that fits the shared last cache (where the topology has one) at
-        // copy_bytes_per_ns (16); the private levels' 4096 bytes per ns
-        // don't take part
+        // copy_bytes_per_ns (16); the private L1's 4096 bytes per ns don't
+        // take part
         HPX_TEST_EQ(exd::get_copy_bytes_per_ns(any_footprint), std::size_t(8));
         std::size_t const shared = shared_cache_size();
         if (shared != 0)
@@ -217,7 +217,7 @@ namespace {
             HPX_TEST_EQ(exd::get_copy_bytes_per_ns(1), std::size_t(8));
         }
         {
-            // a copy of 4000 doubles, data that fits a core's L1 or L2: at
+            // a copy of 4000 doubles, data that fits a core's L1: at
             // the shared level's 16 bytes per ns (0.5 ns) two cores, in
             // memory (8 bytes per ns, 1 ns) four, never one as at 4096
             std::vector<double> a(count, 1.0), c(count, 0.0);
@@ -334,12 +334,12 @@ namespace {
 
 int main(int argc, char* argv[])
 {
-    // rates for data in memory and in the private levels (see
-    // test_memory_rates)
+    // rates for data in memory and in the private L1 (see
+    // test_memory_rates); no rate for the L2, which is the shared last level
+    // where there is no L3 (Apple's M processors)
     hpx::local::init_params params;
     params.cfg = {"hpx.task_size_chunk_size.copy_bytes_per_ns_memory=8",
-        "hpx.task_size_chunk_size.copy_bytes_per_ns_l1=4096",
-        "hpx.task_size_chunk_size.copy_bytes_per_ns_l2=4096"};
+        "hpx.task_size_chunk_size.copy_bytes_per_ns_l1=4096"};
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, params), 0);
     return hpx::util::report_errors();
 }

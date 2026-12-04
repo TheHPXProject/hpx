@@ -12,7 +12,24 @@ on:
     branches:
       - master
       - 'release**'
+    tags:
+      - 'v[0-9]*'
+  # By hand: the ref the workflow runs on, or a branch or tag given here (for
+  # instance, to build the documentation of a release again with the current
+  # workflow; the run named to Documentation Deploy by hand then deploys it).
   workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or tag to build (empty: the ref the workflow runs on)'
+        required: false
+        default: ''
+      ref_type:
+        description: 'Whether that is a branch or a tag'
+        type: choice
+        options:
+          - branch
+          - tag
+        default: branch
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
@@ -20,6 +37,12 @@ concurrency:
 
 jobs:
   build-documentation:
+    # A pull request whose head is a release branch of this repository would
+    # build the same commit as the push to that branch once more.
+    if: >
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !startsWith(github.head_ref, 'release')
     runs-on: ubuntu-latest
     container: stellargroup/build_env:24
     permissions:
@@ -28,19 +51,35 @@ jobs:
     # steps stay well within this in practice (observed worst case so far:
     # HTML ~53 + singlehtml ~41 + PDF ~110 minutes).
     timeout-minutes: 360
+    # the branch or tag built: given by hand, or the one the workflow runs on
+    env:
+      DOCS_REF_NAME: ${{ inputs.ref || github.ref_name }}
+      DOCS_REF_TYPE: ${{ inputs.ref && inputs.ref_type || github.ref_type }}
 
     steps:
     - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+        ref: ${{ inputs.ref && format('refs/{0}/{1}', inputs.ref_type == 'tag' && 'tags' || 'heads', inputs.ref) || '' }}
 
     - name: Set environment
       shell: bash
       run: |
+          # a branch or tag given by hand is checked before anything uses it
+          if [[ ! "${DOCS_REF_NAME}" =~ ^[A-Za-z0-9._/-]+$ || "${DOCS_REF_NAME}" == *..* ]]; then
+            echo "::error::Not a branch or tag name: ${DOCS_REF_NAME}"
+            exit 1
+          fi
           git config --global --add safe.directory /__w/hpx/hpx
-          echo "sha_long=$GITHUB_SHA" >> "$GITHUB_ENV"
-          echo "sha_short=$(git rev-parse --short "$GITHUB_SHA")" >> "$GITHUB_ENV"
+          echo "sha_long=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
 
     - name: Configure
       shell: bash
+      # the names go through the environment, never into the script's text
+      env:
+        DOCS_GIT_BRANCH: ${{ github.event_name != 'pull_request' && env.DOCS_REF_TYPE == 'branch' && env.DOCS_REF_NAME || '' }}
+        DOCS_GIT_TAG: ${{ env.DOCS_REF_TYPE == 'tag' && env.DOCS_REF_NAME || '' }}
       run: |
           cmake \
               -Bbuild \
@@ -52,8 +91,10 @@ jobs:
               -DHPX_WITH_TESTS=OFF \
               -DHPX_WITH_DOCUMENTATION=ON \
               -DHPX_WITH_DOCUMENTATION_OUTPUT_FORMATS="html;singlehtml;latexpdf" \
-              -DHPX_WITH_GIT_COMMIT=${{ env.sha_long }} \
-              -DHPX_WITH_GIT_COMMIT_SHORT=${{ env.sha_short }}
+              -DHPX_WITH_GIT_COMMIT="${sha_long}" \
+              -DHPX_WITH_GIT_COMMIT_SHORT="${sha_short}" \
+              -DHPX_WITH_GIT_BRANCH="${DOCS_GIT_BRANCH}" \
+              -DHPX_WITH_GIT_TAG="${DOCS_GIT_TAG}"
 
     - name: Build Documentation (HTML)
       timeout-minutes: 180
@@ -78,3 +119,19 @@ jobs:
           build/share/hpx/docs/html
           build/share/hpx/docs/singlehtml
           build/share/hpx/docs/latexpdf/latex/HPX.pdf
+
+    # The deployment reads from here whether a branch or a tag was built (a
+    # branch and a tag may have the same name), which one, and its commit:
+    # a small artifact of its own, which the deployment reads before it
+    # downloads the documentation.
+    - name: Record the branch or tag built
+      shell: bash
+      run: |
+          printf '%s %s %s\n' "${DOCS_REF_TYPE}" "${DOCS_REF_NAME}" "${sha_long}" \
+              > build/built_ref
+
+    - name: Upload the branch or tag built
+      uses: actions/upload-artifact@v7
+      with:
+        name: documentation-ref
+        path: build/built_ref
