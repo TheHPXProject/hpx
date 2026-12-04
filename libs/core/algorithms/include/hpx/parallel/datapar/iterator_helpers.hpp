@@ -129,9 +129,11 @@ namespace hpx::parallel::util::detail {
     {
     };
 
+    // (zip_iterators are handled below)
     template <typename Iter>
     struct iterator_datapar_compatible<Iter,
-        std::enable_if_t<std::random_access_iterator<Iter>>>
+        std::enable_if_t<std::random_access_iterator<Iter> &&
+            !hpx::traits::is_zip_iterator_v<Iter>>>
       : iterator_datapar_compatible_impl<std::decay_t<Iter>>::type
     {
     };
@@ -150,10 +152,8 @@ namespace hpx::parallel::util::detail {
             (true && ... && (lanes<Iters> == lanes<Iter>) );
     };
 
-    // A zip_iterator is not a std::random_access_iterator: its operator[]
-    // returns a proxy (see iterator_facade), not its reference type. The
-    // datapar loops don't use operator[], they load a pack from each of the
-    // zipped iterators (see datapar/zip_iterator.hpp). So a zip_iterator is
+    // The datapar loops load a pack from each of the iterators of a
+    // zip_iterator (see datapar/zip_iterator.hpp). So a zip_iterator is
     // datapar compatible if each of its iterators is, if they are contiguous
     // (the loops can't assemble the tuple of packs of a zip_iterator element
     // by element), and if their packs have the same number of lanes.
