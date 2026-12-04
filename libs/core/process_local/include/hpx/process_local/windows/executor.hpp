@@ -59,9 +59,10 @@ namespace hpx::process::windows {
         ~executor()
         {
 #if (_WIN32_WINNT >= 0x0600)
-            if (startup_info_ex.lpAttributeList != nullptr)
-                ::DeleteProcThreadAttributeList(
-                    startup_info_ex.lpAttributeList);
+            // only the list this executor made: one an initializer gave is
+            // that initializer's to delete
+            if (own_attribute_list != nullptr)
+                ::DeleteProcThreadAttributeList(own_attribute_list);
 #endif
             for (HANDLE const h : std_handle_copies)
             {
@@ -133,9 +134,9 @@ namespace hpx::process::windows {
             // failure of the launch (GetLastError is that of the call that
             // failed)
             if (!use_std_handles() || !inherit_std_handles_only() ||
-                !::CreateProcess(exe, cmd_line, proc_attrs, thread_attrs,
-                    inherit_handles, creation_flags, env, work_dir,
-                    &startup_info, &proc_info))
+                !::CreateProcess(search_exe ? nullptr : exe, cmd_line,
+                    proc_attrs, thread_attrs, inherit_handles, creation_flags,
+                    env, work_dir, &startup_info, &proc_info))
             {
                 (call_on_CreateProcess_error(*this)(ts), ...);
             }
@@ -199,7 +200,11 @@ namespace hpx::process::windows {
         // open. The initializers that set standard handles make them
         // inheritable but leave inherit_handles alone; an initializer that
         // sets inherit_handles itself gets every inheritable handle, as
-        // before. False if the list can't be set up.
+        // before. So does one that gives the child an attribute list of its
+        // own (startup_info_ex.lpAttributeList), which is passed on as it
+        // is: a list can't be added to once it was set up, and the
+        // attributes it has must not be lost. False if the list can't be
+        // set up.
         bool inherit_std_handles_only()
         {
             if (!(startup_info.dwFlags & STARTF_USESTDHANDLES) ||
@@ -207,6 +212,13 @@ namespace hpx::process::windows {
             {
                 return true;
             }
+#if (_WIN32_WINNT >= 0x0600)
+            if (startup_info_ex.lpAttributeList != nullptr)
+            {
+                inherit_handles = TRUE;
+                return true;
+            }
+#endif
 
             // the distinct handles to pass on (stdout and stderr can be
             // the same, which the list must not contain twice)
@@ -231,7 +243,7 @@ namespace hpx::process::windows {
                 attribute_list.get());
             if (!::InitializeProcThreadAttributeList(list, 1, 0, &size))
                 return false;
-            startup_info_ex.lpAttributeList = list;    // deleted by ~executor
+            own_attribute_list = list;    // deleted by ~executor
 
             if (!::UpdateProcThreadAttribute(list, 0,
                     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited.data(),
@@ -239,6 +251,7 @@ namespace hpx::process::windows {
             {
                 return false;
             }
+            startup_info_ex.lpAttributeList = list;
             creation_flags |= EXTENDED_STARTUPINFO_PRESENT;
 #endif
             inherit_handles = TRUE;
@@ -246,13 +259,20 @@ namespace hpx::process::windows {
         }
 
         // the handles the child inherits, and the attribute list that names
-        // them (inherit_std_handles_only); both live until the launch is
-        // over
+        // them (inherit_std_handles_only); all live until the launch is
+        // over. own_attribute_list is set once the list was initialized,
+        // which ~executor deletes.
         std::vector<HANDLE> inherited;
         std::unique_ptr<char[]> attribute_list;
+#if (_WIN32_WINNT >= 0x0600)
+        LPPROC_THREAD_ATTRIBUTE_LIST own_attribute_list = nullptr;
+#endif
 
     public:
         LPCTSTR exe;
+        // the program is left to CreateProcess's search, as it reads the
+        // first word of cmd_line, even if exe is set (run_exe_from_path)
+        bool search_exe = false;
         LPTSTR cmd_line;
         LPSECURITY_ATTRIBUTES proc_attrs;
         LPSECURITY_ATTRIBUTES thread_attrs;

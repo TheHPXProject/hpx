@@ -85,6 +85,25 @@ namespace hpx::process::posix {
         return detail::exit_code_of(status);
     }
 
+    // Waits until the child has exited, without collecting it (waitid(2)
+    // with WNOWAIT): until wait_for_exit collects it, its pid (and the id
+    // of a process group it leads) can't be reused. False if waiting failed.
+    HPX_CXX_CORE_EXPORT template <class Process>
+    bool wait_until_exited(Process const& p) noexcept
+    {
+        while (true)
+        {
+            siginfo_t info{};
+            if (::waitid(P_PID, static_cast<id_t>(p.pid), &info,
+                    WEXITED | WNOWAIT) == 0)
+            {
+                return true;
+            }
+            if (errno != EINTR)
+                return false;
+        }
+    }
+
     // Waits at most rel_time for the child to exit: its exit code, or none
     // if it still runs. waitpid(2) has no timeout, so this polls it,
     // sleeping in between (100 us at first, doubled up to 10 ms).

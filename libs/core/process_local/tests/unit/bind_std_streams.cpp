@@ -220,6 +220,77 @@ namespace {
         HPX_TEST_EQ(hpx::process::wait_for_exit(*child), 0);
         HPX_TEST_EQ(from_out.rfind("out:hello", 0), std::size_t(0));
     }
+
+    // An attribute list an initializer gives the child is passed on as it
+    // is, together with bound streams (it isn't replaced by the executor's
+    // own): its handle list, which names a handle the bound streams don't
+    // have, is the one the child gets, so that handle is inherited. The
+    // initializer deletes its list once the child was started, and the
+    // executor doesn't delete it again.
+    void test_own_attribute_list(std::string const& exe)
+    {
+        hpx::process::pipe const other = hpx::process::create_pipe();
+        HPX_TEST(::SetHandleInformation(other.sink, HANDLE_FLAG_INHERIT,
+                     HANDLE_FLAG_INHERIT) != 0);
+
+        hpx::process::pipe in = hpx::process::create_pipe();
+        hpx::process::pipe out = hpx::process::create_pipe();
+
+        // the child's standard input and output, and the other pipe's sink
+        HANDLE handles[3] = {in.source, out.sink, other.sink};
+        SIZE_T size = 0;
+        ::InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        std::vector<char> buffer(size);
+        auto const list =
+            reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
+        HPX_TEST(::InitializeProcThreadAttributeList(list, 1, 0, &size) != 0);
+        HPX_TEST(::UpdateProcThreadAttribute(list, 0,
+                     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles,
+                     sizeof(handles), nullptr, nullptr) != 0);
+        bool deleted = false;
+
+        std::optional<hpx::process::child> child;
+        {
+            file_descriptor_source child_in(
+                in.source, file_descriptor::flags::close_handle);
+            file_descriptor_sink child_out(
+                out.sink, file_descriptor::flags::close_handle);
+            std::vector<std::string> const args = {exe, echo_option};
+            child.emplace(hpx::process::execute(hpx::process::run_exe(exe),
+                hpx::process::set_args(args),
+                hpx::process::bind_stdin(child_in),
+                hpx::process::bind_stdout(child_out),
+                hpx::process::on_CreateProcess_setup([list](auto& e) {
+                    e.startup_info_ex.lpAttributeList = list;
+                }),
+                hpx::process::on_CreateProcess_success([list, &deleted](auto&) {
+                    ::DeleteProcThreadAttributeList(list);
+                    deleted = true;
+                }),
+                hpx::process::inherit_env(), hpx::process::throw_on_error()));
+        }
+        HPX_TEST(deleted);
+
+        // the child holds the other pipe's sink: with this process's end
+        // closed, the pipe hasn't reached its end yet
+        ::CloseHandle(other.sink);
+        DWORD available = 0;
+        HPX_TEST(::PeekNamedPipe(other.source, nullptr, 0, nullptr, &available,
+                     nullptr) != 0);
+
+        {
+            file_descriptor_sink to_child(
+                in.sink, file_descriptor::flags::close_handle);
+            std::string const line = "hello\n";
+            to_child.write(
+                line.data(), static_cast<std::streamsize>(line.size()));
+        }
+        std::string const from_out = read_all(file_descriptor_source(
+            out.source, file_descriptor::flags::close_handle));
+        HPX_TEST_EQ(hpx::process::wait_for_exit(*child), 0);
+        ::CloseHandle(other.source);
+        HPX_TEST_EQ(from_out.rfind("out:hello", 0), std::size_t(0));
+    }
 #endif
 }    // namespace
 
@@ -282,6 +353,7 @@ int main(int argc, char* argv[])
     test_non_inheritable_stderr(exe);
     test_closed_stderr(exe);
     test_inherits_own_handles_only(exe);
+    test_own_attribute_list(exe);
 #endif
 
     return hpx::util::report_errors();

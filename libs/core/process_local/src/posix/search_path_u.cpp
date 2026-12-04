@@ -3,7 +3,7 @@
 // Copyright (c) 2009 Boris Schaeling
 // Copyright (c) 2010 Felipe Tanus, Boris Schaeling
 // Copyright (c) 2011, 2012 Jeff Flinn, Boris Schaeling
-// Copyright (c) 2016-2022 Hartmut Kaiser
+// Copyright (c) 2016-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -12,51 +12,75 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/modules/errors.hpp>
-#include <hpx/modules/filesystem.hpp>
-#include <hpx/modules/string_util.hpp>
 #include <hpx/process_local/search_path.hpp>
 
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cstddef>
 #include <cstdlib>
-#include <stdexcept>
 #include <string>
 
 namespace hpx::process::posix {
+
+    // As execvp(3) and posix_spawnp(3) look for a program: a name with a
+    // slash is used as it is; otherwise the entries of the search path in
+    // their order, an empty entry being the working directory, and the first
+    // executable regular file is taken. Without a search path, the PATH
+    // environment variable, and the system's default search path if PATH
+    // isn't set (an empty PATH is one empty entry).
     std::string search_path(std::string const& filename, std::string path)
     {
+        if (filename.empty())
+            return {};
+        if (filename.find('/') != std::string::npos)
+            return filename;
+
         if (path.empty())
         {
-            // without PATH, the system's default search path (as execvp
-            // and posix_spawnp use it)
-            char const* const env_path = ::getenv("PATH");
-            path = env_path != nullptr && env_path[0] != 0 ? env_path :
-                                                             "/usr/bin:/bin";
+            if (char const* const env_path = ::getenv("PATH"))
+            {
+                path = env_path;
+            }
+            else
+            {
+                std::size_t const size = ::confstr(_CS_PATH, nullptr, 0);
+                if (size > 1)
+                {
+                    path.resize(size);
+                    ::confstr(_CS_PATH, path.data(), size);
+                    path.resize(size - 1);
+                }
+                else
+                {
+                    path = "/bin:/usr/bin";
+                }
+            }
         }
 
-        std::string result;
-        typedef hpx::string_util::tokenizer<
-            hpx::string_util::char_separator<char>>
-            tokenizer;
-        hpx::string_util::char_separator<char> sep(":");
-        tokenizer tok(path, sep);
-        for (tokenizer::iterator it = tok.begin(); it != tok.end(); ++it)
+        for (std::size_t begin = 0;;)
         {
-            filesystem::path p = *it;
-            p /= filename;
+            std::size_t const end = path.find(':', begin);
+            // the last entry: npos - begin, the rest of the string
+            std::string const dir = path.substr(begin, end - begin);
+            // in the working directory: ./filename, so that execve(2) takes
+            // it from there as well
+            std::string const candidate =
+                (dir.empty() ? std::string(".") : dir) + "/" + filename;
+
             // an executable regular file (a symbolic link counts as what it
             // points to), not a directory
             struct stat info;
-            if (::stat(p.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
-                ::access(p.c_str(), X_OK) == 0)
+            if (::stat(candidate.c_str(), &info) == 0 &&
+                S_ISREG(info.st_mode) && ::access(candidate.c_str(), X_OK) == 0)
             {
-                result = hpx::filesystem::to_string(p);
-                break;
+                return candidate;
             }
+            if (end == std::string::npos)
+                break;
+            begin = end + 1;
         }
-        return result;
+        return {};
     }
 }    // namespace hpx::process::posix
 

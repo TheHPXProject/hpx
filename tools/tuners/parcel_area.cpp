@@ -738,14 +738,8 @@ namespace hpx_tune {
             };
             try
             {
-                // a limit beyond ten years (where the watchdog caps it) is
-                // none in practice, and the number isn't converted beyond
-                // it, where it would wrap around (-1 reads as the largest
-                // size_t)
-                constexpr std::size_t longest = std::size_t(10) * 365 * 86400;
                 std::chrono::seconds const time_limit(
-                    static_cast<std::chrono::seconds::rep>(
-                        (std::min) (o.timeout, longest)));
+                    static_cast<std::chrono::seconds::rep>(o.timeout));
                 child_output const out = argv.empty() ?
                     run_command(command, "parcel", on_line, time_limit) :
                     run_program(argv, "parcel", on_line, time_limit);
