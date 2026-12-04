@@ -818,6 +818,9 @@ namespace hpx::components::server {
     void runtime_support::stop(double timeout, hpx::id_type const& respond_to,
         bool const remove_from_remote_caches, bool const force_disconnect)
     {
+        // Push pending logs before taking the mutex, as cleanup can suspend.
+        components::cleanup_logging();
+
         std::unique_lock<std::mutex> l(mtx_);
         if (!stop_called_)
         {
@@ -830,18 +833,6 @@ namespace hpx::components::server {
             error_code ec(throwmode::lightweight);
 
             stop_called_ = true;
-
-            try
-            {
-                unlock_guard<std::mutex> ul(mtx_);
-                // push pending logs without holding std::mutex mtx_
-                components::cleanup_logging();
-            }
-            catch (...)
-            {
-                stop_called_ = false;
-                throw;
-            }
 
             {
                 unlock_guard<std::mutex> ul(mtx_);
