@@ -1172,6 +1172,14 @@ namespace hpx_tune {
             o.rounds = vm["rounds"].as<std::size_t>();
             o.threads = vm["child-threads"].as<std::size_t>();
             o.timeout = vm["child-timeout"].as<std::size_t>();
+            auto const longest = static_cast<std::size_t>(
+                (std::numeric_limits<std::chrono::seconds::rep>::max)());
+            if (o.timeout > longest)
+            {
+                // (-1 reads as the largest size_t)
+                throw std::runtime_error("--child-timeout is out of range: " +
+                    std::to_string(o.timeout));
+            }
             o.verbose = verbose;
             o.progress = vm.count("progress") != 0;
 

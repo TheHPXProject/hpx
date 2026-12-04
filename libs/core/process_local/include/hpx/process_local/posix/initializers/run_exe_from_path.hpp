@@ -9,7 +9,6 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/modules/errors.hpp>
 #include <hpx/modules/serialization.hpp>
 
 #include <hpx/process_local/posix/initializers/initializer_base.hpp>
@@ -17,11 +16,16 @@
 
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace hpx::process::posix::initializers {
 
-    // The program, looked for as execvp(3) does (search_path), before the
-    // child is started; one that isn't found isn't started (throws).
+    // The program, looked for as execvp(3) does: the child tries the paths
+    // of search_path_candidates in their order, going on after one that
+    // isn't there or can't be run (see the executor), so that a relative
+    // entry of the search path is relative to the child's working
+    // directory, as with execvp. One that isn't found isn't started (the
+    // launch fails).
     HPX_CXX_CORE_EXPORT class run_exe_from_path_ : public initializer_base
     {
     public:
@@ -32,16 +36,17 @@ namespace hpx::process::posix::initializers {
         {
         }
 
+        // before the child is started: the candidates are put together
+        // here, as the child may only make async-signal-safe calls
         template <class PosixExecutor>
         void on_fork_setup(PosixExecutor&) const
         {
-            path_ = search_path(name_);
-            if (path_.empty())
-            {
-                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "process::run_exe_from_path", "the program isn't found: {}",
-                    name_);
-            }
+            candidates_ = search_path_candidates(name_);
+            pointers_.clear();
+            for (std::string const& candidate : candidates_)
+                pointers_.push_back(candidate.c_str());
+            pointers_.push_back(nullptr);
+
             cmd_line_[0] = const_cast<char*>(name_.c_str());
             cmd_line_[1] = nullptr;
         }
@@ -49,7 +54,8 @@ namespace hpx::process::posix::initializers {
         template <class PosixExecutor>
         void on_exec_setup(PosixExecutor& e) const
         {
-            e.exe = path_.c_str();
+            e.exe = pointers_.front();
+            e.exe_candidates = pointers_.data();
             if (!e.cmd_line)
                 e.cmd_line = cmd_line_;
         }
@@ -65,7 +71,8 @@ namespace hpx::process::posix::initializers {
 
         std::string name_;
         // set before the child is started (fork), read in it
-        mutable std::string path_;
+        mutable std::vector<std::string> candidates_;
+        mutable std::vector<char const*> pointers_;
         mutable char* cmd_line_[2] = {nullptr, nullptr};
     };
 

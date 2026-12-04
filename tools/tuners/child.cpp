@@ -178,9 +178,13 @@ namespace hpx_tune {
                     output.output_complete);
 
                 // the time limit is done before the child is collected (on
-                // POSIX systems its group can be signaled until then)
+                // POSIX systems its group can be signaled until then), and
+                // what the child left running in its group is stopped: it
+                // would overlap what runs next
                 hpx::process::wait_until_exited(*child);
                 output.timed_out = limit && limit->finish();
+                if (group)
+                    group->kill();
             }
             catch (...)
             {

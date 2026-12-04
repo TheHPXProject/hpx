@@ -8,24 +8,17 @@
 #include <hpx/process_local/process_group.hpp>
 #include <hpx/process_local/time_limit.hpp>
 
-#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <thread>
 
 namespace hpx::process {
 
-    time_limit::time_limit(process_group const& group,
-        std::chrono::steady_clock::duration limit,
-        std::chrono::steady_clock::duration grace)
+    time_limit::time_limit(
+        process_group const& group, duration limit, duration grace, bounded_tag)
+      : deadline_(std::chrono::steady_clock::now() + limit)
     {
-        // more than ten years is none in practice, and longer waits could
-        // overflow the clock's time points (and end at once)
-        limit = (std::min) (limit,
-            std::chrono::steady_clock::duration(
-                std::chrono::hours(24 * 365 * 10)));
-        thread_ = std::thread(
-            [this, &group, limit, grace] { watch(group, limit, grace); });
+        thread_ = std::thread([this, &group, grace] { watch(group, grace); });
     }
 
     time_limit::~time_limit()
@@ -33,13 +26,11 @@ namespace hpx::process {
         finish();
     }
 
-    void time_limit::watch(process_group const& group,
-        std::chrono::steady_clock::duration limit,
-        std::chrono::steady_clock::duration grace)
+    void time_limit::watch(process_group const& group, duration grace)
     {
         {
             std::unique_lock<std::mutex> lock(mtx_);
-            if (cv_.wait_for(lock, limit, [this] { return done_; }))
+            if (cv_.wait_until(lock, deadline_, [this] { return done_; }))
                 return;
             expired_ = true;
         }
@@ -50,8 +41,8 @@ namespace hpx::process {
         // processes that closed the child's output, which the kill below
         // ends at once.
         constexpr auto poll = std::chrono::milliseconds(100);
-        for (std::chrono::steady_clock::duration waited{};
-            waited < grace && group.running(); waited += poll)
+        for (duration waited{}; waited < grace && group.running();
+            waited += poll)
         {
             std::unique_lock<std::mutex> lock(mtx_);
             if (cv_.wait_for(lock, poll, [this] { return done_; }))
@@ -77,6 +68,11 @@ namespace hpx::process {
     {
         {
             std::lock_guard<std::mutex> lock(mtx_);
+            // decided by the deadline, not by which thread got here first:
+            // a child that ended on its own after its limit ran out of time
+            // as well (only at the first call, the one when it ended)
+            if (!done_ && std::chrono::steady_clock::now() >= deadline_)
+                expired_ = true;
             done_ = true;
         }
         cv_.notify_one();

@@ -41,7 +41,11 @@ namespace hpx::process::windows::initializers {
             e.search_exe = true;
             if (!e.cmd_line)
             {
-                cmd_line_ = name_;
+                // in quotes if it has a blank, where CreateProcess would
+                // end the program's name otherwise
+                bool const blank =
+                    name_.find_first_of(" \t") != std::string::npos;
+                cmd_line_ = blank ? '"' + name_ + '"' : name_;
                 e.cmd_line = cmd_line_.data();
             }
         }

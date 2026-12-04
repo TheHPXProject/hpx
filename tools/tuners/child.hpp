@@ -68,7 +68,8 @@ namespace hpx_tune {
     // of it still runs 10 seconds later (as with timeout -k 10), or as soon as
     // the command's output has ended and the command has ended; on Windows it
     // runs in a job object, which is terminated. A command that closes its
-    // output and goes on running is stopped at the limit as well. On POSIX
+    // output and goes on running is stopped at the limit as well, and what
+    // the command leaves running when it exits is stopped then. On POSIX
     // systems the group is in the background of the tool's terminal, if it
     // has one: the command reads /dev/null instead of the terminal, and
     // ignores SIGTTOU, so that it isn't stopped by reading or writing the

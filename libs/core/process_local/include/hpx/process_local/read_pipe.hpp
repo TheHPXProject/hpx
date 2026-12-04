@@ -30,7 +30,8 @@ namespace hpx::process {
     /// \param source   The end of the pipe to read from.
     /// \param buffer   Where to put what was read.
     /// \param size     The size of the buffer.
-    /// \param wait     How long to wait at most for something to come (on
+    /// \param wait     How long to wait at most for something to come (no
+    ///                 wait if it is negative, about 24.8 days at most, on
     ///                 Windows the pipe is looked at every 10 ms).
     ///
     /// \returns        The number of bytes read, 0 at the end of the pipe

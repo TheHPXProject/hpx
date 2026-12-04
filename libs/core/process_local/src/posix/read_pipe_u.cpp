@@ -10,9 +10,11 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/process_local/read_pipe.hpp>
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
+#include <limits>
 #include <optional>
 
 #include <poll.h>
@@ -24,8 +26,14 @@ namespace hpx::process {
     std::optional<std::size_t> read_pipe(pipe_handle source, char* buffer,
         std::size_t size, std::chrono::milliseconds wait)
     {
+        // poll(2) waits without end for a negative time: a negative wait is
+        // none (as on Windows), and a longer one than poll takes is as long
+        // as it takes
+        auto const ms = std::clamp(wait.count(),
+            std::chrono::milliseconds::rep(0),
+            std::chrono::milliseconds::rep((std::numeric_limits<int>::max)()));
         pollfd p{source, POLLIN, 0};
-        int const ready = ::poll(&p, 1, static_cast<int>(wait.count()));
+        int const ready = ::poll(&p, 1, static_cast<int>(ms));
         if (ready == 0 || (ready == -1 && errno == EINTR))
             return std::nullopt;
         if (ready == -1)

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <thread>
 
@@ -24,6 +25,11 @@ namespace hpx::process {
     std::optional<std::size_t> read_pipe(pipe_handle source, char* buffer,
         std::size_t size, std::chrono::milliseconds wait)
     {
+        // as long as on POSIX systems at most, where poll(2) takes an int
+        // (and the deadline can't overflow)
+        std::chrono::milliseconds const longest(
+            (std::numeric_limits<int>::max)());
+        wait = (std::min) (wait, longest);
         auto const deadline = std::chrono::steady_clock::now() + wait;
         DWORD available = 0;
         while (true)
