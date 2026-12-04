@@ -1,6 +1,7 @@
 //  Copyright (c) 2023 Gregor Daiss
 //  Copyright (c) 2020 John Biddiscombe
 //  Copyright (c) 2020 Teodor Nikolov
+//  Copyright (c) 2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -18,6 +19,8 @@
 
 #include <cstddef>
 #include <deque>
+#include <memory>
+#include <mutex>
 
 namespace hpx::cuda::experimental {
 
@@ -44,6 +47,11 @@ namespace hpx::cuda::experimental {
             // throw, and the events go away with the context anyway
             for (int device = 0; device < max_number_devices_; device++)
             {
+                // a device whose events were never created has none to
+                // destroy, and setting it would create a context on it
+                if (!used_[device])
+                    continue;
+
                 // don't let an error left from an earlier asynchronous
                 // operation stop the cleanup
                 [[maybe_unused]] cudaError_t const previous_error =
@@ -64,16 +72,24 @@ namespace hpx::cuda::experimental {
         {
             HPX_ASSERT_MSG(device >= 0 && device < max_number_devices_,
                 "Accessing CUDA event pool with invalid device ID!");
+
+            // create the device's initial events on its first use
+            std::call_once(init_flags_[device], [&] {
+                // set first: if creating an event throws, the pool keeps
+                // the events created so far, which the destructor frees
+                used_[device] = true;
+                with_device(device, [&] {
+                    for (std::size_t i = 0; i < initial_events_in_pool; ++i)
+                    {
+                        add_event_to_pool(device);
+                    }
+                });
+            });
+
             // pop an event off the pool, if that fails, create a new one
             while (!free_lists_[device].pop(event))
             {
-                // Save current device
-                int original_device = -1;
-                check_cuda_error(cudaGetDevice(&original_device));
-                add_event_to_pool(device);
-                // reset to original device if required
-                if (original_device != device)
-                    check_cuda_error(cudaSetDevice(original_device));
+                with_device(device, [&] { add_event_to_pool(device); });
             }
             return true;
         }
@@ -92,27 +108,53 @@ namespace hpx::cuda::experimental {
         cuda_event_pool& operator=(cuda_event_pool const&) = delete;
 
     private:
-        // Private singleton constructor. Creates a initial_events_in_pool of
-        // events on initialization
+        // Private singleton constructor. A device's initial_events_in_pool
+        // events are created on the device's first use (see pop): creating
+        // them creates a context on the device, which costs about a tenth
+        // of a second and is not needed for a device the application doesn't
+        // use.
         cuda_event_pool()
           : max_number_devices_(0)
         {
             check_cuda_error(cudaGetDeviceCount(&max_number_devices_));
             HPX_ASSERT_MSG(max_number_devices_ > 0,
                 "CUDA polling enabled and called, yet no CUDA device found!");
-            int original_device = 0;
-            check_cuda_error(cudaGetDevice(&original_device));
+            init_flags_ = std::make_unique<std::once_flag[]>(
+                static_cast<std::size_t>(max_number_devices_));
+            used_ = std::make_unique<bool[]>(
+                static_cast<std::size_t>(max_number_devices_));
             for (int device = 0; device < max_number_devices_; device++)
             {
-                check_cuda_error(cudaSetDevice(device));
                 free_lists_.emplace_back(initial_events_in_pool);
-                for (std::size_t i = 0; i < initial_events_in_pool; ++i)
-                {
-                    add_event_to_pool(device);
-                }
             }
-            // Restore original device -- avoids confusion about HPX switching
-            // devices for the current thread if only one device is used.
+        }
+
+        // Runs f with the given device set, restoring the current device
+        // afterwards, also if f throws: avoids confusion about HPX switching
+        // devices for the current thread.
+        template <typename F>
+        static void with_device(int const device, F&& f)
+        {
+            int original_device = -1;
+            check_cuda_error(cudaGetDevice(&original_device));
+            if (original_device == device)
+            {
+                f();
+                return;
+            }
+
+            check_cuda_error(cudaSetDevice(device));
+            try
+            {
+                f();
+            }
+            catch (...)
+            {
+                // an error here must not replace the one f reported
+                [[maybe_unused]] cudaError_t const err =
+                    cudaSetDevice(original_device);
+                throw;
+            }
             check_cuda_error(cudaSetDevice(original_device));
         }
 
@@ -129,6 +171,11 @@ namespace hpx::cuda::experimental {
             free_lists_[device].push(event);
         }
         int max_number_devices_;
+
+        // whether a device's initial events have been created, and whether
+        // the pool has created events on the device
+        std::unique_ptr<std::once_flag[]> init_flags_;
+        std::unique_ptr<bool[]> used_;
 
         // One pool per GPU - each pool is dynamically sized and can grow if needed
         std::deque<hpx::lockfree::stack<cudaEvent_t>> free_lists_;

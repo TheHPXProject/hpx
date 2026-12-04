@@ -252,7 +252,8 @@ void check_outcomes(std::vector<hpx::future<bool>>& results)
     }
     std::cout << "  calls with device data in flight: " << finished
               << " finished, " << failed << " failed, " << pending
-              << " pending\n";
+              << " pending\n"
+              << std::flush;
 }
 
 std::chrono::steady_clock::time_point finalize_time;
@@ -295,7 +296,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
     auto [control_worker, control] = launch_worker(exe, 1);
     test_device_data(control);
 
-    std::cout << "Disconnecting a locality with device data in flight.\n";
+    std::cout << "Disconnecting a locality with device data in flight.\n"
+              << std::flush;
     {
         auto [worker, id] = launch_worker(exe, 2);
         test_device_data(id);
@@ -310,7 +312,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
         test_device_data(control);
     }
 
-    std::cout << "A locality leaving with device data in flight.\n";
+    std::cout << "A locality leaving with device data in flight.\n"
+              << std::flush;
     {
         auto [worker, id] = launch_worker(exe, 3);
         test_device_data(id);
@@ -323,7 +326,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
         test_device_data(control);
     }
 
-    std::cout << "A locality killed with device data in flight.\n";
+    std::cout << "A locality killed with device data in flight.\n"
+              << std::flush;
     {
         auto [worker, id] = launch_worker(exe, 4);
         test_device_data(id);
@@ -350,7 +354,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
         test_device_data(control);
     }
 
-    std::cout << "A locality connecting after the others went away.\n";
+    std::cout << "A locality connecting after the others went away.\n"
+              << std::flush;
     {
         auto [worker, id] = launch_worker(exe, 5);
         test_device_data(id);
@@ -361,7 +366,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
         HPX_TEST_EQ(worker.wait_for_exit(hpx::launch::sync), 0);
     }
 
-    std::cout << "Localities the conduit doesn't move host chunks to.\n";
+    std::cout << "Localities the conduit doesn't move host chunks to.\n"
+              << std::flush;
     {
         // one without a conduit (its endpoints say so)
         auto [plain_worker, plain] =

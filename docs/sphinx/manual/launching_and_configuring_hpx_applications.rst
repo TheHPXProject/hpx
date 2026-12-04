@@ -356,8 +356,13 @@ The |hpx| configuration section
      * This setting selects by name the tuner of the ``local-priority-tuned-fifo``
        scheduler, which decides the values of the settings in
        :ref:`ini_hpx_scheduler_policy` while the scheduler runs. The default,
-       ``static``, keeps the configured values. Other tuners can be registered
-       with ``hpx::threads::policies::register_scheduler_tuner``.
+       ``static``, keeps the configured values; ``recording`` keeps them as
+       well and writes what the scheduler counted to a file; ``null``
+       keeps them too and runs an update every
+       ``hpx.scheduler_tuner.period`` milliseconds that does nothing, which
+       shows what the updates alone cost, see :ref:`ini_hpx_scheduler_tuner`.
+       Other tuners can be registered with
+       ``hpx::threads::policies::register_scheduler_tuner``.
    * * ``hpx.default_scheduler_mode``
      * This setting defines the scheduler mode of the default thread pool as a
        number (the bitwise or of the values of
@@ -469,6 +474,29 @@ The ``hpx.tracing`` configuration section
        the next task creation. Only present on Tracy builds
        (``HPX_WITH_TRACY=ON``).
 
+The ``hpx.cuda`` configuration section
+......................................
+
+.. code-block:: ini
+
+   [hpx.cuda]
+   polling_pool = ${HPX_CUDA_POLLING_POOL:}
+
+.. _ini_hpx_cuda:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.cuda.polling_pool``
+     * The thread pool that polls for the completion of the work |hpx|
+       waits for on a GPU (for instance through
+       ``hpx::cuda::experimental::get_future_with_event``), empty (the
+       default) for the first pool. The polling is enabled on this pool the
+       first time it is needed and stays enabled until the runtime stops;
+       ``hpx::cuda::experimental::set_polling_pool`` moves it to another
+       pool. Only present when |hpx| was built with CUDA or HIP.
+
 The ``hpx.hip`` configuration section
 .....................................
 
@@ -496,6 +524,53 @@ The ``hpx.hip`` configuration section
        ``hpx_main``, which has a large stack (``hpx.stacks.large_size``), and
        takes about two seconds per device. Only present when |hpx| was built
        with HIP.
+
+The ``hpx.mpi`` configuration section
+.....................................
+
+.. code-block:: ini
+
+   [hpx.mpi]
+   polling_pool = ${HPX_MPI_POLLING_POOL:}
+
+.. _ini_hpx_mpi:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.mpi.polling_pool``
+     * The thread pool that polls for the completion of MPI requests (for
+       instance those waited for through
+       ``hpx::mpi::experimental::get_future``), empty (the default) for the
+       first pool. The polling is enabled on this pool the first time it is
+       needed and stays enabled until the runtime stops;
+       ``hpx::mpi::experimental::set_polling_pool`` moves it to another pool.
+       Only present when |hpx| was built with asynchronous MPI support
+       (``HPX_WITH_ASYNC_MPI=ON``).
+
+The ``hpx.sycl`` configuration section
+......................................
+
+.. code-block:: ini
+
+   [hpx.sycl]
+   polling_pool = ${HPX_SYCL_POLLING_POOL:}
+
+.. _ini_hpx_sycl:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.sycl.polling_pool``
+     * The thread pool that polls for the completion of SYCL events (for
+       instance those waited for through
+       ``hpx::sycl::experimental::get_future``), empty (the default) for the
+       first pool. The polling is enabled on this pool the first time it is
+       needed and stays enabled until the runtime stops;
+       ``hpx::sycl::experimental::set_polling_pool`` moves it to another pool.
+       Only present when |hpx| was built with SYCL.
 
 The ``hpx.threadpools`` configuration section
 .............................................
@@ -532,7 +607,8 @@ These settings are used by the ``local-priority-tuned-fifo`` scheduler only (see
 ``hpx.idle_backoff_spin_round_pauses`` they are the tunable settings of its
 rules, which its tuner (``hpx.scheduler_tuner``) may change while it runs. At
 their defaults the scheduler decides like the local priority scheduler (see
-:ref:`thread_scheduler_wake_up`).
+:ref:`thread_scheduler_wake_up`). Their current values are performance counters
+(see :ref:`scheduler_tuning_setting_performance_counters`).
 
 .. code-block:: ini
 
@@ -569,12 +645,108 @@ their defaults the scheduler decides like the local priority scheduler (see
      * If ``1``, a worker thread woken up by new work may steal once without
        the early minima (see :ref:`thread_scheduler_pending_steal`).
 
+The ``hpx.scheduler_tuner`` configuration section
+.................................................
+
+These settings are read by the ``recording`` tuner of the
+``local-priority-tuned-fifo`` scheduler (``hpx.scheduler_tuner=recording``)
+when the scheduler of a thread pool is created. A tuner registered by an
+application reads its own entries from this section as well; as they have no
+defaults here, they are set with a ``!`` after the key, for instance
+``--hpx:ini=hpx.scheduler_tuner.my_setting!=1``.
+
+.. code-block:: ini
+
+   [hpx.scheduler_tuner]
+   period = ${HPX_SCHEDULER_TUNER_PERIOD:100}
+   file = ${HPX_SCHEDULER_TUNER_FILE}
+   columns = ${HPX_SCHEDULER_TUNER_COLUMNS:deltas}
+   record = ${HPX_SCHEDULER_TUNER_RECORD}
+
+.. _ini_hpx_scheduler_tuner:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.scheduler_tuner.period``
+     * The time between two rows of the file in milliseconds (greater than
+       ``0``). The default is ``100``.
+   * * ``hpx.scheduler_tuner.file``
+     * The CSV file the tuner writes, created anew when the scheduler is
+       created. If empty (the default), ``scheduler-tuning-<pool>.csv`` in the
+       current directory, named after the thread pool.
+   * * ``hpx.scheduler_tuner.columns``
+     * ``deltas`` (the default) writes the counts since the previous row,
+       ``totals`` the counts since the start.
+   * * ``hpx.scheduler_tuner.record``
+     * If set, the rows the ``recording`` tuner writes are written for the
+       tuner selected with ``hpx.scheduler_tuner`` to ``<record>-<pool>.csv``:
+       after each of its updates (every ``hpx.scheduler_tuner.period``
+       milliseconds for a tuner without an update period), with the values
+       of the settings as the tuner decided them. Every tuner of |hpx|
+       supports it; a tuner registered by an application does if its factory
+       creates it with ``hpx::threads::policies::make_scheduler_tuner``,
+       otherwise creating it fails. Empty by default.
+
+Every period the tuner writes one row for each worker thread of the pool and
+one for the threads from outside the pool (``external``). A row has the time in
+milliseconds since the tuner was created (``ms``), the pool (``pool``), the
+worker thread (``worker``), the counters, and the values of the tunable
+settings the worker thread decided with (named after their configuration
+entries; empty for ``external``). The counters are written while they are
+counted, so a row is approximate. The scheduler keeps them as 32-bit numbers
+that wrap around; the tuner writes the differences between its readings, and
+adds them up for ``totals``, so neither wraps, as long as no counter advances by
+``2^32`` or more between two readings (a period too long for a busy pool loses
+counts). The update only formats the rows, as it runs on a worker thread: they
+reach the file at most once a second, written by a thread of the I/O pool, and
+the last ones when the scheduler is destroyed. They are (and are available as
+performance counters too, see :ref:`scheduler_tuning_performance_counters`):
+
+.. _scheduler_tuning_counters:
+
+.. list-table::
+
+   * * Counters
+     * Description
+   * * ``created_<size>``
+     * Threads created, by task size (``unknown``, ``nano``, ``small``,
+       ``medium``, ``large``, see :ref:`task_sizes`).
+   * * ``run_<size>``
+     * Threads handed to a worker thread to run, by task size.
+   * * ``wake_none``, ``wake_target_if_sleeping``, ``wake_one``, ``wake_all``
+     * What the scheduler decided to wake up for a new thread up to
+       ``hpx.scheduler_policy.wake_one_max_size``.
+   * * ``wake_by_creator``
+     * New threads above that size or without a size, for which the creator
+       wakes up sleeping worker threads as before.
+   * * ``woke_sleeper``
+     * Decisions to wake up a worker thread that found one asleep.
+   * * ``sleeper_woken_while_spinning``, ``sleeper_woken_with_sentinel``
+     * New threads that woke up the sleeping worker thread they were queued
+       for while another idle worker thread spun, or while the sentinel spun.
+   * * ``idle_spin_own_work``, ``idle_spin_work_to_steal``,
+       ``idle_spin_ran_out``, ``idle_sentinel``, ``idle_work_before_wait``,
+       ``idle_wait_notified``, ``idle_wait_timed_out``
+     * How the idle periods of the worker threads ended: while spinning, work
+       was found in its own queues or work to steal, or the spin ran out; it
+       spun as the sentinel; work was found before it waited; its wait was
+       ended by a notification or ran out (see
+       :ref:`thread_scheduler_idle_backoff`).
+   * * ``stolen_<size>``
+     * Threads stolen from the pending queues of other worker threads, by
+       task size.
+   * * ``steal_staged``
+     * Steals from the staged queues of other worker threads that got tasks.
+
 The ``hpx.idle_tuning`` configuration section
 ..............................................
 
 The entries of this section give the idle settings of a thread pool by its
 scheduler, the scheduler's tuner and the pool's number of worker threads, for
-instance values measured for a machine. A pool takes the entries of
+instance values measured for a machine by ``hpx_tune`` (see :ref:`hpx_tune`).
+A pool takes the entries of
 ``hpx.idle_tuning.<scheduler>.<tuner>.<number of workers>``, else those of
 ``hpx.idle_tuning.<scheduler>.<tuner>``, else ``hpx.max_idle_backoff_time``,
 ``hpx.min_idle_backoff_time`` and ``hpx.fast_idle_cap_time``, setting by
@@ -611,6 +783,48 @@ they are new entries and need the ``!`` that forces one, for instance
    * * ``hpx.idle_tuning.<scheduler>.<tuner>[.<number of workers>].fast_idle_cap_time``
      * The value of this property replaces ``hpx.fast_idle_cap_time`` for the
        pools it applies to.
+
+The ``hpx.tuning`` configuration section
+........................................
+
+A file of tuned settings written by ``hpx_tune`` (see :ref:`hpx_tune`) records
+what it was measured on in its section ``[hpx.tuning.fingerprint]``: the
+processor, the numbers of sockets, NUMA domains, cores and processing units,
+the operating system, the version and build of |hpx|, the compiler, and the
+versions of the libraries |hpx| uses (Boost, hwloc, MPI, ...). At startup
+locality 0 compares these entries with the host it runs on, once for the
+application, except the commit and build type of |hpx| and the compiler's full
+version, which only ``hpx_tune --check`` compares (a rebuild of the same
+version of |hpx|, or with a patch release of the compiler, keeps the
+settings), and the host's name, which is recorded for information only; a
+library is compared only where both the file and the host have it. If any of
+them differs, it prints a warning to the standard error stream that lists the
+differences, and uses the settings anyway. The file also records the version
+of its format in ``hpx.tuning.file_version``.
+
+.. code-block:: ini
+
+   [hpx.tuning]
+   check_fingerprint = 1
+
+.. _ini_hpx_tuning:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.tuning.check_fingerprint``
+     * If ``0``, the runtime doesn't compare a configuration's
+       ``[hpx.tuning.fingerprint]`` with the host. The default is ``1``.
+   * * ``hpx.tuning.file_version``
+     * The version of the format of a file of tuned settings, written by
+       ``hpx_tune``. If it is newer than this version of |hpx| knows, the
+       runtime prints a warning at startup (on locality 0) and ignores what it
+       doesn't know of the file. A file of tuned settings sets it; it has no
+       default.
+   * * ``hpx.tuning.fingerprint.<entry>``
+     * What the tuned settings were measured on, written by ``hpx_tune``, one
+       entry each (``cpu_model``, ``cores``, ``hpx_version`` and others).
 
 The ``hpx.thread_queue`` configuration section
 ..............................................
@@ -725,8 +939,10 @@ The ``hpx.task_size_chunk_size`` configuration section
 The entries of this section replace the defaults of the executor parameters
 ``hpx::execution::experimental::task_size_chunk_size``, see
 :ref:`task_sizes`, for instance with the values the benchmark
-``task_size_chunk_size_sweep_test`` prints for a machine. They are empty by
-default, which stands for the defaults compiled into |hpx|.
+``task_size_chunk_size_sweep_test`` prints for a machine, or with those
+``hpx_tune`` measures for it (see :ref:`hpx_tune_chunk` and
+:ref:`hpx_tune_memory`). They are empty by default, which stands for the
+defaults compiled into |hpx|.
 
 .. code-block:: ini
 
@@ -823,12 +1039,31 @@ default, which stands for the defaults compiled into |hpx|.
        ``hpx.task_size_chunk_size.core_cost_ns`` and
        ``hpx.task_size_chunk_size.start_cost_ns``. Both depend on the
        executor, the number of its worker threads and the operating system;
-       ``hpx_tune`` measures them. Not set by default.
+       ``hpx_tune`` measures them (see :ref:`hpx_tune_chunk`). Not set by
+       default.
    * * ``hpx.task_size_chunk_size.<executor>.<pool size>.core_cost_ns``,
        ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``
      * The values of these properties define the same costs for one executor
        that runs on ``<pool size>`` worker threads, in place of the entries
        above. Not set by default.
+   * * ``hpx.task_size_chunk_size.<executor>.<composition>.min_chunk_time_us``,
+       ``hpx.task_size_chunk_size.<executor>.<composition>.core_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.<composition>.start_cost_ns``
+     * The values of these properties define the same values for one
+       executor whose worker threads run on cores of the given kinds, for
+       processors with cores of more than one kind (for instance
+       performance and efficiency cores). ``<composition>`` lists the number
+       of worker threads on cores of each kind as ``<number>k<kind>``,
+       joined by ``_``: ``5k0_5k1`` for 5 worker threads on cores of kind 0
+       and 5 on cores of kind 1, ``10k1`` for 10 on cores of kind 1. The
+       kinds are those of the topology, from 0 for the most energy
+       efficient where it can rank them. An executor whose pool has the
+       given composition uses these values in place of those for its number
+       of worker threads, whatever the pool is called: the values describe
+       the cores, not the application's pools. On a machine whose cores
+       are all of one kind, no ``<composition>`` is written: such values
+       are given as the entries for ``<pool size>``, and entries for a
+       ``<composition>`` are ignored there. Not set by default.
 
 The ``hpx.components`` configuration section
 ............................................
@@ -1017,14 +1252,17 @@ The ``hpx.parcel`` configuration section
        parcelport on networks the conduit can use directly (RDMA). The
        default is ``1``: with the default device conduit (``auto``, ``ucx``
        unless |hpx| uses MPI), large host chunks go through UCX. Conduits
-       that move device memory only (``nccl``) ignore it.
+       that move device memory only (``nccl``) ignore it. ``hpx_tune`` measures
+       it for the TCP and MPI parcelports of a machine (see
+       :ref:`hpx_tune_parcel`).
    * * ``hpx.parcel.conduit_host_threshold``
      * This property defines the smallest chunk of host memory (in bytes) the
        device conduit moves if ``hpx.parcel.conduit_host_chunks`` is set; the
        same for all parcelports. ``hpx.parcel.same_node.conduit_host_threshold``
        and ``hpx.parcel.other_nodes.conduit_host_threshold`` (both defaulting
        to this value) set it for destinations on the sender's node and on
-       other nodes. The default is ``1048576``.
+       other nodes. The default is ``1048576``. ``hpx_tune`` measures it for
+       a machine (see :ref:`hpx_tune_parcel`).
    * * ``hpx.parcel.fast_path``
      * This property defines whether a parcelport that sends parcels
        immediately (MPI, LCI or LCW with ``sendimm=1`` in its section)

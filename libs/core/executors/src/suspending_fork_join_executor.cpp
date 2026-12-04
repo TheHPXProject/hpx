@@ -346,9 +346,11 @@ namespace hpx::execution::experimental::detail {
         }
         catch (hpx::exception const& e)
         {
+            // stop_workers is noexcept: an error other than an aborted
+            // suspension (a detected deadlock) can't be passed on
             if (e.get_error() != hpx::error::yield_aborted)
             {
-                throw;
+                std::terminate();
             }
             hpx::util::yield_while<true>(
                 workers_alive, "suspending_fork_join_executor::stop_workers");
@@ -531,12 +533,13 @@ namespace hpx::execution::experimental::detail {
 
     // Start a region (or stop the worker threads, if slots.count is 0): the
     // worker threads see the new epoch. The suspended worker threads that
-    // take part in the region are woken in a tree: the calling thread wakes
-    // the first two of them (in the order of their slots in the region), and
-    // the i-th one wakes those at 2i + 2 and 2i + 3 as soon as it sees the
-    // new epoch, whether it was suspended or not. All of them are woken after
-    // a number of steps that is logarithmic in their number. The other worker
-    // threads are not woken.
+    // take part in the region are woken in a tree of width k
+    // (wake_tree_width): the calling thread wakes the first k of them (in the
+    // order of their slots in the region), and the i-th one wakes those at
+    // k (i + 1) to k (i + 2) - 1 as soon as it sees the new epoch, whether it
+    // was suspended or not. All of them are woken after a number of steps
+    // that is logarithmic in their number. The other worker threads are not
+    // woken.
     void suspending_fork_join_shared_data::publish_region(
         region_slots const slots) noexcept
     {
@@ -550,16 +553,17 @@ namespace hpx::execution::experimental::detail {
         wake_workers(wake_slots(slots), 0);
     }
 
-    // Wake the worker threads at the places first and first + 1 of the given
-    // region (see publish_region), if they are suspended. This pairs with
-    // wait_for_region: the waking thread has seen the new epoch, so either the
-    // worker thread sees it as well, or this sees it parked.
+    // Wake the worker threads at the places first to
+    // first + wake_tree_width - 1 of the given region (see publish_region), if
+    // they are suspended. This pairs with wait_for_region: the waking thread
+    // has seen the new epoch, so either the worker thread sees it as well, or
+    // this sees it parked.
     void suspending_fork_join_shared_data::wake_workers(
         region_slots const slots, std::size_t const first) noexcept
     {
         std::size_t const workers = region_workers(slots);
-        for (std::size_t index = first; index < first + 2 && index < workers;
-            ++index)
+        for (std::size_t index = first;
+            index < first + wake_tree_width && index < workers; ++index)
         {
             parking& p = parking_[wake_position(slots, index)].data_;
             if (p.parked.load(std::memory_order_seq_cst))
@@ -719,7 +723,7 @@ namespace hpx::execution::experimental::detail {
             bool const takes_part = index != region_workers(woken);
             if (takes_part)
             {
-                wake_workers(woken, 2 * index + 2);
+                wake_workers(woken, wake_tree_width * (index + 1));
             }
 
             if (!run || stop)

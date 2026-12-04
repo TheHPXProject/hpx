@@ -5,13 +5,20 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/config.hpp>
+#include <hpx/assert.hpp>
 #include <hpx/execution/detail/task_size_chunk_size_defaults.hpp>
+
+#include <hpx/modules/topology.hpp>
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cstddef>
+#include <limits>
+#include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -57,6 +64,146 @@ namespace hpx::execution::experimental::detail {
             static std::vector<executor_min_chunk_time> times;
             return times;
         }
+
+        // the kind of core of each processing unit, by its number, and
+        // whether any value is for pools of a composition
+        std::vector<std::size_t>& core_kinds()
+        {
+            static std::vector<std::size_t> kinds;
+            return kinds;
+        }
+        std::atomic<bool> any_composition(false);
+
+        // the names under which the values of the executors with configured
+        // chunking costs are configured, in the order of
+        // get_chunking_cost_bounds
+        constexpr std::string_view
+            configured_executors[num_chunking_cost_executors] = {
+                "parallel", "fork_join", "suspending_fork_join"};
+
+        // the smallest of the costs of each of them (see
+        // get_chunking_cost_bounds), in nanoseconds, and the run time of a
+        // loop on one core below which it runs on one core with them, in
+        // picoseconds (8 chunks of 2.5 us by default)
+        struct atomic_chunking_cost_bounds
+        {
+            std::atomic<std::chrono::nanoseconds::rep> min_chunk_time{
+                default_min_chunk_time.count()};
+            std::atomic<std::chrono::nanoseconds::rep> core_cost{0};
+            std::atomic<std::chrono::nanoseconds::rep> start_cost{0};
+            std::atomic<bool> without_core_cost{true};
+            std::atomic<double> single_core_work{
+                static_cast<double>(default_min_chunk_time.count()) * 1000.0 *
+                static_cast<double>(default_chunks_per_core)};
+        };
+        atomic_chunking_cost_bounds cost_bounds[num_chunking_cost_executors];
+
+        // Call f with each value of the given member an executor of the
+        // given name may get (see get_executor_value): those configured for
+        // it, for any number of worker threads or composition, and the
+        // default unless one is configured for all numbers of worker
+        // threads, which then replaces it.
+        template <typename F>
+        void for_each_executor_value(std::string_view const executor,
+            std::chrono::nanoseconds executor_min_chunk_time::* const member,
+            std::chrono::nanoseconds::rep const default_value, F&& f) noexcept
+        {
+            bool all_sizes = false;
+            for (auto const& entry : executor_min_chunk_times())
+            {
+                // a negative value is not configured
+                auto const value = (entry.*member).count();
+                if (entry.executor != executor || value < 0)
+                {
+                    continue;
+                }
+                f(value);
+                if (entry.pool_size == 0 && entry.composition.empty())
+                {
+                    all_sizes = true;
+                }
+            }
+            if (!all_sizes)
+            {
+                f(default_value);
+            }
+        }
+
+        // compute the smallest of the costs of each executor from the
+        // defaults and the values configured for it, after either changed
+        void update_chunking_cost_bounds() noexcept
+        {
+            using rep = std::chrono::nanoseconds::rep;
+            for (std::size_t i = 0; i != num_chunking_cost_executors; ++i)
+            {
+                std::string_view const executor = configured_executors[i];
+
+                rep min_chunk_time_ns = (std::numeric_limits<rep>::max)();
+                for_each_executor_value(executor,
+                    &executor_min_chunk_time::min_chunk_time,
+                    min_chunk_time.load(std::memory_order_relaxed),
+                    [&](rep const value) {
+                        min_chunk_time_ns =
+                            (std::min) (min_chunk_time_ns, value);
+                    });
+
+                rep start_cost = (std::numeric_limits<rep>::max)();
+                for_each_executor_value(executor,
+                    &executor_min_chunk_time::start_cost,
+                    start_cost_ns.load(std::memory_order_relaxed),
+                    [&](rep const value) {
+                        start_cost = (std::min) (start_cost, value);
+                    });
+
+                rep core_cost = 0;
+                bool without_core_cost = false;
+                for_each_executor_value(executor,
+                    &executor_min_chunk_time::core_cost,
+                    core_cost_ns.load(std::memory_order_relaxed),
+                    [&](rep const value) {
+                        if (value == 0)
+                        {
+                            without_core_cost = true;
+                        }
+                        else if (core_cost == 0 || value < core_cost)
+                        {
+                            core_cost = value;
+                        }
+                    });
+
+                // too short for a second core with any of the costs (see
+                // task_size_chunk_size::single_core_work): below the start
+                // cost, and below 4 times a cost of a core if there is one,
+                // below chunks_per_core chunks of the minimal run time if
+                // there is none
+                double const start_ps =
+                    static_cast<double>(start_cost) * 1000.0;
+                double single_core_work = (std::numeric_limits<double>::max)();
+                if (core_cost > 0)
+                {
+                    single_core_work = (std::max) (start_ps,
+                        4.0 * static_cast<double>(core_cost) * 1000.0);
+                }
+                if (without_core_cost)
+                {
+                    single_core_work = (std::min) (single_core_work,
+                        (std::max) (start_ps,
+                            static_cast<double>(min_chunk_time_ns) * 1000.0 *
+                                static_cast<double>(chunks_per_core.load(
+                                    std::memory_order_relaxed))));
+                }
+
+                auto& bounds = cost_bounds[i];
+                bounds.min_chunk_time.store(
+                    min_chunk_time_ns, std::memory_order_relaxed);
+                bounds.core_cost.store(core_cost, std::memory_order_relaxed);
+                bounds.start_cost.store(start_cost, std::memory_order_relaxed);
+                bounds.without_core_cost.store(
+                    without_core_cost, std::memory_order_relaxed);
+                bounds.single_core_work.store(
+                    single_core_work, std::memory_order_relaxed);
+            }
+        }
     }    // namespace
 
     task_size_chunk_size_defaults get_task_size_chunk_size_defaults() noexcept
@@ -78,6 +225,7 @@ namespace hpx::execution::experimental::detail {
         copy_bytes_per_ns.store(
             defaults.copy_bytes_per_ns == 0 ? 1 : defaults.copy_bytes_per_ns,
             std::memory_order_relaxed);
+        update_chunking_cost_bounds();
     }
 
     std::chrono::nanoseconds::rep get_min_iteration_time_ps() noexcept
@@ -101,6 +249,7 @@ namespace hpx::execution::experimental::detail {
     {
         core_cost_ns.store(
             cost.count() < 0 ? 0 : cost.count(), std::memory_order_relaxed);
+        update_chunking_cost_bounds();
     }
 
     std::chrono::nanoseconds get_start_cost() noexcept
@@ -113,6 +262,7 @@ namespace hpx::execution::experimental::detail {
     {
         start_cost_ns.store(
             cost.count() < 0 ? 0 : cost.count(), std::memory_order_relaxed);
+        update_chunking_cost_bounds();
     }
 
     void set_memory_rates(std::vector<memory_rate> const& rates) noexcept
@@ -154,34 +304,168 @@ namespace hpx::execution::experimental::detail {
         set_core_cost(std::chrono::nanoseconds(0));
         set_start_cost(std::chrono::nanoseconds(0));
         executor_min_chunk_times().clear();
+        core_kinds().clear();
+        any_composition.store(false, std::memory_order_relaxed);
+        update_chunking_cost_bounds();
+    }
+
+    std::string composition_name(std::vector<std::size_t> const& composition)
+    {
+        std::string name;
+        for (std::size_t kind = 0; kind != composition.size(); ++kind)
+        {
+            if (composition[kind] == 0)
+            {
+                continue;
+            }
+            if (!name.empty())
+            {
+                name += '_';
+            }
+            name +=
+                std::to_string(composition[kind]) + 'k' + std::to_string(kind);
+        }
+        return name;
+    }
+
+    std::vector<std::size_t> parse_composition(std::string_view name)
+    {
+        std::vector<std::size_t> composition;
+        while (!name.empty())
+        {
+            std::size_t const end = (std::min) (name.find('_'), name.size());
+            std::string_view const part = name.substr(0, end);
+            std::size_t const k = part.find('k');
+            std::size_t count = 0;
+            std::size_t kind = 0;
+            if (k == std::string_view::npos || k == 0 || k + 1 == part.size())
+            {
+                return {};
+            }
+            char const* const first = part.data();
+            char const* const middle = first + k;
+            char const* const last = first + part.size();
+            auto const [count_end, count_error] =
+                std::from_chars(first, middle, count);
+            auto const [kind_end, kind_error] =
+                std::from_chars(middle + 1, last, kind);
+            if (count_error != std::errc() || count_end != middle ||
+                kind_error != std::errc() || kind_end != last || count == 0 ||
+                kind > 255)
+            {
+                return {};
+            }
+            if (composition.size() <= kind)
+            {
+                composition.resize(kind + 1, 0);
+            }
+            if (composition[kind] != 0)
+            {
+                return {};
+            }
+            composition[kind] = count;
+
+            if (end == name.size())
+            {
+                break;
+            }
+            name.remove_prefix(end + 1);
+            if (name.empty())
+            {
+                return {};
+            }
+        }
+        return composition;
+    }
+
+    std::vector<std::size_t> get_pool_composition(
+        hpx::threads::mask_cref_type pus)
+    {
+        auto const& kinds = core_kinds();
+        std::vector<std::size_t> composition;
+        std::size_t const size = hpx::threads::mask_size(pus);
+        for (std::size_t pu = 0; pu != size; ++pu)
+        {
+            if (!hpx::threads::test(pus, pu))
+            {
+                continue;
+            }
+            std::size_t const kind = pu < kinds.size() ? kinds[pu] : 0;
+            if (composition.size() <= kind)
+            {
+                composition.resize(kind + 1, 0);
+            }
+            ++composition[kind];
+        }
+        return composition;
+    }
+
+    void set_core_kinds(std::vector<std::size_t> kinds)
+    {
+        core_kinds() = HPX_MOVE(kinds);
+    }
+
+    bool has_executor_compositions() noexcept
+    {
+        return any_composition.load(std::memory_order_relaxed);
     }
 
     namespace {
 
         // the value of the given member configured for the executor and the
-        // number of its worker threads, else for all numbers, else the
-        // given default
+        // composition of its pool (if given), else for the number of its
+        // worker threads, else for all numbers, else the given default
         std::chrono::nanoseconds get_executor_value(
             std::string_view const executor, std::size_t const pool_size,
             std::chrono::nanoseconds executor_min_chunk_time::* const member,
-            std::chrono::nanoseconds result) noexcept
+            std::chrono::nanoseconds result,
+            std::vector<std::size_t> const* const composition =
+                nullptr) noexcept
         {
+            bool sized = false;
             for (auto const& entry : executor_min_chunk_times())
             {
                 if (entry.executor != executor || (entry.*member).count() < 0)
                 {
                     continue;
                 }
+                if (!entry.composition.empty())
+                {
+                    if (composition != nullptr &&
+                        entry.composition == *composition)
+                    {
+                        return entry.*member;
+                    }
+                    continue;
+                }
                 if (entry.pool_size == pool_size)
                 {
-                    return entry.*member;
+                    result = entry.*member;
+                    sized = true;
                 }
-                if (entry.pool_size == 0)
+                else if (entry.pool_size == 0 && !sized)
                 {
                     result = entry.*member;
                 }
             }
             return result;
+        }
+
+        chunking_costs get_executor_costs(std::string_view const executor,
+            std::size_t const pool_size,
+            std::vector<std::size_t> const* const composition) noexcept
+        {
+            return {get_executor_value(executor, pool_size,
+                        &executor_min_chunk_time::min_chunk_time,
+                        std::chrono::nanoseconds(
+                            min_chunk_time.load(std::memory_order_relaxed)),
+                        composition),
+                get_executor_value(executor, pool_size,
+                    &executor_min_chunk_time::core_cost, get_core_cost(),
+                    composition),
+                get_executor_value(executor, pool_size,
+                    &executor_min_chunk_time::start_cost, get_start_cost(),
+                    composition)};
         }
     }    // namespace
 
@@ -201,19 +485,57 @@ namespace hpx::execution::experimental::detail {
             get_core_cost(), get_start_cost()};
     }
 
+    chunking_cost_bounds get_chunking_cost_bounds(
+        chunking_cost_executor const executor) noexcept
+    {
+        auto const index = static_cast<std::size_t>(executor);
+        HPX_ASSERT(index < num_chunking_cost_executors);
+        auto const& bounds = cost_bounds[index];
+        return {std::chrono::nanoseconds(
+                    bounds.min_chunk_time.load(std::memory_order_relaxed)),
+            std::chrono::nanoseconds(
+                bounds.core_cost.load(std::memory_order_relaxed)),
+            std::chrono::nanoseconds(
+                bounds.start_cost.load(std::memory_order_relaxed)),
+            bounds.without_core_cost.load(std::memory_order_relaxed),
+            bounds.single_core_work.load(std::memory_order_relaxed)};
+    }
+
     chunking_costs get_executor_chunking_costs(
         std::string_view const executor, std::size_t const pool_size) noexcept
     {
-        return {get_executor_min_chunk_time(executor, pool_size),
-            get_executor_value(executor, pool_size,
-                &executor_min_chunk_time::core_cost, get_core_cost()),
-            get_executor_value(executor, pool_size,
-                &executor_min_chunk_time::start_cost, get_start_cost())};
+        return get_executor_costs(executor, pool_size, nullptr);
+    }
+
+    chunking_costs get_executor_chunking_costs(std::string_view const executor,
+        hpx::threads::mask_cref_type pus) noexcept
+    {
+        std::size_t const pool_size = hpx::threads::count(pus);
+        if (!has_executor_compositions())
+        {
+            return get_executor_costs(executor, pool_size, nullptr);
+        }
+
+        try
+        {
+            std::vector<std::size_t> const composition =
+                get_pool_composition(pus);
+            return get_executor_costs(executor, pool_size, &composition);
+        }
+        catch (...)
+        {
+            // no memory for the composition: by the number of worker threads
+            return get_executor_costs(executor, pool_size, nullptr);
+        }
     }
 
     void set_executor_min_chunk_times(
         std::vector<executor_min_chunk_time> times)
     {
+        bool const compositions = std::any_of(times.begin(), times.end(),
+            [](auto const& entry) { return !entry.composition.empty(); });
         executor_min_chunk_times() = HPX_MOVE(times);
+        any_composition.store(compositions, std::memory_order_relaxed);
+        update_chunking_cost_bounds();
     }
 }    // namespace hpx::execution::experimental::detail

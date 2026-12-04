@@ -46,39 +46,185 @@ namespace hpx::execution::experimental {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    // with_error: P3552 error yield value wrapper
-    //
-    // P3552 specifies with_error as an aggregate. GCC 11 and 12 miscompile
-    // the aggregate initialization of a temporary in the operand of co_yield:
-    // the initializer is constructed once but destroyed twice (see GCC
-    // PR 101367 and PR 103909), so 'co_yield with_error(make_exception_ptr(e))'
-    // releases the exception object while it is still referenced. A
-    // constructor avoids the aggregate initialization.
+    // with_error: P3552 error yield value wrapper. co_yield with_error(e)
+    // completes the task with set_error(e), without throwing an exception.
     HPX_CXX_CORE_EXPORT template <typename Error>
     struct with_error
     {
-        using type = std::decay_t<Error>;
-
-        template <typename E>
-            requires(!std::is_same_v<std::decay_t<E>, with_error> &&
-                std::is_constructible_v<type, E>)
-        constexpr with_error(E&& e) noexcept(
-            std::is_nothrow_constructible_v<type, E>)
-          : error(HPX_FORWARD(E, e))
-        {
-        }
-
+        using type = std::remove_cvref_t<Error>;
         type error;
     };
 
     template <typename Error>
     with_error(Error) -> with_error<Error>;
 
+    ///////////////////////////////////////////////////////////////////////////
+    // change_coroutine_scheduler: P3552R3 scheduler migration type
+    HPX_CXX_CORE_EXPORT template <typename Scheduler>
+    struct change_coroutine_scheduler
+    {
+        Scheduler scheduler;
+    };
+
+    template <typename Scheduler>
+    change_coroutine_scheduler(Scheduler)
+        -> change_coroutine_scheduler<Scheduler>;
+
+    ///////////////////////////////////////////////////////////////////////////
+    // inline_scheduler: expose P2300 inline_scheduler
+    HPX_CXX_CORE_EXPORT using inline_scheduler = stdexec::inline_scheduler;
+
     HPX_CXX_CORE_EXPORT template <typename T = void,
         typename TaskEnv = default_task_environment>
     class [[nodiscard]] task;
 
     namespace detail {
+
+        template <typename T>
+        struct is_task : std::false_type
+        {
+        };
+
+        template <typename T, typename Env>
+        struct is_task<task<T, Env>> : std::true_type
+        {
+            using value_type = T;
+        };
+
+        template <typename T>
+        inline constexpr bool is_task_v = is_task<std::decay_t<T>>::value;
+
+        template <typename Snd, typename RefType, typename Promise>
+        struct reference_unwrapping_awaiter
+        {
+            using inner_awaiter_t = decltype(std::declval<hpx::execution::
+                    experimental::with_awaitable_senders<Promise>&>()
+                    .await_transform(std::declval<Snd>()));
+
+            inner_awaiter_t inner_;
+
+            explicit reference_unwrapping_awaiter(Snd&& snd, Promise& p)
+              : inner_(p.hpx::execution::experimental::
+                        template with_awaitable_senders<
+                            Promise>::await_transform(HPX_FORWARD(Snd, snd)))
+            {
+            }
+
+            decltype(auto) await_ready() noexcept(
+                noexcept(inner_.await_ready()))
+            {
+                return inner_.await_ready();
+            }
+
+            template <typename CoroHandle>
+            decltype(auto) await_suspend(CoroHandle h) noexcept(
+                noexcept(inner_.await_suspend(h)))
+            {
+                return inner_.await_suspend(h);
+            }
+
+            RefType await_resume() noexcept(noexcept(inner_.await_resume()))
+            {
+                return *inner_.await_resume();
+            }
+        };
+
+        ///////////////////////////////////////////////////////////////////////
+        // Whether Sender is the result of the sender factory Factory (for
+        // instance just), identified by its tag
+        template <typename Sender, typename Factory>
+        inline constexpr bool is_sender_of_v = requires {
+            typename stdexec::tag_of_t<std::decay_t<Sender>>;
+            requires std::is_same_v<stdexec::tag_of_t<std::decay_t<Sender>>,
+                std::decay_t<Factory>>;
+        };
+
+        // Whether Sender reports inline_scheduler as the scheduler it
+        // completes on
+        template <typename Sender>
+        inline constexpr bool completes_on_inline_scheduler_v =
+            requires(Sender const& s) {
+                requires std::is_same_v<
+                    std::decay_t<decltype(hpx::execution::experimental::
+                            get_completion_scheduler<
+                                hpx::execution::experimental::set_value_t>(
+                                hpx::execution::experimental::get_env(s)))>,
+                    inline_scheduler>;
+            };
+
+        // Whether Sender is known to complete inline, on the thread that
+        // starts it: just, just_error, just_stopped, and senders that
+        // complete on inline_scheduler. Awaiting one of these doesn't leave
+        // the scheduler of the task.
+        template <typename Sender>
+        inline constexpr bool completes_inline_v =
+            is_sender_of_v<Sender,
+                decltype(hpx::execution::experimental::just)> ||
+            is_sender_of_v<Sender,
+                decltype(hpx::execution::experimental::just_error)> ||
+            is_sender_of_v<Sender,
+                decltype(hpx::execution::experimental::just_stopped)> ||
+            completes_on_inline_scheduler_v<Sender>;
+
+        ///////////////////////////////////////////////////////////////////////
+        // Scheduler affinity helper for P3552R3 task: an awaited sender
+        // resumes the task on its scheduler sch. Every sender is rescheduled
+        // onto sch, as it may complete anywhere (I/O, timers, adaptors, other
+        // tasks), unless the task runs inline or the sender is known to
+        // complete inline.
+        template <typename Sender, typename Scheduler>
+        constexpr decltype(auto) apply_scheduler_affinity(
+            Sender&& sender, Scheduler const& sch)
+        {
+            if constexpr (std::is_same_v<std::decay_t<Scheduler>,
+                              inline_scheduler> ||
+                completes_inline_v<Sender>)
+            {
+                return HPX_FORWARD(Sender, sender);
+            }
+            else
+            {
+                return hpx::execution::experimental::continues_on(
+                    HPX_FORWARD(Sender, sender), sch);
+            }
+        }
+
+        ///////////////////////////////////////////////////////////////////////
+        // Whether a task scheduler of type SchedulerType can be made from a
+        // scheduler of type From
+        template <typename SchedulerType, typename From>
+        inline constexpr bool is_task_scheduler_from_v =
+            std::is_constructible_v<SchedulerType, From> ||
+            std::is_convertible_v<From, SchedulerType>;
+
+        // Whether make_default_task_scheduler<SchedulerType> compiles
+        template <typename SchedulerType>
+        inline constexpr bool has_default_task_scheduler_v =
+            is_task_scheduler_from_v<SchedulerType, parallel_scheduler> ||
+            std::is_default_constructible_v<SchedulerType>;
+
+        // The scheduler a task runs on if neither its receiver nor its
+        // parent provides one it can use: the parallel scheduler if
+        // SchedulerType can be made from it, otherwise a default-constructed
+        // SchedulerType.
+        template <typename SchedulerType>
+        SchedulerType make_default_task_scheduler()
+        {
+            if constexpr (is_task_scheduler_from_v<SchedulerType,
+                              parallel_scheduler>)
+            {
+                return SchedulerType(
+                    hpx::execution::experimental::get_parallel_scheduler());
+            }
+            else
+            {
+                static_assert(std::is_default_constructible_v<SchedulerType>,
+                    "scheduler_type must be default constructible if neither "
+                    "the receiver nor the parent provides a usable "
+                    "scheduler");
+                return SchedulerType{};
+            }
+        }
 
         template <typename Env, typename Default, typename = void>
         struct env_allocator
@@ -229,7 +375,9 @@ namespace hpx::execution::experimental {
         concept valid_task_error = is_valid_task_error_v<Error, Sig>;
 
         template <typename ErrorVariant>
-        struct contains_exception_ptr;
+        struct contains_exception_ptr : std::false_type
+        {
+        };
 
         template <typename... Ts>
         struct contains_exception_ptr<std::variant<Ts...>>
@@ -447,6 +595,48 @@ namespace hpx::execution::experimental {
         };
 
         ///////////////////////////////////////////////////////////////////////
+        // Internal awaitable identification traits
+        template <typename T>
+        struct is_with_error : std::false_type
+        {
+        };
+
+        template <typename Error>
+        struct is_with_error<with_error<Error>> : std::true_type
+        {
+        };
+
+        template <typename T>
+        inline constexpr bool is_with_error_v =
+            is_with_error<std::decay_t<T>>::value;
+
+        template <typename T>
+        struct is_change_coroutine_scheduler : std::false_type
+        {
+        };
+
+        template <typename Scheduler>
+        struct is_change_coroutine_scheduler<
+            change_coroutine_scheduler<Scheduler>> : std::true_type
+        {
+        };
+
+        template <typename T>
+        inline constexpr bool is_change_coroutine_scheduler_v =
+            is_change_coroutine_scheduler<std::decay_t<T>>::value;
+
+        template <typename S>
+        inline constexpr bool is_read_env_v = requires {
+            typename stdexec::tag_of_t<std::decay_t<S>>;
+            requires std::is_same_v<stdexec::tag_of_t<std::decay_t<S>>,
+                std::decay_t<decltype(hpx::execution::experimental::read_env)>>;
+        };
+
+        template <typename T>
+        inline constexpr bool is_internal_awaitable_v = is_with_error_v<T> ||
+            is_change_coroutine_scheduler_v<T> || is_read_env_v<T>;
+
+        ///////////////////////////////////////////////////////////////////////
         // task_promise: C++26 P3552 coroutine promise type
         HPX_CXX_CORE_EXPORT template <typename T,
             typename TaskEnv = default_task_environment>
@@ -544,8 +734,11 @@ namespace hpx::execution::experimental {
                 return hpx::noop_coroutine();
             }
 
+            // An array is owned by the with_error object, it must not be
+            // stored as a pointer (or a view) that outlives that object.
             template <typename Error>
-                requires valid_task_error<Error, error_types>
+                requires(!std::is_array_v<std::remove_cvref_t<Error>> &&
+                    valid_task_error<Error, error_types>)
             auto yield_value(with_error<Error> e) noexcept
             {
                 using target_error_t = matching_error_t<Error, error_types>;
@@ -553,6 +746,101 @@ namespace hpx::execution::experimental {
                     error_variant_type(std::in_place_type<target_error_t>,
                         HPX_FORWARD(decltype(e.error), e.error)));
                 return final_awaiter{};
+            }
+
+            using hpx::execution::experimental::with_awaitable_senders<
+                task_promise<T, TaskEnv>>::await_transform;
+
+            template <typename NewScheduler>
+                requires(
+                    std::is_constructible_v<scheduler_type, NewScheduler> ||
+                    std::is_convertible_v<NewScheduler, scheduler_type>)
+            auto await_transform(change_coroutine_scheduler<NewScheduler> ccs)
+            {
+                static_assert(
+                    std::is_constructible_v<scheduler_type, NewScheduler> ||
+                        std::is_convertible_v<NewScheduler, scheduler_type>,
+                    "NewScheduler must be convertible or constructible to "
+                    "scheduler_type");
+
+                if constexpr (detail::has_default_task_scheduler_v<
+                                  scheduler_type>)
+                {
+                    if (!scheduler_.has_value())
+                    {
+                        scheduler_.emplace(detail::make_default_task_scheduler<
+                            scheduler_type>());
+                    }
+                }
+                scheduler_type prev = HPX_MOVE(*scheduler_);
+                *scheduler_ = scheduler_type(HPX_MOVE(ccs.scheduler));
+
+                auto snd = hpx::execution::experimental::schedule(*scheduler_) |
+                    hpx::execution::experimental::then(
+                        [prev = HPX_MOVE(prev)]() mutable noexcept
+                            -> scheduler_type { return HPX_MOVE(prev); });
+
+                return this->hpx::execution::experimental::
+                    template with_awaitable_senders<task_promise<T,
+                        TaskEnv>>::await_transform(HPX_MOVE(snd));
+            }
+
+            template <typename Sender>
+                requires(!is_internal_awaitable_v<Sender> &&
+                    hpx::execution::experimental::is_sender_v<
+                        std::decay_t<Sender>>)
+            decltype(auto) await_transform(Sender&& s)
+            {
+                using sender_t = std::decay_t<Sender>;
+                if constexpr (detail::is_task_v<sender_t> &&
+                    std::is_reference_v<
+                        typename detail::is_task<sender_t>::value_type>)
+                {
+                    using val_t =
+                        typename detail::is_task<sender_t>::value_type;
+                    using sch_t = std::decay_t<scheduler_type>;
+                    if constexpr (std::is_same_v<sch_t, inline_scheduler>)
+                    {
+                        return this->hpx::execution::experimental::
+                            template with_awaitable_senders<task_promise<T,
+                                TaskEnv>>::await_transform(HPX_FORWARD(Sender,
+                                s));
+                    }
+                    else
+                    {
+                        auto ptr_sender = hpx::execution::experimental::then(
+                            HPX_FORWARD(Sender, s), [](auto&& ref) noexcept {
+                                return std::addressof(ref);
+                            });
+                        auto cont_sender =
+                            hpx::execution::experimental::continues_on(
+                                HPX_MOVE(ptr_sender), *scheduler_);
+                        return detail::reference_unwrapping_awaiter<
+                            decltype(cont_sender), val_t,
+                            task_promise<T, TaskEnv>>{
+                            HPX_MOVE(cont_sender), *this};
+                    }
+                }
+                else
+                {
+                    return this->hpx::execution::experimental::
+                        template with_awaitable_senders<
+                            task_promise<T, TaskEnv>>::
+                            await_transform(detail::apply_scheduler_affinity(
+                                HPX_FORWARD(Sender, s), *scheduler_));
+                }
+            }
+
+            template <typename Awaitable>
+                requires(!is_change_coroutine_scheduler_v<Awaitable> &&
+                    (!hpx::execution::experimental::is_sender_v<
+                         std::decay_t<Awaitable>> ||
+                        is_internal_awaitable_v<Awaitable>) )
+            decltype(auto) await_transform(Awaitable&& a)
+            {
+                return this->hpx::execution::experimental::
+                    template with_awaitable_senders<task_promise<T,
+                        TaskEnv>>::await_transform(HPX_FORWARD(Awaitable, a));
             }
 
             struct env_type
@@ -723,6 +1011,7 @@ namespace hpx::execution::experimental {
                     coro_.promise().env_.emplace();
                 }
 
+                using scheduler_type = typename promise_type::scheduler_type;
                 if constexpr (requires {
                                   hpx::execution::experimental::get_scheduler(
                                       hpx::execution::experimental::get_env(
@@ -732,11 +1021,12 @@ namespace hpx::execution::experimental {
                     using provided_sched_t =
                         decltype(hpx::execution::experimental::get_scheduler(
                             hpx::execution::experimental::get_env(rcvr_)));
-                    if constexpr (std::is_constructible_v<
-                                      typename promise_type::scheduler_type,
-                                      provided_sched_t> ||
-                        std::is_convertible_v<provided_sched_t,
-                            typename promise_type::scheduler_type>)
+
+                    // The task starts on the scheduler of its receiver (for
+                    // sync_wait, the scheduler of the run_loop that sync_wait
+                    // drives while it waits, see sync_wait_domain).
+                    if constexpr (detail::is_task_scheduler_from_v<
+                                      scheduler_type, provided_sched_t>)
                     {
                         coro_.promise().scheduler_.emplace(
                             hpx::execution::experimental::get_scheduler(
@@ -744,21 +1034,15 @@ namespace hpx::execution::experimental {
                     }
                     else
                     {
-                        static_assert(
-                            std::is_default_constructible_v<
-                                typename promise_type::scheduler_type>,
-                            "scheduler_type must be default constructible if "
-                            "receiver provides no valid scheduler");
-                        coro_.promise().scheduler_.emplace();
+                        coro_.promise().scheduler_.emplace(
+                            detail::make_default_task_scheduler<
+                                scheduler_type>());
                     }
                 }
                 else
                 {
-                    static_assert(std::is_default_constructible_v<
-                                      typename promise_type::scheduler_type>,
-                        "scheduler_type must be default constructible if "
-                        "receiver provides no valid scheduler");
-                    coro_.promise().scheduler_.emplace();
+                    coro_.promise().scheduler_.emplace(
+                        detail::make_default_task_scheduler<scheduler_type>());
                 }
             }
 
@@ -937,6 +1221,15 @@ namespace hpx::execution::experimental {
             }
         }
 
+        struct env
+        {
+        };
+
+        [[nodiscard]] constexpr env get_env() const noexcept
+        {
+            return {};
+        }
+
         template <typename Receiver>
         detail::task_operation_state<T, TaskEnv, Receiver> connect(
             Receiver&& rcvr) &&
@@ -961,7 +1254,9 @@ namespace hpx::execution::experimental {
             hpx::coroutine_handle<promise_type> coro_;
             hpx::coroutine_handle<> continuation_{};
             std::optional<stop_callback_type> stop_callback_{};
-            void* parent_promise_{nullptr};
+            std::conditional_t<std::is_void_v<ParentPromise>, void*,
+                ParentPromise*>
+                parent_promise_{nullptr};
             hpx::coroutine_handle<> (*unhandled_stopped_fn_)(void*){nullptr};
 
             explicit awaiter(hpx::coroutine_handle<promise_type> coro) noexcept
@@ -1005,7 +1300,17 @@ namespace hpx::execution::experimental {
 
                 // 1. Extract unhandled_stopped continuation for symmetric
                 // transfer
-                parent_promise_ = &parent.promise();
+                if constexpr (!std::is_void_v<ParentPromise>)
+                {
+                    if constexpr (std::is_same_v<ParentPromise, ParentPromise2>)
+                    {
+                        parent_promise_ = &parent.promise();
+                    }
+                }
+                else
+                {
+                    parent_promise_ = &parent.promise();
+                }
                 unhandled_stopped_fn_ =
                     [](void* p) noexcept -> hpx::coroutine_handle<> {
                     return static_cast<ParentPromise2*>(p)->unhandled_stopped();
@@ -1036,6 +1341,7 @@ namespace hpx::execution::experimental {
                 }
 
                 // 3. Forward parent promise's environment and scheduler
+                using scheduler_type = typename promise_type::scheduler_type;
                 if constexpr (requires { parent.promise().get_env(); })
                 {
                     if constexpr (std::is_constructible_v<
@@ -1061,11 +1367,8 @@ namespace hpx::execution::experimental {
                         using provided_sched_t =
                             decltype(hpx::execution::experimental::
                                     get_scheduler(parent.promise().get_env()));
-                        if constexpr (std::is_constructible_v<
-                                          typename promise_type::scheduler_type,
-                                          provided_sched_t> ||
-                            std::is_convertible_v<provided_sched_t,
-                                typename promise_type::scheduler_type>)
+                        if constexpr (detail::is_task_scheduler_from_v<
+                                          scheduler_type, provided_sched_t>)
                         {
                             coro_.promise().scheduler_.emplace(
                                 hpx::execution::experimental::get_scheduler(
@@ -1073,23 +1376,22 @@ namespace hpx::execution::experimental {
                         }
                         else
                         {
-                            static_assert(
-                                std::is_default_constructible_v<
-                                    typename promise_type::scheduler_type>,
-                                "scheduler_type must be default constructible "
-                                "if receiver provides no valid scheduler");
-                            coro_.promise().scheduler_.emplace();
+                            coro_.promise().scheduler_.emplace(
+                                detail::make_default_task_scheduler<
+                                    scheduler_type>());
                         }
                     }
                     else
                     {
-                        static_assert(
-                            std::is_default_constructible_v<
-                                typename promise_type::scheduler_type>,
-                            "scheduler_type must be default constructible if "
-                            "receiver provides no valid scheduler");
-                        coro_.promise().scheduler_.emplace();
+                        coro_.promise().scheduler_.emplace(
+                            detail::make_default_task_scheduler<
+                                scheduler_type>());
                     }
+                }
+                else
+                {
+                    coro_.promise().scheduler_.emplace(
+                        detail::make_default_task_scheduler<scheduler_type>());
                 }
 
                 return coro_;

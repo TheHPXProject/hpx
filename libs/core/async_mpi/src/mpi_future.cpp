@@ -1,4 +1,5 @@
 //  Copyright (c) 2019 John Biddiscombe
+//  Copyright (c) 2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -11,6 +12,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/mpi_base.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/threading_base.hpp>
 
@@ -18,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -98,9 +101,12 @@ namespace hpx { namespace mpi { namespace experimental {
             }
         }
 
+        void ensure_polling();
+
         void add_request_callback(
             request_callback_function_type&& callback, MPI_Request request)
         {
+            ensure_polling();
             detail::add_to_request_callback_queue(
                 request_callback{request, std::move(callback)});
         }
@@ -165,11 +171,6 @@ namespace hpx { namespace mpi { namespace experimental {
     {
         if (request != MPI_REQUEST_NULL)
         {
-            HPX_ASSERT_MSG(detail::get_register_polling_count() != 0,
-                "MPI event polling has not been enabled on any pool. Make sure "
-                "that MPI event polling is enabled on at least one thread "
-                "pool.");
-
             // create a future data shared state with the request Id
             detail::future_data_ptr data(new detail::future_data(
                 detail::future_data::init_no_addref{}, request));
@@ -432,7 +433,204 @@ namespace hpx { namespace mpi { namespace experimental {
             auto* sched = pool.get_scheduler();
             sched->remove_polling_function(&polling_function);
         }
+
+        namespace {
+
+            inline constexpr std::size_t no_generation =
+                static_cast<std::size_t>(-1);
+
+            // Polling for the requests is registered with the scheduler of
+            // one thread pool, on first use (see ensure_polling): the pool
+            // set_polling_pool names, else the one the configuration entry
+            // hpx.mpi.polling_pool names, else the first pool. The requests
+            // of all threads go to the same queue, which that pool polls.
+            struct polling_state
+            {
+                std::mutex mtx;
+
+                // Counts the runtimes that have stopped (see on_runtime_exit)
+                // and so tells the running runtime from the earlier ones. A
+                // registration that overlaps the exit of a runtime is recorded
+                // for that runtime, so the next runtime registers again.
+                std::atomic<std::size_t> generation{0};
+
+                // the runtime polling is registered for (the fast path of
+                // ensure_polling)
+                std::atomic<std::size_t> registered{no_generation};
+
+                // under mtx: the runtime pool_name and pool belong to, the
+                // runtime that calls on_runtime_exit when it stops, and whether
+                // a runtime stopped before on_runtime_exit could be registered
+                // with it
+                std::size_t selected = 0;
+                std::size_t exit_registered = no_generation;
+                bool exit_missed = false;
+
+                std::string pool_name;    // set by set_polling_pool
+                // the pool polling is registered with in the running runtime
+                hpx::threads::thread_pool_base* pool = nullptr;
+            };
+
+            polling_state& get_polling_state()
+            {
+                static polling_state state;
+                return state;
+            }
+
+            // Called when the runtime stops, under a lock of the runtime: it
+            // must not take state.mtx, which is held while registering it.
+            void on_runtime_exit()
+            {
+                get_polling_state().generation.fetch_add(
+                    1, std::memory_order_acq_rel);
+            }
+
+            // The running runtime. Forgets the pool selected and polled while
+            // an earlier runtime ran. Called with state.mtx held.
+            std::size_t current_generation(polling_state& state)
+            {
+                // a runtime that stopped without calling on_runtime_exit is
+                // gone once no runtime exists or a runtime runs that has not
+                // stopped
+                if (state.exit_missed &&
+                    (hpx::get_runtime_ptr() == nullptr || !hpx::is_stopped()))
+                {
+                    state.exit_missed = false;
+                    state.generation.fetch_add(1, std::memory_order_acq_rel);
+                }
+
+                std::size_t const g =
+                    state.generation.load(std::memory_order_acquire);
+                if (state.selected != g)
+                {
+                    state.pool_name.clear();
+                    state.pool = nullptr;
+                    state.selected = g;
+                }
+                return g;
+            }
+
+            // Make the running runtime call on_runtime_exit when it stops.
+            // Unlike a shutdown function, this can be registered at any time,
+            // but a runtime that has started to stop may have called its
+            // on_exit functions already. Returns whether the runtime calls it.
+            // Called with state.mtx held.
+            bool register_exit(polling_state& state, std::size_t const g)
+            {
+                if (state.exit_registered == g)
+                {
+                    return true;
+                }
+
+                // without a runtime, the next runtime registers it: a pool
+                // selected before a runtime starts is used by that runtime
+                if (hpx::get_runtime_ptr() == nullptr)
+                {
+                    return false;
+                }
+
+                // a runtime that was not stopped after on_runtime_exit was
+                // registered calls it: it starts to stop before it calls its
+                // on_exit functions
+                if (!hpx::is_stopped() &&
+                    hpx::register_on_exit(&on_runtime_exit) &&
+                    !hpx::is_stopped())
+                {
+                    state.exit_registered = g;
+                    return true;
+                }
+
+                state.exit_missed = true;
+                return false;
+            }
+
+            hpx::threads::thread_pool_base& find_polling_pool(
+                std::string const& pool_name)
+            {
+                std::string const name = !pool_name.empty() ?
+                    pool_name :
+                    hpx::get_config_entry("hpx.mpi.polling_pool", "");
+                if (name.empty())
+                {
+                    return hpx::resource::get_thread_pool(0);
+                }
+                return hpx::resource::get_thread_pool(name);
+            }
+        }    // namespace
+
+        // Register polling with the pool's scheduler before the first request
+        // is queued. It stays registered until the runtime stops (or until
+        // finalize finalizes MPI): a request may outlive any scope of the
+        // application, for instance hpx_main of a locality other than the
+        // first one. A runtime started later on registers again.
+        void ensure_polling()
+        {
+            auto& state = get_polling_state();
+            if (state.registered.load(std::memory_order_acquire) ==
+                state.generation.load(std::memory_order_acquire))
+            {
+                return;
+            }
+
+            std::lock_guard<std::mutex> l(state.mtx);
+            std::size_t const g = current_generation(state);
+            if (state.registered.load(std::memory_order_relaxed) == g)
+            {
+                return;
+            }
+
+            auto& pool = find_polling_pool(state.pool_name);
+            register_polling(pool);
+            state.pool = &pool;
+
+            if (register_exit(state, g))
+            {
+                state.registered.store(g, std::memory_order_release);
+            }
+        }
+
+        // Stop polling, as MPI is about to be finalized: polling for requests
+        // must not call MPI after that.
+        void stop_polling()
+        {
+            auto& state = get_polling_state();
+            std::lock_guard<std::mutex> l(state.mtx);
+            current_generation(state);
+            if (state.pool != nullptr)
+            {
+                unregister_polling(*state.pool);
+                state.pool = nullptr;
+                state.registered.store(
+                    no_generation, std::memory_order_release);
+            }
+        }
     }    // namespace detail
+
+    void set_polling_pool(std::string const& pool_name)
+    {
+        auto& state = detail::get_polling_state();
+        std::lock_guard<std::mutex> l(state.mtx);
+        std::size_t const g = detail::current_generation(state);
+        detail::register_exit(state, g);
+        state.pool_name = pool_name;
+
+        if (state.pool == nullptr)
+        {
+            return;    // polling is registered on first use
+        }
+
+        // move polling to the new pool: the requests queued so far are polled
+        // there as well, as all of them are in the same queue
+        auto& pool = detail::find_polling_pool(pool_name);
+        if (&pool != state.pool)
+        {
+            pool.get_scheduler()->add_polling_function(
+                &detail::polling_function);
+            state.pool->get_scheduler()->remove_polling_function(
+                &detail::polling_function);
+            state.pool = &pool;
+        }
+    }
 
     // initialize the hpx::mpi background request handler
     // All ranks should call this function,
@@ -510,20 +708,17 @@ namespace hpx { namespace mpi { namespace experimental {
             detail::get_mpi_info().error_handler_initialized_ = true;
         }
 
-        // install polling loop on requested thread pool
-        if (pool_name.empty())
+        // polling is registered on first use, select the pool if one is
+        // named
+        if (!pool_name.empty())
         {
-            detail::register_polling(hpx::resource::get_thread_pool(0));
-        }
-        else
-        {
-            detail::register_polling(hpx::resource::get_thread_pool(pool_name));
+            set_polling_pool(pool_name);
         }
     }
 
     // -----------------------------------------------------------------
 
-    void finalize(std::string const& pool_name)
+    void finalize(std::string const& /* pool_name */)
     {
         if (detail::get_mpi_info().error_handler_initialized_)
         {
@@ -536,21 +731,14 @@ namespace hpx { namespace mpi { namespace experimental {
         mpi_debug.debug(debug::str<>("Clearing mode"), detail::get_mpi_info(),
             "disable_user_polling");
 
-        // stop polling before MPI is finalized below
-        if (pool_name.empty())
-        {
-            detail::unregister_polling(hpx::resource::get_thread_pool(0));
-        }
-        else
-        {
-            detail::unregister_polling(
-                hpx::resource::get_thread_pool(pool_name));
-        }
-
         // clean up only if we initialized mpi, MPI might still be in use
-        // elsewhere (e.g. by the MPI parcelport) otherwise
+        // elsewhere (e.g. by the MPI parcelport) otherwise. Polling stays
+        // enabled until the runtime stops in that case.
         if (detail::get_mpi_info().mpi_initialized_)
         {
+            // stop polling before MPI is finalized
+            detail::stop_polling();
+
             detail::get_mpi_info().mpi_initialized_ = false;
             hpx::util::mpi_environment::finalize();
         }

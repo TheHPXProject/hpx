@@ -11,44 +11,130 @@ on:
     workflows: ["Documentation Build"]
     types:
       - completed
+    # the branch or tag the documentation was built for (for a run started by
+    # pushing a tag, its head branch is the tag)
     branches:
       - master
       - 'release**'
+      - 'v[0-9]*'
+  # By hand: deploys the build named here, to the branch or tag it built.
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    inputs:
+      build_run_id:
+        description: 'Run ID of the Documentation Build to deploy'
+        required: true
 
 jobs:
-  deploy-documentation:
+  # The branch or tag a build built, as it recorded it (a branch and a tag may
+  # have the same name), before the deployment: its concurrency group is that
+  # branch or tag, also for a deployment by hand.
+  resolve:
     runs-on: ubuntu-latest
-    container: stellargroup/build_env:24
+    # Only documentation built for a push is deployed: a pull request whose
+    # head is a branch of this repository (a release branch, for instance)
+    # builds the same commit once more.
     if: >
       (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository) ||
       github.event_name == 'workflow_dispatch'
+    permissions:
+      actions: read
+    outputs:
+      name: ${{ steps.built.outputs.name }}
+      option: ${{ steps.built.outputs.option }}
+      sha: ${{ steps.built.outputs.sha }}
+
+    steps:
+    - name: Download the branch or tag built
+      uses: dawidd6/action-download-artifact@v28
+      with:
+        workflow: documentation-build.yml
+        # the build that started this deployment (one commit may be built for
+        # a branch and for a tag), or the one named by hand
+        run_id: ${{ github.event.workflow_run.id || inputs.build_run_id }}
+        name: documentation-ref
+        path: built
+
+    - name: Read the branch or tag built
+      id: built
+      shell: bash
+      env:
+        # for a run started by a build, the branch or tag it built (never this
+        # workflow's own ref, which is the default branch)
+        BUILD_REF: ${{ github.event.workflow_run.head_branch }}
+      run: |
+        built_ref=built/built_ref
+        built_type= built_name= built_sha=
+        [[ -f "${built_ref}" ]] && read -r built_type built_name built_sha < "${built_ref}" || true
+        if [[ -z "${built_type}" || -z "${built_name}" || -z "${built_sha}" ]]; then
+          echo "::error::The build doesn't say which branch or tag it built (no ${built_ref##*/})"
+          exit 1
+        fi
+        if [[ "${GITHUB_EVENT_NAME}" == workflow_run && "${built_name}" != "${BUILD_REF}" ]]; then
+          echo "::error::The build is of ${built_type} ${built_name}, not of ${BUILD_REF:-a branch or tag}"
+          exit 1
+        fi
+        if [[ ! "${built_name}" =~ ^[A-Za-z0-9._/-]+$ || "${built_name}" == *..* ]]; then
+          echo "::error::Not a branch or tag name to deploy: ${built_name}"
+          exit 1
+        fi
+        if [[ ! "${built_sha}" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::Not a commit: ${built_sha}"
+          exit 1
+        fi
+        case "${built_type}" in
+          tag) option="-DHPX_WITH_GIT_TAG=${built_name}" ;;
+          branch) option="-DHPX_WITH_GIT_BRANCH=${built_name}" ;;
+          *) echo "::error::Neither a branch nor a tag: ${built_type}"; exit 1 ;;
+        esac
+        echo "Deploying the documentation as ${option#-D} (${built_sha})"
+        echo "name=${built_name}" >> "${GITHUB_OUTPUT}"
+        echo "option=${option}" >> "${GITHUB_OUTPUT}"
+        echo "sha=${built_sha}" >> "${GITHUB_OUTPUT}"
+
+  deploy-documentation:
+    needs: resolve
+    runs-on: ubuntu-latest
+    container: stellargroup/build_env:24
+    # One deployment of a branch or tag at a time: a newer one waits, and
+    # replaces a waiting older one. Deployments of different branches or tags
+    # may run at the same time; each one rebases on top of the others before
+    # pushing (see cmake/HPX_UpdateGitDocs.cmake). The group belongs to this
+    # job, not the workflow: a run that deploys nothing (a failed build, a
+    # pull request) must not replace a waiting deployment. It is the branch or
+    # tag the build built, which a deployment by hand shares with the
+    # automatic ones.
+    concurrency:
+      group: ${{ github.workflow }}-${{ needs.resolve.outputs.name }}
+      cancel-in-progress: false
     permissions:
       actions: read
 
     steps:
     - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Download Documentation Artifacts
       uses: dawidd6/action-download-artifact@v28
       with:
         workflow: documentation-build.yml
-        commit: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run_id: ${{ github.event.workflow_run.id || inputs.build_run_id }}
         name: documentation-artifacts
         path: /__w/hpx/hpx/build/share/hpx/docs
 
+    # The dependency report of the commit built; one started by hand for an
+    # older commit may have none left (artifacts expire), and is deployed
+    # without it.
     - name: Download Depreport Artifacts
       uses: dawidd6/action-download-artifact@v28
       with:
         workflow: depreport.yml
-        commit: ${{ github.event.workflow_run.head_sha || github.sha }}
+        commit: ${{ needs.resolve.outputs.sha }}
         name: hpx-depreport
         path: /__w/hpx/hpx/build/share/hpx/docs/report
+        if_no_artifact_found: ${{ github.event_name == 'workflow_dispatch' && 'warn' || 'fail' }}
 
     - name: Add GitHub to known hosts
       shell: bash
@@ -73,14 +159,18 @@ jobs:
         git config --global --add safe.directory /__w/hpx/hpx
         git config --global --add safe.directory /__w/hpx/hpx/build/docs/gh-pages
 
+    # The documentation goes to branches/<branch> of hpx-docs, or for a tag to
+    # tags/<tag> (and for a release vX.Y.Z also to latest).
     - name: Push Documentation
       shell: bash
+      env:
+        REF_OPTION: ${{ needs.resolve.outputs.option }}
       run: |
         mkdir -p /__w/hpx/hpx/build/docs
         cd /__w/hpx/hpx/build/docs
         cmake \
           -DHPX_BINARY_DIR=/__w/hpx/hpx/build \
-          -DHPX_WITH_GIT_BRANCH=master \
+          "${REF_OPTION}" \
           -DHPX_WITH_DOCUMENTATION_OUTPUT_FORMATS="html singlehtml latexpdf" \
           "-DGIT_REPOSITORY=git@github.com:TheHPXProject/hpx-docs.git;--branch;master" \
           -P /__w/hpx/hpx/cmake/HPX_UpdateGitDocs.cmake

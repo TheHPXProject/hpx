@@ -7,9 +7,12 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/topology.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -18,6 +21,15 @@
 namespace hpx::execution::experimental::detail {
 
     /// \cond NOINTERNAL
+    // The functions below that set or reset a value (set_*, reset_*) are
+    // meant for startup: the runtime calls them before its worker threads
+    // start (runtime::init_global_data), and tests may call them while no
+    // loop runs. They must not run concurrently with each other or with a
+    // loop. Each value is stored on its own, and the smallest costs of the
+    // executors (get_chunking_cost_bounds) are computed from all of them by
+    // each such call, so concurrent calls may leave those out of date, and
+    // a loop running meanwhile may get old and new values mixed.
+    //
     // The parameters a task_size_chunk_size uses unless it is given others.
     // They are compiled into the library, so that changing them recompiles
     // only its source file, and the runtime replaces them at startup with
@@ -102,9 +114,11 @@ namespace hpx::execution::experimental::detail {
     // The values configured for one executor with
     // hpx.task_size_chunk_size.<executor>.min_chunk_time_us, .core_cost_ns
     // and .start_cost_ns (pool_size 0, for every number of worker threads),
-    // or for one number of its worker threads with
-    // hpx.task_size_chunk_size.<executor>.<pool_size>; a negative value is
-    // not configured.
+    // for one number of its worker threads with
+    // hpx.task_size_chunk_size.<executor>.<pool_size>, or for pools of one
+    // composition with hpx.task_size_chunk_size.<executor>.<composition>
+    // (see composition_name; pool_size is then the number of its worker
+    // threads); a negative value is not configured.
     HPX_CXX_CORE_EXPORT struct executor_min_chunk_time
     {
         std::string executor;
@@ -112,7 +126,41 @@ namespace hpx::execution::experimental::detail {
         std::chrono::nanoseconds min_chunk_time = std::chrono::nanoseconds(-1);
         std::chrono::nanoseconds core_cost = std::chrono::nanoseconds(-1);
         std::chrono::nanoseconds start_cost = std::chrono::nanoseconds(-1);
+
+        // the number of worker threads per kind of core, by kind, if the
+        // values are for pools of that composition, else empty
+        std::vector<std::size_t> composition = {};
     };
+
+    // The composition of a pool: the number of its worker threads on cores
+    // of each kind (topology::get_core_kind), by kind, up to the last kind
+    // it has worker threads of. Its name, as a configuration section, lists
+    // <number>k<kind> for each kind with worker threads, joined by '_': for
+    // instance 5k0_5k1 for 5 worker threads on cores of kind 0 and 5 on
+    // cores of kind 1, or 10k1 for 10 on cores of kind 1.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string composition_name(
+        std::vector<std::size_t> const& composition);
+
+    // The composition of the given name, or an empty one if the name isn't
+    // one (no kind more than once, every number above 0).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::size_t>
+    parse_composition(std::string_view name);
+
+    // The composition of the pool of the given processing units, given the
+    // kind of core of each processing unit (see set_core_kinds; a
+    // processing unit without one is of kind 0).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::size_t>
+    get_pool_composition(hpx::threads::mask_cref_type pus);
+
+    // Replace the kind of core of each processing unit, by its number. Not
+    // thread safe: the runtime calls it at startup, if values for pools of
+    // a composition are configured.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_core_kinds(
+        std::vector<std::size_t> kinds);
+
+    // Whether values for pools of a composition are configured.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT bool
+    has_executor_compositions() noexcept;
 
     // What running a loop on more than one core costs on an executor: the
     // minimal run time of a chunk, what each core costs and what starting
@@ -128,12 +176,77 @@ namespace hpx::execution::experimental::detail {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
     get_default_chunking_costs() noexcept;
 
+    // The smallest of the costs an executor of HPX whose costs are the
+    // configured ones (see has_configured_chunking_costs_v) may get, from
+    // which task_size_chunk_size tells that a loop runs on one core without
+    // asking the executor for its costs: the smallest start cost and minimal
+    // run time of a chunk, the smallest cost of a core above zero (zero if
+    // there is none), whether a cost of a core of zero is among them, and
+    // the run time of a loop on one core (in picoseconds) below which it
+    // runs on one core with them for a task_size_chunk_size without a
+    // minimal run time of a chunk and a number of chunks per core of its
+    // own. They are those of the values configured for the executor, for
+    // any number of worker threads or composition, and of the defaults
+    // unless a value for all numbers of worker threads replaces them, and
+    // are computed whenever the costs are set.
+    HPX_CXX_CORE_EXPORT struct chunking_cost_bounds
+    {
+        std::chrono::nanoseconds min_chunk_time;
+        std::chrono::nanoseconds core_cost;
+        std::chrono::nanoseconds start_cost;
+        bool without_core_cost;
+        double single_core_work;
+    };
+
+    // Those executors, by the names their values are configured under:
+    // parallel_executor, fork_join_executor and the suspending fork-join
+    // executors.
+    HPX_CXX_CORE_EXPORT enum class chunking_cost_executor : std::uint8_t {
+        parallel = 0,
+        fork_join = 1,
+        suspending_fork_join = 2
+    };
+
+    HPX_CXX_CORE_EXPORT inline constexpr std::size_t
+        num_chunking_cost_executors = 3;
+
+    // The bounds of one of them.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_cost_bounds
+    get_chunking_cost_bounds(chunking_cost_executor executor) noexcept;
+
+    // The bounds of an executor that may run a loop with the costs of
+    // either of two (the shared suspending fork-join executor, whose loops
+    // run through its parallel_executor while its shared instance is busy).
+    HPX_CXX_CORE_EXPORT constexpr chunking_cost_bounds min_chunking_cost_bounds(
+        chunking_cost_bounds const& lhs,
+        chunking_cost_bounds const& rhs) noexcept
+    {
+        auto const core_cost = [&] {
+            if (lhs.core_cost.count() <= 0)
+                return rhs.core_cost;
+            if (rhs.core_cost.count() <= 0)
+                return lhs.core_cost;
+            return (std::min) (lhs.core_cost, rhs.core_cost);
+        }();
+        return {(std::min) (lhs.min_chunk_time, rhs.min_chunk_time), core_cost,
+            (std::min) (lhs.start_cost, rhs.start_cost),
+            lhs.without_core_cost || rhs.without_core_cost,
+            (std::min) (lhs.single_core_work, rhs.single_core_work)};
+    }
+
     // The costs configured for the executor with the given name and number
     // of worker threads, each from the entry for that number if it has one,
     // else from the one for all numbers, else the default.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
     get_executor_chunking_costs(
         std::string_view executor, std::size_t pool_size) noexcept;
+
+    // The costs configured for the executor with the given name whose pool
+    // has the given processing units, each from the entry for the pool's
+    // composition if there is one, else as above for their number.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
+    get_executor_chunking_costs(
+        std::string_view executor, hpx::threads::mask_cref_type pus) noexcept;
 
     // The minimal run time of a chunk configured for the executor with the
     // given name and number of worker threads: the entry for that number if
