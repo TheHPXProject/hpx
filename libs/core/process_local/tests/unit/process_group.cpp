@@ -5,12 +5,13 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // hpx::process::process_group, hpx::process::time_limit,
-// hpx::process::wait_until_exited, hpx::process::run_exe_from_path and
-// hpx::process::search_path. The children are this program: with --spawn it
+// hpx::process::wait_until_exited, hpx::process::run_exe_from_path,
+// hpx::process::search_path and hpx::process::read_pipe. The children are this program: with --spawn it
 // starts itself with --sleep (a grandchild) and sleeps; with --sleep it
 // writes one marker file at once and another after 4 seconds, unless it was
 // stopped, and sleeps; with --exit it exits with 3.
 
+#include <hpx/modules/iostream.hpp>
 #include <hpx/modules/prefix.hpp>
 #include <hpx/modules/process_local.hpp>
 #include <hpx/modules/testing.hpp>
@@ -67,29 +68,35 @@ namespace {
             hpx::process::throw_on_error());
     }
 
-    // whether the grandchild has started, within 10 seconds
-    bool grandchild_started()
+    // when the grandchild's start marker was seen (the grandchild started
+    // no later), within 10 seconds; none if it wasn't
+    std::optional<clock::time_point> grandchild_started()
     {
         auto const start = clock::now();
         while (!exists(started_marker))
         {
             if (seconds_since(start) > 10.0)
-                return false;
+                return std::nullopt;
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
-        return true;
+        return clock::now();
     }
 
-    // whether the grandchild ran and was stopped: it wrote the first marker
-    // but not the late one by the time it would have (this doesn't ask
-    // whether the group runs, as on POSIX systems a killed grandchild may
-    // stay a zombie where nothing collects it, as in a container whose
-    // first process doesn't)
-    bool grandchild_stopped(clock::time_point start)
+    // whether the grandchild ran and was stopped: it wrote the start marker,
+    // but not the late one 5 seconds after that was seen, a second after it
+    // would have (this doesn't ask whether the group runs, as on POSIX
+    // systems a killed grandchild may stay a zombie where nothing collects
+    // it, as in a container whose first process doesn't)
+    bool grandchild_stopped(std::optional<clock::time_point> started)
     {
+        if (!started)
+        {
+            remove_markers();
+            return false;
+        }
         std::this_thread::sleep_for(
-            std::chrono::seconds(6) - (clock::now() - start));
-        bool const stopped = exists(started_marker) && !exists(late_marker);
+            std::chrono::seconds(5) - (clock::now() - *started));
+        bool const stopped = !exists(late_marker);
         remove_markers();
         return stopped;
     }
@@ -103,9 +110,14 @@ namespace {
         auto const start_time = clock::now();
         hpx::process::child const child = start(exe, "--spawn", group);
         bool expired = false;
+        std::optional<clock::time_point> started;
         {
+            // the group is stopped 3 seconds after the child's start, less
+            // than 4 after the grandchild's
             hpx::process::time_limit limit(
-                group, std::chrono::seconds(2), std::chrono::seconds(5));
+                group, std::chrono::seconds(3), std::chrono::seconds(5));
+            started = grandchild_started();
+            HPX_TEST(started.has_value());
             HPX_TEST(hpx::process::wait_until_exited(child));
             expired = limit.finish();
             HPX_TEST(limit.expired());
@@ -115,8 +127,8 @@ namespace {
         std::cout << "a group was stopped after " << took << " s\n";
 
         HPX_TEST(expired);
-        HPX_TEST_LT(took, 5.0);
-        HPX_TEST(grandchild_stopped(start_time));
+        HPX_TEST_LT(took, 6.0);
+        HPX_TEST(grandchild_stopped(started));
     }
 
     // A child that ends in time keeps its exit code, and nothing is
@@ -137,13 +149,13 @@ namespace {
     {
         remove_markers();
         hpx::process::process_group group;
-        auto const start_time = clock::now();
         hpx::process::child const child = start(exe, "--spawn", group);
-        HPX_TEST(grandchild_started());
+        std::optional<clock::time_point> const started = grandchild_started();
+        HPX_TEST(started.has_value());
         HPX_TEST(group.running());
         group.kill();
         hpx::process::wait_for_exit(child);
-        HPX_TEST(grandchild_stopped(start_time));
+        HPX_TEST(grandchild_stopped(started));
     }
 
     // run_exe_from_path: a program with a directory is that file, one that
@@ -170,6 +182,38 @@ namespace {
             thrown = true;
         }
         HPX_TEST(thrown);
+    }
+
+    // read_pipe: no wait for a negative time (also the most negative one),
+    // what was written, and the end of the pipe once its writer closed it
+    void test_read_pipe()
+    {
+        using hpx::iostream::file_descriptor;
+        hpx::process::pipe const p = hpx::process::create_pipe();
+        hpx::iostream::file_descriptor_source const source(
+            p.source, file_descriptor::flags::close_handle);
+        char buffer[16];
+
+        auto const start = clock::now();
+        HPX_TEST(!hpx::process::read_pipe(p.source, buffer, sizeof(buffer),
+            (std::chrono::milliseconds::min)())
+                .has_value());
+        HPX_TEST(!hpx::process::read_pipe(
+            p.source, buffer, sizeof(buffer), std::chrono::milliseconds(-1))
+                .has_value());
+        HPX_TEST_LT(seconds_since(start), 1.0);
+
+        {
+            hpx::iostream::file_descriptor_sink sink(
+                p.sink, file_descriptor::flags::close_handle);
+            sink.write("ab", 2);
+        }
+        std::optional<std::size_t> const n = hpx::process::read_pipe(
+            p.source, buffer, sizeof(buffer), std::chrono::seconds(5));
+        HPX_TEST(n.has_value() && *n == 2);
+        std::optional<std::size_t> const end = hpx::process::read_pipe(
+            p.source, buffer, sizeof(buffer), std::chrono::seconds(5));
+        HPX_TEST(end.has_value() && *end == 0);
     }
 
 #if !defined(HPX_WINDOWS)
@@ -277,6 +321,7 @@ int main(int argc, char* argv[])
     test_time_limit_not_reached(exe);
     test_kill(exe);
     test_run_exe_from_path(exe);
+    test_read_pipe();
 #if !defined(HPX_WINDOWS)
     test_search_path();
     test_run_exe_from_path_goes_on();

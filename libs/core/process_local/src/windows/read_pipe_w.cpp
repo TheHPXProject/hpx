@@ -25,11 +25,12 @@ namespace hpx::process {
     std::optional<std::size_t> read_pipe(pipe_handle source, char* buffer,
         std::size_t size, std::chrono::milliseconds wait)
     {
-        // as long as on POSIX systems at most, where poll(2) takes an int
-        // (and the deadline can't overflow)
+        // as on POSIX systems, where poll(2) takes an int: no wait for a
+        // negative time, at most INT_MAX ms (and the deadline can't
+        // overflow either way)
         std::chrono::milliseconds const longest(
             (std::numeric_limits<int>::max)());
-        wait = (std::min) (wait, longest);
+        wait = std::clamp(wait, std::chrono::milliseconds(0), longest);
         auto const deadline = std::chrono::steady_clock::now() + wait;
         DWORD available = 0;
         while (true)
