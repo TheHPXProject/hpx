@@ -6,10 +6,11 @@
 
 // hpx::process::process_group, hpx::process::time_limit,
 // hpx::process::wait_until_exited, hpx::process::run_exe_from_path,
-// hpx::process::search_path and hpx::process::read_pipe. The children are this program: with --spawn it
-// starts itself with --sleep (a grandchild) and sleeps; with --sleep it
-// writes one marker file at once and another after 4 seconds, unless it was
-// stopped, and sleeps; with --exit it exits with 3.
+// hpx::process::search_path and hpx::process::read_pipe. The children are
+// this program: with --spawn it starts itself with --sleep (a grandchild)
+// and sleeps; with --sleep it writes one marker file at once and another
+// after 4 seconds, unless it was stopped, and sleeps; with --exit it exits
+// with 3.
 
 #include <hpx/modules/iostream.hpp>
 #include <hpx/modules/prefix.hpp>
@@ -17,6 +18,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
