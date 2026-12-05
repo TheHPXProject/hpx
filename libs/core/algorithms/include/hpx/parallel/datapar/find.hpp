@@ -51,7 +51,7 @@ namespace hpx::parallel::detail {
         {
             bool cancelled = false;
             std::size_t cancel_pos = 0;
-            util::loop_idx_n<std::decay_t<ExPolicy>>(base_idx, part_begin,
+            util::const_loop_idx_n<std::decay_t<ExPolicy>>(base_idx, part_begin,
                 part_count, tok,
                 [&val, &proj, &cancelled, &cancel_pos](
                     auto&& v, std::size_t i) -> void {
@@ -146,7 +146,7 @@ namespace hpx::parallel::detail {
         {
             bool cancelled = false;
             std::size_t cancel_pos = 0;
-            util::loop_idx_n<std::decay_t<ExPolicy>>(base_idx, part_begin,
+            util::const_loop_idx_n<std::decay_t<ExPolicy>>(base_idx, part_begin,
                 part_count, tok,
                 [&f, &proj, &cancelled, &cancel_pos](
                     auto&& v, std::size_t i) -> void {
@@ -254,7 +254,7 @@ namespace hpx::parallel::detail {
         {
             bool cancelled = false;
             std::size_t cancel_pos = 0;
-            util::loop_idx_n<std::decay_t<ExPolicy>>(base_idx, part_begin,
+            util::const_loop_idx_n<std::decay_t<ExPolicy>>(base_idx, part_begin,
                 part_count, tok,
                 [&f, &proj, &cancelled, &cancel_pos](
                     auto&& v, std::size_t i) -> void {
@@ -350,10 +350,11 @@ namespace hpx::parallel::detail {
             difference_type find_end_res = tok.get_data();
 
             if (find_end_res >= 0 && find_end_res != count)
+            {
                 std::advance(first1, find_end_res);
-            else
-                first1 = last1;
-            return first1;
+                return first1;
+            }
+            return detail::advance_to_sentinel(first1, last1);
         }
 
         template <typename Iter1, typename Iter2, typename Token, typename Pred,
@@ -363,8 +364,8 @@ namespace hpx::parallel::detail {
             Token& tok, Pred&& op, Proj1&& proj1, Proj2&& proj2)
         {
             std::size_t idx = 0;
-            util::loop_idx_n<hpx::execution::parallel_policy>(base_idx, it,
-                part_size, tok,
+            util::const_loop_idx_n<hpx::execution::parallel_policy>(base_idx,
+                it, part_size, tok,
                 [=, &tok, &op, &proj1, &proj2, &idx](
                     auto, std::size_t i) -> void {
                     auto begin = hpx::util::zip_iterator(it + idx, first2);
@@ -487,8 +488,8 @@ namespace hpx::parallel::detail {
             std::size_t base_idx, std::size_t part_size, Token& tok, Pred&& op,
             Proj1&& proj1, Proj2&& proj2)
         {
-            util::loop_idx_n<hpx::execution::sequenced_policy>(base_idx, it,
-                part_size, tok,
+            util::const_loop_idx_n<hpx::execution::sequenced_policy>(base_idx,
+                it, part_size, tok,
                 [&proj1, &s_first, &s_last, &proj2, &op, &tok](
                     auto&& v, std::size_t i) {
                     auto val = hpx::invoke(proj1, v);

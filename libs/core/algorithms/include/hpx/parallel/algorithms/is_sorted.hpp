@@ -423,7 +423,7 @@ namespace hpx::parallel {
                     std::size_t const cross_idx = base_idx + part_size;
 
                     FwdIter_ trail = part_begin++;
-                    util::loop_idx_n<policy_type>(++base_idx, part_begin,
+                    util::const_loop_idx_n<policy_type>(++base_idx, part_begin,
                         part_size - 1, tok,
                         [&trail, &tok, &pred_projected](
                             reference& v, std::size_t ind) -> void {

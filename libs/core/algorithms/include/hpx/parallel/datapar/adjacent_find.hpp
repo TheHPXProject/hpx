@@ -61,7 +61,8 @@ namespace hpx::parallel::detail {
         {
             bool cancelled = false;
             std::size_t cancel_pos = 0;
-            util::loop_idx_n<ExPolicy>(base_idx, part_begin, part_count, tok,
+            util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
+                tok,
                 [&pred_projected, &cancelled, &cancel_pos](
                     auto&& t, std::size_t i) {
                     if (!cancelled)

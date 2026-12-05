@@ -208,6 +208,27 @@ void test_mismatch(ExPolicy policy)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// an end of a range of int that is not an iterator
+struct int_sentinel
+{
+    int const* end;
+
+    friend bool operator==(int const* it, int_sentinel const& s)
+    {
+        return it == s.end;
+    }
+
+    friend std::ptrdiff_t operator-(int_sentinel const& s, int const* it)
+    {
+        return s.end - it;
+    }
+
+    friend std::ptrdiff_t operator-(int const* it, int_sentinel const& s)
+    {
+        return it - s.end;
+    }
+};
+
 template <typename ExPolicy>
 void test_find_end(ExPolicy policy)
 {
@@ -257,6 +278,15 @@ void test_find_end(ExPolicy policy)
     long_needle.push_back(static_cast<int>(size));
     HPX_TEST(hpx::find_end(policy, haystack.begin(), haystack.end(),
                  long_needle.begin(), long_needle.end()) == haystack.end());
+
+    // a haystack that ends with a sentinel: the result is an iterator
+    int const* first = haystack.data();
+    int_sentinel const last{haystack.data() + size};
+    HPX_TEST(hpx::ranges::find_end(policy, first, last, needle.begin(),
+                 needle.end()) == first + size);
+    std::vector<int> const found(haystack.begin() + 1, haystack.begin() + 4);
+    HPX_TEST(hpx::ranges::find_end(
+                 policy, first, last, found.begin(), found.end()) == first + 1);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

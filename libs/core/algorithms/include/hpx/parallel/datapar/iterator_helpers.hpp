@@ -461,7 +461,13 @@ namespace hpx::parallel::util::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename Iter, std::size_t N>
+    // The steps of loop_idx_n and const_loop_idx_n. Those of const_loop_idx_n
+    // (IsConst) pass the packs as const and don't store them back: the
+    // algorithms that only read the elements use them, so that parts of a
+    // partitioned call that share elements (adjacent_find, overlapping
+    // ranges) don't write to the same element concurrently.
+    HPX_CXX_CORE_EXPORT template <typename Iter, std::size_t N,
+        bool IsConst = false>
     struct datapar_loop_idx_step
     {
         using value_type = std::iterator_traits<Iter>::value_type;
@@ -474,10 +480,18 @@ namespace hpx::parallel::util::detail {
             F&& f, Iter& it, std::size_t base_idx)
         {
             V1 tmp(traits::vector_pack_load<V1, value_type>::unaligned(it));
-            HPX_INVOKE(f, tmp, base_idx);
-            if constexpr (dereference_is_lvalue_ref_v<Iter>)
+            if constexpr (IsConst)
             {
-                traits::vector_pack_store<V1, value_type>::unaligned(tmp, it);
+                HPX_INVOKE(f, static_cast<V1 const&>(tmp), base_idx);
+            }
+            else
+            {
+                HPX_INVOKE(f, tmp, base_idx);
+                if constexpr (dereference_is_lvalue_ref_v<Iter>)
+                {
+                    traits::vector_pack_store<V1, value_type>::unaligned(
+                        tmp, it);
+                }
             }
         }
 
@@ -486,10 +500,17 @@ namespace hpx::parallel::util::detail {
             F&& f, Iter& it, std::size_t base_idx)
         {
             V tmp(traits::vector_pack_load<V, value_type>::aligned(it));
-            HPX_INVOKE(f, tmp, base_idx);
-            if constexpr (dereference_is_lvalue_ref_v<Iter>)
+            if constexpr (IsConst)
             {
-                traits::vector_pack_store<V, value_type>::aligned(tmp, it);
+                HPX_INVOKE(f, static_cast<V const&>(tmp), base_idx);
+            }
+            else
+            {
+                HPX_INVOKE(f, tmp, base_idx);
+                if constexpr (dereference_is_lvalue_ref_v<Iter>)
+                {
+                    traits::vector_pack_store<V, value_type>::aligned(tmp, it);
+                }
             }
         }
 
@@ -499,10 +520,18 @@ namespace hpx::parallel::util::detail {
             F&& f, Iter& it, std::size_t base_idx)
         {
             V tmp(traits::vector_pack_load<V, value_type>::unaligned(it));
-            HPX_INVOKE(f, tmp, base_idx);
-            if constexpr (dereference_is_lvalue_ref_v<Iter>)
+            if constexpr (IsConst)
             {
-                traits::vector_pack_store<V, value_type>::unaligned(tmp, it);
+                HPX_INVOKE(f, static_cast<V const&>(tmp), base_idx);
+            }
+            else
+            {
+                HPX_INVOKE(f, tmp, base_idx);
+                if constexpr (dereference_is_lvalue_ref_v<Iter>)
+                {
+                    traits::vector_pack_store<V, value_type>::unaligned(
+                        tmp, it);
+                }
             }
         }
     };
