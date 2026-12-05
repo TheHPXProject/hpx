@@ -58,15 +58,19 @@ namespace hpx::concurrent {
         }
 
         concurrent_vector(concurrent_vector const& other)
+          : data_([&other] {
+              std::lock_guard<hpx::util::spinlock> lock(other.mutex_);
+              return other.data_;
+          }())
         {
-            std::lock_guard<hpx::util::spinlock> lock(other.mutex_);
-            data_ = other.data_;
         }
 
         concurrent_vector(concurrent_vector&& other) noexcept
+          : data_([&other] {
+              std::lock_guard<hpx::util::spinlock> lock(other.mutex_);
+              return HPX_MOVE(other.data_);
+          }())
         {
-            std::lock_guard<hpx::util::spinlock> lock(other.mutex_);
-            data_ = HPX_MOVE(other.data_);
         }
 
         concurrent_vector& operator=(concurrent_vector const& other)
