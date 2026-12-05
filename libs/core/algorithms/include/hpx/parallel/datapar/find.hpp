@@ -656,85 +656,120 @@ namespace hpx::parallel::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // Whether find_first_of called with ExPolicy on ranges of Iter1 and Iter2
+    // takes datapar_find_first_of: the conditions of find_end.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
+        typename Iter2, typename Pred, typename Proj1, typename Proj2>
+    constexpr bool datapar_find_first_of_applies() noexcept
+    {
+        return datapar_find_end_kernel_applies<ExPolicy, Iter1, Iter2, Pred,
+            Proj1, Proj2>();
+    }
+
+    // find_first_of with packs of the range: each pack is compared with every
+    // element of [s_first, s_last) (broadcast to a pack), and the first lane
+    // that matches one of them is the result. The predicate is called with
+    // the projected pack and the projected broadcast element (packs of one
+    // lane at the ends of the range).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct datapar_find_first_of
     {
-        template <typename InIter1, typename InIter2, typename Pred,
-            typename Proj1, typename Proj2>
-        static inline InIter1 call(InIter1 first, InIter1 last, InIter2 s_first,
-            InIter2 s_last, Pred&& op, Proj1&& proj1, Proj2&& proj2)
+        template <typename InIter1, typename Sent1, typename InIter2,
+            typename Sent2, typename Pred, typename Proj1, typename Proj2>
+        static InIter1 call(InIter1 first, Sent1 last, InIter2 s_first,
+            Sent2 s_last, Pred&& op, Proj1&& proj1, Proj2&& proj2)
         {
-            if (first == last)
-                return last;
+            auto const count = static_cast<std::size_t>(
+                hpx::parallel::detail::distance(first, last));
+            if (count == 0)
+            {
+                return first;
+            }
 
-            std::size_t count = hpx::parallel::detail::distance(first, last);
             util::cancellation_token<std::size_t> tok(count);
+            call(first, s_first, s_last, 0, count, tok, op, proj1, proj2);
 
-            call(first, s_first, s_last, 0, count, tok, HPX_FORWARD(Pred, op),
-                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
-
-            std::size_t find_first_of_res = tok.get_data();
-
-            if (find_first_of_res != count)
-                std::advance(first, find_first_of_res);
-            else
-                first = last;
-
+            // (count if nothing was found, the end of the range)
+            std::advance(first, tok.get_data());
             return first;
         }
 
-        template <typename FwdIter, typename FwdIter2, typename Token,
-            typename Pred, typename Proj1, typename Proj2>
-        static inline void call(FwdIter it, FwdIter2 s_first, FwdIter2 s_last,
+        template <typename FwdIter, typename FwdIter2, typename Sent2,
+            typename Token, typename Pred, typename Proj1, typename Proj2>
+        static void call(FwdIter it, FwdIter2 s_first, Sent2 s_last,
             std::size_t base_idx, std::size_t part_size, Token& tok, Pred&& op,
             Proj1&& proj1, Proj2&& proj2)
         {
-            util::const_loop_idx_n<hpx::execution::sequenced_policy>(base_idx,
-                it, part_size, tok,
-                [&proj1, &s_first, &s_last, &proj2, &op, &tok](
-                    auto&& v, std::size_t i) {
-                    auto val = hpx::invoke(proj1, v);
+            using T2 = std::iter_value_t<FwdIter2>;
 
-                    bool local_cancelled = false;
-                    util::cancellation_token<> local_tok;
-                    util::const_loop_n<hpx::execution::simd_policy>(s_first,
-                        hpx::parallel::detail::distance(s_first, s_last),
-                        local_tok,
-                        [&local_cancelled, &proj2, &op, &val](auto curr) {
-                            if (!local_cancelled)
+            bool cancelled = false;
+            std::size_t cancel_pos = 0;
+            util::const_loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
+                [&](auto const& v, std::size_t i) -> void {
+                    if (cancelled)
+                    {
+                        return;
+                    }
+
+                    // the packs of the needle elements have as many lanes as
+                    // v: native packs, or packs of one lane at the ends
+                    constexpr std::size_t lanes =
+                        traits::vector_pack_size_v<std::decay_t<decltype(v)>>;
+                    using V2 =
+                        traits::vector_pack_type_t<T2, lanes == 1 ? 1 : 0>;
+
+                    auto&& pv = HPX_INVOKE(proj1, v);
+                    int match = -1;
+                    for (FwdIter2 s = s_first; s != s_last; ++s)
+                    {
+                        int const offset = traits::find_first_of(
+                            HPX_INVOKE(op, pv, HPX_INVOKE(proj2, V2(*s))));
+                        if (offset != -1 && (match == -1 || offset < match))
+                        {
+                            match = offset;
+                            if (match == 0)
                             {
-                                auto msk = HPX_INVOKE(
-                                    op, val, HPX_INVOKE(proj2, *curr));
-                                if (hpx::parallel::traits::any_of(msk))
-                                {
-                                    local_cancelled = true;
-                                }
+                                break;
                             }
-                        });
-                    if (local_cancelled)
-                        local_tok.cancel();
+                        }
+                    }
 
-                    if (local_tok.was_cancelled())
-                        tok.cancel(i);
+                    if (match != -1)
+                    {
+                        cancelled = true;
+                        cancel_pos = i + static_cast<std::size_t>(match);
+                    }
                 });
+            if (cancelled)
+            {
+                tok.cancel(cancel_pos);
+            }
         }
     };
 
+    // The vectorpack policies take datapar_find_first_of where the iterators
+    // and the predicate allow it (datapar_zip_predicate_applies); the other
+    // policies where datapar_equality_applies accepts the call, comparing with
+    // hpx::parallel::detail::equal_to instead of calling the predicate.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter1,
-        typename InIter2, typename Pred, typename Proj1, typename Proj2>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        typename Sent1, typename InIter2, typename Sent2, typename Pred,
+        typename Proj1, typename Proj2>
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_equality_applies<ExPolicy, InIter1, InIter2, Pred, Proj1,
+                Proj2>())
     HPX_HOST_DEVICE HPX_FORCEINLINE InIter1 hpx_invoke(
-        sequential_find_first_of_t<ExPolicy>, InIter1 first, InIter1 last,
-        InIter2 s_first, InIter2 s_last, Pred&& op, Proj1&& proj1,
-        Proj2&& proj2)
+        sequential_find_first_of_t<ExPolicy>, InIter1 first, Sent1 last,
+        InIter2 s_first, Sent2 s_last, Pred&& op, Proj1&& proj1, Proj2&& proj2)
     {
-        if constexpr ((hpx::parallel::util::detail::iterator_datapar_compatible<
-                           InIter1>::value &&
-                          hpx::parallel::util::detail::
-                              iterator_datapar_compatible_v<InIter2>) )
+        if constexpr (datapar_find_first_of_applies<ExPolicy, InIter1, InIter2,
+                          Pred, Proj1, Proj2>())
         {
-            return datapar_find_first_of<std::decay_t<ExPolicy>>::call(first,
-                last, s_first, s_last, HPX_FORWARD(Pred, op),
+            using zip_iterator = hpx::util::zip_iterator<InIter1, InIter2>;
+            return datapar_find_first_of<
+                datapar_kernel_policy_t<ExPolicy>>::call(first, last, s_first,
+                s_last,
+                datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
+                    HPX_FORWARD(Pred, op)),
                 HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
         }
         else
@@ -749,21 +784,25 @@ namespace hpx::parallel::detail {
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
-        typename FwdIter2, typename Token, typename Pred, typename Proj1,
-        typename Proj2>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        typename FwdIter2, typename Sent2, typename Token, typename Pred,
+        typename Proj1, typename Proj2>
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_equality_applies<ExPolicy, FwdIter, FwdIter2, Pred, Proj1,
+                Proj2>())
     HPX_HOST_DEVICE HPX_FORCEINLINE void hpx_invoke(
         sequential_find_first_of_t<ExPolicy>, FwdIter it, FwdIter2 s_first,
-        FwdIter2 s_last, std::size_t base_idx, std::size_t part_size,
-        Token& tok, Pred&& op, Proj1&& proj1, Proj2&& proj2)
+        Sent2 s_last, std::size_t base_idx, std::size_t part_size, Token& tok,
+        Pred&& op, Proj1&& proj1, Proj2&& proj2)
     {
-        if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          FwdIter>::value &&
-            hpx::parallel::util::detail::iterator_datapar_compatible<
-                FwdIter2>::value)
+        if constexpr (datapar_find_first_of_applies<ExPolicy, FwdIter, FwdIter2,
+                          Pred, Proj1, Proj2>())
         {
-            return datapar_find_first_of<ExPolicy>::call(it, s_first, s_last,
-                base_idx, part_size, tok, HPX_FORWARD(Pred, op),
+            using zip_iterator = hpx::util::zip_iterator<FwdIter, FwdIter2>;
+            return datapar_find_first_of<
+                datapar_kernel_policy_t<ExPolicy>>::call(it, s_first, s_last,
+                base_idx, part_size, tok,
+                datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
+                    HPX_FORWARD(Pred, op)),
                 HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
         }
         else
