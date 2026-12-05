@@ -9,18 +9,22 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_DATAPAR)
+#include <hpx/assert.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/mismatch.hpp>
 #include <hpx/parallel/datapar/handle_local_exceptions.hpp>
+#include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/datapar/loop.hpp>
+#include <hpx/parallel/datapar/zip_iterator.hpp>
 #include <hpx/parallel/util/cancellation_token.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <type_traits>
 #include <utility>
@@ -83,11 +87,10 @@ namespace hpx::parallel::detail {
         sequential_mismatch_t<ExPolicy>, std::size_t base_idx, ZipIterator it,
         std::size_t part_count, Token& tok, F&& f)
     {
-        if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          ZipIterator>::value)
+        if constexpr (datapar_zip_predicate_applies<ZipIterator, F>())
         {
-            return datapar_mismatch<ExPolicy>::call(
-                base_idx, it, part_count, tok, HPX_FORWARD(F, f));
+            return datapar_mismatch<ExPolicy>::call(base_idx, it, part_count,
+                tok, datapar_zip_predicate_of<ZipIterator>(HPX_FORWARD(F, f)));
         }
         else
         {
@@ -106,11 +109,11 @@ namespace hpx::parallel::detail {
         sequential_mismatch_t<ExPolicy>, Iter1 first1, Sent last1, Iter2 first2,
         F&& f)
     {
-        if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          hpx::util::zip_iterator<Iter1, Iter2>>::value)
+        using zip_iterator = hpx::util::zip_iterator<Iter1, Iter2>;
+        if constexpr (datapar_zip_predicate_applies<zip_iterator, F>())
         {
-            return datapar_mismatch<ExPolicy>::call(
-                first1, last1, first2, HPX_FORWARD(F, f));
+            return datapar_mismatch<ExPolicy>::call(first1, last1, first2,
+                datapar_zip_predicate_of<zip_iterator>(HPX_FORWARD(F, f)));
         }
         else
         {
@@ -160,23 +163,27 @@ namespace hpx::parallel::detail {
         call2(Iter1 first1, Sent1 last1, Iter2 first2, Sent2 last2, F&& f,
             Proj1&& proj1, Proj2&& proj2)
         {
-            auto count = hpx::parallel::detail::distance(first1, last1);
+            // compare as many elements as the shorter range has
+            std::size_t const count =
+                (std::min) (static_cast<std::size_t>(
+                                hpx::parallel::detail::distance(first1, last1)),
+                    static_cast<std::size_t>(
+                        hpx::parallel::detail::distance(first2, last2)));
 
             util::cancellation_token<std::size_t> tok(count);
             call1(0, hpx::util::zip_iterator(first1, first2), count, tok,
                 HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
                 HPX_FORWARD(Proj2, proj2));
-            std::size_t mismatched = tok.get_data();
 
-            if (mismatched != count)
+            // the position of the first mismatch, or count
+            std::size_t const mismatched = tok.get_data();
+            std::advance(first1, mismatched);
+            std::advance(first2, mismatched);
+
+            if (mismatched == count)
             {
-                std::advance(first1, mismatched);
-                std::advance(first2, mismatched);
-            }
-            else
-            {
-                first1 = detail::advance_to_sentinel(first1, last1);
-                first2 = detail::advance_to_sentinel(first2, last2);
+                // no mismatch: the shorter range is exhausted
+                HPX_ASSERT(first1 == last1 || first2 == last2);
             }
             return {first1, first2};
         }
@@ -190,12 +197,14 @@ namespace hpx::parallel::detail {
         ZipIterator it, std::size_t part_count, Token& tok, F&& f,
         Proj1&& proj1, Proj2&& proj2)
     {
-        if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          ZipIterator>::value)
+        if constexpr (datapar_zip_predicate_applies<ZipIterator, F, Proj1,
+                          Proj2>())
         {
             return datapar_mismatch_binary<ExPolicy>::call1(base_idx, it,
-                part_count, tok, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
-                HPX_FORWARD(Proj2, proj2));
+                part_count, tok,
+                datapar_zip_predicate_of<ZipIterator, Proj1, Proj2>(
+                    HPX_FORWARD(F, f)),
+                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
         }
         else
         {
@@ -216,12 +225,15 @@ namespace hpx::parallel::detail {
         sequential_mismatch_binary_t<ExPolicy>, Iter1 first1, Sent1 last1,
         Iter2 first2, Sent2 last2, F&& f, Proj1&& proj1, Proj2&& proj2)
     {
-        if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          hpx::util::zip_iterator<Iter1, Iter2>>::value)
+        using zip_iterator = hpx::util::zip_iterator<Iter1, Iter2>;
+        if constexpr (datapar_zip_predicate_applies<zip_iterator, F, Proj1,
+                          Proj2>())
         {
             return datapar_mismatch_binary<ExPolicy>::call2(first1, last1,
-                first2, last2, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
-                HPX_FORWARD(Proj2, proj2));
+                first2, last2,
+                datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
+                    HPX_FORWARD(F, f)),
+                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
         }
         else
         {

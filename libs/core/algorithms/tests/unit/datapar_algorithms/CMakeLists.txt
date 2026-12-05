@@ -57,6 +57,7 @@ if(HPX_WITH_DATAPAR)
       unique_datapar
       unique_copy_datapar
       vector_pack_traits_datapar
+      zip_iterator_datapar
   )
 endif()
 
