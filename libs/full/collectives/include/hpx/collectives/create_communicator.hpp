@@ -224,12 +224,15 @@ namespace hpx { namespace collectives {
     ///         All participants of a single operation must use the same
     ///         generation mode.
     ///
-    /// \note   Hierarchical collective overloads that return hpx::future may
-    ///         still perform internal waits while walking the communicator tree.
-    ///         They should not be treated as fully non-blocking: validation
-    ///         failures are reported through the returned exceptional future,
-    ///         but internal phase hand-offs can throw or block before that
-    ///         future is delivered.
+    /// \note   Hierarchical collective overloads that return hpx::future chain
+    ///         tree levels and internal phases asynchronously without blocking
+    ///         the calling thread. Validation failures and internal phase
+    ///         exceptions are reported through the returned exceptional future.
+    ///         Keeping multiple hierarchical operations in flight on the same
+    ///         communicator requires explicit generation numbers: because calls
+    ///         no longer block, back-to-back operations using the default
+    ///         generation can reach lower-level sub-communicators in either
+    ///         order.
     ///
     /// \returns    This function returns a new communicator object usable
     ///             with the collective operation.
