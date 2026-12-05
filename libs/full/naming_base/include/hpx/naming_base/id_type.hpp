@@ -58,6 +58,7 @@ namespace hpx {
         friend struct naming::detail::id_type_impl;
 
     public:
+        /// Describes how the identifier's lifetime is managed.
         enum class management_type
         {
             unknown_deleter = -1,
@@ -67,11 +68,13 @@ namespace hpx {
                                        ///< credits when sent
         };
 
+        /// Orders management types by their underlying values.
         friend constexpr bool operator<(
             management_type lhs, management_type rhs) noexcept
         {
             return static_cast<int>(lhs) < static_cast<int>(rhs);
         }
+        /// Compares management types by their underlying values.
         friend constexpr bool operator>(
             management_type lhs, management_type rhs) noexcept
         {
@@ -80,35 +83,52 @@ namespace hpx {
 
         constexpr id_type() noexcept = default;
 
+        /// Constructs an identifier from its least significant bits.
         id_type(std::uint64_t lsb_id, management_type t);
+        /// Constructs an identifier from a global identifier.
         id_type(naming::gid_type const& gid, management_type t);
+        /// Constructs an identifier from its most and least significant bits.
         id_type(std::uint64_t msb_id, std::uint64_t lsb_id, management_type t);
 
+        /// Copies an identifier.
         id_type(id_type const& o) = default;
+        /// Moves an identifier.
         id_type(id_type&& o) noexcept = default;
 
+        /// Assigns a copy of an identifier.
         id_type& operator=(id_type const& o) = default;
+        /// Assigns an identifier by moving it.
         id_type& operator=(id_type&& o) noexcept = default;
 
         ~id_type() = default;
 
+        /// Returns the underlying global identifier.
         naming::gid_type& get_gid();
+        /// Returns the underlying global identifier.
         naming::gid_type& get_gid() const;
 
         // This function is used in AGAS unit tests and application code, do not
         // remove.
+        /// Returns the identifier's management type.
         management_type get_management_type() const noexcept;
 
+        /// Increments the identifier and returns the updated value.
         id_type& operator++();
+        /// Increments the underlying identifier and returns its previous value
+        /// as an unmanaged identifier.
         id_type operator++(int) const;
 
+        /// Returns whether the identifier is valid.
         explicit operator bool() const noexcept;
 
         // comparison is required as well
+        /// Compares two identifiers for equality.
         friend HPX_EXPORT bool operator==(
             id_type const& lhs, id_type const& rhs) noexcept;
+        /// Compares two identifiers for inequality.
         friend bool operator!=(id_type const& lhs, id_type const& rhs) noexcept;
 
+        /// Orders two identifiers.
         friend HPX_EXPORT bool operator<(
             id_type const& lhs, id_type const& rhs) noexcept;
         friend bool operator<=(id_type const& lhs, id_type const& rhs) noexcept;
@@ -116,22 +136,31 @@ namespace hpx {
         friend bool operator>=(id_type const& lhs, id_type const& rhs) noexcept;
 
         // access the internal parts of the gid
+        /// Returns the most significant identifier bits.
         std::uint64_t get_msb() const;
+        /// Sets the most significant identifier bits.
         void set_msb(std::uint64_t msb) const;
 
+        /// Returns the least significant identifier bits.
         std::uint64_t get_lsb() const;
+        /// Sets the least significant identifier bits.
         void set_lsb(std::uint64_t lsb) const;
+        /// Sets the least significant identifier bits from an address.
         void set_lsb(void* lsb) const;
 
         // Convert this id into an unmanaged one (in-place) - Use with maximum
         // care, or better, don't use this at all.
+        /// Changes this identifier to unmanaged ownership in place.
         void make_unmanaged();
+        /// Returns an unmanaged identifier for the same global identifier.
         hpx::id_type make_unmanaged() const;
 
+        /// Returns the underlying implementation pointer.
         hpx::intrusive_ptr<naming::detail::id_type_impl>& impl() noexcept
         {
             return gid_;
         }
+        /// Returns the underlying implementation pointer.
         constexpr hpx::intrusive_ptr<naming::detail::id_type_impl> const& impl()
             const noexcept
         {
@@ -159,6 +188,7 @@ namespace hpx {
     namespace naming {
 
         ///////////////////////////////////////////////////////////////////////////
+        /// Returns the name of an identifier management type.
         HPX_CXX_EXPORT HPX_EXPORT char const* get_management_type_name(
             id_type::management_type m) noexcept;
 
@@ -166,6 +196,7 @@ namespace hpx {
         // Handle conversion to/from locality_id
         // FIXME: these names are confusing, 'id' appears in identifiers far too
         // frequently.
+        /// Returns the identifier representing the given locality number.
         HPX_CXX_EXPORT inline id_type get_id_from_locality_id(
             std::uint32_t locality_id) noexcept
         {
@@ -174,6 +205,7 @@ namespace hpx {
                 0, id_type::management_type::unmanaged};
         }
 
+        /// Extracts the locality number from an identifier.
         HPX_CXX_EXPORT inline std::uint32_t get_locality_id_from_id(
             id_type const& id) noexcept
         {
@@ -182,6 +214,7 @@ namespace hpx {
                 1;
         }
 
+        /// Returns the locality identifier associated with an identifier.
         HPX_CXX_EXPORT inline id_type get_locality_from_id(
             id_type const& id) noexcept
         {
@@ -368,12 +401,14 @@ namespace hpx {
     }
 
     // comparison is required as well
+    /// Compares two identifiers for inequality.
     HPX_CXX_EXPORT inline bool operator!=(
         id_type const& lhs, id_type const& rhs) noexcept
     {
         return !(lhs == rhs);
     }
 
+    /// Compares two identifiers using their ordering.
     HPX_CXX_EXPORT inline bool operator<=(
         id_type const& lhs, id_type const& rhs) noexcept
     {
@@ -381,6 +416,7 @@ namespace hpx {
         return !(rhs < lhs);
     }
 
+    /// Compares two identifiers using their ordering.
     HPX_CXX_EXPORT inline bool operator>(
         id_type const& lhs, id_type const& rhs) noexcept
     {

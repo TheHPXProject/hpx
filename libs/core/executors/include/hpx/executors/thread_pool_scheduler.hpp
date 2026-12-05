@@ -104,8 +104,8 @@ namespace hpx::execution::experimental {
     inline constexpr bool
         is_unsequenced_bulk_policy_v<parallel_unsequenced_policy> = true;
 
-    // Domain customization for stdexec bulk operations and sync_wait,
-    // with thread-pool parallelism derived from wrapped execution policies.
+    /// Domain customization for stdexec bulk operations and sync_wait,
+    /// with thread-pool parallelism derived from wrapped execution policies.
     HPX_CXX_CORE_EXPORT template <typename Policy>
     struct thread_pool_domain
       : hpx::execution::experimental::detail::sync_wait_domain

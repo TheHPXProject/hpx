@@ -46,6 +46,7 @@ namespace hpx::naming {
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT HPX_EXPORT gid_type operator+(
         gid_type const& lhs, gid_type const& rhs) noexcept;
+    /// Subtracts one global identifier from another.
     HPX_CXX_EXPORT HPX_EXPORT gid_type operator-(
         gid_type const& lhs, gid_type const& rhs) noexcept;
 
@@ -54,71 +55,95 @@ namespace hpx::naming {
     HPX_CXX_EXPORT struct gid_type
     {
         // These typedefs are for Boost.ICL.
+        /// Identifier type used for sizes by Boost.ICL.
         using size_type = gid_type;
+        /// Identifier type used for differences by Boost.ICL.
         using difference_type = gid_type;
 
+        /// Unshifted mask for encoded credit values.
         static constexpr std::uint64_t credit_base_mask = 0x1full;
+        /// Bit offset of the encoded credit value.
         static constexpr std::uint16_t credit_shift = 24;
 
+        /// Mask for the encoded credit value.
         static constexpr std::uint64_t credit_mask = credit_base_mask
             << credit_shift;
+        /// Flag indicating that credits have been split.
         static constexpr std::uint64_t was_split_mask =
             0x80000000ull;    //-V112
+        /// Flag indicating that the identifier has credits.
         static constexpr std::uint64_t has_credits_mask = 0x40000000ull;
+        /// Flag used to lock the identifier.
         static constexpr std::uint64_t is_locked_mask = 0x20000000ull;
 
+        /// Mask for the encoded locality number.
         static constexpr std::uint64_t locality_id_mask = 0xffffffff00000000ull;
+        /// Bit offset of the locality number.
         static constexpr std::uint16_t locality_id_shift = 32;    //-V112
 
+        /// Mask used to distinguish virtual-memory identifiers.
         static constexpr std::uint64_t virtual_memory_mask = 0x3fffffull;
 
-        // don't cache this id in the AGAS caches
+        /// Flag preventing this identifier from being cached in AGAS.
         static constexpr std::uint64_t dont_cache_mask = 0x800000ull;    //-V112
 
-        // the object is migratable
+        /// Flag indicating that the object can migrate.
         static constexpr std::uint64_t is_migratable = 0x400000ull;    //-V112
 
-        // Bit 64 is set for all dynamically assigned ids (if this is not set
-        // then the lsb corresponds to the lva of the referenced object).
+        /// Flag marking a dynamically assigned identifier. When unset, the
+        /// least significant bits contain the object's local virtual address.
         static constexpr std::uint64_t dynamically_assigned = 0x1ull;
 
         // Bits 65-84 are used to store the component type (20 bits) if bit
         // 64 is not set.
+        /// Unshifted mask for the encoded component type.
         static constexpr std::uint64_t component_type_base_mask = 0xfffffull;
+        /// Bit offset of the encoded component type.
         static constexpr std::uint64_t component_type_shift = 1ull;
+        /// Mask for the encoded component type.
         static constexpr std::uint64_t component_type_mask =
             component_type_base_mask << component_type_shift;
 
+        /// Mask for all credit-related bits.
         static constexpr std::uint64_t credit_bits_mask =
             credit_mask | was_split_mask | has_credits_mask;
+        /// Mask for internal credit, locking, caching, and migration flags.
         static constexpr std::uint64_t internal_bits_mask =
             credit_bits_mask | is_locked_mask | dont_cache_mask | is_migratable;
+        /// Mask for locality, internal, and component-type bits.
         static constexpr std::uint64_t special_bits_mask =
             locality_id_mask | internal_bits_mask | component_type_mask;
 
         constexpr gid_type() noexcept = default;
 
+        /// Constructs an identifier from its least significant bits.
         explicit constexpr gid_type(std::uint64_t const lsb_id) noexcept
           : id_msb_(0)
           , id_lsb_(lsb_id)
         {
         }
 
+        /// Constructs an identifier with an address in its least significant bits.
         explicit gid_type(void* lsb_id) noexcept
           : id_msb_(0)
           , id_lsb_(reinterpret_cast<std::uint64_t>(lsb_id))
         {
         }
 
+        /// Constructs an identifier from its most and least significant bits.
         explicit constexpr gid_type(
             std::uint64_t msb_id, std::uint64_t lsb_id) noexcept;
+        /// Constructs an identifier from its most significant bits and an address.
         explicit inline gid_type(std::uint64_t msb_id, void* lsb_id) noexcept;
 
+        /// Copies a global identifier.
         constexpr gid_type(gid_type const& rhs) noexcept;
+        /// Moves a global identifier.
         constexpr gid_type(gid_type&& rhs) noexcept;
 
         constexpr ~gid_type() = default;
 
+        /// Assigns the least significant bits and clears the upper bits.
         gid_type& operator=(std::uint64_t const lsb_id) noexcept
         {
             HPX_ASSERT(!is_locked());
@@ -127,20 +152,25 @@ namespace hpx::naming {
             return *this;
         }
 
+        /// Assigns a copy of a global identifier.
         constexpr gid_type& operator=(gid_type const& rhs) noexcept;
+        /// Assigns a global identifier by moving it.
         constexpr gid_type& operator=(gid_type&& rhs) noexcept;
 
+        /// Returns whether either part of the identifier is nonzero.
         explicit constexpr operator bool() const noexcept
         {
             return 0 != id_lsb_ || 0 != id_msb_;
         }
 
         // We support increment, decrement, addition and subtraction
+        /// Increments the identifier and returns the updated value.
         gid_type& operator++() noexcept    // pre-increment
         {
             *this += 1;
             return *this;
         }
+        /// Increments the identifier and returns its previous value.
         gid_type operator++(int) noexcept    // post-increment
         {
             gid_type t(*this);
@@ -148,11 +178,13 @@ namespace hpx::naming {
             return t;
         }
 
+        /// Decrements the identifier and returns the updated value.
         gid_type& operator--() noexcept    // pre-decrement
         {
             *this -= 1;
             return *this;
         }
+        /// Decrements the identifier and returns its previous value.
         gid_type operator--(int) noexcept    // post-decrement
         {
             gid_type t(*this);
@@ -163,17 +195,20 @@ namespace hpx::naming {
         // GID + GID
         friend HPX_EXPORT gid_type operator+(
             gid_type const& lhs, gid_type const& rhs) noexcept;
+        /// Adds a global identifier to this identifier.
         gid_type operator+=(gid_type const& rhs) noexcept
         {
             return (*this = *this + rhs);
         }
 
         // GID + std::uint64_t
+        /// Returns the identifier offset by the given integer.
         friend gid_type operator+(
             gid_type const& lhs, std::uint64_t const rhs) noexcept
         {
             return lhs + gid_type(0, rhs);
         }
+        /// Adds an integer offset to this identifier.
         gid_type operator+=(std::uint64_t const rhs) noexcept
         {
             return (*this = *this + rhs);
@@ -182,22 +217,26 @@ namespace hpx::naming {
         // GID - GID
         friend HPX_EXPORT gid_type operator-(
             gid_type const& lhs, gid_type const& rhs) noexcept;
+        /// Subtracts a global identifier from this identifier.
         gid_type operator-=(gid_type const& rhs) noexcept
         {
             return (*this = *this - rhs);
         }
 
         // GID - std::uint64_t
+        /// Returns the identifier reduced by the given integer.
         friend gid_type operator-(
             gid_type const& lhs, std::uint64_t const rhs) noexcept
         {
             return lhs - gid_type(0, rhs);
         }
+        /// Subtracts an integer offset from this identifier.
         gid_type operator-=(std::uint64_t const rhs) noexcept
         {
             return (*this = *this - rhs);
         }
 
+        /// Masks the least significant bits of an identifier.
         friend gid_type operator&(
             gid_type const& lhs, std::uint64_t const rhs) noexcept
         {
@@ -205,6 +244,7 @@ namespace hpx::naming {
         }
 
         // comparison is required as well
+        /// Compares two global identifiers for equality.
         friend constexpr bool operator==(
             gid_type const& lhs, gid_type const& rhs) noexcept
         {
@@ -216,53 +256,66 @@ namespace hpx::naming {
             return (lhs_msb == rhs_msb) && (lhs.id_lsb_ == rhs.id_lsb_);
         }
 
+        /// Compares two global identifiers for inequality.
         friend constexpr bool operator!=(
             gid_type const& lhs, gid_type const& rhs) noexcept
         {
             return !(lhs == rhs);
         }
 
+        /// Orders two global identifiers.
         friend HPX_EXPORT bool operator<(
             gid_type const& lhs, gid_type const& rhs) noexcept;
+        /// Compares two global identifiers using their ordering.
         friend bool operator>=(
             gid_type const& lhs, gid_type const& rhs) noexcept
         {
             return !(lhs < rhs);
         }
 
+        /// Compares two global identifiers using their ordering.
         friend HPX_EXPORT bool operator<=(
             gid_type const& lhs, gid_type const& rhs) noexcept;
+        /// Compares two global identifiers using their ordering.
         friend bool operator>(gid_type const& lhs, gid_type const& rhs) noexcept
         {
             return !(lhs <= rhs);
         }
 
+        /// Returns the most significant identifier bits.
         constexpr std::uint64_t get_msb() const noexcept
         {
             return id_msb_;
         }
+        /// Sets the most significant identifier bits.
         constexpr void set_msb(std::uint64_t const msb) noexcept
         {
             id_msb_ = msb;
         }
+        /// Returns the least significant identifier bits.
         constexpr std::uint64_t get_lsb() const noexcept
         {
             return id_lsb_;
         }
+        /// Sets the least significant identifier bits.
         constexpr void set_lsb(std::uint64_t const lsb) noexcept
         {
             id_lsb_ = lsb;
         }
+        /// Sets the least significant identifier bits from an address.
         void set_lsb(void* lsb) noexcept
         {
             id_lsb_ = reinterpret_cast<std::uint64_t>(lsb);
         }
 
+        /// Returns a string representation of the identifier.
         std::string to_string() const;
 
         // this type is at the same time its own mutex type
+        /// Mutex type used to synchronize access to this identifier.
         using mutex_type = gid_type;
 
+        /// Acquires the identifier's lock.
         void lock()
         {
             hpx::tracing::detail::sync_prepare(this);
@@ -278,6 +331,7 @@ namespace hpx::naming {
             hpx::tracing::detail::sync_acquired(this);
         }
 
+        /// Attempts to acquire the identifier's lock without blocking.
         bool try_lock()
         {
             hpx::tracing::detail::sync_prepare(this);
@@ -297,6 +351,7 @@ namespace hpx::naming {
             return false;
         }
 
+        /// Releases the identifier's lock.
         void unlock()
         {
             hpx::tracing::detail::sync_releasing(this);
@@ -307,6 +362,7 @@ namespace hpx::naming {
             hpx::tracing::detail::sync_released(this);
         }
 
+        /// Returns the mutex associated with this identifier.
         constexpr mutex_type& get_mutex() const noexcept
         {
             return const_cast<mutex_type&>(*this);
@@ -393,6 +449,7 @@ namespace hpx::naming {
 
     ///////////////////////////////////////////////////////////////////////////
     //  Handle conversion to/from locality_id
+    /// Returns the global identifier representing the given locality.
     HPX_CXX_EXPORT constexpr gid_type get_gid_from_locality_id(
         std::uint32_t const locality_id) noexcept
     {
@@ -401,6 +458,7 @@ namespace hpx::naming {
             static_cast<std::uint64_t>(0));
     }
 
+    /// Extracts the locality number from the most significant identifier bits.
     HPX_CXX_EXPORT constexpr std::uint32_t get_locality_id_from_gid(
         std::uint64_t const msb) noexcept
     {
@@ -408,23 +466,27 @@ namespace hpx::naming {
             1;
     }
 
+    /// Extracts the locality number from a global identifier.
     HPX_CXX_EXPORT constexpr std::uint32_t get_locality_id_from_gid(
         gid_type const& id) noexcept
     {
         return get_locality_id_from_gid(id.get_msb());
     }
 
+    /// Returns the locality identifier associated with a global identifier.
     HPX_CXX_EXPORT constexpr gid_type get_locality_from_gid(
         gid_type const& id) noexcept
     {
         return get_gid_from_locality_id(get_locality_id_from_gid(id));
     }
 
+    /// Returns whether the identifier represents a locality.
     HPX_CXX_EXPORT constexpr bool is_locality(gid_type const& gid) noexcept
     {
         return get_locality_from_gid(gid) == gid;
     }
 
+    /// Replaces the locality number in the most significant identifier bits.
     HPX_CXX_EXPORT constexpr std::uint64_t replace_locality_id(
         std::uint64_t msb, std::uint32_t const locality_id) noexcept
     {
@@ -432,6 +494,7 @@ namespace hpx::naming {
         return msb | get_gid_from_locality_id(locality_id).get_msb();
     }
 
+    /// Returns a global identifier with its locality number replaced.
     HPX_CXX_EXPORT constexpr gid_type replace_locality_id(
         gid_type const& gid, std::uint32_t const locality_id) noexcept
     {
@@ -441,12 +504,14 @@ namespace hpx::naming {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    /// Checks whether the identifier bits refer to virtual memory.
     HPX_CXX_EXPORT constexpr bool refers_to_virtual_memory(
         std::uint64_t const msb) noexcept
     {
         return !(msb & gid_type::virtual_memory_mask);
     }
 
+    /// Checks whether the global identifier refers to virtual memory.
     HPX_CXX_EXPORT constexpr bool refers_to_virtual_memory(
         gid_type const& gid) noexcept
     {
@@ -454,12 +519,14 @@ namespace hpx::naming {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    /// Checks whether the global identifier encodes a local virtual address.
     HPX_CXX_EXPORT constexpr bool refers_to_local_lva(
         gid_type const& gid) noexcept
     {
         return !(gid.get_msb() & gid_type::dynamically_assigned);
     }
 
+    /// Returns an identifier with the encoded component type replaced.
     HPX_CXX_EXPORT inline gid_type replace_component_type(
         gid_type const& gid, std::uint32_t const type) noexcept
     {
@@ -705,9 +772,11 @@ namespace hpx::naming {
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
+    /// A global identifier that does not identify an object.
     HPX_CXX_EXPORT inline constexpr gid_type const invalid_gid{};
 
     ///////////////////////////////////////////////////////////////////////////
+    /// Writes a global identifier to the stream.
     HPX_CXX_EXPORT HPX_EXPORT std::ostream& operator<<(
         std::ostream& os, gid_type const& id);
 
