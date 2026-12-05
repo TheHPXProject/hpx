@@ -6,6 +6,10 @@
 
 set(tests parse_affinity_options)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND tests numa_balanced_affinity)
+endif()
+
 set(parse_affinity_options_PARAMETERS THREADS_PER_LOCALITY 2)
 
 foreach(test ${tests})
@@ -24,3 +28,10 @@ foreach(test ${tests})
 
   add_hpx_unit_test("modules.affinity" ${test} ${${test}_PARAMETERS})
 endforeach()
+
+if(TEST tests.unit.modules.affinity.numa_balanced_affinity)
+  set_tests_properties(
+    tests.unit.modules.affinity.numa_balanced_affinity
+    PROPERTIES ENVIRONMENT "HWLOC_SYNTHETIC=node:2 core:3 pu:2"
+  )
+endif()
