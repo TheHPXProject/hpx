@@ -33,7 +33,7 @@ namespace hpx::parallel::detail {
         static InIter call(InIter first, Sent_ last, PredProj&& pred_projected)
         {
             if (first == last)
-                return last;
+                return first;
 
             InIter next = first;
             ++next;
@@ -46,12 +46,8 @@ namespace hpx::parallel::detail {
             call(0, zip_iter, count - 1, tok,
                 std::forward<PredProj>(pred_projected));
 
-            std::size_t adj_find_res = tok.get_data();
-            if (adj_find_res != count)
-                std::advance(first, adj_find_res);
-            else
-                first = last;
-
+            // (count if nothing was found, the end of the range)
+            std::advance(first, tok.get_data());
             return first;
         }
 
@@ -83,9 +79,15 @@ namespace hpx::parallel::detail {
         }
     };
 
+    // The vectorpack policies take the kernel where the iterators and the
+    // predicate allow it (datapar_zip_predicate_applies). The other policies
+    // take it, with datapar_kernel_policy_t<ExPolicy>, where
+    // datapar_equality_applies accepts the call; the predicate is then
+    // replaced by hpx::parallel::detail::equal_to.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
         typename Sent_, typename PredProj>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_equality_applies<ExPolicy, InIter, InIter, PredProj>())
     constexpr InIter hpx_invoke(sequential_adjacent_find_t<ExPolicy>,
         InIter first, Sent_ last, PredProj&& pred_projected)
     {
@@ -93,7 +95,8 @@ namespace hpx::parallel::detail {
         if constexpr (datapar_zip_predicate_applies<ExPolicy, zip_iterator,
                           PredProj>())
         {
-            return datapar_adjacent_find<ExPolicy>::call(first, last,
+            return datapar_adjacent_find<
+                datapar_kernel_policy_t<ExPolicy>>::call(first, last,
                 datapar_zip_predicate_of<zip_iterator>(
                     std::forward<PredProj>(pred_projected)));
         }
@@ -110,7 +113,8 @@ namespace hpx::parallel::detail {
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIter,
         typename Token, typename PredProj>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_equality_applies_zip_v<ExPolicy, ZipIter, PredProj>)
     constexpr void hpx_invoke(sequential_adjacent_find_t<ExPolicy>,
         std::size_t base_idx, ZipIter part_begin, std::size_t part_count,
         Token& tok, PredProj&& pred_projected)
@@ -118,7 +122,8 @@ namespace hpx::parallel::detail {
         if constexpr (datapar_zip_predicate_applies<ExPolicy, ZipIter,
                           PredProj>())
         {
-            return datapar_adjacent_find<ExPolicy>::call(base_idx, part_begin,
+            return datapar_adjacent_find<
+                datapar_kernel_policy_t<ExPolicy>>::call(base_idx, part_begin,
                 part_count, tok,
                 datapar_zip_predicate_of<ZipIter>(
                     std::forward<PredProj>(pred_projected)));
