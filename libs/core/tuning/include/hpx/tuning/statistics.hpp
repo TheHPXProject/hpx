@@ -35,4 +35,12 @@ namespace hpx::tuning {
     /// empty series.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT summary summarize(
         std::vector<double> values);
+
+    /// The p of a one-sided rank test (Mann-Whitney U) that the values of
+    /// larger tend to be larger than those of smaller: the normal
+    /// approximation with ties corrected, which is close to the exact test
+    /// from about ten values on each side. 1 if either series is empty or
+    /// all values are equal.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT double rank_test_larger_p(
+        std::vector<double> const& smaller, std::vector<double> const& larger);
 }    // namespace hpx::tuning

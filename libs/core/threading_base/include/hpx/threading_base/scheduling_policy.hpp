@@ -837,6 +837,13 @@ namespace hpx::threads::policies {
             tuner_->update(counters_, parameters_);
         }
 
+        /// The tuner (see set_tuner), for tools that look at what it was
+        /// given.
+        [[nodiscard]] scheduler_tuner const* tuner() const noexcept
+        {
+            return tuner_.get();
+        }
+
         [[nodiscard]] scheduler_tuning_parameters& parameters() noexcept
         {
             return parameters_;

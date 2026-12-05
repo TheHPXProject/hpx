@@ -211,6 +211,33 @@ reason. Two helpers give the inputs of the rules: ``shortest_sleep_us``, the
 median actual length of the shortest timed wait, and ``wake_cost_us``, the
 difference of the medians of ``wake_cost``, at least 0.
 
+The settings of a tuner of the ``local-priority-tuned-fifo`` scheduler come
+from the same measurements:
+
+.. code-block:: c++
+
+    std::vector<tuned_setting> derive_tuner_settings(
+        idle_measurements const& measured, std::string const& tuner);
+
+For ``adaptive-spin`` it returns ``hpx.scheduler_tuner.wake_cost``, the cost
+of a wake up (``wake_cost_us``) in microseconds with one decimal, the price
+of a wake up in the tuner's cost model; without it the tuner takes each
+worker's configured spin time as that price. It is left out where the wake up
+wasn't measured (a cost of 0). It also returns
+``hpx.scheduler_tuner.spin_weight``, the price of a microsecond of spinning
+against one of a wake up, from ``measure_spin_cost``: the time of a fixed
+compute kernel on the first processing unit of core 0 alone and with threads
+spinning as idle workers spin on one neighbouring core and on all other cores
+(and on the kernel's SMT sibling, reported only). A slowdown counts where the
+one-sided rank test ``rank_test_larger_p`` (``statistics.hpp``) gives a p below
+``tuner_rule_options::significance`` (0.05); the weight is the larger one, at
+least ``tuner_rule_options::min_spin_weight`` (0.1), since on a machine where
+spinning takes nothing from busy cores the tuner would otherwise spin through
+every step. For the other tuners it returns nothing. The
+table of settings writes a tuner's setting into the row of its scheduler and
+tuner (``hpx.idle_tuning.<scheduler>.<tuner>.wake_cost``), where the runtime
+gives it to the tuner in place of ``hpx.scheduler_tuner.wake_cost``.
+
 The cap of the fast idle rounds, ``hpx.fast_idle_cap_time``, is measured per
 pool size, in child processes the size of the pool that run bursts of short
 tasks in fast idle mode:
@@ -523,7 +550,9 @@ used on another machine can be recognized:
 ``describe_host`` gives the core entries: ``host_name`` (not compared, as a
 profile is for the hosts of a partition), ``cpu_model``, ``architecture``,
 ``sockets``, ``numa_domains``, ``cores``, ``pus``, ``os_name``,
-``os_release``, ``os_version`` (from the topology, that is from hwloc),
+``os_release``, ``os_version`` (from the topology, that is from hwloc; on
+Windows ``os_release`` is ``11`` from build 22000 on, where hwloc gives the
+kernel's ``10`` for Windows 10 and 11 alike),
 ``hpx_version``, ``hpx_commit``, ``hpx_build_type``, ``compiler`` (its name and
 major and minor version, for instance ``GNU C++ 14.2``), ``compiler_full`` (its
 full version, for MSVC with the build number), ``stdlib`` (from |hpx|'s
