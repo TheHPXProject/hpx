@@ -1,5 +1,6 @@
 //  Copyright (c) 2007-2025 Hartmut Kaiser
 //  Copyright (c) 2026 Sai Charan Arvapally
+//  Copyright (c) 2026 Shivansh Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -120,13 +121,15 @@ namespace hpx::execution {
             experimental::get_processing_units_mask_t) const
         {
             return threads::detail::get_self_or_default_pool()
-                ->get_used_processing_unit(hpx::get_worker_thread_num(), false);
+                ->get_used_processing_unit(
+                    hpx::get_local_worker_thread_num(), false);
         }
 
         [[nodiscard]] auto query(experimental::get_cores_mask_t) const
         {
             return threads::detail::get_self_or_default_pool()
-                ->get_used_processing_unit(hpx::get_worker_thread_num(), true);
+                ->get_used_processing_unit(
+                    hpx::get_local_worker_thread_num(), true);
         }
 
         /// \endcond
