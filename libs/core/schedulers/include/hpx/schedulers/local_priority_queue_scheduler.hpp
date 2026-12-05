@@ -308,7 +308,7 @@ namespace hpx::threads::policies {
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
             // nano and small threads wake up at most one worker, see
             // wake_up_for_small (rule 1 of scheduling_policy)
-            this->wake_one_max_size_ = threads::task_size::small_;
+            this->set_wake_one_max_size(threads::task_size::small_);
 #endif
 
             if (!deferred_initialization)
