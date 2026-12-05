@@ -16,6 +16,7 @@
 #include <hpx/tuning/tuned_setting.hpp>
 
 #include <cstddef>
+#include <string>
 #include <vector>
 
 namespace hpx::tuning {
@@ -25,6 +26,9 @@ namespace hpx::tuning {
     {
         std::vector<timed_wait> timed_waits;
         wake_cost wake;
+        /// what spinning idle workers take from a busy one (the tuner's
+        /// spin_weight); not measured by default
+        spin_cost spin;
         /// timer_resolution_us() when the timed waits were measured, 0 if
         /// not known; only named in the reasons, as it explains the shortest
         /// sleep
@@ -76,6 +80,39 @@ namespace hpx::tuning {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<tuned_setting>
     derive_idle_settings(idle_measurements const& measured,
         idle_rule_options const& options = {});
+
+    /// The settings of the given tuner of the local-priority-tuned-fifo
+    /// scheduler for the given measurements, under the keys the tuner reads
+    /// (hpx.scheduler_tuner.<key>); the runtime takes them from the idle
+    /// tuning table's row of the scheduler and the tuner. For
+    /// "adaptive-spin":
+    ///
+    /// - hpx.scheduler_tuner.wake_cost: the cost of a wake up
+    ///   (wake_cost_us), in microseconds with one decimal; without it the
+    ///   tuner takes each worker's configured spin time as the cost.
+    ///   Written only where the wake up was measured (a cost above 0).
+    /// - hpx.scheduler_tuner.spin_weight: the price of a microsecond of
+    ///   spinning against one of a wake up. A spinning worker costs the busy
+    ///   ones the slowdown it causes them (spin_cost), with HPX's placement
+    ///   of one worker per core: the larger of one neighbouring core and all
+    ///   other cores spinning, counting each only where its rank test says
+    ///   the kernel is slower (p below significance; 0 otherwise), at least
+    ///   min_spin_weight (on a machine where spinning takes nothing from the
+    ///   busy cores the tuner would otherwise spin through every step),
+    ///   with two decimals. Written only where the slowdown was measured.
+    ///
+    /// None for the other tuners.
+    HPX_CXX_CORE_EXPORT struct tuner_rule_options
+    {
+        /// the smallest spin_weight written
+        double min_spin_weight = 0.1;
+        /// the p below which a slowdown counts
+        double significance = 0.05;
+    };
+
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<tuned_setting>
+    derive_tuner_settings(idle_measurements const& measured,
+        std::string const& tuner, tuner_rule_options const& options = {});
 
     /// The options of the rule of the fast idle cap (derive_idle_cap).
     HPX_CXX_CORE_EXPORT struct idle_cap_options

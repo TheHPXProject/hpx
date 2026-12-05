@@ -12,6 +12,7 @@
 // fail. The check compares with the file, not with the machine, so the test
 // holds on any machine. Each step prints its result, and the end lists the
 // steps that failed.
+
 //
 // HPX_TUNE_EXECUTABLE and HPX_TUNE_TEST_DIRECTORY are set by CMake.
 
@@ -168,6 +169,75 @@ int main()
         read_file(cap_report)
                 .find("fast_idle_cap_time 4321, the row of 1 "
                       "workers says") != std::string::npos);
+
+    // 7: the tuned scheduler with the adaptive tuner: the tool writes the
+    // row of that scheduler and tuner with the tuner's settings (the wake
+    // cost), and the check finds the tuner started from them
+    std::string const adaptive = directory + "/idle_e2e_adaptive.ini";
+    steps.add("7: adaptive-spin, written",
+        run_tool("--idle --repeats 3 --idle-runs 2 --configuration "
+                 "local-priority-tuned-fifo:adaptive-spin --output " +
+            in_quotes(adaptive)) == 0);
+    std::string const adaptive_text = read_file(adaptive);
+    steps.add("7: adaptive-spin, the row of the scheduler and tuner",
+        adaptive_text.find(
+            "[hpx.idle_tuning.local-priority-tuned-fifo.adaptive-spin]") !=
+            std::string::npos);
+    steps.add("7: adaptive-spin, the wake cost in it",
+        adaptive_text.find("\nwake_cost = ") != std::string::npos);
+    steps.add("7: adaptive-spin, the spin weight in it",
+        adaptive_text.find("\nspin_weight = ") != std::string::npos);
+    steps.add("7: adaptive-spin, checked", run_check(adaptive) == 0);
+
+    // 8: written by hand, the tuner's settings for any size and for one
+    // worker: the starting scale of the rounds and the wake cost, setting
+    // by setting
+    std::string const tuner_rows = directory + "/idle_e2e_tuner_rows.ini";
+    write_file(tuner_rows,
+        "[hpx.idle_tuning.local-priority-tuned-fifo.adaptive-spin]\n"
+        "wake_cost = 42.5\n"
+        "idle_backoff_rounds_scale = 2\n"
+        "\n"
+        "[hpx.idle_tuning.local-priority-tuned-fifo.adaptive-spin.1]\n"
+        "wake_cost = 17.25\n");
+    steps.add("8: the tuner's settings by hand, checked",
+        run_check(tuner_rows) == 0);
+
+    // 9: the children's tuner given another wake cost than the row says
+    // (the row wins over hpx.scheduler_tuner.wake_cost, so the child's
+    // entry has to be the row's): the check has to fail, on that value
+    std::string const tuner_report =
+        directory + "/idle_e2e_tuner_must_fail.json";
+    steps.add("9: another wake cost than the file says, the check fails",
+        run_check(tuner_rows,
+            " --check-ini=hpx.idle_tuning.local-priority-tuned-fifo."
+            "adaptive-spin.wake_cost=99 --report " +
+                in_quotes(tuner_report)) != 0);
+    steps.add("9: the failure names the wake cost",
+        read_file(tuner_report).find("wake_cost 99, the row for any size "
+                                     "says 42.5") != std::string::npos);
+
+    // 10: the tuned scheduler without a tuner gets the runtime's default
+    // tuner (static), the row its pools read, never "none"
+    std::string const default_tuner = directory + "/idle_e2e_default_tuner.ini";
+    steps.add("10: the tuned scheduler without a tuner, written",
+        run_tool("--idle --repeats 3 --idle-runs 0 --configuration "
+                 "local-priority-tuned-fifo --output " +
+            in_quotes(default_tuner)) == 0);
+    std::string const default_text = read_file(default_tuner);
+    steps.add("10: the row of the runtime's default tuner",
+        default_text.find(
+            "[hpx.idle_tuning.local-priority-tuned-fifo.static]") !=
+                std::string::npos &&
+            default_text.find("local-priority-tuned-fifo.none") ==
+                std::string::npos);
+
+    // 11: a tuner for a scheduler that has none: an error, no file
+    std::string const no_tuner = directory + "/idle_e2e_no_tuner.ini";
+    steps.add("11: a tuner for another scheduler, refused",
+        run_tool("--idle --repeats 3 --idle-runs 0 --configuration "
+                 "local-priority-fifo:static --output " +
+            in_quotes(no_tuner)) != 0);
 
     steps.summarize();
     return hpx::util::report_errors();

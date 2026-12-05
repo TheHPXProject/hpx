@@ -150,6 +150,12 @@ namespace hpx::threads::policies {
             }
         }
 
+        /// The tuner of this scheduler (hpx.scheduler_tuner).
+        [[nodiscard]] scheduler_tuner const* get_tuner() const noexcept
+        {
+            return this->rules_.tuner();
+        }
+
         /// The tunable settings of the rules of this scheduler.
         [[nodiscard]] scheduler_tuning_parameters&
         get_tuning_parameters() noexcept

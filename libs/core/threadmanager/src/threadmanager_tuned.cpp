@@ -10,6 +10,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/schedulers.hpp>
@@ -31,6 +32,9 @@ namespace hpx::threads {
         // defined in threadmanager.cpp
         void check_num_high_priority_queues(
             std::size_t num_threads, std::size_t num_high_priority_queues);
+        std::string idle_tuning_entry(util::runtime_configuration const& cfg,
+            resource::scheduling_policy policy, std::size_t num_threads,
+            std::string const& key);
     }    // namespace detail
 
     namespace {
@@ -120,6 +124,22 @@ namespace hpx::threads {
         policy_init.fast_idle_cap_time_ =
             static_cast<float>(thread_pool_init.fast_idle_cap_time_);
 
+        // The pool's section of the idle tuning table
+        // (hpx.idle_tuning.local-priority-tuned-fifo.<tuner>[.<workers>])
+        // may give the starting scale of the rounds before a step, and the
+        // tuner's own entries: an entry there takes precedence over
+        // hpx.idle_backoff_rounds_scale and hpx.scheduler_tuner.<key>, as the
+        // table's idle settings do over the plain ones.
+        std::size_t const num_threads = thread_pool_init.num_threads_;
+        if (std::string const scale = detail::idle_tuning_entry(rtcfg_,
+                resource::scheduling_policy::local_priority_tuned_fifo,
+                num_threads, "idle_backoff_rounds_scale");
+            !scale.empty())
+        {
+            policy_init.idle_backoff_rounds_scale_ =
+                hpx::util::from_string<float>(scale);
+        }
+
         local_sched_type::init_parameter_type init(
             local_sched_type::base_type::init_parameter_type(
                 thread_pool_init.num_threads_, thread_pool_init.affinity_data_,
@@ -133,8 +153,15 @@ namespace hpx::threads {
         // its pool to tell pools apart.
         policies::scheduler_tuner_context context;
         context.pool_name = thread_pool_init.name_;
-        context.lookup = [this](std::string_view const key,
+        context.lookup = [this, num_threads](std::string_view const key,
                              std::string_view const default_value) {
+            if (std::string tuned = detail::idle_tuning_entry(rtcfg_,
+                    resource::scheduling_policy::local_priority_tuned_fifo,
+                    num_threads, std::string(key));
+                !tuned.empty())
+            {
+                return tuned;
+            }
             return hpx::util::get_entry_as<std::string>(rtcfg_,
                 "hpx.scheduler_tuner." + std::string(key),
                 std::string(default_value));

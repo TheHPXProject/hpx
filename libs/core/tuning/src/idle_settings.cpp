@@ -123,6 +123,70 @@ namespace hpx::tuning {
         return settings;
     }
 
+    std::vector<tuned_setting> derive_tuner_settings(
+        idle_measurements const& measured, std::string const& tuner,
+        tuner_rule_options const& options)
+    {
+        std::vector<tuned_setting> settings;
+        if (tuner != "adaptive-spin")
+            return settings;
+
+        // the price of a wake up in the tuner's cost model: what a wake up
+        // costs on this machine, instead of the configured spin time
+        double const wake = wake_cost_us(measured.wake);
+        if (wake > 0.0)
+        {
+            settings.push_back(tuned_setting{"hpx.scheduler_tuner.wake_cost",
+                hpx::util::format("{:.1f}", wake),
+                hpx::util::format("wake cost {:.1f} us (from a notification "
+                                  "to a sleeping thread running, less that "
+                                  "to a spinning one)",
+                    wake),
+                false});
+        }
+
+        // the price of spinning: the slowdown spinning workers cause a busy
+        // one, where HPX places its workers (one per core)
+        spin_cost const& spin = measured.spin;
+        if ((std::max) (spin.neighbour, spin.all_others) >= 0.0)
+        {
+            // a slowdown counts where the rank test tells it from the
+            // kernel's own variation
+            auto const counted = [&](double const s, double const p) {
+                return s > 0.0 && p < options.significance ? s : 0.0;
+            };
+            double const slowdown =
+                (std::max) (counted(spin.neighbour, spin.neighbour_p),
+                    counted(spin.all_others, spin.all_others_p));
+            double const weight = (std::max) (slowdown, options.min_spin_weight);
+            std::string reason = hpx::util::format(
+                "a busy core is {:.1f}% slower with one neighbouring core "
+                "spinning (p {:.3f}), {:.1f}% with all {} other cores "
+                "spinning (p {:.3f})",
+                100.0 * (std::max) (spin.neighbour, 0.0), spin.neighbour_p,
+                100.0 * (std::max) (spin.all_others, 0.0), spin.spinning_cores,
+                spin.all_others_p);
+            if (spin.sibling >= 0.0)
+            {
+                reason += hpx::util::format(
+                    " ({:.1f}% with its SMT sibling spinning, p {:.3f}, "
+                    "which HPX leaves free)",
+                    100.0 * spin.sibling, spin.sibling_p);
+            }
+            reason += hpx::util::format(
+                "; a slowdown counts at p below {:.2f}", options.significance);
+            if (slowdown < options.min_spin_weight)
+            {
+                reason += hpx::util::format(
+                    "; at least {:.2f}", options.min_spin_weight);
+            }
+            settings.push_back(tuned_setting{"hpx.scheduler_tuner.spin_weight",
+                hpx::util::format("{:.2f}", weight), HPX_MOVE(reason),
+                false});
+        }
+        return settings;
+    }
+
     idle_cap derive_idle_cap(std::vector<std::vector<double>> const& run_us,
         idle_cap_options const& options)
     {

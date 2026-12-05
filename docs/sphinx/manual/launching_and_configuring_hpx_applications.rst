@@ -775,7 +775,9 @@ A pool takes the entries of
 ``hpx.idle_tuning.<scheduler>.<tuner>.<number of workers>``, else those of
 ``hpx.idle_tuning.<scheduler>.<tuner>``, else ``hpx.max_idle_backoff_time``,
 ``hpx.min_idle_backoff_time`` and ``hpx.fast_idle_cap_time``, setting by
-setting. The scheduler is named as
+setting; for the ``local-priority-tuned-fifo`` scheduler also its starting
+``hpx.idle_backoff_rounds_scale`` and its tuner's entries
+(``hpx.scheduler_tuner.<key>``). The scheduler is named as
 :option:`--hpx:queuing` names it; the tuner is ``hpx.scheduler_tuner`` for the
 ``local-priority-tuned-fifo`` scheduler and ``none`` for all others. The
 section is empty by default, so that every pool uses the plain settings. Values
@@ -808,6 +810,16 @@ they are new entries and need the ``!`` that forces one, for instance
    * * ``hpx.idle_tuning.<scheduler>.<tuner>[.<number of workers>].fast_idle_cap_time``
      * The value of this property replaces ``hpx.fast_idle_cap_time`` for the
        pools it applies to.
+   * * ``hpx.idle_tuning.local-priority-tuned-fifo.<tuner>[.<number of workers>].idle_backoff_rounds_scale``
+     * The value of this property replaces ``hpx.idle_backoff_rounds_scale``
+       for the pools it applies to: the scale the tuner starts from. A value
+       that isn't a number is an error.
+   * * ``hpx.idle_tuning.local-priority-tuned-fifo.<tuner>[.<number of workers>].<key>``
+     * The value of this property replaces ``hpx.scheduler_tuner.<key>`` for
+       the tuner of the pools it applies to, for instance ``wake_cost`` and
+       ``spin_weight`` of the ``adaptive-spin`` tuner (see
+       :ref:`ini_hpx_scheduler_tuner`). Unlike the other entries it is taken
+       as it is written, so a value the tuner can't read is an error.
 
 The ``hpx.tuning`` configuration section
 ........................................

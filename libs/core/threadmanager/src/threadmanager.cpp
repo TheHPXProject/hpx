@@ -230,6 +230,29 @@ namespace hpx::threads {
                     "larger than number of threads (--hpx:threads)");
             }
         }
+
+        // An entry of a pool's section of the idle tuning table as it is
+        // written (see idle_tuned_value): the entry of the pool's number of
+        // workers, else the entry for pools of any size, else empty. For the
+        // settings the tuned scheduler and its tuner read beyond the idle
+        // settings (threadmanager_tuned.cpp).
+        std::string idle_tuning_entry(util::runtime_configuration const& cfg,
+            resource::scheduling_policy const policy,
+            std::size_t const num_threads, std::string const& key)
+        {
+            std::string const table = idle_tuning_table(cfg, policy);
+            if (table.empty())
+                return {};
+            for (std::string const& section :
+                {table + "." + std::to_string(num_threads), table})
+            {
+                std::string value = hpx::util::get_entry_as<std::string>(
+                    cfg, section + "." + key, std::string());
+                if (!value.empty())
+                    return value;
+            }
+            return {};
+        }
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////

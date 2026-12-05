@@ -213,6 +213,16 @@ namespace hpx::threads::policies {
             std::uint32_t steps, float scale, double max_period,
             float wake_cost, float spin_weight, double cap_us = 0.0) noexcept;
 
+        /// The price of a wake up of the given worker in the cost model, in
+        /// microseconds: hpx.scheduler_tuner.wake_cost, or without it the
+        /// worker's configured spin time (fixed in attach; 0 before).
+        [[nodiscard]] float wake_cost(std::size_t const worker) const noexcept
+        {
+            return worker < worker_wake_cost_.size() ?
+                worker_wake_cost_[worker] :
+                0.0f;
+        }
+
         /// The number of backoff steps a worker spins for with the given
         /// spin time in microseconds (the steps shorter than it), and the
         /// spin time that spins for the given number of steps.

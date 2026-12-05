@@ -6,9 +6,11 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/modules/topology.hpp>
 #include <hpx/tuning/microbenchmarks.hpp>
 #include <hpx/tuning/statistics.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -210,6 +212,192 @@ namespace hpx::tuning {
             done.store(true, std::memory_order_release);
             spinner.join();
             result.spinning_us = summarize(HPX_MOVE(latency));
+        }
+        return result;
+    }
+
+    namespace {
+
+        // The kernel of measure_spin_cost: integer arithmetic over a buffer
+        // that stays in the core's own caches (32 KiB), so that it measures
+        // what spinning neighbours take from a busy core (its clock, shared
+        // resources), not the memory system. Returns a value that depends on
+        // all of the work, so that none of it is left out.
+        std::uint64_t spin_cost_kernel(
+            std::vector<std::uint64_t>& buffer, std::size_t const passes)
+        {
+            std::uint64_t x = 0x9e3779b97f4a7c15ull;
+            for (std::size_t p = 0; p != passes; ++p)
+            {
+                for (auto& v : buffer)
+                {
+                    x = x * 6364136223846793005ull + v + 1442695040888963407ull;
+                    v = x ^ (x >> 29);
+                }
+            }
+            return x;
+        }
+
+        // threads spinning as an idle worker spins, each bound to one of the
+        // given masks, until stopped (destroyed)
+        class spinners
+        {
+        public:
+            spinners(threads::topology const& topo,
+                std::vector<threads::mask_type> const& masks)
+            {
+                threads_.reserve(masks.size());
+                for (threads::mask_type const& mask : masks)
+                {
+                    threads_.emplace_back([this, &topo, mask] {
+                        error_code ec(throwmode::lightweight);
+                        topo.set_thread_affinity_mask(mask, ec);
+                        running_.fetch_add(1, std::memory_order_release);
+                        while (!stop_.load(std::memory_order_relaxed))
+                        {
+                            for (std::uint32_t i = 0; i !=
+                                threads::policies::scheduling_policy::
+                                    calibration_pauses_per_round;
+                                ++i)
+                            {
+                                HPX_SMT_PAUSE;
+                            }
+                        }
+                    });
+                }
+                // every spinner bound and spinning before the kernel starts
+                while (running_.load(std::memory_order_acquire) !=
+                    threads_.size())
+                {
+                    std::this_thread::yield();
+                }
+            }
+
+            spinners(spinners const&) = delete;
+            spinners& operator=(spinners const&) = delete;
+
+            ~spinners()
+            {
+                stop_.store(true, std::memory_order_relaxed);
+                for (auto& t : threads_)
+                    t.join();
+            }
+
+        private:
+            std::atomic<bool> stop_{false};
+            std::atomic<std::size_t> running_{0};
+            std::vector<std::thread> threads_;
+        };
+
+        double slowdown(summary const& with, summary const& alone) noexcept
+        {
+            if (with.count == 0 || alone.median <= 0.0)
+                return -1.0;
+            return (std::max) (with.median / alone.median - 1.0, 0.0);
+        }
+    }    // namespace
+
+    spin_cost measure_spin_cost(
+        threads::topology const& topo, microbenchmark_options const& options)
+    {
+        spin_cost result;
+        std::size_t const cores = topo.get_number_of_cores();
+
+        // the placements: none, one neighbouring core, all other cores, the
+        // sibling of the kernel's processing unit
+        std::vector<threads::mask_type> const none;
+        std::vector<threads::mask_type> neighbour;
+        std::vector<threads::mask_type> all_others;
+        std::vector<threads::mask_type> sibling;
+        for (std::size_t core = 1; core < cores; ++core)
+        {
+            all_others.push_back(topo.init_thread_affinity_mask(core, 0));
+        }
+        if (!all_others.empty())
+            neighbour.push_back(all_others.front());
+        if (cores != 0 && topo.get_number_of_core_pus(0) > 1)
+            sibling.push_back(topo.init_thread_affinity_mask(0, 1));
+        result.spinning_cores = all_others.size();
+
+        std::vector<std::vector<double>> ms(4);
+        std::atomic<std::uint64_t> kernel_result{0};
+        std::thread kernel_thread([&] {
+            error_code ec(throwmode::lightweight);
+            topo.set_thread_affinity_mask(
+                topo.init_thread_affinity_mask(0, 0), ec);
+
+            // passes for about 5 ms alone, counted on a core that has run
+            // the kernel for 20 ms first (at the clock it then keeps)
+            std::vector<std::uint64_t> buffer(4096, 1);
+            std::size_t passes = 16;
+            std::uint64_t sink = 0;
+            for (auto const warm = clock::now();
+                microseconds(clock::now() - warm) < 20000.0;)
+            {
+                sink += spin_cost_kernel(buffer, passes);
+            }
+            for (;;)
+            {
+                auto const start = clock::now();
+                sink += spin_cost_kernel(buffer, passes);
+                if (microseconds(clock::now() - start) >= 5000.0 ||
+                    passes >= (std::size_t(1) << 24))
+                {
+                    break;
+                }
+                passes *= 2;
+            }
+
+            // A quarter of the kernel untimed first: the core runs at the
+            // clock it has under the placement when the timing starts (a
+            // pause, a sleep or a yield before the timing would let it slow
+            // down and ramp up again within the timed kernel).
+            auto const time_kernel = [&] {
+                sink += spin_cost_kernel(buffer, (std::max) (passes / 4,
+                                                     std::size_t(1)));
+                auto const start = clock::now();
+                sink += spin_cost_kernel(buffer, passes);
+                return microseconds(clock::now() - start) / 1000.0;
+            };
+            std::vector<threads::mask_type> const* const placements[] = {
+                &none, &neighbour, &all_others, &sibling};
+            for (std::size_t r = 0; r != options.repeats; ++r)
+            {
+                // the order of the placements rotates with the repeat
+                for (std::size_t k = 0; k != 4; ++k)
+                {
+                    std::size_t const i = (k + r) % 4;
+                    if (i != 0 && placements[i]->empty())
+                        continue;
+                    spinners const spin(topo, *placements[i]);
+                    ms[i].push_back(time_kernel());
+                }
+            }
+            // keep the kernel's result, so that none of its work is left
+            // out
+            kernel_result.store(sink, std::memory_order_relaxed);
+        });
+        kernel_thread.join();
+
+        result.alone_ms = summarize(ms[0]);
+        if (!ms[1].empty())
+        {
+            result.neighbour_p = rank_test_larger_p(ms[0], ms[1]);
+            result.neighbour_ms = summarize(HPX_MOVE(ms[1]));
+            result.neighbour = slowdown(result.neighbour_ms, result.alone_ms);
+        }
+        if (!ms[2].empty())
+        {
+            result.all_others_p = rank_test_larger_p(ms[0], ms[2]);
+            result.all_others_ms = summarize(HPX_MOVE(ms[2]));
+            result.all_others =
+                slowdown(result.all_others_ms, result.alone_ms);
+        }
+        if (!ms[3].empty())
+        {
+            result.sibling_p = rank_test_larger_p(ms[0], ms[3]);
+            result.sibling_ms = summarize(HPX_MOVE(ms[3]));
+            result.sibling = slowdown(result.sibling_ms, result.alone_ms);
         }
         return result;
     }
