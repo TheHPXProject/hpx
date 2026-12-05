@@ -1005,18 +1005,32 @@ namespace hpx::resource::detail {
             rtcfg_.get_entry("hpx.default_scheduler_mode", std::string());
         if (!default_scheduler_mode_str.empty())
         {
-            default_scheduler_mode_ =
-                static_cast<threads::policies::scheduler_mode>(
-                    hpx::util::from_string<std::size_t>(
+            // checked before it is narrowed to a scheduler_mode, so that no
+            // bit is lost
+            std::uint64_t mode = 0;
+            try
+            {
+                mode = hpx::util::from_string<std::uint64_t>(
+                    default_scheduler_mode_str);
+            }
+            catch (hpx::util::bad_lexical_cast const&)
+            {
+                throw_invalid_argument("partitioner::init",
+                    hpx::util::format("hpx.default_scheduler_mode ({1}) is "
+                                      "not a number",
                         default_scheduler_mode_str));
-            if ((default_scheduler_mode_ &
-                    ~threads::policies::scheduler_mode::all_flags) != 0)
+            }
+            if ((mode &
+                    ~static_cast<std::uint64_t>(
+                        threads::policies::scheduler_mode::all_flags)) != 0)
             {
                 throw_invalid_argument("partitioner::init",
                     hpx::util::format("hpx.default_scheduler_mode ({1}) "
                                       "contains unknown scheduler modes",
                         default_scheduler_mode_str));
             }
+            default_scheduler_mode_ =
+                static_cast<threads::policies::scheduler_mode>(mode);
             initial_thread_pools_[0].mode_ = default_scheduler_mode_;
         }
 
