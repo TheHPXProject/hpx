@@ -6,7 +6,11 @@
 
 set(tests parse_affinity_options)
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+# The synthetic test requires CORE objects and unshifted core indices.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux"
+   AND NOT HPX_TOPOLOGY_WITH_ADDITIONAL_HWLOC_TESTING
+   AND NOT HPX_PLATFORM_UC STREQUAL "XEONPHI"
+)
   list(APPEND tests numa_balanced_affinity)
 endif()
 
