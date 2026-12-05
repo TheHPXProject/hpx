@@ -51,6 +51,7 @@ if(HPX_WITH_DATAPAR)
       replace_if_datapar
       scan_datapar
       search_datapar
+      search_kernel_datapar
       search_n_datapar
       transform_binary_datapar
       transform_binary2_datapar
