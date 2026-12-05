@@ -170,7 +170,17 @@
 //   to be about as long as a sleep lasts at least (50 us: Linux's timer
 //   slack).
 // - spin_weight (hpx.scheduler_tuner.spin_weight) weighs a microsecond awake
-//   against one of a wake up (1: the same).
+//   against one of a wake up (1: the same; by default 0.25,
+//   HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT). A busy core
+//   loses little to its neighbours spinning (hpx_tune measures a few
+//   percent), so a microsecond spun costs less than one spent waking a
+//   worker up. The default matters most where nothing measured it: at 1, a
+//   spin longer than the wake cost never pays, so a worker whose periods
+//   end late once it sleeps at once (they end late because it sleeps: the
+//   work it would have caught goes to the others meanwhile) keeps sleeping
+//   at once, and where every idle period is on the path of the program that
+//   made it several times slower; at 0.25 a spin of up to four times the
+//   wake cost pays, and such a worker spins again.
 //
 // A short period is cheapest awake (cost T < wake_cost); a long one is
 // cheapest asleep early (a few microseconds of rounds and one wake up). The
@@ -571,9 +581,9 @@ namespace hpx::threads::policies {
                 // most phases are empty; skip their walk
                 if (periods[i] == 0)
                     continue;
-                double const end = end_of_period(static_cast<std::uint32_t>(i),
-                    in_rounds_, current_steps, current_scale, max_period,
-                    cap_us);
+                double const end =
+                    end_of_period(static_cast<std::uint32_t>(i), in_rounds_,
+                        current_steps, current_scale, max_period, cap_us);
                 cost += periods[i] *
                     timeline_cost(end, steps, scale, max_period, wake_cost,
                         spin_weight, cap_us);

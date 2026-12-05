@@ -170,7 +170,8 @@ namespace hpx::threads::policies {
         //   period       ms between updates (100)
         //   wake_cost    us it takes to wake up a sleeping worker (empty: the
         //                configured spin time of each worker)
-        //   spin_weight  a us of spinning against one of waking up (1)
+        //   spin_weight  a us of spinning against one of waking up (empty:
+        //                adaptive_spin_tuner::default_spin_weight)
         //   max_age      ms a worker collects new idle periods at most before
         //                its counts are halved (0: halved at every update)
         std::unique_ptr<scheduler_tuner> make_adaptive_spin_tuner(
@@ -180,8 +181,8 @@ namespace hpx::threads::policies {
                 read_period(context.get_entry("period", "100")),
                 read_non_negative(
                     context.get_entry("wake_cost", ""), "wake_cost", 0.0f),
-                read_non_negative(
-                    context.get_entry("spin_weight", "1"), "spin_weight", 1.0f),
+                read_non_negative(context.get_entry("spin_weight", ""),
+                    "spin_weight", adaptive_spin_tuner::default_spin_weight),
                 std::chrono::milliseconds(
                     static_cast<std::int64_t>(read_non_negative(
                         context.get_entry("max_age", "0"), "max_age", 0.0f))));

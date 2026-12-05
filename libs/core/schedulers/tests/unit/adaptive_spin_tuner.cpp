@@ -521,8 +521,10 @@ void test_tuner_in_scheduler()
     // spins for one step only
     HPX_TEST_LTE(smallest_spin_time.load(), tuner::spin_time_of_steps(1));
 
-    // the spin times are those of whole steps, within the setting's range
-    HPX_TEST_LTE(largest_spin_time.load(), configured_spin_time);
+    // the spin times are within the tuner's range: the worker that runs the
+    // bursts sees short periods and may spin longer than configured
+    HPX_TEST_LTE(largest_spin_time.load(),
+        tuner::spin_time_of_steps(tuner::max_spin_steps));
 #endif
 }
 
