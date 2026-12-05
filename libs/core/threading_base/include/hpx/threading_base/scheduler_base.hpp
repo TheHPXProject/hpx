@@ -214,9 +214,7 @@ namespace hpx::threads::policies {
             // either value in each place: woken up twice, or only after the
             // backoff period of a sleeping worker (hpx.max_idle_backoff_time).
             return size != threads::task_size::unknown &&
-                static_cast<std::uint32_t>(size) <=
-                wake_one_max_size_->load(std::memory_order_relaxed)
-                    .as<std::uint32_t>();
+                size <= wake_one_max_size_.load(std::memory_order_relaxed);
 #else
             return false;
 #endif
@@ -523,28 +521,16 @@ namespace hpx::threads::policies {
 
         // Set by schedulers that wake up workers for new threads up to this
         // size themselves (rule 1 of scheduling_policy), see wakes_up_for;
-        // unknown for the others. Points to the tunable setting of a
-        // scheduler with a tuner, else to the fixed value below, so that
-        // reading it takes no branch.
-        std::atomic<tuning_value> const* wake_one_max_size_ =
-            &fixed_wake_one_max_size_;
-        std::atomic<tuning_value> fixed_wake_one_max_size_{tuning_value(
-            static_cast<std::uint32_t>(threads::task_size::unknown))};
+        // unknown for the others. A scheduler with a tuner sets it again
+        // whenever its tuner may have changed the setting
+        // (hpx.scheduler_policy.wake_one_max_size).
+        std::atomic<threads::task_size> wake_one_max_size_{
+            threads::task_size::unknown};
+        static_assert(std::atomic<threads::task_size>::is_always_lock_free);
 
-        // Set while the scheduler is constructed: a fixed size, or the
-        // tunable setting (hpx.scheduler_policy.wake_one_max_size) of a
-        // scheduler with a tuner, which has to outlive the use here.
         void set_wake_one_max_size(threads::task_size const size) noexcept
         {
-            fixed_wake_one_max_size_.store(
-                tuning_value(static_cast<std::uint32_t>(size)),
-                std::memory_order_relaxed);
-            wake_one_max_size_ = &fixed_wake_one_max_size_;
-        }
-        void set_wake_one_max_size(
-            std::atomic<tuning_value> const& setting) noexcept
-        {
-            wake_one_max_size_ = &setting;
+            wake_one_max_size_.store(size, std::memory_order_relaxed);
         }
 
         // one bit per worker that announced it is going to sleep

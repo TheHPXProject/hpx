@@ -84,15 +84,12 @@ namespace hpx::threads::policies {
         {
             this->rules_.register_parameters(
                 this->thread_queue_init_, init.policy_init_);
-#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
-            // the tuner may change it while the scheduler runs
-            auto const& parameters = this->rules_.parameters();
-            std::size_t const wake_one_max_size =
-                parameters.find("hpx.scheduler_policy.wake_one_max_size");
-            HPX_ASSERT(wake_one_max_size != scheduler_tuning_parameters::npos);
-            this->set_wake_one_max_size(parameters.value_of(wake_one_max_size));
-#endif
+            wake_one_max_size_id_ = this->rules_.parameters().find(
+                "hpx.scheduler_policy.wake_one_max_size");
+            HPX_ASSERT(
+                wake_one_max_size_id_ != scheduler_tuning_parameters::npos);
             this->rules_.set_tuner(create_scheduler_tuner("static"));
+            sync_wake_one_max_size();
         }
 
         static std::string_view get_scheduler_name()
@@ -121,6 +118,9 @@ namespace hpx::threads::policies {
         {
             this->remove_polling_function(&tuner_polling_);
             this->rules_.set_tuner(HPX_MOVE(tuner));
+
+            // the tuner may have changed it in attach
+            sync_wake_one_max_size();
 
             // a tuner without an update period needs no updates
             auto const period = this->rules_.update_period();
@@ -262,8 +262,28 @@ namespace hpx::threads::policies {
                 next_update_.store((std::numeric_limits<std::int64_t>::max)(),
                     std::memory_order_relaxed);
             }
+
+            // the tuner may have changed it (also before it failed)
+            sync_wake_one_max_size();
             updating_.store(false, std::memory_order_release);
         }
+
+        // The largest size of new threads that wake up at most one worker
+        // (hpx.scheduler_policy.wake_one_max_size) is read where a thread is
+        // created, also outside of the scheduler (see
+        // scheduler_base::wakes_up_for), so it is kept there. Set again from
+        // the setting whenever the tuner may have changed it: after its
+        // attach and after each of its updates.
+        void sync_wake_one_max_size() noexcept
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            this->set_wake_one_max_size(static_cast<threads::task_size>(
+                this->rules_.parameters().template get<std::uint32_t>(
+                    wake_one_max_size_id_)));
+#endif
+        }
+
+        std::size_t wake_one_max_size_id_ = scheduler_tuning_parameters::npos;
 
         detail::polling_function const tuner_polling_{
             &poll_tuner, nullptr, this};
