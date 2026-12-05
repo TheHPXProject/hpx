@@ -118,15 +118,22 @@ namespace hpx::threads::policies {
         static constexpr std::uint32_t max_spin_steps =
             scheduler_tuning_counters::steps - 1;
 
+        /// The price of a microsecond of spinning against one of a wake up
+        /// without hpx.scheduler_tuner.spin_weight
+        /// (HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT).
+        static constexpr float default_spin_weight =
+            static_cast<float>(HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT);
+
         /// wake_cost is the cost of waking up a sleeping worker in
         /// microseconds; 0 takes the spin time each worker was configured
         /// with (hpx.min_idle_backoff_time), which is meant to be about as
         /// long as a sleep takes at least. spin_weight weighs a microsecond
-        /// of spinning against one of waking up (1: the same). max_age is
+        /// of spinning against one of waking up (1: the same; by default
+        /// default_spin_weight, see adaptive_spin_tuner.cpp). max_age is
         /// the longest time a worker collects new idle periods before its
         /// counts are halved (0: they are halved at every update).
         adaptive_spin_tuner(std::chrono::milliseconds period,
-            float wake_cost = 0.0f, float spin_weight = 1.0f,
+            float wake_cost = 0.0f, float spin_weight = default_spin_weight,
             std::chrono::milliseconds max_age = std::chrono::milliseconds(0));
 
         void attach(scheduler_tuning_parameters& parameters) override;
@@ -190,8 +197,8 @@ namespace hpx::threads::policies {
         /// of a worker without a spin are counted in the step they would
         /// have ended in there. cap_us as for timeline_cost.
         [[nodiscard]] static double end_of_period(std::uint32_t step,
-            bool in_rounds, std::uint32_t steps, float scale,
-            double max_period, double cap_us = 0.0) noexcept;
+            bool in_rounds, std::uint32_t steps, float scale, double max_period,
+            double cap_us = 0.0) noexcept;
 
         /// The cost of the idle periods counted with the spin and rounds
         /// scale current_steps and current_scale (in_steps[i] ended in step

@@ -336,7 +336,8 @@ namespace hpx::util {
             "columns = ${HPX_SCHEDULER_TUNER_COLUMNS:deltas}",
             "record = ${HPX_SCHEDULER_TUNER_RECORD}",
             "wake_cost = ${HPX_SCHEDULER_TUNER_WAKE_COST}",
-            "spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:1}",
+            "spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:" HPX_PP_STRINGIZE(
+                HPX_PP_EXPAND(HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT)) "}",
             "max_age = ${HPX_SCHEDULER_TUNER_MAX_AGE:0}",
 
             // the startup check of the fingerprint of tuned settings (see
