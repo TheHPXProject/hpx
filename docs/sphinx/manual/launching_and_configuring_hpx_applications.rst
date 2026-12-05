@@ -351,10 +351,12 @@ The |hpx| configuration section
    * * ``hpx.idle_backoff_spin_round_pauses``
      * This setting defines the number of pause instructions of a round of the
        idle spin, also of the sentinel, of the ``local-priority-tuned-fifo``
-       scheduler (the other schedulers use ``16``). The default is ``16``.
+       and ``local-workrequesting-tuned-fifo`` schedulers (the other
+       schedulers use ``16``). The default is ``16``.
    * * ``hpx.scheduler_tuner``
-     * This setting selects by name the tuner of the ``local-priority-tuned-fifo``
-       scheduler, which decides the values of the settings in
+     * This setting selects by name the tuner of the
+       ``local-priority-tuned-fifo`` and ``local-workrequesting-tuned-fifo``
+       schedulers, which decides the values of the settings in
        :ref:`ini_hpx_scheduler_policy` while the scheduler runs. The default,
        ``static``, keeps the configured values; ``recording`` keeps them as
        well and writes what the scheduler counted to a file; ``null``
@@ -601,14 +603,18 @@ The ``hpx.threadpools`` configuration section
 The ``hpx.scheduler_policy`` configuration section
 ..................................................
 
-These settings are used by the ``local-priority-tuned-fifo`` scheduler only (see
-:ref:`schedulers`). Together with ``hpx.max_idle_backoff_time``,
+These settings are used by the schedulers with tunable rules only (see
+:ref:`schedulers`): the ``wake_*`` settings by ``local-priority-tuned-fifo``,
+the ``steal_*`` settings by ``local-workrequesting-tuned-fifo``, and
+``free_pass_after_wake`` by both. Together with ``hpx.max_idle_backoff_time``,
 ``hpx.min_idle_backoff_time``, ``hpx.idle_backoff_steal_check_interval`` and
-``hpx.idle_backoff_spin_round_pauses`` they are the tunable settings of its
-rules, which its tuner (``hpx.scheduler_tuner``) may change while it runs. At
-their defaults the scheduler decides like the local priority scheduler (see
-:ref:`thread_scheduler_wake_up`). Their current values are performance counters
-(see :ref:`scheduler_tuning_setting_performance_counters`).
+``hpx.idle_backoff_spin_round_pauses`` they are the tunable settings of the
+rules of these schedulers, which their tuner (``hpx.scheduler_tuner``) may
+change while they run. At their defaults each of them decides like the
+corresponding scheduler with fixed rules (``local-priority-fifo`` or
+``local-workrequesting-fifo``, see :ref:`thread_scheduler_wake_up`). Their
+current values are performance counters (see
+:ref:`scheduler_tuning_setting_performance_counters`).
 
 .. code-block:: ini
 
@@ -618,6 +624,9 @@ their defaults the scheduler decides like the local priority scheduler (see
    wake_if_nobody_spins = ${HPX_SCHEDULER_POLICY_WAKE_IF_NOBODY_SPINS:1}
    wake_one_unless_placed_by_caller = ${HPX_SCHEDULER_POLICY_WAKE_ONE_UNLESS_PLACED_BY_CALLER:1}
    free_pass_after_wake = ${HPX_SCHEDULER_POLICY_FREE_PASS_AFTER_WAKE:1}
+   steal_adaptive_interval = ${HPX_SCHEDULER_POLICY_STEAL_ADAPTIVE_INTERVAL:25}
+   steal_half_enable_ratio = ${HPX_SCHEDULER_POLICY_STEAL_HALF_ENABLE_RATIO:2.0}
+   steal_half_disable_ratio = ${HPX_SCHEDULER_POLICY_STEAL_HALF_DISABLE_RATIO:1.0}
 
 .. _ini_hpx_scheduler_policy:
 
@@ -644,6 +653,21 @@ their defaults the scheduler decides like the local priority scheduler (see
    * * ``hpx.scheduler_policy.free_pass_after_wake``
      * If ``1``, a worker thread woken up by new work may steal once without
        the early minima (see :ref:`thread_scheduler_pending_steal`).
+   * * ``hpx.scheduler_policy.steal_adaptive_interval``
+     * The number of successful steals (``1`` to ``65535``), that is steal
+       requests that were answered with at least one task, after which a
+       worker thread of the work-requesting scheduler decides again whether its
+       steal requests ask for half of the victim's pending tasks or for a single
+       one, from the tasks it executed per successful steal in that time.
+   * * ``hpx.scheduler_policy.steal_half_enable_ratio``
+     * A worker thread that executed at least this many tasks per successful
+       steal (``0`` to ``100``) steals half of the victim's pending tasks;
+       otherwise a worker thread that did so steals single tasks. This takes
+       precedence over ``steal_half_disable_ratio``.
+   * * ``hpx.scheduler_policy.steal_half_disable_ratio``
+     * A worker thread that stole single tasks steals half again if it executed
+       at most this many tasks per successful steal (``0`` to ``100``); between
+       the two ratios it keeps stealing single tasks.
 
 The ``hpx.scheduler_tuner`` configuration section
 .................................................
@@ -2358,8 +2382,8 @@ The predefined command line options for any application using
    ``static-priority``,
    ``abp-priority-fifo``,
    ``local-workrequesting-fifo``, ``local-workrequesting-lifo``,
-   ``local-workrequesting-mc``, and ``abp-priority-lifo``
-   (default: ``local-priority-fifo``).
+   ``local-workrequesting-mc``, ``local-workrequesting-tuned-fifo``, and
+   ``abp-priority-lifo`` (default: ``local-priority-fifo``).
 
    .. note::
 
@@ -2378,6 +2402,7 @@ The predefined command line options for any application using
    :option:`--hpx:queuing`\ ``=local-workrequesting-fifo``,
    :option:`--hpx:queuing`\ ``=local-workrequesting-lifo``,
    :option:`--hpx:queuing`\ ``=local-workrequesting-mc``,
+   :option:`--hpx:queuing`\ ``=local-workrequesting-tuned-fifo``,
    :option:`--hpx:queuing`\ ``=abp-priority-fifo``, and
    :option:`--hpx:queuing`\ ``=abp-priority-lifo`` only.
 
