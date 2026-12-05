@@ -20,7 +20,6 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/thread_pools.hpp>
 #include <hpx/modules/threading_base.hpp>
-#include <hpx/thread_pools/scheduled_thread_pool_impl.hpp>
 
 #include <algorithm>
 #include <cstddef>
