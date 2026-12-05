@@ -8,6 +8,11 @@
 // from the configuration the runtime starts with (the partitioner exists
 // before that configuration is known). A pool created by the application
 // keeps the mode it was given.
+//
+// The runtime is started with the program's name only, and with a scheduler
+// that keeps the mode it is given (local-priority-fifo): the command line the
+// tests are run with may name another one, and the work-requesting
+// schedulers add modes of their own (fast idle mode, stealing).
 
 #include <hpx/init.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
@@ -44,8 +49,16 @@ namespace {
 
     // run the runtime with the given configuration and return the modes of
     // the default pool's workers
-    int argc_ = 0;
-    char** argv_ = nullptr;
+    char* program_ = nullptr;
+
+    template <typename F>
+    int init(F&& f, hpx::local::init_params& init_args)
+    {
+        char* argv[] = {program_, nullptr};
+        init_args.cfg.emplace_back("hpx.os_threads=2");
+        init_args.cfg.emplace_back("hpx.scheduler=local-priority-fifo");
+        return hpx::local::init(HPX_FORWARD(F, f), 1, argv, init_args);
+    }
 
     std::vector<scheduler_mode> run(std::vector<std::string> cfg,
         hpx::local::detail::rp_callback_type rp_callback = {})
@@ -53,16 +66,15 @@ namespace {
         std::vector<scheduler_mode> modes;
 
         hpx::local::init_params init_args;
-        cfg.emplace_back("hpx.os_threads=2");
         init_args.cfg = HPX_MOVE(cfg);
         init_args.rp_callback = HPX_MOVE(rp_callback);
 
-        HPX_TEST_EQ(hpx::local::init(
+        HPX_TEST_EQ(init(
                         [&]() {
                             modes = modes_of_default_pool();
                             return hpx::local::finalize();
                         },
-                        argc_, argv_, init_args),
+                        init_args),
             0);
         return modes;
     }
@@ -119,24 +131,26 @@ namespace {
         }
     }
 
-    // a mode with bits that name no scheduler mode is refused
-    void test_unknown_mode()
+    // a mode with bits that name no scheduler mode is refused, also bits
+    // beyond those of a scheduler_mode, and a mode that is not a number
+    bool refused(std::string const& mode)
     {
         hpx::local::init_params init_args;
-        init_args.cfg = {"hpx.os_threads=2",
-            "hpx.default_scheduler_mode=" +
-                std::to_string(std::uint32_t(1) << 31)};
+        init_args.cfg = {"hpx.default_scheduler_mode=" + mode};
+        return init([]() { return hpx::local::finalize(); }, init_args) != 0;
+    }
 
-        HPX_TEST_NEQ(hpx::local::init([]() { return hpx::local::finalize(); },
-                         argc_, argv_, init_args),
-            0);
+    void test_unknown_mode()
+    {
+        HPX_TEST(refused(std::to_string(std::uint32_t(1) << 31)));
+        HPX_TEST(refused(std::to_string(std::uint64_t(1) << 32)));
+        HPX_TEST(refused("fast"));
     }
 }    // namespace
 
-int main(int argc, char* argv[])
+int main(int, char* argv[])
 {
-    argc_ = argc;
-    argv_ = argv;
+    program_ = argv[0];
 
     test_default();
     test_configured();
