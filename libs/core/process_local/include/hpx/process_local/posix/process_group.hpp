@@ -1,0 +1,78 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+#include <hpx/config.hpp>
+
+#if !defined(HPX_WINDOWS)
+#include <hpx/process_local/posix/initializers/initializer_base.hpp>
+
+#include <atomic>
+
+#include <sys/types.h>
+
+namespace hpx::process::posix {
+
+    // A child and everything it starts: the child leads a process group of
+    // its own (see process_group.hpp for the details).
+    HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT process_group
+    {
+    public:
+        process_group();
+        ~process_group();
+
+        process_group(process_group const&) = delete;
+        process_group& operator=(process_group const&) = delete;
+
+        // the initializer of execute that starts the child in the group
+        class start_in_group_ : public initializers::initializer_base
+        {
+        public:
+            explicit start_in_group_(process_group& group) noexcept
+              : group_(&group)
+            {
+            }
+
+            // in the child, between fork and exec
+            template <class PosixExecutor>
+            void on_exec_setup(PosixExecutor&) const noexcept
+            {
+                process_group::setup_child();
+            }
+
+            template <class PosixExecutor>
+            void on_fork_success(PosixExecutor& e) const noexcept
+            {
+                group_->started(e.child_pid);
+            }
+
+        private:
+            process_group* group_;
+        };
+
+        void terminate() const noexcept;
+        void kill() const noexcept;
+        [[nodiscard]] bool running() const noexcept;
+
+    private:
+        // only async-signal-safe calls
+        static void setup_child() noexcept;
+        void started(pid_t pid) noexcept;
+
+        pid_t pgid_ = -1;
+        // where the group is registered for the signals passed on to it
+        std::atomic<pid_t>* slot_ = nullptr;
+    };
+
+    HPX_CXX_CORE_EXPORT inline process_group::start_in_group_ start_in_group(
+        process_group& group) noexcept
+    {
+        return process_group::start_in_group_(group);
+    }
+}    // namespace hpx::process::posix
+
+#endif

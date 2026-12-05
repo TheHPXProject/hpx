@@ -491,9 +491,25 @@ by placement and parcelport, is for information.
    * * ``--child-threads``
      * The worker threads per locality of a child (``4`` by default).
    * * ``--child-timeout``
-     * The seconds after which a child is stopped (``600`` by default, ``0``
-       for never), with the ``timeout`` command. Where it doesn't exist (and
-       on Windows) the children run without a time limit.
+     * The seconds after which a child and everything it started is stopped
+       (``600`` by default, ``0`` for never). On POSIX systems the child's
+       process group gets ``SIGTERM``, and ``SIGKILL`` if anything of it
+       still runs 10 seconds later, or as soon as the child's output has
+       ended and the child has exited; the child's output is then taken as
+       it is, even if a process that left the group still holds it open or
+       writes to it. The group is in the background of the tool's terminal:
+       a child reads ``/dev/null`` instead of the terminal and ignores
+       ``SIGTTOU``, so that reading or writing the terminal doesn't stop it
+       (``--child-timeout 0`` keeps the child in the tool's group, with the
+       tool's standard input). On Windows the job object the child runs in
+       is terminated, which ends everything the child started at once (a
+       child that can't be put into a job object, for instance because the
+       tool runs in a job that forbids it, fails); the tool then takes what
+       is in the pipe with a few more reads and the child's output as it is,
+       also if a process outside the job still holds the pipe open and more
+       output is still coming. What a child leaves running in its group or
+       job when it exits is stopped as well, so that it doesn't overlap the
+       next child.
    * * ``--hpxrun``
      * The ``hpxrun.py`` that starts the localities of a child. The default
        is the one of the build tree or of the installation.

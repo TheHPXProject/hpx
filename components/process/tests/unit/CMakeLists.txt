@@ -32,17 +32,23 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
 
   set(launch_connecting_locality_FLAGS DEPENDENCIES process_component)
 
-  # the child runs on the other locality, its streams are those of locality 0
+  # the child runs on the other locality, its streams are those of locality 0;
+  # the tests bound their own waits (60 s each), the timeout ends a test whose
+  # cleanup or shutdown stalls
   set(redirect_std_streams_FLAGS DEPENDENCIES process_component)
-  set(redirect_std_streams_PARAMETERS LOCALITIES 2)
+  set(redirect_std_streams_PARAMETERS LOCALITIES 2 TIMEOUT 300)
   set(redirect_forwarding_FLAGS DEPENDENCIES process_component)
-  set(redirect_forwarding_PARAMETERS LOCALITIES 2)
+  set(redirect_forwarding_PARAMETERS LOCALITIES 2 TIMEOUT 300)
 
   set(redirect_force_disconnect_FLAGS DEPENDENCIES process_component)
   set(redirect_force_disconnect_PARAMETERS
-      RUN_SERIAL --launch=$<TARGET_FILE:redirect_force_disconnect_worker>
+      RUN_SERIAL
+      TIMEOUT
+      300
+      --launch=$<TARGET_FILE:redirect_force_disconnect_worker>
       # Force use of the TCP parcelport
-      --hpx:ini=hpx.parcel.tcp.priority=1000 --hpx:ini=hpx.parcel.bootstrap=tcp
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
   )
   set(launch_connecting_locality_PARAMETERS
       RUN_SERIAL --launch=$<TARGET_FILE:worker_connecting_locality>

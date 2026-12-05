@@ -164,14 +164,18 @@ namespace hpx::components::process::detail {
                 }
                 catch (...)
                 {
-                    // what was read before the exception (a last line
-                    // without its line end, with eofbit in the exception
-                    // mask) is kept; the input ends either way
+                    // the input ends either way
                     read = false;
                 }
+                // what std::getline extracted before it failed is kept only
+                // at the end of the input (a last line without its line
+                // end, also with eofbit in the exception mask), not after a
+                // stream error, where the line may be cut off anywhere
+                bool const keep_partial =
+                    !read && !line.empty() && std::cin.eof() && !std::cin.bad();
 
                 std::lock_guard<std::mutex> l(s->mtx);
-                if (!read && !line.empty())
+                if (keep_partial)
                     s->lines.push_back(line);
                 if (read)
                     s->lines.push_back(HPX_MOVE(line));
@@ -493,9 +497,11 @@ namespace hpx::components::process::detail {
         if (!::SetHandleInformation(
                 h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT))
         {
+            DWORD const error = ::GetLastError();
             HPX_THROW_EXCEPTION(hpx::error::invalid_status, "process::redirect",
-                "the child's end of the pipe can't be "
-                "made inheritable");
+                "the child's end of the pipe can't be made inheritable "
+                "(SetHandleInformation failed with error {})",
+                error);
         }
     }
 
