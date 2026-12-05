@@ -581,6 +581,14 @@ namespace hpx::threads::policies {
             return sentinel_.data_.worker.load(std::memory_order_relaxed) != 0;
         }
 
+        // Has the given worker announced that it goes to sleep?
+        bool is_sleeping(std::size_t const num_thread) const noexcept
+        {
+            return (sleep_mask_[num_thread / 64].data_.load(
+                        std::memory_order_relaxed) &
+                       (std::uint64_t(1) << (num_thread % 64))) != 0;
+        }
+
         // Wake up one sleeping worker (one that announced itself in
         // sleep_mask_), the given one if it sleeps, otherwise the next one
         // after it. Returns whether a worker was woken up.

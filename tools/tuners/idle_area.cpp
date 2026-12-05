@@ -518,9 +518,13 @@ namespace hpx_tune {
         constexpr double plain_spin = 33.0;
         constexpr double plain_cap = 7.5;
 
-        // the scheduler whose tuner is named in its rows; all other
+        // the schedulers whose tuner is named in their rows; all other
         // schedulers' rows have the tuner "none" (see #8259)
-        char const* const tuned_scheduler_name = "local-priority-tuned-fifo";
+        bool is_tuned_scheduler(std::string const& name)
+        {
+            return name == "local-priority-tuned-fifo" ||
+                name == "local-workrequesting-tuned-fifo";
+        }
 
         // one row of the file: its settings that the runtime takes, that is
         // those that are a number and not negative (as the lookup reads
@@ -698,12 +702,10 @@ namespace hpx_tune {
                                  .get_fast_idle_cap_time()
                           << "\n";
 
-                auto const* const tuned = dynamic_cast<
-                    policies::local_priority_tuned_scheduler<> const*>(
-                    scheduler);
+                auto const* const tuned = scheduler->find_tuning_parameters();
                 if (tuned == nullptr)
                     continue;
-                auto const& parameters = tuned->get_tuning_parameters();
+                auto const& parameters = *tuned;
                 std::size_t const longest_id =
                     parameters.find("hpx.max_idle_backoff_time");
                 std::size_t const spin_id =
@@ -919,11 +921,12 @@ namespace hpx_tune {
         {
             auto const& [scheduler, tuner] = key;
             std::string const row_name = scheduler + "." + tuner;
-            bool const tuned = scheduler == tuned_scheduler_name;
+            bool const tuned = is_tuned_scheduler(scheduler);
             if (!tuned && tuner != "none")
             {
-                result.lines.push_back(row_name + ": never taken (only " +
-                    tuned_scheduler_name + " has tuners), not checked");
+                result.lines.push_back(row_name +
+                    ": never taken (only the tuned schedulers have tuners), "
+                    "not checked");
                 continue;
             }
 
