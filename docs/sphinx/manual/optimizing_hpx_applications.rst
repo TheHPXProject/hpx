@@ -2333,7 +2333,7 @@ system and application performance.
        thread queue by a neighboring thread worker thread (these threads are
        executed by a different worker thread than they were initially scheduled
        on). This counter is available only if the configuration time constant
-       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``ON``).
+       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/pending-misses``
    :widths: 20 80
@@ -2369,7 +2369,7 @@ system and application performance.
        the referenced :term:`locality` failed to find pending |hpx|-threads in
        its associated queue. This counter is available only if the configuration
        time constant ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON``
-       (default: ``ON``).
+       (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/pending-accesses``
    :widths: 20 80
@@ -2405,7 +2405,7 @@ system and application performance.
        the referenced :term:`locality` looked for pending |hpx|-threads in its
        associated queue. This counter is available only if the configuration
        time constant ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON``
-       (default: ``ON``).
+       (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/stolen-from-staged``
    :widths: 20 80
@@ -2441,7 +2441,7 @@ system and application performance.
        queue by a neighboring worker thread (these threads are executed by a
        different worker thread than they were initially scheduled on). This
        counter is available only if the configuration time constant
-       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``ON``).
+       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/stolen-to-pending``
    :widths: 20 80
@@ -2477,7 +2477,7 @@ system and application performance.
        queue of the worker thread (these threads are executed by a different
        worker thread than they were initially scheduled on). This counter is
        available only if the configuration time constant
-       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``ON``).
+       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/stolen-to-staged``
    :widths: 20 80
@@ -2514,7 +2514,7 @@ system and application performance.
        queue of a neighboring worker thread (these threads are executed by a
        different worker thread than they were initially scheduled on). This
        counter is available only if the configuration time constant
-       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``ON``).
+       ``HPX_WITH_THREAD_STEALING_COUNTS`` is set to ``ON`` (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/objects``
    :widths: 20 80
@@ -3738,6 +3738,101 @@ system and application performance.
    :c:macro:`HPX_ACTION_USES_MESSAGE_COALESCING_NOTHROW`).
 
 .. [#] A message can potentially consist of more than one :term:`parcel`.
+
+.. _thread_pool_watchdog:
+
+Sampling the thread pools at run time
+=====================================
+
+The thread pool watchdog reads the statistics of the thread pools that run
+|hpx| threads (the pools of the resource partitioner) at a fixed interval
+while the program runs, and keeps the most recent values. It works in builds
+without the distributed runtime, where the performance counters are not
+available. It only observes; it does not change how threads are scheduled.
+
+It is built when :option:`HPX_WITH_THREAD_POOL_WATCHDOG` is ``ON`` (the
+default), but it only runs if it is enabled at run time, for example with
+``--hpx:ini=hpx.thread_pool_watchdog.enable=1`` (see
+:ref:`the hpx.thread_pool_watchdog section <ini_hpx_thread_pool_watchdog>`).
+When it is not enabled, it starts no thread and does no work.
+
+The watchdog runs on its own operating system thread and wakes up once per
+interval (1 ms by default). The thread is bound like the runtime's service
+threads: to the processing units of the first NUMA domain that no worker
+thread uses, or to that whole domain if the workers use all of them. It keeps
+running while the runtime is suspended. For each worker thread it reads:
+
+* the number of |hpx| threads waiting in the worker's queues. Which queues
+  this covers depends on the scheduler; with the local priority and the
+  work-requesting schedulers the value of the last worker includes the pool's
+  low priority queue.
+* the number of |hpx| threads the worker finished since the previous sample
+  (if :option:`HPX_WITH_THREAD_CUMULATIVE_COUNTS` is ``ON``, the default).
+* the number of |hpx| threads stolen from and by the worker since the previous
+  sample (if :option:`HPX_WITH_THREAD_STEALING_COUNTS` is ``ON``; the default
+  is ``OFF``).
+* the idle rate: the share of the scheduling loop's time not spent in thread
+  functions (if :option:`HPX_WITH_THREAD_IDLE_RATES` and
+  :option:`HPX_WITH_THREAD_CUMULATIVE_COUNTS` are ``ON``; the default of the
+  first is ``OFF``). As for the ``/threads/idle-rate`` counter, scheduling
+  overhead and background work count as idle time. The worker updates these
+  times only when an |hpx| thread returns, so the value covers the time
+  between the last returns before the previous and the current sample, and a
+  worker on which no thread returned in between (an idle worker, or one
+  running a single long thread) has no value.
+
+For each pool, it adds the sums over the workers, the longest queue, and the
+mean idle rate of the workers that have one. Values the build does not keep
+are ``-1``. The watchdog reads the same values as the corresponding
+performance counters, in the same way: the queue lengths and steal counts are
+atomic, but the workers update the thread counts and times as plain fields,
+and the watchdog reads them without synchronizing with the workers. It takes
+no lock that the scheduling loop of a worker takes. It does not reset the
+counters; if they are reset by another reader (for instance with
+``--hpx:print-counter-reset``), the counts of the sample after the reset are
+too low, and in Debug builds an assertion in the counter functions can fail
+if the reset happens at the same moment as a read, as it already can between
+two readers of the performance counters.
+
+A program reads the values with the functions in the namespace
+``hpx::threads``:
+
+.. code-block:: c++
+
+   #include <hpx/modules/runtime_local.hpp>
+
+   for (auto const& pool : hpx::threads::get_thread_pool_watchdog_snapshot())
+   {
+       std::cout << pool.pool_name << ": " << pool.queue_length
+                 << " threads waiting, " << pool.executed_threads
+                 << " finished in the last " << pool.interval.count()
+                 << " ns\n";
+   }
+
+``hpx::threads::start_thread_pool_watchdog`` and
+``hpx::threads::stop_thread_pool_watchdog`` start and stop it while the
+runtime runs, and ``hpx::threads::get_thread_pool_watchdog_statistics``
+returns how long its samples took. The runtime stops the watchdog before it
+stops the thread pools.
+
+If |hpx| was built with Tracy (:option:`HPX_WITH_TRACY`), the watchdog passes
+the values of each pool to it as plots named ``watchdog/<pool>/...``. With
+``hpx.thread_pool_watchdog.trace=2`` it also passes the queue length and idle
+rate of each worker, and with ``0`` nothing. The values go through the
+``hpx::tracing`` counter functions; only the Tracy backend has been tested
+with them.
+
+When the watchdog is not enabled, nothing of it runs. On one laptop (Intel
+Core i5-13450HX, Release build with the default options, a benchmark that
+posts 500000 small tasks from one |hpx| thread, with 1 and 6 worker threads
+on separate cores), a build with the watchdog compiled in but not enabled was
+within 0.5% (median) of a build with it compiled out; that is less than the
+differences between builds that only differ in code that does not run (up to
+about 1%). With the watchdog enabled at the default interval of 1 ms, the
+median slowdown was at most 0.6% in all series of runs but one, which had
+1.7%, and single runs ranged from 13% faster to 5% slower. A
+sample took 0.3 to 2.1 microseconds on average on the watchdog's thread.
+Shorter intervals, other machines and real applications were not measured.
 
 APEX integration
 ================

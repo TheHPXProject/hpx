@@ -14,7 +14,16 @@ set(tests
     termination_detection_priority
 )
 
+if(HPX_WITH_THREAD_POOL_WATCHDOG)
+  list(APPEND tests thread_pool_watchdog thread_pool_watchdog_bad_interval
+       thread_pool_watchdog_start_stop
+  )
+endif()
+
 set(pool_timer_PARAMETERS THREADS_PER_LOCALITY 4)
+set(thread_pool_watchdog_PARAMETERS THREADS_PER_LOCALITY 4)
+set(thread_pool_watchdog_bad_interval_PARAMETERS THREADS_PER_LOCALITY 4)
+set(thread_pool_watchdog_start_stop_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_mapper_PARAMETERS THREADS_PER_LOCALITY 4)
 set(termination_detection_PARAMETERS THREADS_PER_LOCALITY 4)
 set(termination_detection_priority_PARAMETERS THREADS_PER_LOCALITY 1)

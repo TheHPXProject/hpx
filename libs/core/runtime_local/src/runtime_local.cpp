@@ -44,6 +44,7 @@
 #include <hpx/runtime_local/termination_detection.hpp>
 #include <hpx/runtime_local/thread_hooks.hpp>
 #include <hpx/runtime_local/thread_mapper.hpp>
+#include <hpx/runtime_local/thread_pool_watchdog.hpp>
 #include <hpx/version.hpp>
 
 #include <algorithm>
@@ -596,6 +597,11 @@ namespace hpx {
         bool const threads_ran =
             thread_manager_->status() != hpx::state::initialized;
 
+#if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
+        // for the paths that don't call stop(), see stopping()
+        threads::stop_thread_pool_watchdog();
+#endif
+
         // stop all services
         thread_manager_->stop();    // stops timer_pool_ as well
 #ifdef HPX_HAVE_IO_POOL
@@ -654,6 +660,13 @@ namespace hpx {
     void runtime::stopping()
     {
         state_.store(hpx::state::stopped);
+
+#if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
+        // The watchdog reads the thread pools until it is joined; both
+        // runtimes call this before they stop the thread manager. A start
+        // after the state change above fails.
+        threads::stop_thread_pool_watchdog();
+#endif
 
         on_exit_type functions;
         {
@@ -1019,6 +1032,42 @@ namespace hpx {
         {
             threads::set_tracing_sample_rate(hpx::util::get_entry_as<int>(
                 cfg, "hpx.tracing.sample_rate", HPX_TRACING_SAMPLE_RATE));
+        }
+#endif
+
+#if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
+        // An invalid hpx.thread_pool_watchdog.interval leaves the watchdog
+        // off with a warning, so that a configuration error doesn't stop the
+        // runtime. A value that is not a number reads as 0, which is invalid.
+        void start_thread_pool_watchdog_from_config(
+            hpx::util::runtime_configuration const& cfg)
+        {
+            if (hpx::util::get_entry_as<int>(
+                    cfg, "hpx.thread_pool_watchdog.enable", 0) == 0)
+            {
+                return;
+            }
+
+            std::string const interval =
+                cfg.get_entry("hpx.thread_pool_watchdog.interval", "1000");
+            hpx::error_code ec;
+            threads::start_thread_pool_watchdog(
+                std::chrono::microseconds(
+                    hpx::util::from_string<std::int64_t>(interval, 0)),
+                hpx::util::get_entry_as<int>(
+                    cfg, "hpx.thread_pool_watchdog.trace", 1),
+                ec);
+            if (ec)
+            {
+                // Printed as well as logged, like the warnings about the
+                // tuned settings, so that it is seen without HPX logging.
+                std::string const warning = hpx::util::format(
+                    "thread pool watchdog: not started, invalid "
+                    "hpx.thread_pool_watchdog.interval '{}': {}",
+                    interval, ec.get_message());
+                LRT_(warning) << warning;
+                std::cerr << "hpx: warning: " << warning << std::endl;
+            }
         }
 #endif
     }    // namespace
@@ -1878,6 +1927,11 @@ namespace hpx {
             HPX_UNUSED(lbt_ << "(4th stage, local) runtime::run_helper: "
                                "bootstrap complete");
             set_state(hpx::state::running);
+
+#if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
+            // the watchdog needs running thread pools; stopping() stops it
+            start_thread_pool_watchdog_from_config(rtcfg_);
+#endif
 
             // Now, execute the user supplied thread function (hpx_main)
             if (!!func)
