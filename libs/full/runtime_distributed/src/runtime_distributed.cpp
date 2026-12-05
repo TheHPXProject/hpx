@@ -663,6 +663,9 @@ namespace hpx {
     // schedule a task managed by timer_pool to initiate second part
     void runtime_distributed::stop(bool blocking)
     {
+        if (is_current_on_exit_functions_owner())
+            return;
+
         LRT_(warning).format("runtime_distributed: about to stop services");
 
         // flush all parcel buffers, stop buffering parcels at this point

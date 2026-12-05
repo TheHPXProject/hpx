@@ -13,7 +13,9 @@
     (!defined(HPX_CLANG_VERSION) || HPX_CLANG_VERSION >= 130000)
 #if defined(HPX_HAVE_CXX23_STD_GENERATOR)
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <generator>
+#endif
 
 namespace hpx {
 
@@ -28,16 +30,20 @@ namespace hpx {
 #include <hpx/type_support/coroutines_support.hpp>
 #include <hpx/type_support/default_sentinel.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <concepts>
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <new>
 #include <type_traits>
 #include <utility>
+#endif
 
 #if defined(__STDCPP_DEFAULT_NEW_ALIGNMENT__)
 #define HPX_STDCPP_DEFAULT_NEW_ALIGNMENT __STDCPP_DEFAULT_NEW_ALIGNMENT__

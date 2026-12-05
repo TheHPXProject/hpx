@@ -9,11 +9,12 @@
 # Adds the runs of the master commits that are missing from the performance
 # history, called by entry.sh after a master build has added its own run. A
 # commit is missing if it is a first parent of master, has no run in runs.tsv,
-# isn't listed in backfill/skip_commits.txt and was merged more than an hour
-# ago: its build was never started, or its run failed or wasn't uploaded. The
-# runs are made by backfill/backfill.sh (see its README.md) in an allocation
-# of the history node, which this script asks for and waits for, and are
-# pushed with the token of the build.
+# isn't listed in backfill/skip_commits.txt, changes more than the
+# documentation (backfill/without_docs_only.sh) and was merged more than an
+# hour ago: its build was never started, or its run failed or wasn't
+# uploaded. The runs are made by backfill/backfill.sh (see its README.md) in an
+# allocation of the history node, which this script asks for and waits for,
+# and are pushed with the token of the build.
 #
 # If anything is missing up to the built commit, the allocation is asked for.
 # The request may wait in the queue for hours, so what is missing is found out
@@ -109,9 +110,11 @@ refresh_history() {
 
 # Sets missing to the master commits up to $2 in the repository $1 that have
 # no run in runs.tsv, oldest first (as missing_commits.sh lists them), without
-# those left out on purpose and those merged in the last hour (their builds
-# may not be in Slurm yet), at most max_commits of them; count to their number
+# those left out on purpose, those that change only the documentation and
+# those merged in the last hour (their builds may not be in Slurm yet), at
+# most max_commits of them; count to their number
 skip_file="${workspace}/.jenkins/lsu-perftests/backfill/skip_commits.txt"
+docs_filter="${workspace}/.jenkins/lsu-perftests/backfill/without_docs_only.sh"
 list_missing() {
     local repo=$1 tip=$2 runs="${data}/runs.tsv" since recent total
     since=$(awk -F'\t' 'NR == FNR { if (FNR > 1) run[$2] = 1; next }
@@ -125,7 +128,8 @@ list_missing() {
         "${since}..${tip}" |
         awk -v recent="${recent}" '$2 < recent { print $1 }' |
         grep -vxF -f <(cut -f2 "${runs}") |
-        grep -vxF -f <(grep -o '^[0-9a-f]\{40\}' "${skip_file}") || true)
+        grep -vxF -f <(grep -o '^[0-9a-f]\{40\}' "${skip_file}") |
+        "${docs_filter}" "${repo}" || true)
     total=$(grep -c . <<< "${missing}")
     missing=$(head -n "${max_commits}" <<< "${missing}")
     count=$(grep -c . <<< "${missing}")

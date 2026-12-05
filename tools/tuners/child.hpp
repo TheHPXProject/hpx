@@ -17,6 +17,7 @@
 
 #include <hpx/config.hpp>
 
+#include <chrono>
 #include <functional>
 #include <string>
 #include <vector>
@@ -46,29 +47,55 @@ namespace hpx_tune {
     {
         // the lines that started with the area's prefix, without it
         std::vector<std::string> lines;
-        // the command's exit code
+        // the command's exit code (124 if it ran out of time, as with the
+        // timeout command)
         int exit_code = 0;
+        // whether it ran out of time and was stopped
+        bool timed_out = false;
+        // whether its output was collected up to its end (false if the
+        // collection was cut off after a stop, as a process that left the
+        // command's process group still held it open)
+        bool output_complete = true;
     };
 
     // Run a command line (a child of the given area, started directly or
     // through a launcher) and collect the lines of its standard output that
     // start with the area's prefix; on_line sees each of them as it arrives.
-    // Throws std::runtime_error if the command can't be started.
+    //
+    // A time limit greater than zero stops the command and everything it
+    // started once it has run that long: on POSIX systems the command leads
+    // a process group of its own, which gets SIGTERM, and SIGKILL if anything
+    // of it still runs 10 seconds later (as with timeout -k 10), or as soon as
+    // the command's output has ended and the command has ended; on Windows it
+    // runs in a job object, which is terminated. A command that closes its
+    // output and goes on running is stopped at the limit as well, and what
+    // the command leaves running when it exits is stopped then. On POSIX
+    // systems the group is in the background of the tool's terminal, if it
+    // has one: the command reads /dev/null instead of the terminal, and
+    // ignores SIGTTOU, so that it isn't stopped by reading or writing the
+    // terminal. If on_line throws, the
+    // command is stopped and reaped before the exception goes on (without a
+    // time limit the command alone, not what it started). Throws
+    // std::runtime_error if the command can't be started.
     child_output run_command(std::string const& command,
         std::string const& area,
-        std::function<void(std::string const&)> const& on_line = {});
+        std::function<void(std::string const&)> const& on_line = {},
+        std::chrono::seconds time_limit = std::chrono::seconds(0));
 
     // Start a program without a shell, from its arguments (argv[0] is the
-    // program, found on the PATH if it has no directory), and collect the
+    // program; one without a directory is looked for as execvp does on POSIX
+    // systems, and by CreateProcess's own search on Windows), and collect the
     // lines of its standard output that start with the area's prefix as
     // run_command does. No argument is ever read by a shell, so none needs
-    // quotes (posix_spawnp on POSIX, CreateProcess on Windows, where the
-    // arguments are quoted as the C runtime reads them back). The child's
-    // standard error is the parent's. Throws std::runtime_error if the
-    // program can't be started.
+    // quotes (hpx::process::execute; on Windows set_args quotes the
+    // arguments as the C runtime reads them back). The child's standard
+    // error is the parent's. A time limit greater than zero stops the program
+    // and everything it started as in run_command. Throws std::runtime_error
+    // if the program can't be started.
     child_output run_program(std::vector<std::string> const& argv,
         std::string const& area,
-        std::function<void(std::string const&)> const& on_line = {});
+        std::function<void(std::string const&)> const& on_line = {},
+        std::chrono::seconds time_limit = std::chrono::seconds(0));
 
     // The arguments that start this executable as a child of the given
     // area: <this executable> --child=<area> <args...>

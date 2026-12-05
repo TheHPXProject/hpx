@@ -310,6 +310,7 @@ namespace hpx {
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <iterator>
 #include <list>
 #include <ratio>
@@ -537,6 +538,38 @@ namespace hpx::parallel {
                 {
                     // This code enables the compiler to generate conditional
                     // mov operations instead of branches
+#if defined(HPX_CLANG_VERSION)
+                    Iter1 next1 = std::next(first1);
+                    Iter2 next2 = std::next(first2);
+
+                    // Hide that next1 and next2 are first1 + 1 and first2 + 1.
+                    // Otherwise clang turns the selects below into
+                    // first + flag, a lea on the loop-carried dependency, and
+                    // such a lea takes 3 cycles instead of 1 on many x86 cores
+                    // when the pointer ends up in rbp or r13. Constant
+                    // evaluation can't evaluate asm, so it skips them.
+                    if constexpr (std::is_pointer_v<Iter1> &&
+                        std::is_pointer_v<Iter2>)
+                    {
+                        if (!std::is_constant_evaluated())
+                        {
+                            __asm__("" : "+r"(next1));
+                            __asm__("" : "+r"(next2));
+                        }
+                    }
+
+                    value_type1 val1 = *first1;
+                    value_type2 const val2 = *first2;
+
+                    bool const take2 =
+                        static_cast<bool>(HPX_INVOKE(comp, val2, val1));
+                    if (take2)
+                    {
+                        val1 = val2;
+                    }
+                    first1 = take2 ? first1 : next1;
+                    first2 = take2 ? next2 : first2;
+#else
                     Iter1 const next1 = std::next(first1);
                     Iter2 const next2 = std::next(first2);
 
@@ -552,6 +585,7 @@ namespace hpx::parallel {
                     {
                         first1 = next1;
                     }
+#endif
 
                     *dest = HPX_MOVE(val1);
                     ++dest;
@@ -720,8 +754,9 @@ namespace hpx::parallel {
         }
 
         // The sequential merge of one range (all of it, or one chunk of the
-        // parallel merge) under the given execution policy. Vectorpack
-        // policies customize it (hpx_invoke, datapar/merge.hpp).
+        // parallel merge) under the given execution policy. The vector kernel
+        // customizes it (hpx_invoke, datapar/merge.hpp) for the vectorpack
+        // policies and for all merges datapar_merge_applies accepts.
         HPX_CXX_CORE_EXPORT template <typename ExPolicy>
         struct sequential_merge_t final
           : hpx::detail::tag_dispatch<sequential_merge_t<ExPolicy>,
@@ -951,8 +986,28 @@ namespace hpx::parallel {
 
             using result_type = util::in_in_out_result<Iter1, Iter2, Iter3>;
 
-            auto params = policy.parameters();
-            auto exec = policy.executor();
+            // The chunks use the parameters and the executor only to mark
+            // their partitions. Those of a synchronous policy run before this
+            // function returns: they refer to the policy's (copying an
+            // executor may cost a reference count), and the policy stays
+            // here instead of being moved to the partitioner. Those of an
+            // asynchronous policy get copies.
+            constexpr bool is_async =
+                hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>;
+            // (not a reference to const: the parameters' mark_partition may
+            // change them)
+            auto const for_chunks = [](auto& t) {
+                if constexpr (is_async)
+                {
+                    return t;
+                }
+                else
+                {
+                    return std::ref(t);
+                }
+            };
+            auto params = for_chunks(policy.parameters());
+            auto exec = for_chunks(policy.executor());
 
             auto merge_chunk = [dest, comp, proj1, proj2, first1, first2, len1,
                                    len2, params,
@@ -969,13 +1024,16 @@ namespace hpx::parallel {
                         first1, len1, first2, len2, k1, comp, proj1, proj2);
 
                     hpx::execution::experimental::mark_partition(
-                        params, exec, idx, partition_phase::start, chunk);
+                        hpx::util::unwrap_ref(params),
+                        hpx::util::unwrap_ref(exec), idx,
+                        partition_phase::start, chunk);
                     sequential_merge_t<std::decay_t<ExPolicy>>{}(
                         std::next(first1, a0), std::next(first1, a1),
                         std::next(first2, b0), std::next(first2, b1),
                         std::next(dest, k0), comp, proj1, proj2);
                     hpx::execution::experimental::mark_partition(
-                        params, exec, idx, partition_phase::end);
+                        hpx::util::unwrap_ref(params),
+                        hpx::util::unwrap_ref(exec), idx, partition_phase::end);
                 }
             };
 
@@ -1004,9 +1062,18 @@ namespace hpx::parallel {
             std::size_t const len = len1 + len2;
             hpx::util::counting_iterator<std::size_t> first(std::size_t{0});
 
-            return util::foreach_partitioner<std::decay_t<ExPolicy>>::call(
-                HPX_FORWARD(ExPolicy, policy), first, len, HPX_MOVE(f1),
-                HPX_MOVE(f2), get_diagonal_index(len));
+            if constexpr (is_async)
+            {
+                return util::foreach_partitioner<std::decay_t<ExPolicy>>::call(
+                    HPX_FORWARD(ExPolicy, policy), first, len, HPX_MOVE(f1),
+                    HPX_MOVE(f2), get_diagonal_index(len));
+            }
+            else
+            {
+                return util::foreach_partitioner<std::decay_t<ExPolicy>>::call(
+                    policy, first, len, HPX_MOVE(f1), HPX_MOVE(f2),
+                    get_diagonal_index(len));
+            }
         }
 
         ///////////////////////////////////////////////////////////////////////

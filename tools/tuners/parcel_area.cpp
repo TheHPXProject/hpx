@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <fstream>
@@ -309,8 +310,8 @@ namespace hpx_tune {
             ("child-threads", po::value<std::size_t>()->default_value(4),
                 "worker threads per locality of a child")
             ("child-timeout", po::value<std::size_t>()->default_value(600),
-                "seconds after which a child is stopped (0: never; uses "
-                "the timeout command where it exists)")
+                "seconds after which a child and everything it started is "
+                "stopped (0: never)")
             ("child", po::value<std::string>(),
                 "internal: run as a child, <area>:<configuration>")
             ("destination-class", po::value<std::string>(),
@@ -603,14 +604,6 @@ namespace hpx_tune {
             return env;
         }
 
-#if !defined(_WIN32)
-        // the text as one word of a POSIX shell (in single quotes)
-        std::string shell_quoted(std::string const& text)
-        {
-            return "'" + replace_all(text, "'", "'\\''") + "'";
-        }
-#endif
-
         std::string as_text(std::vector<std::string> const& argv)
         {
             std::string text;
@@ -698,13 +691,6 @@ namespace hpx_tune {
                             std::getenv("SLURM_JOB_ID");
                     }
                 }
-#if !defined(_WIN32)
-                if (o.timeout != 0)
-                {
-                    argv.insert(argv.end(),
-                        {"timeout", "-k", "10", std::to_string(o.timeout)});
-                }
-#endif
                 // a port of its own for every child: a port just closed may not
                 // be free yet
                 argv.insert(argv.end(),
@@ -729,15 +715,6 @@ namespace hpx_tune {
                     argv.emplace_back("--hpx:ignore-batch-env");
                 command = as_text(argv);
             }
-#if !defined(_WIN32)
-            // the timeout runs the shell that interprets the whole template
-            // (which may start with variable assignments)
-            if (!o.launcher.empty() && o.timeout != 0)
-            {
-                command = "timeout -k 10 " + std::to_string(o.timeout) +
-                    " sh -c " + shell_quoted(command);
-            }
-#endif
             if (o.verbose)
                 std::cout << "parcel: " << command << "\n";
 
@@ -761,9 +738,18 @@ namespace hpx_tune {
             };
             try
             {
+                std::chrono::seconds const time_limit(
+                    static_cast<std::chrono::seconds::rep>(o.timeout));
                 child_output const out = argv.empty() ?
-                    run_command(command, "parcel", on_line) :
-                    run_program(argv, "parcel", on_line);
+                    run_command(command, "parcel", on_line, time_limit) :
+                    run_program(argv, "parcel", on_line, time_limit);
+                if (out.timed_out)
+                {
+                    std::cerr << "hpx_tune: " << what
+                              << ": the child was stopped after " << o.timeout
+                              << " s\n";
+                    return child_result{};
+                }
                 // a launcher that failed fails the child, also after the
                 // child's complete output
                 if (out.exit_code != 0)
@@ -774,15 +760,29 @@ namespace hpx_tune {
                     return child_result{};
                 }
                 child_result r = parse_child(out.lines);
-                // the two-node placement needs the localities on two nodes
-                std::string const host = entry_of(r.here, "host_name");
-                if (placement == "two-nodes" && r.complete && !host.empty() &&
-                    host == entry_of(r.peer, "host_name"))
+                // the two-node placement needs the localities on two nodes,
+                // told apart by their host names: a locality without one
+                // (topology::get_host_name found none) could be on the same
+                // node as the other
+                if (placement == "two-nodes" && r.complete)
                 {
-                    std::cerr << "hpx_tune: " << what
-                              << ": both localities ran on " << host
-                              << ", not on two nodes\n";
-                    return child_result{};
+                    std::string const host = entry_of(r.here, "host_name");
+                    std::string const peer = entry_of(r.peer, "host_name");
+                    if (host.empty() || peer.empty())
+                    {
+                        std::cerr << "hpx_tune: " << what
+                                  << ": a locality reported no host name, "
+                                     "so it can't be told that they ran on "
+                                     "two nodes\n";
+                        return child_result{};
+                    }
+                    if (host == peer)
+                    {
+                        std::cerr << "hpx_tune: " << what
+                                  << ": both localities ran on " << host
+                                  << ", not on two nodes\n";
+                        return child_result{};
+                    }
                 }
                 return r;
             }
@@ -1172,15 +1172,14 @@ namespace hpx_tune {
             o.rounds = vm["rounds"].as<std::size_t>();
             o.threads = vm["child-threads"].as<std::size_t>();
             o.timeout = vm["child-timeout"].as<std::size_t>();
-#if !defined(_WIN32)
-            if (o.timeout != 0 &&
-                std::system("command -v timeout > /dev/null 2>&1") != 0)
+            auto const longest = static_cast<std::size_t>(
+                (std::numeric_limits<std::chrono::seconds::rep>::max)());
+            if (o.timeout > longest)
             {
-                setup.notes.push_back("no timeout command here: the children "
-                                      "run without a time limit");
-                o.timeout = 0;
+                // (-1 reads as the largest size_t)
+                throw std::runtime_error("--child-timeout is out of range: " +
+                    std::to_string(o.timeout));
             }
-#endif
             o.verbose = verbose;
             o.progress = vm.count("progress") != 0;
 

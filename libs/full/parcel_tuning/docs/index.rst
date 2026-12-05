@@ -94,10 +94,11 @@ went through the conduit, 0 where none did; ``conduit_chunks_per_get`` and
 ``conduit_chunks_per_set`` are the same for each direction on its own, which a
 check of the routing needs (half the chunks per round can be one direction
 through the conduit and the other not). Before the first size,
-``measure_transfers`` sends vectors until the device conduit moves host
-chunks to ``remote``, if it does at all, for at most a few seconds: the
-conduit checks that it reaches a destination first, and the parcelport moves
-the chunks until then. ``default_transfer_sizes`` returns the powers of 2
+``measure_transfers`` sends vectors to ``remote`` and has ``remote`` return
+them until the device conduit moves host chunks in both directions, if it does
+at all, for at most a few seconds: the conduit checks that it reaches a
+destination first, on each side, and the parcelport moves the chunks until
+then. ``default_transfer_sizes`` returns the powers of 2
 from 1 KiB to 64 MiB.
 
 .. code-block:: c++

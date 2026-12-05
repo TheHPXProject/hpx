@@ -17,24 +17,27 @@
 #include <hpx/collectives/detail/hierarchical_helpers.hpp>
 #include <hpx/collectives/gather.hpp>
 #include <hpx/collectives/scatter.hpp>
+#include <hpx/modules/async_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace hpx::collectives::detail {
 
     template <typename Result, typename T, typename BuildResults,
-        typename FlatScan>
+        typename FlatScan, typename... Args>
     hpx::future<Result> hierarchical_scan(char const* operation,
         hierarchical_communicator const& communicators, T&& local_result,
         this_site_arg const this_site, generation_arg const generation,
         root_site_arg const root_site, BuildResults&& build_results,
-        FlatScan&& flat_scan)
+        FlatScan&& flat_scan, Args&&... args)
     {
         if (generation.is_default() || generation == 0)
         {
@@ -76,30 +79,43 @@ namespace hpx::collectives::detail {
         {
             HPX_ASSERT(communicators.size() == 1);
             return HPX_FORWARD(FlatScan, flat_scan)(communicators.get(0),
-                HPX_FORWARD(T, local_result), communicators.site(0),
-                gather_gen);
+                HPX_FORWARD(T, local_result), communicators.site(0), gather_gen,
+                HPX_FORWARD(Args, args)...);
         }
 
         if (effective_site == communicators.get_root_site())
         {
-            std::vector<Result> gathered = detail::gather_here(communicators,
+            return detail::gather_here(communicators,
                 HPX_FORWARD(T, local_result), effective_site, gather_gen,
                 detail::generation_mode::single_step)
-                                               .get();
-
-            std::vector<Result> results =
-                HPX_FORWARD(BuildResults, build_results)(HPX_MOVE(gathered));
-
-            return detail::scatter_to(communicators, HPX_MOVE(results),
-                effective_site, scatter_gen,
-                detail::generation_mode::single_step);
+                .then(hpx::launch::async,
+                    [communicators, effective_site, scatter_gen,
+                        build_results =
+                            HPX_FORWARD(BuildResults, build_results),
+                        captured = std::tuple<std::decay_t<Args>...>(
+                            HPX_FORWARD(Args, args)...)](
+                        hpx::future<std::vector<Result>>&& prev) mutable {
+                        std::vector<Result> results = std::apply(
+                            [&](auto&&... fn_args) {
+                                return HPX_MOVE(build_results)(prev.get(),
+                                    HPX_FORWARD(decltype(fn_args), fn_args)...);
+                            },
+                            HPX_MOVE(captured));
+                        return detail::scatter_to(communicators,
+                            HPX_MOVE(results), effective_site, scatter_gen,
+                            detail::generation_mode::single_step);
+                    });
         }
 
-        detail::gather_there(communicators, HPX_FORWARD(T, local_result),
+        return detail::gather_there(communicators, HPX_FORWARD(T, local_result),
             effective_site, gather_gen, detail::generation_mode::single_step)
-            .get();
-
-        return detail::scatter_from<Result>(communicators, effective_site,
-            scatter_gen, detail::generation_mode::single_step);
+            .then(hpx::launch::async,
+                [communicators, effective_site, scatter_gen](
+                    hpx::future<void>&& prev) {
+                    prev.get();
+                    return detail::scatter_from<Result>(communicators,
+                        effective_site, scatter_gen,
+                        detail::generation_mode::single_step);
+                });
     }
 }    // namespace hpx::collectives::detail

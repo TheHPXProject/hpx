@@ -1554,6 +1554,44 @@ namespace hpx::threads::policies {
             return count + low_priority_queue_.get_queue_length();
         }
 
+        // Is there work the given worker could take: in its own queues (the
+        // last worker also runs the low priority threads), in its channels,
+        // or, if it may steal, in the queues of the workers it sends its steal
+        // requests to. Tasks sent to this worker are in none of the queues
+        // anymore, and the sender of a steal request can't send another one
+        // until this worker has answered or forwarded it.
+        //
+        // Must be called by the worker itself only, as the channels have a
+        // single consumer.
+        bool has_work_for(
+            std::size_t const num_thread, bool const may_steal) const override
+        {
+            HPX_ASSERT(num_thread < num_queues_);
+
+            if (get_queue_length(num_thread) != 0)
+                return true;
+
+            auto const& d = data_[num_thread].data_;
+            if (!d.tasks_->is_empty() || !d.requests_->is_empty())
+                return true;
+
+            if (!may_steal || (!d.has_local_victims_ && !d.has_remote_victims_))
+                return false;
+
+            for (std::size_t i = 0; i != num_queues_; ++i)
+            {
+                // a set bit means "do not steal from this worker"
+                if (((d.has_local_victims_ && !test(d.victims_, i)) ||
+                        (d.has_remote_victims_ &&
+                            !test(d.remote_victims_, i))) &&
+                    has_stealable_work(d, i))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         ///////////////////////////////////////////////////////////////////////
         // Queries the current thread count of the queues.
         std::int64_t get_thread_count(
@@ -1836,6 +1874,44 @@ namespace hpx::threads::policies {
                 (count + 1);
         }
 #endif
+
+        // Would the given victim answer a steal request of worker d with tasks
+        // (see handle_steal_request)? Only the stealing minima that always
+        // apply are considered. Bound and low priority threads are never sent
+        // to other workers.
+        bool has_stealable_work(
+            scheduler_data const& d, std::size_t const victim) const noexcept
+        {
+            auto const can_steal = [&](std::int64_t const pending_count) {
+                return detail::get_workrequesting_pending_steal_count(
+                           pending_count,
+                           thread_queue_init_.min_tasks_to_steal_pending_,
+                           d.stealhalf_) != 0;
+            };
+
+            auto const& v = data_[victim].data_;
+            if (d.num_thread_ < num_high_priority_queues_ &&
+                victim < num_high_priority_queues_ &&
+                can_steal(v.high_priority_queue_->get_pending_queue_length(
+                    std::memory_order_relaxed)))
+            {
+                return true;
+            }
+
+            std::int64_t const pending_count =
+                v.queue_->get_pending_queue_length(std::memory_order_relaxed);
+            if (can_steal(pending_count))
+            {
+                return true;
+            }
+
+            // the victim converts its staged tasks if it has nothing to send
+            std::int64_t const staged_count =
+                v.queue_->get_staged_queue_length(std::memory_order_relaxed);
+            return detail::has_enough_workrequesting_staged_tasks(staged_count,
+                       0, thread_queue_init_.min_tasks_to_steal_staged_) &&
+                can_steal(pending_count + staged_count);
+        }
 
         // return a random victim for the current stealing operation, drawn
         // from the generator owned by the core performing the selection

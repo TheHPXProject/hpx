@@ -1,0 +1,217 @@
+// Copyright (c) 2006, 2007 Julio M. Merino Vidal
+// Copyright (c) 2008 Ilya Sokolov, Boris Schaeling
+// Copyright (c) 2009 Boris Schaeling
+// Copyright (c) 2010 Felipe Tanus, Boris Schaeling
+// Copyright (c) 2011, 2012 Jeff Flinn, Boris Schaeling
+// Copyright (c) 2016-2022 Hartmut Kaiser
+//
+//  SPDX-License-Identifier: BSL-1.0
+// Distributed under the Boost Software License, Version 1.0. (See accompanying
+// file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+#include <hpx/config.hpp>
+
+#if !defined(HPX_WINDOWS)
+#include <hpx/process_local/child.hpp>
+
+#include <cerrno>
+#include <cstdlib>
+
+#include <sys/types.h>
+#include <unistd.h>
+
+namespace hpx::process::posix {
+
+    HPX_CXX_CORE_EXPORT struct executor
+    {
+        enum class error_origin
+        {
+            none,
+            setup,
+            chdir,
+            execve
+        };
+
+        executor()
+          : exe(nullptr)
+          , cmd_line(nullptr)
+          , env(nullptr)
+        {
+        }
+
+        struct call_on_fork_setup
+        {
+            executor& e_;
+
+            explicit call_on_fork_setup(executor& e)
+              : e_(e)
+            {
+            }
+
+            template <class Arg>
+            void operator()(Arg const& arg) const
+            {
+                arg.on_fork_setup(e_);
+            }
+        };
+
+        struct call_on_fork_error
+        {
+            executor& e_;
+
+            explicit call_on_fork_error(executor& e)
+              : e_(e)
+            {
+            }
+
+            template <class Arg>
+            void operator()(Arg& arg) const
+            {
+                arg.on_fork_error(e_);
+            }
+        };
+
+        struct call_on_fork_success
+        {
+            executor& e_;
+
+            explicit call_on_fork_success(executor& e)
+              : e_(e)
+            {
+            }
+
+            template <class Arg>
+            void operator()(Arg& arg) const
+            {
+                arg.on_fork_success(e_);
+            }
+        };
+
+        struct call_on_exec_setup
+        {
+            executor& e_;
+
+            explicit call_on_exec_setup(executor& e)
+              : e_(e)
+            {
+            }
+
+            template <class Arg>
+            void operator()(Arg& arg) const
+            {
+                if (e_.exec_error == 0)
+                {
+                    e_.exec_error_origin = error_origin::setup;
+                    arg.on_exec_setup(e_);
+                    if (e_.exec_error == 0)
+                    {
+                        e_.exec_error_origin = error_origin::none;
+                    }
+                }
+            }
+        };
+
+        struct call_on_exec_error
+        {
+            executor& e_;
+
+            explicit call_on_exec_error(executor& e)
+              : e_(e)
+            {
+            }
+
+            template <class Arg>
+            void operator()(Arg& arg) const
+            {
+                arg.on_exec_error(e_);
+            }
+        };
+
+        template <typename... Ts>
+        child operator()(Ts&&... ts)
+        {
+            (call_on_fork_setup(*this)(ts), ...);
+
+            pid_t pid = ::fork();
+            if (pid == -1)
+            {
+                (call_on_fork_error(*this)(ts), ...);
+            }
+            else if (pid == 0)
+            {
+                exec_error = 0;
+                exec_error_origin = error_origin::none;
+                (call_on_exec_setup(*this)(ts), ...);
+                if (exec_error == 0)
+                {
+                    exec_error_origin = error_origin::execve;
+                    if (exe_candidates != nullptr)
+                    {
+                        exec_error = exec_candidates();
+                    }
+                    else
+                    {
+                        ::execve(exe, cmd_line, env);
+                        exec_error = errno;
+                    }
+                }
+                (call_on_exec_error(*this)(ts), ...);
+
+                _exit(EXIT_FAILURE);
+            }
+
+            child_pid = pid;
+            (call_on_fork_success(*this)(ts), ...);
+
+            return child(pid);
+        }
+
+    private:
+        // In the child: the candidates in their order, as execvp(3) tries
+        // them; the next one after one that isn't there or can't be run
+        // (the error of the last, or EACCES if one was there but couldn't be
+        // run), none after another error. Only async-signal-safe calls.
+        int exec_candidates() const noexcept
+        {
+            bool denied = false;
+            int error = ENOENT;
+            for (char const* const* p = exe_candidates; *p != nullptr; ++p)
+            {
+                ::execve(*p, cmd_line, env);
+                error = errno;
+                switch (error)
+                {
+                case EACCES:
+                    denied = true;
+                    break;
+                case ENOENT:
+                case ENOTDIR:
+                case ESTALE:
+                case ENODEV:
+                case ETIMEDOUT:
+                    break;
+                default:
+                    return error;
+                }
+            }
+            return denied ? EACCES : error;
+        }
+
+    public:
+        char const* exe;
+        // the programs to try instead of exe, in their order, ended by a
+        // nullptr (run_exe_from_path)
+        char const* const* exe_candidates = nullptr;
+        char** cmd_line;
+        char** env;
+        // Preserve child setup errors until the error initializers report them.
+        int exec_error = 0;
+        error_origin exec_error_origin = error_origin::none;
+        pid_t child_pid = -1;
+    };
+
+}    // namespace hpx::process::posix
+
+#endif

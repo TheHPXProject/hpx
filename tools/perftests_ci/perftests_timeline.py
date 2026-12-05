@@ -6,8 +6,9 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-# Plots the performance of every benchmark over time from timeline.csv of the
-# performance data repository (see perftests_history.py and
+# Plots the performance of every benchmark over time from the time line of the
+# performance data repository (the directory timeline-csv/, split by month, or
+# a single file; see perftests_history.py and
 # .jenkins/lsu-perftests/upload_history.sh): one graph per benchmark, with
 # the median time of each of its measurements (one line per measurement and
 # executor) for every run, over the master commits in their order (labeled
@@ -45,13 +46,18 @@
 # solid line marks each release (see releases below) before the first commit
 # that has it. On the README, each graph links to the page of its benchmark.
 #
+# With --arguments <arguments.csv> (see perftests_arguments.py), each graph
+# has the arguments its benchmark ran with as its title (shown when hovering
+# over it), and the page of each benchmark lists them, with the commits that
+# changed them.
+#
 # The graphs are SVG, so that the repository, which gets new versions of all of
 # them with every run, stores only their differences. They are reproducible:
 # the same data gives the same files.
 #
 # Usage: perftests_timeline.py [--threshold <percent>] [--window <runs>]
-#            [--runs <runs>] [--labels <commits>] <timeline.csv>
-#            <output directory>
+#            [--runs <runs>] [--labels <commits>] [--arguments <file.csv>]
+#            <time line directory or file> <output directory>
 
 import argparse
 import csv
@@ -60,6 +66,8 @@ import math
 import os
 import statistics
 import sys
+
+from perftests_history import read_timeline_rows
 
 import matplotlib
 matplotlib.use('Agg')
@@ -109,22 +117,21 @@ def read_timeline(path):
     # parent count, date, pull request)
     benchmarks = {}
     commits = {}
-    with open(path, newline='') as f:
-        for row in csv.DictReader(f):
-            try:
-                median = float(row['median'])
-                when = datetime.datetime.fromisoformat(row['commit_date'])
-                count = int(row['first_parent_count'])
-            except (KeyError, ValueError):
-                continue
-            commit = row['commit']
-            commits.setdefault(commit, (count, when,
-                row.get('pull_request', '')))
-            series = benchmarks.setdefault(row['benchmark'], {})
-            # Several nodes only get a line of their own if there are several
-            key = (row['name'], row['executor'], row['node'])
-            series.setdefault(key, []).append(
-                (commit, median, row.get('directory', '')))
+    for row in read_timeline_rows(path):
+        try:
+            median = float(row['median'])
+            when = datetime.datetime.fromisoformat(row['commit_date'])
+            count = int(row['first_parent_count'])
+        except (KeyError, ValueError):
+            continue
+        commit = row['commit']
+        commits.setdefault(commit, (count, when,
+            row.get('pull_request', '')))
+        series = benchmarks.setdefault(row['benchmark'], {})
+        # Several nodes only get a line of their own if there are several
+        key = (row['name'], row['executor'], row['node'])
+        series.setdefault(key, []).append(
+            (commit, median, row.get('directory', '')))
     return benchmarks, commits
 
 
@@ -717,17 +724,102 @@ def overview(benchmarks, analyzed, commits, ordered, position, args):
     return '\n'.join(sections)
 
 
-def write_page(output_dir, name, title, image, text):
+def read_arguments(path):
+    # The changes of the arguments of every benchmark (arguments.csv, see
+    # perftests_arguments.py), oldest first
+    changes = {}
+    if not path:
+        return changes
+    try:
+        with open(path, newline='') as f:
+            for row in csv.DictReader(f):
+                changes.setdefault(row['benchmark'], []).append(row)
+    except OSError as e:
+        print(f"No arguments: {e}", file=sys.stderr)
+    for rows in changes.values():
+        rows.sort(key=lambda row: int(row['first_parent_count']))
+    return changes
+
+
+def describe_arguments(row):
+    # The settings of one change of the arguments, in one line
+    parts = []
+    if row['threads']:
+        plural = '' if row['threads'] == '1' else 's'
+        parts.append(f"{row['threads']} thread{plural}")
+    if row['localities']:
+        plural = 'y' if row['localities'] == '1' else 'ies'
+        parts.append(f"{row['localities']} localit{plural}")
+    parts.append(f"{row['executions']} executions")
+    if row['arguments']:
+        parts.append(row['arguments'])
+    if row['hpx_options']:
+        parts.append(' '.join(f"--{o}" for o in row['hpx_options'].split()))
+    return ', '.join(parts)
+
+
+def change_label(row):
+    return (f"#{row['pull_request']}" if row['pull_request']
+        else row['commit'][:12])
+
+
+def arguments_title(rows):
+    # The title of a graph: the arguments of its newest runs, and those
+    # before each change
+    if not rows:
+        return None
+    text = f"Ran with {describe_arguments(rows[-1])}"
+    if len(rows) > 1:
+        text += "; before " + "; before ".join(
+            f"{change_label(new)}: {describe_arguments(old)}"
+            for old, new in zip(reversed(rows[:-1]), reversed(rows[1:])))
+    # a Markdown title can't hold a double quote
+    return text.replace('"', "'")
+
+
+def arguments_table(rows):
+    # The arguments on the page of a benchmark, the newest first
+    if not rows:
+        return ""
+    lines = ["## Arguments", "",
+        "The arguments the benchmark ran with (from the HPX tree at each "
+        "commit: the threads, localities, executions and arguments of its "
+        "performance test in CMake, and the default values of the options "
+        "it declares), from the commit of each row on; executions is how "
+        "often the benchmark ran for each run. Some of the runs added by hand "
+        "were built with a patch, see "
+        "[backfill/README.md](../backfill/README.md).", "",
+        "| From | Pull request | Threads | Executions | Arguments | "
+        "HPX options |",
+        "| --- | --- | --- | --- | --- | --- |"]
+    for row in reversed(rows):
+        pull_request = (f"[#{row['pull_request']}]"
+            f"({pull_request_url.format(row['pull_request'])})"
+            if row['pull_request'] else "")
+        options = ' '.join(f"`--{o}`" for o in row['hpx_options'].split())
+        arguments = ' '.join(f"`{a}`" for a in row['arguments'].split())
+        lines.append(f"| {row['commit'][:12]} | {pull_request} | "
+            f"{row['threads']} | {row['executions']} | {arguments} | "
+            f"{options} |")
+    return '\n'.join(lines) + '\n\n'
+
+
+def image(title, path, tooltip=None):
+    return (f'![{title}]({path} "{tooltip}")' if tooltip
+        else f"![{title}]({path})")
+
+
+def write_page(output_dir, name, title, image_path, text, tooltip=None):
     # A page of its own for a graph and its table, next to the graph; the
     # links of the table are relative to the output directory (timeline/)
     with open(os.path.join(output_dir, f"{name}.md"), 'w', newline='') as f:
         f.write(f"# {title}\n\n[Performance history](../README.md)\n\n"
-            f"![{title}]({image})\n\n{text}")
+            f"{image(title, image_path, tooltip)}\n\n{text}")
 
 
-def linked_graph(name, title, image, what):
+def linked_graph(name, title, image_path, what, tooltip=None):
     # A graph on the README that links to its page, and a line that does
-    return (f"[![{title}]({image})]({name}.md)\n\n"
+    return (f"[{image(title, image_path, tooltip)}]({name}.md)\n\n"
         f"[{what}]({name}.md)\n")
 
 
@@ -777,6 +869,9 @@ def main():
         help="commits numbered on a graph (default 8)")
     parser.add_argument('--runs', type=int, default=5,
         help="runs on each side of a lasting change (default 5)")
+    parser.add_argument('--arguments', default=None,
+        help="arguments.csv: the arguments of the benchmarks, shown with "
+            "their graphs")
     parser.add_argument('timeline')
     parser.add_argument('output_dir')
     args = parser.parse_args()
@@ -800,17 +895,20 @@ def main():
         args.runs) for benchmark, series in benchmarks.items()}
     sections = [overview(benchmarks, analyzed, commits, ordered, position,
         args)]
+    arguments = read_arguments(args.arguments)
     for benchmark in sorted(benchmarks):
         moved, numbers, several_nodes = plot(benchmark,
             benchmarks[benchmark], analyzed[benchmark], commits, position, xs,
             args, os.path.join(args.output_dir, f"{benchmark}.svg"))
+        rows = arguments.get(benchmark, [])
+        tooltip = arguments_title(rows)
         write_page(args.output_dir, benchmark, benchmark, f"{benchmark}.svg",
-            changes_table(moved, numbers, commits, ordered, several_nodes,
-                args))
+            arguments_table(rows) + changes_table(moved, numbers, commits,
+                ordered, several_nodes, args), tooltip)
         what = (f"The changes of {benchmark}" if moved else
             f"{benchmark} has no changes above {args.threshold:g}%")
         sections.append(f"### {benchmark}\n\n" + linked_graph(benchmark,
-            benchmark, f"{benchmark}.svg", what))
+            benchmark, f"{benchmark}.svg", what, tooltip))
     with open(os.path.join(args.output_dir, 'README-timeline.md'), 'w',
             newline='') as f:
         f.write('\n'.join(sections))

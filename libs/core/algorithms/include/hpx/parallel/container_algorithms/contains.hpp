@@ -338,13 +338,13 @@ namespace hpx::ranges {
                 std::sentinel_for<Sent1,FwdIter1> &&
                 hpx::traits::is_iterator_v<FwdIter2> &&
                 std::sentinel_for<Sent2,FwdIter2> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<FwdIter1>::value_type,
-                    typename std::iterator_traits<FwdIter2>::value_type> &&
-                hpx::is_invocable_v<Proj1,
-                    typename std::iterator_traits<FwdIter1>::value_type> &&
-                hpx::is_invocable_v<Proj2,
-                    typename std::iterator_traits<FwdIter2>::value_type>
+                hpx::parallel::traits::is_projected_v<Proj1, FwdIter1> &&
+                hpx::parallel::traits::is_projected_v<Proj2, FwdIter2> &&
+                hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Pred,
+                    hpx::parallel::traits::projected<Proj1, FwdIter1>,
+                    hpx::parallel::traits::projected<Proj2, FwdIter2>
+                >
             )
         // clang-format on
         static bool invoke_default(FwdIter1 first1, Sent1 last1,

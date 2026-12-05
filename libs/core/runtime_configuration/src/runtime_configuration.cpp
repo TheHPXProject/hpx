@@ -247,6 +247,30 @@ namespace hpx::util {
             "enable = 1",
 #endif
 
+#if defined(HPX_HAVE_CUDA) || defined(HPX_HAVE_HIP)
+            // the thread pool polling for the completion of the work HPX
+            // waits for on a GPU, empty for the first pool (see
+            // libs/core/async_cuda/src/cuda_event_callback.cpp)
+            "[hpx.cuda]",
+            "polling_pool = ${HPX_CUDA_POLLING_POOL:}",
+#endif
+
+#if defined(HPX_HAVE_ASYNC_MPI)
+            // the thread pool polling for the completion of MPI requests,
+            // empty for the first pool (see
+            // libs/core/async_mpi/src/mpi_future.cpp)
+            "[hpx.mpi]",
+            "polling_pool = ${HPX_MPI_POLLING_POOL:}",
+#endif
+
+#if defined(HPX_HAVE_SYCL)
+            // the thread pool polling for the completion of SYCL events,
+            // empty for the first pool (see
+            // libs/core/async_sycl/src/sycl_event_callback.cpp)
+            "[hpx.sycl]",
+            "polling_pool = ${HPX_SYCL_POLLING_POOL:}",
+#endif
+
 #if defined(HPX_HAVE_HIP)
             // devices whose HIP runtime kernels are built at startup: none,
             // current or all (see libs/core/async_cuda/src/hip_warmup.cpp)
@@ -296,6 +320,22 @@ namespace hpx::util {
             "${HPX_SCHEDULER_POLICY_WAKE_ONE_UNLESS_PLACED_BY_CALLER:1}",
             "free_pass_after_wake = "
             "${HPX_SCHEDULER_POLICY_FREE_PASS_AFTER_WAKE:1}",
+
+            // the entries of the "recording" tuner (see hpx.scheduler_tuner
+            // and hpx::threads::policies::file_recording_tuner): the ms
+            // between its rows, its file (empty: scheduler-tuning-<pool>.csv),
+            // and whether it writes the counts since the last row (deltas) or
+            // since the start (totals); record: if set, the rows of what the
+            // scheduler counted and what the selected tuner decided are
+            // written after each of its updates to <record>-<pool>.csv (see
+            // hpx::threads::policies::recorded); a tuner of its own adds
+            // entries here with a '!' after the key
+            // (hpx.scheduler_tuner.<key>!=<value>)
+            "[hpx.scheduler_tuner]",
+            "period = ${HPX_SCHEDULER_TUNER_PERIOD:100}",
+            "file = ${HPX_SCHEDULER_TUNER_FILE}",
+            "columns = ${HPX_SCHEDULER_TUNER_COLUMNS:deltas}",
+            "record = ${HPX_SCHEDULER_TUNER_RECORD}",
 
             // the startup check of the fingerprint of tuned settings (see
             // hpx_tune), registered so that --hpx:ini can turn it off

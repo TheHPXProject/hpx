@@ -69,7 +69,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
             size, hpx::container_layout(hpx::find_all_localities()));
 
         // initialize data
-        hpx::generate(hpx::execution::par, v.begin(), v.end(), random_fill());
+        // generate sequentially: a parallel generate copies random_fill for
+        // each worker, the copies repeat the same numbers, and the input would
+        // depend on which worker fills which part
+        hpx::generate(hpx::execution::seq, v.begin(), v.end(), random_fill());
 
         hpx::util::perftests_init(vm, "minmax_element_performance");
 

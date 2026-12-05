@@ -80,7 +80,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     // initialize data
     using namespace hpx::execution;
-    hpx::generate(par, std::begin(v), std::end(v), random_fill());
+    // generate sequentially: a parallel generate copies random_fill for
+    // each worker, the copies repeat the same numbers, and the input would
+    // depend on which worker fills which part
+    hpx::generate(seq, std::begin(v), std::end(v), random_fill());
     std::make_heap(std::begin(v),
         std::next(std::begin(v), static_cast<std::ptrdiff_t>(break_pos)));
     if (break_pos < vector_size)

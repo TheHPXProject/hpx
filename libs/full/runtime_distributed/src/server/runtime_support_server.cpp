@@ -818,12 +818,12 @@ namespace hpx::components::server {
     void runtime_support::stop(double timeout, hpx::id_type const& respond_to,
         bool const remove_from_remote_caches, bool const force_disconnect)
     {
+        // Push pending logs before taking the mutex, as cleanup can suspend.
+        components::cleanup_logging();
+
         std::unique_lock<std::mutex> l(mtx_);
         if (!stop_called_)
         {
-            // push pending logs
-            components::cleanup_logging();
-
             HPX_ASSERT(!terminated_);
 
             applier::applier& appl = hpx::applier::get_applier();

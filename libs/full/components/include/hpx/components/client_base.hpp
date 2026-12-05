@@ -31,6 +31,12 @@
 
 ///////////////////////////////////////////////////////////////////////////////
 // Client objects are equivalent to futures
+namespace hpx::lcos::detail {
+
+    // default extra data stored in the shared state for a client
+    using registered_name_tracker = std::string;
+}    // namespace hpx::lcos::detail
+
 namespace hpx::traits {
 
     ///////////////////////////////////////////////////////////////////////////
@@ -102,8 +108,6 @@ namespace hpx::traits {
             HPX_FORCEINLINE static void transfer_result(
                 Derived&& src, Destination& dest)
             {
-                dest.set_value(src.get());
-
                 using extra_client_data = typename Derived::extra_data_type;
                 using shared_state_type = typename Derived::shared_state_type;
 
@@ -112,6 +116,12 @@ namespace hpx::traits {
                 auto* src_ptr =
                     static_cast<shared_state_type*>(src.shared_state_.get());
 
+                // The extra data and the registered name go to the
+                // destination before its value makes it ready: once it is
+                // ready, a continuation of it may run on another thread and
+                // transfer them on from it, using its extra data. Nothing is
+                // created in either shared state for data or a name the
+                // source doesn't have.
                 if constexpr (!std::is_void_v<extra_client_data>)
                 {
                     extra_client_data* data =
@@ -126,8 +136,21 @@ namespace hpx::traits {
                     }
                 }
 
-                dest.set_registered_name(src_ptr->get_registered_name());
-                src_ptr->set_registered_name(std::string());
+                if (auto* name = src_ptr->template try_get_extra_data<
+                        lcos::detail::registered_name_tracker>();
+                    name != nullptr && !name->empty())
+                {
+                    // the destination's tracker is created first (which may
+                    // throw) while the source still holds the name; moving
+                    // the name into it can't throw, so one of the two always
+                    // holds it for tidy() to unregister
+                    auto& dest_name = dest.template get_extra_data<
+                        lcos::detail::registered_name_tracker>();
+                    dest_name = HPX_MOVE(*name);
+                    name->clear();
+                }
+
+                dest.set_value(src.get());
             }
         };
 
@@ -172,9 +195,6 @@ namespace hpx::lcos::detail {
         using type = id_type;
         using wrapped_type = Derived;
     };
-
-    // default extra data stored in the shared state for a client
-    using registered_name_tracker = std::string;
 }    // namespace hpx::lcos::detail
 
 namespace hpx::util {
