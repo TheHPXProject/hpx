@@ -152,6 +152,8 @@ namespace hpx::parallel {
                 Sent1 last1, Iter2 first2, Sent2 last2, Pred&& pred,
                 Proj1&& proj1, Proj2&& proj2)
             {
+                // Explicit template arguments avoid selecting the distance overload
+                // from predicates.hpp, which returns std::size_t.
                 auto distance1 = detail::distance<Iter1, Sent1>(first1, last1);
                 auto distance2 = detail::distance<Iter2, Sent2>(first2, last2);
 
