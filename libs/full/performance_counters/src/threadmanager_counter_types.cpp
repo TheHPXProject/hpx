@@ -451,12 +451,26 @@ namespace hpx::performance_counters::detail {
         return naming::invalid_gid;
     }
 
+    // whether the scheduler of the given pool has the given setting
+    bool pool_has_tuning_setting(
+        std::size_t const index, std::string const& entry)
+    {
+        auto const* parameters =
+            find_tuning_parameters(hpx::resource::get_thread_pool(index));
+        return parameters != nullptr &&
+            parameters->find(entry) !=
+            threads::policies::scheduler_tuning_parameters::npos;
+    }
+
     // Like locality_pool_thread_counter_discoverer, but only for the pools
-    // whose scheduler counts: pool#* would be expanded to all pools. The
-    // counters have a total for the locality if with_total is given.
-    bool scheduler_tuning_counter_discoverer(bool const with_total,
-        counter_info const& info, discover_counter_func const& f,
-        discover_counters_mode mode, error_code& ec)
+    // the counter exists for (has_counter): pool#* would be expanded to all
+    // pools. The counters have a total for the locality if with_total is
+    // given.
+    bool scheduler_tuning_discoverer(
+        hpx::function<bool(std::size_t)> const& has_counter,
+        bool const with_total, counter_info const& info,
+        discover_counter_func const& f, discover_counters_mode mode,
+        error_code& ec)
     {
         counter_info i = info;
 
@@ -495,7 +509,7 @@ namespace hpx::performance_counters::detail {
             std::size_t const num_pools = hpx::resource::get_num_thread_pools();
             for (std::size_t pool = 0; pool != num_pools; ++pool)
             {
-                if (!pool_has_tuning_counters(pool))
+                if (!has_counter(pool))
                 {
                     continue;
                 }
@@ -528,7 +542,7 @@ namespace hpx::performance_counters::detail {
             std::size_t const num_pools = hpx::resource::get_num_thread_pools();
             for (std::size_t pool = 0; pool != num_pools; ++pool)
             {
-                if (!pool_has_tuning_counters(pool))
+                if (!has_counter(pool))
                 {
                     continue;
                 }
@@ -553,6 +567,27 @@ namespace hpx::performance_counters::detail {
             ec = make_success_code();
         }
         return true;
+    }
+
+    // the counters of the pools whose scheduler counts
+    bool scheduler_tuning_counter_discoverer(counter_info const& info,
+        discover_counter_func const& f, discover_counters_mode mode,
+        error_code& ec)
+    {
+        return scheduler_tuning_discoverer(
+            &pool_has_tuning_counters, true, info, f, mode, ec);
+    }
+
+    // a setting, of the pools whose scheduler has it
+    bool scheduler_tuning_setting_discoverer(std::string const& entry,
+        counter_info const& info, discover_counter_func const& f,
+        discover_counters_mode mode, error_code& ec)
+    {
+        return scheduler_tuning_discoverer(
+            [&entry](std::size_t const pool) {
+                return pool_has_tuning_setting(pool, entry);
+            },
+            false, info, f, mode, ec);
     }
 
     // scheduler utilization counter creation function
@@ -1140,80 +1175,91 @@ namespace hpx::performance_counters {
         // the counters of a scheduler with a tuner, one counter type for each
         // (see scheduler_tuning_counters), e.g. /scheduler/tuning/run-small;
         // only if the scheduler of a pool counts
-        if (!detail::any_pool_has_tuning_counters())
-        {
-            return;
-        }
-
         using threads::policies::scheduler_counter;
         using threads::policies::scheduler_tuning_counters;
 
         std::vector<generic_counter_type_data> tuning_counter_types;
         tuning_counter_types.reserve(scheduler_tuning_counters::size);
-        for (std::size_t i = 0; i != scheduler_tuning_counters::size; ++i)
+        if (detail::any_pool_has_tuning_counters())
         {
-            auto const c = static_cast<scheduler_counter>(i);
-            std::string name = threads::policies::get_scheduler_counter_name(c);
-            std::ranges::replace(name, '_', '-');
+            for (std::size_t i = 0; i != scheduler_tuning_counters::size; ++i)
+            {
+                auto const c = static_cast<scheduler_counter>(i);
+                std::string name =
+                    threads::policies::get_scheduler_counter_name(c);
+                std::ranges::replace(name, '_', '-');
 
-            tuning_counter_types.push_back({"/scheduler/tuning/" + name,
-                counter_type::monotonically_increasing,
-                "returns the current value of the scheduler tuning counter '" +
+                std::string help =
+                    "returns the current value of the scheduler tuning "
+                    "counter '" +
                     name +
-                    "' (a 32-bit count of the events a scheduler with a "
-                    "tuner counts for it, which wraps around and is not "
-                    "reset) at the referenced locality, pool or worker "
-                    "thread; available for the pools whose scheduler has a "
-                    "tuner",
-                HPX_PERFORMANCE_COUNTER_V1,
-                hpx::bind_front(
-                    &detail::scheduler_tuning_counter_creator, &tm, c),
-                hpx::bind_front(
-                    &detail::scheduler_tuning_counter_discoverer, true),
-                ""});
+                    "' (a 32-bit count of the events a scheduler with a tuner "
+                    "counts for it, which wraps around and is not reset) at "
+                    "the referenced locality, pool or worker thread; "
+                    "available for the pools whose scheduler has a tuner";
+
+                tuning_counter_types.push_back({"/scheduler/tuning/" + name,
+                    counter_type::monotonically_increasing, HPX_MOVE(help),
+                    HPX_PERFORMANCE_COUNTER_V1,
+                    hpx::bind_front(
+                        &detail::scheduler_tuning_counter_creator, &tm, c),
+                    &detail::scheduler_tuning_counter_discoverer, ""});
+            }
         }
 
-        // the tunable settings of a scheduler with a tuner, one counter type
-        // for each (see scheduler_tuning_parameters), e.g.
-        // /scheduler/tuning/setting/min-idle-backoff-time; the schedulers
-        // with a tuner have the same settings, take them from the first
-        threads::policies::scheduler_tuning_parameters const* parameters =
-            nullptr;
+        // the tunable settings of the schedulers with a tuner, one counter
+        // type for each setting any of them has (see
+        // scheduler_tuning_parameters), e.g.
+        // /scheduler/tuning/setting/min-idle-backoff-time. Pools may have
+        // different settings: a setting is discovered for the pools that have
+        // it, and creating it for another pool fails. The settings are taken
+        // in the order of the pools and of their registration.
+        std::vector<std::string> entries;
         std::size_t const num_pools = hpx::resource::get_num_thread_pools();
-        for (std::size_t i = 0; i != num_pools && parameters == nullptr; ++i)
+        for (std::size_t i = 0; i != num_pools; ++i)
         {
-            parameters = detail::find_tuning_parameters(
+            auto const* parameters = detail::find_tuning_parameters(
                 hpx::resource::get_thread_pool(i));
-        }
-
-        if (parameters != nullptr)
-        {
+            if (parameters == nullptr)
+            {
+                continue;
+            }
             for (std::size_t id = 0; id != parameters->size(); ++id)
             {
                 std::string entry = parameters->info(id).name;
-                std::string const name =
-                    detail::get_tuning_setting_counter_name(entry);
+                if (std::ranges::find(entries, entry) == entries.end())
+                {
+                    entries.push_back(HPX_MOVE(entry));
+                }
+            }
+        }
 
-                tuning_counter_types.push_back({"/scheduler/tuning/setting/" +
-                        name,
-                    counter_type::raw,
+        for (std::string const& entry : entries)
+        {
+            std::string const name =
+                detail::get_tuning_setting_counter_name(entry);
+
+            tuning_counter_types.push_back(
+                {"/scheduler/tuning/setting/" + name, counter_type::raw,
                     "returns the current value of the setting '" + entry +
                         "' of a scheduler with a tuner (rounded to an "
                         "integer) at the referenced pool or worker "
                         "thread; the value of a pool is the mean over "
                         "its worker threads for a setting each worker "
                         "thread has a value of; available for the pools "
-                        "whose scheduler has a tuner",
+                        "whose scheduler has this setting",
                     HPX_PERFORMANCE_COUNTER_V1,
-                    hpx::bind_front(&detail::scheduler_tuning_setting_creator,
-                        &tm, HPX_MOVE(entry)),
                     hpx::bind_front(
-                        &detail::scheduler_tuning_counter_discoverer, false),
+                        &detail::scheduler_tuning_setting_creator, &tm, entry),
+                    hpx::bind_front(
+                        &detail::scheduler_tuning_setting_discoverer, entry),
                     ""});
-            }
         }
 
-        install_counter_types(
-            tuning_counter_types.data(), tuning_counter_types.size());
+        if (!tuning_counter_types.empty())
+        {
+            install_counter_types(
+                tuning_counter_types.data(), tuning_counter_types.size());
+        }
     }
 }    // namespace hpx::performance_counters
