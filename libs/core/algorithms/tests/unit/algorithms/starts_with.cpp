@@ -46,8 +46,8 @@ void test_starts_with_input_iterators()
         {"1 2 3", "1 2 3", true},
     };
 
-    auto const check = [](test_case const& test, char const* overload,
-                           auto starts_with) {
+    auto const check_starts_with = [](test_case const& test,
+                                       char const* overload, auto starts_with) {
         std::istringstream first(test.first);
         std::istringstream second(test.second);
         HPX_TEST_EQ_MSG(starts_with(iterator(first), iterator(second)),
@@ -58,15 +58,16 @@ void test_starts_with_input_iterators()
 
     for (auto const& test : cases)
     {
-        check(test, "hpx::starts_with", [](iterator first, iterator second) {
-            return hpx::starts_with(first, iterator(), second, iterator());
-        });
-        check(test, "hpx::ranges::starts_with (iterators)",
+        check_starts_with(
+            test, "hpx::starts_with", [](iterator first, iterator second) {
+                return hpx::starts_with(first, iterator(), second, iterator());
+            });
+        check_starts_with(test, "hpx::ranges::starts_with (iterators)",
             [](iterator first, iterator second) {
                 return hpx::ranges::starts_with(
                     first, iterator(), second, std::default_sentinel);
             });
-        check(test, "hpx::ranges::starts_with (ranges)",
+        check_starts_with(test, "hpx::ranges::starts_with (ranges)",
             [](iterator first, iterator second) {
                 return hpx::ranges::starts_with(
                     std::ranges::subrange(first, iterator()),
@@ -78,18 +79,18 @@ void test_starts_with_input_iterators()
     auto const proj1 = [](int value) { return 2 * value; };
     auto const proj2 = [](int value) { return value - 9; };
 
-    check({"2 3 4", "1 2", true}, "hpx::starts_with with predicate",
+    check_starts_with({"2 3 4", "1 2", true}, "hpx::starts_with with predicate",
         [&](iterator first, iterator second) {
             return hpx::starts_with(
                 first, iterator(), second, iterator(), pred);
         });
-    check({"1 2 3", "10 12", true},
+    check_starts_with({"1 2 3", "10 12", true},
         "hpx::ranges::starts_with (iterators) with predicate and projections",
         [&](iterator first, iterator second) {
             return hpx::ranges::starts_with(first, iterator(), second,
                 std::default_sentinel, pred, proj1, proj2);
         });
-    check({"1 2 3", "10 12", true},
+    check_starts_with({"1 2 3", "10 12", true},
         "hpx::ranges::starts_with (ranges) with predicate and projections",
         [&](iterator first, iterator second) {
             return hpx::ranges::starts_with(
