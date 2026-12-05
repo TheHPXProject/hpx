@@ -64,16 +64,24 @@ namespace hpx::parallel::detail {
         }
     };
 
+    // The vectorpack policies call the predicate with packs where the
+    // iterators and the predicate allow it (datapar_zip_predicate_applies).
+    // The other policies run the same kernels with to_simd(policy) where
+    // datapar_equality_applies accepts the call; the predicate is then
+    // replaced by hpx::parallel::detail::equal_to (see
+    // datapar/known_operations.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIterator,
         typename Token, typename F>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_equality_applies_zip_v<ExPolicy, ZipIterator, F>)
     HPX_HOST_DEVICE HPX_FORCEINLINE void hpx_invoke(
         sequential_equal_t<ExPolicy>, ZipIterator it, std::size_t part_count,
         Token& tok, F&& f)
     {
         if constexpr (datapar_zip_predicate_applies<ZipIterator, F>())
         {
-            return datapar_equal<ExPolicy>::call(it, part_count, tok,
+            return datapar_equal<datapar_kernel_policy_t<ExPolicy>>::call(it,
+                part_count, tok,
                 datapar_zip_predicate_of<ZipIterator>(HPX_FORWARD(F, f)));
         }
         else
@@ -88,7 +96,8 @@ namespace hpx::parallel::detail {
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter1,
         typename InIter2, typename F>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_equality_applies<ExPolicy, InIter1, InIter2, F>())
     HPX_HOST_DEVICE HPX_FORCEINLINE bool hpx_invoke(
         sequential_equal_t<ExPolicy>, InIter1 first1, InIter1 last1,
         InIter2 first2, F&& f)
@@ -96,7 +105,8 @@ namespace hpx::parallel::detail {
         using zip_iterator = hpx::util::zip_iterator<InIter1, InIter2>;
         if constexpr (datapar_zip_predicate_applies<zip_iterator, F>())
         {
-            return datapar_equal<ExPolicy>::call(first1, last1, first2,
+            return datapar_equal<datapar_kernel_policy_t<ExPolicy>>::call(
+                first1, last1, first2,
                 datapar_zip_predicate_of<zip_iterator>(HPX_FORWARD(F, f)));
         }
         else
@@ -160,9 +170,17 @@ namespace hpx::parallel::detail {
         }
     };
 
+    // The vectorpack policies call the predicate with packs where the
+    // iterators and the predicate allow it (datapar_zip_predicate_applies).
+    // The other policies run the same kernels with to_simd(policy) where
+    // datapar_equality_applies accepts the call; the predicate is then
+    // replaced by hpx::parallel::detail::equal_to (see
+    // datapar/known_operations.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIterator,
         typename Token, typename F, typename Proj1, typename Proj2>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_equality_applies_zip_v<ExPolicy, ZipIterator, F, Proj1,
+                Proj2>)
     HPX_HOST_DEVICE HPX_FORCEINLINE void hpx_invoke(
         sequential_equal_binary_t<ExPolicy>, ZipIterator it,
         std::size_t part_count, Token& tok, F&& f, Proj1&& proj1, Proj2&& proj2)
@@ -170,7 +188,8 @@ namespace hpx::parallel::detail {
         if constexpr (datapar_zip_predicate_applies<ZipIterator, F, Proj1,
                           Proj2>())
         {
-            return datapar_equal_binary<ExPolicy>::call(it, part_count, tok,
+            return datapar_equal_binary<
+                datapar_kernel_policy_t<ExPolicy>>::call(it, part_count, tok,
                 datapar_zip_predicate_of<ZipIterator, Proj1, Proj2>(
                     HPX_FORWARD(F, f)),
                 HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
@@ -189,7 +208,9 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter1,
         typename Sent1, typename InIter2, typename Sent2, typename F,
         typename Proj1, typename Proj2>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_equality_applies<ExPolicy, InIter1, InIter2, F, Proj1,
+                Proj2>())
     HPX_HOST_DEVICE HPX_FORCEINLINE bool hpx_invoke(
         sequential_equal_binary_t<ExPolicy>, InIter1 first1, Sent1 last1,
         InIter2 first2, Sent2 last2, F&& f, Proj1&& proj1, Proj2&& proj2)
@@ -198,7 +219,8 @@ namespace hpx::parallel::detail {
         if constexpr (datapar_zip_predicate_applies<zip_iterator, F, Proj1,
                           Proj2>())
         {
-            return datapar_equal_binary<ExPolicy>::call(first1, last1, first2,
+            return datapar_equal_binary<
+                datapar_kernel_policy_t<ExPolicy>>::call(first1, last1, first2,
                 last2,
                 datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
                     HPX_FORWARD(F, f)),

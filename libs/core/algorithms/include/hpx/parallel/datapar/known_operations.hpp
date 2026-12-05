@@ -14,6 +14,7 @@
 
 #if defined(HPX_HAVE_DATAPAR)
 #include <hpx/modules/execution.hpp>
+#include <hpx/modules/executors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/type_support.hpp>
@@ -23,6 +24,7 @@
 #include <functional>
 #include <iterator>
 #include <type_traits>
+#include <utility>
 
 namespace hpx::parallel::detail {
 
@@ -246,6 +248,80 @@ namespace hpx::parallel::detail {
 #else
         true;
 #endif
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The vectorpack policy whose datapar kernels a policy runs: the policy
+    // itself for the vectorpack policies, to_simd(policy) for the others.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    using datapar_kernel_policy_t =
+        std::decay_t<decltype(hpx::execution::experimental::to_simd(
+            std::declval<ExPolicy>()))>;
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Whether equal and mismatch called with ExPolicy on ranges of Iter1 and
+    // Iter2 run the datapar kernels with datapar_kernel_policy_t<ExPolicy>,
+    // comparing with hpx::parallel::detail::equal_to instead of calling the
+    // predicate. This is the case for the policies other than the
+    // vectorpack ones (which take the kernels where
+    // datapar_zip_predicate_applies allows it) where the result can't differ
+    // from the scalar algorithm: contiguous, non-volatile ranges of the same
+    // vectorizable value type, a predicate known to compare with == and
+    // identity projections. Floating point qualifies: == gives the same
+    // answer per lane as per element (NaN is never equal, -0.0 equals +0.0),
+    // and these algorithms only report a position.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
+        typename Iter2, typename Pred, typename Proj1 = hpx::identity,
+        typename Proj2 = hpx::identity>
+    constexpr bool datapar_equality_applies() noexcept
+    {
+        // (nested, since the hpx_invoke overloads of the chunks of a
+        // partitioned call ask this for an index as Iter1 as well)
+        if constexpr (!hpx::is_vectorpack_execution_policy_v<
+                          std::decay_t<ExPolicy>> &&
+            datapar_policy_takes_kernel_v<ExPolicy> &&
+            hpx::traits::is_contiguous_iterator_v<Iter1> &&
+            hpx::traits::is_contiguous_iterator_v<Iter2>)
+        {
+            using T = std::iter_value_t<Iter1>;
+            if constexpr (!std::is_volatile_v<std::remove_reference_t<
+                              std::iter_reference_t<Iter1>>> &&
+                !std::is_volatile_v<
+                    std::remove_reference_t<std::iter_reference_t<Iter2>>> &&
+                std::is_same_v<T, std::iter_value_t<Iter2>> &&
+                is_vectorizable_value_type_v<T> &&
+                datapar_equality_v<Pred, T> && datapar_identity_v<Proj1> &&
+                datapar_identity_v<Proj2>)
+            {
+                return traits::is_vector_pack_v<
+                    traits::vector_pack_type_t<T, 0>>;
+            }
+        }
+        return false;
+    }
+
+    // The same for the zip_iterator the parallel algorithms partition.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIterator,
+        typename Pred, typename Proj1 = hpx::identity,
+        typename Proj2 = hpx::identity>
+    struct datapar_equality_applies_zip : std::false_type
+    {
+    };
+
+    template <typename ExPolicy, typename Iter1, typename Iter2, typename Pred,
+        typename Proj1, typename Proj2>
+    struct datapar_equality_applies_zip<ExPolicy,
+        hpx::util::zip_iterator<Iter1, Iter2>, Pred, Proj1, Proj2>
+      : std::bool_constant<datapar_equality_applies<ExPolicy, Iter1, Iter2,
+            Pred, Proj1, Proj2>()>
+    {
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIterator,
+        typename Pred, typename Proj1 = hpx::identity,
+        typename Proj2 = hpx::identity>
+    inline constexpr bool datapar_equality_applies_zip_v =
+        datapar_equality_applies_zip<ExPolicy, std::decay_t<ZipIterator>, Pred,
+            Proj1, Proj2>::value;
 }    // namespace hpx::parallel::detail
 
 #endif

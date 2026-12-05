@@ -21,6 +21,7 @@ if(HPX_WITH_DATAPAR)
       countif_datapar
       equal_binary_datapar
       equal_datapar
+      equal_mismatch_kernel_datapar
       fill_datapar
       filln_datapar
       find_datapar
