@@ -28,6 +28,7 @@ if(HPX_WITH_WORK_REQUESTING_SCHEDULERS)
   list(
     APPEND
     tests
+    workrequesting_has_work_for
     workrequesting_numa
     workrequesting_numa_hint
     workrequesting_pending_boost
@@ -38,6 +39,7 @@ if(HPX_WITH_WORK_REQUESTING_SCHEDULERS)
     workrequesting_staged_stealing
     workrequesting_suspend_resume
   )
+  set(workrequesting_has_work_for_PARAMETERS THREADS_PER_LOCALITY 1)
   set(workrequesting_staged_stealing_PARAMETERS THREADS_PER_LOCALITY 4)
   set(workrequesting_pending_boost_PARAMETERS THREADS_PER_LOCALITY 1)
 endif()
