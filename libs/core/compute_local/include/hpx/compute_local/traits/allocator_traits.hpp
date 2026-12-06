@@ -128,24 +128,24 @@ namespace hpx::compute::traits {
             {
                 using pointer =
                     typename std::allocator_traits<Allocator>::pointer;
-                using value_type =
-                    typename std::allocator_traits<Allocator>::value_type;
                 using size_type =
                     typename std::allocator_traits<Allocator>::size_type;
 
-                value_type init_value(HPX_FORWARD(Ts, vs)...);
+                // Each element is constructed from the arguments instead of
+                // being copied from one temporary, so that a move-only type
+                // can be default-inserted. The arguments are used for every
+                // element, so they are passed on as lvalues.
                 pointer end = p + count;
                 size_type allocated = 0;
                 for (pointer it = p; it != end; ++it)
                 {
 #if defined(__CUDA_ARCH__)
-                    allocator_traits<Allocator>::construct(
-                        alloc, it, init_value);
+                    allocator_traits<Allocator>::construct(alloc, it, vs...);
 #else
                     try
                     {
                         allocator_traits<Allocator>::construct(
-                            alloc, it, init_value);
+                            alloc, it, vs...);
                     }
                     catch (...)
                     {
