@@ -481,7 +481,7 @@ The ``hpx.thread_pool_sampler`` configuration section
 
    [hpx.thread_pool_sampler]
    enable = ${HPX_THREAD_POOL_SAMPLER_ENABLE:0}
-   interval = ${HPX_THREAD_POOL_SAMPLER_INTERVAL:1000}
+   interval = ${HPX_THREAD_POOL_SAMPLER_INTERVAL:10000}
    trace = ${HPX_THREAD_POOL_SAMPLER_TRACE:1}
 
 .. _ini_hpx_thread_pool_sampler:
@@ -495,10 +495,10 @@ The ``hpx.thread_pool_sampler`` configuration section
        :ref:`thread_pool_sampler`). The default is ``0`` (off).
    * * ``hpx.thread_pool_sampler.interval``
      * The time between two samples, in microseconds. The default is
-       ``1000``. If the sampler is enabled, the value must be a positive
-       whole number of at most one hour (``3600000000``); for any other value
-       the sampler is not started, a warning is printed to standard error,
-       and the program runs normally.
+       ``10000`` (10 ms). If the sampler is enabled, the value must be a
+       positive whole number of at most one hour (``3600000000``); for any
+       other value the sampler is not started, a warning is printed to
+       standard error, and the program runs normally.
    * * ``hpx.thread_pool_sampler.trace``
      * What the sampler passes to the tracing backend as counters: ``0``
        nothing, ``1`` the values of each pool (the default), ``2`` also the

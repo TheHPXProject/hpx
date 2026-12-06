@@ -217,7 +217,7 @@ namespace hpx::util {
             // 1: the sums of each pool, 2: also each worker)
             "[hpx.thread_pool_sampler]",
             "enable = ${HPX_THREAD_POOL_SAMPLER_ENABLE:0}",
-            "interval = ${HPX_THREAD_POOL_SAMPLER_INTERVAL:1000}",
+            "interval = ${HPX_THREAD_POOL_SAMPLER_INTERVAL:10000}",
             "trace = ${HPX_THREAD_POOL_SAMPLER_TRACE:1}",
 
 #if defined(HPX_HAVE_TRACY)
