@@ -403,7 +403,12 @@ namespace hpx::traits {
         static constexpr std::size_t call(
             hpx::detail::action_invoker<Action> const&) noexcept
         {
-            return reinterpret_cast<std::size_t>(&Action::invoker);
+            // Action::invoker is an overloaded member function template, so
+            // forming its address is ill-formed. get_invocation_count is a
+            // non-template, non-overloaded static member of
+            // basic_action<..., Derived>, unique per action, and its symbol
+            // names the action.
+            return reinterpret_cast<std::size_t>(&Action::get_invocation_count);
         }
     };
 

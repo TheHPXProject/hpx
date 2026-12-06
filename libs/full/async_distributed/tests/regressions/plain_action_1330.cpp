@@ -15,6 +15,7 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <cstddef>
 #include <utility>
 
 bool called_test_action = false;
@@ -40,6 +41,17 @@ int hpx_main()
         using func = mynamespace::test_action;
         hpx::async<func>(hpx::find_here()).get();
         HPX_TEST(called_test_action);
+
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+        using invoker_type = hpx::detail::action_invoker<func>;
+        std::size_t const addr =
+            hpx::traits::get_function_address<invoker_type>::call(
+                invoker_type());
+        HPX_TEST_NEQ(addr, std::size_t(0));
+        HPX_TEST_EQ(addr,
+            reinterpret_cast<std::size_t>(
+                &mynamespace::test_action::get_invocation_count));
+#endif
     }
 
     // Same test with lambdas
