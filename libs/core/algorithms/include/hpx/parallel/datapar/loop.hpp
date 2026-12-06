@@ -620,10 +620,11 @@ namespace hpx::parallel::util {
         // Calls f with the elements of [it, it + count) in order, as packs
         // where it can (single elements up to the alignment of a pack and
         // after the last full pack), until f finds an element: f returns the
-        // position of the first element it finds in its argument, or -1.
-        // Returns the position of that element relative to it, count if f
-        // found none. The elements are only read. f is called from one place
-        // for the packs: the loads are aligned where the range reached the
+        // mask of the lanes it finds. Returns the position of the first
+        // element found relative to it, count if f found none. The elements
+        // are only read. The loop asks only whether f found a lane; the lane
+        // is looked up once, after the loop. f is called from one place for
+        // the packs: the loads are aligned where the range reached the
         // alignment, and an unaligned load of aligned data costs the same.
         HPX_CXX_CORE_EXPORT template <typename Iterator, std::size_t N>
         struct datapar_const_loop_find_n
@@ -657,7 +658,7 @@ namespace hpx::parallel::util {
                         V1 const tmp(
                             traits::vector_pack_load<V1, value_type>::unaligned(
                                 it));
-                        if (HPX_INVOKE(f, tmp) != -1)
+                        if (traits::any_of(HPX_INVOKE(f, tmp)))
                         {
                             return pos;
                         }
@@ -670,9 +671,12 @@ namespace hpx::parallel::util {
                         V const tmp(
                             traits::vector_pack_load<V, value_type>::unaligned(
                                 it));
-                        if (int const offset = HPX_INVOKE(f, tmp); offset != -1)
+                        auto const found = HPX_INVOKE(f, tmp);
+                        if (traits::any_of(found))
                         {
-                            return pos + static_cast<std::size_t>(offset);
+                            return pos +
+                                static_cast<std::size_t>(
+                                    traits::find_first_of(found));
                         }
                         std::advance(it, size);
                     }
@@ -683,7 +687,7 @@ namespace hpx::parallel::util {
                     V1 const tmp(
                         traits::vector_pack_load<V1, value_type>::unaligned(
                             it));
-                    if (HPX_INVOKE(f, tmp) != -1)
+                    if (traits::any_of(HPX_INVOKE(f, tmp)))
                     {
                         return pos;
                     }

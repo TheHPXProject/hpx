@@ -25,19 +25,6 @@ namespace hpx::parallel::traits {
         }
         return -1;
     }
-
-    // the position of the first false element of the mask, -1 if there is
-    // none
-    HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
-    HPX_HOST_DEVICE HPX_FORCEINLINE int find_first_not_of(
-        datapar::experimental::simd_mask<T, Abi> const& msk) noexcept
-    {
-        if (!datapar::experimental::all_of(msk))
-        {
-            return datapar::experimental::find_first_set(!msk);
-        }
-        return -1;
-    }
 }    // namespace hpx::parallel::traits
 
 #endif

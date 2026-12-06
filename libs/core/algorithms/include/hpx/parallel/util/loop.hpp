@@ -1469,10 +1469,10 @@ namespace hpx::parallel::util {
 #endif
 
     // Calls f with the elements of [it, it + count) in order until f finds
-    // one: f returns the position of the first element it finds in its
-    // argument (0 for a single element), or -1. Returns the position of that
-    // element relative to it, count if f found none. The elements are only
-    // read; the vectorpack policies call f with packs.
+    // one: f returns whether it finds its argument, the vectorpack policies
+    // call it with packs and it returns the mask of the lanes it finds.
+    // Returns the position of the first element found relative to it, count
+    // if f found none. The elements are only read.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct const_loop_find_n_t final
       : hpx::detail::tag_dispatch<const_loop_find_n_t<ExPolicy>,
@@ -1484,7 +1484,7 @@ namespace hpx::parallel::util {
         {
             for (std::size_t pos = 0; pos != count; (void) ++pos, ++it)
             {
-                if (HPX_INVOKE(f, *it) != -1)
+                if (HPX_INVOKE(f, *it))
                 {
                     return pos;
                 }

@@ -45,8 +45,7 @@ namespace hpx::parallel::detail {
             // stops at the first mismatch
             std::size_t const pos = util::const_loop_find_n<ExPolicy>(
                 it, part_count, [&f](auto const& t) {
-                    return hpx::parallel::traits::find_first_not_of(
-                        hpx::invoke(f, hpx::get<0>(t), hpx::get<1>(t)));
+                    return !(hpx::invoke(f, hpx::get<0>(t), hpx::get<1>(t)));
                 });
             if (pos != part_count)
                 tok.cancel(base_idx + pos);
@@ -143,9 +142,8 @@ namespace hpx::parallel::detail {
             // stops at the first mismatch
             std::size_t const pos = util::const_loop_find_n<ExPolicy>(
                 it, part_count, [&f, &proj1, &proj2](auto const& t) {
-                    return hpx::parallel::traits::find_first_not_of(
-                        hpx::invoke(f, hpx::invoke(proj1, hpx::get<0>(t)),
-                            hpx::invoke(proj2, hpx::get<1>(t))));
+                    return !(hpx::invoke(f, hpx::invoke(proj1, hpx::get<0>(t)),
+                        hpx::invoke(proj2, hpx::get<1>(t))));
                 });
             if (pos != part_count)
                 tok.cancel(base_idx + pos);
