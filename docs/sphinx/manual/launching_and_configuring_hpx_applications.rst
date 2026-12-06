@@ -662,9 +662,11 @@ their defaults the scheduler decides like the local priority scheduler (see
      * New threads up to this size (``nano``, ``small``, ``medium`` or
        ``large``, see :ref:`task_sizes`) wake up at most one sleeping worker
        thread; larger and unsized threads wake up the sleeping worker threads
-       as before. ``unknown`` turns this off. Read once when the scheduler is
-       created. A tuner sees the sizes as numbers in their order, from ``0``
-       (``unknown``) to ``4`` (``large``).
+       as before. ``unknown`` turns this off. The tuner may change it (in its
+       ``attach`` or ``update``) while the scheduler runs; a thread created at
+       the same time may still be handled with the previous value. A tuner
+       sees the sizes as numbers in their order, from ``0`` (``unknown``) to
+       ``4`` (``large``).
    * * ``hpx.scheduler_policy.wake_target_only``
      * If ``1``, such a thread placed on another worker thread wakes up only
        that worker thread, and only if it sleeps.

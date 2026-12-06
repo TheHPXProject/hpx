@@ -8,6 +8,7 @@ set(tests
     async_rw_mutex
     barrier_cpp20
     binary_semaphore_cpp20
+    channel_close
     channel_mpmc_fib
     channel_mpmc_shift
     channel_mpsc_dont_support_close
@@ -39,6 +40,7 @@ set(tests
 set(async_rw_mutex_PARAMETERS THREADS_PER_LOCALITY 4)
 set(barrier_cpp20_PARAMETERS THREADS_PER_LOCALITY 4)
 set(binary_semaphore_cpp20_PARAMETERS THREADS_PER_LOCALITY 4)
+set(channel_close_PARAMETERS THREADS_PER_LOCALITY 4)
 set(channel_mpmc_fib_PARAMETERS THREADS_PER_LOCALITY 4)
 set(channel_mpmc_shift_PARAMETERS THREADS_PER_LOCALITY 4)
 set(channel_mpsc_dont_support_close_PARAMETERS THREADS_PER_LOCALITY 4)

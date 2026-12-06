@@ -20,7 +20,9 @@ if(HPX_WITH_THREAD_POOL_WATCHDOG)
   )
 endif()
 
-set(pool_timer_PARAMETERS THREADS_PER_LOCALITY 4)
+set(pool_timer_PARAMETERS THREADS_PER_LOCALITY 4 TIMEOUT 60 ARGS
+                          --hpx:ini=hpx.threadpools.timer_pool_size=1
+)
 set(thread_pool_watchdog_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_pool_watchdog_bad_interval_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_pool_watchdog_start_stop_PARAMETERS THREADS_PER_LOCALITY 4)
