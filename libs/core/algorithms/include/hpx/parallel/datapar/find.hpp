@@ -407,6 +407,9 @@ namespace hpx::parallel::detail {
     // elements between the first and the last with datapar_equal_binary.
     // stop is asked before every 64 packs with the highest position not yet
     // checked; it returns true if a match after it has been found elsewhere.
+    // first_match does the same from the front, for search: it returns the
+    // first matching position, and stop is asked with the lowest position not
+    // yet checked and returns true if a match before it has been found.
     HPX_CXX_CORE_EXPORT template <typename T1, typename T2 = T1>
     struct datapar_find_end_kernel
     {
@@ -501,6 +504,57 @@ namespace hpx::parallel::detail {
             while (q != 0)
             {
                 --q;
+                if (matches_at(first, q, needle, n, pred, proj1, proj2))
+                {
+                    return q;
+                }
+            }
+            return candidates;
+        }
+
+        template <typename Stop, typename Pred, typename Proj1, typename Proj2>
+        [[nodiscard]] static std::size_t first_match(T1 const* first,
+            std::size_t const candidates, T2 const* needle, std::size_t const n,
+            Stop&& stop, Pred& pred, Proj1& proj1, Proj2& proj2)
+        {
+            auto const front = HPX_INVOKE(proj2, V2(needle[0]));
+            auto const back = HPX_INVOKE(proj2, V2(needle[n - 1]));
+
+            std::size_t q = 0;
+            for (std::size_t packs = 0; candidates - q >= size;
+                ++packs, q += size)
+            {
+                if (packs % 64 == 0 && stop(q))
+                {
+                    return candidates;
+                }
+
+                T1 const* p1 = first + q;
+                T1 const* p2 = first + q + n - 1;
+                V1 const a(traits::vector_pack_load<V1, T1>::unaligned(p1));
+                V1 const b(traits::vector_pack_load<V1, T1>::unaligned(p2));
+                if (traits::any_of(
+                        HPX_INVOKE(pred, HPX_INVOKE(proj1, a), front)) &&
+                    traits::any_of(
+                        HPX_INVOKE(pred, HPX_INVOKE(proj1, b), back)))
+                {
+                    for (std::size_t j = 0; j != size; ++j)
+                    {
+                        if (matches_at(
+                                first, q + j, needle, n, pred, proj1, proj2))
+                        {
+                            return q + j;
+                        }
+                    }
+                }
+            }
+
+            if (q != candidates && stop(q))
+            {
+                return candidates;
+            }
+            for (; q != candidates; ++q)
+            {
                 if (matches_at(first, q, needle, n, pred, proj1, proj2))
                 {
                     return q;
