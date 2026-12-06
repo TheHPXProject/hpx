@@ -330,7 +330,7 @@ namespace hpx::parallel::detail {
             constexpr bool floating_point = std::is_floating_point_v<T>;
             [[maybe_unused]] V unordered(T(0));
             [[maybe_unused]] bool nan = false;
-            auto const check = [&]([[maybe_unused]] T const x) {
+            auto const note_nan = [&]([[maybe_unused]] T const x) {
                 if constexpr (floating_point)
                 {
                     nan = nan || x != x;
@@ -345,7 +345,7 @@ namespace hpx::parallel::detail {
                 return HPX_INVOKE(proj, a);
             };
 
-            check(first[0]);
+            note_nan(first[0]);
             projected_element<Proj> const e0 = element(first, proj);
             scan<false, F, Proj> smallest(f, e0);
             scan<true, F, Proj> largest(f, e0);
@@ -368,7 +368,7 @@ namespace hpx::parallel::detail {
 
             for (; i != count; ++i)
             {
-                check(first[i]);
+                note_nan(first[i]);
                 projected_element<Proj> const x = element(first + i, proj);
                 smallest.add_element(x, i);
                 largest.add_element(x, i);
@@ -378,7 +378,7 @@ namespace hpx::parallel::detail {
             {
                 for (std::size_t l = 0; l != size; ++l)
                 {
-                    check(traits::get(unordered, l));
+                    note_nan(traits::get(unordered, l));
                 }
                 if (nan)
                 {
