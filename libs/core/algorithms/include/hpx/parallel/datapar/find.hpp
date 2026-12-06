@@ -421,9 +421,10 @@ namespace hpx::parallel::detail {
     // nothing for the positions. stop is asked before every run of at most
     // 64 packs with the highest position not yet checked; it returns true if
     // a match after it has been found elsewhere.
-    // first_match does the same from the front, for search: it returns the
-    // first matching position, and stop is asked with the lowest position not
-    // yet checked and returns true if a match before it has been found.
+    // first_match does the same from the front (skip_forward), for search: it
+    // returns the first matching position, and stop is asked with the lowest
+    // position not yet checked and returns true if a match before it has
+    // been found.
     HPX_CXX_CORE_EXPORT template <typename T1, typename T2 = T1>
     struct datapar_find_end_kernel
     {
@@ -517,6 +518,26 @@ namespace hpx::parallel::detail {
             return lowest;
         }
 
+        // Walks the packs of positions from q up to highest (highest - q is
+        // a multiple of size) until one may match (pack_may_match): returns
+        // the start of that pack, highest if none may.
+        template <typename Pred, typename Proj1, typename Proj2>
+        [[nodiscard]] static std::size_t skip_forward(T1 const* first,
+            std::size_t q, std::size_t const highest, std::size_t const n,
+            V2 const& front, V2 const& back, Pred& pred, Proj1& proj1,
+            Proj2& proj2)
+        {
+            for (/* */; q != highest; q += size)
+            {
+                if (pack_may_match(
+                        first, q, n, front, back, pred, proj1, proj2))
+                {
+                    return q;
+                }
+            }
+            return highest;
+        }
+
         template <typename Stop, typename Pred, typename Proj1, typename Proj2>
         [[nodiscard]] static std::size_t call(T1 const* first,
             std::size_t const candidates, T2 const* needle, std::size_t const n,
@@ -576,36 +597,36 @@ namespace hpx::parallel::detail {
             std::size_t const candidates, T2 const* needle, std::size_t const n,
             Stop&& stop, Pred& pred, Proj1& proj1, Proj2& proj2)
         {
-            auto const front = HPX_INVOKE(proj2, V2(needle[0]));
-            auto const back = HPX_INVOKE(proj2, V2(needle[n - 1]));
+            V2 const front(needle[0]);
+            V2 const back(needle[n - 1]);
 
             std::size_t q = 0;
-            for (std::size_t packs = 0; candidates - q >= size;
-                ++packs, q += size)
+            while (candidates - q >= size)
             {
-                if (packs % 64 == 0 && stop(q))
+                if (stop(q))
                 {
                     return candidates;
                 }
 
-                T1 const* p1 = first + q;
-                T1 const* p2 = first + q + n - 1;
-                V1 const a(traits::vector_pack_load<V1, T1>::unaligned(p1));
-                V1 const b(traits::vector_pack_load<V1, T1>::unaligned(p2));
-                if (traits::any_of(
-                        HPX_INVOKE(pred, HPX_INVOKE(proj1, a), front)) &&
-                    traits::any_of(
-                        HPX_INVOKE(pred, HPX_INVOKE(proj1, b), back)))
+                // at most 64 packs between the questions to stop
+                std::size_t const left = (candidates - q) / size;
+                std::size_t const highest = q + (left < 64 ? left : 64) * size;
+                std::size_t const start = skip_forward(
+                    first, q, highest, n, front, back, pred, proj1, proj2);
+                if (start == highest)
                 {
-                    for (std::size_t j = 0; j != size; ++j)
+                    q = highest;
+                    continue;
+                }
+
+                for (std::size_t j = start; j != start + size; ++j)
+                {
+                    if (matches_at(first, j, needle, n, pred, proj1, proj2))
                     {
-                        if (matches_at(
-                                first, q + j, needle, n, pred, proj1, proj2))
-                        {
-                            return q + j;
-                        }
+                        return j;
                     }
                 }
+                q = start + size;
             }
 
             if (q != candidates && stop(q))
