@@ -615,7 +615,97 @@ namespace hpx::parallel::util {
                 return call(base_idx, it, count, HPX_FORWARD(F, f));
             }
         };
+
+        ///////////////////////////////////////////////////////////////////////
+        // Calls f with the elements of [it, it + count) in order, as packs
+        // where it can (single elements up to the alignment of a pack and
+        // after the last full pack), until f finds an element: f returns the
+        // position of the first element it finds in its argument, or -1.
+        // Returns the position of that element relative to it, count if f
+        // found none. The elements are only read. f is called from one place
+        // for the packs: the loads are aligned where the range reached the
+        // alignment, and an unaligned load of aligned data costs the same.
+        HPX_CXX_CORE_EXPORT template <typename Iterator, std::size_t N>
+        struct datapar_const_loop_find_n
+        {
+            using iterator_type = std::decay_t<Iterator>;
+            using value_type = std::iterator_traits<iterator_type>::value_type;
+
+            using V1 = traits::vector_pack_type_t<value_type, 1>;
+            using V = traits::vector_pack_type_t<value_type, N>;
+
+            template <typename Iter, typename F>
+            HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr std::size_t call(
+                Iter it, std::size_t const count, F&& f)
+            {
+                constexpr bool is_loadable = iterator_datapar_loadable_v<Iter>;
+                constexpr bool datapar_compatible =
+                    iterator_datapar_compatible_v<Iter>;
+
+                std::size_t pos = 0;
+                if constexpr (is_loadable && datapar_compatible && N != 1)
+                {
+                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
+
+                    // at most size - 1 single elements reach the alignment
+                    // of a pack, zipped ranges that are aligned differently
+                    // never reach it
+                    for (std::size_t i = 1; i < size && pos != count &&
+                        !detail::is_pack_aligned<V>(it);
+                        ++i)
+                    {
+                        V1 const tmp(
+                            traits::vector_pack_load<V1, value_type>::unaligned(
+                                it));
+                        if (HPX_INVOKE(f, tmp) != -1)
+                        {
+                            return pos;
+                        }
+                        ++it;
+                        ++pos;
+                    }
+
+                    for (/* */; count - pos >= size; pos += size)
+                    {
+                        V const tmp(
+                            traits::vector_pack_load<V, value_type>::unaligned(
+                                it));
+                        if (int const offset = HPX_INVOKE(f, tmp); offset != -1)
+                        {
+                            return pos + static_cast<std::size_t>(offset);
+                        }
+                        std::advance(it, size);
+                    }
+                }
+
+                for (/* */; pos != count; ++pos)
+                {
+                    V1 const tmp(
+                        traits::vector_pack_load<V1, value_type>::unaligned(
+                            it));
+                    if (HPX_INVOKE(f, tmp) != -1)
+                    {
+                        return pos;
+                    }
+                    ++it;
+                }
+                return count;
+            }
+        };
     }    // namespace detail
+
+    // const_loop_find_n for the vectorpack policies: f gets packs
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename F>
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr std::size_t hpx_invoke(
+        hpx::parallel::util::const_loop_find_n_t<ExPolicy>, Iter it,
+        std::size_t count, F&& f)
+    {
+        constexpr std::size_t num_lanes =
+            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
+        return detail::datapar_const_loop_find_n<Iter, num_lanes>::call(
+            it, count, HPX_FORWARD(F, f));
+    }
 
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Begin,
