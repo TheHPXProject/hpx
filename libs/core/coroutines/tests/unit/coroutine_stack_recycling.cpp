@@ -217,7 +217,11 @@ int main()
 #if defined(HPX_HAVE_COROUTINE_COUNTERS) &&                                    \
     defined(HPX_HAVE_THREAD_STACK_MMAP) &&                                     \
     !defined(HPX_HAVE_ADDRESS_SANITIZER)
+#if defined(MADV_FREE)
+            if (mode != 0)
+#else
             if (mode == 2)
+#endif
             {
                 coroutine fresh(
                     [](coroutine::arg_type) {
