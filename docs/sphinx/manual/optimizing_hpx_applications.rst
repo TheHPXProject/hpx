@@ -3739,24 +3739,29 @@ system and application performance.
 
 .. [#] A message can potentially consist of more than one :term:`parcel`.
 
-.. _thread_pool_watchdog:
+.. _thread_pool_sampler:
 
 Sampling the thread pools at run time
 =====================================
 
-The thread pool watchdog reads the statistics of the thread pools that run
+The thread pool sampler reads the statistics of the thread pools that run
 |hpx| threads (the pools of the resource partitioner) at a fixed interval
 while the program runs, and keeps the most recent values. It works in builds
 without the distributed runtime, where the performance counters are not
 available. It only observes; it does not change how threads are scheduled.
+It is meant for looking at a program while it runs (as plots in Tracy, or
+through the most recent values in builds without performance counters), not
+as input for tuning: a scheduler tuner gets its values from the scheduler's
+tuning counters instead (see
+:ref:`the tuning counters <scheduler_tuning_counters>`).
 
-It is built when :option:`HPX_WITH_THREAD_POOL_WATCHDOG` is ``ON`` (the
+It is built when :option:`HPX_WITH_THREAD_POOL_SAMPLER` is ``ON`` (the
 default), but it only runs if it is enabled at run time, for example with
-``--hpx:ini=hpx.thread_pool_watchdog.enable=1`` (see
-:ref:`the hpx.thread_pool_watchdog section <ini_hpx_thread_pool_watchdog>`).
+``--hpx:ini=hpx.thread_pool_sampler.enable=1`` (see
+:ref:`the hpx.thread_pool_sampler section <ini_hpx_thread_pool_sampler>`).
 When it is not enabled, it starts no thread and does no work.
 
-The watchdog runs on its own operating system thread and wakes up once per
+The sampler runs on its own operating system thread and wakes up once per
 interval (1 ms by default). The thread is bound like the runtime's service
 threads: to the processing units of the first NUMA domain that no worker
 thread uses, or to that whole domain if the workers use all of them. It keeps
@@ -3783,10 +3788,10 @@ running while the runtime is suspended. For each worker thread it reads:
 
 For each pool, it adds the sums over the workers, the longest queue, and the
 mean idle rate of the workers that have one. Values the build does not keep
-are ``-1``. The watchdog reads the same values as the corresponding
+are ``-1``. The sampler reads the same values as the corresponding
 performance counters, in the same way: the queue lengths and steal counts are
 atomic, but the workers update the thread counts and times as plain fields,
-and the watchdog reads them without synchronizing with the workers. It takes
+and the sampler reads them without synchronizing with the workers. It takes
 no lock that the scheduling loop of a worker takes. It does not reset the
 counters; if they are reset by another reader (for instance with
 ``--hpx:print-counter-reset``), the counts of the sample after the reset are
@@ -3801,7 +3806,7 @@ A program reads the values with the functions in the namespace
 
    #include <hpx/modules/runtime_local.hpp>
 
-   for (auto const& pool : hpx::threads::get_thread_pool_watchdog_snapshot())
+   for (auto const& pool : hpx::threads::get_thread_pool_sampler_snapshot())
    {
        std::cout << pool.pool_name << ": " << pool.queue_length
                  << " threads waiting, " << pool.executed_threads
@@ -3809,29 +3814,29 @@ A program reads the values with the functions in the namespace
                  << " ns\n";
    }
 
-``hpx::threads::start_thread_pool_watchdog`` and
-``hpx::threads::stop_thread_pool_watchdog`` start and stop it while the
-runtime runs, and ``hpx::threads::get_thread_pool_watchdog_statistics``
-returns how long its samples took. The runtime stops the watchdog before it
+``hpx::threads::start_thread_pool_sampler`` and
+``hpx::threads::stop_thread_pool_sampler`` start and stop it while the
+runtime runs, and ``hpx::threads::get_thread_pool_sampler_statistics``
+returns how long its samples took. The runtime stops the sampler before it
 stops the thread pools.
 
-If |hpx| was built with Tracy (:option:`HPX_WITH_TRACY`), the watchdog passes
-the values of each pool to it as plots named ``watchdog/<pool>/...``. With
-``hpx.thread_pool_watchdog.trace=2`` it also passes the queue length and idle
+If |hpx| was built with Tracy (:option:`HPX_WITH_TRACY`), the sampler passes
+the values of each pool to it as plots named ``sampler/<pool>/...``. With
+``hpx.thread_pool_sampler.trace=2`` it also passes the queue length and idle
 rate of each worker, and with ``0`` nothing. The values go through the
 ``hpx::tracing`` counter functions; only the Tracy backend has been tested
 with them.
 
-When the watchdog is not enabled, nothing of it runs. On one laptop (Intel
+When the sampler is not enabled, nothing of it runs. On one laptop (Intel
 Core i5-13450HX, Release build with the default options, a benchmark that
 posts 500000 small tasks from one |hpx| thread, with 1 and 6 worker threads
-on separate cores), a build with the watchdog compiled in but not enabled was
+on separate cores), a build with the sampler compiled in but not enabled was
 within 0.5% (median) of a build with it compiled out; that is less than the
 differences between builds that only differ in code that does not run (up to
-about 1%). With the watchdog enabled at the default interval of 1 ms, the
+about 1%). With the sampler enabled at the default interval of 1 ms, the
 median slowdown was at most 0.6% in all series of runs but one, which had
 1.7%, and single runs ranged from 13% faster to 5% slower. A
-sample took 0.3 to 2.1 microseconds on average on the watchdog's thread.
+sample took 0.3 to 2.1 microseconds on average on the sampler's thread.
 Shorter intervals, other machines and real applications were not measured.
 
 APEX integration

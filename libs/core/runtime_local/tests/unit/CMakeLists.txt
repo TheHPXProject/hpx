@@ -14,18 +14,18 @@ set(tests
     termination_detection_priority
 )
 
-if(HPX_WITH_THREAD_POOL_WATCHDOG)
-  list(APPEND tests thread_pool_watchdog thread_pool_watchdog_bad_interval
-       thread_pool_watchdog_start_stop
+if(HPX_WITH_THREAD_POOL_SAMPLER)
+  list(APPEND tests thread_pool_sampler thread_pool_sampler_bad_interval
+       thread_pool_sampler_start_stop
   )
 endif()
 
 set(pool_timer_PARAMETERS THREADS_PER_LOCALITY 4 TIMEOUT 60 ARGS
                           --hpx:ini=hpx.threadpools.timer_pool_size=1
 )
-set(thread_pool_watchdog_PARAMETERS THREADS_PER_LOCALITY 4)
-set(thread_pool_watchdog_bad_interval_PARAMETERS THREADS_PER_LOCALITY 4)
-set(thread_pool_watchdog_start_stop_PARAMETERS THREADS_PER_LOCALITY 4)
+set(thread_pool_sampler_PARAMETERS THREADS_PER_LOCALITY 4)
+set(thread_pool_sampler_bad_interval_PARAMETERS THREADS_PER_LOCALITY 4)
+set(thread_pool_sampler_start_stop_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_mapper_PARAMETERS THREADS_PER_LOCALITY 4)
 set(termination_detection_PARAMETERS THREADS_PER_LOCALITY 4)
 set(termination_detection_priority_PARAMETERS THREADS_PER_LOCALITY 1)

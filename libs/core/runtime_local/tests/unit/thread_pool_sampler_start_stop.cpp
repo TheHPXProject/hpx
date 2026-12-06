@@ -4,10 +4,10 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The thread pool watchdog is off by default, and it can be started and
+// The thread pool sampler is off by default, and it can be started and
 // stopped repeatedly, from several threads at once, while tasks run, and left
 // running when the runtime shuts down; nothing may hang or crash, and no
-// watchdog thread may be left behind.
+// sampler thread may be left behind.
 
 #include <hpx/config.hpp>
 #include <hpx/init.hpp>
@@ -77,13 +77,13 @@ bool no_thread_named(std::string const& name)
 
 void test_stopped()
 {
-    HPX_TEST(!hpx::threads::is_thread_pool_watchdog_running());
-    HPX_TEST(hpx::threads::get_thread_pool_watchdog_snapshot().empty());
-    auto const stats = hpx::threads::get_thread_pool_watchdog_statistics();
+    HPX_TEST(!hpx::threads::is_thread_pool_sampler_running());
+    HPX_TEST(hpx::threads::get_thread_pool_sampler_snapshot().empty());
+    auto const stats = hpx::threads::get_thread_pool_sampler_statistics();
     HPX_TEST_EQ(stats.samples, std::uint64_t(0));
     HPX_TEST_EQ(stats.total_time.count(), std::int64_t(0));
 #if defined(__linux__) && defined(HPX_WITH_PTHREAD_SETNAME_NP)
-    HPX_TEST(no_thread_named("pool-watchdog"));
+    HPX_TEST(no_thread_named("pool-sampler"));
 #endif
 }
 
@@ -91,33 +91,33 @@ void test_stopped()
 // Off by default: no thread, no samples.
 void test_disabled_by_default()
 {
-    HPX_TEST_EQ(hpx::get_config_entry("hpx.thread_pool_watchdog.enable", ""),
+    HPX_TEST_EQ(hpx::get_config_entry("hpx.thread_pool_sampler.enable", ""),
         std::string("0"));
     test_stopped();
 
-    // stopping a watchdog that doesn't run does nothing
-    hpx::threads::stop_thread_pool_watchdog();
+    // stopping a sampler that doesn't run does nothing
+    hpx::threads::stop_thread_pool_sampler();
     test_stopped();
 }
 
 void test_start_stop()
 {
-    HPX_TEST(hpx::threads::start_thread_pool_watchdog(100us));
-    HPX_TEST(hpx::threads::is_thread_pool_watchdog_running());
+    HPX_TEST(hpx::threads::start_thread_pool_sampler(100us));
+    HPX_TEST(hpx::threads::is_thread_pool_sampler_running());
 
-    // a second start doesn't replace the running watchdog
-    HPX_TEST(!hpx::threads::start_thread_pool_watchdog(1s));
+    // a second start doesn't replace the running sampler
+    HPX_TEST(!hpx::threads::start_thread_pool_sampler(1s));
 
     HPX_TEST(wait_for([] {
-        return !hpx::threads::get_thread_pool_watchdog_snapshot().empty();
+        return !hpx::threads::get_thread_pool_sampler_snapshot().empty();
     }));
 #if defined(__linux__) && defined(HPX_WITH_PTHREAD_SETNAME_NP)
-    HPX_TEST(has_thread_named("pool-watchdog"));
+    HPX_TEST(has_thread_named("pool-sampler"));
 #endif
 
-    hpx::threads::stop_thread_pool_watchdog();
+    hpx::threads::stop_thread_pool_sampler();
     test_stopped();
-    hpx::threads::stop_thread_pool_watchdog();
+    hpx::threads::stop_thread_pool_sampler();
     test_stopped();
 }
 
@@ -128,7 +128,7 @@ void test_bad_interval()
         bool caught = false;
         try
         {
-            hpx::threads::start_thread_pool_watchdog(interval);
+            hpx::threads::start_thread_pool_sampler(interval);
         }
         catch (hpx::exception const& e)
         {
@@ -169,15 +169,15 @@ void test_concurrent_start_stop()
                 switch ((i + j) % 4)
                 {
                 case 0:
-                    hpx::threads::start_thread_pool_watchdog(
+                    hpx::threads::start_thread_pool_sampler(
                         std::chrono::microseconds(50 + j));
                     break;
                 case 1:
-                    hpx::threads::stop_thread_pool_watchdog();
+                    hpx::threads::stop_thread_pool_sampler();
                     break;
                 case 2:
                     for (auto const& s :
-                        hpx::threads::get_thread_pool_watchdog_snapshot())
+                        hpx::threads::get_thread_pool_sampler_snapshot())
                     {
                         HPX_TEST_EQ(s.workers.size(),
                             hpx::resource::get_num_threads(s.pool_name));
@@ -195,7 +195,7 @@ void test_concurrent_start_stop()
     stop = true;
     hpx::wait_all(load);
 
-    hpx::threads::stop_thread_pool_watchdog();
+    hpx::threads::stop_thread_pool_sampler();
     test_stopped();
 }
 
@@ -207,7 +207,7 @@ int hpx_main()
     test_concurrent_start_stop();
 
     // left running: the runtime stops it when it shuts down
-    HPX_TEST(hpx::threads::start_thread_pool_watchdog(100us));
+    HPX_TEST(hpx::threads::start_thread_pool_sampler(100us));
     hpx::this_thread::sleep_for(10ms);
 
     return hpx::local::finalize();
@@ -219,11 +219,11 @@ int main(int argc, char* argv[])
 
     test_stopped();
 
-    // no runtime: the watchdog can't start
+    // no runtime: the sampler can't start
     bool caught = false;
     try
     {
-        hpx::threads::start_thread_pool_watchdog(1ms);
+        hpx::threads::start_thread_pool_sampler(1ms);
     }
     catch (hpx::exception const& e)
     {
@@ -233,16 +233,16 @@ int main(int argc, char* argv[])
     HPX_TEST(caught);
     test_stopped();
 
-    // a second runtime in the same process starts and stops its own watchdog
+    // a second runtime in the same process starts and stops its own sampler
     hpx::local::init_params init_args;
-    init_args.cfg = {"hpx.thread_pool_watchdog.enable=1",
-        "hpx.thread_pool_watchdog.interval=100"};
+    init_args.cfg = {"hpx.thread_pool_sampler.enable=1",
+        "hpx.thread_pool_sampler.interval=100"};
     HPX_TEST_EQ(
         hpx::local::init(
             [] {
-                HPX_TEST(hpx::threads::is_thread_pool_watchdog_running());
+                HPX_TEST(hpx::threads::is_thread_pool_sampler_running());
                 HPX_TEST(wait_for([] {
-                    return !hpx::threads::get_thread_pool_watchdog_snapshot()
+                    return !hpx::threads::get_thread_pool_sampler_snapshot()
                                 .empty();
                 }));
                 return hpx::local::finalize();

@@ -38,7 +38,7 @@ set(runtime_local_headers
     hpx/runtime_local/thread_hooks.hpp
     hpx/runtime_local/thread_mapper.hpp
     hpx/runtime_local/thread_pool_helpers.hpp
-    hpx/runtime_local/thread_pool_watchdog.hpp
+    hpx/runtime_local/thread_pool_sampler.hpp
     hpx/runtime_local/thread_stacktrace.hpp
 )
 
@@ -87,7 +87,7 @@ set(runtime_local_sources
     state.cpp
     thread_mapper.cpp
     thread_pool_helpers.cpp
-    thread_pool_watchdog.cpp
+    thread_pool_sampler.cpp
     thread_stacktrace.cpp
 )
 
