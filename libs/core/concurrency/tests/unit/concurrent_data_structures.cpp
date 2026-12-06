@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -18,16 +19,19 @@
 #include <utility>
 #include <vector>
 
+struct allocation_tracker
+{
+    static inline int last_allocation_id = -1;
+    static inline int allocation_count = 0;
+};
+
 template <typename T>
-struct tracking_allocator
+struct tracking_allocator : allocation_tracker
 {
     using value_type = T;
     using propagate_on_container_move_assignment = std::false_type;
 
     int id = 0;
-
-    static inline int last_allocation_id = -1;
-    static inline int allocation_count = 0;
 
     tracking_allocator() = default;
 
@@ -226,6 +230,26 @@ void test_concurrent_unordered_map()
     HPX_TEST_EQ(m.size(), 999u);
 }
 
+void test_concurrent_unordered_map_allocator_construction()
+{
+    using allocator_type = tracking_allocator<std::pair<int const, int>>;
+    using map_type = hpx::concurrent::concurrent_unordered_map<int, int,
+        std::hash<int>, std::equal_to<int>, allocator_type>;
+
+    map_type source(allocator_type{42});
+    source.insert({7, 9});
+
+    allocator_type::last_allocation_id = -1;
+    map_type copy(source);
+    HPX_TEST_EQ(allocator_type::last_allocation_id, 42);
+    HPX_TEST_EQ(static_cast<int>(copy.at(7).get()), 9);
+
+    int const allocations_before_move = allocator_type::allocation_count;
+    map_type moved(std::move(source));
+    HPX_TEST_EQ(allocator_type::allocation_count, allocations_before_move);
+    HPX_TEST_EQ(static_cast<int>(moved.at(7).get()), 9);
+}
+
 void test_concurrent_unordered_map_extra()
 {
     // Test constructors
@@ -339,6 +363,26 @@ void test_concurrent_unordered_set()
     HPX_TEST_EQ(s.erase(0), 1u);
     HPX_TEST_EQ(s.erase(0), 0u);
     HPX_TEST_EQ(s.size(), 999u);
+}
+
+void test_concurrent_unordered_set_allocator_construction()
+{
+    using allocator_type = tracking_allocator<int>;
+    using set_type = hpx::concurrent::concurrent_unordered_set<int,
+        std::hash<int>, std::equal_to<int>, allocator_type>;
+
+    set_type source(allocator_type{42});
+    source.insert(7);
+
+    allocator_type::last_allocation_id = -1;
+    set_type copy(source);
+    HPX_TEST_EQ(allocator_type::last_allocation_id, 42);
+    HPX_TEST_EQ(copy.count(7), 1u);
+
+    int const allocations_before_move = allocator_type::allocation_count;
+    set_type moved(std::move(source));
+    HPX_TEST_EQ(allocator_type::allocation_count, allocations_before_move);
+    HPX_TEST_EQ(moved.count(7), 1u);
 }
 
 void test_concurrent_unordered_set_extra()
@@ -547,10 +591,12 @@ int hpx_main(hpx::program_options::variables_map&)
     test_concurrent_vector_for_each();
 
     test_concurrent_unordered_map();
+    test_concurrent_unordered_map_allocator_construction();
     test_concurrent_unordered_map_extra();
     test_concurrent_unordered_map_for_each_break();
 
     test_concurrent_unordered_set();
+    test_concurrent_unordered_set_allocator_construction();
     test_concurrent_unordered_set_extra();
     test_concurrent_unordered_set_for_each_break();
 

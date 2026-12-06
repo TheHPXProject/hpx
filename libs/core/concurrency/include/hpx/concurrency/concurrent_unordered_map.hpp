@@ -75,15 +75,19 @@ namespace hpx::concurrent {
         }
 
         concurrent_unordered_map(concurrent_unordered_map const& other)
+          : map_([&other] {
+              std::lock_guard<hpx::util::spinlock> lock(other.mutex_);
+              return other.map_;
+          }())
         {
-            std::lock_guard<hpx::util::spinlock> lock(other.mutex_);
-            map_ = other.map_;
         }
 
         concurrent_unordered_map(concurrent_unordered_map&& other) noexcept
+          : map_([&other] {
+              std::lock_guard<hpx::util::spinlock> lock(other.mutex_);
+              return HPX_MOVE(other.map_);
+          }())
         {
-            std::lock_guard<hpx::util::spinlock> lock(other.mutex_);
-            map_ = HPX_MOVE(other.map_);
         }
 
         concurrent_unordered_map& operator=(
