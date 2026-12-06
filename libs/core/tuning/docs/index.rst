@@ -223,7 +223,16 @@ For ``adaptive-spin`` it returns ``hpx.scheduler_tuner.wake_cost``, the cost
 of a wake up (``wake_cost_us``) in microseconds with one decimal, the price
 of a wake up in the tuner's cost model; without it the tuner takes each
 worker's configured spin time as that price. It is left out where the wake up
-wasn't measured (a cost of 0). It also returns
+wasn't measured (a cost of 0). The tuner decides by the ratio of the two
+prices alone, ``wake_cost / spin_weight``: the longest spin that pays against
+one wake up. Below about 200 us a worker that has stopped spinning finds no
+spin worth it again and sleeps through idle periods a spin would have ended;
+above about 400 us idle workers keep spinning where sleeping would save the
+time. So the cost written is kept so that the ratio lies between
+``tuner_rule_options::min_break_even_us`` (200) and
+``tuner_rule_options::max_break_even_us`` (400), with the spin weight below,
+or the tuner's default where that isn't measured; its reason gives the
+measured cost. It also returns
 ``hpx.scheduler_tuner.spin_weight``, the price of a microsecond of spinning
 against one of a wake up, from ``measure_spin_cost``: the time of a fixed
 compute kernel on the first processing unit of core 0 alone and with threads

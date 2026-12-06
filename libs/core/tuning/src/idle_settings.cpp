@@ -131,24 +131,15 @@ namespace hpx::tuning {
         if (tuner != "adaptive-spin")
             return settings;
 
-        // the price of a wake up in the tuner's cost model: what a wake up
-        // costs on this machine, instead of the configured spin time
-        double const wake = wake_cost_us(measured.wake);
-        if (wake > 0.0)
-        {
-            settings.push_back(tuned_setting{"hpx.scheduler_tuner.wake_cost",
-                hpx::util::format("{:.1f}", wake),
-                hpx::util::format("wake cost {:.1f} us (from a notification "
-                                  "to a sleeping thread running, less that "
-                                  "to a spinning one)",
-                    wake),
-                false});
-        }
-
         // the price of spinning: the slowdown spinning workers cause a busy
-        // one, where HPX places its workers (one per core)
+        // one, where HPX places its workers (one per core); the tuner's
+        // default where it wasn't measured
+        double weight = HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT;
+        std::string weight_reason;
         spin_cost const& spin = measured.spin;
-        if ((std::max) (spin.neighbour, spin.all_others) >= 0.0)
+        bool const spin_measured =
+            (std::max) (spin.neighbour, spin.all_others) >= 0.0;
+        if (spin_measured)
         {
             // a slowdown counts where the rank test tells it from the
             // kernel's own variation
@@ -158,7 +149,11 @@ namespace hpx::tuning {
             double const slowdown =
                 (std::max) (counted(spin.neighbour, spin.neighbour_p),
                     counted(spin.all_others, spin.all_others_p));
-            double const weight = (std::max) (slowdown, options.min_spin_weight);
+            // as written, with two decimals, so that the wake cost below is
+            // priced against the weight the tuner reads
+            weight = std::round((std::max) (slowdown, options.min_spin_weight) *
+                         100.0) /
+                100.0;
             std::string reason = hpx::util::format(
                 "a busy core is {:.1f}% slower with one neighbouring core "
                 "spinning (p {:.3f}), {:.1f}% with all {} other cores "
@@ -180,8 +175,45 @@ namespace hpx::tuning {
                 reason += hpx::util::format(
                     "; at least {:.2f}", options.min_spin_weight);
             }
+            weight_reason = HPX_MOVE(reason);
+        }
+
+        // The price of a wake up in the tuner's cost model: what a wake up
+        // costs on this machine, instead of the configured spin time. The
+        // tuner's decisions depend only on wake_cost / spin_weight, the
+        // longest spin that pays against one wake up; the price is kept so
+        // that this lies between min_break_even_us and max_break_even_us. A
+        // shorter one makes sleeping at once look cheapest for idle periods
+        // a spin would have ended, a longer one keeps idle workers spinning
+        // where they would sleep.
+        double const wake = wake_cost_us(measured.wake);
+        if (wake > 0.0)
+        {
+            double const lowest = options.min_break_even_us * weight;
+            double const highest = options.max_break_even_us * weight;
+            double const price = (std::min) ((std::max) (wake, lowest),
+                (std::max) (highest, lowest));
+            std::string reason =
+                hpx::util::format("wake cost {:.1f} us (from a notification "
+                                  "to a sleeping thread running, less that "
+                                  "to a spinning one)",
+                    wake);
+            if (price != wake)
+            {
+                reason += hpx::util::format(
+                    "; priced at {:.1f} us, so that a spin of {:.0f} to "
+                    "{:.0f} us pays against a wake up at spin_weight {:.2f}",
+                    price, options.min_break_even_us, options.max_break_even_us,
+                    weight);
+            }
+            settings.push_back(tuned_setting{"hpx.scheduler_tuner.wake_cost",
+                hpx::util::format("{:.1f}", price), HPX_MOVE(reason), false});
+        }
+
+        if (spin_measured)
+        {
             settings.push_back(tuned_setting{"hpx.scheduler_tuner.spin_weight",
-                hpx::util::format("{:.2f}", weight), HPX_MOVE(reason),
+                hpx::util::format("{:.2f}", weight), HPX_MOVE(weight_reason),
                 false});
         }
         return settings;

@@ -90,7 +90,12 @@ namespace hpx::tuning {
     /// - hpx.scheduler_tuner.wake_cost: the cost of a wake up
     ///   (wake_cost_us), in microseconds with one decimal; without it the
     ///   tuner takes each worker's configured spin time as the cost.
-    ///   Written only where the wake up was measured (a cost above 0).
+    ///   Written only where the wake up was measured (a cost above 0). The
+    ///   tuner decides by wake_cost / spin_weight alone, the longest spin
+    ///   that pays against one wake up; the cost written is kept so that
+    ///   this lies between min_break_even_us and max_break_even_us, with the
+    ///   spin_weight below, or the tuner's default where that isn't
+    ///   measured.
     /// - hpx.scheduler_tuner.spin_weight: the price of a microsecond of
     ///   spinning against one of a wake up. A spinning worker costs the busy
     ///   ones the slowdown it causes them (spin_cost), with HPX's placement
@@ -108,6 +113,12 @@ namespace hpx::tuning {
         double min_spin_weight = 0.1;
         /// the p below which a slowdown counts
         double significance = 0.05;
+        /// the range of wake_cost / spin_weight, in microseconds: below it
+        /// a worker that stopped spinning finds no spin worth it again, so
+        /// idle periods that a spin would end are slept through; above it
+        /// idle workers keep spinning where sleeping would save the time
+        double min_break_even_us = 200.0;
+        double max_break_even_us = 400.0;
     };
 
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<tuned_setting>
