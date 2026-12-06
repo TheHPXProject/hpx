@@ -158,70 +158,181 @@ endif()
 # (and what the compiler vectorizes by itself). The width is part of the ABI of
 # the datapar code, so HPX and the code using it must be compiled for the same
 # instruction set: the flags are public and reach the targets linking to HPX.
+# The values offered depend on the target: x86 and AArch64 each have their own.
+set(_datapar_arch_x86 OFF)
+set(_datapar_arch_aarch64 OFF)
+if("${__target_arch}" MATCHES "^(x86_64|i386)$")
+  set(_datapar_arch_x86 ON)
+  set(_datapar_arch_values SSE2 SSE4.2 AVX AVX2 AVX512 AUTO)
+  set(_datapar_arch_description
+      "SSE2, SSE4.2, AVX, AVX2, AVX512, AUTO (the widest of these that the CPU and the operating system of the configuring machine support)"
+  )
+elseif("${__target_arch}" MATCHES "^(arm|arm64)$" AND CMAKE_SIZEOF_VOID_P EQUAL
+                                                      8
+)
+  set(_datapar_arch_aarch64 ON)
+  if(MSVC)
+    # MSVC doesn't compile for SVE
+    set(_datapar_arch_values NEON AUTO)
+    set(_datapar_arch_description
+        "NEON, AUTO (the same, as MSVC doesn't support SVE)"
+    )
+  else()
+    set(_datapar_arch_values
+        NEON
+        SVE128
+        SVE256
+        SVE512
+        SVE1024
+        SVE2048
+        AUTO
+    )
+    set(_datapar_arch_description
+        "NEON, SVE128, SVE256, SVE512, SVE1024, SVE2048 (SVE with a fixed vector length in bits), AUTO (SVE with the vector length of the configuring machine if it has SVE, NEON otherwise)"
+    )
+  endif()
+else()
+  set(_datapar_arch_values)
+  set(_datapar_arch_description "")
+endif()
+if(NOT MSVC)
+  list(APPEND _datapar_arch_values native)
+  if(_datapar_arch_description)
+    string(APPEND _datapar_arch_description ", ")
+  endif()
+  string(APPEND _datapar_arch_description "native (-march=native)")
+endif()
+if(NOT _datapar_arch_description)
+  set(_datapar_arch_description "none for this target")
+endif()
+string(REPLACE ";" ", " _datapar_arch_values_string "${_datapar_arch_values}")
+
 hpx_option(
   HPX_WITH_DATAPAR_ARCH
   STRING
-  "Instruction set to compile HPX and its dependents for, which sets the native vector width: SSE2, SSE4.2, AVX, AVX2, AVX512 (x86-64) or native (GCC and Clang only, also for other architectures); empty uses the compiler's default (default: \"\")"
+  "Instruction set to compile HPX and its dependents for, which sets the native vector width: ${_datapar_arch_description}; empty uses the compiler's default (default: \"\")"
   ""
-  STRINGS ";SSE2;SSE4.2;AVX;AVX2;AVX512;native"
+  STRINGS ";${_datapar_arch_values}"
   CATEGORY "Build Targets"
   ADVANCED
 )
 
 if(HPX_WITH_DATAPAR_ARCH)
+  set(_datapar_arch "${HPX_WITH_DATAPAR_ARCH}")
   set(_datapar_arch_flags)
   set(_datapar_arch_eve_assume)
 
-  if(NOT HPX_WITH_DATAPAR_ARCH STREQUAL "native" AND NOT "${__target_arch}"
-                                                     MATCHES "^(x86_64|i386)$"
-  )
-    hpx_error(
-      "HPX_WITH_DATAPAR_ARCH=${HPX_WITH_DATAPAR_ARCH} needs an x86 target (this is ${__target_arch}), use native or leave it empty"
+  if(NOT _datapar_arch IN_LIST _datapar_arch_values)
+    if(_datapar_arch_values)
+      hpx_error(
+        "HPX_WITH_DATAPAR_ARCH=${_datapar_arch} isn't one of the values for this target (${__target_arch}): ${_datapar_arch_values_string}"
+      )
+    else()
+      hpx_error(
+        "HPX_WITH_DATAPAR_ARCH has no values for this target (${__target_arch}), leave it empty"
+      )
+    endif()
+  endif()
+
+  if(_datapar_arch STREQUAL "AUTO")
+    # AUTO detects the instruction set of the machine running CMake, which isn't
+    # necessarily the one running the binaries
+    if(CMAKE_CROSSCOMPILING)
+      hpx_error(
+        "HPX_WITH_DATAPAR_ARCH=AUTO can't detect the instruction set of the target when cross-compiling, choose one explicitly"
+      )
+    endif()
+    if(HPX_WITH_BUILD_BINARY_PACKAGE)
+      hpx_error(
+        "HPX_WITH_DATAPAR_ARCH=AUTO would compile a binary package for the instruction set of the build machine, choose one explicitly (or leave it empty)"
+      )
+    endif()
+
+    if(NOT HPX_INTERNAL_DATAPAR_ARCH_DETECT)
+      try_run(
+        _datapar_arch_run_result _datapar_arch_compile_result
+        "${PROJECT_BINARY_DIR}${CMAKE_FILES_DIRECTORY}/config_tests" SOURCES
+        "${PROJECT_SOURCE_DIR}/cmake/tests/datapar_arch.cpp"
+        CMAKE_FLAGS CXX_STANDARD ${HPX_CXX_STANDARD} CXX_STANDARD_REQUIRED ON
+        COMPILE_OUTPUT_VARIABLE _datapar_arch_compile_output
+        RUN_OUTPUT_VARIABLE _datapar_arch_detected
+      )
+      if(NOT _datapar_arch_compile_result OR NOT _datapar_arch_run_result EQUAL
+                                             0
+      )
+        hpx_error(
+          "HPX_WITH_DATAPAR_ARCH=AUTO: the detection of the instruction set failed, choose one explicitly\n${_datapar_arch_compile_output}"
+        )
+      endif()
+      string(STRIP "${_datapar_arch_detected}" _datapar_arch_detected)
+      set(HPX_INTERNAL_DATAPAR_ARCH_DETECT
+          "${_datapar_arch_detected}"
+          CACHE INTERNAL ""
+      )
+    endif()
+    set(_datapar_arch "${HPX_INTERNAL_DATAPAR_ARCH_DETECT}")
+    if(NOT _datapar_arch IN_LIST _datapar_arch_values OR _datapar_arch STREQUAL
+                                                         "AUTO"
+    )
+      hpx_error(
+        "HPX_WITH_DATAPAR_ARCH=AUTO detected ${_datapar_arch}, which isn't one of the values for this target and compiler, choose one explicitly"
+      )
+    endif()
+    hpx_info(
+      "HPX_WITH_DATAPAR_ARCH=AUTO: this machine supports ${_datapar_arch}"
     )
   endif()
 
-  if(MSVC)
-    # MSVC doesn't define the macros of the SSE levels above SSE2 and of FMA,
-    # which EVE reads; it takes EVE_ASSUME_... instead
-    if(HPX_WITH_DATAPAR_ARCH STREQUAL "SSE2")
-      if("${__target_arch}" STREQUAL "i386")
-        set(_datapar_arch_flags /arch:SSE2)
+  if(_datapar_arch STREQUAL "native")
+    set(_datapar_arch_flags -march=native)
+  elseif(_datapar_arch_x86)
+    if(MSVC)
+      # MSVC doesn't define the macros of the SSE levels above SSE2 and of FMA,
+      # which EVE reads; it takes EVE_ASSUME_... instead
+      if(_datapar_arch STREQUAL "SSE2")
+        if("${__target_arch}" STREQUAL "i386")
+          set(_datapar_arch_flags /arch:SSE2)
+        endif()
+      elseif(_datapar_arch STREQUAL "SSE4.2")
+        set(_datapar_arch_flags /arch:SSE4.2)
+        set(_datapar_arch_eve_assume SSE3 SSSE3 SSE4_1 SSE4_2)
+      elseif(_datapar_arch STREQUAL "AVX")
+        set(_datapar_arch_flags /arch:AVX)
+      elseif(_datapar_arch STREQUAL "AVX2")
+        set(_datapar_arch_flags /arch:AVX2)
+        set(_datapar_arch_eve_assume FMA3)
+      elseif(_datapar_arch STREQUAL "AVX512")
+        set(_datapar_arch_flags /arch:AVX512)
+        set(_datapar_arch_eve_assume FMA3)
       endif()
-    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "SSE4.2")
-      set(_datapar_arch_flags /arch:SSE4.2)
-      set(_datapar_arch_eve_assume SSE3 SSSE3 SSE4_1 SSE4_2)
-    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "AVX")
-      set(_datapar_arch_flags /arch:AVX)
-    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "AVX2")
-      set(_datapar_arch_flags /arch:AVX2)
-      set(_datapar_arch_eve_assume FMA3)
-    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "AVX512")
-      set(_datapar_arch_flags /arch:AVX512)
-      set(_datapar_arch_eve_assume FMA3)
     else()
-      hpx_error(
-        "HPX_WITH_DATAPAR_ARCH=${HPX_WITH_DATAPAR_ARCH} isn't supported with MSVC, use one of SSE2, SSE4.2, AVX, AVX2 or AVX512"
-      )
+      if(_datapar_arch STREQUAL "SSE2")
+        set(_datapar_arch_flags -msse2)
+      elseif(_datapar_arch STREQUAL "SSE4.2")
+        set(_datapar_arch_flags -msse4.2)
+      elseif(_datapar_arch STREQUAL "AVX")
+        set(_datapar_arch_flags -mavx)
+      elseif(_datapar_arch STREQUAL "AVX2")
+        set(_datapar_arch_flags -mavx2 -mfma)
+      elseif(_datapar_arch STREQUAL "AVX512")
+        # the AVX-512 subsets of Skylake-SP and later, which the backends use
+        set(_datapar_arch_flags -mavx512f -mavx512cd -mavx512vl -mavx512bw
+                                -mavx512dq -mfma
+        )
+      endif()
+      # 32-bit x86 does the scalar floating-point math on the x87 unit by
+      # default (with its excess precision); MSVC uses SSE2 there already
+      if("${__target_arch}" STREQUAL "i386")
+        list(APPEND _datapar_arch_flags -mfpmath=sse)
+      endif()
     endif()
-  else()
-    if(HPX_WITH_DATAPAR_ARCH STREQUAL "SSE2")
-      set(_datapar_arch_flags -msse2)
-    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "SSE4.2")
-      set(_datapar_arch_flags -msse4.2)
-    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "AVX")
-      set(_datapar_arch_flags -mavx)
-    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "AVX2")
-      set(_datapar_arch_flags -mavx2 -mfma)
-    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "AVX512")
-      # the AVX-512 subsets of Skylake-SP and later, which the backends use
-      set(_datapar_arch_flags -mavx512f -mavx512cd -mavx512vl -mavx512bw
-                              -mavx512dq -mfma
-      )
-    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "native")
-      set(_datapar_arch_flags -march=native)
-    else()
-      hpx_error(
-        "HPX_WITH_DATAPAR_ARCH=${HPX_WITH_DATAPAR_ARCH} isn't one of SSE2, SSE4.2, AVX, AVX2, AVX512 or native"
+  elseif(_datapar_arch_aarch64)
+    # every AArch64 CPU has NEON, the compilers use it without flags
+    if(_datapar_arch MATCHES "^SVE([0-9]+)$")
+      # the vector length of SVE is chosen by the hardware; the backends need it
+      # at compile time, which -msve-vector-bits fixes
+      set(_datapar_arch_flags -march=armv8.2-a+sve
+                              -msve-vector-bits=${CMAKE_MATCH_1}
       )
     endif()
   endif()
@@ -230,14 +341,14 @@ if(HPX_WITH_DATAPAR_ARCH)
   if(_datapar_arch_flags)
     # the result is cached, one variable for each instruction set
     include(CheckCXXCompilerFlag)
-    string(MAKE_C_IDENTIFIER "${HPX_WITH_DATAPAR_ARCH}" _datapar_arch_id)
+    string(MAKE_C_IDENTIFIER "${_datapar_arch}" _datapar_arch_id)
     set(_datapar_arch_check HPX_DATAPAR_ARCH_${_datapar_arch_id}_SUPPORTED)
     check_cxx_compiler_flag(
       "${_datapar_arch_flags_string}" ${_datapar_arch_check}
     )
     if(NOT ${_datapar_arch_check})
       hpx_error(
-        "HPX_WITH_DATAPAR_ARCH=${HPX_WITH_DATAPAR_ARCH}: the compiler doesn't accept ${_datapar_arch_flags_string}"
+        "HPX_WITH_DATAPAR_ARCH=${_datapar_arch}: the compiler doesn't accept ${_datapar_arch_flags_string}"
       )
     endif()
     foreach(_flag ${_datapar_arch_flags})
@@ -251,10 +362,10 @@ if(HPX_WITH_DATAPAR_ARCH)
     endforeach()
   endif()
 
-  # for the version registry
-  hpx_add_config_define(HPX_HAVE_DATAPAR_ARCH "\"${HPX_WITH_DATAPAR_ARCH}\"")
+  # for the version registry (with AUTO, the detected instruction set)
+  hpx_add_config_define(HPX_HAVE_DATAPAR_ARCH "\"${_datapar_arch}\"")
 
   hpx_info(
-    "Compiling for the instruction set ${HPX_WITH_DATAPAR_ARCH} (${_datapar_arch_flags_string})"
+    "Compiling for the instruction set ${_datapar_arch} (${_datapar_arch_flags_string})"
   )
 endif()

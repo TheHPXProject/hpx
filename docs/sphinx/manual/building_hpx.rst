@@ -217,13 +217,30 @@ used CMake options.
 .. option:: HPX_WITH_DATAPAR_ARCH
 
    Select the instruction set |hpx| and the code using it are compiled for, and with it the width
-   of the native vector packs (``simd`` and ``par_simd``) of every data-parallel backend. Possible
-   values are ``SSE2``, ``SSE4.2``, ``AVX``, ``AVX2``, ``AVX512`` (x86-64) and ``native`` (GCC and
-   Clang only, ``-march=native``, also for other architectures). Empty (the default) leaves the
-   compiler's default. The flags (``/arch:...`` with MSVC, ``-m...`` with GCC and Clang) are
-   public: targets linking to |hpx| are compiled with them as well, since the pack widths have to
-   agree between |hpx| and its users. ``fixed_size_simd<N>`` isn't limited by the instruction set:
-   its packs may be wider than a register.
+   of the native vector packs (``simd`` and ``par_simd``) of every data-parallel backend. Empty
+   (the default) leaves the compiler's default. The values depend on the target:
+
+   * x86 (64 and 32 bit): ``SSE2``, ``SSE4.2``, ``AVX``, ``AVX2``, ``AVX512`` and ``AUTO``. On
+     32-bit x86, GCC and Clang also get ``-mfpmath=sse``, so that the scalar floating-point math
+     doesn't use the x87 unit.
+   * AArch64: ``NEON``, ``SVE128``, ``SVE256``, ``SVE512``, ``SVE1024``, ``SVE2048`` and ``AUTO``
+     (MSVC: ``NEON`` and ``AUTO``). ``NEON`` adds no flags, since every AArch64 CPU has it. The
+     vector length of SVE is chosen by the hardware, but the data-parallel backends need it at
+     compile time, so the ``SVE`` values name it in bits (``-msve-vector-bits``); binaries compiled
+     for one length don't run correctly on a machine with another.
+   * Every target, GCC and Clang only: ``native`` (``-march=native``).
+
+   ``AUTO`` runs a test program while configuring and picks the widest of the values for the
+   target that the CPU and the operating system of the configuring machine support (on AArch64,
+   SVE with the vector length of the machine on Linux, ``NEON`` otherwise); the binaries then need
+   a machine with at least that instruction set (with SVE: the same vector length). It can't be
+   used when cross-compiling or with ``HPX_WITH_BUILD_BINARY_PACKAGE``. Unlike ``native``, it sets
+   only the vector instruction set, not the tuning for the CPU.
+
+   The flags (``/arch:...`` with MSVC, ``-m...`` with GCC and Clang) are public: targets linking to
+   |hpx| are compiled with them as well, since the pack widths have to agree between |hpx| and its
+   users. ``fixed_size_simd<N>`` isn't limited by the instruction set: its packs may be wider than
+   a register.
 
 .. option:: HPX_WITH_EXAMPLES
 
