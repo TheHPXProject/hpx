@@ -1044,7 +1044,7 @@ namespace hpx {
             }
 
             std::string const interval =
-                cfg.get_entry("hpx.thread_pool_sampler.interval", "1000");
+                cfg.get_entry("hpx.thread_pool_sampler.interval", "10000");
             hpx::error_code ec;
             threads::start_thread_pool_sampler(
                 std::chrono::microseconds(

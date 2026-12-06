@@ -3761,7 +3761,7 @@ example with ``--hpx:ini=hpx.thread_pool_sampler.enable=1`` (see
 When it is not enabled, it starts no thread and does no work.
 
 The sampler runs on its own operating system thread and wakes up once per
-interval (1 ms by default). The thread is bound like the runtime's service
+interval (10 ms by default). The thread is bound like the runtime's service
 threads: to the processing units of the first NUMA domain that no worker
 thread uses, or to that whole domain if the workers use all of them. It keeps
 running while the runtime is suspended. For each worker thread it reads:
@@ -3832,7 +3832,7 @@ posts 500000 small tasks from one |hpx| thread, with 1 and 6 worker threads
 on separate cores), a build with the sampler compiled in but not enabled was
 within 0.5% (median) of a build with it compiled out; that is less than the
 differences between builds that only differ in code that does not run (up to
-about 1%). With the sampler enabled at the default interval of 1 ms, the
+about 1%). With the sampler enabled at an interval of 1 ms, the
 median slowdown was at most 0.6% in all series of runs but one, which had
 1.7%, and single runs ranged from 13% faster to 5% slower. A
 sample took 0.3 to 2.1 microseconds on average on the sampler's thread.
