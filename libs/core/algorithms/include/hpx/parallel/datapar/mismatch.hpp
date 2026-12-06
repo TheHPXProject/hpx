@@ -39,25 +39,17 @@ namespace hpx::parallel::detail {
         HPX_HOST_DEVICE HPX_FORCEINLINE static void call(std::size_t base_idx,
             ZipIterator it, std::size_t part_count, Token& tok, F&& f)
         {
-            bool cancelled = false;
-            std::size_t cancel_pos = 0;
-            util::const_loop_idx_n<ExPolicy>(base_idx, it, part_count, tok,
-                [&f, &cancelled, &cancel_pos](
-                    auto t, std::size_t i) mutable -> void {
-                    if (!cancelled)
-                    {
-                        auto msk =
-                            !hpx::invoke(f, hpx::get<0>(t), hpx::get<1>(t));
-                        int offset = hpx::parallel::traits::find_first_of(msk);
-                        if (offset != -1)
-                        {
-                            cancelled = true;
-                            cancel_pos = i + offset;
-                        }
-                    }
+            if (tok.was_cancelled(base_idx))
+                return;
+
+            // stops at the first mismatch
+            std::size_t const pos = util::const_loop_find_n<ExPolicy>(
+                it, part_count, [&f](auto const& t) {
+                    return hpx::parallel::traits::find_first_not_of(
+                        hpx::invoke(f, hpx::get<0>(t), hpx::get<1>(t)));
                 });
-            if (cancelled)
-                tok.cancel(cancel_pos);
+            if (pos != part_count)
+                tok.cancel(base_idx + pos);
         }
 
         template <typename Iter1, typename Sent, typename Iter2, typename F>
@@ -145,26 +137,18 @@ namespace hpx::parallel::detail {
             ZipIterator it, std::size_t part_count, Token& tok, F&& f,
             Proj1&& proj1, Proj2&& proj2)
         {
-            bool cancelled = false;
-            std::size_t cancel_pos = 0;
-            util::const_loop_idx_n<ExPolicy>(base_idx, it, part_count, tok,
-                [&f, &proj1, &proj2, &cancelled, &cancel_pos](
-                    auto t, std::size_t i) mutable -> void {
-                    if (!cancelled)
-                    {
-                        auto msk =
-                            !hpx::invoke(f, hpx::invoke(proj1, hpx::get<0>(t)),
-                                hpx::invoke(proj2, hpx::get<1>(t)));
-                        int offset = hpx::parallel::traits::find_first_of(msk);
-                        if (offset != -1)
-                        {
-                            cancelled = true;
-                            cancel_pos = i + offset;
-                        }
-                    }
+            if (tok.was_cancelled(base_idx))
+                return;
+
+            // stops at the first mismatch
+            std::size_t const pos = util::const_loop_find_n<ExPolicy>(
+                it, part_count, [&f, &proj1, &proj2](auto const& t) {
+                    return hpx::parallel::traits::find_first_not_of(
+                        hpx::invoke(f, hpx::invoke(proj1, hpx::get<0>(t)),
+                            hpx::invoke(proj2, hpx::get<1>(t))));
                 });
-            if (cancelled)
-                tok.cancel(cancel_pos);
+            if (pos != part_count)
+                tok.cancel(base_idx + pos);
         }
 
         template <typename Iter1, typename Sent1, typename Iter2,
