@@ -47,6 +47,7 @@ if(HPX_WITH_DATAPAR)
       merge_datapar_par_task
       merge_datapar_seq
       merge_datapar_task
+      min_max_element_kernel_datapar
       mismatch_binary_datapar
       mismatch_datapar
       none_of_datapar
