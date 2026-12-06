@@ -290,6 +290,10 @@ void test_algorithms(ExPolicy&& policy, std::size_t const size)
 
         for (std::size_t at : {std::size_t(0), size / 3, size - run})
         {
+            // (the run in the middle may not fit where packs are wide)
+            if (at + run > size)
+                continue;
+
             std::fill_n(
                 a.begin() + static_cast<std::ptrdiff_t>(at), run, value);
             for (std::size_t count : {std::size_t(1), run, run + 1})
