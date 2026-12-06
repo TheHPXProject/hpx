@@ -28,6 +28,7 @@ set(threading_base_headers
     hpx/threading_base/scheduler_base.hpp
     hpx/threading_base/scheduler_mode.hpp
     hpx/threading_base/scheduler_state.hpp
+    hpx/threading_base/scheduler_tuner_driver.hpp
     hpx/threading_base/scheduler_tuning.hpp
     hpx/threading_base/scheduler_tuning_counters.hpp
     hpx/threading_base/scheduling_policy.hpp
@@ -98,6 +99,7 @@ set(threading_base_sources
     register_thread.cpp
     scheduler_base.cpp
     scheduler_base_tuned.cpp
+    scheduler_tuner_driver.cpp
     scheduler_tuning.cpp
     scheduler_tuning_counters.cpp
     scheduling_policy.cpp

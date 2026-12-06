@@ -39,12 +39,12 @@
 // Two sets of rules decide the same way at the defaults:
 // fixed_scheduling_rules, used by the local priority queue scheduler, has the
 // defaults of the settings of rules 1 to 4 and 8 and of the pauses of rule 7
-// built in, and scheduling_policy, used by the local-priority-tuned-fifo
-// scheduler, reads them where it decides from tunable settings (see
-// scheduler_tuning_parameters), which a tuner may change while the scheduler
-// runs. Only that scheduler reads these settings from the configuration (see
-// scheduling_policy_init_parameters). A setting is either per worker, or
-// holds for the whole pool.
+// built in, and scheduling_policy, used by the local-priority-tuned-fifo and
+// local-workrequesting-tuned-fifo schedulers, reads them where it decides from
+// tunable settings (see scheduler_tuning_parameters), which a tuner may change
+// while the scheduler runs. Only those schedulers read these settings from the
+// configuration (see scheduling_policy_init_parameters). A setting is either
+// per worker, or holds for the whole pool.
 //
 // New threads (wakes_one_for, wake_for_small)
 //
@@ -143,8 +143,9 @@ namespace hpx::threads::policies {
     /// The values from the configuration that the settings of
     /// scheduling_policy start with, apart from those that are in
     /// thread_queue_init_parameters (rules 6 and 7). Read when a
-    /// local-priority-tuned-fifo scheduler is created and given to that one
-    /// only: the local priority queue scheduler doesn't read them.
+    /// local-priority-tuned-fifo or local-workrequesting-tuned-fifo scheduler
+    /// is created and given to that one only: the schedulers with fixed rules
+    /// don't read them.
     HPX_CXX_CORE_EXPORT struct scheduling_policy_init_parameters
     {
         // rule 1 (hpx.scheduler_policy.wake_one_max_size)
@@ -164,6 +165,18 @@ namespace hpx::threads::policies {
 
         // rule 7 (hpx.idle_backoff_spin_round_pauses)
         std::uint32_t idle_backoff_spin_round_pauses_ = 16;
+
+        // the steal-half rule of the work-requesting scheduler, read only by
+        // local-workrequesting-tuned-fifo (see tuned_workrequesting_rules)
+
+        // hpx.scheduler_policy.steal_adaptive_interval
+        std::uint32_t steal_adaptive_interval_ = 25;
+
+        // hpx.scheduler_policy.steal_half_enable_ratio
+        float steal_half_enable_ratio_ = 2.0f;
+
+        // hpx.scheduler_policy.steal_half_disable_ratio
+        float steal_half_disable_ratio_ = 1.0f;
     };
 
     /// The rules for new threads (2 to 4) at the defaults of their settings,
@@ -387,8 +400,9 @@ namespace hpx::threads::policies {
 
     /// The rules of scheduling_policy together with their tunable settings
     /// and the tuner that decides their values, used by the
-    /// local-priority-tuned-fifo scheduler. wake_for_small has the interface of
-    /// fixed_scheduling_rules::wake_for_small.
+    /// local-priority-tuned-fifo scheduler and, extended, by the
+    /// local-workrequesting-tuned-fifo scheduler. wake_for_small has
+    /// the interface of fixed_scheduling_rules::wake_for_small.
     HPX_CXX_CORE_EXPORT class tuned_scheduling_rules
     {
     public:
@@ -623,6 +637,14 @@ namespace hpx::threads::policies {
             return policy_.wake_for_small(parameters_, target, caller, priority,
                 placed_by_caller,
                 HPX_FORWARD(HasSpinningWorker, has_spinning_worker));
+        }
+
+    protected:
+        /// Count n events, for rules that add events of their own.
+        void count(std::size_t const worker, scheduler_counter const c,
+            std::uint32_t const n = 1) const noexcept
+        {
+            counters_.add(worker, c, n);
         }
 
     private:

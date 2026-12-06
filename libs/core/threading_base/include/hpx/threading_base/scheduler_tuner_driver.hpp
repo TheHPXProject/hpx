@@ -1,0 +1,92 @@
+//  Copyright (c) 2026 Hartmut Kaiser
+//  Copyright (c) 2026 Shivansh Singh
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+/// \file scheduler_tuner_driver.hpp
+/// \brief Runs the updates of the tuner of a scheduler.
+
+#pragma once
+
+#include <hpx/config.hpp>
+#include <hpx/threading_base/scheduler_base.hpp>
+#include <hpx/threading_base/scheduler_tuning.hpp>
+#include <hpx/threading_base/scheduling_policy.hpp>
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+#include <hpx/config/warnings_prefix.hpp>
+
+namespace hpx::threads::policies {
+
+    /// Runs the updates of the tuner of a scheduler that uses
+    /// tuned_scheduling_rules (or rules derived from them). A member of that
+    /// scheduler, destroyed before the rules.
+    ///
+    /// The tuner sees the counters every update period (see
+    /// scheduler_tuner::update). The update runs as a polling function of the
+    /// scheduler (see scheduler_base::add_polling_function), registered while a
+    /// tuner with an update period is set: every worker calls it in every round
+    /// of its scheduling loop, each looks at the clock only every
+    /// tuner_check_interval calls, and the first to find the period passed runs
+    /// the update on its own OS thread. So the tuner has no thread or timer of
+    /// its own, and nothing wakes a sleeping worker for it: while all workers
+    /// sleep, or the pool is suspended or stopped, the tuner waits.
+    HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT scheduler_tuner_driver
+    {
+    public:
+        /// The name of the scheduler is used in error messages.
+        scheduler_tuner_driver(scheduler_base& scheduler,
+            tuned_scheduling_rules& rules, char const* name) noexcept;
+
+        // the workers have exited by now: no update runs anymore
+        ~scheduler_tuner_driver();
+
+        scheduler_tuner_driver(scheduler_tuner_driver const&) = delete;
+        scheduler_tuner_driver(scheduler_tuner_driver&&) = delete;
+        scheduler_tuner_driver& operator=(
+            scheduler_tuner_driver const&) = delete;
+        scheduler_tuner_driver& operator=(scheduler_tuner_driver&&) = delete;
+
+        /// Replace the tuner of the rules. Called before the workers start, the
+        /// first time once the rules have registered their settings.
+        void set_tuner(std::unique_ptr<scheduler_tuner> tuner);
+
+    private:
+        static detail::polling_status poll(void* context) noexcept;
+
+        [[nodiscard]] std::int64_t deadline_after(
+            std::int64_t now) const noexcept;
+
+        void update_if_due() noexcept;
+
+        // The largest size of new threads that wake up at most one worker
+        // (hpx.scheduler_policy.wake_one_max_size) is read where a thread is
+        // created, also outside of the scheduler (see
+        // scheduler_base::wakes_up_for), so the scheduler keeps a copy. It is
+        // set again from the setting whenever the tuner may have changed it:
+        // after its attach and after each of its updates. Nothing to do if
+        // the rules don't have the setting.
+        void sync_wake_one_max_size() noexcept;
+
+        scheduler_base& scheduler_;
+        tuned_scheduling_rules& rules_;
+        char const* name_;
+
+        detail::polling_function const polling_{&poll, nullptr, this};
+        std::atomic<bool> updating_{false};
+        std::atomic<std::int64_t> next_update_{0};
+        std::int64_t period_ticks_ = 0;
+
+        // the index of hpx.scheduler_policy.wake_one_max_size, found once the
+        // rules have registered their settings (at the first set_tuner)
+        std::size_t wake_one_max_size_ = scheduler_tuning_parameters::npos;
+    };
+}    // namespace hpx::threads::policies
+
+#include <hpx/config/warnings_suffix.hpp>
