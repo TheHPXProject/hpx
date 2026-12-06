@@ -6,12 +6,15 @@
 
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/lcos_local.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <numeric>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -444,6 +447,47 @@ void close_reenters_get()
     HPX_TEST(closed);
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// store_received unlocks the given lock before it sets the value of the
+// entry; a close (cancel_waiting) in that gap must leave the entry alone
+template <typename Buffer>
+struct cancel_on_unlock
+{
+    void unlock()
+    {
+        canceled = buffer.cancel_waiting(
+            std::make_exception_ptr(std::runtime_error("closed")));
+    }
+
+    Buffer& buffer;
+    std::size_t canceled = static_cast<std::size_t>(-1);
+};
+
+void receive_buffer_close_while_storing()
+{
+    {
+        using buffer_type = hpx::lcos::local::receive_buffer<int>;
+        buffer_type buffer;
+        cancel_on_unlock<buffer_type> lock{buffer};
+
+        buffer.store_received(0, 42, &lock);
+        HPX_TEST_EQ(lock.canceled, std::size_t(0));
+        HPX_TEST_EQ(buffer.receive(0).get(), 42);
+        HPX_TEST(buffer.empty());
+    }
+    {
+        using buffer_type = hpx::lcos::local::receive_buffer<void>;
+        buffer_type buffer;
+        cancel_on_unlock<buffer_type> lock{buffer};
+
+        buffer.store_received(0, &lock);
+        HPX_TEST_EQ(lock.canceled, std::size_t(0));
+        hpx::future<void> f = buffer.receive(0);
+        HPX_TEST(f.is_ready() && !f.has_exception());
+        HPX_TEST(buffer.empty());
+    }
+}
+
 void channel_reentry()
 {
     one_element_channel_set_reenters_get();
@@ -475,6 +519,7 @@ int hpx_main()
     closed_one_element_channel_pending_set();
 
     channel_reentry();
+    receive_buffer_close_while_storing();
 
     return hpx::local::finalize();
 }

@@ -318,10 +318,12 @@ namespace hpx::lcos::local {
 
                 if (pop_active_)
                 {
-                    // hand the value to the waiting pop
+                    // hand the value to the waiting pop; the value is
+                    // constructed first, so that the pop stays pending if
+                    // that throws
+                    T value(HPX_FORWARD(T1, val));
                     pop_active_ = false;
                     hpx::promise<T> p = HPX_MOVE(pop_);
-                    T value(HPX_FORWARD(T1, val));
                     l.unlock();
 
                     p.set_value(HPX_MOVE(value));
@@ -391,9 +393,11 @@ namespace hpx::lcos::local {
                 T val = get();
                 if (push_active_)
                 {
-                    // the pending push takes the place of the value
-                    push_active_ = false;
+                    // the pending push takes the place of the value; it
+                    // stays pending (and is reached by cancel) if storing
+                    // the value throws
                     set(HPX_MOVE(pushed_));
+                    push_active_ = false;
                     hpx::promise<void> p = HPX_MOVE(push_);
                     l.unlock();
 
