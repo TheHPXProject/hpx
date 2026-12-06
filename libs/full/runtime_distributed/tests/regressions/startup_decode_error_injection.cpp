@@ -34,8 +34,7 @@
 #include <unistd.h>
 #endif
 
-namespace
-{
+namespace {
     std::string repro_mode = "inject";    // inject | off | control
     std::uint32_t current_node = static_cast<std::uint32_t>(-1);
     bool hpx_main_entered = false;
@@ -53,8 +52,8 @@ namespace
 #if defined(__linux__)
         char cmd[160];
         int const pid = static_cast<int>(::getpid());
-        std::fprintf(stderr, "REPRO-STACKS: pid=%d node=%u\n", pid,
-            current_node);
+        std::fprintf(
+            stderr, "REPRO-STACKS: pid=%d node=%u\n", pid, current_node);
         std::snprintf(cmd, sizeof(cmd),
             "timeout 20 gdb -p %d -batch -ex \"thread apply all bt\" >&2", pid);
         int const rc = std::system(cmd);
@@ -243,8 +242,7 @@ int main(int argc, char* argv[])
     }
     {
         char buf[128];
-        std::snprintf(buf, sizeof(buf), "INCONCLUSIVE unexpected rc=%d",
-            rc);
+        std::snprintf(buf, sizeof(buf), "INCONCLUSIVE unexpected rc=%d", rc);
         return exit_with(buf, 4);
     }
 #endif

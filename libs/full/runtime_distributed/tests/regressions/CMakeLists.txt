@@ -187,14 +187,16 @@ if(HPX_WITH_NETWORKING)
 endif()
 
 # Opt-in expected-red startup reproducers (H-B investigation). Default OFF.
-hpx_option(HPX_WITH_STARTUP_REPRO_TESTS BOOL
-  "Register startup-failure reproducers (expected red on master)" OFF
-  ADVANCED CATEGORY "Build Targets"
+hpx_option(
+  HPX_WITH_STARTUP_REPRO_TESTS BOOL
+  "Register startup-failure reproducers (expected red on master)" OFF ADVANCED
+  CATEGORY "Build Targets"
 )
 
 get_property(_hpx_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
-set(_startup_repro_debug_ok
-    _hpx_multi_config OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+set(_startup_repro_debug_ok _hpx_multi_config OR CMAKE_BUILD_TYPE STREQUAL
+                            "Debug"
+)
 
 # C0 needs networking only (no hook / no Debug).
 if(HPX_WITH_NETWORKING AND HPX_WITH_STARTUP_REPRO_TESTS)
@@ -217,26 +219,20 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_STARTUP_REPRO_TESTS)
 
   # C0: H-D control — one process, root only, no worker, no injection flag.
   add_test(
-    NAME
-      tests.regressions.modules.runtime_distributed.startup_spin_only_control_noworker
+    NAME tests.regressions.modules.runtime_distributed.startup_spin_only_control_noworker
     COMMAND
-      $<TARGET_FILE:startup_decode_error_injection_test>
-      "--repro-mode=control"
-      "--hpx:localities=2"
-      "--hpx:node=0"
-      "--hpx:hpx=127.0.0.1:7910"
+      $<TARGET_FILE:startup_decode_error_injection_test> "--repro-mode=control"
+      "--hpx:localities=2" "--hpx:node=0" "--hpx:hpx=127.0.0.1:7910"
   )
   set_tests_properties(
     tests.regressions.modules.runtime_distributed.startup_spin_only_control_noworker
-    PROPERTIES
-      TIMEOUT 60
-      RUN_SERIAL TRUE
-      LABELS repro
+    PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE LABELS repro
   )
 endif()
 
 # T1 inject/off: Debug only (hook is HPX_DEBUG-only).
-if(HPX_WITH_NETWORKING AND HPX_WITH_STARTUP_REPRO_TESTS
+if(HPX_WITH_NETWORKING
+   AND HPX_WITH_STARTUP_REPRO_TESTS
    AND (_hpx_multi_config OR CMAKE_BUILD_TYPE STREQUAL "Debug")
 )
   if(NOT TARGET startup_decode_error_injection_test)
@@ -272,7 +268,6 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_STARTUP_REPRO_TESTS
   )
 
 endif()
-
 
 # a component created on another locality from a CUDA (or HIP) translation unit;
 # stdexec can't be compiled by nvcc with MSVC as the host compiler

@@ -46,9 +46,13 @@ set(parcelset_compat_headers
 # cmake-format: on
 
 set(parcelset_sources
-    detail/message_handler_interface_functions.cpp detail/parcel_await.cpp
-    detail/startup_failure_injection.cpp device_conduit.cpp
-    message_handler.cpp parcel.cpp parcelhandler.cpp
+    detail/message_handler_interface_functions.cpp
+    detail/parcel_await.cpp
+    detail/startup_failure_injection.cpp
+    device_conduit.cpp
+    message_handler.cpp
+    parcel.cpp
+    parcelhandler.cpp
 )
 
 if(HPX_WITH_DISTRIBUTED_RUNTIME)

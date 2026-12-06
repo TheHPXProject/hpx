@@ -14,8 +14,7 @@
 
 #if defined(HPX_DEBUG)
 
-namespace hpx::parcelset::detail
-{
+namespace hpx::parcelset::detail {
     // Returns true only for the first qualifying root decode while
     // hpx.startup.inject_decode_error=1 and state < running.
     HPX_CXX_EXPORT HPX_EXPORT bool inject_decode_error_should_fire(

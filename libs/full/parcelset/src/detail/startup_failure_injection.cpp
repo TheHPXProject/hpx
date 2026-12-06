@@ -20,10 +20,8 @@
 #include <unistd.h>
 #endif
 
-namespace hpx::parcelset::detail
-{
-    namespace
-    {
+namespace hpx::parcelset::detail {
+    namespace {
         void marker(char const* text) noexcept
         {
             std::fputs(text, stderr);
@@ -40,7 +38,8 @@ namespace hpx::parcelset::detail
         std::atomic<bool> g_injection_has_fired{false};
     }    // namespace
 
-    bool inject_decode_error_should_fire(std::size_t const parcel_count) noexcept
+    bool inject_decode_error_should_fire(
+        std::size_t const parcel_count) noexcept
     {
         try
         {
@@ -55,8 +54,8 @@ namespace hpx::parcelset::detail
             int m = mode.load(std::memory_order_relaxed);
             if (m < 0)
             {
-                std::string const v =
-                    hpx::get_config_entry("hpx.startup.inject_decode_error", "0");
+                std::string const v = hpx::get_config_entry(
+                    "hpx.startup.inject_decode_error", "0");
                 m = (v == "1") ? 1 : 0;
                 mode.store(m, std::memory_order_relaxed);
             }
