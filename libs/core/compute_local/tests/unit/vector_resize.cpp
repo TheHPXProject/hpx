@@ -85,6 +85,44 @@ void test_resize_own_element()
     test_values(v, 0, v.size(), 42);
 }
 
+// a move-only type can be default-inserted, by the constructor and by resize
+void test_resize_move_only()
+{
+    hpx::compute::vector<std::unique_ptr<int>> v(3);
+    HPX_TEST_EQ(v.size(), static_cast<std::size_t>(3));
+    for (std::size_t i = 0; i != v.size(); ++i)
+    {
+        HPX_TEST(v[i] == nullptr);
+    }
+
+    v[0] = std::make_unique<int>(1);
+    v[2] = std::make_unique<int>(3);
+
+    // beyond capacity(), the old elements are moved over
+    v.resize(6);
+    HPX_TEST_EQ(v.size(), static_cast<std::size_t>(6));
+    HPX_TEST(v[0] != nullptr && *v[0] == 1);
+    HPX_TEST(v[1] == nullptr);
+    HPX_TEST(v[2] != nullptr && *v[2] == 3);
+    for (std::size_t i = 3; i != v.size(); ++i)
+    {
+        HPX_TEST(v[i] == nullptr);
+    }
+
+    v.resize(1);
+    HPX_TEST_EQ(v.size(), static_cast<std::size_t>(1));
+    HPX_TEST(v[0] != nullptr && *v[0] == 1);
+
+    // within capacity()
+    v.resize(4);
+    HPX_TEST_EQ(v.size(), static_cast<std::size_t>(4));
+    HPX_TEST(v[0] != nullptr && *v[0] == 1);
+    for (std::size_t i = 1; i != v.size(); ++i)
+    {
+        HPX_TEST(v[i] == nullptr);
+    }
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // counts the live objects and how often one was moved
 struct counted
@@ -240,6 +278,7 @@ int hpx_main()
     test_resize(hpx::compute::host::block_allocator<int>());
     test_resize_empty();
     test_resize_own_element();
+    test_resize_move_only();
     test_resize_lifetimes();
     test_resize_strong_guarantee(4);    // within capacity()
     test_resize_strong_guarantee(8);    // beyond capacity()
