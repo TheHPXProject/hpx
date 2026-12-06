@@ -64,6 +64,82 @@ static_assert(!std::random_access_iterator<legacy_iterator<int*>>);
 template <typename Iter>
 concept indexable = requires(Iter const& it) { it[0]; };
 
+// A random access iterator in the C++17 sense only (operator[] returns a
+// value), whose category is derived from std::random_access_iterator_tag.
+struct derived_random_access_tag : std::random_access_iterator_tag
+{
+};
+
+struct derived_category_iterator
+{
+    using iterator_category = derived_random_access_tag;
+    using value_type = int;
+    using difference_type = std::ptrdiff_t;
+    using pointer = int*;
+    using reference = int&;
+
+    int* p = nullptr;
+
+    reference operator*() const
+    {
+        return *p;
+    }
+    int operator[](difference_type n) const
+    {
+        return p[n];
+    }
+
+    derived_category_iterator& operator++()
+    {
+        ++p;
+        return *this;
+    }
+    derived_category_iterator operator++(int)
+    {
+        return {p++};
+    }
+    derived_category_iterator& operator--()
+    {
+        --p;
+        return *this;
+    }
+    derived_category_iterator operator--(int)
+    {
+        return {p--};
+    }
+    derived_category_iterator& operator+=(difference_type n)
+    {
+        p += n;
+        return *this;
+    }
+    derived_category_iterator& operator-=(difference_type n)
+    {
+        p -= n;
+        return *this;
+    }
+    friend derived_category_iterator operator+(
+        derived_category_iterator it, difference_type n)
+    {
+        return {it.p + n};
+    }
+    friend derived_category_iterator operator-(
+        derived_category_iterator it, difference_type n)
+    {
+        return {it.p - n};
+    }
+    friend difference_type operator-(
+        derived_category_iterator a, derived_category_iterator b)
+    {
+        return a.p - b.p;
+    }
+    friend bool operator==(
+        derived_category_iterator, derived_category_iterator) = default;
+    friend auto operator<=>(
+        derived_category_iterator, derived_category_iterator) = default;
+};
+
+static_assert(!std::random_access_iterator<derived_category_iterator>);
+
 // A zip_iterator of C++20 random access iterators is one too: its operator[]
 // returns its reference type, the tuple of the references of the zipped
 // iterators.
@@ -94,6 +170,22 @@ void random_access_test()
 
     // and it can't be indexed (the check is false, not an error)
     static_assert(!indexable<zip_list>);
+
+    // nor can a zip whose category is below random access although its
+    // iterators are C++20 random access iterators (iota_view's iterator has
+    // the input category, its reference is a value)
+    using iota_iterator = std::ranges::iterator_t<std::ranges::iota_view<int>>;
+    static_assert(std::random_access_iterator<iota_iterator>);
+    using zip_iota = hpx::util::zip_iterator<iota_iterator, int*>;
+    static_assert(!indexable<zip_iota>);
+    static_assert(!indexable<hpx::util::zip_iterator<iota_iterator>>);
+
+    // a category derived from std::random_access_iterator_tag is random
+    // access (the zip of one iterator keeps the iterator's category)
+    static_assert(
+        indexable<hpx::util::zip_iterator<derived_category_iterator>>);
+    static_assert(
+        indexable<hpx::util::zip_iterator<derived_category_iterator, int*>>);
 
     using zip_legacy = hpx::util::zip_iterator<legacy_iterator<int*>, int*>;
     static_assert(!std::random_access_iterator<zip_legacy>);

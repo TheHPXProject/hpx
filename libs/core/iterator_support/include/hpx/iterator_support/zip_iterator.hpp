@@ -242,6 +242,13 @@ namespace hpx::util {
                 typename zip_iterator_category<IteratorTuple>::type,
                 typename zip_iterator_reference<IteratorTuple>::type>;
 
+            // Only zips of the random access category have an operator[]
+            // (the facade's category, which maps categories derived from
+            // std::random_access_iterator_tag to it).
+            static constexpr bool random_access_category =
+                std::is_same_v<typename facade_type::iterator_category,
+                    std::random_access_iterator_tag>;
+
         public:
             // Indexing a zip_iterator of random access iterators indexes each
             // of them (as std::views::zip does) and returns the reference
@@ -250,7 +257,8 @@ namespace hpx::util {
             // they stay valid as long as those do.
             HPX_HOST_DEVICE constexpr typename base_type::reference operator[](
                 std::ptrdiff_t n) const
-                requires(all_random_access_iterators_v<IteratorTuple>)
+                requires(random_access_category &&
+                    all_random_access_iterators_v<IteratorTuple>)
             {
                 return subscript(n,
                     util::make_index_pack_t<
@@ -263,10 +271,8 @@ namespace hpx::util {
             // category have none.
             HPX_HOST_DEVICE constexpr decltype(auto) operator[](
                 std::ptrdiff_t n) const
-                requires(!all_random_access_iterators_v<IteratorTuple> &&
-                    std::is_same_v<
-                        typename zip_iterator_category<IteratorTuple>::type,
-                        std::random_access_iterator_tag>)
+                requires(random_access_category &&
+                    !all_random_access_iterators_v<IteratorTuple>)
             {
                 return facade_type::operator[](n);
             }
