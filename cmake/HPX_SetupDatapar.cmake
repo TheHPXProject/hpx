@@ -60,6 +60,10 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
   )
 
   include(HPX_SetupEve)
+  if(HPX_WITH_FETCH_EVE)
+    # for the version registry (EVE_VERSION isn't maintained)
+    hpx_add_config_define(HPX_DATAPAR_EVE_TAG "\"${HPX_WITH_Eve_TAG}\"")
+  endif()
   hpx_option(
     HPX_WITH_DATAPAR BOOL
     "Enable data parallel algorithm support using Eve library (default: ON)" ON
@@ -145,4 +149,112 @@ endif()
 
 if(HPX_WITH_DATAPAR)
   hpx_info("Using datapar backend: ${HPX_WITH_DATAPAR_BACKEND}")
+endif()
+
+# ##############################################################################
+# Instruction set (and with it the native vector width)
+# ##############################################################################
+# The instruction set decides the width of the native packs of every backend
+# (and what the compiler vectorizes by itself). The width is part of the ABI of
+# the datapar code, so HPX and the code using it must be compiled for the same
+# instruction set: the flags are public and reach the targets linking to HPX.
+hpx_option(
+  HPX_WITH_DATAPAR_ARCH
+  STRING
+  "Instruction set to compile HPX and its dependents for, which sets the native vector width: SSE2, SSE4.2, AVX, AVX2, AVX512 (x86-64) or native (GCC and Clang only, also for other architectures); empty uses the compiler's default (default: \"\")"
+  ""
+  STRINGS ";SSE2;SSE4.2;AVX;AVX2;AVX512;native"
+  CATEGORY "Build Targets"
+  ADVANCED
+)
+
+if(HPX_WITH_DATAPAR_ARCH)
+  set(_datapar_arch_flags)
+  set(_datapar_arch_eve_assume)
+
+  if(NOT HPX_WITH_DATAPAR_ARCH STREQUAL "native" AND NOT "${__target_arch}"
+                                                     MATCHES "^(x86_64|i386)$"
+  )
+    hpx_error(
+      "HPX_WITH_DATAPAR_ARCH=${HPX_WITH_DATAPAR_ARCH} needs an x86 target (this is ${__target_arch}), use native or leave it empty"
+    )
+  endif()
+
+  if(MSVC)
+    # MSVC doesn't define the macros of the SSE levels above SSE2 and of FMA,
+    # which EVE reads; it takes EVE_ASSUME_... instead
+    if(HPX_WITH_DATAPAR_ARCH STREQUAL "SSE2")
+      if("${__target_arch}" STREQUAL "i386")
+        set(_datapar_arch_flags /arch:SSE2)
+      endif()
+    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "SSE4.2")
+      set(_datapar_arch_flags /arch:SSE4.2)
+      set(_datapar_arch_eve_assume SSE3 SSSE3 SSE4_1 SSE4_2)
+    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "AVX")
+      set(_datapar_arch_flags /arch:AVX)
+    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "AVX2")
+      set(_datapar_arch_flags /arch:AVX2)
+      set(_datapar_arch_eve_assume FMA3)
+    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "AVX512")
+      set(_datapar_arch_flags /arch:AVX512)
+      set(_datapar_arch_eve_assume FMA3)
+    else()
+      hpx_error(
+        "HPX_WITH_DATAPAR_ARCH=${HPX_WITH_DATAPAR_ARCH} isn't supported with MSVC, use one of SSE2, SSE4.2, AVX, AVX2 or AVX512"
+      )
+    endif()
+  else()
+    if(HPX_WITH_DATAPAR_ARCH STREQUAL "SSE2")
+      set(_datapar_arch_flags -msse2)
+    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "SSE4.2")
+      set(_datapar_arch_flags -msse4.2)
+    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "AVX")
+      set(_datapar_arch_flags -mavx)
+    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "AVX2")
+      set(_datapar_arch_flags -mavx2 -mfma)
+    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "AVX512")
+      # the AVX-512 subsets of Skylake-SP and later, which the backends use
+      set(_datapar_arch_flags -mavx512f -mavx512cd -mavx512vl -mavx512bw
+                              -mavx512dq -mfma
+      )
+    elseif(HPX_WITH_DATAPAR_ARCH STREQUAL "native")
+      set(_datapar_arch_flags -march=native)
+    else()
+      hpx_error(
+        "HPX_WITH_DATAPAR_ARCH=${HPX_WITH_DATAPAR_ARCH} isn't one of SSE2, SSE4.2, AVX, AVX2, AVX512 or native"
+      )
+    endif()
+  endif()
+
+  string(REPLACE ";" " " _datapar_arch_flags_string "${_datapar_arch_flags}")
+  if(_datapar_arch_flags)
+    # the result is cached, one variable for each instruction set
+    include(CheckCXXCompilerFlag)
+    string(MAKE_C_IDENTIFIER "${HPX_WITH_DATAPAR_ARCH}" _datapar_arch_id)
+    set(_datapar_arch_check HPX_DATAPAR_ARCH_${_datapar_arch_id}_SUPPORTED)
+    check_cxx_compiler_flag(
+      "${_datapar_arch_flags_string}" ${_datapar_arch_check}
+    )
+    if(NOT ${_datapar_arch_check})
+      hpx_error(
+        "HPX_WITH_DATAPAR_ARCH=${HPX_WITH_DATAPAR_ARCH}: the compiler doesn't accept ${_datapar_arch_flags_string}"
+      )
+    endif()
+    foreach(_flag ${_datapar_arch_flags})
+      hpx_add_target_compile_option(${_flag} PUBLIC)
+    endforeach()
+  endif()
+
+  if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
+    foreach(_assume ${_datapar_arch_eve_assume})
+      hpx_add_target_compile_definition(EVE_ASSUME_${_assume} PUBLIC)
+    endforeach()
+  endif()
+
+  # for the version registry
+  hpx_add_config_define(HPX_HAVE_DATAPAR_ARCH "\"${HPX_WITH_DATAPAR_ARCH}\"")
+
+  hpx_info(
+    "Compiling for the instruction set ${HPX_WITH_DATAPAR_ARCH} (${_datapar_arch_flags_string})"
+  )
 endif()

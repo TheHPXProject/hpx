@@ -102,8 +102,8 @@ set(execution_headers
 )
 
 set(execution_sources
-    execution_parameter_callbacks.cpp polymorphic_executor.cpp run_loop.cpp
-    task_size_chunk_size_defaults.cpp
+    datapar_version.cpp execution_parameter_callbacks.cpp
+    polymorphic_executor.cpp run_loop.cpp task_size_chunk_size_defaults.cpp
 )
 
 # cmake-format: off

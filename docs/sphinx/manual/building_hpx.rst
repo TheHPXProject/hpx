@@ -214,6 +214,17 @@ used CMake options.
    algorithms. It runs each operation on a pack as a loop over the lanes, so the data-parallel
    algorithms are usually slower with it than with the ``seq`` and ``par`` policies.
 
+.. option:: HPX_WITH_DATAPAR_ARCH
+
+   Select the instruction set |hpx| and the code using it are compiled for, and with it the width
+   of the native vector packs (``simd`` and ``par_simd``) of every data-parallel backend. Possible
+   values are ``SSE2``, ``SSE4.2``, ``AVX``, ``AVX2``, ``AVX512`` (x86-64) and ``native`` (GCC and
+   Clang only, ``-march=native``, also for other architectures). Empty (the default) leaves the
+   compiler's default. The flags (``/arch:...`` with MSVC, ``-m...`` with GCC and Clang) are
+   public: targets linking to |hpx| are compiled with them as well, since the pack widths have to
+   agree between |hpx| and its users. ``fixed_size_simd<N>`` isn't limited by the instruction set:
+   its packs may be wider than a register.
+
 .. option:: HPX_WITH_EXAMPLES
 
    Build examples.
