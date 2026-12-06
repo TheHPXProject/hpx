@@ -62,8 +62,7 @@ namespace hpx::parallel::detail {
             std::size_t const pos = util::const_loop_find_n<ExPolicy>(
                 part_begin, part_count, [&pred_projected](auto const& t) {
                     using hpx::get;
-                    return hpx::parallel::traits::find_first_of(
-                        pred_projected(get<0>(t), get<1>(t)));
+                    return pred_projected(get<0>(t), get<1>(t));
                 });
             if (pos != part_count)
                 tok.cancel(base_idx + pos);
