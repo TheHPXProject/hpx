@@ -253,6 +253,15 @@ namespace hpx::threads::detail {
 
         background_work_exec_time bg_work_exec_time_init(counters);
 
+        // hpx.max_busy_poll_time in nanoseconds (0 for never; up to 1000 s,
+        // far beyond any useful value); a busy worker reads the clock every
+        // 8 threads it ran and does background work once that much time
+        // passed since it last did from here
+        std::int64_t const busy_poll_ns = static_cast<std::int64_t>(
+            (std::min) (params.max_busy_poll_time_, 1e9) * 1000.0);
+        std::int64_t last_busy_poll_ns = 0;
+        std::int64_t busy_poll_checked = 0;
+
 #ifdef HPX_HAVE_THREAD_IDLE_RATES
         idle_collect_rate idle_rate(counters.tfunc_time_, counters.exec_time_);
         auto tfunc_time_collector = hpx::experimental::scope_exit(
@@ -769,9 +778,27 @@ namespace hpx::threads::detail {
                 break;
             }
 
-            if (busy_loop_count > params.max_busy_loop_count_)
+            bool busy_poll_due = busy_loop_count > params.max_busy_loop_count_;
+            if (!busy_poll_due && busy_poll_ns > 0 &&
+                busy_loop_count != busy_poll_checked &&
+                (busy_loop_count & 7) == 0)
+            {
+                busy_poll_checked = busy_loop_count;
+                std::int64_t const now =
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch())
+                        .count();
+                if (now - last_busy_poll_ns >= busy_poll_ns)
+                {
+                    busy_poll_due = true;
+                    last_busy_poll_ns = now;
+                }
+            }
+
+            if (busy_poll_due)
             {
                 busy_loop_count = 0;
+                busy_poll_checked = 0;
 
                 if (do_background_work)
                 {

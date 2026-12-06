@@ -189,6 +189,7 @@ The |hpx| configuration section
    max_idle_loop_count = ${HPX_MAX_IDLE_LOOP_COUNT:<hpx_idle_loop_count_max>}
    max_busy_loop_count = ${HPX_MAX_BUSY_LOOP_COUNT:<hpx_busy_loop_count_max>}
    fast_idle_cap_time = ${HPX_FAST_IDLE_CAP_TIME:0}
+   max_busy_poll_time = ${HPX_MAX_BUSY_POLL_TIME:0}
    max_idle_backoff_time = ${HPX_MAX_IDLE_BACKOFF_TIME:<hpx_idle_backoff_time_max>}
    min_idle_backoff_time = ${HPX_MIN_IDLE_BACKOFF_TIME:<hpx_idle_backoff_time_min>}
    idle_backoff_steal_check_interval = ${HPX_IDLE_BACKOFF_STEAL_CHECK_INTERVAL:<hpx_idle_backoff_steal_check_interval>}
@@ -302,6 +303,13 @@ The |hpx| configuration section
        before it does background work in between, see
        :ref:`thread_scheduler_background_work`. By default this is defined by
        the preprocessor constant ``HPX_BUSY_LOOP_COUNT_MAX`` (``2000``).
+   * * ``hpx.max_busy_poll_time``
+     * This setting defines the time (in microseconds) after which a busy
+       worker thread also does background work, even if it has not run
+       ``hpx.max_busy_loop_count`` |hpx| threads since it last did. A busy
+       worker thread reads the clock once every 8 |hpx| threads it runs. The
+       default is ``0``, which turns this off; a negative value does the
+       same. See :ref:`thread_scheduler_background_work`.
    * * ``hpx.fast_idle_cap_time``
      * This setting caps, in fast idle mode, the time (in microseconds) an
        idle worker thread keeps polling the queues before its next idle

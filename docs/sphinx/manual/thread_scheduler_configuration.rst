@@ -124,9 +124,10 @@ grows by ``hpx.max_idle_loop_count / 1024`` with each iteration that did not
 find work to steal, so a worker thread goes to sleep after about 1024 such
 iterations.
 
-Every 2000 (``hpx.max_busy_loop_count``) |hpx| threads it runs, and when it is
-idle, a worker thread also does background work, such as polling the network
-(see :ref:`thread_scheduler_background_work`).
+Every 2000 (``hpx.max_busy_loop_count``) |hpx| threads it runs, optionally
+after a given time (``hpx.max_busy_poll_time``), and when it is idle, a worker
+thread also does background work, such as polling the network (see
+:ref:`thread_scheduler_background_work`).
 
 .. _thread_scheduler_pending_steal:
 
@@ -328,7 +329,8 @@ another worker thread has run it in the meantime.
 Background work
 ===============
 
-Settings: ``hpx.max_busy_loop_count``, ``hpx.max_background_threads``.
+Settings: ``hpx.max_busy_loop_count``, ``hpx.max_busy_poll_time``,
+``hpx.max_background_threads``.
 
 Worker threads with an index (within their thread pool) smaller than
 ``hpx.max_background_threads`` (default: all of them) do background work, such
@@ -338,6 +340,15 @@ is set (the default). They do it when they are idle, and every
 each thread pool separately. Thread pools created with their own background
 work function use all of their worker threads for it. Without networking, at
 most one worker thread per pool does the runtime's background work.
+
+When all worker threads of a locality are busy with short |hpx| threads, 2000
+threads can take milliseconds, and parcels that arrive in that time wait for
+the next background work. ``hpx.max_busy_poll_time`` (in microseconds, ``0``
+by default, which turns it off) bounds this wait: a busy worker thread reads
+the clock once every 8 |hpx| threads it runs and does background work if this
+much time passed since it last did so in its busy loop. Each background work
+call costs time even if no parcel arrived, so a smaller value gives faster
+replies but less time for the |hpx| threads.
 
 .. _thread_scheduler_recycling:
 
@@ -516,7 +527,8 @@ Which scheduler uses which setting
      * yes
      * yes (different batch sizes)
    * * ``hpx.max_idle_loop_count``, ``hpx.max_busy_loop_count``,
-       ``hpx.max_idle_backoff_time``, ``hpx.min_idle_backoff_time``,
+       ``hpx.max_busy_poll_time``, ``hpx.max_idle_backoff_time``,
+       ``hpx.min_idle_backoff_time``,
        ``hpx.idle_backoff_steal_check_interval``,
        ``hpx.max_background_threads``
      * yes

@@ -968,6 +968,12 @@ namespace hpx::threads {
         double const fast_idle_cap_time = (std::max) (0.0,
             hpx::util::get_entry_as<double>(
                 rtcfg_, "hpx.fast_idle_cap_time", 0.0));
+        // the time after which a busy worker also does background work, in
+        // microseconds; 0 (the default), a negative value or one that isn't a
+        // number: only every hpx.max_busy_loop_count threads
+        double const max_busy_poll_time = (std::max) (0.0,
+            hpx::util::get_entry_as<double>(
+                rtcfg_, "hpx.max_busy_poll_time", 0.0));
 
         std::size_t const numa_sensitive = hpx::util::get_entry_as<std::size_t>(
             rtcfg_, "hpx.numa_sensitive", 1);
@@ -1083,6 +1089,7 @@ namespace hpx::threads {
                 max_busy_loop_count);
             thread_pool_init.fast_idle_cap_time_ = idle_tuned_cap_time(
                 rtcfg_, fast_idle_cap_time, sched_type, num_threads_in_pool);
+            thread_pool_init.max_busy_poll_time_ = max_busy_poll_time;
 
             policies::thread_queue_init_parameters const thread_queue_init =
                 idle_tuned_parameters(
