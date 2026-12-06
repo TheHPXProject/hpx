@@ -78,7 +78,8 @@ namespace hpx::concurrent {
         {
         }
 
-        concurrent_unordered_set(concurrent_unordered_set&& other) noexcept
+        concurrent_unordered_set(concurrent_unordered_set&& other) noexcept(
+            std::is_nothrow_move_constructible_v<decltype(set_)>)
           : set_([&other] {
               std::lock_guard<hpx::util::spinlock> lock(other.mutex_);
               return HPX_MOVE(other.set_);

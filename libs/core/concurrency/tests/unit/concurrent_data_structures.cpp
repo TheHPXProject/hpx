@@ -16,6 +16,8 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -23,6 +25,8 @@ struct allocation_tracker
 {
     static inline int last_allocation_id = -1;
     static inline int allocation_count = 0;
+    static inline int expected_allocation_id = -1;
+    static inline int unexpected_allocation_count = 0;
 };
 
 template <typename T>
@@ -50,6 +54,8 @@ struct tracking_allocator : allocation_tracker
     {
         last_allocation_id = id;
         ++allocation_count;
+        if (expected_allocation_id != -1 && id != expected_allocation_id)
+            ++unexpected_allocation_count;
         return std::allocator<T>{}.allocate(count);
     }
 
@@ -235,6 +241,10 @@ void test_concurrent_unordered_map_allocator_construction()
     using allocator_type = tracking_allocator<std::pair<int const, int>>;
     using map_type = hpx::concurrent::concurrent_unordered_map<int, int,
         std::hash<int>, std::equal_to<int>, allocator_type>;
+    using underlying_type = std::unordered_map<int, int, std::hash<int>,
+        std::equal_to<int>, allocator_type>;
+    static_assert(std::is_nothrow_move_constructible_v<map_type> ==
+        std::is_nothrow_move_constructible_v<underlying_type>);
 
     map_type source(allocator_type{42});
     source.insert({7, 9});
@@ -244,9 +254,11 @@ void test_concurrent_unordered_map_allocator_construction()
     HPX_TEST_EQ(allocator_type::last_allocation_id, 42);
     HPX_TEST_EQ(static_cast<int>(copy.at(7).get()), 9);
 
-    int const allocations_before_move = allocator_type::allocation_count;
+    allocator_type::expected_allocation_id = 42;
+    allocator_type::unexpected_allocation_count = 0;
     map_type moved(std::move(source));
-    HPX_TEST_EQ(allocator_type::allocation_count, allocations_before_move);
+    allocator_type::expected_allocation_id = -1;
+    HPX_TEST_EQ(allocator_type::unexpected_allocation_count, 0);
     HPX_TEST_EQ(static_cast<int>(moved.at(7).get()), 9);
 }
 
@@ -370,6 +382,10 @@ void test_concurrent_unordered_set_allocator_construction()
     using allocator_type = tracking_allocator<int>;
     using set_type = hpx::concurrent::concurrent_unordered_set<int,
         std::hash<int>, std::equal_to<int>, allocator_type>;
+    using underlying_type = std::unordered_set<int, std::hash<int>,
+        std::equal_to<int>, allocator_type>;
+    static_assert(std::is_nothrow_move_constructible_v<set_type> ==
+        std::is_nothrow_move_constructible_v<underlying_type>);
 
     set_type source(allocator_type{42});
     source.insert(7);
@@ -379,9 +395,11 @@ void test_concurrent_unordered_set_allocator_construction()
     HPX_TEST_EQ(allocator_type::last_allocation_id, 42);
     HPX_TEST_EQ(copy.count(7), 1u);
 
-    int const allocations_before_move = allocator_type::allocation_count;
+    allocator_type::expected_allocation_id = 42;
+    allocator_type::unexpected_allocation_count = 0;
     set_type moved(std::move(source));
-    HPX_TEST_EQ(allocator_type::allocation_count, allocations_before_move);
+    allocator_type::expected_allocation_id = -1;
+    HPX_TEST_EQ(allocator_type::unexpected_allocation_count, 0);
     HPX_TEST_EQ(moved.count(7), 1u);
 }
 
