@@ -262,11 +262,8 @@ namespace hpx::threads::coroutines {
                         "could not allocate memory for stack");
                 }
 
-                if (has_reclaimable_stack_pages())
-                {
-                    posix::watermark_stack(
-                        m_stack, static_cast<std::size_t>(m_stack_size));
-                }
+                posix::watermark_stack(
+                    m_stack, static_cast<std::size_t>(m_stack_size));
 
                 [[maybe_unused]] int error = HPX_COROUTINE_MAKE_CONTEXT(
                     &m_ctx, m_stack, m_stack_size, funp_, this, nullptr);
@@ -425,7 +422,7 @@ namespace hpx::threads::coroutines {
                 if (direct_execution)
                     return;
 
-                if (m_stack && has_reclaimable_stack_pages())
+                if (m_stack)
                 {
                     if (posix::reset_stack(
                             m_stack, static_cast<std::size_t>(m_stack_size)))
@@ -494,18 +491,6 @@ namespace hpx::threads::coroutines {
 #endif
 
         private:
-            bool has_reclaimable_stack_pages() const noexcept
-            {
-#if defined(HPX_HAVE_THREAD_STACK_MMAP) && defined(_POSIX_MAPPED_FILES) &&     \
-    _POSIX_MAPPED_FILES > 0
-                // Recycling retains the top page of the stack.
-                return m_stack_size > 0 &&
-                    static_cast<std::size_t>(m_stack_size) / EXEC_PAGESIZE >= 2;
-#else
-                return false;
-#endif
-            }
-
             // declare m_stack_size first so we can use it to initialize m_stack
             std::ptrdiff_t m_stack_size;
             void* m_stack;
