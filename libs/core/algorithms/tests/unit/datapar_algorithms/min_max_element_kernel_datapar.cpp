@@ -95,6 +95,39 @@ static_assert(!min_max_kernel<seq_policy, int, std::less<>, hpx::identity,
 static_assert(!min_max_kernel<seq_policy, int, std::less<>, hpx::identity,
     int volatile*>);
 
+// a projection that accepts packs only when it isn't const, and a comparator
+// that can be called only when it isn't const: the kernel calls both through
+// const references, so the vectorpack policies take the scalar loop
+struct mutable_pack_projection
+{
+    template <typename T>
+        requires(std::is_arithmetic_v<T>)
+    T operator()(T const& x) const
+    {
+        return x;
+    }
+
+    template <typename T>
+        requires(!std::is_arithmetic_v<T>)
+    T operator()(T const& x)
+    {
+        return x;
+    }
+};
+
+struct mutable_less
+{
+    template <typename A, typename B>
+    auto operator()(A const& a, B const& b)
+    {
+        return a < b;
+    }
+};
+
+static_assert(!min_max_kernel<simd_policy, int, decltype(pack_less),
+    mutable_pack_projection>);
+static_assert(!min_max_kernel<par_simd_policy, int, mutable_less>);
+
 ///////////////////////////////////////////////////////////////////////////////
 template <typename T>
 using native_pack = hpx::parallel::traits::vector_pack_type_t<T, 0>;

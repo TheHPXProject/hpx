@@ -37,6 +37,32 @@ namespace hpx::parallel::detail {
             datapar_kernel_policy_t<ExPolicy>>::num_lanes;
 
     ///////////////////////////////////////////////////////////////////////////
+    // Whether datapar_min_max_element_kernel can call F as it does: through
+    // a const reference, with projected packs of type P (an accumulator as
+    // the second argument) and with projected elements of type PS.
+    template <typename F, typename P, typename PS>
+    concept datapar_min_max_comparator =
+        requires(F const& f, P const& v, P& acc, PS const& x) {
+            traits::choose(HPX_INVOKE(f, v, acc), v, acc);
+            traits::all_of(HPX_INVOKE(f, x, x));
+        };
+
+    // Whether datapar_min_max_element_kernel can call Proj and F as it does:
+    // Proj through a const reference with packs of types V and S (single
+    // elements), F with their results.
+    template <typename F, typename Proj, typename V, typename S>
+    concept datapar_min_max_callables =
+        requires(Proj const& proj, V const& v, S const& s) {
+            HPX_INVOKE(proj, v);
+            HPX_INVOKE(proj, s);
+        } &&
+        datapar_min_max_comparator<F,
+            std::decay_t<decltype(HPX_INVOKE(
+                std::declval<Proj const&>(), std::declval<V const&>()))>,
+            std::decay_t<decltype(HPX_INVOKE(
+                std::declval<Proj const&>(), std::declval<S const&>()))>>;
+
+    ///////////////////////////////////////////////////////////////////////////
     // Whether min_element, max_element and minmax_element called with
     // ExPolicy on a range of Iter take datapar_min_max_element_kernel: a
     // contiguous, non-volatile range of a vectorizable value type, and a
@@ -75,7 +101,8 @@ namespace hpx::parallel::detail {
                                            std::decay_t<ExPolicy>>)
                     {
                         return datapar_pack_predicate<F, Proj, Proj, V, V> &&
-                            datapar_lane_predicate<F, Proj, Proj, S, S>;
+                            datapar_lane_predicate<F, Proj, Proj, S, S> &&
+                            datapar_min_max_callables<F, Proj, V, S>;
                     }
                 }
             }
