@@ -354,10 +354,12 @@ void test_mappings_to_simd()
     static_assert(std::is_same_v<
         std::decay_t<decltype(hpx::execution::experimental::to_simd(unseq))>,
         simd_policy>);
+    // par_unseq keeps its executor (a shared_suspending_fork_join_executor
+    // with HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=ON)
     static_assert(std::is_same_v<
         std::decay_t<decltype(hpx::execution::experimental::to_simd(
             par_unseq))>,
-        par_simd_policy>);
+        std::decay_t<decltype(par_simd.on(par_unseq.executor()))>>);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

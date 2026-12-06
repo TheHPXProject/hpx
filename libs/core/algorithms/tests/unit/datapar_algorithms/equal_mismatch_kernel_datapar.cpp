@@ -67,13 +67,18 @@ static_assert(!kernel<seq_policy, int>);
 static_assert(!kernel<par_policy, double>);
 #endif
 
-// the policies whose kernels the others run
+// the policies whose kernels the others run; par and par_unseq keep their
+// executor (a shared_suspending_fork_join_executor with
+// HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=ON)
+using par_kernel_policy = std::decay_t<decltype(hpx::execution::par_simd.on(
+    hpx::execution::par.executor()))>;
+
 static_assert(
     std::is_same_v<detail::datapar_kernel_policy_t<seq_policy>, simd_policy>);
 static_assert(std::is_same_v<detail::datapar_kernel_policy_t<par_policy>,
-    par_simd_policy>);
+    par_kernel_policy>);
 static_assert(std::is_same_v<detail::datapar_kernel_policy_t<par_unseq_policy>,
-    par_simd_policy>);
+    par_kernel_policy>);
 static_assert(
     std::is_same_v<detail::datapar_kernel_policy_t<simd_policy>, simd_policy>);
 
