@@ -185,6 +185,12 @@ namespace hpx::datapar::experimental {
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     class simd
     {
+        // the vectorizable types of the Parallelism TS: the arithmetic types
+        // except bool (as with the other backends)
+        static_assert(std::is_arithmetic_v<T> &&
+                !std::is_same_v<std::remove_cv_t<T>, bool>,
+            "simd<T>: T must be an arithmetic type other than bool");
+
     private:
         using Vector = std::array<T, simd_size<T, Abi>::value>;
         Vector vec;

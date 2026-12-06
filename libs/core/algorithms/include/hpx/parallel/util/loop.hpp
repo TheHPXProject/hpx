@@ -1417,6 +1417,57 @@ namespace hpx::parallel::util {
     }
 #endif
 
+    // As loop_idx_n, for the algorithms that only read the elements: the
+    // vectorpack loops don't store the packs back.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    struct const_loop_idx_n_t final
+      : hpx::detail::tag_dispatch<const_loop_idx_n_t<ExPolicy>,
+            hpx::detail::no_base>
+    {
+        template <typename Iter, typename F>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Iter invoke_default(
+            std::size_t base_idx, Iter it, std::size_t count, F&& f)
+        {
+            using cat = std::iterator_traits<Iter>::iterator_category;
+            return detail::loop_idx_n<cat>::call(
+                base_idx, it, count, HPX_FORWARD(F, f));
+        }
+
+        template <typename Iter, typename CancelToken, typename F>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Iter invoke_default(
+            std::size_t base_idx, Iter it, std::size_t count, CancelToken& tok,
+            F&& f)
+        {
+            using cat = std::iterator_traits<Iter>::iterator_category;
+            return detail::loop_idx_n<cat>::call(
+                base_idx, it, count, tok, HPX_FORWARD(F, f));
+        }
+    };
+
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    inline constexpr const_loop_idx_n_t<ExPolicy> const_loop_idx_n =
+        const_loop_idx_n_t<ExPolicy>{};
+#else
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename F>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr decltype(auto) const_loop_idx_n(
+        std::size_t base_idx, Iter it, std::size_t count, F&& f)
+    {
+        return hpx::parallel::util::const_loop_idx_n_t<ExPolicy>{}(
+            base_idx, it, count, HPX_FORWARD(F, f));
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename CancelToken, typename F>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr decltype(auto) const_loop_idx_n(
+        std::size_t base_idx, Iter it, std::size_t count, CancelToken& tok,
+        F&& f)
+    {
+        return hpx::parallel::util::const_loop_idx_n_t<ExPolicy>{}(
+            base_idx, it, count, tok, HPX_FORWARD(F, f));
+    }
+#endif
+
     ///////////////////////////////////////////////////////////////////////////
     namespace detail {
 
