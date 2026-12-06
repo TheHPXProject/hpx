@@ -465,4 +465,25 @@ namespace hpx::parallel::util {
         return hpx::parallel::util::detail::unseq_loop_idx_n::call(
             base_idx, it, count, tok, HPX_FORWARD(F, f));
     }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename F>
+        requires(hpx::is_unsequenced_execution_policy_v<ExPolicy>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr Iter hpx_invoke(
+        hpx::parallel::util::const_loop_idx_n_t<ExPolicy>, std::size_t base_idx,
+        Iter HPX_RESTRICT it, std::size_t count, F&& f)
+    {
+        return hpx::parallel::util::detail::unseq_loop_idx_n::call(
+            base_idx, it, count, HPX_FORWARD(F, f));
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename CancelToken, typename F>
+        requires(hpx::is_unsequenced_execution_policy_v<ExPolicy>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr Iter hpx_invoke(
+        hpx::parallel::util::const_loop_idx_n_t<ExPolicy>, std::size_t base_idx,
+        Iter HPX_RESTRICT it, std::size_t count, CancelToken& tok, F&& f)
+    {
+        return hpx::parallel::util::detail::unseq_loop_idx_n::call(
+            base_idx, it, count, tok, HPX_FORWARD(F, f));
+    }
 }    // namespace hpx::parallel::util

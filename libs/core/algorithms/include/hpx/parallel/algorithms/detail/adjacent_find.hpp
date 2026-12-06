@@ -49,8 +49,8 @@ namespace hpx::parallel::detail {
             ZipIter part_begin, std::size_t part_count, Token& tok,
             PredProj&& pred_projected)
         {
-            util::loop_idx_n<ExPolicy>(base_idx, part_begin, part_count, tok,
-                [&pred_projected, &tok](auto t, std::size_t i) {
+            util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
+                tok, [&pred_projected, &tok](auto t, std::size_t i) {
                     using hpx::get;
                     if (pred_projected(get<0>(t), get<1>(t)))
                         tok.cancel(i);

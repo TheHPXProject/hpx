@@ -44,19 +44,25 @@ namespace hpx::parallel::util {
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Begin call(
                 Begin first, End last, F&& f)
             {
-                constexpr bool is_contiguous =
-                    hpx::traits::is_contiguous_iterator_v<Begin>;
+                constexpr bool is_loadable = iterator_datapar_loadable_v<Begin>;
                 constexpr bool datapar_compatible =
                     iterator_datapar_compatible_v<Begin>;
 
-                if constexpr (is_contiguous && datapar_compatible && N != 1)
+                if constexpr (is_loadable && datapar_compatible && N != 1)
                 {
-                    while (first != last && !is_pack_aligned<V>(first))
+                    using step = datapar_loop_step<Begin, N, IsConst>;
+                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
+
+                    // at most size - 1 single elements reach the alignment
+                    // of a pack, zipped ranges that are aligned differently
+                    // never reach it
+                    for (std::size_t i = 1;
+                        i < size && first != last && !is_pack_aligned<V>(first);
+                        ++i)
                     {
-                        datapar_loop_step<Begin, N, IsConst>::call1(f, first);
+                        step::call1(f, first);
                     }
 
-                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
                     End lastV = first;
 
                     // at least `size` elements remain
@@ -65,9 +71,20 @@ namespace hpx::parallel::util {
                         lastV = last - (size - 1);
                     }
 
-                    while (first < lastV)
+                    // (first may be last here, which can't be dereferenced)
+                    if (first < lastV && is_pack_aligned<V>(first))
                     {
-                        datapar_loop_step<Begin, N, IsConst>::callv(f, first);
+                        while (first < lastV)
+                        {
+                            step::callv(f, first);
+                        }
+                    }
+                    else
+                    {
+                        while (first < lastV)
+                        {
+                            step::callu(f, first);
+                        }
                     }
                 }
                 else if constexpr (datapar_compatible && N != 1)
@@ -123,22 +140,29 @@ namespace hpx::parallel::util {
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Begin call(
                 Begin first, End last, Pred&& pred)
             {
+                constexpr bool is_loadable = iterator_datapar_loadable_v<Begin>;
                 constexpr bool datapar_compatible =
                     iterator_datapar_compatible_v<Begin>;
 
-                if constexpr (datapar_compatible && N != 1)
+                if constexpr (is_loadable && datapar_compatible && N != 1)
                 {
-                    while (first != last && !is_pack_aligned<V>(first))
+                    using step = datapar_loop_pred_step<Begin, N>;
+                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
+
+                    // at most size - 1 single elements reach the alignment
+                    // of a pack, zipped ranges that are aligned differently
+                    // never reach it
+                    for (std::size_t i = 1;
+                        i < size && first != last && !is_pack_aligned<V>(first);
+                        ++i)
                     {
-                        if (datapar_loop_pred_step<Begin, N>::call1(
-                                pred, first) != -1)
+                        if (step::call1(pred, first) != -1)
                         {
                             return first;
                         }
                         ++first;
                     }
 
-                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
                     End lastV = first;
 
                     // at least `size` elements remain
@@ -147,10 +171,12 @@ namespace hpx::parallel::util {
                         lastV = last - (size - 1);
                     }
 
+                    bool const aligned =
+                        first < lastV && is_pack_aligned<V>(first);
                     while (first < lastV)
                     {
-                        int offset = datapar_loop_pred_step<Begin, N>::callv(
-                            pred, first);
+                        int const offset = aligned ? step::callv(pred, first) :
+                                                     step::callu(pred, first);
                         if (offset != -1)
                         {
                             std::advance(first, offset);
@@ -185,19 +211,25 @@ namespace hpx::parallel::util {
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Begin call(
                 Begin first, End last, F&& f)
             {
-                constexpr bool is_contiguous =
-                    hpx::traits::is_contiguous_iterator_v<Begin>;
+                constexpr bool is_loadable = iterator_datapar_loadable_v<Begin>;
                 constexpr bool datapar_compatible =
                     iterator_datapar_compatible_v<Begin>;
 
-                if constexpr (is_contiguous && datapar_compatible && N != 1)
+                if constexpr (is_loadable && datapar_compatible && N != 1)
                 {
-                    while (first != last && !is_pack_aligned<V>(first))
+                    using step = datapar_loop_step_ind<Begin, N>;
+                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
+
+                    // at most size - 1 single elements reach the alignment
+                    // of a pack, zipped ranges that are aligned differently
+                    // never reach it
+                    for (std::size_t i = 1;
+                        i < size && first != last && !is_pack_aligned<V>(first);
+                        ++i)
                     {
-                        datapar_loop_step_ind<Begin, N>::call1(f, first);
+                        step::call1(f, first);
                     }
 
-                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
                     End lastV = first;
 
                     // at least `size` elements remain
@@ -206,9 +238,20 @@ namespace hpx::parallel::util {
                         lastV = last - (size - 1);
                     }
 
-                    while (first < lastV)
+                    // (first may be last here, which can't be dereferenced)
+                    if (first < lastV && is_pack_aligned<V>(first))
                     {
-                        datapar_loop_step_ind<Begin, N>::callv(f, first);
+                        while (first < lastV)
+                        {
+                            step::callv(f, first);
+                        }
+                    }
+                    else
+                    {
+                        while (first < lastV)
+                        {
+                            step::callu(f, first);
+                        }
                     }
                 }
                 else if constexpr (datapar_compatible && N != 1)
@@ -318,24 +361,42 @@ namespace hpx::parallel::util {
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr InIter call(
                 InIter first, std::size_t count, F&& f)
             {
-                constexpr bool is_contiguous =
-                    hpx::traits::is_contiguous_iterator_v<InIter>;
+                constexpr bool is_loadable =
+                    iterator_datapar_loadable_v<InIter>;
                 constexpr bool datapar_compatible =
                     iterator_datapar_compatible_v<InIter>;
 
                 std::size_t len = count;
-                if constexpr (is_contiguous && datapar_compatible && N != 1)
+                if constexpr (is_loadable && datapar_compatible && N != 1)
                 {
-                    for (/* */; len != 0 && !detail::is_pack_aligned<V>(first);
-                        --len)
+                    using step = datapar_loop_step<InIter, N, IsConst>;
+                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
+
+                    // at most size - 1 single elements reach the alignment
+                    // of a pack, zipped ranges that are aligned differently
+                    // never reach it
+                    for (std::size_t i = 1; i < size && len != 0 &&
+                        !detail::is_pack_aligned<V>(first);
+                        (void) ++i, --len)
                     {
-                        datapar_loop_step<InIter, N, IsConst>::call1(f, first);
+                        step::call1(f, first);
                     }
 
-                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
-                    for (/* */; len >= size; len -= size)
+                    // (first may be the end here, which can't be
+                    // dereferenced)
+                    if (len >= size && detail::is_pack_aligned<V>(first))
                     {
-                        datapar_loop_step<InIter, N, IsConst>::callv(f, first);
+                        for (/* */; len >= size; len -= size)
+                        {
+                            step::callv(f, first);
+                        }
+                    }
+                    else
+                    {
+                        for (/* */; len >= size; len -= size)
+                        {
+                            step::callu(f, first);
+                        }
                     }
                 }
                 else if constexpr (datapar_compatible && N != 1)
@@ -423,24 +484,42 @@ namespace hpx::parallel::util {
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr InIter call(
                 InIter first, std::size_t count, F&& f)
             {
-                constexpr bool is_contiguous =
-                    hpx::traits::is_contiguous_iterator_v<InIter>;
+                constexpr bool is_loadable =
+                    iterator_datapar_loadable_v<InIter>;
                 constexpr bool datapar_compatible =
                     iterator_datapar_compatible_v<InIter>;
 
                 std::size_t len = count;
-                if constexpr (is_contiguous && datapar_compatible && N != 1)
+                if constexpr (is_loadable && datapar_compatible && N != 1)
                 {
-                    for (/* */; len != 0 && !detail::is_pack_aligned<V>(first);
-                        --len)
+                    using step = datapar_loop_step_ind<InIter, N>;
+                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
+
+                    // at most size - 1 single elements reach the alignment
+                    // of a pack, zipped ranges that are aligned differently
+                    // never reach it
+                    for (std::size_t i = 1; i < size && len != 0 &&
+                        !detail::is_pack_aligned<V>(first);
+                        (void) ++i, --len)
                     {
-                        datapar_loop_step_ind<InIter, N>::call1(f, first);
+                        step::call1(f, first);
                     }
 
-                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
-                    for (/* */; len >= size; len -= size)
+                    // (first may be the end here, which can't be
+                    // dereferenced)
+                    if (len >= size && detail::is_pack_aligned<V>(first))
                     {
-                        datapar_loop_step_ind<InIter, N>::callv(f, first);
+                        for (/* */; len >= size; len -= size)
+                        {
+                            step::callv(f, first);
+                        }
+                    }
+                    else
+                    {
+                        for (/* */; len >= size; len -= size)
+                        {
+                            step::callu(f, first);
+                        }
                     }
                 }
                 else if constexpr (datapar_compatible && N != 1)
@@ -462,7 +541,8 @@ namespace hpx::parallel::util {
         };
 
         ///////////////////////////////////////////////////////////////////////
-        HPX_CXX_CORE_EXPORT template <typename Iterator, std::size_t N>
+        HPX_CXX_CORE_EXPORT template <typename Iterator, std::size_t N,
+            bool IsConst = false>
         struct datapar_loop_idx_n
         {
             using iterator_type = std::decay_t<Iterator>;
@@ -474,24 +554,40 @@ namespace hpx::parallel::util {
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Iter call(
                 std::size_t base_idx, Iter it, std::size_t const count, F&& f)
             {
+                constexpr bool is_loadable = iterator_datapar_loadable_v<Iter>;
                 constexpr bool datapar_compatible =
                     iterator_datapar_compatible_v<Iter>;
 
                 std::size_t len = count;
-                if constexpr (datapar_compatible && N != 1)
+                if constexpr (is_loadable && datapar_compatible && N != 1)
                 {
-                    for (/* */; len != 0 && !detail::is_pack_aligned<V>(it);
-                        --len)
+                    using step = datapar_loop_idx_step<Iter, N, IsConst>;
+                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
+
+                    // at most size - 1 single elements reach the alignment
+                    // of a pack, zipped ranges that are aligned differently
+                    // never reach it
+                    for (std::size_t i = 1;
+                        i < size && len != 0 && !detail::is_pack_aligned<V>(it);
+                        (void) ++i, --len)
                     {
-                        datapar_loop_idx_step<Iter, N>::call1(f, it, base_idx);
+                        step::call1(f, it, base_idx);
                         ++it;
                         ++base_idx;
                     }
 
-                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
+                    bool const aligned =
+                        len >= size && detail::is_pack_aligned<V>(it);
                     for (/* */; len >= size; len -= size)
                     {
-                        datapar_loop_idx_step<Iter, N>::callv(f, it, base_idx);
+                        if (aligned)
+                        {
+                            step::callv(f, it, base_idx);
+                        }
+                        else
+                        {
+                            step::callu(f, it, base_idx);
+                        }
                         std::advance(it, size);
                         base_idx += size;
                     }
@@ -499,7 +595,8 @@ namespace hpx::parallel::util {
 
                 for (/* */; len != 0; --len)
                 {
-                    datapar_loop_idx_step<Iter, N>::call1(f, it, base_idx);
+                    datapar_loop_idx_step<Iter, N, IsConst>::call1(
+                        f, it, base_idx);
                     ++it;
                     ++base_idx;
                 }
@@ -729,6 +826,31 @@ namespace hpx::parallel::util {
             hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
         return hpx::parallel::util::detail::datapar_loop_idx_n<Iter,
             num_lanes>::call(base_idx, it, count, tok, HPX_FORWARD(F, f));
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename F>
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr Iter hpx_invoke(
+        hpx::parallel::util::const_loop_idx_n_t<ExPolicy>, std::size_t base_idx,
+        Iter it, std::size_t count, F&& f)
+    {
+        constexpr std::size_t num_lanes =
+            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
+        return hpx::parallel::util::detail::datapar_loop_idx_n<Iter, num_lanes,
+            true>::call(base_idx, it, count, HPX_FORWARD(F, f));
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename CancelToken, typename F>
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr Iter hpx_invoke(
+        hpx::parallel::util::const_loop_idx_n_t<ExPolicy>, std::size_t base_idx,
+        Iter it, std::size_t count, CancelToken& tok, F&& f)
+    {
+        constexpr std::size_t num_lanes =
+            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
+        return hpx::parallel::util::detail::datapar_loop_idx_n<Iter, num_lanes,
+            true>::call(base_idx, it, count, tok, HPX_FORWARD(F, f));
     }
 }    // namespace hpx::parallel::util
 

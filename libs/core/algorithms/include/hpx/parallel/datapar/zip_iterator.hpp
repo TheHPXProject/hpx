@@ -41,14 +41,6 @@ namespace hpx::parallel::util::detail {
             return call(it, hpx::util::make_index_pack_t<sizeof...(Iter)>());
         }
     };
-
-    ///////////////////////////////////////////////////////////////////////////
-    template <typename... Iter>
-    struct iterator_datapar_compatible_impl<hpx::util::zip_iterator<Iter...>>
-      : hpx::util::all_of<std::is_arithmetic<
-            typename std::iterator_traits<Iter>::value_type>...>
-    {
-    };
 }    // namespace hpx::parallel::util::detail
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -109,6 +101,8 @@ namespace hpx::parallel::traits {
     ///////////////////////////////////////////////////////////////////////////
     namespace detail {
 
+        // stores the packs of the zipped iterators that can be assigned to,
+        // skips the ones of iterators to const (input ranges)
         HPX_CXX_CORE_EXPORT template <typename Tuple, typename... Iter,
             std::size_t... Is>
         constexpr void aligned_pack(Tuple& value,
@@ -116,9 +110,16 @@ namespace hpx::parallel::traits {
             hpx::util::index_pack<Is...>)
         {
             auto const& t = iter.get_iterator_tuple();
-            (vector_pack_store<hpx::tuple_element_t<Is, Tuple>,
-                 typename std::iterator_traits<Iter>::value_type>::
-                    aligned(hpx::get<Is>(value), hpx::get<Is>(t)),
+            (
+                [&] {
+                    if constexpr (hpx::parallel::util::detail::is_lvalue_ref<
+                                      std::iter_reference_t<Iter>>::value)
+                    {
+                        vector_pack_store<hpx::tuple_element_t<Is, Tuple>,
+                            std::iter_value_t<Iter>>::
+                            aligned(hpx::get<Is>(value), hpx::get<Is>(t));
+                    }
+                }(),
                 ...);
         }
 
@@ -129,9 +130,16 @@ namespace hpx::parallel::traits {
             hpx::util::index_pack<Is...>)
         {
             auto const& t = iter.get_iterator_tuple();
-            (vector_pack_store<hpx::tuple_element_t<Is, Tuple>,
-                 typename std::iterator_traits<Iter>::value_type>::
-                    unaligned(hpx::get<Is>(value), hpx::get<Is>(t)),
+            (
+                [&] {
+                    if constexpr (hpx::parallel::util::detail::is_lvalue_ref<
+                                      std::iter_reference_t<Iter>>::value)
+                    {
+                        vector_pack_store<hpx::tuple_element_t<Is, Tuple>,
+                            std::iter_value_t<Iter>>::
+                            unaligned(hpx::get<Is>(value), hpx::get<Is>(t));
+                    }
+                }(),
                 ...);
         }
     }    // namespace detail
