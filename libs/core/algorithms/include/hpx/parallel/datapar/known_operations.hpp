@@ -154,14 +154,26 @@ namespace hpx::parallel::detail {
             HPX_INVOKE(pred, HPX_INVOKE(proj1, a), HPX_INVOKE(proj2, b)));
     };
 
+    // Whether Pred can be called with the results of Proj1 and Proj2 for
+    // packs of one lane of types S1 and S2 (the elements themselves, except
+    // for Vc), as the kernels call it at the ends of the ranges.
+    template <typename Pred, typename Proj1, typename Proj2, typename S1,
+        typename S2>
+    concept datapar_lane_predicate = requires(
+        Pred& pred, Proj1& proj1, Proj2& proj2, S1 const& a, S2 const& b) {
+        hpx::parallel::traits::all_of(
+            HPX_INVOKE(pred, HPX_INVOKE(proj1, a), HPX_INVOKE(proj2, b)));
+    };
+
     // The predicate the datapar kernels of the algorithms comparing two
     // ranges element by element (equal, mismatch, find_end, adjacent_find)
     // call with the packs of a zip_iterator of the ranges. A predicate known
     // to compare with == (with identity projections, on ranges of the same
     // value type) is replaced by hpx::parallel::detail::equal_to, which
     // compares packs lane-wise. Other predicates are called with the packs
-    // if they accept them (the single elements at the ends of the ranges are
-    // passed as they are), otherwise the kernels take the scalar loop.
+    // if they accept them and the packs of one lane the single elements at
+    // the ends of the ranges are passed as, otherwise the kernels take the
+    // scalar loop.
     // util::invoke_projected (adjacent_find) is unwrapped, its operator()
     // can't be checked.
     template <typename ZipIterator, typename Pred, typename Proj1,
@@ -185,9 +197,13 @@ namespace hpx::parallel::detail {
             datapar_equality_v<Pred, value_type1> &&
             datapar_identity_v<Proj1> && datapar_identity_v<Proj2>;
 
-        static constexpr bool accepts_packs = datapar_pack_predicate<Pred,
-            Proj1, Proj2, traits::vector_pack_type_t<value_type1>,
-            traits::vector_pack_type_t<value_type2>>;
+        static constexpr bool accepts_packs =
+            datapar_pack_predicate<Pred, Proj1, Proj2,
+                traits::vector_pack_type_t<value_type1>,
+                traits::vector_pack_type_t<value_type2>> &&
+            datapar_lane_predicate<Pred, Proj1, Proj2,
+                traits::vector_pack_type_t<value_type1, 1>,
+                traits::vector_pack_type_t<value_type2, 1>>;
     };
 
     template <typename Iter1, typename Iter2, typename Pred, typename Proj>
@@ -258,31 +274,23 @@ namespace hpx::parallel::detail {
             std::declval<ExPolicy>()))>;
 
     ///////////////////////////////////////////////////////////////////////////
-    // Whether equal and mismatch called with ExPolicy on ranges of Iter1 and
-    // Iter2 run the datapar kernels with datapar_kernel_policy_t<ExPolicy>,
-    // comparing with hpx::parallel::detail::equal_to instead of calling the
-    // predicate. This is the case for the policies other than the
-    // vectorpack ones (which take the kernels where
-    // datapar_zip_predicate_applies allows it) where the result can't differ
-    // from the scalar algorithm: contiguous, non-volatile ranges of the same
-    // vectorizable value type, a predicate known to compare with == and
-    // identity projections. Floating point qualifies: == gives the same
-    // answer per lane as per element (NaN is never equal, -0.0 equals +0.0),
-    // and these algorithms only report a position. The kernels must accept
-    // the zipped ranges (datapar_zip_predicate_applies then holds): an
-    // admitted call that doesn't run them would select the same overload
-    // again for the policies to_non_simd leaves unchanged.
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
-        typename Iter2, typename Pred, typename Proj1 = hpx::identity,
-        typename Proj2 = hpx::identity>
-    constexpr bool datapar_equality_applies() noexcept
+    // Whether comparing ranges of Iter1 and Iter2 with Pred (after Proj1 and
+    // Proj2) element by element can be done with packs compared lane-wise by
+    // hpx::parallel::detail::equal_to, with the same result: contiguous,
+    // non-volatile ranges of the same vectorizable value type, a predicate
+    // known to compare with == and identity projections. Floating point
+    // qualifies: == gives the same answer per lane as per element (NaN is
+    // never equal, -0.0 equals +0.0). The kernels must accept the zipped
+    // ranges (datapar_zip_predicate_applies then holds): an admitted call
+    // that doesn't run them would select the same overload again for the
+    // policies to_non_simd leaves unchanged.
+    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2, typename Pred,
+        typename Proj1 = hpx::identity, typename Proj2 = hpx::identity>
+    constexpr bool datapar_equality_ranges() noexcept
     {
         // (nested, since the hpx_invoke overloads of the chunks of a
         // partitioned call ask this for an index as Iter1 as well)
-        if constexpr (!hpx::is_vectorpack_execution_policy_v<
-                          std::decay_t<ExPolicy>> &&
-            datapar_policy_takes_kernel_v<ExPolicy> &&
-            hpx::traits::is_contiguous_iterator_v<Iter1> &&
+        if constexpr (hpx::traits::is_contiguous_iterator_v<Iter1> &&
             hpx::traits::is_contiguous_iterator_v<Iter2>)
         {
             using T = std::iter_value_t<Iter1>;
@@ -306,6 +314,23 @@ namespace hpx::parallel::detail {
             }
         }
         return false;
+    }
+
+    // Whether equal and mismatch called with ExPolicy on ranges of Iter1 and
+    // Iter2 run the datapar kernels with datapar_kernel_policy_t<ExPolicy>,
+    // comparing with hpx::parallel::detail::equal_to instead of calling the
+    // predicate. This is the case for the policies other than the vectorpack
+    // ones (which take the kernels where datapar_zip_predicate_applies allows
+    // it) where the result can't differ from the scalar algorithm
+    // (datapar_equality_ranges); these algorithms only report a position.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
+        typename Iter2, typename Pred, typename Proj1 = hpx::identity,
+        typename Proj2 = hpx::identity>
+    constexpr bool datapar_equality_applies() noexcept
+    {
+        return !hpx::is_vectorpack_execution_policy_v<std::decay_t<ExPolicy>> &&
+            datapar_policy_takes_kernel_v<ExPolicy> &&
+            datapar_equality_ranges<Iter1, Iter2, Pred, Proj1, Proj2>();
     }
 
     // The same for the zip_iterator the parallel algorithms partition.
