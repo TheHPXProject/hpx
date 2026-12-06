@@ -92,10 +92,11 @@ namespace {
     // number of workers of the default pool (the runtime's own, so that its
     // mode is the one the configuration gives)
     template <typename F>
-    void run(std::vector<std::string> options, std::size_t const workers, F&& f)
+    void run(
+        std::vector<std::string> options, std::string const& workers, F&& f)
     {
         options.insert(options.begin(), program);
-        options.push_back("--hpx:threads=" + std::to_string(workers));
+        options.push_back("--hpx:threads=" + workers);
         std::vector<char*> argv;
         for (std::string& option : options)
             argv.push_back(option.data());
@@ -107,6 +108,12 @@ namespace {
                         },
                         static_cast<int>(argv.size() - 1), argv.data()),
             0);
+    }
+
+    template <typename F>
+    void run(std::vector<std::string> options, std::size_t const workers, F&& f)
+    {
+        run(HPX_MOVE(options), std::to_string(workers), HPX_FORWARD(F, f));
     }
 
     std::string mode_option(std::uint32_t const mode)
@@ -319,49 +326,100 @@ namespace {
             std::chrono::duration<double>(clock::now() - start).count();
     }
 
-    // The workers of the default pool without a spin (a spin time of 1 us or
-    // less: they sleep at once, rule 7 of scheduling_policy).
-    std::size_t workers_without_spin()
+    // Which workers of the default pool have no spin (a spin time of 1 us or
+    // less: they sleep at once, rule 7 of scheduling_policy). The settings
+    // are atomics, so any thread may read them while the pool runs.
+    std::vector<bool> without_spin(
+        policies::scheduler_tuning_parameters const& parameters,
+        std::size_t const spin_id)
     {
-        auto const* const scheduler =
-            dynamic_cast<policies::local_priority_tuned_scheduler<> const*>(
-                hpx::resource::get_thread_pool("default").get_scheduler());
-        HPX_TEST(scheduler != nullptr);
-        if (scheduler == nullptr)
-            return 0;
-        auto const& parameters = scheduler->get_tuning_parameters();
-        std::size_t const spin_id =
-            parameters.find("hpx.min_idle_backoff_time");
-        HPX_TEST(spin_id != policies::scheduler_tuning_parameters::npos);
-        std::size_t without = 0;
-        for (std::size_t w = 0; w != parameters.num_workers() &&
-            spin_id != policies::scheduler_tuning_parameters::npos;
-            ++w)
-        {
-            if (parameters.get<float>(w, spin_id) <= 1.0f)
-                ++without;
-        }
+        std::vector<bool> without(parameters.num_workers());
+        for (std::size_t w = 0; w != without.size(); ++w)
+            without[w] = parameters.get<float>(w, spin_id) <= 1.0f;
         return without;
     }
 
+    // what the adaptive tuner did on the tasks of rate()
+    struct tuner_state
+    {
+        std::size_t workers = 0;
+        double rate = 0.0;
+        // without a spin at the end, and at every one of the samples of the
+        // run's second second (every 100 ms, about one update of the tuner
+        // each): those stayed asleep at once
+        std::size_t without_at_end = 0;
+        std::size_t without_throughout = 0;
+    };
+
     // The adaptive tuner in fast idle mode, from the given configuration, on
     // the tasks of rate(), where each idle period is on the path of the
-    // program: the rate, after printing it with the workers left without a
-    // spin.
-    double tuner_rate(std::vector<std::string> cfg, char const* what)
+    // program, on all cores (one worker per core): a worker that stops
+    // spinning there makes the program wait for its wake ups, which shows
+    // the more the more workers there are. Printed with what.
+    tuner_state observe_tuner(std::vector<std::string> cfg, char const* what)
     {
         cfg.push_back("--hpx:ini=hpx.scheduler_tuner=adaptive-spin");
         cfg.push_back(mode_option(fast_idle_mode));
-        double r = 0.0;
-        std::size_t without = 0;
-        run(cfg, cores(), [&] {
-            r = rate();
-            without = workers_without_spin();
+        tuner_state state;
+        run(cfg, "cores", [&] {
+            auto const* const scheduler =
+                dynamic_cast<policies::local_priority_tuned_scheduler<> const*>(
+                    hpx::resource::get_thread_pool("default").get_scheduler());
+            HPX_TEST(scheduler != nullptr);
+            if (scheduler == nullptr)
+                return;
+            auto const& parameters = scheduler->get_tuning_parameters();
+            std::size_t const spin_id =
+                parameters.find("hpx.min_idle_backoff_time");
+            HPX_TEST(spin_id != policies::scheduler_tuning_parameters::npos);
+            if (spin_id == policies::scheduler_tuning_parameters::npos)
+                return;
+            state.workers = parameters.num_workers();
+
+            // rate() warms up for 0.2 s and runs for 2 s: sample its second
+            // second from a thread of its own
+            std::vector<bool> throughout(state.workers, true);
+            std::thread sampler([&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1250));
+                for (int i = 0; i != 10; ++i)
+                {
+                    std::vector<bool> const now =
+                        without_spin(parameters, spin_id);
+                    for (std::size_t w = 0; w != state.workers; ++w)
+                        throughout[w] = throughout[w] && now[w];
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+            });
+            state.rate = rate();
+            sampler.join();
+            std::vector<bool> const end = without_spin(parameters, spin_id);
+            state.without_at_end = std::count(end.begin(), end.end(), true);
+            state.without_throughout =
+                std::count(throughout.begin(), throughout.end(), true);
         });
-        std::cout << what << ", " << cores() << " workers: " << r
-                  << " tasks/s, " << without << " workers without a spin"
+        std::cout << what << ", " << state.workers << " workers: " << state.rate
+                  << " tasks/s, " << state.without_at_end
+                  << " workers without a spin at the end, "
+                  << state.without_throughout << " throughout the last second"
                   << std::endl;
-        return r;
+        return state;
+    }
+
+    // At most half of the workers may stay without a spin through the last
+    // second; below 8 workers it isn't checked, since there a worker without a
+    // spin hardly costs the rate.
+    void check_tuner(tuner_state const& state, char const* what)
+    {
+        if (state.workers < 8)
+        {
+            std::cout << what << ": fewer than 8 workers, not checked"
+                      << std::endl;
+            return;
+        }
+        HPX_TEST_MSG(2 * state.without_throughout <= state.workers,
+            what +
+                std::string(": more than half of the workers stayed "
+                            "without a spin through the last second"));
     }
 }    // namespace
 
@@ -424,28 +482,21 @@ int main(int, char* argv[])
         });
 
     // 4: the adaptive tuner where each idle period is on the path of the
-    // program, from its defaults against the tool's file. A worker that stops
-    // spinning there makes the program wait for its wake ups; with the
-    // tool's file the tuner keeps every spin. On xeonw7 (32 workers) the
-    // defaults reached 0.44 to 0.9 of the rate from the tool's file, the
-    // earlier default spin_weight of 1 at most 0.08, with 31 of 32 workers
-    // left without a spin. Below 8 workers it isn't checked: there a worker
-    // without a spin hardly costs the rate.
+    // program, from the tool's file and from its defaults, on all cores. In
+    // its trap most workers stop spinning and stay so: their idle periods
+    // look long because they sleep, and the program waits for their wake
+    // ups. Out of it a worker that stops spinning comes back. So the check
+    // is the workers that stay without a spin through the last second, not
+    // the rate, which varies several times between runs and machines (the
+    // trap cost a factor of 12 at 32 workers on one machine and 1.1 on
+    // another). The rate is printed for information.
     std::cout << "4: the adaptive tuner, idle periods on the path" << std::endl;
-    double const from_file = tuner_rate(
-        {"--hpx:queuing=" + std::string(tuned), config}, "4: the tool's file");
-    double const from_defaults =
-        tuner_rate({"--hpx:queuing=" + std::string(tuned)}, "4: the defaults");
-    if (cores() < 8)
-    {
-        std::cout << "4: fewer than 8 workers, not checked" << std::endl;
-    }
-    else
-    {
-        HPX_TEST_MSG(5 * from_defaults >= from_file,
-            "4: the defaults reached less than a fifth of the rate from the "
-            "tool's file");
-    }
+    check_tuner(observe_tuner({"--hpx:queuing=" + std::string(tuned), config},
+                    "4: the tool's file"),
+        "4: the tool's file");
+    check_tuner(observe_tuner(
+                    {"--hpx:queuing=" + std::string(tuned)}, "4: the defaults"),
+        "4: the defaults");
 
     return hpx::util::report_errors();
 }

@@ -47,8 +47,9 @@ add_hpx_unit_test("tools.tuners" hpx_tune_idle_end_to_end)
 
 # The idle area's effect: the runtime started with the tool's file and files
 # written by hand, the default pool's mode, fast idle rounds and spin observed,
-# and the adaptive tuner from its defaults compared with the tool's file where
-# every idle period is on the path of the program:
+# and the adaptive tuner from the tool's file and from its defaults on all
+# cores where every idle period is on the path of the program, checked for
+# workers that stay without a spin:
 # tests.unit.tools.tuners.hpx_tune_idle_effect_end_to_end
 
 add_hpx_executable(
