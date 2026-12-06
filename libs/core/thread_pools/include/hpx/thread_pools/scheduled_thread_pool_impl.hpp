@@ -1981,11 +1981,18 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::get_scheduler_utilization()
         const
     {
+        // no worker runs before run() and after stop()
+        std::int64_t const count = thread_count_.load();
+        if (count == 0)
+        {
+            return 0;
+        }
+
         return (accumulate_projected(counter_data_.begin(), counter_data_.end(),
                     static_cast<std::int64_t>(0),
                     &scheduling_counter_data::tasks_active_) *
                    100) /
-            thread_count_.load();
+            count;
     }
 
     template <typename Scheduler>

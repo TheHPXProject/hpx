@@ -5,7 +5,7 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 set(tests bound_thread_yield create_background_thread fast_idle_cap
-          stop_background_thread
+          scheduler_utilization stop_background_thread
 )
 
 set(bound_thread_yield_PARAMETERS THREADS_PER_LOCALITY 4)
