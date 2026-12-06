@@ -38,7 +38,9 @@ namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
     // eve::wide's generator constructor passes the lane index at run time;
-    // set the lanes with compile-time indices instead
+    // set the lanes with compile-time indices instead (of a pack of zeros:
+    // GCC sees the lanes of an uninitialized pack read when it sets one of
+    // them with SVE, -Werror=uninitialized)
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Generator>
         requires(is_vector_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_generate(
@@ -47,7 +49,7 @@ namespace hpx::parallel::traits {
         using value_type = typename Vector::value_type;
         return []<std::size_t... I>(
                    Generator& g, std::index_sequence<I...>) constexpr {
-            Vector result;
+            Vector result(value_type{});
             (result.set(I,
                  static_cast<value_type>(
                      g(std::integral_constant<std::size_t, I>{}))),
