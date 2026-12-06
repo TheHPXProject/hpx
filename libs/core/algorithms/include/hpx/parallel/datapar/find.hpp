@@ -711,12 +711,16 @@ namespace hpx::parallel::detail {
                         return;
                     }
 
-                    // the packs of the needle elements have as many lanes as
-                    // v: native packs, or packs of one lane at the ends
+                    // the packs of the needle elements are of the kind of v:
+                    // those of the policy's lanes (native packs for 0), or
+                    // packs of one lane at the ends
                     constexpr std::size_t lanes =
                         traits::vector_pack_size_v<std::decay_t<decltype(v)>>;
-                    using V2 =
-                        traits::vector_pack_type_t<T2, lanes == 1 ? 1 : 0>;
+                    constexpr std::size_t policy_lanes =
+                        hpx::execution::policy_traits<
+                            std::decay_t<ExPolicy>>::num_lanes;
+                    using V2 = traits::vector_pack_type_t<T2,
+                        lanes == 1 ? 1 : policy_lanes>;
 
                     auto&& pv = HPX_INVOKE(proj1, v);
                     int match = -1;
