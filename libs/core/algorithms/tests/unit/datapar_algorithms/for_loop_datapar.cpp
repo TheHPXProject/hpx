@@ -10,11 +10,13 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <iostream>
 #include <numeric>
 #include <random>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -69,6 +71,36 @@ void test_for_loop_idx_async(ExPolicy&& p)
     HPX_TEST_EQ(count, c.size());
 }
 
+// the loop over integral bounds calls the function with packs of indices
+// (one index each only for the elements that don't fill a pack); the lanes
+// of the packs are those the backend gives the policy's lane count, which
+// may differ from it (SVE, for instance)
+template <typename ExPolicy>
+void test_for_loop_idx_lanes(ExPolicy&& policy)
+{
+    constexpr std::size_t expected_lanes = hpx::parallel::traits::
+        vector_pack_size_v<hpx::parallel::traits::vector_pack_type_t<int,
+            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes>>;
+
+    std::atomic<std::size_t> widest(0);
+    std::atomic<std::size_t> covered(0);
+
+    constexpr int size = 10007;
+    hpx::experimental::for_loop(
+        std::forward<ExPolicy>(policy), 0, size, [&](auto i) {
+            std::size_t const lanes = hpx::parallel::traits::size(i);
+            covered += lanes;
+            std::size_t current = widest.load();
+            while (lanes > current &&
+                !widest.compare_exchange_weak(current, lanes))
+            {
+            }
+        });
+
+    HPX_TEST_EQ(covered.load(), static_cast<std::size_t>(size));
+    HPX_TEST_EQ(widest.load(), expected_lanes);
+}
+
 void for_loop_test_idx()
 {
     using namespace hpx::execution;
@@ -84,6 +116,11 @@ void for_loop_test_idx()
 
     test_for_loop_idx_async(fixed_size_simd<4>(task));
     test_for_loop_idx_async(par_fixed_size_simd<4>(task));
+
+    test_for_loop_idx_lanes(simd);
+    test_for_loop_idx_lanes(par_simd);
+    test_for_loop_idx_lanes(fixed_size_simd<4>);
+    test_for_loop_idx_lanes(par_fixed_size_simd<4>);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
