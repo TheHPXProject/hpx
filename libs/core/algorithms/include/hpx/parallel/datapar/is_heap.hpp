@@ -138,15 +138,13 @@ namespace hpx::parallel::detail {
 
                         while (count >= static_cast<decltype(count)>(num_lanes))
                         {
-                            vector_type parent_vec{};
+                            // the parent of each lane (two lanes share one)
                             Iter const parent_first = first + (base_idx / 2);
-                            for (std::size_t e = 0; e != num_lanes / 2; ++e)
-                            {
-                                value_type const parent_val =
-                                    *(parent_first + e);
-                                traits::set(parent_vec, 2 * e, parent_val);
-                                traits::set(parent_vec, 2 * e + 1, parent_val);
-                            }
+                            auto const parent_vec =
+                                util::detail::make_vector_pack<vector_type,
+                                    value_type>([&](std::size_t e) {
+                                    return *(parent_first + e / 2);
+                                });
 
                             auto child_vec =
                                 traits::vector_pack_load<vector_type,
@@ -253,14 +251,13 @@ namespace hpx::parallel::detail {
                             return;
                         }
 
-                        vector_type parent_vec{};
+                        // the parent of each lane (two lanes share one)
                         Iter const parent_first = first + (base_idx / 2);
-                        for (std::size_t e = 0; e != num_lanes / 2; ++e)
-                        {
-                            value_type const parent_val = *(parent_first + e);
-                            traits::set(parent_vec, 2 * e, parent_val);
-                            traits::set(parent_vec, 2 * e + 1, parent_val);
-                        }
+                        auto const parent_vec =
+                            util::detail::make_vector_pack<vector_type,
+                                value_type>([&](std::size_t e) {
+                                return *(parent_first + e / 2);
+                            });
 
                         auto child_vec = traits::vector_pack_load<vector_type,
                             value_type>::unaligned(it);

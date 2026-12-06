@@ -89,4 +89,9 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND NOT TARGET eve::eve)
       hpx_error("Eve_ROOT not set")
     endif()
   endif()
+
+  # the EVE headers (kumi) break if windows.h defines min and max as macros
+  if(WIN32 AND NOT HPX_FIND_PACKAGE)
+    hpx_add_config_cond_define(NOMINMAX)
+  endif()
 endif()

@@ -40,6 +40,20 @@ void test_for_each()
     test_for_each_async(fixed_size_simd<2>(task), IteratorTag());
     test_for_each_async(par_fixed_size_simd<2>(task), IteratorTag());
 #endif
+
+#if defined(HPX_HAVE_DATAPAR_EVE) ||                                           \
+    defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
+    // packs that may be wider than the native one (EVE needs power-of-two
+    // widths); 32 lanes span more than one register with SSE2, AVX2 and
+    // AVX-512
+    test_for_each(fixed_size_simd<8>, IteratorTag());
+    test_for_each(par_fixed_size_simd<16>, IteratorTag());
+    test_for_each(fixed_size_simd<32>, IteratorTag());
+    test_for_each(par_fixed_size_simd<32>, IteratorTag());
+
+    test_for_each_async(fixed_size_simd<32>(task), IteratorTag());
+    test_for_each_async(par_fixed_size_simd<32>(task), IteratorTag());
+#endif
 }
 
 void for_each_test()

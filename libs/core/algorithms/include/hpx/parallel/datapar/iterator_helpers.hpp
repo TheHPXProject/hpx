@@ -188,6 +188,27 @@ namespace hpx::parallel::util::detail {
         iterator_datapar_loadable<Iter>::value;
 
     ///////////////////////////////////////////////////////////////////////////
+    // Makes a pack of the values gen(0), gen(1), ... (in this order): they go
+    // to an array, which is then loaded as a whole. That is cheaper than
+    // setting the lanes one by one (traits::set), and it avoids a code
+    // generation bug of MSVC 19.52 (/O2 with /arch:AVX2 or /arch:AVX512), which
+    // keeps only the last of the lanes EVE's wide::set sets one after the other.
+    HPX_CXX_CORE_EXPORT template <typename V, typename T, typename Gen>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr V make_vector_pack(Gen&& gen)
+    {
+        constexpr std::size_t size = traits::vector_pack_size_v<V>;
+
+        T values[size];
+        for (std::size_t e = 0; e != size; ++e)
+        {
+            values[e] = static_cast<T>(gen(e));
+        }
+
+        T const* data = &values[0];
+        return traits::vector_pack_load<V, T>::unaligned(data);
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Iter, std::size_t N,
         bool IsConst = false, typename Enable = void>
     struct datapar_loop_step
@@ -268,9 +289,11 @@ namespace hpx::parallel::util::detail {
 
             Iter it1 = it;
 
-            V tmp;
-            for (std::size_t e = 0; e != size; (void) ++it1, ++e)
-                traits::set(tmp, e, *it1);
+            V tmp = make_vector_pack<V, value_type>([&](std::size_t) {
+                value_type value = *it1;
+                ++it1;
+                return value;
+            });
 
             if constexpr (IsConst)
             {
@@ -313,9 +336,8 @@ namespace hpx::parallel::util::detail {
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void callv(F&& f, I& i)
         {
             constexpr auto size = traits::vector_pack_size_v<V>;
-            V tmp;
-            for (std::size_t e = 0; e != size; ++e)
-                traits::set(tmp, e, static_cast<I>(i + e));
+            V tmp = make_vector_pack<V, I>(
+                [&](std::size_t e) { return static_cast<I>(i + e); });
             HPX_INVOKE(f, tmp);
             i += size;
         }
@@ -442,9 +464,11 @@ namespace hpx::parallel::util::detail {
 
             Iter it1 = it;
 
-            V tmp;
-            for (std::size_t e = 0; e != size; (void) ++it1, ++e)
-                traits::set(tmp, e, *it1);
+            V tmp = make_vector_pack<V, value_type>([&](std::size_t) {
+                value_type value = *it1;
+                ++it1;
+                return value;
+            });
 
             HPX_INVOKE(f, tmp);
 
