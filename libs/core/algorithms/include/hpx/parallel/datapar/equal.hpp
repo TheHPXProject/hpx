@@ -35,21 +35,18 @@ namespace hpx::parallel::detail {
         HPX_HOST_DEVICE HPX_FORCEINLINE static void call(
             ZipIterator it, std::size_t part_count, Token& tok, F&& f)
         {
-            bool cancelled = false;
-            util::const_loop_n<ExPolicy>(it, part_count, tok,
-                [&f, &cancelled](auto const& curr) mutable -> void {
-                    if (!cancelled)
-                    {
-                        auto t = *curr;
-                        if (!hpx::parallel::traits::all_of(
-                                HPX_INVOKE(f, hpx::get<0>(t), hpx::get<1>(t))))
-                        {
-                            cancelled = true;
-                        }
-                    }
-                });
-            if (cancelled)
+            if (tok.was_cancelled())
+                return;
+
+            // stops at the first mismatch
+            if (util::const_loop_find_n<ExPolicy>(
+                    it, part_count, [&f](auto const& t) {
+                        return hpx::parallel::traits::find_first_not_of(
+                            HPX_INVOKE(f, hpx::get<0>(t), hpx::get<1>(t)));
+                    }) != part_count)
+            {
                 tok.cancel();
+            }
         }
 
         template <typename InIter1, typename InIter2, typename F>
@@ -129,23 +126,19 @@ namespace hpx::parallel::detail {
             std::size_t part_count, Token& tok, F&& f, Proj1&& proj1,
             Proj2&& proj2)
         {
-            bool cancelled = false;
-            util::const_loop_n<ExPolicy>(it, part_count, tok,
-                [&f, &proj1, &proj2, &cancelled](
-                    auto const& curr) mutable -> void {
-                    if (!cancelled)
-                    {
-                        auto t = *curr;
-                        if (!hpx::parallel::traits::all_of(hpx::invoke(f,
-                                hpx::invoke(proj1, hpx::get<0>(t)),
-                                hpx::invoke(proj2, hpx::get<1>(t)))))
-                        {
-                            cancelled = true;
-                        }
-                    }
-                });
-            if (cancelled)
+            if (tok.was_cancelled())
+                return;
+
+            // stops at the first mismatch
+            if (util::const_loop_find_n<ExPolicy>(
+                    it, part_count, [&f, &proj1, &proj2](auto const& t) {
+                        return hpx::parallel::traits::find_first_not_of(
+                            hpx::invoke(f, hpx::invoke(proj1, hpx::get<0>(t)),
+                                hpx::invoke(proj2, hpx::get<1>(t))));
+                    }) != part_count)
+            {
                 tok.cancel();
+            }
         }
 
         template <typename InIter1, typename Sent1, typename InIter2,

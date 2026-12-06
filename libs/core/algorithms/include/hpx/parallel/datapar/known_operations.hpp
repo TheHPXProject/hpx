@@ -268,7 +268,10 @@ namespace hpx::parallel::detail {
     // vectorizable value type, a predicate known to compare with == and
     // identity projections. Floating point qualifies: == gives the same
     // answer per lane as per element (NaN is never equal, -0.0 equals +0.0),
-    // and these algorithms only report a position.
+    // and these algorithms only report a position. The kernels must accept
+    // the zipped ranges (datapar_zip_predicate_applies then holds): an
+    // admitted call that doesn't run them would select the same overload
+    // again for the policies to_non_simd leaves unchanged.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Iter2, typename Pred, typename Proj1 = hpx::identity,
         typename Proj2 = hpx::identity>
@@ -283,8 +286,10 @@ namespace hpx::parallel::detail {
             hpx::traits::is_contiguous_iterator_v<Iter2>)
         {
             using T = std::iter_value_t<Iter1>;
-            if constexpr (!std::is_volatile_v<std::remove_reference_t<
-                              std::iter_reference_t<Iter1>>> &&
+            if constexpr (util::detail::iterator_datapar_compatible_v<
+                              hpx::util::zip_iterator<Iter1, Iter2>> &&
+                !std::is_volatile_v<
+                    std::remove_reference_t<std::iter_reference_t<Iter1>>> &&
                 !std::is_volatile_v<
                     std::remove_reference_t<std::iter_reference_t<Iter2>>> &&
                 std::is_same_v<T, std::iter_value_t<Iter2>> &&
