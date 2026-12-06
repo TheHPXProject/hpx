@@ -2232,10 +2232,6 @@ if(WIN32)
       -Gw PUBLIC CONFIGURATIONS Release RelWithDebInfo MinSizeRel
     )
     hpx_add_target_compile_option(-Zo PUBLIC CONFIGURATIONS RelWithDebInfo)
-    if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
-      hpx_add_target_compile_option(-std:c++latest PUBLIC)
-      hpx_add_config_cond_define(_HAS_AUTO_PTR_ETC 1)
-    endif()
 
     # Exceptions
     hpx_add_target_compile_option(-EHsc)
@@ -2363,18 +2359,6 @@ if(HPX_WITH_COMPILER_WARNINGS)
     # is illegal in the current source character set
     hpx_add_compile_flag(-wd4828)
 
-    if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
-      # unary minus operator applied to unsigned type, result still unsigned
-      hpx_add_compile_flag(-wd4146)
-
-      # '<=': signed/unsigned mismatch
-      hpx_add_compile_flag(-wd4018)
-
-      # 'return': conversion from 'short' to 'Vc_1::schar', possible loss of
-      # data
-      hpx_add_compile_flag(-wd4244)
-    endif()
-
     # when compiling with modules enabled, the following warning can't be
     # disabled inline
     if(HPX_WITH_CXX_MODULES)
@@ -2433,12 +2417,7 @@ if(HPX_WITH_COMPILER_WARNINGS)
       hpx_add_compile_flag_if_available(-Wcast-align)
     endif()
 
-    # False positive when build with Vc and Clang
-    if(NOT (("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
-            AND "${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang")
-    )
-      hpx_add_compile_flag_if_available(-Werror=trampolines)
-    endif()
+    hpx_add_compile_flag_if_available(-Werror=trampolines)
     hpx_add_compile_flag_if_available(-Werror=parentheses)
     hpx_add_compile_flag_if_available(-Werror=reorder)
     hpx_add_compile_flag_if_available(-Werror=return-type)
@@ -2493,13 +2472,8 @@ else()
     hpx_add_compile_flag_if_available(-Wno-maybe-uninitialized)
   endif()
 
-  # False positive when building with Vc and Clang
-  if(NOT (("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
-          AND "${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang")
-  )
-    # Silence warning about __sync_fetch_and_nand changing semantics
-    hpx_add_compile_flag_if_available(-Wno-sync-nand)
-  endif()
+  # Silence warning about __sync_fetch_and_nand changing semantics
+  hpx_add_compile_flag_if_available(-Wno-sync-nand)
 
   # Silence warnings about deleting polymorphic objects with non-virtual dtors.
   # These come from within Boost.

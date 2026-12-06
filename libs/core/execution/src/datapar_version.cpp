@@ -32,12 +32,6 @@ namespace hpx::execution::detail {
 #else
             return "EVE";
 #endif
-#elif defined(HPX_HAVE_DATAPAR_VC)
-#if defined(Vc_VERSION_STRING)
-            return std::string("Vc ") + Vc_VERSION_STRING;
-#else
-            return "Vc";
-#endif
 #elif defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
 #if defined(_GLIBCXX_RELEASE)
             return "std::experimental::simd (libstdc++ " +

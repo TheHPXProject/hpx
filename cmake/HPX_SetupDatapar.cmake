@@ -7,37 +7,22 @@
 # ##############################################################################
 # HPX datapar configuration
 # ##############################################################################
+# (before hpx_option, which would only say that VC isn't one of the values)
+if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
+  hpx_error(
+    "The Vc backend was removed, use EVE or STD_EXPERIMENTAL_SIMD instead (HPX_WITH_DATAPAR_BACKEND)"
+  )
+endif()
+
 set(DATAPAR_BACKEND "NONE")
 hpx_option(
   HPX_WITH_DATAPAR_BACKEND
   STRING
-  "Define which vectorization library should be used. Options are: VC, EVE, STD_EXPERIMENTAL_SIMD, SVE, EMULATE, NONE"
+  "Define which vectorization library should be used. Options are: EVE, STD_EXPERIMENTAL_SIMD, SVE, EMULATE, NONE"
   ${DATAPAR_BACKEND}
-  STRINGS "VC;EVE;STD_EXPERIMENTAL_SIMD;SVE;EMULATE;NONE"
+  STRINGS "EVE;STD_EXPERIMENTAL_SIMD;SVE;EMULATE;NONE"
 )
 include(HPX_AddDefinitions)
-
-# ##############################################################################
-# HPX Vc configuration
-# ##############################################################################
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
-  hpx_option(
-    HPX_WITH_DATAPAR_VC_NO_LIBRARY BOOL
-    "Don't link with the Vc static library (default: OFF)" OFF ADVANCED
-  )
-  hpx_warn(
-    "Vc support is deprecated. This option will be removed in a future release. It will be replaced with SIMD support from the C++ standard library"
-  )
-
-  include(HPX_SetupVc)
-  hpx_option(
-    HPX_WITH_DATAPAR BOOL
-    "Enable data parallel algorithm support using Vc library (default: ON)" ON
-    ADVANCED
-  )
-  hpx_add_config_define(HPX_HAVE_DATAPAR)
-  hpx_add_config_define(HPX_HAVE_DATAPAR_VC)
-endif()
 
 # ##############################################################################
 # HPX Eve configuration
@@ -52,7 +37,8 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
     ADVANCED
   )
   hpx_option(
-    HPX_WITH_Eve_TAG STRING
+    HPX_WITH_Eve_TAG
+    STRING
     "Eve repository tag or branch (default: a commit of main, EVE has no release with the NTTP widths HPX uses)"
     "9a80718aa2beaf4a9e5008967d61cf5e60d3afe9"
     CATEGORY "Build Targets"

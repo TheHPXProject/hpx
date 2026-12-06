@@ -206,7 +206,7 @@ used CMake options.
    Select the library the data-parallel (vectorized) algorithms use, that is, the algorithms
    called with the execution policies ``simd``, ``par_simd``, ``fixed_size_simd<N>`` and
    ``par_fixed_size_simd<N>``. Possible values are ``STD_EXPERIMENTAL_SIMD`` (``<experimental/simd>``
-   from libstdc++), ``EVE``, ``VC``, ``SVE``, ``EMULATE`` and ``NONE`` (the default, no
+   from libstdc++), ``EVE``, ``SVE``, ``EMULATE`` and ``NONE`` (the default, no
    data-parallel support).
 
    ``EMULATE`` uses |hpx|'s own emulation of ``std::experimental::simd`` and is meant for platforms

@@ -272,7 +272,7 @@ void test_merge_fallbacks(ExPolicy const& policy)
 
 ///////////////////////////////////////////////////////////////////////////////
 // which calls take the vector kernel; the backends std::experimental::simd,
-// the emulation and EVE provide it, Vc and SVE don't
+// the emulation and EVE provide it, SVE doesn't
 template <typename ExPolicy, typename T, typename Comp = std::less<>,
     typename Proj = hpx::identity,
     typename Iter = typename std::vector<T>::iterator>

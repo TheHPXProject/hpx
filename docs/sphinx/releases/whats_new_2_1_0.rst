@@ -97,6 +97,11 @@ Breaking changes
   release into the same location, and rebuild the binaries built against it.
   Defining ``HPX_NO_VERSION_CHECK`` before including any |hpx| header leaves
   out the reference to the symbol.
+- The deprecated Vc backend of the data-parallel algorithms has been removed
+  (``HPX_WITH_DATAPAR_BACKEND=VC``, ``HPX_WITH_DATAPAR_VC_NO_LIBRARY``,
+  ``HPX_HAVE_DATAPAR_VC``). Use ``EVE``, which supports MSVC now, or
+  ``STD_EXPERIMENTAL_SIMD`` instead. ``hpx/serialization/datapar.hpp`` is
+  still there, but empty: Vc's packs were the only ones it could serialize.
 
 Supervision Module
 ==================
