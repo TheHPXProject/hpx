@@ -41,6 +41,7 @@ if(HPX_WITH_DATAPAR)
       is_heap_until_datapar
       lexicographical_compare_datapar
       merge_datapar
+      min_max_element_kernel_datapar
       mismatch_binary_datapar
       mismatch_datapar
       none_of_datapar
