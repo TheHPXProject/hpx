@@ -344,9 +344,10 @@ most one worker thread per pool does the runtime's background work.
 When all worker threads of a locality are busy with short |hpx| threads, 2000
 threads can take milliseconds, and parcels that arrive in that time wait for
 the next background work. ``hpx.max_busy_poll_time`` (in microseconds, ``0``
-by default, which turns it off) bounds this wait: a busy worker thread reads
-the clock once every 8 |hpx| threads it runs and does background work if this
-much time passed since it last did so in its busy loop. Each background work
+by default, which turns it off) bounds this wait: a busy worker thread that
+does background work reads the clock once every 8 |hpx| threads it runs and
+does background work if this much time passed since it last did so because of
+this setting (at the first check, it always does). Each background work
 call costs time even if no parcel arrived, so a smaller value gives faster
 replies but less time for the |hpx| threads.
 

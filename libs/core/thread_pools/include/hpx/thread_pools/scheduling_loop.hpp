@@ -126,11 +126,13 @@ namespace hpx::threads::detail {
         // the next run. Returns where idle_loop_count starts, or -1 if no step
         // was taken. The state is per worker thread, so that the scheduling
         // loop holds none of it. busy_loop_count wraps after
-        // max_busy_loop_count + 1 threads, so after exactly that many between
-        // two steps a run with threads in it is measured: its rate is too
-        // low, the next run is shorter (at least 8 rounds), and the step
-        // after it measures a run of empty rounds again. Detecting the wrap
-        // would take code in the loop, which the budget stays out of.
+        // max_busy_loop_count + 1 threads (or, with hpx.max_busy_poll_time
+        // set, after a multiple of 8 threads once that time passed), so
+        // after exactly that many between two steps a run with threads in it
+        // is measured: its rate is too low, the next run is shorter (at least
+        // 8 rounds), and the step after it measures a run of empty rounds
+        // again. Detecting the wrap would take code in the loop, which the
+        // budget stays out of.
         template <typename Outer>
         HPX_NOINLINE static std::int64_t step(Outer& outer,
             scheduling_callbacks const& params, std::int64_t idle_loop_count,
@@ -254,9 +256,10 @@ namespace hpx::threads::detail {
         background_work_exec_time bg_work_exec_time_init(counters);
 
         // hpx.max_busy_poll_time in nanoseconds (0 for never; up to 1000 s,
-        // far beyond any useful value); a busy worker reads the clock every
-        // 8 threads it ran and does background work once that much time
-        // passed since it last did from here
+        // far beyond any useful value); a busy worker that does background
+        // work reads the clock every 8 threads it ran and does background
+        // work once that much time passed since the last time it did so for
+        // this reason (the first check always does)
         std::int64_t const busy_poll_ns = static_cast<std::int64_t>(
             (std::min) (params.max_busy_poll_time_, 1e9) * 1000.0);
         std::int64_t last_busy_poll_ns = 0;
@@ -779,7 +782,7 @@ namespace hpx::threads::detail {
             }
 
             bool busy_poll_due = busy_loop_count > params.max_busy_loop_count_;
-            if (!busy_poll_due && busy_poll_ns > 0 &&
+            if (!busy_poll_due && busy_poll_ns > 0 && do_background_work &&
                 busy_loop_count != busy_poll_checked &&
                 (busy_loop_count & 7) == 0)
             {

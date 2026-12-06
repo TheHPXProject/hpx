@@ -162,8 +162,11 @@ int main(int, char* argv[])
     // hpx.max_busy_loop_count threads only, here never
     HPX_TEST_EQ(busy_background_work(0.0), std::size_t(0));
 
-    // after 100 us: at least once in the 50 ms of busy time
-    HPX_TEST_LT(std::size_t(0), busy_background_work(100.0));
+    // after 100 us: at most once per 100 us of the 50 ms of busy time, plus
+    // the first check; the lower bound leaves room for a loaded machine
+    std::size_t const calls = busy_background_work(100.0);
+    HPX_TEST_LTE(std::size_t(5), calls);
+    HPX_TEST_LTE(calls, std::size_t(501));
 
     std::vector<char*> args = {argv[0], nullptr};
     hpx::local::init_params init_args;
