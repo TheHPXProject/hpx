@@ -1132,11 +1132,13 @@ namespace hpx::threads::detail {
                             num_thread);
                         return;
                     }
-                    num_pus[num_thread] = t.get_pu_number(
-                        num_core + used_cores, pu_indexes[num_core][num_pu]);
-                    affinities[num_thread] = t.init_thread_affinity_mask(
-                        num_core + used_cores + core_offset,
-                        pu_indexes[num_core][num_pu]);
+                    std::size_t const global_core =
+                        num_core + used_cores + core_offset;
+                    std::size_t const pu_index = pu_indexes[num_core][num_pu];
+                    num_pus[num_thread] =
+                        t.get_pu_number(global_core, pu_index);
+                    affinities[num_thread] =
+                        t.init_thread_affinity_mask(global_core, pu_index);
                     ++num_thread;
                 }
             }
