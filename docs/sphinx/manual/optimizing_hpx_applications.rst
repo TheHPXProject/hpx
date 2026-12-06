@@ -3828,18 +3828,6 @@ rate of each worker, and with ``0`` nothing. The values go through the
 ``hpx::tracing`` counter functions; only the Tracy backend has been tested
 with them.
 
-When the sampler is not enabled, nothing of it runs. On one laptop (Intel
-Core i5-13450HX, Release build with the default options, a benchmark that
-posts 500000 small tasks from one |hpx| thread, with 1 and 6 worker threads
-on separate cores), a build with the sampler compiled in but not enabled was
-within 0.5% (median) of a build with it compiled out; that is less than the
-differences between builds that only differ in code that does not run (up to
-about 1%). With the sampler enabled at an interval of 1 ms, the
-median slowdown was at most 0.6% in all series of runs but one, which had
-1.7%, and single runs ranged from 13% faster to 5% slower. A
-sample took 0.3 to 2.1 microseconds on average on the sampler's thread.
-Shorter intervals, other machines and real applications were not measured.
-
 APEX integration
 ================
 
