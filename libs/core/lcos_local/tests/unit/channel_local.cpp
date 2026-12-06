@@ -365,6 +365,93 @@ void closed_one_element_channel_pending_set()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////
+// A continuation that runs inline (hpx::launch::sync) when a channel makes a
+// future ready may use the channel again: the channel's lock is released
+// before. These used to deadlock.
+
+// one_element_channel: set makes a pending get ready
+void one_element_channel_set_reenters_get()
+{
+    hpx::lcos::local::one_element_channel<int> c;
+    hpx::future<int> next;
+    hpx::future<void> f =
+        c.get().then(hpx::launch::sync, [&](hpx::future<int>&& value) {
+            HPX_TEST_EQ(value.get(), 1);
+            next = c.get();
+        });
+
+    c.set(1);
+    f.get();
+
+    c.set(2);
+    HPX_TEST_EQ(next.get(), 2);
+}
+
+// one_element_channel: get makes a pending set ready
+void one_element_channel_get_reenters_set()
+{
+    hpx::lcos::local::one_element_channel<int> c;
+    c.set(1);
+
+    hpx::future<void> next;
+    hpx::future<void> f =
+        c.set(hpx::launch::async, 2)
+            .then(hpx::launch::sync, [&](hpx::future<void>&& done) {
+                done.get();
+                next = c.set(hpx::launch::async, 3);
+            });
+
+    HPX_TEST_EQ(c.get(hpx::launch::sync), 1);
+    f.get();
+    HPX_TEST_EQ(c.get(hpx::launch::sync), 2);
+    next.get();
+    HPX_TEST_EQ(c.get(hpx::launch::sync), 3);
+}
+
+// close cancels a pending get, its continuation uses the closed channel
+template <typename Channel>
+void close_reenters_get()
+{
+    Channel c;
+    bool canceled = false;
+    bool closed = false;
+    hpx::future<void> f =
+        c.get().then(hpx::launch::sync, [&](hpx::future<int>&& value) {
+            try
+            {
+                value.get();
+            }
+            catch (hpx::exception const&)
+            {
+                canceled = true;
+            }
+
+            // the channel is closed and empty now
+            try
+            {
+                c.get(hpx::launch::sync);
+            }
+            catch (hpx::exception const&)
+            {
+                closed = true;
+            }
+        });
+
+    c.close();
+    f.get();
+    HPX_TEST(canceled);
+    HPX_TEST(closed);
+}
+
+void channel_reentry()
+{
+    one_element_channel_set_reenters_get();
+    one_element_channel_get_reenters_set();
+    close_reenters_get<hpx::lcos::local::one_element_channel<int>>();
+    close_reenters_get<hpx::lcos::local::channel<int>>();
+}
+
 int hpx_main()
 {
     calculate_sum();
@@ -386,6 +473,8 @@ int hpx_main()
     closed_channel_set1();
     closed_one_element_channel_pending_get();
     closed_one_element_channel_pending_set();
+
+    channel_reentry();
 
     return hpx::local::finalize();
 }
