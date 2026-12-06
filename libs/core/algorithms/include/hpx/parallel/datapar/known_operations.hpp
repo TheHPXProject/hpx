@@ -286,10 +286,8 @@ namespace hpx::parallel::detail {
             hpx::traits::is_contiguous_iterator_v<Iter2>)
         {
             using T = std::iter_value_t<Iter1>;
-            if constexpr (util::detail::iterator_datapar_compatible_v<
-                              hpx::util::zip_iterator<Iter1, Iter2>> &&
-                !std::is_volatile_v<
-                    std::remove_reference_t<std::iter_reference_t<Iter1>>> &&
+            if constexpr (!std::is_volatile_v<std::remove_reference_t<
+                              std::iter_reference_t<Iter1>>> &&
                 !std::is_volatile_v<
                     std::remove_reference_t<std::iter_reference_t<Iter2>>> &&
                 std::is_same_v<T, std::iter_value_t<Iter2>> &&
@@ -297,8 +295,14 @@ namespace hpx::parallel::detail {
                 datapar_equality_v<Pred, T> && datapar_identity_v<Proj1> &&
                 datapar_identity_v<Proj2>)
             {
-                return traits::is_vector_pack_v<
-                    traits::vector_pack_type_t<T, 0>>;
+                // (nested, the packs of the zipped iterators are named only
+                // for value types the backend puts into packs)
+                if constexpr (traits::is_vector_pack_v<
+                                  traits::vector_pack_type_t<T, 0>>)
+                {
+                    return util::detail::iterator_datapar_compatible_v<
+                        hpx::util::zip_iterator<Iter1, Iter2>>;
+                }
             }
         }
         return false;
