@@ -22,6 +22,7 @@
 #include <hpx/coroutines/signal_handler_debugging.hpp>
 #include <hpx/modules/debugging.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/hardware.hpp>
 #include <hpx/modules/util.hpp>
 #include <hpx/version.hpp>
 
