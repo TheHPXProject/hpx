@@ -15,7 +15,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    container: stellargroup/crosscompile_arm_sve_build_env:1
+    container: stellargroup/crosscompile_arm_sve_build_env:3
 
     steps:
     - uses: actions/checkout@v7

@@ -48,7 +48,7 @@ jobs:
             -DHPX_WITH_DATAPAR=ON \
             -DHPX_WITH_DATAPAR_BACKEND=EVE \
             -DHPX_WITH_FETCH_EVE=ON \
-            -DHPX_WITH_DATAPAR_ARCH=AUTO
+            -DHPX_WITH_DATAPAR_ARCH=AVX2
       base-targets: hpx_core core components
       # the external CMake build tests, against the build and the installed
       # directory
