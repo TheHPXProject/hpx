@@ -9,7 +9,9 @@
 
 #include <cstddef>
 
-#if defined(HPX_HAVE_UNISTD_H)
+#if defined(HPX_WINDOWS)
+#include <windows.h>
+#elif defined(HPX_HAVE_UNISTD_H)
 #include <unistd.h>
 #endif
 
@@ -18,7 +20,12 @@ namespace hpx::util::hardware {
     std::size_t page_size() noexcept
     {
         static std::size_t const size = [] {
-#if defined(HPX_HAVE_UNISTD_H) && defined(_SC_PAGESIZE)
+#if defined(HPX_WINDOWS)
+            SYSTEM_INFO info;
+            ::GetSystemInfo(&info);
+            if (info.dwPageSize != 0)
+                return static_cast<std::size_t>(info.dwPageSize);
+#elif defined(HPX_HAVE_UNISTD_H) && defined(_SC_PAGESIZE)
             long const result = ::sysconf(_SC_PAGESIZE);
             if (result > 0)
                 return static_cast<std::size_t>(result);
