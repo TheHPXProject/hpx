@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     // clang-format off
@@ -103,13 +105,17 @@ namespace hpx {
 #include <hpx/datastructures/member_pack.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
 #include <concepts>
+#endif
 #include <cstddef>    // for size_t
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#endif
 
 #if defined(HPX_MSVC_WARNING_PRAGMA)
 #pragma warning(push)
