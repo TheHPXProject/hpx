@@ -18,9 +18,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <mutex>
 #include <ostream>
 #include <string>
+#endif
 
 namespace hpx::util {
 

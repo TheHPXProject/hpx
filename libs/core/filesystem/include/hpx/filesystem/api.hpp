@@ -20,9 +20,11 @@
 
 #if !defined(HPX_FILESYSTEM_HAVE_BOOST_FILESYSTEM_COMPATIBILITY)
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <filesystem>
 #include <string>
 #include <system_error>
+#endif
 
 namespace hpx::filesystem {
 
@@ -84,7 +86,9 @@ namespace hpx::filesystem {
 
 #include <boost/filesystem.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <system_error>
+#endif
 
 static_assert(BOOST_FILESYSTEM_VERSION == 3,
     "HPX requires Boost.Filesystem version 3 (or support for the C++17 "
