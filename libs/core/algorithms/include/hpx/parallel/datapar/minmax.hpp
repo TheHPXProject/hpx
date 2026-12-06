@@ -18,6 +18,7 @@
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
+#include <array>
 #include <cstddef>
 #include <iterator>
 #include <optional>
@@ -27,6 +28,15 @@
 namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
+    // The number of lanes of the packs of datapar_min_max_element_kernel for
+    // ExPolicy: those of the policy the kernel runs with (0 for the native
+    // packs).
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    inline constexpr std::size_t datapar_min_max_element_lanes_v =
+        hpx::execution::policy_traits<
+            datapar_kernel_policy_t<ExPolicy>>::num_lanes;
+
+    ///////////////////////////////////////////////////////////////////////////
     // Whether min_element, max_element and minmax_element called with
     // ExPolicy on a range of Iter take datapar_min_max_element_kernel: a
     // contiguous, non-volatile range of a vectorizable value type, and a
@@ -34,20 +44,25 @@ namespace hpx::parallel::detail {
     // projection (compared lane-wise with hpx::parallel::detail::less or
     // greater), where the policy takes the kernels
     // (datapar_policy_takes_kernel_v). The vectorpack policies take it as
-    // well for comparators and projections that accept packs.
+    // well for comparators and projections that accept packs and single
+    // elements (packs of one lane). A policy of one lane is scalar, it takes
+    // the scalar loop.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename F,
         typename Proj>
     constexpr bool datapar_min_max_element_applies() noexcept
     {
+        constexpr std::size_t lanes = datapar_min_max_element_lanes_v<ExPolicy>;
+
         // (nested, the value type is named only for contiguous iterators)
-        if constexpr (hpx::traits::is_contiguous_iterator_v<Iter>)
+        if constexpr (lanes != 1 && hpx::traits::is_contiguous_iterator_v<Iter>)
         {
             using T = std::iter_value_t<Iter>;
             if constexpr (!std::is_volatile_v<std::remove_reference_t<
                               std::iter_reference_t<Iter>>> &&
                 is_vectorizable_value_type_v<T>)
             {
-                using V = traits::vector_pack_type_t<T, 0>;
+                using V = traits::vector_pack_type_t<T, lanes>;
+                using S = traits::vector_pack_type_t<T, 1>;
                 if constexpr (traits::is_vector_pack_v<V>)
                 {
                     if constexpr (datapar_order_v<F, T> !=
@@ -59,7 +74,8 @@ namespace hpx::parallel::detail {
                     else if constexpr (hpx::is_vectorpack_execution_policy_v<
                                            std::decay_t<ExPolicy>>)
                     {
-                        return datapar_pack_predicate<F, Proj, Proj, V, V>;
+                        return datapar_pack_predicate<F, Proj, Proj, V, V> &&
+                            datapar_lane_predicate<F, Proj, Proj, S, S>;
                     }
                 }
             }
@@ -105,16 +121,22 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     // The positions of the smallest and the largest elements of
     // [first, first + count), as the scalar loops find them. f and the
-    // projection are called with packs (single elements in packs of one
-    // lane).
-    HPX_CXX_CORE_EXPORT template <typename T>
+    // projection are called with packs of Lanes lanes (native packs for 0;
+    // single elements in packs of one lane).
+    HPX_CXX_CORE_EXPORT template <typename T, std::size_t Lanes = 0>
     struct datapar_min_max_element_kernel
     {
-        using V = traits::vector_pack_type_t<T, 0>;
+        static_assert(Lanes != 1, "a policy of one lane takes the scalar loop");
+
+        using V = traits::vector_pack_type_t<T, Lanes>;
         using S = traits::vector_pack_type_t<T, 1>;
 
         static constexpr std::size_t size = traits::vector_pack_size_v<V>;
         static constexpr std::size_t block = 64 * size;
+
+        // the number of independent accumulators of a scan
+        static constexpr std::size_t ways = 4;
+        static_assert(block % (ways * size) == 0);
 
         template <typename Proj>
         using projected_pack = std::decay_t<decltype(HPX_INVOKE(
@@ -167,15 +189,17 @@ namespace hpx::parallel::detail {
             std::size_t value_block = 0;
             PS before;
 
-            // the lanes of the current block
-            P lanes;
+            // the lanes of the current block, in independent accumulators
+            // (pack k of a block goes to accumulator k % ways), so that the
+            // comparisons of consecutive packs don't wait for each other
+            std::array<P, ways> lanes;
 
             scan(F const& comp, PS const& first)
               : f(comp)
               , value(first)
               , before(first)
-              , lanes(traits::get(value, 0))
             {
+                lanes.fill(P(traits::get(value, 0)));
             }
 
             // whether the scalar loop replaces current by x
@@ -185,43 +209,52 @@ namespace hpx::parallel::detail {
                            traits::all_of(HPX_INVOKE(f, x, current))) != Last;
             }
 
-            void add(P const& v)
+            void add(P const& v, std::size_t const w)
             {
+                P& acc = lanes[w];
                 if constexpr (Last)
                 {
-                    lanes = traits::choose(HPX_INVOKE(f, v, lanes), lanes, v);
+                    acc = traits::choose(HPX_INVOKE(f, v, acc), acc, v);
                 }
                 else
                 {
-                    lanes = traits::choose(HPX_INVOKE(f, v, lanes), v, lanes);
+                    acc = traits::choose(HPX_INVOKE(f, v, acc), v, acc);
                 }
             }
 
-            // the first pack of a block: for Last == false, the lanes start
-            // with the value (no lane is replaced by an element the value
-            // isn't replaced by, a NaN for <); for Last == true with the
-            // pack, so that the block is remembered only if one of its
-            // elements replaces the value
-            void start_block(P const& v)
+            // the first pack of an accumulator in a block: for Last == false,
+            // the lanes start with the value (no lane is replaced by an
+            // element the value isn't replaced by, a NaN for <); for
+            // Last == true with the pack, so that the block is remembered
+            // only if one of its elements replaces the value
+            void start_block(P const& v, std::size_t const w)
             {
                 if constexpr (Last)
                 {
-                    lanes = v;
+                    lanes[w] = v;
                 }
                 else
                 {
                     PS v0 = value;
-                    lanes = P(traits::get(v0, 0));
-                    add(v);
+                    lanes[w] = P(traits::get(v0, 0));
+                    add(v, w);
                 }
             }
 
             void end_block(std::size_t const i)
             {
-                PS m(traits::get(lanes, 0));
+                // only the values matter here (the position is found by
+                // walking the block), so the accumulators are combined as
+                // packs of the block
+                for (std::size_t w = 1; w != ways; ++w)
+                {
+                    add(lanes[w], 0);
+                }
+
+                PS m(traits::get(lanes[0], 0));
                 for (std::size_t l = 1; l != size; ++l)
                 {
-                    PS const lane(traits::get(lanes, l));
+                    PS const lane(traits::get(lanes[0], l));
                     if (replaces(lane, m))
                     {
                         m = lane;
@@ -288,10 +321,16 @@ namespace hpx::parallel::detail {
             std::size_t i = 1;
             for (; count - i >= block; i += block)
             {
-                smallest.start_block(pack(first + i, proj));
-                for (std::size_t k = size; k != block; k += size)
+                for (std::size_t w = 0; w != ways; ++w)
                 {
-                    smallest.add(pack(first + i + k, proj));
+                    smallest.start_block(pack(first + i + w * size, proj), w);
+                }
+                for (std::size_t k = ways * size; k != block; k += ways * size)
+                {
+                    for (std::size_t w = 0; w != ways; ++w)
+                    {
+                        smallest.add(pack(first + i + k + w * size, proj), w);
+                    }
                 }
                 smallest.end_block(i);
             }
@@ -305,7 +344,8 @@ namespace hpx::parallel::detail {
 
         // The positions of the first smallest and the last largest element,
         // as the scalar loop of minmax_element finds them where f is a strict
-        // weak order, or nothing if the range holds a floating point NaN. The
+        // weak order, or nothing if a projected value is a floating point
+        // NaN. The
         // scalar loop takes the elements in pairs and
         // compares only one element of a pair with the smallest element so
         // far, so with NaN its result depends on the pairs.
@@ -325,42 +365,55 @@ namespace hpx::parallel::detail {
                 return min_max_positions{};
             }
 
-            // a NaN in the packs is kept in the lanes of unordered, one among
-            // the single elements in nan
-            constexpr bool floating_point = std::is_floating_point_v<T>;
-            [[maybe_unused]] V unordered(T(0));
+            // the comparator sees the projected values: a NaN among them in
+            // the packs is kept in the lanes of unordered, one among the
+            // single elements in nan
+            using P = projected_pack<Proj>;
+            using PS = projected_element<Proj>;
+            using E = std::decay_t<decltype(traits::get(
+                std::declval<PS&>(), std::size_t(0)))>;
+            constexpr bool floating_point = std::is_floating_point_v<E>;
+            [[maybe_unused]] P unordered(E(0));
             [[maybe_unused]] bool nan = false;
-            auto const note_nan = [&]([[maybe_unused]] T const x) {
+            auto const note_nan = [&]([[maybe_unused]] PS x) {
                 if constexpr (floating_point)
                 {
-                    nan = nan || x != x;
+                    E const e = traits::get(x, 0);
+                    nan = nan || e != e;
                 }
             };
             auto const load = [&](T const* p) {
-                V const a(traits::vector_pack_load<V, T>::unaligned(p));
+                P const v = pack(p, proj);
                 if constexpr (floating_point)
                 {
-                    unordered = traits::choose(a == a, unordered, a);
+                    unordered = traits::choose(v == v, unordered, v);
                 }
-                return HPX_INVOKE(proj, a);
+                return v;
             };
 
-            note_nan(first[0]);
             projected_element<Proj> const e0 = element(first, proj);
+            note_nan(e0);
             scan<false, F, Proj> smallest(f, e0);
             scan<true, F, Proj> largest(f, e0);
 
             std::size_t i = 1;
             for (; count - i >= block; i += block)
             {
-                projected_pack<Proj> const v0 = load(first + i);
-                smallest.start_block(v0);
-                largest.start_block(v0);
-                for (std::size_t k = size; k != block; k += size)
+                for (std::size_t w = 0; w != ways; ++w)
                 {
-                    projected_pack<Proj> const v = load(first + i + k);
-                    smallest.add(v);
-                    largest.add(v);
+                    projected_pack<Proj> const v = load(first + i + w * size);
+                    smallest.start_block(v, w);
+                    largest.start_block(v, w);
+                }
+                for (std::size_t k = ways * size; k != block; k += ways * size)
+                {
+                    for (std::size_t w = 0; w != ways; ++w)
+                    {
+                        projected_pack<Proj> const v =
+                            load(first + i + k + w * size);
+                        smallest.add(v, w);
+                        largest.add(v, w);
+                    }
                 }
                 smallest.end_block(i);
                 largest.end_block(i);
@@ -368,8 +421,8 @@ namespace hpx::parallel::detail {
 
             for (; i != count; ++i)
             {
-                note_nan(first[i]);
                 projected_element<Proj> const x = element(first + i, proj);
+                note_nan(x);
                 smallest.add_element(x, i);
                 largest.add_element(x, i);
             }
@@ -378,7 +431,8 @@ namespace hpx::parallel::detail {
             {
                 for (std::size_t l = 0; l != size; ++l)
                 {
-                    note_nan(traits::get(unordered, l));
+                    E const e = traits::get(unordered, l);
+                    nan = nan || e != e;
                 }
                 if (nan)
                 {
@@ -392,8 +446,10 @@ namespace hpx::parallel::detail {
     };
 
     // min_element, max_element and minmax_element with
-    // datapar_min_max_element_kernel, on a contiguous range.
-    HPX_CXX_CORE_EXPORT struct datapar_min_max_element
+    // datapar_min_max_element_kernel, on a contiguous range, with packs of
+    // Lanes lanes.
+    HPX_CXX_CORE_EXPORT template <std::size_t Lanes>
+    struct datapar_min_max_element
     {
         template <typename Iter, typename F, typename Proj>
         [[nodiscard]] static Iter smallest(
@@ -402,7 +458,7 @@ namespace hpx::parallel::detail {
             using T = std::iter_value_t<Iter>;
             auto&& comp = datapar_order_comparator_of<T>(f);
             std::size_t const pos =
-                datapar_min_max_element_kernel<T>::first_smallest(
+                datapar_min_max_element_kernel<T, Lanes>::first_smallest(
                     hpx::util::get_unwrapped(first), count, comp, proj);
             return std::next(first, static_cast<std::ptrdiff_t>(pos));
         }
@@ -414,7 +470,7 @@ namespace hpx::parallel::detail {
             using T = std::iter_value_t<Iter>;
             auto const comp = datapar_swapped_comparator_of<T>(f);
             std::size_t const pos =
-                datapar_min_max_element_kernel<T>::first_smallest(
+                datapar_min_max_element_kernel<T, Lanes>::first_smallest(
                     hpx::util::get_unwrapped(first), count, comp, proj);
             return std::next(first, static_cast<std::ptrdiff_t>(pos));
         }
@@ -427,7 +483,7 @@ namespace hpx::parallel::detail {
             using T = std::iter_value_t<Iter>;
             auto&& comp = datapar_order_comparator_of<T>(f);
             auto const pos =
-                datapar_min_max_element_kernel<T>::smallest_and_largest(
+                datapar_min_max_element_kernel<T, Lanes>::smallest_and_largest(
                     hpx::util::get_unwrapped(first), count, comp, proj);
             if (!pos)
             {
@@ -458,7 +514,9 @@ namespace hpx::parallel::detail {
         {
             auto const count = static_cast<std::size_t>(
                 hpx::parallel::detail::distance(first, last));
-            return datapar_min_max_element::smallest(first, count, f, proj);
+            return datapar_min_max_element<
+                datapar_min_max_element_lanes_v<ExPolicy>>::smallest(first,
+                count, f, proj);
         }
         else
         {
@@ -484,7 +542,9 @@ namespace hpx::parallel::detail {
         if constexpr (datapar_min_max_element_applies<ExPolicy, FwdIter,
                           std::decay_t<F>, std::decay_t<Proj>>())
         {
-            return datapar_min_max_element::smallest(it, count, f, proj);
+            return datapar_min_max_element<
+                datapar_min_max_element_lanes_v<ExPolicy>>::smallest(it, count,
+                f, proj);
         }
         else
         {
@@ -511,7 +571,9 @@ namespace hpx::parallel::detail {
         {
             auto const count = static_cast<std::size_t>(
                 hpx::parallel::detail::distance(first, last));
-            return datapar_min_max_element::largest(first, count, f, proj);
+            return datapar_min_max_element<
+                datapar_min_max_element_lanes_v<ExPolicy>>::largest(first,
+                count, f, proj);
         }
         else
         {
@@ -537,7 +599,9 @@ namespace hpx::parallel::detail {
         if constexpr (datapar_min_max_element_applies<ExPolicy, FwdIter,
                           std::decay_t<F>, std::decay_t<Proj>>())
         {
-            return datapar_min_max_element::largest(it, count, f, proj);
+            return datapar_min_max_element<
+                datapar_min_max_element_lanes_v<ExPolicy>>::largest(it, count,
+                f, proj);
         }
         else
         {
@@ -566,8 +630,9 @@ namespace hpx::parallel::detail {
         {
             auto const count = static_cast<std::size_t>(
                 hpx::parallel::detail::distance(first, last));
-            if (auto result = datapar_min_max_element::smallest_and_largest(
-                    first, count, f, proj))
+            if (auto result =
+                    datapar_min_max_element<datapar_min_max_element_lanes_v<
+                        ExPolicy>>::smallest_and_largest(first, count, f, proj))
             {
                 return *result;
             }
@@ -596,8 +661,9 @@ namespace hpx::parallel::detail {
         if constexpr (datapar_min_max_element_applies<ExPolicy, FwdIter,
                           std::decay_t<F>, std::decay_t<Proj>>())
         {
-            if (auto result = datapar_min_max_element::smallest_and_largest(
-                    it, count, f, proj))
+            if (auto result =
+                    datapar_min_max_element<datapar_min_max_element_lanes_v<
+                        ExPolicy>>::smallest_and_largest(it, count, f, proj))
             {
                 return *result;
             }

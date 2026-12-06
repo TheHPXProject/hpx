@@ -15,6 +15,7 @@
 #include <hpx/parallel/util/result_types.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
@@ -23,10 +24,16 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // The projected value of an element, as the sequential min_element,
-    // max_element and minmax_element compare it.
+    // max_element and minmax_element compare it. For the identity it's the
+    // value type: a copy, where the reference may be a proxy that would write
+    // to the element (std::vector<bool>).
     HPX_CXX_CORE_EXPORT template <typename FwdIter, typename Proj>
-    using min_max_element_type = hpx::traits::proxy_value_t<std::decay_t<
-        std::invoke_result_t<Proj, hpx::traits::iter_reference_t<FwdIter>>>>;
+    using min_max_element_type = hpx::traits::proxy_value_t<
+        std::conditional_t<std::is_same_v<std::decay_t<Proj>, hpx::identity> ||
+                std::is_same_v<std::decay_t<Proj>, std::identity>,
+            hpx::traits::iter_value_t<FwdIter>,
+            std::decay_t<std::invoke_result_t<Proj,
+                hpx::traits::iter_reference_t<FwdIter>>>>>;
 
     HPX_CXX_CORE_EXPORT template <typename FwdIter, typename Proj>
     constexpr decltype(auto) min_max_element_projected(
