@@ -597,10 +597,8 @@ namespace hpx {
         bool const threads_ran =
             thread_manager_->status() != hpx::state::initialized;
 
-#if defined(HPX_HAVE_THREAD_POOL_SAMPLER)
         // for the paths that don't call stop(), see stopping()
         threads::stop_thread_pool_sampler();
-#endif
 
         // stop all services
         thread_manager_->stop();    // stops timer_pool_ as well
@@ -661,12 +659,10 @@ namespace hpx {
     {
         state_.store(hpx::state::stopped);
 
-#if defined(HPX_HAVE_THREAD_POOL_SAMPLER)
         // The sampler reads the thread pools until it is joined; both
         // runtimes call this before they stop the thread manager. A start
         // after the state change above fails.
         threads::stop_thread_pool_sampler();
-#endif
 
         on_exit_type functions;
         {
@@ -1035,7 +1031,6 @@ namespace hpx {
         }
 #endif
 
-#if defined(HPX_HAVE_THREAD_POOL_SAMPLER)
         // An invalid hpx.thread_pool_sampler.interval leaves the sampler
         // off with a warning, so that a configuration error doesn't stop the
         // runtime. A value that is not a number reads as 0, which is invalid.
@@ -1069,7 +1064,6 @@ namespace hpx {
                 std::cerr << "hpx: warning: " << warning << std::endl;
             }
         }
-#endif
     }    // namespace
 
     void runtime::init_global_data()
@@ -1928,10 +1922,8 @@ namespace hpx {
                                "bootstrap complete");
             set_state(hpx::state::running);
 
-#if defined(HPX_HAVE_THREAD_POOL_SAMPLER)
             // the sampler needs running thread pools; stopping() stops it
             start_thread_pool_sampler_from_config(rtcfg_);
-#endif
 
             // Now, execute the user supplied thread function (hpx_main)
             if (!!func)

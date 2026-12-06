@@ -12,13 +12,10 @@ set(tests
     thread_mapper
     termination_detection
     termination_detection_priority
+    thread_pool_sampler
+    thread_pool_sampler_bad_interval
+    thread_pool_sampler_start_stop
 )
-
-if(HPX_WITH_THREAD_POOL_SAMPLER)
-  list(APPEND tests thread_pool_sampler thread_pool_sampler_bad_interval
-       thread_pool_sampler_start_stop
-  )
-endif()
 
 set(pool_timer_PARAMETERS THREADS_PER_LOCALITY 4 TIMEOUT 60 ARGS
                           --hpx:ini=hpx.threadpools.timer_pool_size=1

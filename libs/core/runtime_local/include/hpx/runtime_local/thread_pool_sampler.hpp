@@ -16,9 +16,6 @@
 #pragma once
 
 #include <hpx/config.hpp>
-
-#if defined(HPX_HAVE_THREAD_POOL_SAMPLER)
-
 #include <hpx/modules/errors.hpp>
 
 #include <chrono>
@@ -146,5 +143,3 @@ namespace hpx::threads {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT thread_pool_sampler_statistics
     get_thread_pool_sampler_statistics();
 }    // namespace hpx::threads
-
-#endif

@@ -5,9 +5,6 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/config.hpp>
-
-#if defined(HPX_HAVE_THREAD_POOL_SAMPLER)
-
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/logging.hpp>
 #include <hpx/modules/thread_support.hpp>
@@ -481,5 +478,3 @@ namespace hpx::threads {
         return the_sampler()->statistics();
     }
 }    // namespace hpx::threads
-
-#endif
