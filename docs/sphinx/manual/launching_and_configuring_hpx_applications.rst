@@ -492,9 +492,7 @@ The ``hpx.thread_pool_sampler`` configuration section
      * Description
    * * ``hpx.thread_pool_sampler.enable``
      * Start the thread pool sampler when the runtime starts (see
-       :ref:`thread_pool_sampler`). The default is ``0`` (off). Only present
-       if |hpx| was built with :option:`HPX_WITH_THREAD_POOL_SAMPLER` set to
-       ``ON`` (the default).
+       :ref:`thread_pool_sampler`). The default is ``0`` (off).
    * * ``hpx.thread_pool_sampler.interval``
      * The time between two samples, in microseconds. The default is
        ``1000``. If the sampler is enabled, the value must be a positive

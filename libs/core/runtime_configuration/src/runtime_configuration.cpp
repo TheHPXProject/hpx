@@ -212,7 +212,6 @@ namespace hpx::util {
             "[hpx.on_startup]",
             "wait_on_latch = ${HPX_ON_STARTUP_WAIT_ON_LATCH}",
 
-#if defined(HPX_HAVE_THREAD_POOL_SAMPLER)
             // the thread pool sampler: off by default, the period in
             // microseconds, and what it passes to hpx::tracing (0: nothing,
             // 1: the sums of each pool, 2: also each worker)
@@ -220,7 +219,6 @@ namespace hpx::util {
             "enable = ${HPX_THREAD_POOL_SAMPLER_ENABLE:0}",
             "interval = ${HPX_THREAD_POOL_SAMPLER_INTERVAL:1000}",
             "trace = ${HPX_THREAD_POOL_SAMPLER_TRACE:1}",
-#endif
 
 #if defined(HPX_HAVE_TRACY)
             // Runtime override for the 1-in-N task-sampling countdown.

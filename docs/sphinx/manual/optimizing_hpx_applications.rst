@@ -3755,9 +3755,8 @@ as input for tuning: a scheduler tuner gets its values from the scheduler's
 tuning counters instead (see
 :ref:`the tuning counters <scheduler_tuning_counters>`).
 
-It is built when :option:`HPX_WITH_THREAD_POOL_SAMPLER` is ``ON`` (the
-default), but it only runs if it is enabled at run time, for example with
-``--hpx:ini=hpx.thread_pool_sampler.enable=1`` (see
+It is always built, but it only runs if it is enabled at run time, for
+example with ``--hpx:ini=hpx.thread_pool_sampler.enable=1`` (see
 :ref:`the hpx.thread_pool_sampler section <ini_hpx_thread_pool_sampler>`).
 When it is not enabled, it starts no thread and does no work.
 
