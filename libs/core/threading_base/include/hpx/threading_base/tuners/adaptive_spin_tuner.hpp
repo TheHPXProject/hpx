@@ -191,11 +191,13 @@ namespace hpx::threads::policies {
             float wake_cost, float spin_weight, double cap_us = 0.0) noexcept;
 
         /// When an idle period counted in the given step ended, taken as the
-        /// middle of where it ended with the given rounds scale: in the
-        /// rounds before the step (in_rounds) or in the step. The steps are
-        /// those of the ladder (1, 2, 4 ... us) for any spin, as the periods
-        /// of a worker without a spin are counted in the step they would
-        /// have ended in there. cap_us as for timeline_cost.
+        /// middle of where it ended with the given spin (steps) and rounds
+        /// scale: in the rounds before the step (in_rounds) or in the step.
+        /// The steps are those of the ladder (1, 2, 4 ... us). A worker
+        /// without a spin (steps 0) runs only the rounds before step 0 and
+        /// then sleeps; its periods are counted by the time it slept, on
+        /// the ladder without rounds, and are placed so. cap_us as for
+        /// timeline_cost.
         [[nodiscard]] static double end_of_period(std::uint32_t step,
             bool in_rounds, std::uint32_t steps, float scale, double max_period,
             double cap_us = 0.0) noexcept;

@@ -201,10 +201,17 @@
 //     sum_{j<i} (x + 1) * p_j + x * p_i / 2
 //
 // microseconds, one counted in step i after sum_{j<i} (x + 1) * p_j +
-// x * p_i + p_i / 2. These are the ladder's steps whatever the spin (see
-// above). The cost of a candidate setting for all the periods of a worker
-// is the sum over the phases of the count times the timeline cost of that
-// end time with the candidate (settings_cost).
+// x * p_i + p_i / 2. A worker without a spin runs only the rounds before
+// step 0 and then sleeps, and its periods are counted by the time it slept,
+// on the ladder without rounds (see above); one of its periods counted in
+// step i ended after x * p_0 + sum_{j<i} p_j + p_i / 2. Placed on the
+// timeline with the rounds of every earlier step, as a spinning worker's,
+// it would look several times longer than it was (a sleep of 32 to 63 us,
+// step 6, at about 840 us with scale 8), and sleeping at once would look
+// right for periods that a spin would have ended. The cost of a candidate
+// setting for all the periods of a worker is the sum over the phases of the
+// count times the timeline cost of that end time with the candidate
+// (settings_cost).
 //
 // The end times come from the nominal lengths. A round of the loop lasts
 // longer than measured when many workers are awake (they write what it
@@ -522,16 +529,33 @@ namespace hpx::threads::policies {
     }
 
     double adaptive_spin_tuner::end_of_period(std::uint32_t const step,
-        bool const in_rounds, [[maybe_unused]] std::uint32_t const steps,
-        float const scale, double const max_period,
-        double const cap_us) noexcept
+        bool const in_rounds, std::uint32_t const steps, float const scale,
+        double const max_period, double const cap_us) noexcept
     {
-        // The steps are those of the ladder whatever the spin: a worker
-        // without a spin, which sleeps for max_period at once, has its
-        // periods counted in the step they would have ended in on the ladder
-        // (scheduling_policy::step_of_idle_time). A spun and a slept step
-        // have the same nominal length, so the spin doesn't move the phases
-        // and steps is not needed here.
+        // A worker without a spin runs the rounds before step 0 and then
+        // sleeps for max_period at once; its periods are counted in the step
+        // their idle time ends in on the ladder of 1, 2, 4 ... us, from the
+        // start of the sleep and without rounds
+        // (scheduling_policy::step_of_idle_time, also for the rounds after a
+        // sleep that ran out). So such a period ended after the rounds
+        // before step 0 and the middle of that step of the ladder: step 6
+        // with scale 2 after 2 + 63 + 32 = 97 us, not after the rounds of
+        // steps 0 to 6 as well (349 us). Only the periods it ended in the
+        // rounds before step 0 are placed as a spinning worker's.
+        if (steps == 0 && !(in_rounds && step == 0))
+        {
+            double ladder = 0.0;
+            for (std::uint32_t i = 0; i != step; ++i)
+            {
+                ladder += step_period(i, max_period);
+            }
+            return rounds_length(0, scale, max_period, cap_us) + ladder +
+                step_period(step, max_period) / 2;
+        }
+
+        // For a spinning worker the steps are those of the ladder whatever
+        // the spin: a spun and a slept step have the same nominal length, so
+        // the spin doesn't move the phases.
         //
         // start: when the rounds before the given step begin, after the
         // rounds (scale * p_i) and the step (p_i) of each earlier step i.
