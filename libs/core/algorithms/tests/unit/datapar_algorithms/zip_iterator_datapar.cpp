@@ -243,8 +243,10 @@ void test_find_end(ExPolicy policy)
         // the last occurrence, at every position
         for (std::size_t pos = 1; pos + needle_size <= size; ++pos)
         {
-            std::vector<int> needle(
-                haystack.begin() + pos, haystack.begin() + pos + needle_size);
+            auto const needle_first =
+                haystack.begin() + static_cast<std::ptrdiff_t>(pos);
+            std::vector<int> needle(needle_first,
+                needle_first + static_cast<std::ptrdiff_t>(needle_size));
 
             auto const expected = std::find_end(
                 haystack.begin(), haystack.end(), needle.begin(), needle.end());
