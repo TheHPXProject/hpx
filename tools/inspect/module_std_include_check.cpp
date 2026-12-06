@@ -30,6 +30,7 @@ namespace {
         "logging",
         "preprocessor",
         "properties",
+        "serialization",
         "tag_invoke",
         "type_support",
     };

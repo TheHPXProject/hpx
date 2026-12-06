@@ -15,7 +15,9 @@
 #include <hpx/serialization/traits/is_not_bitwise_serializable.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 #include <Vc/global.h>
 

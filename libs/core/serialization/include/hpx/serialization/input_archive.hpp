@@ -24,10 +24,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <type_traits>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

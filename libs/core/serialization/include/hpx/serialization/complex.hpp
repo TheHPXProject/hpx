@@ -12,8 +12,10 @@
 #include <hpx/serialization/traits/is_bitwise_serializable.hpp>
 #include <hpx/serialization/traits/is_not_bitwise_serializable.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <complex>
 #include <type_traits>
+#endif
 
 namespace hpx::serialization {
 
