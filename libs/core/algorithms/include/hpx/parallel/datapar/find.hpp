@@ -59,8 +59,7 @@ namespace hpx::parallel::detail {
             std::size_t const pos =
                 util::const_loop_find_n<std::decay_t<ExPolicy>>(
                     part_begin, part_count, [&val, &proj](auto const& v) {
-                        return hpx::parallel::traits::find_first_of(
-                            HPX_INVOKE(proj, v) == val);
+                        return HPX_INVOKE(proj, v) == val;
                     });
             if (pos != part_count)
                 tok.cancel(base_idx + pos);
@@ -215,8 +214,7 @@ namespace hpx::parallel::detail {
             std::size_t const pos =
                 util::const_loop_find_n<std::decay_t<ExPolicy>>(
                     part_begin, part_count, [&f, &proj](auto const& v) {
-                        return hpx::parallel::traits::find_first_of(
-                            HPX_INVOKE(f, HPX_INVOKE(proj, v)));
+                        return HPX_INVOKE(f, HPX_INVOKE(proj, v));
                     });
             if (pos != part_count)
                 tok.cancel(base_idx + pos);
@@ -316,8 +314,7 @@ namespace hpx::parallel::detail {
             std::size_t const pos =
                 util::const_loop_find_n<std::decay_t<ExPolicy>>(
                     part_begin, part_count, [&f, &proj](auto const& v) {
-                        return hpx::parallel::traits::find_first_not_of(
-                            HPX_INVOKE(f, HPX_INVOKE(proj, v)));
+                        return !(HPX_INVOKE(f, HPX_INVOKE(proj, v)));
                     });
             if (pos != part_count)
                 tok.cancel(base_idx + pos);
@@ -419,9 +416,11 @@ namespace hpx::parallel::detail {
     // checked further only if one of them starts with an element matching
     // the first one of the needle and one ends with an element matching its
     // last one; its positions are then checked one by one, from the back, the
-    // elements between the first and the last with datapar_equal_binary.
-    // stop is asked before every 64 packs with the highest position not yet
-    // checked; it returns true if a match after it has been found elsewhere.
+    // elements between the first and the last with datapar_equal_binary. The
+    // packs are walked in a loop of their own (skip_back), which calls
+    // nothing for the positions. stop is asked before every run of at most
+    // 64 packs with the highest position not yet checked; it returns true if
+    // a match after it has been found elsewhere.
     HPX_CXX_CORE_EXPORT template <typename T1, typename T2 = T1>
     struct datapar_find_end_kernel
     {
@@ -468,6 +467,53 @@ namespace hpx::parallel::detail {
                     needle + n - 1, pred, proj1, proj2);
         }
 
+        // Whether one of the positions [q, q + size) starts with an element
+        // matching the first one of the needle and one ends with an element
+        // matching its last one (for n == 1 both are the same element).
+        template <typename Pred, typename Proj1, typename Proj2>
+        [[nodiscard]] static bool pack_may_match(T1 const* first,
+            std::size_t const q, std::size_t const n, V2 const& front,
+            V2 const& back, Pred& pred, Proj1& proj1, Proj2& proj2)
+        {
+            T1 const* p1 = first + q;
+            V1 const a(traits::vector_pack_load<V1, T1>::unaligned(p1));
+            if (!traits::any_of(HPX_INVOKE(
+                    pred, HPX_INVOKE(proj1, a), HPX_INVOKE(proj2, front))))
+            {
+                return false;
+            }
+            if (n == 1)
+            {
+                return true;
+            }
+            T1 const* p2 = first + q + n - 1;
+            V1 const b(traits::vector_pack_load<V1, T1>::unaligned(p2));
+            return traits::any_of(HPX_INVOKE(
+                pred, HPX_INVOKE(proj1, b), HPX_INVOKE(proj2, back)));
+        }
+
+        // Walks the packs of positions below top down to lowest (top - lowest
+        // is a multiple of size) until one may match (pack_may_match):
+        // returns the end of that pack, lowest if none may. The positions of
+        // a pack that may match are checked by the caller, outside this loop.
+        template <typename Pred, typename Proj1, typename Proj2>
+        [[nodiscard]] static std::size_t skip_back(T1 const* first,
+            std::size_t top, std::size_t const lowest, std::size_t const n,
+            V2 const& front, V2 const& back, Pred& pred, Proj1& proj1,
+            Proj2& proj2)
+        {
+            while (top != lowest)
+            {
+                top -= size;
+                if (pack_may_match(
+                        first, top, n, front, back, pred, proj1, proj2))
+                {
+                    return top + size;
+                }
+            }
+            return lowest;
+        }
+
         template <typename Stop, typename Pred, typename Proj1, typename Proj2>
         [[nodiscard]] static std::size_t call(T1 const* first,
             std::size_t const candidates, T2 const* needle, std::size_t const n,
@@ -479,34 +525,32 @@ namespace hpx::parallel::detail {
             V2 const back(needle[n - 1]);
 
             std::size_t q = candidates;
-            for (std::size_t packs = 0; q >= size; ++packs)
+            while (q >= size)
             {
-                if (packs % 64 == 0 && stop(q - 1))
+                if (stop(q - 1))
                 {
                     return candidates;
                 }
 
-                q -= size;
-                T1 const* p1 = first + q;
-                T1 const* p2 = first + q + n - 1;
-                V1 const a(traits::vector_pack_load<V1, T1>::unaligned(p1));
-                V1 const b(traits::vector_pack_load<V1, T1>::unaligned(p2));
-                // (for n == 1 both ends are the same element)
-                if (traits::any_of(HPX_INVOKE(pred, HPX_INVOKE(proj1, a),
-                        HPX_INVOKE(proj2, front))) &&
-                    (n == 1 ||
-                        traits::any_of(HPX_INVOKE(pred, HPX_INVOKE(proj1, b),
-                            HPX_INVOKE(proj2, back)))))
+                // at most 64 packs between the questions to stop
+                std::size_t const run = q / size < 64 ? q / size : 64;
+                std::size_t const lowest = q - run * size;
+                std::size_t const top = skip_back(
+                    first, q, lowest, n, front, back, pred, proj1, proj2);
+                if (top == lowest)
                 {
-                    for (std::size_t j = size; j != 0; --j)
+                    q = lowest;
+                    continue;
+                }
+
+                for (std::size_t j = top; j != top - size; --j)
+                {
+                    if (matches_at(first, j - 1, needle, n, pred, proj1, proj2))
                     {
-                        if (matches_at(first, q + j - 1, needle, n, pred, proj1,
-                                proj2))
-                        {
-                            return q + j - 1;
-                        }
+                        return j - 1;
                     }
                 }
+                q = top - size;
             }
 
             if (q != 0 && stop(q - 1))

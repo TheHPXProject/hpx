@@ -163,8 +163,8 @@ namespace hpx::parallel::detail {
             std::declval<ExPolicy>()))>;
 
     // Whether Pred can be called with the results of Proj1 and Proj2 for
-    // packs of one lane of types S1 and S2 (the elements
-    // themselves), as the kernels call it at the ends of the ranges.
+    // packs of one lane of types S1 and S2 (the elements themselves with the
+    // current backends), as the kernels call it at the ends of the ranges.
     template <typename Pred, typename Proj1, typename Proj2, typename S1,
         typename S2>
     concept datapar_lane_predicate = requires(
