@@ -11,10 +11,12 @@
 #include <hpx/cache/statistics/no_statistics.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <list>
 #include <map>
 #include <type_traits>
 #include <utility>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::util::cache {
