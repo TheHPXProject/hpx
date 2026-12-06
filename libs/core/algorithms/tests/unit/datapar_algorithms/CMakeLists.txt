@@ -32,6 +32,7 @@ if(HPX_WITH_DATAPAR)
       foreach_datapar
       foreach_datapar_zipiter
       foreachn_datapar
+      for_each_index_datapar
       for_loop_datapar
       generate_datapar
       generaten_datapar
