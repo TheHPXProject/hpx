@@ -255,13 +255,16 @@ namespace hpx::threads::detail {
 
         background_work_exec_time bg_work_exec_time_init(counters);
 
-        // hpx.max_busy_poll_time in nanoseconds (0 for never; up to 1000 s,
-        // far beyond any useful value); a busy worker that does background
-        // work reads the clock every 8 threads it ran and does background
-        // work once that much time passed since the last time it did so for
-        // this reason (the first check always does)
-        std::int64_t const busy_poll_ns = static_cast<std::int64_t>(
-            (std::min) (params.max_busy_poll_time_, 1e9) * 1000.0);
+        // hpx.max_busy_poll_time in nanoseconds (0 for never, also for a
+        // value that is not positive or not a number; up to 1000 s, far
+        // beyond any useful value); a busy worker that does background work
+        // reads the clock every 8 threads it ran and does background work
+        // once that much time passed since the last time it did so for this
+        // reason
+        double const busy_poll_us = params.max_busy_poll_time_;
+        std::int64_t const busy_poll_ns = busy_poll_us > 0.0 ?
+            static_cast<std::int64_t>((std::min) (busy_poll_us, 1e9) * 1000.0) :
+            0;
         std::int64_t last_busy_poll_ns = 0;
         std::int64_t busy_poll_checked = 0;
 

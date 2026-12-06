@@ -51,7 +51,8 @@ namespace hpx::threads::detail {
         // backoff step, in microseconds; 0 for none
         double const fast_idle_cap_time_;
         // hpx.max_busy_poll_time: a busy worker also does background work
-        // once this many microseconds passed since it last did; 0 for never
+        // once this many microseconds passed since it last did so because of
+        // this setting; 0 for never
         double const max_busy_poll_time_;
         // where the budget of the fast idle rounds counts the runs it
         // measured, their rounds and their total time in nanoseconds (the

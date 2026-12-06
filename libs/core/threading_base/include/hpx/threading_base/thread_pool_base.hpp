@@ -94,8 +94,9 @@ namespace hpx::threads {
         // manager after construction)
         double fast_idle_cap_time_ = 0.0;
         // hpx.max_busy_poll_time: a busy worker also does background work
-        // once this many microseconds passed since it last did; 0 for never
-        // (set by the thread manager after construction)
+        // once this many microseconds passed since it last did so because of
+        // this setting; 0 for never (set by the thread manager after
+        // construction)
         double max_busy_poll_time_ = 0.0;
 
         thread_pool_init_parameters(std::string const& name, std::size_t index,

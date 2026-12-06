@@ -347,7 +347,7 @@ the next background work. ``hpx.max_busy_poll_time`` (in microseconds, ``0``
 by default, which turns it off) bounds this wait: a busy worker thread that
 does background work reads the clock once every 8 |hpx| threads it runs and
 does background work if this much time passed since it last did so because of
-this setting (at the first check, it always does). Each background work
+this setting. Each background work
 call costs time even if no parcel arrived, so a smaller value gives faster
 replies but less time for the |hpx| threads.
 

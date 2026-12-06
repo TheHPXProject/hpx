@@ -307,9 +307,10 @@ The |hpx| configuration section
      * This setting defines the time (in microseconds) after which a busy
        worker thread also does background work, even if it has not run
        ``hpx.max_busy_loop_count`` |hpx| threads since it last did. A busy
-       worker thread reads the clock once every 8 |hpx| threads it runs. The
-       default is ``0``, which turns this off; a negative value does the
-       same. See :ref:`thread_scheduler_background_work`.
+       worker thread that does background work reads the clock once every 8
+       |hpx| threads it runs. The default is ``0``, which turns this off; a
+       negative value or one that is not a number does the same. See
+       :ref:`thread_scheduler_background_work`.
    * * ``hpx.fast_idle_cap_time``
      * This setting caps, in fast idle mode, the time (in microseconds) an
        idle worker thread keeps polling the queues before its next idle
