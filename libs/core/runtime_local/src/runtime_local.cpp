@@ -44,7 +44,7 @@
 #include <hpx/runtime_local/termination_detection.hpp>
 #include <hpx/runtime_local/thread_hooks.hpp>
 #include <hpx/runtime_local/thread_mapper.hpp>
-#include <hpx/runtime_local/thread_pool_watchdog.hpp>
+#include <hpx/runtime_local/thread_pool_sampler.hpp>
 #include <hpx/version.hpp>
 
 #include <algorithm>
@@ -597,9 +597,9 @@ namespace hpx {
         bool const threads_ran =
             thread_manager_->status() != hpx::state::initialized;
 
-#if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
+#if defined(HPX_HAVE_THREAD_POOL_SAMPLER)
         // for the paths that don't call stop(), see stopping()
-        threads::stop_thread_pool_watchdog();
+        threads::stop_thread_pool_sampler();
 #endif
 
         // stop all services
@@ -661,11 +661,11 @@ namespace hpx {
     {
         state_.store(hpx::state::stopped);
 
-#if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
-        // The watchdog reads the thread pools until it is joined; both
+#if defined(HPX_HAVE_THREAD_POOL_SAMPLER)
+        // The sampler reads the thread pools until it is joined; both
         // runtimes call this before they stop the thread manager. A start
         // after the state change above fails.
-        threads::stop_thread_pool_watchdog();
+        threads::stop_thread_pool_sampler();
 #endif
 
         on_exit_type functions;
@@ -1035,35 +1035,35 @@ namespace hpx {
         }
 #endif
 
-#if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
-        // An invalid hpx.thread_pool_watchdog.interval leaves the watchdog
+#if defined(HPX_HAVE_THREAD_POOL_SAMPLER)
+        // An invalid hpx.thread_pool_sampler.interval leaves the sampler
         // off with a warning, so that a configuration error doesn't stop the
         // runtime. A value that is not a number reads as 0, which is invalid.
-        void start_thread_pool_watchdog_from_config(
+        void start_thread_pool_sampler_from_config(
             hpx::util::runtime_configuration const& cfg)
         {
             if (hpx::util::get_entry_as<int>(
-                    cfg, "hpx.thread_pool_watchdog.enable", 0) == 0)
+                    cfg, "hpx.thread_pool_sampler.enable", 0) == 0)
             {
                 return;
             }
 
             std::string const interval =
-                cfg.get_entry("hpx.thread_pool_watchdog.interval", "1000");
+                cfg.get_entry("hpx.thread_pool_sampler.interval", "1000");
             hpx::error_code ec;
-            threads::start_thread_pool_watchdog(
+            threads::start_thread_pool_sampler(
                 std::chrono::microseconds(
                     hpx::util::from_string<std::int64_t>(interval, 0)),
                 hpx::util::get_entry_as<int>(
-                    cfg, "hpx.thread_pool_watchdog.trace", 1),
+                    cfg, "hpx.thread_pool_sampler.trace", 1),
                 ec);
             if (ec)
             {
                 // Printed as well as logged, like the warnings about the
                 // tuned settings, so that it is seen without HPX logging.
                 std::string const warning = hpx::util::format(
-                    "thread pool watchdog: not started, invalid "
-                    "hpx.thread_pool_watchdog.interval '{}': {}",
+                    "thread pool sampler: not started, invalid "
+                    "hpx.thread_pool_sampler.interval '{}': {}",
                     interval, ec.get_message());
                 LRT_(warning) << warning;
                 std::cerr << "hpx: warning: " << warning << std::endl;
@@ -1928,9 +1928,9 @@ namespace hpx {
                                "bootstrap complete");
             set_state(hpx::state::running);
 
-#if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
-            // the watchdog needs running thread pools; stopping() stops it
-            start_thread_pool_watchdog_from_config(rtcfg_);
+#if defined(HPX_HAVE_THREAD_POOL_SAMPLER)
+            // the sampler needs running thread pools; stopping() stops it
+            start_thread_pool_sampler_from_config(rtcfg_);
 #endif
 
             // Now, execute the user supplied thread function (hpx_main)

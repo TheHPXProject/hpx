@@ -6,7 +6,7 @@
 
 #include <hpx/config.hpp>
 
-#if defined(HPX_HAVE_THREAD_POOL_WATCHDOG)
+#if defined(HPX_HAVE_THREAD_POOL_SAMPLER)
 
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/logging.hpp>
@@ -17,7 +17,7 @@
 #include <hpx/modules/tracing.hpp>
 #include <hpx/runtime_local/runtime_local.hpp>
 #include <hpx/runtime_local/thread_pool_helpers.hpp>
-#include <hpx/runtime_local/thread_pool_watchdog.hpp>
+#include <hpx/runtime_local/thread_pool_sampler.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -37,7 +37,7 @@ namespace hpx::threads {
 
         using clock = std::chrono::steady_clock;
 
-        // The getters are read with reset == false, so that the watchdog
+        // The getters are read with reset == false, so that the sampler
         // doesn't move the reset points the performance counters use. A total
         // that went down was reset by another reader; the value read is then
         // the best estimate of what is new.
@@ -61,7 +61,7 @@ namespace hpx::threads {
         {
             thread_pool_base* pool = nullptr;
             std::vector<worker_totals> previous;
-            thread_pool_watchdog_sample sample;
+            thread_pool_sampler_sample sample;
 
             // Counter names for hpx::tracing, built once so that a sample
             // doesn't allocate. The pool names are queue length, longest
@@ -71,14 +71,14 @@ namespace hpx::threads {
             std::vector<std::string> worker_names;
         };
 
-        class watchdog
+        class sampler
         {
         public:
-            watchdog(std::chrono::microseconds interval, int trace_level)
+            sampler(std::chrono::microseconds interval, int trace_level)
               : interval_(interval)
               , trace_level_(trace_level)
             {
-                // This runs on a thread of the runtime; the watchdog's own
+                // This runs on a thread of the runtime; the sampler's own
                 // thread is not registered with it.
                 hpx::runtime& rt = hpx::get_runtime();
                 topology_ = &rt.get_topology();
@@ -114,15 +114,15 @@ namespace hpx::threads {
                     read(state);
 
                 snapshot_.reserve(num_pools);
-                thread_ = std::thread(&watchdog::run, this);
+                thread_ = std::thread(&sampler::run, this);
             }
 
-            watchdog(watchdog const&) = delete;
-            watchdog(watchdog&&) = delete;
-            watchdog& operator=(watchdog const&) = delete;
-            watchdog& operator=(watchdog&&) = delete;
+            sampler(sampler const&) = delete;
+            sampler(sampler&&) = delete;
+            sampler& operator=(sampler const&) = delete;
+            sampler& operator=(sampler&&) = delete;
 
-            ~watchdog()
+            ~sampler()
             {
                 {
                     std::lock_guard<std::mutex> l(mtx_);
@@ -132,13 +132,13 @@ namespace hpx::threads {
                 thread_.join();
             }
 
-            std::vector<thread_pool_watchdog_sample> snapshot()
+            std::vector<thread_pool_sampler_sample> snapshot()
             {
                 std::lock_guard<std::mutex> l(snapshot_mtx_);
                 return snapshot_;
             }
 
-            thread_pool_watchdog_statistics statistics()
+            thread_pool_sampler_statistics statistics()
             {
                 std::lock_guard<std::mutex> l(snapshot_mtx_);
                 return statistics_;
@@ -148,7 +148,7 @@ namespace hpx::threads {
             void create_counters(pool_state& state)
             {
                 std::string const prefix =
-                    "watchdog/" + state.sample.pool_name + "/";
+                    "sampler/" + state.sample.pool_name + "/";
                 for (char const* name : {"queue length", "max queue length",
                          "executed threads", "stolen threads", "idle rate"})
                 {
@@ -176,7 +176,7 @@ namespace hpx::threads {
             void read(pool_state& state)
             {
                 thread_pool_base& pool = *state.pool;
-                thread_pool_watchdog_sample& s = state.sample;
+                thread_pool_sampler_sample& s = state.sample;
                 s.queue_length = 0;
                 s.max_queue_length = 0;
 #if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
@@ -191,7 +191,7 @@ namespace hpx::threads {
 
                 for (std::size_t i = 0; i != s.workers.size(); ++i)
                 {
-                    thread_pool_watchdog_worker_sample& w = s.workers[i];
+                    thread_pool_sampler_worker_sample& w = s.workers[i];
                     [[maybe_unused]] worker_totals& prev = state.previous[i];
 
                     w.queue_length = pool.get_queue_length(i, false);
@@ -260,7 +260,7 @@ namespace hpx::threads {
 
             void trace(pool_state const& state) const
             {
-                thread_pool_watchdog_sample const& s = state.sample;
+                thread_pool_sampler_sample const& s = state.sample;
                 double const values[] = {static_cast<double>(s.queue_length),
                     static_cast<double>(s.max_queue_length),
                     static_cast<double>(s.executed_threads),
@@ -308,8 +308,8 @@ namespace hpx::threads {
             void run()
             {
                 // pthread names are limited to 15 characters
-                hpx::util::set_thread_name("pool-watchdog");
-                hpx::tracing::register_thread("pool-watchdog");
+                hpx::util::set_thread_name("pool-sampler");
+                hpx::tracing::register_thread("pool-sampler");
 
                 // A new thread inherits the affinity of the thread that
                 // created it, here a worker bound to one processing unit. Bind
@@ -320,7 +320,7 @@ namespace hpx::threads {
                     topology_->set_thread_affinity_mask(affinity_, ec);
                     if (ec)
                     {
-                        LRT_(warning).format("thread pool watchdog: failed to "
+                        LRT_(warning).format("thread pool sampler: failed to "
                                              "set the thread's affinity: {}",
                             ec.get_message());
                     }
@@ -372,25 +372,25 @@ namespace hpx::threads {
             bool stop_ = false;
 
             std::mutex snapshot_mtx_;
-            std::vector<thread_pool_watchdog_sample> snapshot_;
-            thread_pool_watchdog_statistics statistics_;
+            std::vector<thread_pool_sampler_sample> snapshot_;
+            thread_pool_sampler_statistics statistics_;
 
             std::thread thread_;
         };
 
-        // The objects below are never destroyed: ~runtime stops the watchdog
+        // The objects below are never destroyed: ~runtime stops the sampler
         // and may run during the destruction of static objects.
 
-        // Guards the_watchdog(). It is held while the watchdog is created, so
+        // Guards the_sampler(). It is held while the sampler is created, so
         // that start can't race with the runtime's stop, but not while the
-        // watchdog's thread is joined.
-        std::mutex& watchdog_mutex()
+        // sampler's thread is joined.
+        std::mutex& sampler_mutex()
         {
             static std::mutex* const mtx = new std::mutex;
             return *mtx;
         }
 
-        // Held by stop until the watchdog's thread is joined, so that a second
+        // Held by stop until the sampler's thread is joined, so that a second
         // caller (the runtime) doesn't return while the first still joins.
         std::mutex& stop_mutex()
         {
@@ -398,38 +398,38 @@ namespace hpx::threads {
             return *mtx;
         }
 
-        std::unique_ptr<watchdog>& the_watchdog()
+        std::unique_ptr<sampler>& the_sampler()
         {
-            static auto* const w = new std::unique_ptr<watchdog>;
+            static auto* const w = new std::unique_ptr<sampler>;
             return *w;
         }
     }    // namespace
 
-    bool start_thread_pool_watchdog(std::chrono::microseconds interval,
+    bool start_thread_pool_sampler(std::chrono::microseconds interval,
         int trace_level, hpx::error_code& ec)
     {
         // the upper bound keeps the deadlines far from overflowing
         if (interval.count() <= 0 || interval > std::chrono::hours(1))
         {
             HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                "hpx::threads::start_thread_pool_watchdog",
+                "hpx::threads::start_thread_pool_sampler",
                 "the interval must be positive and at most one hour ({} us "
                 "given)",
                 interval.count());
             return false;
         }
 
-        std::lock_guard<std::mutex> l(watchdog_mutex());
+        std::lock_guard<std::mutex> l(sampler_mutex());
 
         // runtime::stopping sets the state to stopped before it stops the
-        // watchdog, so a start can't slip in after that stop. ~runtime stops
-        // the watchdog without changing the state, for the paths that skip
+        // sampler, so a start can't slip in after that stop. ~runtime stops
+        // the sampler without changing the state, for the paths that skip
         // stopping().
         hpx::runtime const* rt = hpx::get_runtime_ptr();
         if (rt == nullptr || rt->get_state() != hpx::state::running)
         {
             HPX_THROWS_IF(ec, hpx::error::invalid_status,
-                "hpx::threads::start_thread_pool_watchdog",
+                "hpx::threads::start_thread_pool_sampler",
                 "the runtime is not running");
             return false;
         }
@@ -437,48 +437,48 @@ namespace hpx::threads {
         if (&ec != &hpx::throws)
             ec = hpx::make_success_code();
 
-        if (the_watchdog())
+        if (the_sampler())
             return false;
 
-        the_watchdog() = std::make_unique<watchdog>(interval, trace_level);
+        the_sampler() = std::make_unique<sampler>(interval, trace_level);
         return true;
     }
 
-    void stop_thread_pool_watchdog() noexcept
+    void stop_thread_pool_sampler() noexcept
     {
         std::lock_guard<std::mutex> stop_lock(stop_mutex());
 
-        std::unique_ptr<watchdog> w;
+        std::unique_ptr<sampler> w;
         {
-            std::lock_guard<std::mutex> l(watchdog_mutex());
-            w = HPX_MOVE(the_watchdog());
+            std::lock_guard<std::mutex> l(sampler_mutex());
+            w = HPX_MOVE(the_sampler());
         }
 
-        // joins the watchdog's thread outside of watchdog_mutex, so that
+        // joins the sampler's thread outside of sampler_mutex, so that
         // readers of the snapshot don't wait for it
         w.reset();
     }
 
-    bool is_thread_pool_watchdog_running()
+    bool is_thread_pool_sampler_running()
     {
-        std::lock_guard<std::mutex> l(watchdog_mutex());
-        return the_watchdog() != nullptr;
+        std::lock_guard<std::mutex> l(sampler_mutex());
+        return the_sampler() != nullptr;
     }
 
-    std::vector<thread_pool_watchdog_sample> get_thread_pool_watchdog_snapshot()
+    std::vector<thread_pool_sampler_sample> get_thread_pool_sampler_snapshot()
     {
-        std::lock_guard<std::mutex> l(watchdog_mutex());
-        if (!the_watchdog())
+        std::lock_guard<std::mutex> l(sampler_mutex());
+        if (!the_sampler())
             return {};
-        return the_watchdog()->snapshot();
+        return the_sampler()->snapshot();
     }
 
-    thread_pool_watchdog_statistics get_thread_pool_watchdog_statistics()
+    thread_pool_sampler_statistics get_thread_pool_sampler_statistics()
     {
-        std::lock_guard<std::mutex> l(watchdog_mutex());
-        if (!the_watchdog())
+        std::lock_guard<std::mutex> l(sampler_mutex());
+        if (!the_sampler())
             return {};
-        return the_watchdog()->statistics();
+        return the_sampler()->statistics();
     }
 }    // namespace hpx::threads
 

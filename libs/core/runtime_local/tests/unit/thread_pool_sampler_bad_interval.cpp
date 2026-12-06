@@ -4,9 +4,9 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// An invalid hpx.thread_pool_watchdog.interval in the configuration leaves the
-// watchdog off but lets the runtime start and the program run. An invalid
-// interval passed to start_thread_pool_watchdog() is still an error.
+// An invalid hpx.thread_pool_sampler.interval in the configuration leaves the
+// sampler off but lets the runtime start and the program run. An invalid
+// interval passed to start_thread_pool_sampler() is still an error.
 
 #include <hpx/config.hpp>
 #include <hpx/init.hpp>
@@ -29,22 +29,22 @@ int main(int argc, char* argv[])
         bool ran = false;
 
         hpx::local::init_params init_args;
-        init_args.cfg = {"hpx.thread_pool_watchdog.enable=1",
-            std::string("hpx.thread_pool_watchdog.interval=") + interval};
+        init_args.cfg = {"hpx.thread_pool_sampler.enable=1",
+            std::string("hpx.thread_pool_sampler.interval=") + interval};
         HPX_TEST_EQ(
             hpx::local::init(
                 [&ran] {
-                    HPX_TEST(!hpx::threads::is_thread_pool_watchdog_running());
+                    HPX_TEST(!hpx::threads::is_thread_pool_sampler_running());
                     ran = hpx::async([] { return 42; }).get() == 42;
 
                     // with an error code, a direct call reports the error
                     // instead of throwing it
                     hpx::error_code ec;
                     HPX_TEST(
-                        !hpx::threads::start_thread_pool_watchdog(0us, 1, ec));
+                        !hpx::threads::start_thread_pool_sampler(0us, 1, ec));
                     HPX_TEST_EQ(ec.value(),
                         static_cast<int>(hpx::error::bad_parameter));
-                    HPX_TEST(!hpx::threads::is_thread_pool_watchdog_running());
+                    HPX_TEST(!hpx::threads::is_thread_pool_sampler_running());
 
                     return hpx::local::finalize();
                 },

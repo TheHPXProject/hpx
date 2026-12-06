@@ -474,35 +474,35 @@ The ``hpx.tracing`` configuration section
        the next task creation. Only present on Tracy builds
        (``HPX_WITH_TRACY=ON``).
 
-The ``hpx.thread_pool_watchdog`` configuration section
-......................................................
+The ``hpx.thread_pool_sampler`` configuration section
+.....................................................
 
 .. code-block:: ini
 
-   [hpx.thread_pool_watchdog]
-   enable = ${HPX_THREAD_POOL_WATCHDOG_ENABLE:0}
-   interval = ${HPX_THREAD_POOL_WATCHDOG_INTERVAL:1000}
-   trace = ${HPX_THREAD_POOL_WATCHDOG_TRACE:1}
+   [hpx.thread_pool_sampler]
+   enable = ${HPX_THREAD_POOL_SAMPLER_ENABLE:0}
+   interval = ${HPX_THREAD_POOL_SAMPLER_INTERVAL:1000}
+   trace = ${HPX_THREAD_POOL_SAMPLER_TRACE:1}
 
-.. _ini_hpx_thread_pool_watchdog:
+.. _ini_hpx_thread_pool_sampler:
 
 .. list-table::
 
    * * Property
      * Description
-   * * ``hpx.thread_pool_watchdog.enable``
-     * Start the thread pool watchdog when the runtime starts (see
-       :ref:`thread_pool_watchdog`). The default is ``0`` (off). Only present
-       if |hpx| was built with :option:`HPX_WITH_THREAD_POOL_WATCHDOG` set to
+   * * ``hpx.thread_pool_sampler.enable``
+     * Start the thread pool sampler when the runtime starts (see
+       :ref:`thread_pool_sampler`). The default is ``0`` (off). Only present
+       if |hpx| was built with :option:`HPX_WITH_THREAD_POOL_SAMPLER` set to
        ``ON`` (the default).
-   * * ``hpx.thread_pool_watchdog.interval``
+   * * ``hpx.thread_pool_sampler.interval``
      * The time between two samples, in microseconds. The default is
-       ``1000``. If the watchdog is enabled, the value must be a positive
+       ``1000``. If the sampler is enabled, the value must be a positive
        whole number of at most one hour (``3600000000``); for any other value
-       the watchdog is not started, a warning is printed to standard error,
+       the sampler is not started, a warning is printed to standard error,
        and the program runs normally.
-   * * ``hpx.thread_pool_watchdog.trace``
-     * What the watchdog passes to the tracing backend as counters: ``0``
+   * * ``hpx.thread_pool_sampler.trace``
+     * What the sampler passes to the tracing backend as counters: ``0``
        nothing, ``1`` the values of each pool (the default), ``2`` also the
        queue length and idle rate of each worker thread. Only Tracy has been
        tested.
