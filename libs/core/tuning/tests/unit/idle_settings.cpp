@@ -180,6 +180,49 @@ void test_tuner_settings()
     HPX_TEST(tuning::derive_tuner_settings(none, "adaptive-spin").empty());
 }
 
+// the wake cost written keeps wake_cost / spin_weight between 200 and 400 us,
+// with the measured weight or the tuner's default (0.25); the reason gives
+// the measured cost
+void test_break_even()
+{
+    auto const wake_of = [](double const asleep, double const weight) {
+        tuning::idle_measurements m;
+        m.timed_waits = waits(50.0);
+        m.wake.asleep_us = at(asleep);
+        m.wake.spinning_us = at(0.5);
+        if (weight >= 0.0)
+        {
+            m.spin.neighbour = weight;
+            m.spin.neighbour_p = 0.001;
+            m.spin.all_others = 0.0;
+            m.spin.all_others_p = 1.0;
+            m.spin.spinning_cores = 31;
+        }
+        return find(tuning::derive_tuner_settings(m, "adaptive-spin"),
+            "hpx.scheduler_tuner.wake_cost");
+    };
+
+    // a fast wake up at the smallest weight (7.3 us, 0.10: 73 us) is priced
+    // at 200 times the weight
+    tuning::tuned_setting const fast = wake_of(7.8, 0.10);
+    HPX_TEST_EQ(fast.value, std::string("20.0"));
+    HPX_TEST(fast.reason.find("wake cost 7.3 us") != std::string::npos);
+    HPX_TEST(fast.reason.find("priced at 20.0 us") != std::string::npos);
+
+    // a slow one (381 us at 0.10: 3810 us) at 400 times the weight
+    HPX_TEST_EQ(wake_of(381.5, 0.10).value, std::string("40.0"));
+
+    // within the range it is the measured cost (75.8 us at the default 0.25:
+    // 303 us), and the reason says nothing more
+    tuning::tuned_setting const within = wake_of(76.3, -1.0);
+    HPX_TEST_EQ(within.value, std::string("75.8"));
+    HPX_TEST(within.reason.find("priced") == std::string::npos);
+
+    // without a measured weight, the tuner's default: 10 us at 0.25 (40 us)
+    // is priced at 50 us
+    HPX_TEST_EQ(wake_of(10.5, -1.0).value, std::string("50.0"));
+}
+
 // the spin weight: the larger significant slowdown of one neighbouring core
 // and all other cores spinning (the sibling doesn't count), at least the
 // minimum; none where it wasn't measured
@@ -449,5 +492,6 @@ int main()
     test_no_measurements();
     test_tuner_settings();
     test_spin_weight();
+    test_break_even();
     return hpx::util::report_errors();
 }

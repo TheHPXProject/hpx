@@ -225,9 +225,15 @@ The idle area tunes the settings of :ref:`thread_scheduler_idle_backoff`:
 ``hpx.scheduler_tuner.wake_cost``
     For the ``adaptive-spin`` tuner of the ``local-priority-tuned-fifo``
     scheduler only: the measured cost of a wake up, the price of a wake up in
-    the tuner's cost model (see :ref:`ini_hpx_scheduler_tuner`). It goes into
-    the section of that scheduler and tuner, where it takes precedence over
-    ``hpx.scheduler_tuner.wake_cost``.
+    the tuner's cost model (see :ref:`ini_hpx_scheduler_tuner`). The tuner
+    decides by the ratio of this price to ``spin_weight`` alone, the longest
+    spin that pays against one wake up, so the price written is kept so that
+    the ratio lies between 200 and 400 microseconds: with a shorter one a
+    worker that has stopped spinning keeps sleeping through idle periods a
+    spin would have ended, with a longer one idle worker threads keep
+    spinning where sleeping would save the time. The reason in the file
+    gives the measured cost. It goes into the section of that scheduler and
+    tuner, where it takes precedence over ``hpx.scheduler_tuner.wake_cost``.
 
 ``hpx.scheduler_tuner.spin_weight``
     For the ``adaptive-spin`` tuner only, as ``wake_cost``: the price of a
