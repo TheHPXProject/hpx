@@ -257,6 +257,34 @@ void test_timeline()
     HPX_TEST_EQ(tuner::end_of_period(2, false, 6, 1.0f, max_period),
         3.0 + 3.0 + 4.0 + 2.0);
 
+    // a worker without a spin runs the rounds before step 0 (scale * 1 us)
+    // and then sleeps: its periods are counted by the time it slept, on the
+    // ladder without rounds, and placed there after those rounds
+    HPX_TEST_EQ(tuner::end_of_period(0, true, 0, 2.0f, max_period), 2.0 / 2);
+    HPX_TEST_EQ(
+        tuner::end_of_period(2, false, 0, 1.0f, max_period), 1.0 + 3.0 + 2.0);
+    HPX_TEST_EQ(
+        tuner::end_of_period(6, false, 0, 2.0f, max_period), 2.0 + 63.0 + 32.0);
+    // after a sleep of max_period that ran out, rounds found the work: the
+    // step of the ladder that 1000 us of idle time end in (step 9)
+    HPX_TEST_EQ(tuner::end_of_period(9, true, 0, 2.0f, max_period),
+        2.0 + 511.0 + 256.0);
+
+    // A worker without a spin whose periods end after 32 to 63 us of sleep
+    // (step 6): placed right (97 us with scale 2), a spin of 7 steps ends
+    // them awake and costs less than a wake up each at spin_weight 0.25;
+    // placed after the rounds of every step (349 us) they would look too
+    // long for any spin to pay.
+    {
+        periods_type periods{};
+        periods[6] = 100;
+        double const asleep = tuner::settings_cost(
+            periods, none, 0, 2.0f, 0, 2.0f, max_period, wake_cost, 0.25f);
+        double const spinning = tuner::settings_cost(
+            periods, none, 0, 2.0f, 7, 2.0f, max_period, wake_cost, 0.25f);
+        HPX_TEST_LT(spinning, asleep);
+    }
+
     // a period of 7 us: awake for all of it, through rounds and spin, or a
     // wake up
     HPX_TEST_EQ(tuner::timeline_cost(
