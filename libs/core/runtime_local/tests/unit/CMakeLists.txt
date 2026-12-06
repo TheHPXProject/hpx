@@ -16,6 +16,7 @@ set(tests
     thread_pool_sampler
     thread_pool_sampler_bad_interval
     thread_pool_sampler_start_stop
+    thread_pool_sampler_suspend
 )
 
 set(pool_timer_PARAMETERS THREADS_PER_LOCALITY 4 TIMEOUT 60 ARGS
@@ -25,6 +26,7 @@ set(concurrent_exit_callbacks_PARAMETERS THREADS_PER_LOCALITY 4 TIMEOUT 60)
 set(thread_pool_sampler_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_pool_sampler_bad_interval_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_pool_sampler_start_stop_PARAMETERS THREADS_PER_LOCALITY 4)
+set(thread_pool_sampler_suspend_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_mapper_PARAMETERS THREADS_PER_LOCALITY 4)
 set(termination_detection_PARAMETERS THREADS_PER_LOCALITY 4)
 set(termination_detection_priority_PARAMETERS THREADS_PER_LOCALITY 1)

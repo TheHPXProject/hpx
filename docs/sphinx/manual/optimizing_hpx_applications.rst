@@ -3763,8 +3763,10 @@ When it is not enabled, it starts no thread and does no work.
 The sampler runs on its own operating system thread and wakes up once per
 interval (10 ms by default). The thread is bound like the runtime's service
 threads: to the processing units of the first NUMA domain that no worker
-thread uses, or to that whole domain if the workers use all of them. It keeps
-running while the runtime is suspended. For each worker thread it reads:
+thread uses, or to that whole domain if the workers use all of them. While
+the runtime is suspended (``hpx::local::suspend``), it waits without waking
+up, and it continues after ``hpx::local::resume``. For each worker thread it
+reads:
 
 * the number of |hpx| threads waiting in the worker's queues. Which queues
   this covers depends on the scheduler; with the local priority and the

@@ -597,8 +597,11 @@ namespace hpx {
         bool const threads_ran =
             thread_manager_->status() != hpx::state::initialized;
 
-        // for the paths that don't call stop(), see stopping()
+        // for the paths that don't call stop(), see stopping(); a runtime
+        // destroyed while suspended must not leave the next one's sampler
+        // paused
         threads::stop_thread_pool_sampler();
+        threads::detail::set_thread_pool_sampler_paused(false);
 
         // stop all services
         thread_manager_->stop();    // stops timer_pool_ as well
@@ -2235,6 +2238,9 @@ namespace hpx {
                 "Can only suspend runtime from running state");
         }
 
+        // the sampler doesn't wake up while the runtime is suspended
+        threads::detail::set_thread_pool_sampler_paused(true);
+
         thread_manager_->suspend();
 
 #ifdef HPX_HAVE_TIMER_POOL
@@ -2267,6 +2273,8 @@ namespace hpx {
         thread_manager_->resume();
 
         set_state(hpx::state::running);
+
+        threads::detail::set_thread_pool_sampler_paused(false);
 
         return 0;
     }
