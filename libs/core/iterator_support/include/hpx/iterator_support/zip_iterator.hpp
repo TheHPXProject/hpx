@@ -223,6 +223,14 @@ namespace hpx::util {
         inline constexpr bool all_random_access_iterators_v<hpx::tuple<Ts...>> =
             (std::random_access_iterator<Ts> && ...);
 
+        // All iterators of the tuple can be subtracted from each other.
+        HPX_CXX_CORE_EXPORT template <typename IteratorTuple>
+        inline constexpr bool all_sized_iterators_v = false;
+
+        template <typename... Ts>
+        inline constexpr bool all_sized_iterators_v<hpx::tuple<Ts...>> =
+            (std::sized_sentinel_for<Ts, Ts> && ...);
+
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT template <typename IteratorTuple, typename Derived>
         class zip_iterator_base
@@ -378,13 +386,47 @@ namespace hpx::util {
                 this->apply(advance_iterator(n));
             }
 
+            // As for std::views::zip, the distance is the difference of the
+            // zipped iterators with the smallest absolute value: it agrees
+            // with equal, so that the shortest range limits a loop that
+            // counts the distance as well (the zips of ranges of the same
+            // length have the same differences). Iterators that can't be
+            // subtracted from each other leave the difference of the first
+            // ones.
             HPX_HOST_DEVICE
             std::ptrdiff_t distance_to(zip_iterator_base const& other) const
             {
-                return hpx::get<0>(other.iterators_) - hpx::get<0>(iterators_);
+                if constexpr (all_sized_iterators_v<IteratorTuple>)
+                {
+                    return nearest_distance(iterators_, other.iterators_,
+                        util::make_index_pack_t<
+                            hpx::tuple_size<IteratorTuple>::value>());
+                }
+                else
+                {
+                    return hpx::get<0>(other.iterators_) -
+                        hpx::get<0>(iterators_);
+                }
             }
 
         private:
+            template <std::size_t... Is>
+            HPX_HOST_DEVICE static constexpr std::ptrdiff_t nearest_distance(
+                IteratorTuple const& from, IteratorTuple const& to,
+                util::index_pack<Is...>)
+            {
+                std::ptrdiff_t result = static_cast<std::ptrdiff_t>(
+                    hpx::get<0>(to) - hpx::get<0>(from));
+                (
+                    [&](std::ptrdiff_t const d) {
+                        if ((d < 0 ? -d : d) < (result < 0 ? -result : result))
+                            result = d;
+                    }(static_cast<std::ptrdiff_t>(
+                        hpx::get<Is>(to) - hpx::get<Is>(from))),
+                    ...);
+                return result;
+            }
+
             template <std::size_t... Is>
             HPX_HOST_DEVICE constexpr typename base_type::reference subscript(
                 std::ptrdiff_t n, util::index_pack<Is...>) const
