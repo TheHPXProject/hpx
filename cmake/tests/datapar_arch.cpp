@@ -8,7 +8,8 @@
 // HPX_WITH_DATAPAR_ARCH offers that the CPU running this program supports and
 // that the operating system enables.
 //
-// x86: AVX512, AVX2, AVX, SSE4.2 or SSE2. The AVX and AVX-512 registers are
+// x86: AVX512, AVX2, AVX, SSE4.2 or SSE2, none on a (32-bit) CPU without SSE2,
+// which configuring then rejects. The AVX and AVX-512 registers are
 // usable only if the operating system saves them on a context switch, which
 // XGETBV reports. Each level asks for what the compiler may use with the flags
 // HPX passes for it (for instance, MSVC's /arch:AVX2 also emits FMA, BMI and
@@ -119,7 +120,9 @@ namespace {
             return "AVX";
         if (sse42)
             return "SSE4.2";
-        return "SSE2";
+        if (sse2)
+            return "SSE2";
+        return "none";
     }
 }    // namespace
 

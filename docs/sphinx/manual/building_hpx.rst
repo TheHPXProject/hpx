@@ -205,7 +205,11 @@ used CMake options.
 
    Select the library the data-parallel (vectorized) algorithms use, that is, the algorithms
    called with the execution policies ``simd``, ``par_simd``, ``fixed_size_simd<N>`` and
-   ``par_fixed_size_simd<N>``. Possible values are ``STD_EXPERIMENTAL_SIMD`` (``<experimental/simd>``
+   ``par_fixed_size_simd<N>``. Some algorithms use them with the other policies as well (``seq``,
+   ``par`` and their unsequenced variants) when the vectorized code applies to the call, for
+   instance ``hpx::equal`` and ``hpx::mismatch`` on contiguous ranges of arithmetic values (not
+   with ``EMULATE``, see below).
+   Possible values are ``STD_EXPERIMENTAL_SIMD`` (``<experimental/simd>``
    from libstdc++), ``EVE``, ``SVE``, ``EMULATE`` and ``NONE`` (the default, no
    data-parallel support).
 
@@ -217,8 +221,9 @@ used CMake options.
 .. option:: HPX_WITH_DATAPAR_ARCH
 
    Select the instruction set |hpx| and the code using it are compiled for, and with it the width
-   of the native vector packs (``simd`` and ``par_simd``) of every data-parallel backend. Empty
-   (the default) leaves the compiler's default. The values depend on the target:
+   of the native vector packs (``simd`` and ``par_simd``) of the data-parallel backends, except
+   ``EMULATE``, whose native packs are always 32 bytes wide. Empty (the default) leaves the
+   compiler's default. The values depend on the target:
 
    * x86 (64 and 32 bit): ``SSE2``, ``SSE4.2``, ``AVX``, ``AVX2``, ``AVX512`` and ``AUTO``. On
      32-bit x86, GCC and Clang also get ``-mfpmath=sse``, so that the scalar floating-point math

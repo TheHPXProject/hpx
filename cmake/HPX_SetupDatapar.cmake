@@ -145,16 +145,34 @@ endif()
 # the datapar code, so HPX and the code using it must be compiled for the same
 # instruction set: the flags are public and reach the targets linking to HPX.
 # The values offered depend on the target: x86 and AArch64 each have their own.
+set(_datapar_target_arch "${__target_arch}")
+if(CMAKE_CROSSCOMPILING AND (NOT _datapar_target_arch OR _datapar_target_arch
+                                                         STREQUAL "unknown")
+)
+  # TargetArch doesn't detect the target when cross-compiling, the toolchain
+  # names it
+  string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _datapar_processor)
+  if(_datapar_processor MATCHES "^(x86_64|amd64|x64)$")
+    set(_datapar_target_arch x86_64)
+  elseif(_datapar_processor MATCHES "^(i[3-6]86|x86)$")
+    set(_datapar_target_arch i386)
+  elseif(_datapar_processor MATCHES "^(aarch64|arm64)")
+    set(_datapar_target_arch arm64)
+  elseif(_datapar_processor MATCHES "^arm")
+    set(_datapar_target_arch arm)
+  endif()
+endif()
+
 set(_datapar_arch_x86 OFF)
 set(_datapar_arch_aarch64 OFF)
-if("${__target_arch}" MATCHES "^(x86_64|i386)$")
+if("${_datapar_target_arch}" MATCHES "^(x86_64|i386)$")
   set(_datapar_arch_x86 ON)
   set(_datapar_arch_values SSE2 SSE4.2 AVX AVX2 AVX512 AUTO)
   set(_datapar_arch_description
       "SSE2, SSE4.2, AVX, AVX2, AVX512, AUTO (the widest of these that the CPU and the operating system of the configuring machine support)"
   )
-elseif("${__target_arch}" MATCHES "^(arm|arm64)$" AND CMAKE_SIZEOF_VOID_P EQUAL
-                                                      8
+elseif("${_datapar_target_arch}" MATCHES "^(arm|arm64)$" AND CMAKE_SIZEOF_VOID_P
+                                                             EQUAL 8
 )
   set(_datapar_arch_aarch64 ON)
   if(MSVC)
@@ -211,11 +229,11 @@ if(HPX_WITH_DATAPAR_ARCH)
   if(NOT _datapar_arch IN_LIST _datapar_arch_values)
     if(_datapar_arch_values)
       hpx_error(
-        "HPX_WITH_DATAPAR_ARCH=${_datapar_arch} isn't one of the values for this target (${__target_arch}): ${_datapar_arch_values_string}"
+        "HPX_WITH_DATAPAR_ARCH=${_datapar_arch} isn't one of the values for this target (${_datapar_target_arch}): ${_datapar_arch_values_string}"
       )
     else()
       hpx_error(
-        "HPX_WITH_DATAPAR_ARCH has no values for this target (${__target_arch}), leave it empty"
+        "HPX_WITH_DATAPAR_ARCH has no values for this target (${_datapar_target_arch}), leave it empty"
       )
     endif()
   endif()
@@ -276,7 +294,7 @@ if(HPX_WITH_DATAPAR_ARCH)
       # MSVC doesn't define the macros of the SSE levels above SSE2 and of FMA,
       # which EVE reads; it takes EVE_ASSUME_... instead
       if(_datapar_arch STREQUAL "SSE2")
-        if("${__target_arch}" STREQUAL "i386")
+        if("${_datapar_target_arch}" STREQUAL "i386")
           set(_datapar_arch_flags /arch:SSE2)
         endif()
       elseif(_datapar_arch STREQUAL "SSE4.2")
@@ -308,18 +326,33 @@ if(HPX_WITH_DATAPAR_ARCH)
       endif()
       # 32-bit x86 does the scalar floating-point math on the x87 unit by
       # default (with its excess precision); MSVC uses SSE2 there already
-      if("${__target_arch}" STREQUAL "i386")
+      if("${_datapar_target_arch}" STREQUAL "i386")
         list(APPEND _datapar_arch_flags -mfpmath=sse)
       endif()
     endif()
   elseif(_datapar_arch_aarch64)
     # every AArch64 CPU has NEON, the compilers use it without flags
     if(_datapar_arch MATCHES "^SVE([0-9]+)$")
+      set(_datapar_sve_bits ${CMAKE_MATCH_1})
       # the vector length of SVE is chosen by the hardware; the backends need it
       # at compile time, which -msve-vector-bits fixes
       set(_datapar_arch_flags -march=armv8.2-a+sve
-                              -msve-vector-bits=${CMAKE_MATCH_1}
+                              -msve-vector-bits=${_datapar_sve_bits}
       )
+      # the SVE backend fixes its own vector length (its SVE_LEN and its
+      # -msve-vector-bits), which has to be the same
+      if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE" AND TARGET SVE::sve)
+        get_target_property(
+          _datapar_sve_definitions SVE::sve INTERFACE_COMPILE_DEFINITIONS
+        )
+        if("${_datapar_sve_definitions}" MATCHES "SVE_LEN=([0-9]+)"
+           AND NOT CMAKE_MATCH_1 EQUAL _datapar_sve_bits
+        )
+          hpx_error(
+            "HPX_WITH_DATAPAR_ARCH=${_datapar_arch}: the SVE backend uses a vector length of ${CMAKE_MATCH_1} bits, use SVE${CMAKE_MATCH_1} or an SVE backend for ${_datapar_sve_bits} bits (HPX_WITH_SVE_LENGTH with HPX_WITH_FETCH_SVE)"
+          )
+        endif()
+      endif()
     endif()
   endif()
 
