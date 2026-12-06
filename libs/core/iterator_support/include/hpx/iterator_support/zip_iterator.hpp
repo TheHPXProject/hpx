@@ -410,6 +410,14 @@ namespace hpx::util {
             }
 
         private:
+            // the absolute value of d, without overflow for PTRDIFF_MIN
+            HPX_HOST_DEVICE static constexpr std::size_t magnitude(
+                std::ptrdiff_t const d) noexcept
+            {
+                auto const u = static_cast<std::size_t>(d);
+                return d < 0 ? std::size_t(0) - u : u;
+            }
+
             template <std::size_t... Is>
             HPX_HOST_DEVICE static constexpr std::ptrdiff_t nearest_distance(
                 IteratorTuple const& from, IteratorTuple const& to,
@@ -419,7 +427,7 @@ namespace hpx::util {
                     hpx::get<0>(to) - hpx::get<0>(from));
                 (
                     [&](std::ptrdiff_t const d) {
-                        if ((d < 0 ? -d : d) < (result < 0 ? -result : result))
+                        if (magnitude(d) < magnitude(result))
                             result = d;
                     }(static_cast<std::ptrdiff_t>(
                         hpx::get<Is>(to) - hpx::get<Is>(from))),
