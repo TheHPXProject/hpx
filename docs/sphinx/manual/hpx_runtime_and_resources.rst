@@ -248,6 +248,16 @@ may request work across NUMA domains. At the default level ``1`` only boundary
 workers may request work from the nearest NUMA domains. At level ``2`` workers
 may not request work across NUMA domains.
 
+The policy :option:`--hpx:queuing`\ ``local-workrequesting-tuned-fifo`` works
+like ``local-workrequesting-fifo``, but takes the rules that decide whom to wake
+up and what an idle worker thread does next from tunable settings, as the tuned
+priority local scheduling policy does. Its tuner (``hpx.scheduler_tuner``) also
+sees what becomes of the steal requests (see
+:ref:`scheduler_tuning_counters`). Other than ``local-workrequesting-fifo`` it
+wakes up single worker threads: the one a nano or small thread was placed on (or
+one other), the one that gets the answer to its steal request, and one that gets
+a steal request while there is work.
+
 
 The |hpx| resource partitioner
 ==============================

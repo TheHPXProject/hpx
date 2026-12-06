@@ -528,6 +528,9 @@ namespace hpx::threads::policies {
             threads::task_size::unknown};
         static_assert(std::atomic<threads::task_size>::is_always_lock_free);
 
+        // the driver of a scheduler's tuner keeps the copy up to date
+        friend class scheduler_tuner_driver;
+
         void set_wake_one_max_size(threads::task_size const size) noexcept
         {
             wake_one_max_size_.store(size, std::memory_order_relaxed);
@@ -594,6 +597,14 @@ namespace hpx::threads::policies {
         bool has_sentinel() const noexcept
         {
             return sentinel_.data_.worker.load(std::memory_order_relaxed) != 0;
+        }
+
+        // Has the given worker announced that it goes to sleep?
+        bool is_sleeping(std::size_t const num_thread) const noexcept
+        {
+            return (sleep_mask_[num_thread / 64].data_.load(
+                        std::memory_order_relaxed) &
+                       (std::uint64_t(1) << (num_thread % 64))) != 0;
         }
 
         // Wake up one sleeping worker (one that announced itself in

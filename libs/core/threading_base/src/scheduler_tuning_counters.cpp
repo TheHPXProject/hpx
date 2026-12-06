@@ -47,6 +47,14 @@ namespace hpx::threads::policies {
                 "stolen_medium",
                 "stolen_large",
                 "steal_staged",
+                "steal_request_sent",
+                "steal_request_answered",
+                "steal_request_forwarded",
+                "steal_request_failed",
+                "steal_request_withdrawn",
+                "steal_tasks_sent",
+                "steal_tasks_received",
+                "steal_answers_received",
             }};
 
         // a name for every counter
