@@ -99,6 +99,27 @@ namespace hpx::parallel::detail {
     inline constexpr datapar_order datapar_order_v =
         datapar_order_of<std::decay_t<Comp>, T>::value;
 
+    // The comparator to call a kernel with: a comparator with a known order
+    // on values of type T is replaced by hpx::parallel::detail::less or
+    // greater, which compare packs lane-wise; others are called as they are.
+    HPX_CXX_CORE_EXPORT template <typename T, typename Comp>
+    constexpr decltype(auto) datapar_order_comparator_of(Comp&& comp) noexcept
+    {
+        if constexpr (datapar_order_v<Comp, T> == datapar_order::ascending)
+        {
+            return hpx::parallel::detail::less{};
+        }
+        else if constexpr (datapar_order_v<Comp, T> ==
+            datapar_order::descending)
+        {
+            return hpx::parallel::detail::greater{};
+        }
+        else
+        {
+            return HPX_FORWARD(Comp, comp);
+        }
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     // Predicates known to compare values of type T with ==, so that a kernel
     // can compare packs of T lane-wise (with hpx::parallel::detail::equal_to)
