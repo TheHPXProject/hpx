@@ -44,6 +44,7 @@
 #include <hpx/runtime_local/termination_detection.hpp>
 #include <hpx/runtime_local/thread_hooks.hpp>
 #include <hpx/runtime_local/thread_mapper.hpp>
+#include <hpx/runtime_local/thread_pool_sampler.hpp>
 #include <hpx/version.hpp>
 
 #include <algorithm>
@@ -596,6 +597,12 @@ namespace hpx {
         bool const threads_ran =
             thread_manager_->status() != hpx::state::initialized;
 
+        // for the paths that don't call stop(), see stopping(); a runtime
+        // destroyed while suspended must not leave the next one's sampler
+        // paused
+        threads::stop_thread_pool_sampler();
+        threads::detail::set_thread_pool_sampler_paused(false);
+
         // stop all services
         thread_manager_->stop();    // stops timer_pool_ as well
 #ifdef HPX_HAVE_IO_POOL
@@ -654,6 +661,11 @@ namespace hpx {
     void runtime::stopping()
     {
         state_.store(hpx::state::stopped);
+
+        // The sampler reads the thread pools until it is joined; both
+        // runtimes call this before they stop the thread manager. A start
+        // after the state change above fails.
+        threads::stop_thread_pool_sampler();
 
         on_exit_type functions;
         {
@@ -1021,6 +1033,40 @@ namespace hpx {
                 cfg, "hpx.tracing.sample_rate", HPX_TRACING_SAMPLE_RATE));
         }
 #endif
+
+        // An invalid hpx.thread_pool_sampler.interval leaves the sampler
+        // off with a warning, so that a configuration error doesn't stop the
+        // runtime. A value that is not a number reads as 0, which is invalid.
+        void start_thread_pool_sampler_from_config(
+            hpx::util::runtime_configuration const& cfg)
+        {
+            if (hpx::util::get_entry_as<int>(
+                    cfg, "hpx.thread_pool_sampler.enable", 0) == 0)
+            {
+                return;
+            }
+
+            std::string const interval =
+                cfg.get_entry("hpx.thread_pool_sampler.interval", "10000");
+            hpx::error_code ec;
+            threads::start_thread_pool_sampler(
+                std::chrono::microseconds(
+                    hpx::util::from_string<std::int64_t>(interval, 0)),
+                hpx::util::get_entry_as<int>(
+                    cfg, "hpx.thread_pool_sampler.trace", 1),
+                ec);
+            if (ec)
+            {
+                // Printed as well as logged, like the warnings about the
+                // tuned settings, so that it is seen without HPX logging.
+                std::string const warning = hpx::util::format(
+                    "thread pool sampler: not started, invalid "
+                    "hpx.thread_pool_sampler.interval '{}': {}",
+                    interval, ec.get_message());
+                LRT_(warning) << warning;
+                std::cerr << "hpx: warning: " << warning << std::endl;
+            }
+        }
     }    // namespace
 
     void runtime::init_global_data()
@@ -1879,6 +1925,9 @@ namespace hpx {
                                "bootstrap complete");
             set_state(hpx::state::running);
 
+            // the sampler needs running thread pools; stopping() stops it
+            start_thread_pool_sampler_from_config(rtcfg_);
+
             // Now, execute the user supplied thread function (hpx_main)
             if (!!func)
             {
@@ -2189,6 +2238,9 @@ namespace hpx {
                 "Can only suspend runtime from running state");
         }
 
+        // the sampler doesn't wake up while the runtime is suspended
+        threads::detail::set_thread_pool_sampler_paused(true);
+
         thread_manager_->suspend();
 
 #ifdef HPX_HAVE_TIMER_POOL
@@ -2221,6 +2273,8 @@ namespace hpx {
         thread_manager_->resume();
 
         set_state(hpx::state::running);
+
+        threads::detail::set_thread_pool_sampler_paused(false);
 
         return 0;
     }
