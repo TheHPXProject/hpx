@@ -17,11 +17,13 @@
 #include <hpx/errors/exception_fwd.hpp>
 #include <hpx/errors/exception_info.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <functional>
 #include <string>
 #include <system_error>
 #include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
