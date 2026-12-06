@@ -216,7 +216,8 @@ void test_algorithms(ExPolicy&& policy, std::size_t const size)
     // adjacent_find
     for (std::size_t d : {std::size_t(0), size / 3, size / 2, size - 2})
     {
-        if (d + 1 >= size)
+        // (size - 2 wraps around for the shortest ranges)
+        if (size < 2 || d >= size - 1)
             continue;
 
         T const saved = a[d + 1];
@@ -344,6 +345,12 @@ void test_algorithms_all(std::size_t const size)
     // the vectorpack policies compare packs instead
     test_algorithms<simd_policy const&, T>(simd, size);
     test_algorithms<par_simd_policy const&, T>(par_simd, size);
+
+    // with packs of a given number of lanes (the needles too)
+    test_algorithms<fixed_size_simd_policy<2> const&, T>(
+        fixed_size_simd<2>, size);
+    test_algorithms<par_fixed_size_simd_policy<2> const&, T>(
+        par_fixed_size_simd<2>, size);
 }
 
 int hpx_main()

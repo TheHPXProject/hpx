@@ -55,27 +55,18 @@ namespace hpx::parallel::detail {
         static constexpr void call(std::size_t base_idx, ZipIter part_begin,
             std::size_t part_count, Token& tok, PredProj&& pred_projected)
         {
-            bool cancelled = false;
-            std::size_t cancel_pos = 0;
-            util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
-                tok,
-                [&pred_projected, &cancelled, &cancel_pos](
-                    auto&& t, std::size_t i) {
-                    if (!cancelled)
-                    {
-                        using hpx::get;
-                        auto msk = pred_projected(get<0>(t), get<1>(t));
-                        int const offset =
-                            hpx::parallel::traits::find_first_of(msk);
-                        if (offset != -1)
-                        {
-                            cancelled = true;
-                            cancel_pos = i + offset;
-                        }
-                    }
+            if (tok.was_cancelled(base_idx))
+                return;
+
+            // stops at the first pair of equal elements
+            std::size_t const pos = util::const_loop_find_n<ExPolicy>(
+                part_begin, part_count, [&pred_projected](auto const& t) {
+                    using hpx::get;
+                    return hpx::parallel::traits::find_first_of(
+                        pred_projected(get<0>(t), get<1>(t)));
                 });
-            if (cancelled)
-                tok.cancel(cancel_pos);
+            if (pos != part_count)
+                tok.cancel(base_idx + pos);
         }
     };
 
