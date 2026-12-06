@@ -52,25 +52,18 @@ namespace hpx::parallel::detail {
             FwdIter part_begin, std::size_t part_count, Token& tok,
             T const& val, Proj&& proj)
         {
-            bool cancelled = false;
-            std::size_t cancel_pos = 0;
-            util::const_loop_idx_n<std::decay_t<ExPolicy>>(base_idx, part_begin,
-                part_count, tok,
-                [&val, &proj, &cancelled, &cancel_pos](
-                    auto&& v, std::size_t i) -> void {
-                    if (!cancelled)
-                    {
-                        auto msk = HPX_INVOKE(proj, v) == val;
-                        int offset = hpx::parallel::traits::find_first_of(msk);
-                        if (offset != -1)
-                        {
-                            cancelled = true;
-                            cancel_pos = i + offset;
-                        }
-                    }
-                });
-            if (cancelled)
-                tok.cancel(cancel_pos);
+            if (tok.was_cancelled(base_idx))
+                return;
+
+            // stops at the first element equal to the value
+            std::size_t const pos =
+                util::const_loop_find_n<std::decay_t<ExPolicy>>(
+                    part_begin, part_count, [&val, &proj](auto const& v) {
+                        return hpx::parallel::traits::find_first_of(
+                            HPX_INVOKE(proj, v) == val);
+                    });
+            if (pos != part_count)
+                tok.cancel(base_idx + pos);
         }
     };
 
@@ -97,10 +90,12 @@ namespace hpx::parallel::detail {
             datapar_policy_takes_kernel_v<ExPolicy> &&
             hpx::traits::is_contiguous_iterator_v<Iter>)
         {
+            // (a volatile value is read only where the scalar loop reads it)
             using V = std::iter_value_t<Iter>;
             using U = std::remove_cvref_t<T>;
             if constexpr (!std::is_volatile_v<std::remove_reference_t<
                               std::iter_reference_t<Iter>>> &&
+                !std::is_volatile_v<std::remove_reference_t<T>> &&
                 is_vectorizable_value_type_v<V> && std::is_arithmetic_v<U> &&
                 datapar_identity_v<Proj>)
             {
@@ -118,22 +113,26 @@ namespace hpx::parallel::detail {
     // iterator allows it. The other policies do the same, with the native
     // pack, where datapar_find_applies accepts the call (see
     // above); they compare with the value converted to the
-    // value type, as the scalar comparison does.
+    // value type, as the scalar comparison does. Both need a sentinel that is
+    // an iterator of the same type (the loop computes with it).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iterator,
         typename Sentinel, typename T, typename Proj = hpx::identity>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
-            datapar_find_applies<ExPolicy, Iterator, T, Proj>())
+            (std::is_same_v<Iterator, Sentinel> &&
+                datapar_find_applies<ExPolicy, Iterator, T, Proj>()))
     HPX_HOST_DEVICE HPX_FORCEINLINE Iterator hpx_invoke(
         sequential_find_t<ExPolicy>, Iterator first, Sentinel last,
         T const& val, Proj proj = Proj())
     {
-        if constexpr (datapar_find_applies<ExPolicy, Iterator, T, Proj>())
+        if constexpr (std::is_same_v<Iterator, Sentinel> &&
+            datapar_find_applies<ExPolicy, Iterator, T, Proj>())
         {
             return datapar_find<datapar_kernel_policy_t<ExPolicy>>::call(first,
                 last, static_cast<std::iter_value_t<Iterator>>(val), proj);
         }
-        else if constexpr (hpx::parallel::util::detail::
-                               iterator_datapar_compatible<Iterator>::value)
+        else if constexpr (std::is_same_v<Iterator, Sentinel> &&
+            hpx::parallel::util::detail::iterator_datapar_compatible<
+                Iterator>::value)
         {
             return datapar_find<ExPolicy>::call(first, last, val, proj);
         }
@@ -209,25 +208,18 @@ namespace hpx::parallel::detail {
             FwdIter part_begin, std::size_t part_count, Token& tok, F&& f,
             Proj&& proj)
         {
-            bool cancelled = false;
-            std::size_t cancel_pos = 0;
-            util::const_loop_idx_n<std::decay_t<ExPolicy>>(base_idx, part_begin,
-                part_count, tok,
-                [&f, &proj, &cancelled, &cancel_pos](
-                    auto&& v, std::size_t i) -> void {
-                    if (!cancelled)
-                    {
-                        auto msk = HPX_INVOKE(f, HPX_INVOKE(proj, v));
-                        int offset = hpx::parallel::traits::find_first_of(msk);
-                        if (offset != -1)
-                        {
-                            cancelled = true;
-                            cancel_pos = i + offset;
-                        }
-                    }
-                });
-            if (cancelled)
-                tok.cancel(cancel_pos);
+            if (tok.was_cancelled(base_idx))
+                return;
+
+            // stops at the first element satisfying f
+            std::size_t const pos =
+                util::const_loop_find_n<std::decay_t<ExPolicy>>(
+                    part_begin, part_count, [&f, &proj](auto const& v) {
+                        return hpx::parallel::traits::find_first_of(
+                            HPX_INVOKE(f, HPX_INVOKE(proj, v)));
+                    });
+            if (pos != part_count)
+                tok.cancel(base_idx + pos);
         }
     };
 
@@ -287,8 +279,8 @@ namespace hpx::parallel::detail {
         {
             return util::loop_pred<std::decay_t<ExPolicy>>(
                 first, last, [&pred, &proj](auto const& curr) mutable {
-                    auto msk = !HPX_INVOKE(pred, HPX_INVOKE(proj, *curr));
-                    return hpx::parallel::traits::find_first_of(msk);
+                    return hpx::parallel::traits::find_first_not_of(
+                        HPX_INVOKE(pred, HPX_INVOKE(proj, *curr)));
                 });
         }
 
@@ -301,8 +293,8 @@ namespace hpx::parallel::detail {
                 tok, [&op, &cancelled, &proj](auto const& curr) {
                     if (!cancelled)
                     {
-                        auto msk = !HPX_INVOKE(op, HPX_INVOKE(proj, *curr));
-                        if (hpx::parallel::traits::any_of(msk))
+                        if (!hpx::parallel::traits::all_of(
+                                HPX_INVOKE(op, HPX_INVOKE(proj, *curr))))
                         {
                             cancelled = true;
                         }
@@ -317,25 +309,18 @@ namespace hpx::parallel::detail {
             FwdIter part_begin, std::size_t part_count, Token& tok, F&& f,
             Proj&& proj)
         {
-            bool cancelled = false;
-            std::size_t cancel_pos = 0;
-            util::const_loop_idx_n<std::decay_t<ExPolicy>>(base_idx, part_begin,
-                part_count, tok,
-                [&f, &proj, &cancelled, &cancel_pos](
-                    auto&& v, std::size_t i) -> void {
-                    if (!cancelled)
-                    {
-                        auto msk = !HPX_INVOKE(f, HPX_INVOKE(proj, v));
-                        int offset = hpx::parallel::traits::find_first_of(msk);
-                        if (offset != -1)
-                        {
-                            cancelled = true;
-                            cancel_pos = i + offset;
-                        }
-                    }
-                });
-            if (cancelled)
-                tok.cancel(cancel_pos);
+            if (tok.was_cancelled(base_idx))
+                return;
+
+            // stops at the first element not satisfying f
+            std::size_t const pos =
+                util::const_loop_find_n<std::decay_t<ExPolicy>>(
+                    part_begin, part_count, [&f, &proj](auto const& v) {
+                        return hpx::parallel::traits::find_first_not_of(
+                            HPX_INVOKE(f, HPX_INVOKE(proj, v)));
+                    });
+            if (pos != part_count)
+                tok.cancel(base_idx + pos);
         }
     };
 
@@ -464,13 +449,20 @@ namespace hpx::parallel::detail {
             std::size_t const p, T2 const* needle, std::size_t const n,
             Pred& pred, Proj1& proj1, Proj2& proj2)
         {
-            if (!element_matches(first + p, needle, pred, proj1, proj2) ||
-                !element_matches(
+            if (!element_matches(first + p, needle, pred, proj1, proj2))
+            {
+                return false;
+            }
+            if (n == 1)
+            {
+                return true;
+            }
+            if (!element_matches(
                     first + p + n - 1, needle + n - 1, pred, proj1, proj2))
             {
                 return false;
             }
-            return n <= 2 ||
+            return n == 2 ||
                 datapar_equal_binary<hpx::execution::simd_policy>::call(
                     first + p + 1, first + p + n - 1, needle + 1,
                     needle + n - 1, pred, proj1, proj2);
@@ -481,8 +473,10 @@ namespace hpx::parallel::detail {
             std::size_t const candidates, T2 const* needle, std::size_t const n,
             Stop&& stop, Pred& pred, Proj1& proj1, Proj2& proj2)
         {
-            auto const front = HPX_INVOKE(proj2, V2(needle[0]));
-            auto const back = HPX_INVOKE(proj2, V2(needle[n - 1]));
+            // (projected in each call, the predicate gets what
+            // datapar_pack_predicate checks)
+            V2 const front(needle[0]);
+            V2 const back(needle[n - 1]);
 
             std::size_t q = candidates;
             for (std::size_t packs = 0; q >= size; ++packs)
@@ -497,10 +491,12 @@ namespace hpx::parallel::detail {
                 T1 const* p2 = first + q + n - 1;
                 V1 const a(traits::vector_pack_load<V1, T1>::unaligned(p1));
                 V1 const b(traits::vector_pack_load<V1, T1>::unaligned(p2));
-                if (traits::any_of(
-                        HPX_INVOKE(pred, HPX_INVOKE(proj1, a), front)) &&
-                    traits::any_of(
-                        HPX_INVOKE(pred, HPX_INVOKE(proj1, b), back)))
+                // (for n == 1 both ends are the same element)
+                if (traits::any_of(HPX_INVOKE(pred, HPX_INVOKE(proj1, a),
+                        HPX_INVOKE(proj2, front))) &&
+                    (n == 1 ||
+                        traits::any_of(HPX_INVOKE(pred, HPX_INVOKE(proj1, b),
+                            HPX_INVOKE(proj2, back)))))
                 {
                     for (std::size_t j = size; j != 0; --j)
                     {

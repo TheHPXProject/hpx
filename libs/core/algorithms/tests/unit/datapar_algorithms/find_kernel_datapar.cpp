@@ -108,6 +108,7 @@ static_assert(!find_kernel<seq_policy, int, int, int (*)(int)>);
 static_assert(!find_kernel<seq_policy, int, int, hpx::identity,
     std::deque<int>::iterator>);
 static_assert(!find_kernel<seq_policy, int, int, hpx::identity, int volatile*>);
+static_assert(!find_kernel<seq_policy, int, int volatile>);
 static_assert(!find_end_kernel<seq_policy, int, std::not_equal_to<>>);
 static_assert(!find_end_kernel<seq_policy, int, std::equal_to<>, int (*)(int)>);
 
@@ -212,6 +213,19 @@ void test_find_end_kernel()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A sentinel that supports only ==
+template <typename Iter>
+struct equality_sentinel
+{
+    Iter end;
+
+    friend bool operator==(Iter const& it, equality_sentinel const& s)
+    {
+        return it == s.end;
+    }
+};
+
+///////////////////////////////////////////////////////////////////////////////
 // the algorithms against std::find and std::find_end
 template <typename ExPolicy, typename T>
 void test_algorithms(ExPolicy&& policy, std::size_t const size)
@@ -234,6 +248,12 @@ void test_algorithms(ExPolicy&& policy, std::size_t const size)
         auto const expected = std::find(a.begin(), a.end(), value);
         HPX_TEST(hpx::find(policy, a.begin(), a.end(), value) == expected);
         HPX_TEST(hpx::ranges::find(policy, a, value) == expected);
+
+        // a sentinel that can only be compared keeps the scalar loop
+        HPX_TEST(
+            hpx::ranges::find(policy, a.begin(),
+                equality_sentinel<typename std::vector<T>::iterator>{a.end()},
+                value) == expected);
         a[d] = value_of<T>(d);
     }
     HPX_TEST(hpx::find(policy, a.begin(), a.end(), value) == a.end());
