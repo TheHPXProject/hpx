@@ -186,6 +186,94 @@ if(HPX_WITH_NETWORKING)
   )
 endif()
 
+# Opt-in expected-red startup reproducers (H-B investigation). Default OFF.
+hpx_option(HPX_WITH_STARTUP_REPRO_TESTS BOOL
+  "Register startup-failure reproducers (expected red on master)" OFF
+  ADVANCED CATEGORY "Build Targets"
+)
+
+get_property(_hpx_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+set(_startup_repro_debug_ok
+    _hpx_multi_config OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+
+# C0 needs networking only (no hook / no Debug).
+if(HPX_WITH_NETWORKING AND HPX_WITH_STARTUP_REPRO_TESTS)
+  add_hpx_executable(
+    startup_decode_error_injection_test INTERNAL_FLAGS
+    SOURCES startup_decode_error_injection.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    FOLDER "Tests/Regressions/Modules/Full/RuntimeDistributed"
+  )
+
+  if(HPX_WITH_CXX_MODULES
+     AND (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+     AND (MSVC_VERSION LESS 1944)
+  )
+    target_compile_definitions(
+      startup_decode_error_injection_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+  endif()
+
+  # C0: H-D control — one process, root only, no worker, no injection flag.
+  add_test(
+    NAME
+      tests.regressions.modules.runtime_distributed.startup_spin_only_control_noworker
+    COMMAND
+      $<TARGET_FILE:startup_decode_error_injection_test>
+      "--repro-mode=control"
+      "--hpx:localities=2"
+      "--hpx:node=0"
+      "--hpx:hpx=127.0.0.1:7910"
+  )
+  set_tests_properties(
+    tests.regressions.modules.runtime_distributed.startup_spin_only_control_noworker
+    PROPERTIES
+      TIMEOUT 60
+      RUN_SERIAL TRUE
+      LABELS repro
+  )
+endif()
+
+# T1 inject/off: Debug only (hook is HPX_DEBUG-only).
+if(HPX_WITH_NETWORKING AND HPX_WITH_STARTUP_REPRO_TESTS
+   AND (_hpx_multi_config OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+)
+  if(NOT TARGET startup_decode_error_injection_test)
+    add_hpx_executable(
+      startup_decode_error_injection_test INTERNAL_FLAGS
+      SOURCES startup_decode_error_injection.cpp
+      EXCLUDE_FROM_ALL
+      HPX_PREFIX ${HPX_BUILD_PREFIX}
+      FOLDER "Tests/Regressions/Modules/Full/RuntimeDistributed"
+    )
+  endif()
+
+  add_hpx_regression_test(
+    "modules.runtime_distributed" startup_decode_error_injection_inject
+    EXECUTABLE startup_decode_error_injection
+    PSEUDO_DEPS_NAME startup_decode_error_injection
+    LOCALITIES 2
+    THREADS_PER_LOCALITY 2
+    PARCELPORTS tcp
+    TIMEOUT 120
+    ARGS "--repro-mode=inject" "--hpx:ini=hpx.startup.inject_decode_error=1"
+  )
+
+  add_hpx_regression_test(
+    "modules.runtime_distributed" startup_decode_error_injection_off
+    EXECUTABLE startup_decode_error_injection
+    PSEUDO_DEPS_NAME startup_decode_error_injection
+    LOCALITIES 2
+    THREADS_PER_LOCALITY 2
+    PARCELPORTS tcp
+    TIMEOUT 120
+    ARGS "--repro-mode=off"
+  )
+
+endif()
+
+
 # a component created on another locality from a CUDA (or HIP) translation unit;
 # stdexec can't be compiled by nvcc with MSVC as the host compiler
 if(HPX_WITH_NETWORKING
