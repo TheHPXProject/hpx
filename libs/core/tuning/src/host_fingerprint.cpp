@@ -124,6 +124,35 @@ namespace hpx::tuning {
 #endif
         }
 
+        // The release of the operating system. hwloc gives Windows' kernel
+        // version, 10 for Windows 10 and Windows 11 alike (both are NT
+        // 10.0): Windows 11 is build 22000 and later, the third field of the
+        // version ("10.0.26300").
+        std::string os_release(threads::topology const& topo)
+        {
+            std::string release = topo.get_os_release();
+#if defined(HPX_WINDOWS)
+            if (release == "10")
+            {
+                std::string const version = topo.get_os_version();
+                std::size_t const first = version.find('.');
+                std::size_t const second = first == std::string::npos ?
+                    std::string::npos :
+                    version.find('.', first + 1);
+                if (second != std::string::npos)
+                {
+                    char const* const begin = version.data() + second + 1;
+                    char const* const end = version.data() + version.size();
+                    unsigned long build = 0;
+                    auto const [ptr, ec] = std::from_chars(begin, end, build);
+                    if (ec == std::errc() && ptr != begin && build >= 22000)
+                        release = "11";
+                }
+            }
+#endif
+            return release;
+        }
+
         // "library_" and the library's name in lower case, with every
         // character but a letter or a digit written as '_', so that the key
         // is a single word ("Open MPI": "library_open_mpi")
@@ -162,7 +191,7 @@ namespace hpx::tuning {
         at_startup("cores", std::to_string(machine.cores));
         at_startup("pus", std::to_string(machine.pus));
         at_startup("os_name", topo.get_os_name());
-        at_startup("os_release", topo.get_os_release());
+        at_startup("os_release", os_release(topo));
         at_startup("os_version", topo.get_os_version());
         at_startup("hpx_version", hpx::full_version_as_string());
         // a rebuild of the same version of HPX keeps the settings valid:
