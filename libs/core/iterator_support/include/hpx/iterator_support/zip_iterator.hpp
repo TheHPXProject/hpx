@@ -258,10 +258,15 @@ namespace hpx::util {
             }
 
             // Otherwise iterator_facade's operator[] applies (it returns a
-            // proxy that keeps the advanced iterator alive).
+            // proxy that keeps the advanced iterator alive). The facade has
+            // one only for the random access category; zips of a lower
+            // category have none.
             HPX_HOST_DEVICE constexpr decltype(auto) operator[](
                 std::ptrdiff_t n) const
-                requires(!all_random_access_iterators_v<IteratorTuple>)
+                requires(!all_random_access_iterators_v<IteratorTuple> &&
+                    std::is_same_v<
+                        typename zip_iterator_category<IteratorTuple>::type,
+                        std::random_access_iterator_tag>)
             {
                 return facade_type::operator[](n);
             }

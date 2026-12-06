@@ -61,6 +61,9 @@ struct legacy_iterator
 
 static_assert(!std::random_access_iterator<legacy_iterator<int*>>);
 
+template <typename Iter>
+concept indexable = requires(Iter const& it) { it[0]; };
+
 // A zip_iterator of C++20 random access iterators is one too: its operator[]
 // returns its reference type, the tuple of the references of the zipped
 // iterators.
@@ -88,6 +91,9 @@ void random_access_test()
     using zip_list = hpx::util::zip_iterator<std::list<int>::iterator, int*>;
     static_assert(std::bidirectional_iterator<zip_list>);
     static_assert(!std::random_access_iterator<zip_list>);
+
+    // and it can't be indexed (the check is false, not an error)
+    static_assert(!indexable<zip_list>);
 
     using zip_legacy = hpx::util::zip_iterator<legacy_iterator<int*>, int*>;
     static_assert(!std::random_access_iterator<zip_legacy>);
