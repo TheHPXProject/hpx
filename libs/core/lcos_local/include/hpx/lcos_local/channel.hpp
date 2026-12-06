@@ -24,6 +24,7 @@
 #include <exception>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 namespace hpx::lcos::local {
@@ -240,8 +241,9 @@ namespace hpx::lcos::local {
 
                 // all pending requests that can't be satisfied have to be
                 // canceled at this point, force deleting possibly waiting
-                // requests
-                return buffer_.cancel_waiting(e, force_delete_entries);
+                // requests; their futures are made ready after the lock was
+                // released
+                return buffer_.cancel_waiting(e, force_delete_entries, &l);
             }
 
         private:
@@ -253,6 +255,10 @@ namespace hpx::lcos::local {
         };
 
         ///////////////////////////////////////////////////////////////////////
+        // A queue of one element, with one pending push and one pending pop.
+        // The futures of a pending push or pop are made ready after the lock
+        // given to push, pop or cancel was released, so that a continuation
+        // that runs inline doesn't run under it (and can use the channel).
         HPX_CXX_CORE_EXPORT template <typename T>
         class one_element_queue_async
         {
@@ -265,42 +271,12 @@ namespace hpx::lcos::local {
             {
                 val_ = HPX_FORWARD(T1, val);
                 empty_ = false;
-                push_active_ = false;
-            }
-
-            void set_deferred(T&& val)
-            // NVCC with GCC versions less than 10 don't compile push_pt
-            // correctly if this is noexcept. hpx::util::result_of (and
-            // std::result_of) inside deferred_call does not detect that the
-            // call is valid, and compilation fails.
-#if !(defined(HPX_CUDA_VERSION) && defined(HPX_GCC_VERSION) &&                 \
-    (HPX_GCC_VERSION < 100000))
-                noexcept
-#endif
-            {
-                val_ = HPX_MOVE(val);
-                empty_ = false;
-                push_active_ = false;
             }
 
             T get() noexcept
             {
                 empty_ = true;
-                pop_active_ = false;
                 return HPX_MOVE(val_);
-            }
-
-            template <typename T1>
-            hpx::packaged_task<void()> push_pt(T1&& val)
-            {
-                return hpx::packaged_task<void()>(
-                    util::deferred_call(&one_element_queue_async::set_deferred,
-                        this, HPX_FORWARD(T1, val)));
-            }
-
-            hpx::packaged_task<T()> pop_pt()
-            {
-                return hpx::packaged_task<T()>([this]() -> T { return get(); });
             }
 
         public:
@@ -316,6 +292,7 @@ namespace hpx::lcos::local {
 #pragma warning(push)
 #pragma warning(disable : 26110)
 #endif
+            // Unlocks l if it makes the future of a pending pop ready.
             template <typename T1, typename Lock>
             hpx::future<void> push(T1&& val, Lock& l)
             {
@@ -332,44 +309,66 @@ namespace hpx::lcos::local {
                                 "attempting to write to a busy queue"));
                     }
 
-                    push_ = push_pt(HPX_FORWARD(T1, val));
+                    // the value is stored once the queue has room again
+                    pushed_ = HPX_FORWARD(T1, val);
+                    push_ = hpx::promise<void>();
                     push_active_ = true;
                     return push_.get_future();
                 }
 
-                set(HPX_FORWARD(T1, val));
                 if (pop_active_)
                 {
-                    // avoid lock-being-held errors
-                    util::ignore_while_checking<Lock> il(&l);
-                    HPX_UNUSED(il);
+                    // hand the value to the waiting pop; the value is
+                    // constructed first, so that the pop stays pending if
+                    // that throws
+                    T value(HPX_FORWARD(T1, val));
+                    pop_active_ = false;
+                    hpx::promise<T> p = HPX_MOVE(pop_);
+                    l.unlock();
 
-                    pop_();    // trigger waiting pop
+                    p.set_value(HPX_MOVE(value));
+                    return hpx::make_ready_future();
                 }
+
+                set(HPX_FORWARD(T1, val));
                 return hpx::make_ready_future();
             }
 
+            // Cancels the pending push and pop, unlocks l.
             template <typename Lock>
             std::size_t cancel(std::exception_ptr const& e, Lock& l)
             {
                 HPX_ASSERT_OWNS_LOCK(l);
 
-                std::size_t count = 0;
+                std::optional<hpx::promise<T>> pop;
+                std::optional<hpx::promise<void>> push;
                 if (pop_active_)
                 {
-                    pop_.set_exception(e);
+                    pop.emplace(HPX_MOVE(pop_));
                     pop_active_ = false;
-                    ++count;
                 }
                 if (push_active_)
                 {
-                    push_.set_exception(e);
+                    push.emplace(HPX_MOVE(push_));
                     push_active_ = false;
+                }
+                l.unlock();
+
+                std::size_t count = 0;
+                if (pop)
+                {
+                    pop->set_exception(e);
+                    ++count;
+                }
+                if (push)
+                {
+                    push->set_exception(e);
                     ++count;
                 }
                 return count;
             }
 
+            // Unlocks l if it makes the future of a pending push ready.
             template <typename Lock>
             hpx::future<T> pop(Lock& l)
             {
@@ -386,7 +385,7 @@ namespace hpx::lcos::local {
                                 "attempting to read from an empty queue"));
                     }
 
-                    pop_ = pop_pt();
+                    pop_ = hpx::promise<T>();
                     pop_active_ = true;
                     return pop_.get_future();
                 }
@@ -394,11 +393,15 @@ namespace hpx::lcos::local {
                 T val = get();
                 if (push_active_)
                 {
-                    // avoid lock-being-held errors
-                    util::ignore_while_checking<Lock> il(&l);
-                    HPX_UNUSED(il);
+                    // the pending push takes the place of the value; it
+                    // stays pending (and is reached by cancel) if storing
+                    // the value throws
+                    set(HPX_MOVE(pushed_));
+                    push_active_ = false;
+                    hpx::promise<void> p = HPX_MOVE(push_);
+                    l.unlock();
 
-                    push_();    // trigger waiting push
+                    p.set_value();
                 }
                 return hpx::make_ready_future(HPX_MOVE(val));
             }
@@ -429,14 +432,14 @@ namespace hpx::lcos::local {
 
         private:
             T val_;
-            hpx::packaged_task<void()> push_;
-            hpx::packaged_task<T()> pop_;
+            T pushed_;
+            hpx::promise<void> push_;
+            hpx::promise<T> pop_;
             bool empty_;
             bool push_active_;
             bool pop_active_;
         };
 
-        ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT template <typename T>
         class one_element_channel : public channel_impl_base<T>
         {
@@ -478,8 +481,9 @@ namespace hpx::lcos::local {
                     }
                 }
 
+                // pop releases the lock only if it returns a ready future
                 hpx::future<T> f = buffer_.pop(l);
-                if (closed_ && !f.is_ready())
+                if (!f.is_ready() && closed_)
                 {
                     // the requested item must be available, otherwise this
                     // would create a deadlock
@@ -549,7 +553,7 @@ namespace hpx::lcos::local {
                 }
 
                 // all pending requests which can't be satisfied have to be
-                // canceled at this point
+                // canceled at this point (after the lock was released)
                 std::exception_ptr e;
                 {
                     unlock_guard<std::unique_lock<mutex_type>> ul(l);

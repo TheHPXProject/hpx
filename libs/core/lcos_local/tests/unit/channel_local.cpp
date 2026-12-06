@@ -6,12 +6,15 @@
 
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/lcos_local.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <numeric>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -365,6 +368,134 @@ void closed_one_element_channel_pending_set()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////
+// A continuation that runs inline (hpx::launch::sync) when a channel makes a
+// future ready may use the channel again: the channel's lock is released
+// before. These used to deadlock.
+
+// one_element_channel: set makes a pending get ready
+void one_element_channel_set_reenters_get()
+{
+    hpx::lcos::local::one_element_channel<int> c;
+    hpx::future<int> next;
+    hpx::future<void> f =
+        c.get().then(hpx::launch::sync, [&](hpx::future<int>&& value) {
+            HPX_TEST_EQ(value.get(), 1);
+            next = c.get();
+        });
+
+    c.set(1);
+    f.get();
+
+    c.set(2);
+    HPX_TEST_EQ(next.get(), 2);
+}
+
+// one_element_channel: get makes a pending set ready
+void one_element_channel_get_reenters_set()
+{
+    hpx::lcos::local::one_element_channel<int> c;
+    c.set(1);
+
+    hpx::future<void> next;
+    hpx::future<void> f =
+        c.set(hpx::launch::async, 2)
+            .then(hpx::launch::sync, [&](hpx::future<void>&& done) {
+                done.get();
+                next = c.set(hpx::launch::async, 3);
+            });
+
+    HPX_TEST_EQ(c.get(hpx::launch::sync), 1);
+    f.get();
+    HPX_TEST_EQ(c.get(hpx::launch::sync), 2);
+    next.get();
+    HPX_TEST_EQ(c.get(hpx::launch::sync), 3);
+}
+
+// close cancels a pending get, its continuation uses the closed channel
+template <typename Channel>
+void close_reenters_get()
+{
+    Channel c;
+    bool canceled = false;
+    bool closed = false;
+    hpx::future<void> f =
+        c.get().then(hpx::launch::sync, [&](hpx::future<int>&& value) {
+            try
+            {
+                value.get();
+            }
+            catch (hpx::exception const&)
+            {
+                canceled = true;
+            }
+
+            // the channel is closed and empty now
+            try
+            {
+                c.get(hpx::launch::sync);
+            }
+            catch (hpx::exception const&)
+            {
+                closed = true;
+            }
+        });
+
+    c.close();
+    f.get();
+    HPX_TEST(canceled);
+    HPX_TEST(closed);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// store_received unlocks the given lock before it sets the value of the
+// entry; a close (cancel_waiting) in that gap must leave the entry alone
+template <typename Buffer>
+struct cancel_on_unlock
+{
+    void unlock()
+    {
+        canceled = buffer.cancel_waiting(
+            std::make_exception_ptr(std::runtime_error("closed")));
+    }
+
+    Buffer& buffer;
+    std::size_t canceled = static_cast<std::size_t>(-1);
+};
+
+void receive_buffer_close_while_storing()
+{
+    {
+        using buffer_type = hpx::lcos::local::receive_buffer<int>;
+        buffer_type buffer;
+        cancel_on_unlock<buffer_type> lock{buffer};
+
+        buffer.store_received(0, 42, &lock);
+        HPX_TEST_EQ(lock.canceled, std::size_t(0));
+        HPX_TEST_EQ(buffer.receive(0).get(), 42);
+        HPX_TEST(buffer.empty());
+    }
+    {
+        using buffer_type = hpx::lcos::local::receive_buffer<void>;
+        buffer_type buffer;
+        cancel_on_unlock<buffer_type> lock{buffer};
+
+        buffer.store_received(0, &lock);
+        HPX_TEST_EQ(lock.canceled, std::size_t(0));
+        hpx::future<void> f = buffer.receive(0);
+        HPX_TEST(f.is_ready() && !f.has_exception());
+        HPX_TEST(buffer.empty());
+    }
+}
+
+void channel_reentry()
+{
+    one_element_channel_set_reenters_get();
+    one_element_channel_get_reenters_set();
+    close_reenters_get<hpx::lcos::local::one_element_channel<int>>();
+    close_reenters_get<hpx::lcos::local::channel<int>>();
+}
+
 int hpx_main()
 {
     calculate_sum();
@@ -386,6 +517,9 @@ int hpx_main()
     closed_channel_set1();
     closed_one_element_channel_pending_get();
     closed_one_element_channel_pending_set();
+
+    channel_reentry();
+    receive_buffer_close_while_storing();
 
     return hpx::local::finalize();
 }
