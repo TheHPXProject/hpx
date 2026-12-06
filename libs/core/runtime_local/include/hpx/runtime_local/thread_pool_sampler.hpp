@@ -142,4 +142,13 @@ namespace hpx::threads {
     /// All zero if the sampler doesn't run.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT thread_pool_sampler_statistics
     get_thread_pool_sampler_statistics();
+
+    namespace detail {
+
+        /// Called by the runtime with true before it suspends the thread
+        /// pools and with false after it resumed them. A paused sampler
+        /// waits without waking up until it is resumed or stopped.
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_thread_pool_sampler_paused(
+            bool paused) noexcept;
+    }    // namespace detail
 }    // namespace hpx::threads

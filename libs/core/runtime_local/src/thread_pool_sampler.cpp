@@ -71,9 +71,11 @@ namespace hpx::threads {
         class sampler
         {
         public:
-            sampler(std::chrono::microseconds interval, int trace_level)
+            sampler(std::chrono::microseconds interval, int trace_level,
+                bool paused)
               : interval_(interval)
               , trace_level_(trace_level)
+              , paused_(paused)
             {
                 // This runs on a thread of the runtime; the sampler's own
                 // thread is not registered with it.
@@ -125,8 +127,20 @@ namespace hpx::threads {
                     std::lock_guard<std::mutex> l(mtx_);
                     stop_ = true;
                 }
-                cond_.notify_one();
+                cond_.notify_all();
                 thread_.join();
+            }
+
+            // Pausing also waits for a sample in progress, so that no sample
+            // is taken once this returns. The sample doesn't take the
+            // runtime's locks, so the wait is short.
+            void pause(bool paused)
+            {
+                std::unique_lock<std::mutex> l(mtx_);
+                paused_ = paused;
+                cond_.notify_all();
+                if (paused)
+                    cond_.wait(l, [this] { return !sampling_; });
             }
 
             std::vector<thread_pool_sampler_sample> snapshot()
@@ -325,8 +339,24 @@ namespace hpx::threads {
 
                 auto next = clock::now() + interval_;
                 std::unique_lock<std::mutex> l(mtx_);
-                while (!cond_.wait_until(l, next, [this] { return stop_; }))
+                for (;;)
                 {
+                    // While the runtime is suspended, wait without a timeout
+                    // until it resumes, and start a new period after that.
+                    if (paused_)
+                    {
+                        cond_.wait(l, [this] { return stop_ || !paused_; });
+                        next = clock::now() + interval_;
+                    }
+                    if (stop_)
+                        break;
+                    if (cond_.wait_until(
+                            l, next, [this] { return stop_ || paused_; }))
+                    {
+                        continue;
+                    }
+
+                    sampling_ = true;
                     l.unlock();
 
                     auto const start = clock::now();
@@ -355,6 +385,8 @@ namespace hpx::threads {
                     }
 
                     l.lock();
+                    sampling_ = false;
+                    cond_.notify_all();
                 }
             }
 
@@ -367,6 +399,8 @@ namespace hpx::threads {
             std::mutex mtx_;
             std::condition_variable cond_;
             bool stop_ = false;
+            bool paused_;
+            bool sampling_ = false;
 
             std::mutex snapshot_mtx_;
             std::vector<thread_pool_sampler_sample> snapshot_;
@@ -399,6 +433,15 @@ namespace hpx::threads {
         {
             static auto* const w = new std::unique_ptr<sampler>;
             return *w;
+        }
+
+        // Whether the runtime is suspended, guarded by sampler_mutex(). A
+        // sampler started while the runtime suspends or resumes starts paused
+        // until the runtime has resumed.
+        bool& sampler_paused()
+        {
+            static bool paused = false;
+            return paused;
         }
     }    // namespace
 
@@ -437,9 +480,21 @@ namespace hpx::threads {
         if (the_sampler())
             return false;
 
-        the_sampler() = std::make_unique<sampler>(interval, trace_level);
+        the_sampler() =
+            std::make_unique<sampler>(interval, trace_level, sampler_paused());
         return true;
     }
+
+    namespace detail {
+
+        void set_thread_pool_sampler_paused(bool paused) noexcept
+        {
+            std::lock_guard<std::mutex> l(sampler_mutex());
+            sampler_paused() = paused;
+            if (the_sampler())
+                the_sampler()->pause(paused);
+        }
+    }    // namespace detail
 
     void stop_thread_pool_sampler() noexcept
     {
