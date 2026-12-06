@@ -75,6 +75,12 @@ static_assert(!min_max_kernel<simd_policy, int, bool (*)(int, int)>);
 static_assert(!min_max_kernel<par_simd_policy, int, std::less<>, hpx::identity,
     std::deque<int>::iterator>);
 
+// with a given number of lanes, except for one lane (the scalar loop)
+static_assert(min_max_kernel<hpx::execution::fixed_size_simd_policy<2>, int>);
+static_assert(!min_max_kernel<hpx::execution::fixed_size_simd_policy<1>, int>);
+static_assert(!min_max_kernel<hpx::execution::fixed_size_simd_policy<1>, int,
+    decltype(pack_less)>);
+
 // not for other comparators, comparators that convert, projections, value
 // types the backends don't put into packs, ranges that aren't contiguous and
 // volatile elements
@@ -119,7 +125,7 @@ template <typename T, typename F>
 std::size_t min_position(std::vector<T> const& v, F f)
 {
     return static_cast<std::size_t>(
-        detail::datapar_min_max_element::smallest(
+        detail::datapar_min_max_element<0>::smallest(
             v.data(), v.size(), f, hpx::identity{}) -
         v.data());
 }
@@ -128,7 +134,7 @@ template <typename T, typename F>
 std::size_t max_position(std::vector<T> const& v, F f)
 {
     return static_cast<std::size_t>(
-        detail::datapar_min_max_element::largest(
+        detail::datapar_min_max_element<0>::largest(
             v.data(), v.size(), f, hpx::identity{}) -
         v.data());
 }
@@ -137,8 +143,9 @@ template <typename T, typename F>
 std::optional<std::pair<std::size_t, std::size_t>> min_max_positions(
     std::vector<T> const& v, F f)
 {
-    auto const result = detail::datapar_min_max_element::smallest_and_largest(
-        v.data(), v.size(), f, hpx::identity{});
+    auto const result =
+        detail::datapar_min_max_element<0>::smallest_and_largest(
+            v.data(), v.size(), f, hpx::identity{});
     if (!result)
     {
         return std::nullopt;
@@ -415,6 +422,44 @@ void test_algorithms(ExPolicy&& policy, std::size_t const size)
     }
 }
 
+// a projection that makes a NaN of some elements: minmax_element leaves the
+// range to the scalar loop (the parallel forms pair the elements by part, with
+// NaN their result can differ from the one of the scalar loop)
+template <typename ExPolicy>
+void test_projected_nan(ExPolicy&& policy, std::size_t const size)
+{
+    std::vector<double> v = few_values<double>(size, 13);
+    if (size > 3)
+    {
+        v[size / 3] = 100.0;
+        v[size / 2] = 0.0;
+    }
+
+    // 0 / 0 for 0, x otherwise
+    auto const proj = [](auto const& x) { return x * x / x; };
+    auto const expected = hpx::ranges::minmax_element(hpx::execution::seq, v,
+        std::less<>(), [](double x) { return x * x / x; });
+    auto const result = hpx::ranges::minmax_element(policy, v, pack_less, proj);
+    HPX_TEST(result.min == expected.min);
+    HPX_TEST(result.max == expected.max);
+}
+
+// the reference of std::vector<bool> is a proxy, the scalar loops keep copies
+// of the values
+void test_bool_proxy()
+{
+    std::vector<bool> v = {true, false, true, false};
+    HPX_TEST(hpx::min_element(hpx::execution::seq, v.begin(), v.end()) ==
+        v.begin() + 1);
+    HPX_TEST(
+        hpx::max_element(hpx::execution::seq, v.begin(), v.end()) == v.begin());
+    auto const result =
+        hpx::minmax_element(hpx::execution::seq, v.begin(), v.end());
+    HPX_TEST(result.min == v.begin() + 1);
+    HPX_TEST(result.max == v.begin() + 2);
+    HPX_TEST((v == std::vector<bool>{true, false, true, false}));
+}
+
 template <typename ExPolicy>
 void test_sentinel(ExPolicy&& policy, std::size_t const size)
 {
@@ -458,6 +503,14 @@ void test_algorithms_all(std::size_t const size)
     // the vectorpack policies take the kernel under every backend
     test_algorithms<simd_policy const&, T>(simd, size);
     test_algorithms<par_simd_policy const&, T>(par_simd, size);
+
+    // packs of a given number of lanes; one lane is the scalar loop
+    test_algorithms<fixed_size_simd_policy<2> const&, T>(
+        fixed_size_simd<2>, size);
+    test_algorithms<par_fixed_size_simd_policy<2> const&, T>(
+        par_fixed_size_simd<2>, size);
+    test_algorithms<fixed_size_simd_policy<1> const&, T>(
+        fixed_size_simd<1>, size);
 }
 
 int hpx_main()
@@ -479,7 +532,11 @@ int hpx_main()
         test_sentinel(par, size);
         test_sentinel(simd, size);
         test_sentinel(par_simd, size);
+
+        test_projected_nan(seq, size);
+        test_projected_nan(simd, size);
     }
+    test_bool_proxy();
 
     return hpx::local::finalize();
 }
