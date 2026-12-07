@@ -57,7 +57,7 @@ namespace hpx::parallel::detail {
                     }
                 }
             }
-            init = r(init, hpx::parallel::traits::reduce(r, val));
+            init = r(init, hpx::parallel::traits::reduce(r, HPX_MOVE(val)));
         }
 
         template <typename InIterB, typename InIterE, typename T,
