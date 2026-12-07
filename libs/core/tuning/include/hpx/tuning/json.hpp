@@ -15,10 +15,12 @@
 #include <hpx/tuning/statistics.hpp>
 #include <hpx/tuning/tuned_setting.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::tuning {
 
