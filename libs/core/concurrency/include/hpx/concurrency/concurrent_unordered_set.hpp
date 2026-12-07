@@ -98,8 +98,9 @@ namespace hpx::concurrent {
             return *this;
         }
 
-        concurrent_unordered_set& operator=(
-            concurrent_unordered_set&& other) noexcept
+        concurrent_unordered_set&
+        operator=(concurrent_unordered_set&& other) noexcept(
+            std::is_nothrow_move_assignable_v<decltype(set_)>)
         {
             if (this != &other)
             {

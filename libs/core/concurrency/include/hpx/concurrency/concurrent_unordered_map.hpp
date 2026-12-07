@@ -106,8 +106,9 @@ namespace hpx::concurrent {
             return *this;
         }
 
-        concurrent_unordered_map& operator=(
-            concurrent_unordered_map&& other) noexcept
+        concurrent_unordered_map&
+        operator=(concurrent_unordered_map&& other) noexcept(
+            std::is_nothrow_move_assignable_v<decltype(map_)>)
         {
             if (this != &other)
             {
