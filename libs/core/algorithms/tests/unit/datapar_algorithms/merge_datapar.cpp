@@ -9,6 +9,10 @@
 
 #include "merge_datapar_tests.hpp"
 
+#include <cstdint>
+#include <functional>
+#include <vector>
+
 ///////////////////////////////////////////////////////////////////////////////
 // which calls take the vector kernel; the backends std::experimental::simd,
 // the emulation and EVE provide it, SVE doesn't
