@@ -99,10 +99,11 @@ namespace hpx::threads::detail {
         using clock = std::chrono::steady_clock;
 
         // runs of fewer rounds give the rate too coarsely (the two clock
-        // reads and the step's own work weigh in); they are counted, but the
-        // rate stays. Where all of a worker's limits are below this its rate
-        // isn't measured again, but then no run has more than that many
-        // rounds, however far the rate is off.
+        // reads and the step's own work weigh in): they are added up until
+        // they have this many, and the rate is taken over them together.
+        // So a rate that is too low (from a run that had threads in it, see
+        // step) makes its limits short, but not for good: the short runs
+        // still give a new rate.
         static constexpr std::int64_t min_measured_rounds = 8;
 
     public:
@@ -175,15 +176,23 @@ namespace hpx::threads::detail {
                 *params.fast_idle_run_time_ += static_cast<std::int64_t>(ns);
             }
 
-            // the rate over the last run of rounds
-            if (rounds >= min_measured_rounds)
+            // the rate over the last run of rounds, or over the last short
+            // runs together once they have enough rounds
+            short_rounds_ += rounds;
+            short_ns_ += ns;
+            if (short_rounds_ >= min_measured_rounds)
             {
                 scheduler.set_idle_rounds_rate(num_thread,
-                    static_cast<double>(rounds) * 1000.0 /
-                        static_cast<double>(ns));
+                    static_cast<double>(short_rounds_) * 1000.0 /
+                        static_cast<double>(short_ns_));
+                short_rounds_ = 0;
+                short_ns_ = 0;
             }
         }
 
+        // the runs since the rate was last measured (see min_measured_rounds)
+        std::int64_t short_rounds_ = 0;
+        std::int64_t short_ns_ = 0;
         std::int64_t busy_loop_count_ = 0;
         clock::time_point start_time_{};
         void const* scheduler_ = nullptr;

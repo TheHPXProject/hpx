@@ -713,9 +713,24 @@ namespace hpx::threads::policies {
     }
 
     // get/set scheduler mode
+    // Fast idle mode switched on (or set again): counted before the modes
+    // change, so that a worker that sees the new mode sees the count too
+    // (see fast_idle_mode_entered).
+    void scheduler_base::count_fast_idle_entry(
+        [[maybe_unused]] scheduler_mode const mode) noexcept
+    {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+        if ((mode & scheduler_mode::fast_idle_mode) != 0)
+        {
+            fast_idle_entries_.fetch_add(1, std::memory_order_acq_rel);
+        }
+#endif
+    }
+
     void scheduler_base::set_scheduler_mode(
         scheduler_mode mode, hpx::threads::mask_cref_type pu_mask) noexcept
     {
+        count_fast_idle_entry(mode);
         apply_to_matching_modes(pu_mask, [this, mode](auto& mode_atomic) {
             mode_atomic.store(
                 adjust_scheduler_mode(mode), std::memory_order_release);
@@ -726,6 +741,7 @@ namespace hpx::threads::policies {
     void scheduler_base::add_scheduler_mode(
         scheduler_mode mode, hpx::threads::mask_cref_type pu_mask) noexcept
     {
+        count_fast_idle_entry(mode);
         apply_to_matching_modes(pu_mask, [this, mode](auto& mode_atomic) {
             auto old_mode = mode_atomic.load(std::memory_order_relaxed);
             while (!mode_atomic.compare_exchange_weak(old_mode,
@@ -754,6 +770,7 @@ namespace hpx::threads::policies {
         scheduler_mode to_remove_mode,
         hpx::threads::mask_cref_type pu_mask) noexcept
     {
+        count_fast_idle_entry(to_add_mode);
         apply_to_matching_modes(
             pu_mask, [this, to_add_mode, to_remove_mode](auto& mode_atomic) {
                 auto old_mode = mode_atomic.load(std::memory_order_relaxed);

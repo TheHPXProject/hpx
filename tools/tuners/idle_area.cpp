@@ -1146,8 +1146,17 @@ namespace hpx_tune {
                     }
                     for (auto const& [setting, member, plain, value] : started)
                     {
-                        auto const [expected, from] =
+                        auto [expected, from] =
                             expected_value(rows, workers, member, plain);
+                        // a wake cost of 0 is the tuner's default: the
+                        // worker's spin time, at least 1 us
+                        if (member == &idle_row::wake_cost && expected <= 0.0)
+                        {
+                            auto const [row_spin, spin_from] = expected_value(
+                                rows, workers, &idle_row::spin, plain_spin);
+                            expected = (std::max) (row_spin, 1.0);
+                            from += " (0: the spin, as " + spin_from + ")";
+                        }
                         std::string const text = where + ": " + setting + " " +
                             value_text(value) + ", " + from + " says " +
                             value_text(expected);

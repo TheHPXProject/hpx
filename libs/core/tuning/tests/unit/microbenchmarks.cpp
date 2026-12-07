@@ -54,7 +54,8 @@ int main()
         tuning::measure_spin_cost(hpx::threads::get_topology(), options);
     HPX_TEST_EQ(cost.alone_ms.count, std::size_t(5));
     HPX_TEST_LT(0.0, cost.alone_ms.median);
-    std::size_t const cores = hpx::threads::get_topology().get_number_of_cores();
+    std::size_t const cores =
+        hpx::threads::get_topology().get_number_of_cores();
     HPX_TEST_EQ(cost.spinning_cores, cores - 1);
     if (cores > 1)
     {

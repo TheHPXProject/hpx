@@ -221,6 +221,27 @@ void test_break_even()
     // without a measured weight, the tuner's default: 10 us at 0.25 (40 us)
     // is priced at 50 us
     HPX_TEST_EQ(wake_of(10.5, -1.0).value, std::string("50.0"));
+
+    // a minimum weight of 0 and no slowdown: the weight written is 0.01, not
+    // 0, and the price stays within the range against it (7.3 us at 0.01:
+    // 730 us, priced at 4.0 us)
+    tuning::idle_measurements m;
+    m.timed_waits = waits(50.0);
+    m.wake.asleep_us = at(7.8);
+    m.wake.spinning_us = at(0.5);
+    m.spin.neighbour = 0.0;
+    m.spin.neighbour_p = 1.0;
+    m.spin.all_others = 0.0;
+    m.spin.all_others_p = 1.0;
+    m.spin.spinning_cores = 31;
+    tuning::tuner_rule_options no_minimum;
+    no_minimum.min_spin_weight = 0.0;
+    auto const s =
+        tuning::derive_tuner_settings(m, "adaptive-spin", no_minimum);
+    HPX_TEST_EQ(
+        find(s, "hpx.scheduler_tuner.spin_weight").value, std::string("0.01"));
+    HPX_TEST_EQ(
+        find(s, "hpx.scheduler_tuner.wake_cost").value, std::string("4.0"));
 }
 
 // the spin weight: the larger significant slowdown of one neighbouring core

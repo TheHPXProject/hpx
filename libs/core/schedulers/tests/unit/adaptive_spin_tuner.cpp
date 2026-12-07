@@ -405,6 +405,43 @@ void test_max_age()
     }
 }
 
+// A worker sleeps once a step's period reaches its spin time, and the
+// periods grow up to hpx.max_idle_backoff_time only: the tuner never sets a
+// spin time longer than that, which would never end. Periods in step 9 (511
+// to 1023 us) with a wake up far dearer than spinning: a spin through all 10
+// steps (1024 us) where the longest step allows it. Where it is 1000 us, the
+// longest spin left (9 steps, 511 us) still ends in a wake up for each of
+// them, so no spin is cheapest; before the limit the tuner chose 1024 us
+// there too, a spin that never ends.
+void test_longest_spin()
+{
+    using policies::scheduler_step_counter;
+
+    auto const spin_for = [](float const max_period) {
+        policies::scheduler_tuning_counters counters(1);
+        policies::scheduler_tuning_parameters parameters(1);
+        std::size_t const spin = parameters.add("hpx.min_idle_backoff_time",
+            0.0f, 100000.0f, true, configured_spin_time_default);
+        parameters.add(
+            "hpx.max_idle_backoff_time", 1.0f, 100000.0f, true, max_period);
+
+        tuner t(std::chrono::milliseconds(20), 100000.0f, 1.0f,
+            std::chrono::milliseconds(0));
+        t.attach(parameters);
+        for (int i = 0; i != 64; ++i)
+        {
+            counters.add_step(0, scheduler_step_counter::woken_up, 9);
+        }
+        t.update(counters, parameters);
+        return parameters.get<float>(0, spin);
+    };
+
+    HPX_TEST_EQ(spin_for(2000.0f), tuner::spin_time_of_steps(10));
+    float const capped = spin_for(1000.0f);
+    HPX_TEST_LTE(capped, 1000.0f);
+    HPX_TEST_EQ(capped, tuner::spin_time_of_steps(0));
+}
+
 // hpx.scheduler_tuner.record makes the factory create a recording
 // adaptive-spin tuner
 void test_record()
@@ -567,6 +604,7 @@ int main(int argc, char* argv[])
     test_timeline();
     test_invalid_entries();
     test_max_age();
+    test_longest_spin();
     test_record();
     test_tuner_in_scheduler();
 

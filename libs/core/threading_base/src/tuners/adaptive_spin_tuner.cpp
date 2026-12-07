@@ -275,7 +275,8 @@ namespace hpx::threads::policies {
             if (max_age.count() <= 0 || period.count() <= 0)
                 return 0;
             return static_cast<std::uint32_t>(
-                (std::max) (max_age.count() / period.count(), std::int64_t(1)));
+                (std::max) (max_age.count() / period.count(),
+                    static_cast<std::chrono::milliseconds::rep>(1)));
         }
     }    // namespace
 
@@ -793,8 +794,20 @@ namespace hpx::threads::policies {
         // other workers (more so the more of them are awake): of several
         // settings that cost the same, the one with the smallest scale wins,
         // so the scales are tried from the smallest up.
+        //
+        // A worker sleeps once a step's period reaches its spin time, and
+        // the periods grow up to max_period only: a spin time longer than
+        // that never ends. So the spins tried are those of at most
+        // max_period (2^steps us, see spin_time_of_steps).
+        std::uint32_t longest_spin = 0;
+        while (longest_spin != max_spin_steps &&
+            static_cast<double>(spin_time_of_steps(longest_spin + 1)) <=
+                max_period)
+        {
+            ++longest_spin;
+        }
         auto const try_steps = [&](float const scale) {
-            for (std::uint32_t steps = 0; steps <= max_spin_steps; ++steps)
+            for (std::uint32_t steps = 0; steps <= longest_spin; ++steps)
             {
                 double const c = cost(steps, scale);
                 if (c < best_cost)

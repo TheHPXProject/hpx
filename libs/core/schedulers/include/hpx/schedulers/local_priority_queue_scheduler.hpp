@@ -386,7 +386,12 @@ namespace hpx::threads::policies {
         // the idle callback itself, work found right after a timed wait ran
         // out isn't counted at all. Only work found after empty rounds is
         // counted here. Normal mode is left out, its rounds aren't tied to
-        // the steps. Without a tuner (fixed rules) this is empty.
+        // the steps, and so is the first period after fast idle mode was
+        // switched on, which may have begun in normal mode (an idle period
+        // that ended with rounds 0 isn't counted here, so the one skipped is
+        // the first after the switch that ended in rounds, which is the
+        // period that spans it if any does). Without a tuner (fixed rules)
+        // this is empty.
         void on_found_work([[maybe_unused]] std::size_t const num_thread,
             [[maybe_unused]] std::int64_t const rounds) const noexcept
         {
@@ -395,7 +400,8 @@ namespace hpx::threads::policies {
             {
                 if (rounds != 0 &&
                     this->has_scheduler_mode(
-                        policies::scheduler_mode::fast_idle_mode, num_thread))
+                        policies::scheduler_mode::fast_idle_mode, num_thread) &&
+                    !this->fast_idle_mode_entered(num_thread))
                 {
                     rules_.on_rounds_found_work(
                         num_thread, this->idle_backoff_count(num_thread));

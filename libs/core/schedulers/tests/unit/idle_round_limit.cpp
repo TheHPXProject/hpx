@@ -68,10 +68,14 @@ int hpx_main()
     return hpx::local::finalize();
 }
 
-int main(int argc, char* argv[])
+int main(int, char* argv[])
 {
+    // a scheduler that starts in normal mode, whatever the command line the
+    // tests are run with chooses (local-workrequesting-fifo always runs in
+    // fast idle mode)
+    char* args[] = {argv[0], nullptr};
     hpx::local::init_params init_args;
-    init_args.cfg = {"hpx.os_threads=2"};
-    HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, init_args), 0);
+    init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler=local-priority-fifo"};
+    HPX_TEST_EQ(hpx::local::init(hpx_main, 1, args, init_args), 0);
     return hpx::util::report_errors();
 }

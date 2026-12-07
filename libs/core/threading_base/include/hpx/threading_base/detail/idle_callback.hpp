@@ -157,8 +157,8 @@ namespace hpx::threads::policies {
                 }
                 else
                 {
-                    refresh_idle_round_limits(
-                        data, 1.0f, max_idle_backoff_time_, fast_idle_cap_time_);
+                    refresh_idle_round_limits(data, 1.0f,
+                        max_idle_backoff_time_, fast_idle_cap_time_);
                 }
             }
 

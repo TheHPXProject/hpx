@@ -185,8 +185,13 @@ int main()
             std::string::npos);
     steps.add("7: adaptive-spin, the wake cost in it",
         adaptive_text.find("\nwake_cost = ") != std::string::npos);
-    steps.add("7: adaptive-spin, the spin weight in it",
-        adaptive_text.find("\nspin_weight = ") != std::string::npos);
+    // the spin weight is measured with spinning neighbours, so a host of one
+    // core has none (the fingerprint's cores = says how many the tool saw)
+    bool const one_core =
+        adaptive_text.find("\ncores = 1\n") != std::string::npos;
+    steps.add("7: adaptive-spin, the spin weight in it (none on one core)",
+        (adaptive_text.find("\nspin_weight = ") != std::string::npos) !=
+            one_core);
     steps.add("7: adaptive-spin, checked", run_check(adaptive) == 0);
 
     // 8: written by hand, the tuner's settings for any size and for one
@@ -200,22 +205,26 @@ int main()
         "\n"
         "[hpx.idle_tuning.local-priority-tuned-fifo.adaptive-spin.1]\n"
         "wake_cost = 17.25\n");
-    steps.add("8: the tuner's settings by hand, checked",
-        run_check(tuner_rows) == 0);
+    steps.add(
+        "8: the tuner's settings by hand, checked", run_check(tuner_rows) == 0);
 
     // 9: the children's tuner given another wake cost than the row says
     // (the row wins over hpx.scheduler_tuner.wake_cost, so the child's
-    // entry has to be the row's): the check has to fail, on that value
+    // entry has to be the row's): the check has to fail, on that value. The
+    // row of one worker is the one every host's check reads (its first pool
+    // has one worker; a second pool, for the row for any size, needs three
+    // cores or more)
     std::string const tuner_report =
         directory + "/idle_e2e_tuner_must_fail.json";
     steps.add("9: another wake cost than the file says, the check fails",
         run_check(tuner_rows,
             " --check-ini=hpx.idle_tuning.local-priority-tuned-fifo."
-            "adaptive-spin.wake_cost=99 --report " +
+            "adaptive-spin.1.wake_cost=99 --report " +
                 in_quotes(tuner_report)) != 0);
     steps.add("9: the failure names the wake cost",
-        read_file(tuner_report).find("wake_cost 99, the row for any size "
-                                     "says 42.5") != std::string::npos);
+        read_file(tuner_report)
+                .find("wake_cost 99, the row of 1 workers "
+                      "says 17.25") != std::string::npos);
 
     // 10: the tuned scheduler without a tuner gets the runtime's default
     // tuner (static), the row its pools read, never "none"
@@ -225,10 +234,14 @@ int main()
                  "local-priority-tuned-fifo --output " +
             in_quotes(default_tuner)) == 0);
     std::string const default_text = read_file(default_tuner);
+    // the runtime's default tuner: ${HPX_SCHEDULER_TUNER:static}, the
+    // environment being the children's too
+    char const* const env_tuner = std::getenv("HPX_SCHEDULER_TUNER");
+    std::string const expected_tuner =
+        env_tuner != nullptr && *env_tuner != '\0' ? env_tuner : "static";
     steps.add("10: the row of the runtime's default tuner",
-        default_text.find(
-            "[hpx.idle_tuning.local-priority-tuned-fifo.static]") !=
-                std::string::npos &&
+        default_text.find("[hpx.idle_tuning.local-priority-tuned-fifo." +
+            expected_tuner + "]") != std::string::npos &&
             default_text.find("local-priority-tuned-fifo.none") ==
                 std::string::npos);
 

@@ -746,10 +746,13 @@ defaults here, they are set with a ``!`` after the key, for instance
      * ``adaptive-spin``: if greater than ``0``, the tuner halves the counts
        of a worker thread only when it has seen 16 new idle periods of it,
        and decides its spin time then, instead of at every update; the
-       longest time in milliseconds a worker thread collects them before its
-       counts are halved without a decision. With few idle periods per
-       worker thread, for instance with many worker threads, the tuner then
-       still decides, later. The default is ``0``: halved at every update.
+       longest time in whole milliseconds a worker thread collects them
+       before its counts are halved without a decision and it starts
+       collecting again. With few idle periods per worker thread, for
+       instance with many worker threads, the tuner then can still decide,
+       later, for a worker thread that has 16 new idle periods within that
+       time; a longer time lets more worker threads get there, but doesn't
+       guarantee it. The default is ``0``: halved at every update.
 
 The ``adaptive-spin`` tuner chooses, for each worker thread, how many of its
 backoff steps (of 1, 2, 4, ... microseconds) it spins through before it
@@ -768,7 +771,9 @@ iterations, as these read the queues of every other worker thread. It changes
 the settings of a worker thread only after it has seen at least 16 idle
 periods of it, and only to a setting that is cheaper by more than a
 twentieth, so that noise doesn't make it flip. It spins for at most 10 steps
-(about a millisecond). In normal mode a worker thread takes each backoff step
+(about a millisecond), and never longer than ``hpx.max_idle_backoff_time``, as
+a worker thread sleeps only once a step lasts as long as its spin time. In
+normal mode a worker thread takes each backoff step
 only after ``hpx.max_idle_loop_count`` empty iterations, which are not part of
 the model; with many such iterations, idle periods end after few steps and
 the tuner keeps spinning. The source of the tuner
@@ -840,8 +845,15 @@ performance counters too, see :ref:`scheduler_tuning_performance_counters`):
        sentinel, spinning through the step instead of sleeping, found work,
        and, in fast idle mode, a worker thread found work in the empty
        scheduling loop iterations before the step. An
-       idle period that ended in step ``i`` lasted about ``2^i - 1`` to
-       ``2^(i+1) - 1`` microseconds. The steps are counted, not timed.
+       idle period that ended in step ``i`` below ``10`` lasted, nominally,
+       about ``2^i - 1`` to ``2^(i+1) - 1`` microseconds, one that ended in
+       step ``10`` at least about ``2^10 - 1``. The steps are counted, not
+       timed, with one exception: a worker thread of
+       ``local-priority-tuned-fifo`` without a spin sleeps for the longest
+       step at once, so ``going_to_sleep_<step>`` counts the step it went to
+       sleep in, while ``woken_up_<step>`` and ``sentinel_found_work_<step>``
+       count the step its idle period would have ended in by the time it
+       lasted; the two can name different steps for the same sleep.
    * * ``stolen_<size>``
      * Threads stolen from the pending queues of other worker threads, by
        task size.

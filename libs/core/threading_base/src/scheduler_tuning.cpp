@@ -165,6 +165,24 @@ namespace hpx::threads::policies {
             return number;
         }
 
+        // a whole number of milliseconds of at least 0
+        std::chrono::milliseconds read_max_age(std::string const& value)
+        {
+            long long ms = 0;
+            auto const [ptr, ec] =
+                std::from_chars(value.data(), value.data() + value.size(), ms);
+            if (ec != std::errc() || ptr != value.data() + value.size() ||
+                ms < 0)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "adaptive_spin_tuner",
+                    "invalid hpx.scheduler_tuner.max_age: {} (expected a "
+                    "whole number of milliseconds of at least 0)",
+                    value);
+            }
+            return std::chrono::milliseconds(ms);
+        }
+
         // The "adaptive-spin" tuner, configured with
         // hpx.scheduler_tuner.<key>:
         //   period       ms between updates (100)
@@ -183,9 +201,7 @@ namespace hpx::threads::policies {
                     context.get_entry("wake_cost", ""), "wake_cost", 0.0f),
                 read_non_negative(context.get_entry("spin_weight", ""),
                     "spin_weight", adaptive_spin_tuner::default_spin_weight),
-                std::chrono::milliseconds(
-                    static_cast<std::int64_t>(read_non_negative(
-                        context.get_entry("max_age", "0"), "max_age", 0.0f))));
+                read_max_age(context.get_entry("max_age", "0")));
         }
 
         // The "null" tuner: an update every period that changes nothing

@@ -150,10 +150,14 @@ namespace hpx::tuning {
                 (std::max) (counted(spin.neighbour, spin.neighbour_p),
                     counted(spin.all_others, spin.all_others_p));
             // as written, with two decimals, so that the wake cost below is
-            // priced against the weight the tuner reads
-            weight = std::round((std::max) (slowdown, options.min_spin_weight) *
-                         100.0) /
-                100.0;
+            // priced against the weight the tuner reads; at least 0.01, so
+            // that wake_cost / spin_weight is defined whatever
+            // min_spin_weight says
+            weight = (std::max) (std::round((std::max) (slowdown,
+                                                options.min_spin_weight) *
+                                     100.0) /
+                    100.0,
+                0.01);
             std::string reason = hpx::util::format(
                 "a busy core is {:.1f}% slower with one neighbouring core "
                 "spinning (p {:.3f}), {:.1f}% with all {} other cores "
@@ -195,7 +199,7 @@ namespace hpx::tuning {
                 (std::max) (highest, lowest));
             std::string reason =
                 hpx::util::format("wake cost {:.1f} us (from a notification "
-                                  "to a sleeping thread running, less that "
+                                  "to a sleeping thread running, less than "
                                   "to a spinning one)",
                     wake);
             if (price != wake)

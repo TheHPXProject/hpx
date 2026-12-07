@@ -218,14 +218,35 @@ namespace hpx::threads::policies {
             return wait_count_data_[num_thread].data_.wait_count.load(
                 std::memory_order_relaxed);
         }
+
+        /// Whether fast idle mode was switched on for any worker (by
+        /// set_scheduler_mode, add_scheduler_mode or
+        /// add_remove_scheduler_mode) since the given worker last asked: an
+        /// idle period that ends after that may have begun in normal mode.
+        /// Called by the worker itself only.
+        [[nodiscard]] bool fast_idle_mode_entered(
+            std::size_t const num_thread) const noexcept
+        {
+            auto& seen = wait_count_data_[num_thread].data_.fast_idle_entries;
+            std::uint32_t const entries =
+                fast_idle_entries_.load(std::memory_order_acquire);
+            if (entries == seen)
+            {
+                return false;
+            }
+            seen = entries;
+            return true;
+        }
 #endif
 
         /// The cap of the rounds before a step in fast idle mode in
         /// microseconds, 0 for none (hpx.fast_idle_cap_time); set by the
         /// pool before its workers start.
-        void set_fast_idle_cap_time(double const cap) noexcept
+        void set_fast_idle_cap_time([[maybe_unused]] double const cap) noexcept
         {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
             fast_idle_cap_time_ = cap;
+#endif
         }
 
         /// Fast idle mode: the rate of the given worker's empty rounds in
@@ -233,8 +254,7 @@ namespace hpx::threads::policies {
         /// last run of rounds between two backoff steps. Its round limits
         /// follow at its next step (see idle_round_limit). Called by the
         /// worker itself only.
-        void set_idle_rounds_rate(
-            [[maybe_unused]] std::size_t const num_thread,
+        void set_idle_rounds_rate([[maybe_unused]] std::size_t const num_thread,
             [[maybe_unused]] double const rounds_per_us) noexcept
         {
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
@@ -644,6 +664,9 @@ namespace hpx::threads::policies {
         // fast idle mode: the cap of the rounds before a step in
         // microseconds, 0 for none (hpx.fast_idle_cap_time, the pool's)
         double fast_idle_cap_time_ = 0.0;
+        // how often fast idle mode was switched on (see
+        // fast_idle_mode_entered)
+        std::atomic<std::uint32_t> fast_idle_entries_{0};
         // shorter backoff periods are spent spinning, see idle_callback
         double min_idle_backoff_time_;
         // spin rounds per microsecond, measured at startup
@@ -674,6 +697,9 @@ namespace hpx::threads::policies {
             float rounds_scale = 1.0f;
             double limits_max_period = 0.0;
             double limits_cap = 0.0;
+            // fast_idle_entries_ when the worker last asked (see
+            // fast_idle_mode_entered)
+            mutable std::uint32_t fast_idle_entries = 0;
 
             pu_mutex_type wait_mtx;
             std::condition_variable wait_cond;
@@ -884,6 +910,8 @@ namespace hpx::threads::policies {
         template <typename F>
         void apply_to_matching_modes(
             hpx::threads::mask_cref_type pu_mask, F&& f) noexcept;
+
+        void count_fast_idle_entry(scheduler_mode mode) noexcept;
     };
 
     // see scheduler_base.cpp and scheduler_base_tuned.cpp

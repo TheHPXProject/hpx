@@ -51,7 +51,7 @@ namespace hpx::tuning {
         std::vector<timed_wait> const& waits) noexcept;
 
     /// The cost of a wake up in microseconds: the median time from a
-    /// notification to a sleeping thread running, less that to a spinning
+    /// notification to a sleeping thread running, less than to a spinning
     /// thread seeing a flag; at least 0.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT double wake_cost_us(
         wake_cost const& wake) noexcept;
@@ -104,12 +104,14 @@ namespace hpx::tuning {
     ///   the kernel is slower (p below significance; 0 otherwise), at least
     ///   min_spin_weight (on a machine where spinning takes nothing from the
     ///   busy cores the tuner would otherwise spin through every step),
-    ///   with two decimals. Written only where the slowdown was measured.
+    ///   with two decimals, and never below 0.01, so that wake_cost /
+    ///   spin_weight is defined. Written only where the slowdown was
+    ///   measured.
     ///
     /// None for the other tuners.
     HPX_CXX_CORE_EXPORT struct tuner_rule_options
     {
-        /// the smallest spin_weight written
+        /// the smallest spin_weight written (0.01 if this is less)
         double min_spin_weight = 0.1;
         /// the p below which a slowdown counts
         double significance = 0.05;

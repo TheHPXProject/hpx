@@ -103,7 +103,9 @@ namespace hpx::tuning {
 
     /// Measure spin_cost with threads of the operating system bound to the
     /// processing units of the given topology. The placements alternate
-    /// within each repeat.
+    /// within each repeat. A placement whose threads couldn't be bound as it
+    /// says isn't measured (its slowdown stays -1); nothing is if the
+    /// kernel's own thread couldn't be.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT spin_cost measure_spin_cost(
         threads::topology const& topo,
         microbenchmark_options const& options = {});

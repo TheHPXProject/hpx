@@ -16,6 +16,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -239,7 +240,8 @@ namespace hpx::tuning {
         }
 
         // threads spinning as an idle worker spins, each bound to one of the
-        // given masks, until stopped (destroyed)
+        // given masks, until stopped (destroyed); bound() says whether every
+        // one of them was bound
         class spinners
         {
         public:
@@ -247,27 +249,39 @@ namespace hpx::tuning {
                 std::vector<threads::mask_type> const& masks)
             {
                 threads_.reserve(masks.size());
-                for (threads::mask_type const& mask : masks)
+                try
                 {
-                    threads_.emplace_back([this, &topo, mask] {
-                        error_code ec(throwmode::lightweight);
-                        topo.set_thread_affinity_mask(mask, ec);
-                        running_.fetch_add(1, std::memory_order_release);
-                        while (!stop_.load(std::memory_order_relaxed))
-                        {
-                            for (std::uint32_t i = 0; i !=
-                                threads::policies::scheduling_policy::
-                                    calibration_pauses_per_round;
-                                ++i)
+                    for (threads::mask_type const& mask : masks)
+                    {
+                        threads_.emplace_back([this, &topo, mask] {
+                            error_code ec(throwmode::lightweight);
+                            topo.set_thread_affinity_mask(mask, ec);
+                            if (ec)
+                                unbound_.store(true, std::memory_order_relaxed);
+                            running_.fetch_add(1, std::memory_order_release);
+                            while (!stop_.load(std::memory_order_relaxed))
                             {
-                                HPX_SMT_PAUSE;
+                                for (std::uint32_t i = 0; i !=
+                                    threads::policies::scheduling_policy::
+                                        calibration_pauses_per_round;
+                                    ++i)
+                                {
+                                    HPX_SMT_PAUSE;
+                                }
                             }
-                        }
-                    });
+                        });
+                    }
+                }
+                catch (...)
+                {
+                    // a thread that couldn't be started: stop and join those
+                    // that were, then report the failure
+                    stop();
+                    throw;
                 }
                 // every spinner bound and spinning before the kernel starts
-                while (running_.load(std::memory_order_acquire) !=
-                    threads_.size())
+                while (
+                    running_.load(std::memory_order_acquire) != threads_.size())
                 {
                     std::this_thread::yield();
                 }
@@ -278,13 +292,25 @@ namespace hpx::tuning {
 
             ~spinners()
             {
-                stop_.store(true, std::memory_order_relaxed);
-                for (auto& t : threads_)
-                    t.join();
+                stop();
+            }
+
+            [[nodiscard]] bool bound() const noexcept
+            {
+                return !unbound_.load(std::memory_order_relaxed);
             }
 
         private:
+            void stop() noexcept
+            {
+                stop_.store(true, std::memory_order_relaxed);
+                for (auto& t : threads_)
+                    t.join();
+                threads_.clear();
+            }
+
             std::atomic<bool> stop_{false};
+            std::atomic<bool> unbound_{false};
             std::atomic<std::size_t> running_{0};
             std::vector<std::thread> threads_;
         };
@@ -319,12 +345,24 @@ namespace hpx::tuning {
             sibling.push_back(topo.init_thread_affinity_mask(0, 1));
         result.spinning_cores = all_others.size();
 
+        // A placement counts only where every thread was bound as it says:
+        // the kernel's thread, else nothing is measured, and the spinners,
+        // else that placement isn't (a placement that wasn't measured stays
+        // -1, apart from one that was and costs nothing). An exception in
+        // the kernel's thread is reported here, after it was joined.
         std::vector<std::vector<double>> ms(4);
+        bool unbound[4] = {false, false, false, false};
+        std::exception_ptr failure;
         std::atomic<std::uint64_t> kernel_result{0};
-        std::thread kernel_thread([&] {
+        auto const measure = [&] {
             error_code ec(throwmode::lightweight);
             topo.set_thread_affinity_mask(
                 topo.init_thread_affinity_mask(0, 0), ec);
+            if (ec)
+            {
+                unbound[0] = true;
+                return;
+            }
 
             // passes for about 5 ms alone, counted on a core that has run
             // the kernel for 20 ms first (at the clock it then keeps)
@@ -353,8 +391,8 @@ namespace hpx::tuning {
             // pause, a sleep or a yield before the timing would let it slow
             // down and ramp up again within the timed kernel).
             auto const time_kernel = [&] {
-                sink += spin_cost_kernel(buffer, (std::max) (passes / 4,
-                                                     std::size_t(1)));
+                sink += spin_cost_kernel(
+                    buffer, (std::max) (passes / 4, std::size_t(1)));
                 auto const start = clock::now();
                 sink += spin_cost_kernel(buffer, passes);
                 return microseconds(clock::now() - start) / 1000.0;
@@ -367,17 +405,43 @@ namespace hpx::tuning {
                 for (std::size_t k = 0; k != 4; ++k)
                 {
                     std::size_t const i = (k + r) % 4;
-                    if (i != 0 && placements[i]->empty())
+                    if (unbound[i] || (i != 0 && placements[i]->empty()))
                         continue;
                     spinners const spin(topo, *placements[i]);
+                    if (!spin.bound())
+                    {
+                        unbound[i] = true;
+                        continue;
+                    }
                     ms[i].push_back(time_kernel());
                 }
             }
             // keep the kernel's result, so that none of its work is left
             // out
             kernel_result.store(sink, std::memory_order_relaxed);
+        };
+        std::thread kernel_thread([&] {
+            try
+            {
+                measure();
+            }
+            catch (...)
+            {
+                failure = std::current_exception();
+            }
         });
         kernel_thread.join();
+        if (failure)
+            std::rethrow_exception(failure);
+
+        // nothing measured without the kernel's own core
+        if (unbound[0])
+            return result;
+        for (std::size_t i = 1; i != 4; ++i)
+        {
+            if (unbound[i])
+                ms[i].clear();
+        }
 
         result.alone_ms = summarize(ms[0]);
         if (!ms[1].empty())
@@ -390,8 +454,7 @@ namespace hpx::tuning {
         {
             result.all_others_p = rank_test_larger_p(ms[0], ms[2]);
             result.all_others_ms = summarize(HPX_MOVE(ms[2]));
-            result.all_others =
-                slowdown(result.all_others_ms, result.alone_ms);
+            result.all_others = slowdown(result.all_others_ms, result.alone_ms);
         }
         if (!ms[3].empty())
         {
