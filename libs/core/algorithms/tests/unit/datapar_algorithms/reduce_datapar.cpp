@@ -8,7 +8,11 @@
 #include <hpx/init.hpp>
 
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <iostream>
+#include <limits>
+#include <numeric>
 #include <random>
 #include <string>
 #include <vector>
@@ -73,6 +77,54 @@ void reduce_test3()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// std::plus<> on two narrow integers gives int: the sum must not wrap around
+// in the element type while the lanes of a pack are combined
+template <typename T>
+void test_reduce_narrow()
+{
+    using namespace hpx::execution;
+
+    std::uniform_int_distribution<int> dis(
+        std::numeric_limits<T>::min(), std::numeric_limits<T>::max());
+    std::vector<T> c(10007);
+    for (auto& x : c)
+    {
+        x = static_cast<T>(dis(gen));
+    }
+
+    long long const expected = std::accumulate(c.begin(), c.end(), 0LL);
+    auto const id = [](auto x) { return x; };
+
+    HPX_TEST_EQ(hpx::reduce(simd, c.begin(), c.end(), 0LL), expected);
+    HPX_TEST_EQ(hpx::reduce(par_simd, c.begin(), c.end(), 0LL), expected);
+    HPX_TEST_EQ(
+        hpx::reduce(simd, c.begin(), c.end(), 0LL, std::plus<>()), expected);
+    HPX_TEST_EQ(
+        hpx::transform_reduce(simd, c.begin(), c.end(), 0LL, std::plus<>(), id),
+        expected);
+    HPX_TEST_EQ(hpx::transform_reduce(
+                    par_simd, c.begin(), c.end(), 0LL, std::plus<>(), id),
+        expected);
+
+    // the binary form, with op2 returning the element type
+    auto const first = [](auto x, auto) { return x; };
+    HPX_TEST_EQ(hpx::transform_reduce(simd, c.begin(), c.end(), c.begin(), 0LL,
+                    std::plus<>(), first),
+        expected);
+    HPX_TEST_EQ(hpx::transform_reduce(par_simd, c.begin(), c.end(), c.begin(),
+                    0LL, std::plus<>(), first),
+        expected);
+}
+
+void reduce_test_narrow()
+{
+    test_reduce_narrow<std::int8_t>();
+    test_reduce_narrow<std::uint8_t>();
+    test_reduce_narrow<std::int16_t>();
+    test_reduce_narrow<std::uint16_t>();
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = std::random_device{}();
@@ -85,6 +137,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     reduce_test1();
     reduce_test2();
     reduce_test3();
+    reduce_test_narrow();
     return hpx::local::finalize();
 }
 
