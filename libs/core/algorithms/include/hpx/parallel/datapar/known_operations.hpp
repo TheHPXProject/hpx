@@ -408,6 +408,111 @@ namespace hpx::parallel::detail {
     inline constexpr bool datapar_equality_applies_zip_v =
         datapar_equality_applies_zip<ExPolicy, std::decay_t<ZipIterator>, Pred,
             Proj1, Proj2>::value;
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Whether ordering the elements of a range of Iter with Comp (after Proj)
+    // can be done with packs compared lane-wise by
+    // hpx::parallel::detail::less or greater, with the same result: a
+    // contiguous, non-volatile range of a vectorizable value type the
+    // backend puts into packs, a comparator known to compare with < or >
+    // (datapar_order_v) and an identity projection. Floating point
+    // qualifies: < gives the same answer per lane as per element (false
+    // for NaN, -0.0 isn't less than +0.0).
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename Comp,
+        typename Proj = hpx::identity>
+    constexpr bool datapar_order_range() noexcept
+    {
+        // (nested, the value type is named only for contiguous iterators)
+        if constexpr (hpx::traits::is_contiguous_iterator_v<Iter>)
+        {
+            using T = std::iter_value_t<Iter>;
+            if constexpr (!std::is_volatile_v<std::remove_reference_t<
+                              std::iter_reference_t<Iter>>> &&
+                is_vectorizable_value_type_v<T> &&
+                datapar_order_v<Comp, T> != datapar_order::none &&
+                datapar_identity_v<Proj>)
+            {
+                // (nested, the packs are named only for value types the
+                // backend puts into packs)
+                if constexpr (traits::is_vector_pack_v<
+                                  traits::vector_pack_type_t<T, 0>>)
+                {
+                    return util::detail::iterator_datapar_compatible_v<Iter>;
+                }
+            }
+        }
+        return false;
+    }
+
+    // The same for two ranges of Iter1 and Iter2 compared with each other
+    // (lexicographical_compare): both qualify and have the same value type.
+    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2, typename Comp,
+        typename Proj1 = hpx::identity, typename Proj2 = hpx::identity>
+    constexpr bool datapar_order_ranges() noexcept
+    {
+        if constexpr (datapar_order_range<Iter1, Comp, Proj1>() &&
+            datapar_order_range<Iter2, Comp, Proj2>())
+        {
+            if constexpr (std::is_same_v<std::iter_value_t<Iter1>,
+                              std::iter_value_t<Iter2>>)
+            {
+                return util::detail::iterator_datapar_compatible_v<
+                    hpx::util::zip_iterator<Iter1, Iter2>>;
+            }
+        }
+        return false;
+    }
+
+    // Whether an algorithm ordering elements, called with ExPolicy on a range
+    // of Iter, runs its datapar kernel with datapar_kernel_policy_t<ExPolicy>,
+    // comparing with hpx::parallel::detail::less or greater instead of
+    // calling the comparator: for the policies other than the vectorpack
+    // ones, where the result can't differ from the scalar algorithm
+    // (datapar_order_range). As for datapar_equality_applies, the kernel
+    // must take every call admitted here.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Comp, typename Proj = hpx::identity>
+    constexpr bool datapar_order_applies() noexcept
+    {
+        return !hpx::is_vectorpack_execution_policy_v<std::decay_t<ExPolicy>> &&
+            datapar_policy_takes_kernel_v<ExPolicy> &&
+            datapar_order_range<Iter, Comp, Proj>();
+    }
+
+    // The same for two ranges of Iter1 and Iter2 (datapar_order_ranges).
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
+        typename Iter2, typename Comp, typename Proj1 = hpx::identity,
+        typename Proj2 = hpx::identity>
+    constexpr bool datapar_order_applies2() noexcept
+    {
+        return !hpx::is_vectorpack_execution_policy_v<std::decay_t<ExPolicy>> &&
+            datapar_policy_takes_kernel_v<ExPolicy> &&
+            datapar_order_ranges<Iter1, Iter2, Comp, Proj1, Proj2>();
+    }
+
+    // The same for the zip_iterator the parallel algorithms partition.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIterator,
+        typename Comp, typename Proj1 = hpx::identity,
+        typename Proj2 = hpx::identity>
+    struct datapar_order_applies_zip : std::false_type
+    {
+    };
+
+    template <typename ExPolicy, typename Iter1, typename Iter2, typename Comp,
+        typename Proj1, typename Proj2>
+    struct datapar_order_applies_zip<ExPolicy,
+        hpx::util::zip_iterator<Iter1, Iter2>, Comp, Proj1, Proj2>
+      : std::bool_constant<datapar_order_applies2<ExPolicy, Iter1, Iter2, Comp,
+            Proj1, Proj2>()>
+    {
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIterator,
+        typename Comp, typename Proj1 = hpx::identity,
+        typename Proj2 = hpx::identity>
+    inline constexpr bool datapar_order_applies_zip_v =
+        datapar_order_applies_zip<ExPolicy, std::decay_t<ZipIterator>, Comp,
+            Proj1, Proj2>::value;
 }    // namespace hpx::parallel::detail
 
 #endif

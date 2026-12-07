@@ -51,6 +51,7 @@ if(HPX_WITH_DATAPAR)
       mismatch_binary_datapar
       mismatch_datapar
       none_of_datapar
+      order_kernel_datapar
       reduce_datapar
       replace_copy_if_datapar
       replace_copy_datapar
