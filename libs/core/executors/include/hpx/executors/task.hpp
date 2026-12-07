@@ -11,6 +11,7 @@
 #if defined(HPX_HAVE_CXX20_COROUTINES)
 
 #include <hpx/executors/task_scheduler.hpp>
+#include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/type_support.hpp>
@@ -70,10 +71,6 @@ namespace hpx::execution::experimental {
     change_coroutine_scheduler(Scheduler)
         -> change_coroutine_scheduler<Scheduler>;
 
-    ///////////////////////////////////////////////////////////////////////////
-    // inline_scheduler: expose P2300 inline_scheduler
-    HPX_CXX_CORE_EXPORT using inline_scheduler = stdexec::inline_scheduler;
-
     HPX_CXX_CORE_EXPORT template <typename T = void,
         typename TaskEnv = default_task_environment>
     class [[nodiscard]] task;
@@ -128,43 +125,6 @@ namespace hpx::execution::experimental {
                 return *inner_.await_resume();
             }
         };
-
-        ///////////////////////////////////////////////////////////////////////
-        // Whether Sender is the result of the sender factory Factory (for
-        // instance just), identified by its tag
-        template <typename Sender, typename Factory>
-        inline constexpr bool is_sender_of_v = requires {
-            typename stdexec::tag_of_t<std::decay_t<Sender>>;
-            requires std::is_same_v<stdexec::tag_of_t<std::decay_t<Sender>>,
-                std::decay_t<Factory>>;
-        };
-
-        // Whether Sender reports inline_scheduler as the scheduler it
-        // completes on
-        template <typename Sender>
-        inline constexpr bool completes_on_inline_scheduler_v =
-            requires(Sender const& s) {
-                requires std::is_same_v<
-                    std::decay_t<decltype(hpx::execution::experimental::
-                            get_completion_scheduler<
-                                hpx::execution::experimental::set_value_t>(
-                                hpx::execution::experimental::get_env(s)))>,
-                    inline_scheduler>;
-            };
-
-        // Whether Sender is known to complete inline, on the thread that
-        // starts it: just, just_error, just_stopped, and senders that
-        // complete on inline_scheduler. Awaiting one of these doesn't leave
-        // the scheduler of the task.
-        template <typename Sender>
-        inline constexpr bool completes_inline_v =
-            is_sender_of_v<Sender,
-                decltype(hpx::execution::experimental::just)> ||
-            is_sender_of_v<Sender,
-                decltype(hpx::execution::experimental::just_error)> ||
-            is_sender_of_v<Sender,
-                decltype(hpx::execution::experimental::just_stopped)> ||
-            completes_on_inline_scheduler_v<Sender>;
 
         ///////////////////////////////////////////////////////////////////////
         // Scheduler affinity helper for P3552R3 task: an awaited sender
