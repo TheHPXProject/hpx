@@ -23,15 +23,12 @@
 #include <type_traits>
 #include <utility>
 
-// The kernel needs vector_pack_min/max/generate, which these backends provide.
-// The emulation runs each pack operation as a loop over the lanes, which
-// makes the kernel slower than the scalar merge; it is enabled there anyway
-// for the vectorpack policies, like the other datapar algorithms, so that it
-// is tested with MSVC (see datapar_policy_takes_kernel_v).
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_EVE)
-#define HPX_DATAPAR_MERGE_KERNEL 1
-#endif
+// The kernel needs vector_pack_min/max/reverse/swap_adjacent/blend_adjacent,
+// which all backends provide. The emulation runs each pack operation as a
+// loop over the lanes, which makes the kernel slower than the scalar merge;
+// it is enabled there anyway for the vectorpack policies, like the other
+// datapar algorithms, so that it is tested with MSVC (see
+// datapar_policy_takes_kernel_v).
 
 namespace hpx::parallel::detail {
 
@@ -63,7 +60,6 @@ namespace hpx::parallel::detail {
         typename Proj2>
     constexpr bool datapar_merge_applies() noexcept
     {
-#if defined(HPX_DATAPAR_MERGE_KERNEL)
         if constexpr (datapar_policy_takes_kernel_v<ExPolicy> &&
             hpx::traits::is_contiguous_iterator_v<Iter1> &&
             hpx::traits::is_contiguous_iterator_v<Iter2> &&
@@ -86,11 +82,9 @@ namespace hpx::parallel::detail {
                     datapar_merge_pack_t<ExPolicy, T>>;
             }
         }
-#endif
         return false;
     }
 
-#if defined(HPX_DATAPAR_MERGE_KERNEL)
     ///////////////////////////////////////////////////////////////////////////
     // Merge of two sorted ranges of integers with packs V: one pack is loaded
     // from each input and the two are merged with a bitonic network (lane-wise
@@ -105,7 +99,7 @@ namespace hpx::parallel::detail {
         static constexpr std::size_t size = traits::vector_pack_size_v<V>;
 
         // lane-wise first and second in the merge order
-        static V first_of(V const& lhs, V const& rhs) noexcept
+        static V first_of(V lhs, V rhs) noexcept
         {
             if constexpr (Descending)
                 return traits::vector_pack_max(lhs, rhs);
@@ -113,16 +107,23 @@ namespace hpx::parallel::detail {
                 return traits::vector_pack_min(lhs, rhs);
         }
 
-        static V second_of(V const& lhs, V const& rhs) noexcept
+        static V second_of(V lhs, V rhs) noexcept
         {
             if constexpr (Descending)
                 return traits::vector_pack_min(lhs, rhs);
             else
                 return traits::vector_pack_max(lhs, rhs);
         }
+
+        // the comparator: the merge applies to comparators with a known order
+        // on builtin integers only, which these give as well
+        using order_type =
+            std::conditional_t<Descending, std::greater<>, std::less<>>;
 
         // sort a bitonic pack: the stages of distance Distance, Distance / 2,
-        // ..., 1 compare lane i with lane i ^ distance
+        // ..., 1 compare lane i with lane i ^ distance (the groups of Distance
+        // lanes swapped), the lanes whose index has the bit Distance set take
+        // the second of the two
         template <std::size_t Distance>
         static V sort_bitonic(V v) noexcept
         {
@@ -132,25 +133,19 @@ namespace hpx::parallel::detail {
             }
             else
             {
-                V partner = traits::vector_pack_generate<V>(
-                    [&](auto i) { return traits::get(v, i ^ Distance); });
-                V lower = first_of(v, partner);
-                V upper = second_of(v, partner);
-                V merged = traits::vector_pack_generate<V>([&](auto i) {
-                    if constexpr ((decltype(i)::value & Distance) != 0)
-                        return traits::get(upper, i);
-                    else
-                        return traits::get(lower, i);
-                });
-                return sort_bitonic<Distance / 2>(merged);
+                V const partner =
+                    traits::vector_pack_swap_adjacent<Distance>(v);
+                return sort_bitonic<Distance / 2>(
+                    traits::vector_pack_blend_adjacent<Distance>(
+                        first_of(v, partner), second_of(v, partner)));
             }
         }
 
-        template <typename Comp>
         static value_type* call(value_type const* first1,
             value_type const* last1, value_type const* first2,
-            value_type const* last2, value_type* dest, Comp& comp)
+            value_type const* last2, value_type* dest)
         {
+            order_type comp;
             if (last1 - first1 < static_cast<std::ptrdiff_t>(size) ||
                 last2 - first2 < static_cast<std::ptrdiff_t>(size))
             {
@@ -167,8 +162,7 @@ namespace hpx::parallel::detail {
             {
                 // keep is sorted, next is sorted: reversed, next makes the
                 // two a bitonic sequence
-                V reversed = traits::vector_pack_generate<V>(
-                    [&](auto i) { return traits::get(next, size - 1 - i); });
+                V const reversed = traits::vector_pack_reverse(next);
                 V lower = sort_bitonic<size / 2>(first_of(keep, reversed));
                 keep = sort_bitonic<size / 2>(second_of(keep, reversed));
                 traits::vector_pack_store<V, value_type>::unaligned(
@@ -180,8 +174,7 @@ namespace hpx::parallel::detail {
                 {
                     break;
                 }
-                bool const take2 =
-                    static_cast<bool>(HPX_INVOKE(comp, *first2, *first1));
+                bool const take2 = comp(*first2, *first1);
                 value_type const* source = take2 ? first2 : first1;
                 next =
                     traits::vector_pack_load<V, value_type>::unaligned(source);
@@ -215,7 +208,6 @@ namespace hpx::parallel::detail {
                 .out;
         }
     };
-#endif
 
     ///////////////////////////////////////////////////////////////////////////
     // Chosen for all policies whose merge datapar_merge_applies accepts; the
@@ -230,7 +222,6 @@ namespace hpx::parallel::detail {
         sequential_merge_t<ExPolicy>, Iter1 first1, Sent1 last1, Iter2 first2,
         Sent2 last2, OutIter dest, Comp&& comp, Proj1&& proj1, Proj2&& proj2)
     {
-#if defined(HPX_DATAPAR_MERGE_KERNEL)
         if constexpr (datapar_merge_applies<ExPolicy, Iter1, Iter2, OutIter,
                           Comp, Proj1, Proj2>())
         {
@@ -247,12 +238,11 @@ namespace hpx::parallel::detail {
             T const* const begin1 = hpx::util::get_unwrapped(first1);
             T const* const begin2 = hpx::util::get_unwrapped(first2);
             kernel::call(begin1, begin1 + len1, begin2, begin2 + len2,
-                hpx::util::get_unwrapped(dest), comp);
+                hpx::util::get_unwrapped(dest));
 
             return {end1, end2, std::next(dest, len1 + len2)};
         }
         else
-#endif
         {
             return sequential_merge(first1, last1, first2, last2, dest,
                 HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj1, proj1),
@@ -260,7 +250,5 @@ namespace hpx::parallel::detail {
         }
     }
 }    // namespace hpx::parallel::detail
-
-#undef HPX_DATAPAR_MERGE_KERNEL
 
 #endif

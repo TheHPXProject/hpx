@@ -17,7 +17,7 @@ namespace hpx::parallel::traits {
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE int find_first_of(
-        datapar::experimental::simd_mask<T, Abi> const& msk) noexcept
+        datapar::experimental::simd_mask<T, Abi> msk) noexcept
     {
         if (datapar::experimental::any_of(msk))
         {

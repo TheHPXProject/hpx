@@ -14,8 +14,7 @@
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
-// which calls take the vector kernel; the backends std::experimental::simd,
-// the emulation and EVE provide it, SVE doesn't
+// which calls take the vector kernel (all backends provide it)
 template <typename ExPolicy, typename T, typename Comp = std::less<>,
     typename Proj = hpx::identity,
     typename Iter = typename std::vector<T>::iterator>
@@ -26,8 +25,6 @@ constexpr bool vectorized =
 using simd_policy = hpx::execution::simd_policy;
 using par_simd_policy = hpx::execution::par_simd_policy;
 
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_EVE)
 static_assert(vectorized<simd_policy, int>);
 static_assert(vectorized<par_simd_policy, std::int8_t>);
 static_assert(vectorized<simd_policy, std::uint32_t, std::greater<>>);
@@ -41,10 +38,6 @@ static_assert(vectorized<
 static_assert(vectorized<hpx::execution::fixed_size_simd_policy<8>, int>);
 static_assert(
     vectorized<hpx::execution::par_fixed_size_simd_policy<16>, std::int64_t>);
-#else
-static_assert(!vectorized<simd_policy, int>);
-static_assert(!vectorized<par_simd_policy, int>);
-#endif
 
 static_assert(!vectorized<simd_policy, double>);
 static_assert(!vectorized<simd_policy, bool>);
@@ -62,8 +55,7 @@ static_assert(
 using seq_policy = hpx::execution::sequenced_policy;
 using par_policy = hpx::execution::parallel_policy;
 
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE)
+#if !defined(HPX_HAVE_DATAPAR_EMULATION)
 static_assert(vectorized<seq_policy, int>);
 static_assert(vectorized<par_policy, std::uint16_t, std::greater<>>);
 static_assert(
