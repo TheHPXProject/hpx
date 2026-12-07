@@ -18,12 +18,14 @@
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
-#include <array>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
 #include <iterator>
 #include <optional>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
