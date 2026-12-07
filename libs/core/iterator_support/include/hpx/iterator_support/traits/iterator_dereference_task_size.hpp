@@ -10,11 +10,9 @@
 #include <hpx/iterator_support/traits/counting_iterator_traits.hpp>
 #include <hpx/modules/thread_support.hpp>
 
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <concepts>
-#endif
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <iterator>
 #include <tuple>
 #include <type_traits>

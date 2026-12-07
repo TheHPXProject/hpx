@@ -32,12 +32,10 @@
 #include <hpx/iostream/traits.hpp>
 #include <hpx/modules/datastructures.hpp>
 
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <algorithm>
-#endif
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <exception>
 #include <iosfwd>
 #include <locale>

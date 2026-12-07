@@ -12,11 +12,9 @@
 #include <hpx/iterator_support/traits/is_iterator.hpp>
 #include <hpx/iterator_support/traits/is_range.hpp>
 
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <concepts>
-#endif
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <iterator>
 #include <ranges>
 #include <type_traits>

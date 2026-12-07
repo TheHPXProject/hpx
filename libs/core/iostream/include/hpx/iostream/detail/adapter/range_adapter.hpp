@@ -19,11 +19,9 @@
 #include <hpx/iostream/positioning.hpp>
 #include <hpx/modules/iterator_support.hpp>
 
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <algorithm>
-#endif
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <ios>
 #include <iterator>
 #include <ranges>

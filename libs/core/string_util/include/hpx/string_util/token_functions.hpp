@@ -33,14 +33,12 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/errors.hpp>
 
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <algorithm>    // for find_if
-#endif
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cwctype>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>    // for find_if
 #include <initializer_list>
 #include <iterator>
 #include <stdexcept>

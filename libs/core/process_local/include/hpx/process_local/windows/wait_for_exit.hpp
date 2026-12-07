@@ -16,11 +16,9 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/modules/errors.hpp>
 
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <chrono>
-#endif
 #include <cmath>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <optional>
 #endif
 

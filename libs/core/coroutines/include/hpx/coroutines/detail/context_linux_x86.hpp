@@ -32,13 +32,11 @@
 #include <hpx/modules/debugging.hpp>
 #endif
 
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <atomic>
-#endif
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <stdexcept>
 #include <string>
 #endif

@@ -13,11 +13,9 @@
 #include <hpx/config.hpp>
 #include <hpx/process_local/pipe.hpp>
 
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <chrono>
-#endif
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <optional>
 #endif
 

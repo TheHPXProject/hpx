@@ -13,11 +13,9 @@
 
 #include <hpx/config.hpp>
 
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <array>
-#endif
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
 #include <functional>
 #include <type_traits>
 #endif
