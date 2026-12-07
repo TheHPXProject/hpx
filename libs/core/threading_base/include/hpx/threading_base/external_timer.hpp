@@ -11,13 +11,17 @@
 #include <hpx/threading_base/thread_description.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#endif
 
 #ifdef HPX_HAVE_APEX
 #include <hpx/assert.hpp>
 #include <hpx/modules/functional.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 namespace hpx::util {
 

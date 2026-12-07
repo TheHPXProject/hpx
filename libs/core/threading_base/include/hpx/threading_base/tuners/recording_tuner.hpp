@@ -16,9 +16,10 @@
 #include <hpx/threading_base/scheduler_tuning.hpp>
 #include <hpx/threading_base/scheduler_tuning_counters.hpp>
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <fstream>
 #include <memory>
 #include <optional>
@@ -27,6 +28,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

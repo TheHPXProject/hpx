@@ -18,13 +18,15 @@
 #include <hpx/threading_base/scheduler_tuning_counters.hpp>
 #include <hpx/threading_base/thread_queue_init_parameters.hpp>
 
-#include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <chrono>
 #include <limits>
 #include <memory>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

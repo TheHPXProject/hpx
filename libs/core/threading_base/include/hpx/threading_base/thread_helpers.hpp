@@ -21,10 +21,12 @@
 #include <hpx/modules/debugging.hpp>
 #endif
 
-#include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
+#include <chrono>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

@@ -14,9 +14,11 @@
 #include <hpx/threading_base/set_thread_state.hpp>
 #include <hpx/threading_base/threading_base_fwd.hpp>
 
-#include <atomic>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
