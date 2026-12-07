@@ -10,7 +10,7 @@
 
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/parcelset/detail/startup_failure_injection.hpp>
-#include <hpx/runtime_configuration/runtime_configuration.hpp>
+#include <hpx/modules/runtime_configuration.hpp>
 
 #include <atomic>
 #include <cstdio>
@@ -64,8 +64,6 @@ namespace hpx::parcelset::detail {
                 return false;
             }
 
-            marker("HPX_INJECT: armed");
-
             if (rt->get_state() >= hpx::state::running)
             {
                 return false;
@@ -86,6 +84,7 @@ namespace hpx::parcelset::detail {
             }
 
             g_injection_has_fired.store(true, std::memory_order_relaxed);
+            marker("HPX_INJECT: armed");
 
             bool const stopping = hpx::is_stopped_or_shutting_down();
             int pid = 0;

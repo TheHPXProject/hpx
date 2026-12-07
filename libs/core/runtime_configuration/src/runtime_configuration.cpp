@@ -212,12 +212,6 @@ namespace hpx::util {
             "[hpx.on_startup]",
             "wait_on_latch = ${HPX_ON_STARTUP_WAIT_ON_LATCH}",
 
-            // Opt-in startup decode failure injection
-            // (HPX_WITH_STARTUP_REPRO_TESTS / startup_decode_error_injection).
-            // Default off; --hpx:ini can only override keys that already exist.
-            "[hpx.startup]",
-            "inject_decode_error = 0",
-
 #if defined(HPX_HAVE_TRACY)
             // Runtime override for the 1-in-N task-sampling countdown.
             // Defaults to the compile-time HPX_TRACING_SAMPLE_RATE; the

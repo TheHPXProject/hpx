@@ -253,7 +253,7 @@ if(HPX_WITH_NETWORKING
     THREADS_PER_LOCALITY 2
     PARCELPORTS tcp
     TIMEOUT 120
-    ARGS "--repro-mode=inject" "--hpx:ini=hpx.startup.inject_decode_error=1"
+    ARGS "--repro-mode=inject" "--hpx:ini=hpx.startup.inject_decode_error!=1"
   )
 
   add_hpx_regression_test(
