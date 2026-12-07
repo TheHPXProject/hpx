@@ -46,8 +46,9 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
   )
 
   include(HPX_SetupEve)
-  if(HPX_WITH_FETCH_EVE)
-    # for the version registry (EVE_VERSION isn't maintained)
+  if(HPX_WITH_FETCH_EVE AND NOT FETCHCONTENT_SOURCE_DIR_EVE)
+    # for the version registry (EVE_VERSION isn't maintained); a local source
+    # (FETCHCONTENT_SOURCE_DIR_EVE) isn't the tag, its version isn't known
     hpx_add_config_define(HPX_DATAPAR_EVE_TAG "\"${HPX_WITH_Eve_TAG}\"")
   endif()
   hpx_option(
@@ -392,10 +393,18 @@ if(HPX_WITH_DATAPAR_ARCH)
     endif()
     if(_datapar_arch_wider)
       include(CheckCXXSourceCompiles)
+      # the flags of the build type too (CMAKE_CXX_FLAGS_RELEASE, ...)
+      set(_datapar_arch_build_flags "${CMAKE_CXX_FLAGS}")
+      if(CMAKE_BUILD_TYPE)
+        string(TOUPPER "${CMAKE_BUILD_TYPE}" _datapar_arch_build_type)
+        string(APPEND _datapar_arch_build_flags
+               " ${CMAKE_CXX_FLAGS_${_datapar_arch_build_type}}"
+        )
+      endif()
       # the result is cached, one variable for each instruction set and set of
       # flags
       string(MD5 _datapar_arch_flags_hash
-                 "${CMAKE_CXX_FLAGS} ${_datapar_arch_flags_string}"
+                 "${_datapar_arch_build_flags} ${_datapar_arch_flags_string}"
       )
       string(SUBSTRING "${_datapar_arch_flags_hash}" 0 8
                        _datapar_arch_flags_hash
@@ -404,6 +413,12 @@ if(HPX_WITH_DATAPAR_ARCH)
       set(_datapar_arch_check
           HPX_DATAPAR_ARCH_${_datapar_arch_id}_${_datapar_arch_flags_hash}_NOT_WIDER
       )
+      # the check compiles with the flags of the build type in place of those of
+      # its default configuration
+      set(_datapar_arch_try_configuration "${CMAKE_TRY_COMPILE_CONFIGURATION}")
+      if(CMAKE_BUILD_TYPE)
+        set(CMAKE_TRY_COMPILE_CONFIGURATION "${CMAKE_BUILD_TYPE}")
+      endif()
       set(CMAKE_REQUIRED_FLAGS "${_datapar_arch_flags_string}")
       check_cxx_source_compiles(
         "#if ${_datapar_arch_wider}
@@ -413,9 +428,10 @@ int main() { return 0; }"
         ${_datapar_arch_check}
       )
       unset(CMAKE_REQUIRED_FLAGS)
+      set(CMAKE_TRY_COMPILE_CONFIGURATION "${_datapar_arch_try_configuration}")
       if(NOT ${_datapar_arch_check})
         hpx_error(
-          "HPX_WITH_DATAPAR_ARCH=${_datapar_arch}: the compiler flags (CMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}) enable a wider instruction set, remove those flags or choose the instruction set they enable"
+          "HPX_WITH_DATAPAR_ARCH=${_datapar_arch}: the compiler flags (${_datapar_arch_build_flags}) enable a wider instruction set, remove those flags or choose the instruction set they enable"
         )
       endif()
     endif()
