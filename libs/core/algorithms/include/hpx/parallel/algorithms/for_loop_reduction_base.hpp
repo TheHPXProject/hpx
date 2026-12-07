@@ -15,11 +15,12 @@
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/execution.hpp>
 
-#include <memory>
-
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 /// \cond NOINTERNAL
 namespace hpx::parallel::detail {
