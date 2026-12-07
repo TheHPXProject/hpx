@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <type_traits>
 #include <utility>
 
@@ -104,7 +105,8 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Sent, typename Iter2, typename F>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
-            datapar_equality_applies<ExPolicy, Iter1, Iter2, F>())
+            (std::sized_sentinel_for<Sent, Iter1> &&
+                datapar_equality_applies<ExPolicy, Iter1, Iter2, F>()))
     HPX_HOST_DEVICE HPX_FORCEINLINE auto hpx_invoke(
         sequential_mismatch_t<ExPolicy>, Iter1 first1, Sent last1, Iter2 first2,
         F&& f)
@@ -222,7 +224,10 @@ namespace hpx::parallel::detail {
         typename Sent1, typename Iter2, typename Sent2, typename F,
         typename Proj1, typename Proj2>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
-            datapar_equality_applies<ExPolicy, Iter1, Iter2, F, Proj1, Proj2>())
+            (std::sized_sentinel_for<Sent1, Iter1> &&
+                std::sized_sentinel_for<Sent2, Iter2> &&
+                datapar_equality_applies<ExPolicy, Iter1, Iter2, F, Proj1,
+                    Proj2>()))
     HPX_HOST_DEVICE HPX_FORCEINLINE util::in_in_result<Iter1, Iter2> hpx_invoke(
         sequential_mismatch_binary_t<ExPolicy>, Iter1 first1, Sent1 last1,
         Iter2 first2, Sent2 last2, F&& f, Proj1&& proj1, Proj2&& proj2)

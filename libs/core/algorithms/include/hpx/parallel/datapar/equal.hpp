@@ -22,6 +22,7 @@
 #include <hpx/parallel/util/zip_iterator.hpp>
 
 #include <cstddef>
+#include <iterator>
 #include <type_traits>
 #include <utility>
 
@@ -201,8 +202,10 @@ namespace hpx::parallel::detail {
         typename Sent1, typename InIter2, typename Sent2, typename F,
         typename Proj1, typename Proj2>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
-            datapar_equality_applies<ExPolicy, InIter1, InIter2, F, Proj1,
-                Proj2>())
+            (std::sized_sentinel_for<Sent1, InIter1> &&
+                std::sized_sentinel_for<Sent2, InIter2> &&
+                datapar_equality_applies<ExPolicy, InIter1, InIter2, F, Proj1,
+                    Proj2>()))
     HPX_HOST_DEVICE HPX_FORCEINLINE bool hpx_invoke(
         sequential_equal_binary_t<ExPolicy>, InIter1 first1, Sent1 last1,
         InIter2 first2, Sent2 last2, F&& f, Proj1&& proj1, Proj2&& proj2)

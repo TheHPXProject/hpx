@@ -250,6 +250,22 @@ namespace hpx::parallel::detail {
 #endif
 
     ///////////////////////////////////////////////////////////////////////////
+    // The value types whose ranges the policies other than the vectorpack
+    // ones run through the vector kernels: the vectorizable types the backend
+    // loads. EVE loads plain char only on x86 (elsewhere its loads pass a
+    // char* to intrinsics that take std::int8_t* or std::uint8_t*), so other
+    // architectures keep the scalar loop for ranges of char with EVE.
+    template <typename T>
+    inline constexpr bool datapar_kernel_value_type_v =
+        is_vectorizable_value_type_v<T>
+#if defined(HPX_HAVE_DATAPAR_EVE) &&                                           \
+    !(defined(__x86_64__) || defined(_M_X64) || defined(__i386__) ||           \
+        defined(_M_IX86))
+        && !std::is_same_v<std::remove_cv_t<T>, char>
+#endif
+        ;
+
+    ///////////////////////////////////////////////////////////////////////////
     // The vectorpack policy whose datapar kernels a policy runs: the policy
     // itself for the vectorpack policies, to_simd(policy) for the others.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
@@ -291,9 +307,8 @@ namespace hpx::parallel::detail {
                 !std::is_volatile_v<
                     std::remove_reference_t<std::iter_reference_t<Iter2>>> &&
                 std::is_same_v<T, std::iter_value_t<Iter2>> &&
-                is_vectorizable_value_type_v<T> &&
-                datapar_equality_v<Pred, T> && datapar_identity_v<Proj1> &&
-                datapar_identity_v<Proj2>)
+                datapar_kernel_value_type_v<T> && datapar_equality_v<Pred, T> &&
+                datapar_identity_v<Proj1> && datapar_identity_v<Proj2>)
             {
                 // (nested, the packs of the zipped iterators are named only
                 // for value types the backend puts into packs)

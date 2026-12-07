@@ -375,6 +375,52 @@ if(HPX_WITH_DATAPAR_ARCH)
     endforeach()
   endif()
 
+  # flags in CMAKE_CXX_FLAGS (for instance -march=haswell) may enable a wider
+  # instruction set than the one chosen, which the packs would then use while
+  # HPX records and exports the chosen one
+  if(_datapar_arch_x86 AND NOT _datapar_arch STREQUAL "native")
+    if(_datapar_arch STREQUAL "SSE2")
+      set(_datapar_arch_wider "defined(__SSE4_2__) || defined(__AVX__)")
+    elseif(_datapar_arch STREQUAL "SSE4.2")
+      set(_datapar_arch_wider "defined(__AVX__)")
+    elseif(_datapar_arch STREQUAL "AVX")
+      set(_datapar_arch_wider "defined(__AVX2__)")
+    elseif(_datapar_arch STREQUAL "AVX2")
+      set(_datapar_arch_wider "defined(__AVX512F__)")
+    else()
+      unset(_datapar_arch_wider)
+    endif()
+    if(_datapar_arch_wider)
+      include(CheckCXXSourceCompiles)
+      # the result is cached, one variable for each instruction set and set of
+      # flags
+      string(MD5 _datapar_arch_flags_hash
+                 "${CMAKE_CXX_FLAGS} ${_datapar_arch_flags_string}"
+      )
+      string(SUBSTRING "${_datapar_arch_flags_hash}" 0 8
+                       _datapar_arch_flags_hash
+      )
+      string(MAKE_C_IDENTIFIER "${_datapar_arch}" _datapar_arch_id)
+      set(_datapar_arch_check
+          HPX_DATAPAR_ARCH_${_datapar_arch_id}_${_datapar_arch_flags_hash}_NOT_WIDER
+      )
+      set(CMAKE_REQUIRED_FLAGS "${_datapar_arch_flags_string}")
+      check_cxx_source_compiles(
+        "#if ${_datapar_arch_wider}
+#error wider instruction set
+#endif
+int main() { return 0; }"
+        ${_datapar_arch_check}
+      )
+      unset(CMAKE_REQUIRED_FLAGS)
+      if(NOT ${_datapar_arch_check})
+        hpx_error(
+          "HPX_WITH_DATAPAR_ARCH=${_datapar_arch}: the compiler flags (CMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}) enable a wider instruction set, remove those flags or choose the instruction set they enable"
+        )
+      endif()
+    endif()
+  endif()
+
   if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
     foreach(_assume ${_datapar_arch_eve_assume})
       hpx_add_target_compile_definition(EVE_ASSUME_${_assume} PUBLIC)
