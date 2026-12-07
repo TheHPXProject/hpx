@@ -127,29 +127,6 @@ namespace hpx::execution::experimental {
         };
 
         ///////////////////////////////////////////////////////////////////////
-        // Scheduler affinity helper for P3552R3 task: an awaited sender
-        // resumes the task on its scheduler sch. Every sender is rescheduled
-        // onto sch, as it may complete anywhere (I/O, timers, adaptors, other
-        // tasks), unless the task runs inline or the sender is known to
-        // complete inline.
-        template <typename Sender, typename Scheduler>
-        constexpr decltype(auto) apply_scheduler_affinity(
-            Sender&& sender, Scheduler const& sch)
-        {
-            if constexpr (std::is_same_v<std::decay_t<Scheduler>,
-                              inline_scheduler> ||
-                completes_inline_v<Sender>)
-            {
-                return HPX_FORWARD(Sender, sender);
-            }
-            else
-            {
-                return hpx::execution::experimental::continues_on(
-                    HPX_FORWARD(Sender, sender), sch);
-            }
-        }
-
-        ///////////////////////////////////////////////////////////////////////
         // Whether a task scheduler of type SchedulerType can be made from a
         // scheduler of type From
         template <typename SchedulerType, typename From>
@@ -773,7 +750,7 @@ namespace hpx::execution::experimental {
                                 return std::addressof(ref);
                             });
                         auto cont_sender =
-                            hpx::execution::experimental::continues_on(
+                            hpx::execution::experimental::affine_on(
                                 HPX_MOVE(ptr_sender), *scheduler_);
                         return detail::reference_unwrapping_awaiter<
                             decltype(cont_sender), val_t,
@@ -783,11 +760,13 @@ namespace hpx::execution::experimental {
                 }
                 else
                 {
+                    // the task resumes on its scheduler (P3552R3
+                    // [task.promise]), see affine_on
                     return this->hpx::execution::experimental::
                         template with_awaitable_senders<
-                            task_promise<T, TaskEnv>>::
-                            await_transform(detail::apply_scheduler_affinity(
-                                HPX_FORWARD(Sender, s), *scheduler_));
+                            task_promise<T, TaskEnv>>::await_transform(hpx::
+                                execution::experimental::affine_on(
+                                    HPX_FORWARD(Sender, s), *scheduler_));
                 }
             }
 
