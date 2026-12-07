@@ -85,34 +85,38 @@ void test_reduce_narrow()
     using namespace hpx::execution;
 
     std::uniform_int_distribution<int> dis(
-        std::numeric_limits<T>::min(), std::numeric_limits<T>::max());
+        (std::numeric_limits<T>::min)(), (std::numeric_limits<T>::max)());
     std::vector<T> c(10007);
     for (auto& x : c)
     {
         x = static_cast<T>(dis(gen));
     }
 
-    long long const expected = std::accumulate(c.begin(), c.end(), 0LL);
+    std::int64_t const expected =
+        std::accumulate(c.begin(), c.end(), std::int64_t(0));
     auto const id = [](auto x) { return x; };
 
-    HPX_TEST_EQ(hpx::reduce(simd, c.begin(), c.end(), 0LL), expected);
-    HPX_TEST_EQ(hpx::reduce(par_simd, c.begin(), c.end(), 0LL), expected);
     HPX_TEST_EQ(
-        hpx::reduce(simd, c.begin(), c.end(), 0LL, std::plus<>()), expected);
+        hpx::reduce(simd, c.begin(), c.end(), std::int64_t(0)), expected);
     HPX_TEST_EQ(
-        hpx::transform_reduce(simd, c.begin(), c.end(), 0LL, std::plus<>(), id),
+        hpx::reduce(par_simd, c.begin(), c.end(), std::int64_t(0)), expected);
+    HPX_TEST_EQ(
+        hpx::reduce(simd, c.begin(), c.end(), std::int64_t(0), std::plus<>()),
         expected);
-    HPX_TEST_EQ(hpx::transform_reduce(
-                    par_simd, c.begin(), c.end(), 0LL, std::plus<>(), id),
+    HPX_TEST_EQ(hpx::transform_reduce(simd, c.begin(), c.end(), std::int64_t(0),
+                    std::plus<>(), id),
+        expected);
+    HPX_TEST_EQ(hpx::transform_reduce(par_simd, c.begin(), c.end(),
+                    std::int64_t(0), std::plus<>(), id),
         expected);
 
     // the binary form, with op2 returning the element type
     auto const first = [](auto x, auto) { return x; };
-    HPX_TEST_EQ(hpx::transform_reduce(simd, c.begin(), c.end(), c.begin(), 0LL,
-                    std::plus<>(), first),
+    HPX_TEST_EQ(hpx::transform_reduce(simd, c.begin(), c.end(), c.begin(),
+                    std::int64_t(0), std::plus<>(), first),
         expected);
     HPX_TEST_EQ(hpx::transform_reduce(par_simd, c.begin(), c.end(), c.begin(),
-                    0LL, std::plus<>(), first),
+                    std::int64_t(0), std::plus<>(), first),
         expected);
 }
 

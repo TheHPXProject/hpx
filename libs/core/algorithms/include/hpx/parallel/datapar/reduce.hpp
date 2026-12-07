@@ -41,17 +41,20 @@ namespace hpx::parallel::detail {
             {
                 using element_type = typename V::value_type;
                 if constexpr (std::is_invocable_v<Reduce&, element_type,
-                                  element_type> &&
-                    !std::is_same_v<std::decay_t<std::invoke_result_t<Reduce&,
-                                        element_type, element_type>>,
-                        element_type>)
+                                  element_type>)
                 {
-                    for (std::size_t i = 0; i != traits::vector_pack_size_v<V>;
-                        ++i)
+                    if constexpr (!std::is_same_v<
+                                      std::decay_t<std::invoke_result_t<Reduce&,
+                                          element_type, element_type>>,
+                                      element_type>)
                     {
-                        init = r(init, traits::get(val, i));
+                        for (std::size_t i = 0;
+                            i != traits::vector_pack_size_v<V>; ++i)
+                        {
+                            init = r(init, traits::get(val, i));
+                        }
+                        return;
                     }
-                    return;
                 }
             }
             init = r(init, hpx::parallel::traits::reduce(r, val));
