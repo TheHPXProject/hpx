@@ -12,10 +12,12 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/parallel/util/detail/handle_exception_termination_handler.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <list>
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {
