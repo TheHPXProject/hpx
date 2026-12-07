@@ -5,9 +5,10 @@
 #  Distributed under the Boost Software License, Version 1.0. (See accompanying
 #  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests colocating_policy new_binpacking)
+set(tests colocating_policy new_binpacking new_default_distribution)
 
 set(new_binpacking_PARAMETERS LOCALITIES 2)
+set(new_default_distribution_PARAMETERS LOCALITIES 5)
 set(colocating_policy_PARAMETERS LOCALITIES 2)
 
 foreach(test ${tests})

@@ -122,12 +122,12 @@ namespace hpx::components {
                 objs.reserve(localities_->size());
 
                 [[maybe_unused]] std::size_t first = 0;
-                for (hpx::id_type const& loc : *localities_)
+                for (std::size_t i = 0; i != localities_->size(); ++i)
                 {
+                    hpx::id_type const& loc = (*localities_)[i];
+                    std::size_t const local_count = get_num_items(count, i);
                     if constexpr (WithCount)
                     {
-                        std::size_t const local_count =
-                            get_num_items(count, loc);
                         objs.emplace_back(bulk_create_async<true, Component>(
                             loc, local_count, first, vs...));
                         first += local_count;
@@ -135,7 +135,7 @@ namespace hpx::components {
                     else
                     {
                         objs.emplace_back(bulk_create_async<false, Component>(
-                            loc, get_num_items(count, loc), vs...));
+                            loc, local_count, vs...));
                     }
                 }
 
@@ -277,36 +277,19 @@ namespace hpx::components {
         std::size_t get_num_items(
             std::size_t items, hpx::id_type const& loc) const
         {
-            // make sure the given id is known to this distribution policy
-            HPX_ASSERT(localities_ &&
-                std::find(localities_->begin(), localities_->end(), loc) !=
-                    localities_->end());
+            HPX_ASSERT(localities_);
+            auto const it =
+                std::find(localities_->begin(), localities_->end(), loc);
+            return get_num_items(
+                items, static_cast<std::size_t>(it - localities_->begin()));
+        }
 
-            // this distribution policy places an equal number of items onto
-            // each locality
+        std::size_t get_num_items(std::size_t items, std::size_t index) const
+        {
+            HPX_ASSERT(localities_ && index < localities_->size());
             std::size_t const locs = localities_->size();
-
-            // the overall number of items to create is smaller than the number
-            // of localities
-            if (items < locs)
-            {
-                auto const it =
-                    std::find(localities_->begin(), localities_->end(), loc);
-                std::size_t const num_loc =
-                    std::distance(localities_->begin(), it);
-                return (num_loc < items) ? 1 : 0;
-            }
-
-            std::size_t const items_per_loc = (items + locs - 1) / locs;
-
-            // the last locality might get fewer items
-            if (locs > 1 && loc == localities_->back())
-            {
-                return items - (locs - 1) * items_per_loc;
-            }
-
-            // otherwise just distribute evenly
-            return items_per_loc;
+            return items / locs +
+                static_cast<std::size_t>(index < items % locs);
         }
         /// \endcond
 
