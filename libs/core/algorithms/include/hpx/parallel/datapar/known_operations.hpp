@@ -30,69 +30,14 @@
 namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
-    // The order a comparator gives on values of type T: comparators known to
-    // compare values of type T with < (ascending) or > (descending), so that
-    // a kernel can compare packs of T lane-wise instead of calling them.
-    // std::less<U> and std::greater<U> convert to U first, which may change
-    // the order, so they count only for U = T (or void).
-    enum class datapar_order
-    {
-        none,
-        ascending,
-        descending
-    };
+    // The order a comparator gives on values of type T (see
+    // hpx::traits::comparator_order): comparators known to compare values of
+    // type T with < (ascending) or > (descending), so that a kernel can
+    // compare packs of T lane-wise instead of calling them.
+    using datapar_order = hpx::traits::comparison_order;
 
     template <typename Comp, typename T>
-    struct datapar_order_of
-      : std::integral_constant<datapar_order, datapar_order::none>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<std::less<T>, T>
-      : std::integral_constant<datapar_order, datapar_order::ascending>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<std::less<>, T>
-      : std::integral_constant<datapar_order, datapar_order::ascending>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<std::ranges::less, T>
-      : std::integral_constant<datapar_order, datapar_order::ascending>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<hpx::parallel::detail::less, T>
-      : std::integral_constant<datapar_order, datapar_order::ascending>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<std::greater<T>, T>
-      : std::integral_constant<datapar_order, datapar_order::descending>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<std::greater<>, T>
-      : std::integral_constant<datapar_order, datapar_order::descending>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<std::ranges::greater, T>
-      : std::integral_constant<datapar_order, datapar_order::descending>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<hpx::parallel::detail::greater, T>
-      : std::integral_constant<datapar_order, datapar_order::descending>
+    struct datapar_order_of : hpx::traits::comparator_order<Comp, T>
     {
     };
 
@@ -101,33 +46,12 @@ namespace hpx::parallel::detail {
         datapar_order_of<std::decay_t<Comp>, T>::value;
 
     ///////////////////////////////////////////////////////////////////////////
-    // Predicates known to compare values of type T with ==, so that a kernel
-    // can compare packs of T lane-wise (with hpx::parallel::detail::equal_to)
-    // instead of calling them. std::equal_to<U> converts to U first, which
-    // may change the result, so it counts only for U = T (or void).
+    // Predicates known to compare values of type T with == (see
+    // hpx::traits::is_equality_predicate), so that a kernel can compare packs
+    // of T lane-wise (with hpx::parallel::detail::equal_to) instead of
+    // calling them.
     template <typename Pred, typename T>
-    struct datapar_equality_of : std::false_type
-    {
-    };
-
-    template <typename T>
-    struct datapar_equality_of<std::equal_to<T>, T> : std::true_type
-    {
-    };
-
-    template <typename T>
-    struct datapar_equality_of<std::equal_to<>, T> : std::true_type
-    {
-    };
-
-    template <typename T>
-    struct datapar_equality_of<std::ranges::equal_to, T> : std::true_type
-    {
-    };
-
-    template <typename T>
-    struct datapar_equality_of<hpx::parallel::detail::equal_to, T>
-      : std::true_type
+    struct datapar_equality_of : hpx::traits::is_equality_predicate<Pred, T>
     {
     };
 
