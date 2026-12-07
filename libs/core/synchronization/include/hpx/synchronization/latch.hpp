@@ -17,12 +17,16 @@
 #include <hpx/synchronization/detail/condition_variable.hpp>
 #include <hpx/synchronization/spinlock.hpp>
 
-#include <atomic>
+#include <hpx/config.hpp>
+
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <limits>
 #include <mutex>
 #include <utility>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx {

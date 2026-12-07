@@ -23,8 +23,10 @@
 #include <climits>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <limits>
 #include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

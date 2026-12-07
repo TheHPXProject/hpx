@@ -11,10 +11,12 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/errors.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
 #include <mutex>
 #include <shared_mutex>
 #include <utility>
+#endif
 
 namespace hpx {
 

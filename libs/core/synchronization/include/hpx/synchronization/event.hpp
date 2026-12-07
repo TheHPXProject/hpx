@@ -12,9 +12,11 @@
 #include <hpx/synchronization/condition_variable.hpp>
 #include <hpx/synchronization/spinlock.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #include <mutex>
 #include <utility>
+#endif
 
 ////////////////////////////////////////////////////////////////////////////////
 namespace hpx::lcos::local {
