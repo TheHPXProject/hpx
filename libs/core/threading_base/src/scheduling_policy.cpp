@@ -53,8 +53,9 @@ namespace hpx::threads::policies {
         pauses_per_round_ = parameters.add("hpx.idle_backoff_spin_round_pauses",
             1u, 1024u, per_worker, policy_init.idle_backoff_spin_round_pauses_);
         // fast idle mode: the rounds of the scheduling loop before a step
-        // last about as long as the step times this
-        rounds_scale_ = parameters.add("hpx.idle_backoff_rounds_scale", 0.125f,
+        // last about as long as the step times this, or with 0 as many as
+        // before every step (see scheduler_base::idle_round_limit)
+        rounds_scale_ = parameters.add("hpx.idle_backoff_rounds_scale", 0.0f,
             8.0f, per_worker, policy_init.idle_backoff_rounds_scale_);
         // and at most this long (0: no cap)
         cap_time_ = parameters.add("hpx.fast_idle_cap_time", 0.0f, max_time,

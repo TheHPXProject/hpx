@@ -4,11 +4,12 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// In fast idle mode a worker takes each backoff step after empty rounds of its
-// scheduling loop that last about as long as the step: once it has measured
-// the rate of its rounds over a run of them between two steps, far fewer
-// rounds than the max_idle_loop_count / (1 + max_idle_loop_count / 1024) it
-// ran before every step until then. In normal mode the limit stays
+// In fast idle mode a worker takes each backoff step after
+// max_idle_loop_count / (1 + max_idle_loop_count / 1024) empty rounds of its
+// scheduling loop, as it always did, unless hpx.idle_backoff_rounds_scale is
+// set: then after rounds that last about as long as the step times the scale,
+// once it has measured the rate of its rounds over a run of them between two
+// steps, far fewer rounds. In normal mode the limit stays
 // max_idle_loop_count.
 
 #include <hpx/config.hpp>
@@ -22,9 +23,16 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 using hpx::threads::policies::scheduler_base;
 using hpx::threads::policies::scheduler_mode;
+
+namespace {
+
+    // whether the run has a scale of the rounds (the second run)
+    bool scaled = false;
+}    // namespace
 
 int hpx_main()
 {
@@ -54,28 +62,56 @@ int hpx_main()
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
     // Let the workers idle through their first steps (the first six are
     // spun with the default spin time of 50 us); a worker found work since,
-    // so its next step is the first one, of 1 us, which takes about as many
-    // rounds as a microsecond holds
+    // so its next step is the first one. With a scale it takes about as many
+    // rounds as a microsecond holds (times the scale); without one the
+    // rounds it always ran.
     for (int i = 0; i != 10; ++i)
     {
         hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
-    HPX_TEST_LT(
-        scheduler->idle_round_limit(hpx::get_worker_thread_num(), max), cap);
+    if (scaled)
+    {
+        HPX_TEST_LT(
+            scheduler->idle_round_limit(hpx::get_worker_thread_num(), max),
+            cap);
+    }
+    else
+    {
+        HPX_TEST_EQ(
+            scheduler->idle_round_limit(hpx::get_worker_thread_num(), max),
+            cap);
+    }
 #endif
 
     hpx::threads::remove_scheduler_mode(scheduler_mode::fast_idle_mode);
     return hpx::local::finalize();
 }
 
-int main(int, char* argv[])
-{
+namespace {
+
     // a scheduler that starts in normal mode, whatever the command line the
     // tests are run with chooses (local-workrequesting-fifo always runs in
     // fast idle mode)
-    char* args[] = {argv[0], nullptr};
-    hpx::local::init_params init_args;
-    init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler=local-priority-fifo"};
-    HPX_TEST_EQ(hpx::local::init(hpx_main, 1, args, init_args), 0);
+    int run(char* argv0, std::string const& scheduler, std::string const& scale)
+    {
+        char* args[] = {argv0, nullptr};
+        hpx::local::init_params init_args;
+        init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler=" + scheduler,
+            "hpx.scheduler_tuner=static",
+            "hpx.idle_backoff_rounds_scale=" + scale};
+        return hpx::local::init(hpx_main, 1, args, init_args);
+    }
+}    // namespace
+
+int main(int, char* argv[])
+{
+    // without a scale (the default), the rounds before every step as they
+    // were
+    HPX_TEST_EQ(run(argv[0], "local-priority-fifo", "0"), 0);
+
+    // with one, rounds as long as the step: the tuned scheduler with the
+    // static tuner, which keeps the configured scale
+    scaled = true;
+    HPX_TEST_EQ(run(argv[0], "local-priority-tuned-fifo", "1"), 0);
     return hpx::util::report_errors();
 }

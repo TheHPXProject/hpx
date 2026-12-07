@@ -50,7 +50,9 @@
 // e. In fast idle mode, how long the rounds before each step last
 //    (hpx.idle_backoff_rounds_scale): one of rounds_scales, 0.125 to 8
 //    times the step's period. Chosen together with d, as one setting.
-//    It also moves the thresholds of stealing (section 6).
+//    It also moves the thresholds of stealing (section 6). A worker
+//    without a scale (0, the default, the old count of rounds before every
+//    step) starts at 1 when the tuner is attached.
 // f. Which of several equally cheap settings wins: the current one, then
 //    the one with the smallest scale, then the shortest spin (section 5).
 // g. Whether to change anything at all: only if the cheapest setting
@@ -320,6 +322,19 @@ namespace hpx::threads::policies {
         // decide_spin).
         max_time_ = parameters.find("hpx.max_idle_backoff_time");
         rounds_scale_ = parameters.find("hpx.idle_backoff_rounds_scale");
+        // The model prices the rounds before a step as the scale times the
+        // step's period (section 1), so a worker without a scale (0, the
+        // default: the old count of rounds before every step) starts at 1.
+        if (rounds_scale_ != scheduler_tuning_parameters::npos)
+        {
+            for (std::size_t w = 0; w != num_workers; ++w)
+            {
+                if (parameters.get<float>(w, rounds_scale_) <= 0.0f)
+                {
+                    parameters.set<float>(w, rounds_scale_, 1.0f);
+                }
+            }
+        }
         // the cap of the rounds before a step (hpx.fast_idle_cap_time, for
         // the whole pool), which the tuner doesn't change: it shortens the
         // rounds the scale would make

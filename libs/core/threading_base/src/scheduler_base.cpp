@@ -279,20 +279,24 @@ namespace hpx::threads::policies {
 #endif
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
-    // Fast idle mode ties the empty rounds of the scheduling loop before a
-    // backoff step to the length of the step (see idle_round_limit). A round
-    // of the loop looks at the worker's own queues and at the queues of every
-    // victim, so it lasts from a fraction of a microsecond to several, and
-    // longer the more other workers are awake and write what it reads. With
-    // as many rounds before every step as before (fast_idle_round_cap), a
-    // worker went through the short steps only after hundreds of
-    // microseconds each, and with many workers awake the rounds got slow
-    // enough that they stayed awake. The limits are made from the rate the
-    // scheduling loop measures over each run of rounds (see
-    // set_idle_rounds_rate), so that they follow the rounds when these get
-    // slower or faster with the number of workers awake, and the cap
-    // (hpx.fast_idle_cap_time) bounds the time of the rounds before every
-    // step.
+    // In fast idle mode a worker runs as many empty rounds of the scheduling
+    // loop before every backoff step as it always did (fast_idle_round_cap),
+    // unless a scale ties them to the length of the step (see
+    // idle_round_limit). A round of the loop looks at the worker's own
+    // queues and at the queues of every victim, so it lasts from a fraction
+    // of a microsecond to several, and longer the more other workers are
+    // awake and write what it reads: the old count lasts from a few hundred
+    // microseconds to milliseconds before every step, so that a worker with
+    // the default spin sleeps only after several milliseconds without work.
+    // That keeps the workers of a program with short gaps between its tasks
+    // awake. A scale (hpx.idle_backoff_rounds_scale, set by a tuner or the
+    // configuration) makes the rounds before a step last about as long as
+    // the step times the scale, so that a worker gets to sleep within about
+    // a millisecond. The limits are made from the rate the scheduling loop
+    // measures over each run of rounds (see set_idle_rounds_rate), so that
+    // they follow the rounds when these get slower or faster with the
+    // number of workers awake, and the cap (hpx.fast_idle_cap_time) bounds
+    // the time of the rounds before every step, with a scale or without.
     void scheduler_base::refresh_idle_round_limits(idle_backoff_data& data,
         float const scale, double const max_period,
         double const cap) const noexcept
@@ -311,19 +315,26 @@ namespace hpx::threads::policies {
             return;
         }
 
-        auto const most =
-            static_cast<double>(fast_idle_round_cap(max_idle_loop_count_));
+        auto const most = (std::max) (static_cast<double>(fast_idle_round_cap(
+                                          max_idle_loop_count_)),
+            1.0);
         double period = 1.0;
         for (auto& limit : data.round_limits)
         {
-            double us =
-                (std::min) (period, max_period) * static_cast<double>(scale);
-            if (cap > 0.0)
+            // without a scale the old count, at most the cap
+            double rounds = most;
+            if (scale > 0.0f || cap > 0.0)
             {
-                us = (std::min) (us, cap);
+                double us = scale > 0.0f ? (std::min) (period, max_period) *
+                        static_cast<double>(scale) :
+                                           cap;
+                if (cap > 0.0)
+                {
+                    us = (std::min) (us, cap);
+                }
+                rounds = (std::clamp) (us * rate, 1.0, most);
             }
-            limit = static_cast<std::int32_t>(std::lround(
-                (std::clamp) (us * rate, 1.0, (std::max) (most, 1.0))));
+            limit = static_cast<std::int32_t>(std::lround(rounds));
             period *= 2.0;
         }
         data.limits_rate = rate;

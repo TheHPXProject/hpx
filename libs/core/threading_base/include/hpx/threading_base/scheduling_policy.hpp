@@ -110,9 +110,11 @@
 //       hpx.min_idle_backoff_time (50 us), per worker
 //       hpx.idle_backoff_spin_round_pauses (16), per worker
 //       hpx.idle_backoff_steal_check_interval (8 us), per worker
-//       In fast idle mode a worker takes each step after empty rounds of its
-//       scheduling loop that last about as long as the step, times a scale.
-//       hpx.idle_backoff_rounds_scale (1), per worker
+//       In fast idle mode a worker takes each step after the empty rounds of
+//       its scheduling loop it ran before every step until now, or, with a
+//       scale, after rounds that last about as long as the step times the
+//       scale.
+//       hpx.idle_backoff_rounds_scale (0: no scale), per worker
 //
 //    8. A worker woken up by a notification may steal once without the early
 //       minima of the scheduler.
@@ -186,8 +188,9 @@ namespace hpx::threads::policies {
         // rule 7 (hpx.idle_backoff_spin_round_pauses)
         std::uint32_t idle_backoff_spin_round_pauses_ = 16;
 
-        // rule 7 in fast idle mode (hpx.idle_backoff_rounds_scale)
-        float idle_backoff_rounds_scale_ = 1.0f;
+        // rule 7 in fast idle mode (hpx.idle_backoff_rounds_scale), 0 for
+        // the rounds before every step as they were
+        float idle_backoff_rounds_scale_ = 0.0f;
 
         // rule 7 in fast idle mode: the cap of the rounds before a step in
         // microseconds, 0 for none (hpx.fast_idle_cap_time, the pool's)

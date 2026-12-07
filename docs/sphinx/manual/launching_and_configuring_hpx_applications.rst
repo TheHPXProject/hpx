@@ -193,7 +193,7 @@ The |hpx| configuration section
    min_idle_backoff_time = ${HPX_MIN_IDLE_BACKOFF_TIME:<hpx_idle_backoff_time_min>}
    idle_backoff_steal_check_interval = ${HPX_IDLE_BACKOFF_STEAL_CHECK_INTERVAL:<hpx_idle_backoff_steal_check_interval>}
    idle_backoff_spin_round_pauses = ${HPX_IDLE_BACKOFF_SPIN_ROUND_PAUSES:16}
-   idle_backoff_rounds_scale = ${HPX_IDLE_BACKOFF_ROUNDS_SCALE:1}
+   idle_backoff_rounds_scale = ${HPX_IDLE_BACKOFF_ROUNDS_SCALE:0}
    default_scheduler_mode = ${HPX_DEFAULT_SCHEDULER_MODE}
    scheduler_tuner = ${HPX_SCHEDULER_TUNER:static}
    exception_verbosity = ${HPX_EXCEPTION_VERBOSITY:2}
@@ -296,9 +296,10 @@ The |hpx| configuration section
        iterations without work after which a worker thread goes to sleep (idle
        backoff). After half of it, idle worker threads steal staged tasks from
        any other worker thread. In fast idle mode a worker thread takes each
-       step of the backoff after about as many iterations as the step lasts,
-       at most ``hpx.max_idle_loop_count / (1 + hpx.max_idle_loop_count /
-       1024)`` (see ``hpx.idle_backoff_rounds_scale``). See
+       step of the backoff after ``hpx.max_idle_loop_count / (1 +
+       hpx.max_idle_loop_count / 1024)`` iterations, or with
+       ``hpx.idle_backoff_rounds_scale`` set after about as many as the step
+       lasts times that scale. See
        :ref:`thread_scheduler_configuration`. By default this is defined by the
        preprocessor constant ``HPX_IDLE_LOOP_COUNT_MAX`` (``200000``).
    * * ``hpx.max_busy_loop_count``
@@ -309,12 +310,14 @@ The |hpx| configuration section
    * * ``hpx.fast_idle_cap_time``
      * This setting caps, in fast idle mode, the time (in microseconds) an
        idle worker thread keeps polling the queues before its next idle
-       backoff step. In fast idle mode a worker polls before each step for
+       backoff step. In fast idle mode a worker runs
+       ``hpx.max_idle_loop_count / (1 + hpx.max_idle_loop_count / 1024)``
+       rounds before each step, or, with ``hpx.idle_backoff_rounds_scale``
+       set (for the ``local-priority-tuned-fifo`` scheduler), polls for
        about as long as the step lasts (1, 2, 4, ... microseconds, at most
-       ``hpx.max_idle_backoff_time``, times
-       ``hpx.idle_backoff_rounds_scale`` for the
-       ``local-priority-tuned-fifo`` scheduler); a round gets slower when
-       many worker threads are awake. A worker measures its rate of rounds
+       ``hpx.max_idle_backoff_time``) times the scale; a round gets slower
+       when many worker threads are awake. A worker measures its rate of
+       rounds
        (one clock read before and one after each backoff step, none while
        polling) and turns that time, at most this cap, into the number of
        rounds before its next step: fewer rounds if they are slow, and at
@@ -366,11 +369,17 @@ The |hpx| configuration section
        ``hpx.max_idle_loop_count / (1 + hpx.max_idle_loop_count / 1024)``.
        Each worker thread measures how many iterations it runs per
        microsecond over each run of them between two steps of the backoff.
-       Values are limited to
-       ``0.125`` to ``8``; the ``adaptive-spin`` tuner chooses among them for
-       each worker thread (its performance counter,
+       ``0``, the default, sets no scale: the worker runs
+       ``hpx.max_idle_loop_count / (1 + hpx.max_idle_loop_count / 1024)``
+       iterations before every step (for at most
+       ``hpx.fast_idle_cap_time``), so that it keeps looking for work for
+       some milliseconds before it sleeps, depending on the machine and the
+       size of the pool; a scale makes it sleep sooner. Values are limited
+       to ``0`` to ``8``; the ``adaptive-spin`` tuner starts at ``1`` where
+       the value is ``0`` and chooses among ``0.125`` to ``8`` for each
+       worker thread (its performance counter,
        ``/scheduler/tuning/setting/idle-backoff-rounds-scale``, rounds the
-       value to an integer). The other schedulers use ``1``. It has no effect
+       value to an integer). The other schedulers use ``0``. It has no effect
        in normal mode. This setting is applicable only if
        ``HPX_WITH_THREAD_MANAGER_IDLE_BACKOFF`` is set during configuration in
        |cmake|_. The default is ``1``.
