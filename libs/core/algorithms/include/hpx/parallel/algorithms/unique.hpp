@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -320,9 +322,9 @@ namespace hpx {
 #include <hpx/parallel/util/partitioner.hpp>
 #include <hpx/parallel/util/scan_partitioner.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -331,6 +333,7 @@ namespace hpx {
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parallel {
 
