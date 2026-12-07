@@ -280,6 +280,7 @@ namespace hpx::components {
             HPX_ASSERT(localities_);
             auto const it =
                 std::find(localities_->begin(), localities_->end(), loc);
+            HPX_ASSERT(it != localities_->end());
             return get_num_items(
                 items, static_cast<std::size_t>(it - localities_->begin()));
         }
