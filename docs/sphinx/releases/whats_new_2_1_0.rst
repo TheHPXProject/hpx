@@ -11,6 +11,15 @@
 |hpx| V2.1.0 (TBD)
 ==================
 
+Heap algorithms
+===============
+
+The sequential ``hpx::push_heap``, ``hpx::pop_heap``, and ``hpx::sort_heap``
+algorithms are available without execution policies (:hpx-issue:`8333`).
+Their ``hpx::ranges`` counterparts accept iterator/sentinel pairs or ranges,
+with optional comparators and projections. The range overloads return a
+``std::ranges::dangling`` result for non-borrowed temporary ranges.
+
 Breaking changes
 ================
 
