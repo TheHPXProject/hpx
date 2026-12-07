@@ -21,6 +21,7 @@
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/util/invoke_projected.hpp>
 
+#include <cstddef>
 #include <functional>
 #include <iterator>
 #include <type_traits>
@@ -154,18 +155,26 @@ namespace hpx::parallel::detail {
             HPX_INVOKE(pred, HPX_INVOKE(proj1, a), HPX_INVOKE(proj2, b)));
     };
 
+    // The vectorpack policy whose datapar kernels a policy runs: the policy
+    // itself for the vectorpack policies, to_simd(policy) for the others.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    using datapar_kernel_policy_t =
+        std::decay_t<decltype(hpx::execution::experimental::to_simd(
+            std::declval<ExPolicy>()))>;
+
     // The predicate the datapar kernels of the algorithms comparing two
     // ranges element by element (equal, mismatch, find_end, adjacent_find)
     // call with the packs of a zip_iterator of the ranges. A predicate known
     // to compare with == (with identity projections, on ranges of the same
     // value type) is replaced by hpx::parallel::detail::equal_to, which
     // compares packs lane-wise. Other predicates are called with the packs
-    // if they accept them (the single elements at the ends of the ranges are
-    // passed as they are), otherwise the kernels take the scalar loop.
+    // of Lanes lanes (0: native), the ones the kernels run with, if they
+    // accept them (the single elements at the ends of the ranges are passed
+    // as they are), otherwise the kernels take the scalar loop.
     // util::invoke_projected (adjacent_find) is unwrapped, its operator()
     // can't be checked.
     template <typename ZipIterator, typename Pred, typename Proj1,
-        typename Proj2>
+        typename Proj2, std::size_t Lanes = 0>
     struct datapar_zip_predicate
     {
         static constexpr bool is_equality = false;
@@ -173,9 +182,9 @@ namespace hpx::parallel::detail {
     };
 
     template <typename Iter1, typename Iter2, typename Pred, typename Proj1,
-        typename Proj2>
+        typename Proj2, std::size_t Lanes>
     struct datapar_zip_predicate<hpx::util::zip_iterator<Iter1, Iter2>, Pred,
-        Proj1, Proj2>
+        Proj1, Proj2, Lanes>
     {
         using value_type1 = std::iter_value_t<Iter1>;
         using value_type2 = std::iter_value_t<Iter2>;
@@ -186,21 +195,24 @@ namespace hpx::parallel::detail {
             datapar_identity_v<Proj1> && datapar_identity_v<Proj2>;
 
         static constexpr bool accepts_packs = datapar_pack_predicate<Pred,
-            Proj1, Proj2, traits::vector_pack_type_t<value_type1>,
-            traits::vector_pack_type_t<value_type2>>;
+            Proj1, Proj2, traits::vector_pack_type_t<value_type1, Lanes>,
+            traits::vector_pack_type_t<value_type2, Lanes>>;
     };
 
-    template <typename Iter1, typename Iter2, typename Pred, typename Proj>
+    template <typename Iter1, typename Iter2, typename Pred, typename Proj,
+        std::size_t Lanes>
     struct datapar_zip_predicate<hpx::util::zip_iterator<Iter1, Iter2>,
-        util::invoke_projected<Pred, Proj>, hpx::identity, hpx::identity>
+        util::invoke_projected<Pred, Proj>, hpx::identity, hpx::identity, Lanes>
       : datapar_zip_predicate<hpx::util::zip_iterator<Iter1, Iter2>,
-            std::decay_t<Pred>, std::decay_t<Proj>, std::decay_t<Proj>>
+            std::decay_t<Pred>, std::decay_t<Proj>, std::decay_t<Proj>, Lanes>
     {
     };
 
-    // Whether the datapar kernels can be called for ZipIterator and Pred.
-    HPX_CXX_CORE_EXPORT template <typename ZipIterator, typename Pred,
-        typename Proj1 = hpx::identity, typename Proj2 = hpx::identity>
+    // Whether the datapar kernels ExPolicy runs (datapar_kernel_policy_t)
+    // can be called for ZipIterator and Pred.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIterator,
+        typename Pred, typename Proj1 = hpx::identity,
+        typename Proj2 = hpx::identity>
     constexpr bool datapar_zip_predicate_applies() noexcept
     {
         // (nested, the pack types are named only for datapar compatible
@@ -209,7 +221,9 @@ namespace hpx::parallel::detail {
                           std::decay_t<ZipIterator>>)
         {
             using predicate = datapar_zip_predicate<std::decay_t<ZipIterator>,
-                std::decay_t<Pred>, std::decay_t<Proj1>, std::decay_t<Proj2>>;
+                std::decay_t<Pred>, std::decay_t<Proj1>, std::decay_t<Proj2>,
+                hpx::execution::policy_traits<
+                    datapar_kernel_policy_t<ExPolicy>>::num_lanes>;
             return predicate::is_equality || predicate::accepts_packs;
         }
         else
@@ -264,14 +278,6 @@ namespace hpx::parallel::detail {
         && !std::is_same_v<std::remove_cv_t<T>, char>
 #endif
         ;
-
-    ///////////////////////////////////////////////////////////////////////////
-    // The vectorpack policy whose datapar kernels a policy runs: the policy
-    // itself for the vectorpack policies, to_simd(policy) for the others.
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    using datapar_kernel_policy_t =
-        std::decay_t<decltype(hpx::execution::experimental::to_simd(
-            std::declval<ExPolicy>()))>;
 
     ///////////////////////////////////////////////////////////////////////////
     // Whether equal and mismatch called with ExPolicy on ranges of Iter1 and

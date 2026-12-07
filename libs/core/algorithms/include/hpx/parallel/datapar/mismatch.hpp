@@ -86,7 +86,7 @@ namespace hpx::parallel::detail {
         sequential_mismatch_t<ExPolicy>, std::size_t base_idx, ZipIterator it,
         std::size_t part_count, Token& tok, F&& f)
     {
-        if constexpr (datapar_zip_predicate_applies<ZipIterator, F>())
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, ZipIterator, F>())
         {
             return datapar_mismatch<datapar_kernel_policy_t<ExPolicy>>::call(
                 base_idx, it, part_count, tok,
@@ -112,7 +112,8 @@ namespace hpx::parallel::detail {
         F&& f)
     {
         using zip_iterator = hpx::util::zip_iterator<Iter1, Iter2>;
-        if constexpr (datapar_zip_predicate_applies<zip_iterator, F>())
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, zip_iterator,
+                          F>())
         {
             return datapar_mismatch<datapar_kernel_policy_t<ExPolicy>>::call(
                 first1, last1, first2,
@@ -199,8 +200,8 @@ namespace hpx::parallel::detail {
         ZipIterator it, std::size_t part_count, Token& tok, F&& f,
         Proj1&& proj1, Proj2&& proj2)
     {
-        if constexpr (datapar_zip_predicate_applies<ZipIterator, F, Proj1,
-                          Proj2>())
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, ZipIterator, F,
+                          Proj1, Proj2>())
         {
             return datapar_mismatch_binary<
                 datapar_kernel_policy_t<ExPolicy>>::call1(base_idx, it,
@@ -233,8 +234,8 @@ namespace hpx::parallel::detail {
         Iter2 first2, Sent2 last2, F&& f, Proj1&& proj1, Proj2&& proj2)
     {
         using zip_iterator = hpx::util::zip_iterator<Iter1, Iter2>;
-        if constexpr (datapar_zip_predicate_applies<zip_iterator, F, Proj1,
-                          Proj2>())
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, zip_iterator, F,
+                          Proj1, Proj2>())
         {
             return datapar_mismatch_binary<
                 datapar_kernel_policy_t<ExPolicy>>::call2(first1, last1, first2,

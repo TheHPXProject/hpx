@@ -75,7 +75,7 @@ namespace hpx::parallel::detail {
         sequential_equal_t<ExPolicy>, ZipIterator it, std::size_t part_count,
         Token& tok, F&& f)
     {
-        if constexpr (datapar_zip_predicate_applies<ZipIterator, F>())
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, ZipIterator, F>())
         {
             return datapar_equal<datapar_kernel_policy_t<ExPolicy>>::call(it,
                 part_count, tok,
@@ -100,7 +100,8 @@ namespace hpx::parallel::detail {
         InIter2 first2, F&& f)
     {
         using zip_iterator = hpx::util::zip_iterator<InIter1, InIter2>;
-        if constexpr (datapar_zip_predicate_applies<zip_iterator, F>())
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, zip_iterator,
+                          F>())
         {
             return datapar_equal<datapar_kernel_policy_t<ExPolicy>>::call(
                 first1, last1, first2,
@@ -178,8 +179,8 @@ namespace hpx::parallel::detail {
         sequential_equal_binary_t<ExPolicy>, ZipIterator it,
         std::size_t part_count, Token& tok, F&& f, Proj1&& proj1, Proj2&& proj2)
     {
-        if constexpr (datapar_zip_predicate_applies<ZipIterator, F, Proj1,
-                          Proj2>())
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, ZipIterator, F,
+                          Proj1, Proj2>())
         {
             return datapar_equal_binary<
                 datapar_kernel_policy_t<ExPolicy>>::call(it, part_count, tok,
@@ -211,8 +212,8 @@ namespace hpx::parallel::detail {
         InIter2 first2, Sent2 last2, F&& f, Proj1&& proj1, Proj2&& proj2)
     {
         using zip_iterator = hpx::util::zip_iterator<InIter1, InIter2>;
-        if constexpr (datapar_zip_predicate_applies<zip_iterator, F, Proj1,
-                          Proj2>())
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, zip_iterator, F,
+                          Proj1, Proj2>())
         {
             return datapar_equal_binary<
                 datapar_kernel_policy_t<ExPolicy>>::call(first1, last1, first2,
