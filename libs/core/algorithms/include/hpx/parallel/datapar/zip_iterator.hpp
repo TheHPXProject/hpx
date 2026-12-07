@@ -14,10 +14,12 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {
