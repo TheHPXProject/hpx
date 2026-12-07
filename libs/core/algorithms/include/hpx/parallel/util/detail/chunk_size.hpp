@@ -21,13 +21,15 @@
 #include <hpx/parallel/util/detail/chunk_size_iterator.hpp>
 #include <hpx/parallel/util/detail/elements_per_task_size.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <concepts>
-#include <cstddef>
 #include <optional>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {
