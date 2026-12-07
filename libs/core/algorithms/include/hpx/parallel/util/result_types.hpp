@@ -18,9 +18,11 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/serialization.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <concepts>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::util {
 
