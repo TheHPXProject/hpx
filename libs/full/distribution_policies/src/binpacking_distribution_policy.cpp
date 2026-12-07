@@ -43,7 +43,7 @@ namespace hpx::components::detail {
         std::vector<std::size_t> to_create(num_localities, 0);
 
         bool even_fill = true;
-        while (even_fill)
+        while (even_fill && count != 0)
         {
             even_fill = false;
             for (std::size_t i = 0; i != num_localities; ++i)
