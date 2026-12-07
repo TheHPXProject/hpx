@@ -75,19 +75,23 @@
 #undef malloc
 #undef free
 #else
-#include <atomic>    // Requires C++11. Sorry VS2010.
 #include <cassert>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>    // Requires C++11. Sorry VS2010.
+#endif
 #endif
 #include <cstddef>              // for max_align_t
 #include <cstdint>
 #include <cstdlib>
+#include <climits>    // for CHAR_BIT
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <algorithm>
 #include <utility>
 #include <limits>
-#include <climits>    // for CHAR_BIT
 #include <array>
 #include <thread>    // partly for __WINPTHREADS_VERSION if on MinGW-w64 w/ POSIX threading
+#endif
 
 // Platform-specific definitions of a numeric thread ID type and an invalid value
 namespace hpx::concurrency::details {

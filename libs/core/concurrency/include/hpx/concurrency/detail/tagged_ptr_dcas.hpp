@@ -12,7 +12,9 @@
 #include <hpx/config.hpp>
 
 #include <cstddef> /* for std::size_t */
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <limits>
+#endif
 
 namespace hpx::lockfree::detail {
 

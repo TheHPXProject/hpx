@@ -12,10 +12,14 @@
 #include <hpx/concurrency/detail/contiguous_index_queue.hpp>
 #include <hpx/modules/datastructures.hpp>
 
-#include <atomic>
+#include <hpx/config.hpp>
+
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::concurrency::detail {
 

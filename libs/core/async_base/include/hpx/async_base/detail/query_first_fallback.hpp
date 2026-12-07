@@ -8,7 +8,11 @@
 
 #include <hpx/async_base/query_dispatch.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 namespace hpx::execution::experimental::detail {
 

@@ -26,13 +26,15 @@
 #include <hpx/concurrency/detail/tagged_ptr_pair.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <new>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::lockfree {
 
