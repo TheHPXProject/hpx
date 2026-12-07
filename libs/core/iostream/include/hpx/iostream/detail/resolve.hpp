@@ -21,9 +21,11 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <iterator>
 #include <type_traits>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

@@ -40,6 +40,7 @@ namespace {
         "functional",
         "hardware",
         "hashing",
+        "iostream",
         "iterator_support",
         "itt_notify",
         "likwid",

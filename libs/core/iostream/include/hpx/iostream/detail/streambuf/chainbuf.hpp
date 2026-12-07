@@ -18,7 +18,9 @@
 #include <hpx/iostream/detail/streambuf/linked_streambuf.hpp>
 #include <hpx/iostream/traits.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <streambuf>
+#endif
 
 namespace hpx::iostream::detail {
 

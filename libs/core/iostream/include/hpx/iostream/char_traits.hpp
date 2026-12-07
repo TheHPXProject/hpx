@@ -16,8 +16,10 @@
 
 #include <cstddef>
 #include <cstdio>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <type_traits>
+#endif
 
 #if defined(HPX_IOSTREAM_HAVE_WIDE_STREAMS)
 #include <cwchar>
