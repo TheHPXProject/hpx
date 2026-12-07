@@ -28,6 +28,7 @@ namespace {
         "allocator_support",
         "asio",
         "assertion",
+        "batch_environments",
         "cache",
         "checkpoint_base",
         "concepts",
@@ -48,7 +49,9 @@ namespace {
         "logging",
         "memory",
         "plugin",
+        "prefix",
         "preprocessor",
+        "program_options",
         "properties",
         "serialization",
         "string_util",
@@ -60,6 +63,7 @@ namespace {
         "tracy",
         "type_support",
         "util",
+        "version",
     };
 
     struct std_header
