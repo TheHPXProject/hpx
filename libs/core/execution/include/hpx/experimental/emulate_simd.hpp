@@ -10,17 +10,19 @@
 
 #if defined(HPX_HAVE_DATAPAR_EMULATION)
 
-#include <algorithm>
-#include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <functional>
 #include <numeric>
 #include <ostream>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::datapar::experimental {
 

@@ -16,10 +16,12 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/timing.hpp>
 
-#include <chrono>
 #include <cmath>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <type_traits>
+#endif
 
 namespace hpx::execution::experimental {
 
