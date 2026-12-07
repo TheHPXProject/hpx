@@ -1354,6 +1354,109 @@ void test_affinity_without_completion_scheduler()
     HPX_TEST_EQ(hpx::get<0>(res.value()), 15);
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// 15. Awaiting an lvalue sender that completes inline
+//
+// The sender completes inline and reports inline_scheduler for all of its
+// completions, so there is no transition to the task's scheduler, and the
+// sender is awaited as it is: it is neither copied nor moved, and it is
+// connected as an lvalue (the only way it can be connected). A sender that
+// can't be copied can't be awaited as an lvalue: sender<S&> requires that
+// S can be constructed from S& ([exec.snd.concepts]).
+std::atomic<int> inline_sender_copies(0);
+
+struct counting_inline_sender
+{
+    using sender_concept = ex::sender_t;
+
+    explicit counting_inline_sender(int value) noexcept
+      : value_(value)
+    {
+    }
+
+    counting_inline_sender(counting_inline_sender const& other) noexcept
+      : value_(other.value_)
+    {
+        ++inline_sender_copies;
+    }
+
+    counting_inline_sender(counting_inline_sender&& other) noexcept
+      : value_(other.value_)
+    {
+        ++inline_sender_copies;
+    }
+
+    counting_inline_sender& operator=(counting_inline_sender const&) = delete;
+    counting_inline_sender& operator=(counting_inline_sender&&) = delete;
+
+    template <typename Receiver>
+    struct operation_state
+    {
+        int value;
+        Receiver receiver;
+
+        void start() & noexcept
+        {
+            ex::set_value(std::move(receiver), value);
+        }
+    };
+
+    template <typename Receiver>
+    operation_state<std::decay_t<Receiver>> connect(Receiver&& r) const&
+    {
+        return {value_, std::forward<Receiver>(r)};
+    }
+
+    template <typename Self, typename... Env>
+    static consteval auto get_completion_signatures() noexcept
+        -> ex::completion_signatures<ex::set_value_t(int),
+            ex::set_error_t(std::exception_ptr), ex::set_stopped_t()>
+    {
+        return {};
+    }
+
+    struct env
+    {
+        template <typename Tag>
+        ex::inline_scheduler query(
+            ex::get_completion_scheduler_t<Tag>) const noexcept
+        {
+            return {};
+        }
+    };
+
+    env get_env() const noexcept
+    {
+        return {};
+    }
+
+private:
+    int value_;
+};
+
+ex::task<int> task_awaiting_lvalue_inline_sender(ex::task_scheduler orig_sch)
+{
+    co_await ex::change_coroutine_scheduler(orig_sch);
+
+    counting_inline_sender sender(21);
+    inline_sender_copies = 0;
+    int const value = co_await sender;
+    HPX_TEST_EQ(inline_sender_copies.load(), 0);
+    co_return 2 * value;
+}
+
+void test_await_lvalue_inline_sender()
+{
+    static_assert(ex::detail::elides_affine_on_v<counting_inline_sender&,
+        ex::task_scheduler>);
+
+    auto t = task_awaiting_lvalue_inline_sender(
+        ex::task_scheduler(ex::thread_pool_scheduler{}));
+    auto res = tt::sync_wait(HPX_MOVE(t));
+    HPX_TEST(res.has_value());
+    HPX_TEST_EQ(hpx::get<0>(res.value()), 42);
+}
+
 int hpx_main()
 {
     test_basic_task();
@@ -1377,6 +1480,7 @@ int hpx_main()
     test_nested_task_affinity();
     test_inline_scheduler_no_hop();
     test_affinity_without_completion_scheduler();
+    test_await_lvalue_inline_sender();
 
     return hpx::local::finalize();
 }

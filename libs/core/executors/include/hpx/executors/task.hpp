@@ -735,8 +735,7 @@ namespace hpx::execution::experimental {
                 {
                     using val_t =
                         typename detail::is_task<sender_t>::value_type;
-                    using sch_t = std::decay_t<scheduler_type>;
-                    if constexpr (std::is_same_v<sch_t, inline_scheduler>)
+                    if constexpr (detail::is_inline_scheduler_v<scheduler_type>)
                     {
                         return this->hpx::execution::experimental::
                             template with_awaitable_senders<task_promise<T,
@@ -761,12 +760,25 @@ namespace hpx::execution::experimental {
                 else
                 {
                     // the task resumes on its scheduler (P3552R3
-                    // [task.promise]), see affine_on
-                    return this->hpx::execution::experimental::
-                        template with_awaitable_senders<
-                            task_promise<T, TaskEnv>>::await_transform(hpx::
-                                execution::experimental::affine_on(
-                                    HPX_FORWARD(Sender, s), *scheduler_));
+                    // [task.promise]), see affine_on. Where affine_on would
+                    // leave out the transition, the sender is awaited as it
+                    // is, without the copy affine_on makes of an lvalue.
+                    if constexpr (detail::elides_affine_on_v<Sender,
+                                      scheduler_type>)
+                    {
+                        return this->hpx::execution::experimental::
+                            template with_awaitable_senders<task_promise<T,
+                                TaskEnv>>::await_transform(HPX_FORWARD(Sender,
+                                s));
+                    }
+                    else
+                    {
+                        return this->hpx::execution::experimental::
+                            template with_awaitable_senders<
+                                task_promise<T, TaskEnv>>::await_transform(hpx::
+                                    execution::experimental::affine_on(
+                                        HPX_FORWARD(Sender, s), *scheduler_));
+                    }
                 }
             }
 

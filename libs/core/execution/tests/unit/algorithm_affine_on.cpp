@@ -441,6 +441,147 @@ void test_hpx_schedulers()
     }
 }
 
+// A sender that completes inline, on the thread that starts it, with the
+// completion chosen by Kind, and that reports inline_scheduler as the
+// completion scheduler of its value completions, or of all its completions
+// (AllCompletions)
+enum class completion_kind
+{
+    value,
+    error,
+    stopped
+};
+
+template <bool AllCompletions>
+struct reports_inline_sender
+{
+    using sender_concept = ex::sender_t;
+
+    completion_kind kind;
+
+    template <typename Receiver>
+    struct operation_state
+    {
+        completion_kind kind;
+        Receiver receiver;
+
+        void start() & noexcept
+        {
+            switch (kind)
+            {
+            case completion_kind::value:
+                ex::set_value(std::move(receiver), 1);
+                break;
+            case completion_kind::error:
+                ex::set_error(std::move(receiver), custom_error{2});
+                break;
+            case completion_kind::stopped:
+                ex::set_stopped(std::move(receiver));
+                break;
+            }
+        }
+    };
+
+    template <typename Receiver>
+    operation_state<std::decay_t<Receiver>> connect(Receiver&& r) const
+    {
+        return {kind, std::forward<Receiver>(r)};
+    }
+
+    template <typename Self, typename... Env>
+    static consteval auto get_completion_signatures() noexcept
+        -> ex::completion_signatures<ex::set_value_t(int),
+            ex::set_error_t(custom_error), ex::set_stopped_t()>
+    {
+        return {};
+    }
+
+    struct env
+    {
+        template <typename Tag>
+            requires(AllCompletions || std::is_same_v<Tag, ex::set_value_t>)
+        ex::inline_scheduler query(
+            ex::get_completion_scheduler_t<Tag>) const noexcept
+        {
+            return {};
+        }
+    };
+
+    env get_env() const noexcept
+    {
+        return {};
+    }
+};
+
+// Run s | affine_on(sch), and return the thread its completion arrived on
+template <typename Sender, typename Scheduler>
+std::thread::id completion_thread(Sender s, Scheduler const& sch)
+{
+    std::thread::id consumer;
+    auto record = [&] { consumer = std::this_thread::get_id(); };
+    auto r = tt::sync_wait(ex::affine_on(std::move(s), sch) |
+        ex::then([&](auto&&...) {
+            record();
+            return 0;
+        }) |
+        ex::upon_error([&](auto&&) {
+            record();
+            return 0;
+        }) |
+        ex::upon_stopped([&] {
+            record();
+            return 0;
+        }));
+    HPX_TEST(r.has_value());
+    return consumer;
+}
+
+// A sender reporting inline_scheduler only for its value completions may
+// complete elsewhere with an error or stopped: no elision, every completion
+// is transitioned to the scheduler
+void test_partially_inline_sender_is_transitioned()
+{
+    dedicated_thread_context ctx;
+    auto const sch = ctx.get_scheduler();
+
+    using sender_type = reports_inline_sender<false>;
+    static_assert(ex::detail::reports_inline_scheduler_for_v<sender_type,
+        ex::set_value_t>);
+    static_assert(!ex::detail::completes_on_inline_scheduler_v<sender_type>);
+    static_assert(!ex::detail::elides_affine_on_v<sender_type,
+        dedicated_thread_context::scheduler>);
+    static_assert(!std::is_same_v<decltype(ex::affine_on(sender_type{}, sch)),
+        sender_type>);
+
+    for (auto kind : {completion_kind::value, completion_kind::error,
+             completion_kind::stopped})
+    {
+        HPX_TEST(completion_thread(sender_type{kind}, sch) == ctx.get_id());
+    }
+}
+
+// A sender reporting inline_scheduler for all of its completions completes
+// inline: the transition is left out
+void test_inline_sender_is_elided()
+{
+    dedicated_thread_context ctx;
+    auto const sch = ctx.get_scheduler();
+
+    using sender_type = reports_inline_sender<true>;
+    static_assert(ex::detail::completes_on_inline_scheduler_v<sender_type>);
+    static_assert(ex::detail::elides_affine_on_v<sender_type,
+        dedicated_thread_context::scheduler>);
+    static_assert(std::is_same_v<decltype(ex::affine_on(sender_type{}, sch)),
+        sender_type>);
+
+    for (auto kind : {completion_kind::value, completion_kind::error,
+             completion_kind::stopped})
+    {
+        // completes where it was started, not on the scheduler's thread
+        HPX_TEST(completion_thread(sender_type{kind}, sch) != ctx.get_id());
+    }
+}
+
 int hpx_main()
 {
     test_completions_run_on_scheduler();
@@ -448,6 +589,8 @@ int hpx_main()
     test_elision();
     test_completion_scheduler();
     test_hpx_schedulers();
+    test_partially_inline_sender_is_transitioned();
+    test_inline_sender_is_elided();
 
     return hpx::local::finalize();
 }
