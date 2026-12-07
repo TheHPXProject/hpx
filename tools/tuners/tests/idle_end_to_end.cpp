@@ -206,13 +206,23 @@ int main()
         adaptive_text.find(
             "[hpx.idle_tuning.local-priority-tuned-fifo.adaptive-spin]") !=
             std::string::npos);
-    steps.add("7: adaptive-spin, the wake cost in it",
-        adaptive_text.find("\nwake_cost = ") != std::string::npos);
+    // the wake cost is written where waking a sleeping thread took longer
+    // than waking a spinning one (not so on every host, such as a CI runner
+    // with a timer of 15.6 ms); the report has both times
+    std::string const adaptive_report_text = read_file(adaptive_report);
+    double const asleep =
+        json_number(adaptive_report_text, "asleep_us", "median");
+    double const spinning =
+        json_number(adaptive_report_text, "spinning_us", "median");
+    steps.add("7: adaptive-spin, the wake up times in the report",
+        !std::isnan(asleep) && !std::isnan(spinning));
+    steps.add("7: adaptive-spin, the wake cost in it where measured",
+        (adaptive_text.find("\nwake_cost = ") != std::string::npos) ==
+            (asleep > spinning));
     // the spin weight is written where the slowdown spinning neighbours
     // cause was measured (not on a host of one core, nor where the tool
     // can't bind the threads to their cores); the report has the slowdowns,
     // -1 where they weren't measured
-    std::string const adaptive_report_text = read_file(adaptive_report);
     double const neighbour =
         json_number(adaptive_report_text, "spin_cost", "neighbour");
     double const all_others =
