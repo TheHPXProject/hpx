@@ -10,7 +10,9 @@
 #include <hpx/config.hpp>
 
 /// See N4310: 1.3/3
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <numeric>
+#endif
 
 #include <hpx/parallel/algorithms/adjacent_difference.hpp>
 #include <hpx/parallel/algorithms/exclusive_scan.hpp>

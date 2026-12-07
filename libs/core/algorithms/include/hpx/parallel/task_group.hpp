@@ -23,10 +23,12 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #include <exception>
 #include <type_traits>
 #include <utility>
+#endif
 
 /// Top-level namespace
 namespace hpx::experimental {

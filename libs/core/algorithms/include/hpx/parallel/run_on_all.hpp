@@ -21,11 +21,13 @@
 #include <hpx/parallel/algorithms/for_loop_reduction.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::experimental {
 

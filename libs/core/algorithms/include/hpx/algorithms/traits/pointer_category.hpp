@@ -11,7 +11,9 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 // Select a copy tag type to enable optimization of copy/move operations if the
 // iterators are pointers and if the value_type is layout compatible.
