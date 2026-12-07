@@ -10,12 +10,14 @@
 #include <hpx/cache/policies/always.hpp>
 #include <hpx/cache/statistics/no_statistics.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <deque>
 #include <functional>
 #include <map>
 #include <type_traits>
 #include <utility>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::util::cache {
