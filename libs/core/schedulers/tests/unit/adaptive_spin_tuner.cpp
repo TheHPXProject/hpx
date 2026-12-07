@@ -405,6 +405,43 @@ void test_max_age()
     }
 }
 
+// The step a period ended in means a different idle time under other
+// settings, so the periods collected before a decision that changed the
+// settings are dropped: after long periods made the worker stop spinning,
+// 20 short ones decide alone (and make it spin), instead of being weighed
+// against the halved long ones, which would make spinning not pay.
+void test_drop_after_change()
+{
+    using policies::scheduler_step_counter;
+    constexpr std::chrono::milliseconds update_period(20);
+
+    policies::scheduler_tuning_counters counters(1);
+    policies::scheduler_tuning_parameters parameters(1);
+    std::size_t const spin = parameters.add("hpx.min_idle_backoff_time", 0.0f,
+        1000.0f, true, configured_spin_time_default);
+
+    tuner t(update_period, 0.0f, 1.0f, std::chrono::milliseconds(0));
+    t.attach(parameters);
+
+    auto const add = [&](std::size_t const step, std::uint32_t const count) {
+        for (std::uint32_t i = 0; i != count; ++i)
+        {
+            counters.add_step(0, scheduler_step_counter::woken_up,
+                static_cast<std::uint32_t>(step));
+        }
+    };
+
+    // long periods (step 9): stop spinning
+    add(9, 40);
+    t.update(counters, parameters);
+    HPX_TEST_EQ(parameters.get<float>(0, spin), tuner::spin_time_of_steps(0));
+
+    // short periods (step 2, 2 to 3 us): spinning pays for them alone
+    add(2, 20);
+    t.update(counters, parameters);
+    HPX_TEST_LT(tuner::spin_time_of_steps(0), parameters.get<float>(0, spin));
+}
+
 // A worker sleeps once a step's period reaches its spin time, and the
 // periods grow up to hpx.max_idle_backoff_time only: the tuner never sets a
 // spin time longer than that, which would never end. Periods in step 9 (511
@@ -604,6 +641,7 @@ int main(int argc, char* argv[])
     test_timeline();
     test_invalid_entries();
     test_max_age();
+    test_drop_after_change();
     test_longest_spin();
     test_record();
     test_tuner_in_scheduler();

@@ -726,22 +726,39 @@ namespace hpx::threads::policies {
                 added += fresh + fresh_rounds;
             }
 
+            // The step a period ended in means a different idle time under
+            // other settings (settings_cost reads the periods with the
+            // current spin and scale), so the periods collected under the
+            // settings a decision replaces are dropped, not kept with the
+            // new settings.
+            auto const drop_periods = [&] {
+                periods.fill(0);
+                rounds_periods.fill(0);
+            };
+
             if (halve_now)
             {
-                if (seen >= min_periods)
-                    decide_spin(w, periods, rounds_periods, parameters);
+                if (seen >= min_periods &&
+                    decide_spin(w, periods, rounds_periods, parameters))
+                {
+                    drop_periods();
+                }
                 continue;
             }
 
             // with a maximum age: decide once min_periods new periods were
-            // collected, then halve; halve without a decision once max_age
-            // has passed
+            // collected, then halve (or drop them if the settings changed);
+            // halve without a decision once max_age has passed
             fresh_[w] += added;
             ++age_[w];
             bool const decide = fresh_[w] >= min_periods;
-            if (decide)
-                decide_spin(w, periods, rounds_periods, parameters);
-            if (decide || age_[w] >= max_age_updates_)
+            if (decide && decide_spin(w, periods, rounds_periods, parameters))
+            {
+                drop_periods();
+                fresh_[w] = 0;
+                age_[w] = 0;
+            }
+            else if (decide || age_[w] >= max_age_updates_)
             {
                 for (auto& p : periods)
                     p >>= 1;
@@ -753,7 +770,7 @@ namespace hpx::threads::policies {
         }
     }
 
-    void adaptive_spin_tuner::decide_spin(std::size_t const w,
+    bool adaptive_spin_tuner::decide_spin(std::size_t const w,
         periods_type const& periods, periods_type const& rounds_periods,
         scheduler_tuning_parameters& parameters)
     {
@@ -851,20 +868,24 @@ namespace hpx::threads::policies {
         // (all periods ended where the current setting charges nothing),
         // nothing can beat it.
         if (best_cost >= 0.95 * current_cost)
-            return;
+            return false;
 
         // The new values apply to the worker's next idle period: the
         // scheduler reads the spin time at every backoff step and rebuilds
         // its round limits when it sees a new scale (see
         // scheduler_base::idle_round_limit).
+        bool changed = false;
         if (best_steps != current)
         {
             parameters.set<float>(
                 w, spin_time_, spin_time_of_steps(best_steps));
+            changed = true;
         }
         if (rounds_seen && best_scale != current_scale)
         {
             parameters.set<float>(w, rounds_scale_, best_scale);
+            changed = true;
         }
+        return changed;
     }
 }    // namespace hpx::threads::policies

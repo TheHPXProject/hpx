@@ -243,8 +243,8 @@ namespace hpx::threads::policies {
         // sets the spin time of worker w and, in fast idle mode, the scale of
         // its rounds to the cheapest for the given idle periods (ended in a
         // step, in the rounds before it), if that is cheaper by more than a
-        // twentieth
-        void decide_spin(std::size_t w, periods_type const& periods,
+        // twentieth; returns whether it changed them
+        bool decide_spin(std::size_t w, periods_type const& periods,
             periods_type const& rounds_periods,
             scheduler_tuning_parameters& parameters);
 
