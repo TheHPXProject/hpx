@@ -85,9 +85,13 @@ void test_for_loop_idx_lanes(ExPolicy&& policy)
     std::atomic<std::size_t> widest(0);
     std::atomic<std::size_t> covered(0);
 
+    // chunks of a fixed size: with the default chunk size the parts get
+    // shorter than one pack on machines with many cores
+    hpx::execution::experimental::static_chunk_size const chunk(1000);
+
     constexpr int size = 10007;
     hpx::experimental::for_loop(
-        std::forward<ExPolicy>(policy), 0, size, [&](auto i) {
+        std::forward<ExPolicy>(policy).with(chunk), 0, size, [&](auto i) {
             std::size_t const lanes = hpx::parallel::traits::size(i);
             covered += lanes;
             std::size_t current = widest.load();
@@ -99,6 +103,29 @@ void test_for_loop_idx_lanes(ExPolicy&& policy)
 
     HPX_TEST_EQ(covered.load(), static_cast<std::size_t>(size));
     HPX_TEST_EQ(widest.load(), expected_lanes);
+}
+
+// induction and reduction objects step once per call, so the loops with
+// them call the function with one index at a time
+template <typename ExPolicy>
+void test_for_loop_idx_induction(ExPolicy&& policy)
+{
+    constexpr int size = 10007;
+    std::vector<int> c(size, -1);
+    long long sum = 0;
+
+    hpx::experimental::for_loop(std::forward<ExPolicy>(policy), 0, size,
+        hpx::experimental::induction(0), hpx::experimental::reduction_plus(sum),
+        [&c](int i, int ind, long long& s) {
+            c[i] = ind;
+            s += i;
+        });
+
+    for (int i = 0; i != size; ++i)
+    {
+        HPX_TEST_EQ(c[i], i);
+    }
+    HPX_TEST_EQ(sum, static_cast<long long>(size) * (size - 1) / 2);
 }
 
 void for_loop_test_idx()
@@ -121,6 +148,11 @@ void for_loop_test_idx()
     test_for_loop_idx_lanes(par_simd);
     test_for_loop_idx_lanes(fixed_size_simd<4>);
     test_for_loop_idx_lanes(par_fixed_size_simd<4>);
+
+    test_for_loop_idx_induction(simd);
+    test_for_loop_idx_induction(par_simd);
+    test_for_loop_idx_induction(fixed_size_simd<4>);
+    test_for_loop_idx_induction(par_fixed_size_simd<4>);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
