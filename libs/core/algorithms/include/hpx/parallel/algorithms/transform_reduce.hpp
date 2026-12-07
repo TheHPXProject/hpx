@@ -491,6 +491,8 @@ namespace hpx::parallel {
                 auto f1 = hpx::threads::detail::with_task_size(
                     [r, conv](Iter part_begin, std::size_t part_size) mutable {
                         // accumulate in T, not in the type conv returns
+                        // (sign extension into T is intended)
+                        // NOLINTNEXTLINE(bugprone-signed-char-misuse)
                         T val = HPX_INVOKE(conv, *part_begin);
                         return detail::sequential_reduce<ExPolicy>(
                             ++part_begin, --part_size, HPX_MOVE(val), r, conv);
@@ -571,6 +573,8 @@ namespace hpx::parallel {
                         std::advance(last, part_size);
 
                         // accumulate in T, not in the type op2 returns
+                        // (sign extension into T is intended)
+                        // NOLINTNEXTLINE(bugprone-signed-char-misuse)
                         T r = HPX_INVOKE(op2, *it1, *it2);
                         ++it1;
                         ++it2;
