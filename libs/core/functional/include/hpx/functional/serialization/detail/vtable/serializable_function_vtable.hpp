@@ -14,8 +14,12 @@
 #include <hpx/functional/serialization/detail/vtable/serializable_vtable.hpp>
 #include <hpx/modules/serialization.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <type_traits>
+#endif
 
 namespace hpx::util::detail {
 

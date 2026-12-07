@@ -36,6 +36,7 @@ namespace {
         "errors",
         "filesystem",
         "format",
+        "functional",
         "hardware",
         "hashing",
         "itt_notify",
