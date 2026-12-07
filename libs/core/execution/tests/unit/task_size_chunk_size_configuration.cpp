@@ -13,15 +13,39 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/topology.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace std::chrono_literals;
 namespace ex = hpx::execution::experimental;
+
+// the executors whose costs are the configured ones and that take the number
+// of cores from the parameters: task_size_chunk_size can tell that a loop
+// runs on one core on them without asking them for its cores and chunks
+static_assert(ex::detail::has_configured_chunking_costs_v<
+    hpx::execution::parallel_executor>);
+static_assert(
+    ex::detail::has_configured_chunking_costs_v<ex::fork_join_executor>);
+static_assert(ex::detail::has_configured_chunking_costs_v<
+    ex::suspending_fork_join_executor>);
+static_assert(ex::detail::has_configured_chunking_costs_v<
+    ex::shared_suspending_fork_join_executor>);
+static_assert(!ex::detail::has_configured_chunking_costs_v<
+    hpx::execution::sequenced_executor>);
+
+// the bounds of the executor with the given number (parallel, fork_join,
+// suspending_fork_join)
+ex::detail::chunking_cost_bounds bounds_of(std::size_t const executor)
+{
+    return ex::detail::get_chunking_cost_bounds(
+        static_cast<ex::detail::chunking_cost_executor>(executor));
+}
 
 int hpx_main_configured()
 {
@@ -81,6 +105,11 @@ int hpx_main_executors()
     hpx::execution::sequenced_executor seq;
     HPX_TEST(ex::get_chunking_costs(seq).min_chunk_time == 2500ns);
 
+    // asking for the costs never throws, with or without a query
+    static_assert(noexcept(ex::get_chunking_costs(exec)));
+    static_assert(noexcept(ex::get_chunking_costs(fork_join)));
+    static_assert(noexcept(ex::get_chunking_costs(seq)));
+
     ex::task_size_chunk_size const configured;
 
     // chunks are not shorter than 10 us on the parallel_executor ...
@@ -94,6 +123,44 @@ int hpx_main_executors()
     // a given minimal run time wins over the executor's
     ex::task_size_chunk_size const given(1us);
     HPX_TEST_EQ(given.get_chunk_size(fork_join, 100ns, 2, 20), 10u);
+
+    // the smallest of the values each executor may get: 10 us for the
+    // parallel_executor (which replaces the default), 250 ns for the
+    // fork_join_executor, the default for the suspending fork-join
+    // executors; none has a cost of a core or a start cost
+    std::chrono::nanoseconds const min_chunk_times[] = {10us, 250ns, 2500ns};
+    for (std::size_t i = 0; i != ex::detail::num_chunking_cost_executors; ++i)
+    {
+        auto const bounds = bounds_of(i);
+        HPX_TEST(bounds.min_chunk_time == min_chunk_times[i]);
+        HPX_TEST(bounds.core_cost == 0ns);
+        HPX_TEST(bounds.start_cost == 0ns);
+        HPX_TEST(bounds.without_core_cost);
+
+        // 8 chunks of that time
+        HPX_TEST_EQ(bounds.single_core_work,
+            8.0 * 1000.0 * static_cast<double>(min_chunk_times[i].count()));
+    }
+
+    // a loop shorter than 8 chunks of 250 ns runs on one core on the
+    // fork_join_executor (whatever its number of worker threads), one
+    // shorter than 8 chunks of 10 us on the parallel_executor
+    HPX_TEST(configured.runs_on_one_core(fork_join, 1ns, 1999));
+    HPX_TEST(!configured.runs_on_one_core(fork_join, 1ns, 2000));
+    HPX_TEST_EQ(configured.processing_units_count(fork_join, 1ns, 1999), 1u);
+    HPX_TEST(configured.runs_on_one_core(exec, 1ns, 79999));
+    HPX_TEST(!configured.runs_on_one_core(exec, 1ns, 80000));
+    HPX_TEST_EQ(configured.processing_units_count(exec, 1ns, 79999), 1u);
+
+    // with a given minimal run time and number of chunks: 2 of 1 us on both
+    ex::task_size_chunk_size const given_two(1us, 2);
+    HPX_TEST(given_two.runs_on_one_core(fork_join, 1ns, 1999));
+    HPX_TEST(!given_two.runs_on_one_core(fork_join, 1ns, 2000));
+    HPX_TEST(given_two.runs_on_one_core(exec, 1ns, 1999));
+    HPX_TEST(!given_two.runs_on_one_core(exec, 1ns, 2000));
+
+    // without the run time of an iteration it can't be told
+    HPX_TEST(!configured.runs_on_one_core(exec, hpx::chrono::null_duration, 1));
 
     return hpx::local::finalize();
 }
@@ -113,6 +180,10 @@ int hpx_main_floor_and_cost()
     HPX_TEST_EQ(configured.processing_units_count(exec, 8ns, 1000),
         (std::min) (std::size_t(4), available));
     HPX_TEST_EQ(configured.processing_units_count(exec, 8ns, 100), 1u);
+
+    // fewer than two cores below 4 times the cost of a core, 2 us
+    HPX_TEST(configured.runs_on_one_core(exec, 8ns, 100));
+    HPX_TEST(!configured.runs_on_one_core(exec, 8ns, 250));
 
     return hpx::local::finalize();
 }
@@ -158,6 +229,156 @@ int hpx_main_executor_costs()
     HPX_TEST_EQ(configured.processing_units_count(exec, 8ns, 1000),
         (std::min) (std::size_t(5), available));
 
+    // the parallel_executor's own costs replace the global ones: a loop runs
+    // on one core on it below its start cost, 5 us
+    auto const parallel_bounds = bounds_of(0);
+    HPX_TEST(parallel_bounds.core_cost == 300ns);
+    HPX_TEST(parallel_bounds.start_cost == 5us);
+    HPX_TEST(!parallel_bounds.without_core_cost);
+    HPX_TEST(configured.runs_on_one_core(exec, 1ns, 4999));
+    HPX_TEST(!configured.runs_on_one_core(exec, 1ns, 5000));
+
+    // the fork_join_executor's start cost for 2 worker threads leaves it the
+    // global one for other numbers, zero, and its negative cost of a core is
+    // ignored: below 4 times the global cost of a core, 100 ns
+    auto const fork_join_bounds = bounds_of(1);
+    HPX_TEST(fork_join_bounds.core_cost == 100ns);
+    HPX_TEST(fork_join_bounds.start_cost == 0ns);
+    HPX_TEST(!fork_join_bounds.without_core_cost);
+
+    ex::fork_join_executor fork_join;
+    HPX_TEST(configured.runs_on_one_core(fork_join, 1ns, 399));
+    HPX_TEST(!configured.runs_on_one_core(fork_join, 1ns, 400));
+
+    return hpx::local::finalize();
+}
+
+int hpx_main_executor_bounds()
+{
+    // as hpx_tune writes them: every executor with its own start cost and
+    // cost of a core for all numbers of worker threads, which replace the
+    // global ones (a start cost of zero): a loop runs on one core on each of
+    // them below its start cost, not only below 4 times the cost of a core
+    std::chrono::nanoseconds const start_costs[] = {6us, 3us, 2us};
+    for (std::size_t i = 0; i != ex::detail::num_chunking_cost_executors; ++i)
+    {
+        auto const bounds = bounds_of(i);
+        HPX_TEST(bounds.start_cost == start_costs[i]);
+        HPX_TEST(bounds.core_cost == 100ns);
+        HPX_TEST(!bounds.without_core_cost);
+        HPX_TEST_EQ(bounds.single_core_work,
+            1000.0 * static_cast<double>(start_costs[i].count()));
+    }
+
+    ex::task_size_chunk_size const configured;
+    hpx::execution::parallel_executor exec;
+    HPX_TEST(configured.runs_on_one_core(exec, 1ns, 5999));
+    HPX_TEST(!configured.runs_on_one_core(exec, 1ns, 6000));
+
+    ex::fork_join_executor fork_join;
+    HPX_TEST(configured.runs_on_one_core(fork_join, 1ns, 2999));
+    HPX_TEST(!configured.runs_on_one_core(fork_join, 1ns, 3000));
+
+    ex::suspending_fork_join_executor suspending;
+    HPX_TEST(configured.runs_on_one_core(suspending, 1ns, 1999));
+    HPX_TEST(!configured.runs_on_one_core(suspending, 1ns, 2000));
+
+    // the shared one may run a loop through its parallel_executor: below
+    // the smaller of the two start costs
+    ex::shared_suspending_fork_join_executor shared;
+    HPX_TEST(configured.runs_on_one_core(shared, 1ns, 1999));
+    HPX_TEST(!configured.runs_on_one_core(shared, 1ns, 2000));
+
+    // and processing_units_count says the same on each of them
+    HPX_TEST_EQ(configured.processing_units_count(exec, 1ns, 5999), 1u);
+    HPX_TEST_EQ(configured.processing_units_count(fork_join, 1ns, 2999), 1u);
+    HPX_TEST_EQ(configured.processing_units_count(suspending, 1ns, 1999), 1u);
+
+    return hpx::local::finalize();
+}
+
+// the mask of the given processing units, large enough for them also on a
+// machine with fewer
+hpx::threads::mask_type mask_of(std::vector<std::size_t> const& pus)
+{
+    std::size_t size = hpx::threads::hardware_concurrency();
+    for (std::size_t const pu : pus)
+    {
+        size = (std::max) (size, pu + 1);
+    }
+    hpx::threads::mask_type mask = hpx::threads::mask_type();
+    hpx::threads::resize(mask, size);
+    for (std::size_t const pu : pus)
+    {
+        hpx::threads::set(mask, pu);
+    }
+    return mask;
+}
+
+int hpx_main_compositions()
+{
+    // the names of compositions: the number of worker threads per kind of
+    // core, <number>k<kind> joined by '_'
+    using composition = std::vector<std::size_t>;
+    HPX_TEST(ex::detail::parse_composition("5k0_5k1") == composition({5, 5}));
+    HPX_TEST(ex::detail::parse_composition("10k1") == composition({0, 10}));
+    HPX_TEST_EQ(ex::detail::composition_name({5, 5}), std::string("5k0_5k1"));
+    HPX_TEST_EQ(ex::detail::composition_name({0, 10}), std::string("10k1"));
+    for (char const* const name : {"", "k1", "5k", "0k1", "1k0_1k0", "1k0_",
+             "_1k0", "1x0", "1k256", "2", "1k0_x"})
+    {
+        HPX_TEST(ex::detail::parse_composition(name).empty());
+    }
+
+    // The runtime keeps the configured values for compositions only where
+    // the cores are of more than one kind; elsewhere the executor gets the
+    // values for its number of worker threads.
+    bool const kinds_differ =
+        hpx::threads::create_topology().get_number_of_core_kinds() > 1;
+    HPX_TEST_EQ(ex::detail::has_executor_compositions(), kinds_differ);
+    hpx::execution::parallel_executor exec;
+    std::size_t const available = ex::processing_units_count(exec);
+    if (!kinds_differ)
+    {
+        HPX_TEST(ex::get_chunking_costs(exec).core_cost ==
+            (available == 2 ? 400ns : 300ns));
+    }
+
+    // The lookup, with the values given as the runtime gives them: for all
+    // numbers of worker threads, for 2, and for the compositions 2k0 and
+    // 1k0_1k1.
+    auto const entry = [](std::size_t const pool_size,
+                           std::chrono::nanoseconds const core_cost,
+                           std::vector<std::size_t> composition) {
+        return ex::detail::executor_min_chunk_time{"parallel", pool_size,
+            std::chrono::nanoseconds(-1), core_cost,
+            std::chrono::nanoseconds(-1), std::move(composition)};
+    };
+    ex::detail::set_executor_min_chunk_times({entry(0, 300ns, {}),
+        entry(2, 400ns, {}), entry(2, 500ns, {2}), entry(2, 700ns, {1, 1})});
+    HPX_TEST(ex::detail::has_executor_compositions());
+    auto const core_cost = [](std::vector<std::size_t> const& pus) {
+        return ex::detail::get_executor_chunking_costs("parallel", mask_of(pus))
+            .core_cost;
+    };
+
+    // with the kinds of the cores given: processing units 0 and 2 of kind 0,
+    // 1 and 3 of kind 1, the others of kind 0
+    ex::detail::set_core_kinds({0, 1, 0, 1});
+    HPX_TEST(core_cost({0, 1}) == 700ns);       // 1k0_1k1
+    HPX_TEST(core_cost({0, 2}) == 500ns);       // 2k0
+    HPX_TEST(core_cost({1, 3}) == 400ns);       // 2k1: none, so by number
+    HPX_TEST(core_cost({0, 1, 2}) == 300ns);    // 2k0_1k1: none, nor for 3
+
+    // by the number of worker threads, compositions don't take part
+    HPX_TEST(ex::detail::get_executor_chunking_costs("parallel", 2).core_cost ==
+        400ns);
+
+    // the executor asks with its own processing units: all of kind 0
+    ex::detail::set_core_kinds({});
+    HPX_TEST(ex::get_chunking_costs(exec).core_cost ==
+        (available == 2 ? 500ns : 300ns));
+
     return hpx::local::finalize();
 }
 
@@ -174,6 +395,43 @@ int hpx_main_compiled()
     HPX_TEST_EQ(ex::detail::get_min_iteration_time_ps(), 0);
     HPX_TEST(ex::detail::get_core_cost() == 0ns);
     HPX_TEST(ex::detail::get_start_cost() == 0ns);
+    HPX_TEST(!ex::detail::has_executor_compositions());
+
+    // 8 chunks of 2.5 us on every executor: a loop shorter than 20 us runs
+    // on one core
+    for (std::size_t i = 0; i != ex::detail::num_chunking_cost_executors; ++i)
+    {
+        auto const bounds = bounds_of(i);
+        HPX_TEST(bounds.min_chunk_time == 2500ns);
+        HPX_TEST(bounds.core_cost == 0ns);
+        HPX_TEST(bounds.start_cost == 0ns);
+        HPX_TEST(bounds.without_core_cost);
+        HPX_TEST_EQ(bounds.single_core_work, 20.0e6);
+    }
+
+    ex::task_size_chunk_size const configured;
+    hpx::execution::parallel_executor exec;
+    HPX_TEST(configured.runs_on_one_core(exec, 1ns, 19999));
+    HPX_TEST(!configured.runs_on_one_core(exec, 1ns, 20000));
+
+    // through the customization point, also with the parameters joined with
+    // others, and on an executor without costs of its own, which gets the
+    // defaults
+    HPX_TEST(ex::runs_on_one_core(configured, exec, 1ns, 19999));
+    HPX_TEST(!ex::runs_on_one_core(configured, exec, 1ns, 20000));
+    auto const joined =
+        ex::join_executor_parameters(configured, ex::max_num_chunks(4));
+    HPX_TEST(ex::runs_on_one_core(joined, exec, 1ns, 19999));
+    HPX_TEST(!ex::runs_on_one_core(joined, exec, 1ns, 20000));
+
+    hpx::execution::sequenced_executor seq_exec;
+    static_assert(!ex::detail::has_configured_chunking_costs_v<
+        hpx::execution::sequenced_executor>);
+    HPX_TEST(ex::runs_on_one_core(configured, seq_exec, 1ns, 19999));
+    HPX_TEST(!ex::runs_on_one_core(configured, seq_exec, 1ns, 20000));
+
+    // without task_size_chunk_size it can't be told
+    HPX_TEST(!ex::runs_on_one_core(ex::max_num_chunks(4), exec, 1ns, 1));
 
     return hpx::local::finalize();
 }
@@ -225,6 +483,35 @@ int main(int argc, char* argv[])
 
         HPX_TEST_EQ_MSG(
             hpx::local::init(hpx_main_executor_costs, argc, argv, init_args), 0,
+            "HPX main exited with non-zero status");
+    }
+
+    {
+        hpx::local::init_params init_args;
+        init_args.cfg = {
+            "hpx.task_size_chunk_size.parallel.start_cost_ns!=6000",
+            "hpx.task_size_chunk_size.parallel.core_cost_ns!=100",
+            "hpx.task_size_chunk_size.fork_join.start_cost_ns!=3000",
+            "hpx.task_size_chunk_size.fork_join.core_cost_ns!=100",
+            "hpx.task_size_chunk_size.suspending_fork_join.start_cost_ns!=2000",
+            "hpx.task_size_chunk_size.suspending_fork_join.core_cost_ns!=100"};
+
+        HPX_TEST_EQ_MSG(
+            hpx::local::init(hpx_main_executor_bounds, argc, argv, init_args),
+            0, "HPX main exited with non-zero status");
+    }
+
+    {
+        hpx::local::init_params init_args;
+        init_args.cfg = {"hpx.task_size_chunk_size.parallel.core_cost_ns!=300",
+            "hpx.task_size_chunk_size.parallel.2.core_cost_ns!=400",
+            "hpx.task_size_chunk_size.parallel.2k0.core_cost_ns!=500",
+            "hpx.task_size_chunk_size.parallel.1k0_1k1.core_cost_ns!=700",
+            "hpx.task_size_chunk_size.parallel.0k1.core_cost_ns!=900",
+            "hpx.task_size_chunk_size.parallel.1k0_1k0.core_cost_ns!=900"};
+
+        HPX_TEST_EQ_MSG(
+            hpx::local::init(hpx_main_compositions, argc, argv, init_args), 0,
             "HPX main exited with non-zero status");
     }
 

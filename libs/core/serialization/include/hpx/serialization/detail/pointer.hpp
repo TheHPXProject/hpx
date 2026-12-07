@@ -25,6 +25,7 @@
 #include <hpx/serialization/traits/polymorphic_traits.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <memory>
 #include <new>
@@ -32,6 +33,7 @@
 #include <type_traits>
 #include <typeinfo>
 #include <utility>
+#endif
 
 namespace hpx::serialization::detail {
 

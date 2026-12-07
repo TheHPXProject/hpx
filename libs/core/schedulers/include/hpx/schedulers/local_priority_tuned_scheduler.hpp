@@ -11,12 +11,23 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/assert.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/execution_base.hpp>
+#include <hpx/modules/functional.hpp>
+#include <hpx/modules/logging.hpp>
+#include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/modules/timing.hpp>
 #include <hpx/schedulers/local_priority_queue_scheduler.hpp>
 #include <hpx/schedulers/lockfree_queue_backends.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string_view>
@@ -37,9 +48,7 @@ namespace hpx::threads::policies {
     ///
     /// The settings start with the values of init_parameter: those of the
     /// local priority queue scheduler and scheduling_policy_init_parameters,
-    /// which only this scheduler reads. The largest size of new threads that
-    /// wake up at most one worker (hpx.scheduler_policy.wake_one_max_size) is
-    /// taken once when the scheduler is created; a tuner can't change it yet.
+    /// which only this scheduler reads.
     HPX_CXX_CORE_EXPORT template <typename Mutex = std::mutex,
         typename PendingQueuing = lockfree_fifo,
         typename StagedQueuing = concurrentqueue_fifo,
@@ -74,10 +83,12 @@ namespace hpx::threads::policies {
         {
             this->rules_.register_parameters(
                 this->thread_queue_init_, init.policy_init_);
-#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
-            this->wake_one_max_size_ = init.policy_init_.wake_one_max_size_;
-#endif
+            wake_one_max_size_id_ = this->rules_.parameters().find(
+                "hpx.scheduler_policy.wake_one_max_size");
+            HPX_ASSERT(
+                wake_one_max_size_id_ != scheduler_tuning_parameters::npos);
             this->rules_.set_tuner(create_scheduler_tuner("static"));
+            sync_wake_one_max_size();
         }
 
         static std::string_view get_scheduler_name()
@@ -85,11 +96,60 @@ namespace hpx::threads::policies {
             return "local_priority_tuned_scheduler";
         }
 
+        local_priority_tuned_scheduler(
+            local_priority_tuned_scheduler const&) = delete;
+        local_priority_tuned_scheduler(
+            local_priority_tuned_scheduler&&) = delete;
+        local_priority_tuned_scheduler& operator=(
+            local_priority_tuned_scheduler const&) = delete;
+        local_priority_tuned_scheduler& operator=(
+            local_priority_tuned_scheduler&&) = delete;
+
+        // the workers have exited by now: no update runs anymore
+        ~local_priority_tuned_scheduler() override
+        {
+            this->remove_polling_function(&tuner_polling_);
+        }
+
         /// Replace the tuner that decides the values of the tunable settings
         /// (see hpx.scheduler_tuner). Called before the workers start.
         void set_tuner(std::unique_ptr<scheduler_tuner> tuner)
         {
+            this->remove_polling_function(&tuner_polling_);
             this->rules_.set_tuner(HPX_MOVE(tuner));
+
+            // the tuner may have changed it in attach
+            sync_wake_one_max_size();
+
+            // a tuner without an update period needs no updates
+            auto const period = this->rules_.update_period();
+            if (period.count() > 0)
+            {
+                // the period in ticks of the clock has to fit its range (see
+                // deadline_after for the deadlines)
+                using duration = std::chrono::steady_clock::duration;
+                auto const longest =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        (duration::max) () / 2);
+                if (period > longest)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "local_priority_tuned_scheduler::set_tuner",
+                        "the update period of the tuner is too long: {} ms "
+                        "(at most {} ms)",
+                        period.count(), longest.count());
+                }
+
+                period_ticks_ = std::chrono::duration_cast<
+                    std::chrono::steady_clock::duration>(period)
+                                    .count();
+                next_update_.store(
+                    deadline_after(std::chrono::steady_clock::now()
+                            .time_since_epoch()
+                            .count()),
+                    std::memory_order_relaxed);
+                this->add_polling_function(&tuner_polling_);
+            }
         }
 
         /// The tunable settings of the rules of this scheduler.
@@ -103,6 +163,132 @@ namespace hpx::threads::policies {
         {
             return this->rules_.parameters();
         }
+
+        /// The tunable settings of the rules of this scheduler.
+        [[nodiscard]] scheduler_tuning_parameters const*
+        find_tuning_parameters() const noexcept override
+        {
+            return &this->rules_.parameters();
+        }
+
+        /// What this scheduler counted for its tuner.
+        [[nodiscard]] scheduler_tuning_counters const* get_tuning_counters()
+            const noexcept override
+        {
+            return &this->rules_.counters();
+        }
+
+    private:
+        // The tuner sees the counters every update period (see
+        // scheduler_tuner::update). The update runs as a polling function of
+        // this scheduler (see scheduler_base::add_polling_function),
+        // registered while a tuner with an update period is set: every
+        // worker calls it in every round of its scheduling loop, each looks
+        // at the clock only every tuner_check_interval calls, and the first
+        // to find the period passed runs the update on its own OS thread. So
+        // the tuner has no thread or timer of its own, and nothing wakes a
+        // sleeping worker for it: while all workers sleep, or the pool is
+        // suspended or stopped, the tuner waits.
+
+        // each worker reads the clock every this many calls of the polling
+        // function (a round of its scheduling loop is much shorter than a
+        // clock read)
+        static constexpr std::uint32_t tuner_check_interval = 64;
+
+        static detail::polling_status poll_tuner(void* context) noexcept
+        {
+            // counted per OS thread, nothing shared between the workers
+            static thread_local std::uint32_t calls = 0;
+            if (++calls >= tuner_check_interval)
+            {
+                calls = 0;
+                static_cast<local_priority_tuned_scheduler*>(context)
+                    ->update_tuner_if_due();
+            }
+
+            // never keeps a worker from backing off
+            return detail::polling_status::idle;
+        }
+
+        // The next deadline: a clock reading plus the period, or the largest
+        // tick count if the sum doesn't fit (the clock doesn't promise that
+        // its readings stay below any bound), which stops the updates.
+        [[nodiscard]] std::int64_t deadline_after(
+            std::int64_t const now) const noexcept
+        {
+            constexpr auto largest = (std::numeric_limits<std::int64_t>::max)();
+            return now > largest - period_ticks_ ? largest :
+                                                   now + period_ticks_;
+        }
+
+        void update_tuner_if_due() noexcept
+        {
+            std::int64_t const now =
+                std::chrono::steady_clock::now().time_since_epoch().count();
+            if (now < next_update_.load(std::memory_order_relaxed))
+            {
+                return;
+            }
+
+            // one worker runs the update, the others go on
+            bool expected = false;
+            if (!updating_.compare_exchange_strong(
+                    expected, true, std::memory_order_acquire))
+            {
+                return;
+            }
+
+            // another worker may have run this update between the check
+            // above and the claim (or stopped the updates)
+            if (now < next_update_.load(std::memory_order_relaxed))
+            {
+                updating_.store(false, std::memory_order_release);
+                return;
+            }
+
+            next_update_.store(deadline_after(now), std::memory_order_relaxed);
+            try
+            {
+                this->rules_.update_tuner();
+            }
+            catch (...)
+            {
+                // an update that fails stops the updates, not the worker
+                LTM_(error).format("local_priority_tuned_scheduler: the "
+                                   "update of the tuner failed, no more "
+                                   "updates: {}",
+                    hpx::get_error_what(std::current_exception()));
+                next_update_.store((std::numeric_limits<std::int64_t>::max)(),
+                    std::memory_order_relaxed);
+            }
+
+            // the tuner may have changed it (also before it failed)
+            sync_wake_one_max_size();
+            updating_.store(false, std::memory_order_release);
+        }
+
+        // The largest size of new threads that wake up at most one worker
+        // (hpx.scheduler_policy.wake_one_max_size) is read where a thread is
+        // created, also outside of the scheduler (see
+        // scheduler_base::wakes_up_for), so it is kept there. Set again from
+        // the setting whenever the tuner may have changed it: after its
+        // attach and after each of its updates.
+        void sync_wake_one_max_size() noexcept
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            this->set_wake_one_max_size(static_cast<threads::task_size>(
+                this->rules_.parameters().template get<std::uint32_t>(
+                    wake_one_max_size_id_)));
+#endif
+        }
+
+        std::size_t wake_one_max_size_id_ = scheduler_tuning_parameters::npos;
+
+        detail::polling_function const tuner_polling_{
+            &poll_tuner, nullptr, this};
+        std::atomic<bool> updating_{false};
+        std::atomic<std::int64_t> next_update_{0};
+        std::int64_t period_ticks_ = 0;
     };
 }    // namespace hpx::threads::policies
 

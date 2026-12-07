@@ -24,12 +24,25 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {
+
+    // An executor whose with_processing_units_count returns an executor of
+    // its own type, which can then be assigned to it
+    template <typename Executor>
+    concept keeps_type_with_processing_units_count =
+        std::assignable_from<Executor&, Executor&&> &&
+        requires(Executor exec, std::size_t cores) {
+            {
+                hpx::execution::experimental::with_processing_units_count(
+                    HPX_MOVE(exec), cores)
+            } -> std::same_as<Executor>;
+        };
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     void update_policy_processing_units_count(
@@ -40,9 +53,11 @@ namespace hpx::parallel::util::detail {
         if constexpr (std::derived_from<exec_type,
                           hpx::execution::parallel_executor>)
         {
-            exec_type exec = policy.executor();
-            auto& base_exec =
-                static_cast<hpx::execution::parallel_executor&>(exec);
+            // the executor of the policy is changed in place: a policy
+            // rebound to an executor of its own type is the same policy with
+            // that executor
+            auto& base_exec = static_cast<hpx::execution::parallel_executor&>(
+                policy.executor());
             if (cores == 0)
             {
                 auto* pool = base_exec.pool_ ?
@@ -51,47 +66,22 @@ namespace hpx::parallel::util::detail {
                 cores = pool->get_active_os_thread_count();
             }
             base_exec.num_cores_ = cores;
-            policy = hpx::execution::experimental::create_rebound_policy(
-                policy, HPX_MOVE(exec));
         }
-        else if constexpr (requires {
-                               policy.query(hpx::execution::experimental::
-                                                with_processing_units_count_t{},
-                                   cores);
-                           })
+        else if constexpr (keeps_type_with_processing_units_count<exec_type>)
         {
-            // For policies that support query(), check if the query returns
-            // a policy with the same executor type. If not (e.g., for
-            // resiliency executors), use the executor's query directly.
-            using queried_policy_type = decltype(policy.query(
-                hpx::execution::experimental::with_processing_units_count_t{},
-                cores));
-            using queried_exec_type =
-                typename std::decay_t<queried_policy_type>::executor_type;
-
-            if constexpr (std::is_same_v<queried_exec_type, exec_type>)
-            {
-                // Same executor type, direct assignment is safe
-                policy = policy.query(hpx::execution::experimental::
-                                          with_processing_units_count_t{},
-                    cores);
-            }
-            else
-            {
-                // Different executor type (e.g., resiliency executor),
-                // use the executor's query and rebind the policy
-                auto updated_exec = hpx::experimental::prefer(
-                    hpx::execution::experimental::with_processing_units_count,
-                    policy.executor(), cores);
-                policy = hpx::execution::experimental::create_rebound_policy(
-                    policy, HPX_MOVE(updated_exec));
-            }
+            // the same for an executor that keeps its type, moved from the
+            // policy to keep from copying it (and the state it may share)
+            policy.executor() =
+                hpx::execution::experimental::with_processing_units_count(
+                    HPX_MOVE(policy.executor()), cores);
         }
         else if constexpr (
             hpx::execution::experimental::has_query_v<exec_type const&,
                 hpx::execution::experimental::with_processing_units_count_t,
                 std::size_t>)
         {
+            // any other executor that answers the query: the policy is
+            // rebound to the executor it returns
             policy = hpx::execution::experimental::create_rebound_policy(policy,
                 hpx::execution::experimental::with_processing_units_count(
                     policy.executor(), cores));
@@ -255,6 +245,36 @@ namespace hpx::parallel::util::detail {
         return elements_per_task_size<ExPolicy, IterOrR>(f);
     }
 
+    // Whether a loop of the policy, with chunk results of type Result, may
+    // run on one core through the executor's sync_execute on the policy it is
+    // given, as the partitions do for a loop that gets one core and one chunk.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Result>
+    inline constexpr bool may_run_on_one_core_v =
+        !hpx::is_async_execution_policy_v<ExPolicy> &&
+        !hpx::execution_policy_has_scheduler_executor_v<ExPolicy> &&
+        std::is_void_v<Result> &&
+        hpx::traits::is_one_way_executor_v<
+            decltype(std::declval<ExPolicy const&>().executor())> &&
+        !hpx::execution::experimental::extract_has_variable_chunk_size_v<
+            hpx::execution::experimental::extract_executor_parameters_t<
+                ExPolicy>> &&
+        !hpx::execution::experimental::extract_invokes_testing_function_v<
+            hpx::execution::experimental::extract_executor_parameters_t<
+                ExPolicy>>;
+
+    // Whether the parameters of the policy run a loop of count iterations of
+    // the given run time on one core, as one chunk, told without determining
+    // its cores and chunks (see hpx::execution::experimental::
+    // runs_on_one_core); false if that can't be told.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    bool runs_on_one_core(ExPolicy const& policy,
+        hpx::chrono::steady_duration const& iteration_duration,
+        std::size_t const count) noexcept
+    {
+        return hpx::execution::experimental::runs_on_one_core(
+            policy.parameters(), policy.executor(), iteration_duration, count);
+    }
+
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
         typename IterOrR, typename Stride = std::size_t>
     hpx::util::iterator_range<chunk_size_iterator<IterOrR>>
@@ -274,19 +294,30 @@ namespace hpx::parallel::util::detail {
             get_iteration_elements<ExPolicy, IterOrR>(f, iteration_duration);
         std::size_t const groups = (count + elements - 1) / elements;
 
-        cores = hpx::execution::experimental::processing_units_count(
-            policy.parameters(), policy.executor(), iteration_duration, groups);
+        // one chunk on one core, what the parameters would choose
+        std::size_t max_chunks = 1;
+        std::size_t chunk_size = groups;
+        if (runs_on_one_core(policy, iteration_duration, groups))
+        {
+            cores = 1;
+        }
+        else
+        {
+            cores = hpx::execution::experimental::processing_units_count(
+                policy.parameters(), policy.executor(), iteration_duration,
+                groups);
 
-        std::size_t max_chunks =
-            hpx::execution::experimental::maximal_number_of_chunks(
+            max_chunks = hpx::execution::experimental::maximal_number_of_chunks(
                 policy.parameters(), policy.executor(), cores, groups);
 
-        std::size_t chunk_size =
-            hpx::execution::experimental::get_chunk_size(policy.parameters(),
-                policy.executor(), iteration_duration, cores, groups);
+            chunk_size = hpx::execution::experimental::get_chunk_size(
+                policy.parameters(), policy.executor(), iteration_duration,
+                cores, groups);
 
-        // make sure, chunk size and max_chunks are consistent
-        adjust_chunk_size_and_max_chunks(cores, groups, max_chunks, chunk_size);
+            // make sure, chunk size and max_chunks are consistent
+            adjust_chunk_size_and_max_chunks(
+                cores, groups, max_chunks, chunk_size);
+        }
         chunk_size = (std::min) (chunk_size * elements, count);
 
         auto last = next_or_subrange(it_or_r, count, 0);
@@ -538,23 +569,34 @@ namespace hpx::parallel::util::detail {
             get_iteration_elements<ExPolicy, FwdIter>(f, iteration_duration);
         std::size_t const groups = (count + elements - 1) / elements;
 
-        cores = hpx::execution::experimental::processing_units_count(
-            policy.parameters(), policy.executor(), iteration_duration, groups);
+        // one chunk on one core, what the parameters would choose
+        std::size_t max_chunks = 1;
+        std::size_t chunk_size = groups;
+        if (runs_on_one_core(policy, iteration_duration, groups))
+        {
+            cores = 1;
+        }
+        else
+        {
+            cores = hpx::execution::experimental::processing_units_count(
+                policy.parameters(), policy.executor(), iteration_duration,
+                groups);
 
-        std::size_t max_chunks =
-            hpx::execution::experimental::maximal_number_of_chunks(
+            max_chunks = hpx::execution::experimental::maximal_number_of_chunks(
                 policy.parameters(), policy.executor(), cores, groups);
+
+            chunk_size = hpx::execution::experimental::get_chunk_size(
+                policy.parameters(), policy.executor(), iteration_duration,
+                cores, groups);
+
+            // make sure, chunk size and max_chunks are consistent
+            adjust_chunk_size_and_max_chunks(
+                cores, groups, max_chunks, chunk_size);
+        }
+        chunk_size = (std::min) (chunk_size * elements, count);
 
         FwdIter last = parallel::detail::next(begin, count);
         Stride stride = s;
-
-        std::size_t chunk_size =
-            hpx::execution::experimental::get_chunk_size(policy.parameters(),
-                policy.executor(), iteration_duration, cores, groups);
-
-        // make sure, chunk size and max_chunks are consistent
-        adjust_chunk_size_and_max_chunks(cores, groups, max_chunks, chunk_size);
-        chunk_size = (std::min) (chunk_size * elements, count);
 
         if (stride != 1)
         {
@@ -579,6 +621,90 @@ namespace hpx::parallel::util::detail {
         iterator shape_end(last, chunk_size, count, count, 0);
 
         return hpx::util::iterator_range(shape_begin, shape_end);
+    }
+
+    // Whether the parameters of the policy run a loop of count iterations of
+    // f on one core, as one chunk of chunk_size iterations (see
+    // runs_on_one_core); if so, that is reported to the parameters object,
+    // as the shape functions do to that of their copy of the policy (the
+    // policy may be const here). Such a loop runs through sync_execute,
+    // which doesn't use the executor's number of cores, so its policy
+    // needn't be copied to rebind its executor to the core, as the shape
+    // functions do.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename IterOrR,
+        typename F>
+    bool is_one_core_loop(ExPolicy& policy, F const& f, std::size_t const count,
+        std::size_t const chunk_size)
+    {
+        if (count == 0)
+        {
+            return false;
+        }
+
+        auto const iteration_duration =
+            get_iteration_duration(policy, f, count);
+        std::size_t const elements =
+            get_iteration_elements<ExPolicy, IterOrR>(f, iteration_duration);
+        if (!runs_on_one_core(
+                policy, iteration_duration, (count + elements - 1) / elements))
+        {
+            return false;
+        }
+
+        auto params = policy.parameters();
+        hpx::execution::experimental::collect_execution_parameters(
+            params, policy.executor(), count, 1, 1, chunk_size);
+        return true;
+    }
+
+    // The shape get_bulk_iteration_shape gives a loop that is_one_core_loop
+    // runs on one core, if it does, else none.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
+        typename IterOrR>
+    std::optional<hpx::util::iterator_range<chunk_size_iterator<IterOrR>>>
+    get_one_core_shape(ExPolicy& policy, F const& f, IterOrR const& it_or_r,
+        std::size_t const count)
+    {
+        if (!is_one_core_loop<ExPolicy, IterOrR>(policy, f, count, count))
+        {
+            return std::nullopt;
+        }
+        return hpx::util::iterator_range(
+            chunk_size_iterator(it_or_r, count, count),
+            chunk_size_iterator(
+                next_or_subrange(it_or_r, count, 0), count, count, count));
+    }
+
+    // The shape get_bulk_iteration_shape_idx gives a loop that
+    // is_one_core_loop runs on one core, if it does, else none.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
+        typename FwdIter, typename Stride = std::size_t>
+    std::optional<hpx::util::iterator_range<
+        parallel::util::detail::chunk_size_idx_iterator<FwdIter>>>
+    get_one_core_shape_idx(ExPolicy& policy, F const& f, FwdIter begin,
+        std::size_t const count, Stride const s = Stride(1))
+    {
+        // the chunk size get_bulk_iteration_shape_idx gives one chunk
+        std::size_t chunk_size = count;
+        Stride stride = s;
+        if (stride != 1)
+        {
+            chunk_size = (std::max) (static_cast<std::size_t>(stride),
+                static_cast<std::size_t>(
+                    (chunk_size + stride - 1) / stride * stride));
+        }
+
+        if (!is_one_core_loop<ExPolicy, FwdIter>(policy, f, count, chunk_size))
+        {
+            return std::nullopt;
+        }
+
+        using iterator =
+            parallel::util::detail::chunk_size_idx_iterator<FwdIter>;
+        return hpx::util::iterator_range(
+            iterator(begin, chunk_size, count, 0, 0),
+            iterator(parallel::detail::next(begin, count), chunk_size, count,
+                count, 0));
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Future,

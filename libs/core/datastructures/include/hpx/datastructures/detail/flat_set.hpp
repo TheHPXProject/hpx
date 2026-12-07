@@ -9,9 +9,11 @@
 
 #include <hpx/config.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <iterator>
 #include <vector>
+#endif
 
 #if defined(GNUC) && !defined(clang)
 #include <bits/uses_allocator.h>
@@ -33,17 +35,21 @@
 // clang-format on
 
 #if CPP20_CONCEPTS
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ranges>
+#endif
 #elif CMCSTL2_CONCEPTS
 #include <stl2/algorithm.hpp>
 #include <stl2/ranges.hpp>
 #endif
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <initializer_list>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::detail {
 

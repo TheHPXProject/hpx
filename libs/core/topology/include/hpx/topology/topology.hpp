@@ -20,6 +20,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <hwloc.h>
@@ -115,6 +116,28 @@ namespace hpx::threads {
 
         /// The number of processing units that share the cache.
         std::size_t pus = 0;
+    };
+
+    /// A kind of core, for processors with cores of more than one kind (for
+    /// instance performance and efficiency cores; see
+    /// topology::get_core_kind_info).
+    HPX_CXX_CORE_EXPORT struct core_kind
+    {
+        /// The index of the kind, from 0 to the number of kinds - 1.
+        std::size_t index = 0;
+
+        /// The rank of the kind by its efficiency, from 0 to the number of
+        /// kinds - 1: a higher rank means greater performance (and possibly
+        /// less energy efficiency). -1 if it is unknown.
+        int efficiency = -1;
+
+        /// The number of processing units of this kind, 0 if the kind
+        /// doesn't exist.
+        std::size_t pus = 0;
+
+        /// What hwloc knows about the kind, as pairs of a name and a value
+        /// (for instance "CoreType" or "FrequencyMaxMHz"); may be empty.
+        std::vector<std::pair<std::string, std::string>> infos;
     };
 
     /// Provides access to the machine's processing-unit and memory topology.
@@ -286,6 +309,34 @@ namespace hpx::threads {
         /// \brief Return the number of available hardware processing units
         std::size_t get_number_of_pus() const noexcept;
 
+        /// \brief Return the model of the processor as the operating system
+        ///        reports it (hwloc's CPUModel of the first package, or of
+        ///        the machine; on Windows, where hwloc has none, the
+        ///        registry's name of the first processor; on Linux without
+        ///        a model name, as on aarch64, /proc/cpuinfo's implementer
+        ///        and the parts of all cores, for instance "implementer 0x41
+        ///        part 0xd85 0xd87"), empty if it is not known
+        std::string get_cpu_model() const;
+
+        /// \brief Return the name of this host, empty if it is not known
+        std::string get_host_name() const;
+
+        /// \brief Return the name of the operating system (for instance
+        ///        "Linux" or "Windows"), empty if it is not known
+        std::string get_os_name() const;
+
+        /// \brief Return the release of the operating system (on Linux the
+        ///        kernel's release), empty if it is not known
+        std::string get_os_release() const;
+
+        /// \brief Return the version of the operating system (on Linux the
+        ///        kernel's build), empty if it is not known
+        std::string get_os_version() const;
+
+        /// \brief Return the architecture of the machine (for instance
+        ///        "x86_64" or "aarch64"), empty if it is not known
+        std::string get_architecture() const;
+
         /// \brief Return number of cores in given numa domain
         std::size_t get_number_of_numa_node_cores(std::size_t numa) const;
 
@@ -325,6 +376,28 @@ namespace hpx::threads {
         ///               get_pu_number).
         /// \param level  [in] The level of the cache, 1 to 5.
         cache_info get_cache_info(std::size_t num_pu, int level) const;
+
+        /// Return the number of kinds of cores of the machine, at least 1.
+        /// The kinds come from hwloc (version 2.4 and later); all cores are
+        /// of one kind if hwloc doesn't know their kinds.
+        std::size_t get_number_of_core_kinds() const;
+
+        /// Return the kind of core of the given processing unit, from 0 to
+        /// get_number_of_core_kinds() - 1 (see get_core_kind_info); 0 if
+        /// the processing unit doesn't exist or its kind is unknown.
+        ///
+        /// \param num_pu [in] The number of the processing unit (as for
+        ///               get_pu_number).
+        std::size_t get_core_kind(std::size_t num_pu) const;
+
+        /// Return the kind of core of the given index: its rank by
+        /// efficiency, its number of processing units and what hwloc knows
+        /// about it. Its number of processing units is 0 if the kind
+        /// doesn't exist.
+        ///
+        /// \param kind [in] The index of the kind, from 0 to
+        ///             get_number_of_core_kinds() - 1.
+        core_kind get_core_kind_info(std::size_t kind) const;
 
         mask_type get_cpubind_mask(error_code& ec = throws) const;
         mask_type get_cpubind_mask(

@@ -915,42 +915,58 @@ namespace hpx::collectives {
 
         if (is_representative)
         {
-            // Phase 1: Gather all subtree sites' data at this rep.
-            detail::uniform_rows<T> gathered =
-                detail::subtree_gather_at_top_rep(
-                    communicators, HPX_MOVE(local_result), first_gen);
-
             std::size_t const group_index = static_cast<std::size_t>(gidx);
 
-            // Phase 2: Pack one flat sequence of destination-group segments
-            // for each gathered row. Retain the local diagonal separately and
-            // represent it by empty exchange segments, avoiding its round trip
-            // through the inter-group communicator.
-            detail::hierarchical_all_to_all_exchange<T> exchange(
-                HPX_MOVE(gathered), group_index, num_sites_val, arity_val);
+            // Phase 1: Gather all subtree sites' data at this rep.
+            return detail::subtree_gather_at_top_rep_async(
+                communicators, HPX_MOVE(local_result), first_gen)
+                .then(hpx::launch::async,
+                    [communicators, group_index, num_sites_val, arity_val,
+                        first_gen, second_gen](
+                        hpx::future<detail::uniform_rows<T>>&& gathered_f) {
+                        // Phase 2: Pack one flat sequence of destination-group
+                        // segments for each gathered row. Retain the local
+                        // diagonal separately and represent it by empty
+                        // exchange segments, avoiding its round trip through
+                        // the inter-group communicator.
+                        detail::hierarchical_all_to_all_exchange<T> exchange(
+                            gathered_f.get(), group_index, num_sites_val,
+                            arity_val);
 
-            // The exchange touches the inter-group communicator once but must
-            // advance it by two generations to stay in lock-step with the
-            // subtree communicators, so request double_step.
-            hpx::future<detail::ragged_rows<T>> received_future =
-                detail::all_to_all(communicators.get(0),
-                    exchange.release_exchange(), communicators.site(0),
-                    first_gen, detail::generation_mode::double_step);
+                        auto payload = exchange.release_exchange();
 
-            detail::ragged_rows<T> received = received_future.get();
-
-            return detail::subtree_scatter_at_top_rep(communicators,
-                HPX_MOVE(exchange).transpose(HPX_MOVE(received)), second_gen);
+                        // The exchange touches the inter-group communicator
+                        // once but must advance it by two generations to stay
+                        // in lock-step with the subtree communicators, so
+                        // request double_step.
+                        return detail::all_to_all(communicators.get(0),
+                            HPX_MOVE(payload), communicators.site(0), first_gen,
+                            detail::generation_mode::double_step)
+                            .then(hpx::launch::async,
+                                [communicators, exchange = HPX_MOVE(exchange),
+                                    second_gen](
+                                    hpx::future<detail::ragged_rows<T>>&&
+                                        received_f) mutable {
+                                    return detail::subtree_scatter_at_top_rep(
+                                        communicators,
+                                        HPX_MOVE(exchange).transpose(
+                                            received_f.get()),
+                                        second_gen);
+                                });
+                    });
         }
         else
         {
             // Non-representative: send data to rep, then receive
             // result from rep.
-            detail::subtree_send_to_top_rep(
-                communicators, HPX_MOVE(local_result), first_gen);
-
-            return detail::subtree_receive_from_top_rep<T>(
-                communicators, second_gen);
+            return detail::subtree_send_to_top_rep_async(
+                communicators, HPX_MOVE(local_result), first_gen)
+                .then(hpx::launch::async,
+                    [communicators, second_gen](hpx::future<void>&& sent_f) {
+                        sent_f.get();
+                        return detail::subtree_receive_from_top_rep<T>(
+                            communicators, second_gen);
+                    });
         }
     }
 }    // namespace hpx::collectives

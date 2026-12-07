@@ -14,7 +14,9 @@
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/equal.hpp>
 #include <hpx/parallel/datapar/handle_local_exceptions.hpp>
+#include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/datapar/loop.hpp>
+#include <hpx/parallel/datapar/zip_iterator.hpp>
 #include <hpx/parallel/util/cancellation_token.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
@@ -69,11 +71,10 @@ namespace hpx::parallel::detail {
         sequential_equal_t<ExPolicy>, ZipIterator it, std::size_t part_count,
         Token& tok, F&& f)
     {
-        if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          ZipIterator>::value)
+        if constexpr (datapar_zip_predicate_applies<ZipIterator, F>())
         {
-            return datapar_equal<ExPolicy>::call(
-                it, part_count, tok, HPX_FORWARD(F, f));
+            return datapar_equal<ExPolicy>::call(it, part_count, tok,
+                datapar_zip_predicate_of<ZipIterator>(HPX_FORWARD(F, f)));
         }
         else
         {
@@ -92,11 +93,11 @@ namespace hpx::parallel::detail {
         sequential_equal_t<ExPolicy>, InIter1 first1, InIter1 last1,
         InIter2 first2, F&& f)
     {
-        if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          hpx::util::zip_iterator<InIter1, InIter2>>::value)
+        using zip_iterator = hpx::util::zip_iterator<InIter1, InIter2>;
+        if constexpr (datapar_zip_predicate_applies<zip_iterator, F>())
         {
-            return datapar_equal<ExPolicy>::call(
-                first1, last1, first2, HPX_FORWARD(F, f));
+            return datapar_equal<ExPolicy>::call(first1, last1, first2,
+                datapar_zip_predicate_of<zip_iterator>(HPX_FORWARD(F, f)));
         }
         else
         {
@@ -138,11 +139,19 @@ namespace hpx::parallel::detail {
         }
 
         template <typename InIter1, typename Sent1, typename InIter2,
-            typename F, typename Proj1, typename Proj2>
+            typename Sent2, typename F, typename Proj1, typename Proj2>
         HPX_HOST_DEVICE HPX_FORCEINLINE static bool call(InIter1 first1,
-            Sent1 last1, InIter2 first2, F&& f, Proj1&& proj1, Proj2&& proj2)
+            Sent1 last1, InIter2 first2, Sent2 last2, F&& f, Proj1&& proj1,
+            Proj2&& proj2)
         {
-            auto count = hpx::parallel::detail::distance(first1, last1);
+            // ranges of different lengths are never equal, and the predicate
+            // is not called (as for the sequential algorithm)
+            auto const count = hpx::parallel::detail::distance(first1, last1);
+            if (count != hpx::parallel::detail::distance(first2, last2))
+            {
+                return false;
+            }
+
             util::cancellation_token<> tok;
             call(hpx::util::zip_iterator(first1, first2), count, tok,
                 HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
@@ -158,12 +167,13 @@ namespace hpx::parallel::detail {
         sequential_equal_binary_t<ExPolicy>, ZipIterator it,
         std::size_t part_count, Token& tok, F&& f, Proj1&& proj1, Proj2&& proj2)
     {
-        if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          ZipIterator>::value)
+        if constexpr (datapar_zip_predicate_applies<ZipIterator, F, Proj1,
+                          Proj2>())
         {
             return datapar_equal_binary<ExPolicy>::call(it, part_count, tok,
-                HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
-                HPX_FORWARD(Proj2, proj2));
+                datapar_zip_predicate_of<ZipIterator, Proj1, Proj2>(
+                    HPX_FORWARD(F, f)),
+                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
         }
         else
         {
@@ -184,12 +194,15 @@ namespace hpx::parallel::detail {
         sequential_equal_binary_t<ExPolicy>, InIter1 first1, Sent1 last1,
         InIter2 first2, Sent2 last2, F&& f, Proj1&& proj1, Proj2&& proj2)
     {
-        if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          hpx::util::zip_iterator<InIter1, InIter2>>::value)
+        using zip_iterator = hpx::util::zip_iterator<InIter1, InIter2>;
+        if constexpr (datapar_zip_predicate_applies<zip_iterator, F, Proj1,
+                          Proj2>())
         {
             return datapar_equal_binary<ExPolicy>::call(first1, last1, first2,
-                HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
-                HPX_FORWARD(Proj2, proj2));
+                last2,
+                datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
+                    HPX_FORWARD(F, f)),
+                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
         }
         else
         {

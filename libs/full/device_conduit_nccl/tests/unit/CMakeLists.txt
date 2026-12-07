@@ -4,13 +4,20 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests device_memory stall)
+set(tests device_memory launch_order stall)
 
 set(device_memory_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4 RUN_SERIAL)
+set(launch_order_PARAMETERS LOCALITIES 4 THREADS_PER_LOCALITY 4 RUN_SERIAL)
 set(stall_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4 RUN_SERIAL)
+
+# the kernel keeping the GPUs busy during the exchanges
+set(launch_order_CUDA_SOURCE launch_order_kernels)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)
+  foreach(src ${${test}_CUDA_SOURCE})
+    list(APPEND sources ${src}.cu)
+  endforeach()
 
   source_group("Source Files" FILES ${sources})
 

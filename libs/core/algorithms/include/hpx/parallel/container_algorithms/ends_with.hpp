@@ -24,13 +24,15 @@ namespace hpx { namespace ranges {
     ///
     /// \tparam Iter1       The type of the begin source iterators used
     ///                     (deduced). This iterator type must meet the
-    ///                     requirements of an input iterator.
+    ///                     requirements of an input iterator and either a
+    ///                     forward iterator or have a sized sentinel.
     /// \tparam Sent1       The type of the end source iterators used(deduced).
     ///                     This iterator type must meet the requirements of an
     ///                     sentinel for Iter1.
     /// \tparam Iter2       The type of the begin destination iterators used
-    ///                     deduced). This iterator type must meet the
-    ///                     requirements of a input iterator.
+    ///                     (deduced). This iterator type must meet the
+    ///                     requirements of an input iterator and either a
+    ///                     forward iterator or have a sized sentinel.
     /// \tparam Sent2       The type of the end destination iterators used
     ///                     (deduced). This iterator type must meet the
     ///                     requirements of an sentinel for Iter2.
@@ -165,11 +167,11 @@ namespace hpx { namespace ranges {
     ///                     predicate and both projections.
     ///
     /// \tparam Rng1        The type of the source range used (deduced).
-    ///                     The iterators extracted from this range type must
-    ///                     meet the requirements of an forward iterator.
+    ///                     This range must meet the requirements of an input
+    ///                     range and either a forward range or a sized range.
     /// \tparam Rng2        The type of the destination range used (deduced).
-    ///                     The iterators extracted from this range type must
-    ///                     meet the requirements of an forward iterator.
+    ///                     This range must meet the requirements of an input
+    ///                     range and either a forward range or a sized range.
     /// \tparam Pred        The binary predicate that compares the projected
     ///                     elements.
     /// \tparam Proj1       The type of an optional projection function for
@@ -309,9 +311,15 @@ namespace hpx::ranges {
             typename Proj1 = hpx::identity, typename Proj2 = hpx::identity>
         // clang-format off
             requires(hpx::traits::is_iterator_v<Iter1> &&
+                std::input_iterator<Iter1> &&
                 std::sentinel_for<Sent1, Iter1> &&
+                (std::forward_iterator<Iter1> ||
+                    std::sized_sentinel_for<Sent1, Iter1>) &&
                 hpx::traits::is_iterator_v<Iter2> &&
+                std::input_iterator<Iter2> &&
                 std::sentinel_for<Sent2, Iter2> &&
+                (std::forward_iterator<Iter2> ||
+                    std::sized_sentinel_for<Sent2, Iter2>) &&
                 hpx::parallel::traits::is_indirect_callable_v<
                     hpx::execution::sequenced_policy, Pred,
                     hpx::parallel::traits::projected<Proj1, Iter1>,
@@ -321,12 +329,6 @@ namespace hpx::ranges {
             Sent2 last2, Pred pred = Pred(), Proj1 proj1 = Proj1(),
             Proj2 proj2 = Proj2())
         {
-            static_assert(std::input_iterator<Iter1>,
-                "Required at least input iterator.");
-
-            static_assert(std::input_iterator<Iter2>,
-                "Required at least input iterator.");
-
             return hpx::parallel::detail::ends_with().call(hpx::execution::seq,
                 first1, last1, first2, last2, HPX_MOVE(pred), HPX_MOVE(proj1),
                 HPX_MOVE(proj2));
@@ -362,9 +364,13 @@ namespace hpx::ranges {
             typename Proj2 = hpx::identity>
         // clang-format off
             requires (
-                std::ranges::range<Rng1> &&
+                std::ranges::input_range<Rng1> &&
+                (std::ranges::forward_range<Rng1> ||
+                    std::ranges::sized_range<Rng1>) &&
                 hpx::parallel::traits::is_projected_range_v<Proj1, Rng1> &&
-                std::ranges::range<Rng2> &&
+                std::ranges::input_range<Rng2> &&
+                (std::ranges::forward_range<Rng2> ||
+                    std::ranges::sized_range<Rng2>) &&
                 hpx::parallel::traits::is_projected_range_v<Proj2, Rng2> &&
                 hpx::parallel::traits::is_indirect_callable_v<
                     hpx::execution::sequenced_policy, Pred,
@@ -378,20 +384,57 @@ namespace hpx::ranges {
         static bool invoke_default(Rng1&& rng1, Rng2&& rng2, Pred pred = Pred(),
             Proj1 proj1 = Proj1(), Proj2 proj2 = Proj2())
         {
-            using iterator_type1 = std::ranges::iterator_t<Rng1>;
+            auto call_ends_with = [&](auto first1, auto last1, auto first2,
+                                      auto last2) {
+                return hpx::parallel::detail::ends_with().call(
+                    hpx::execution::seq, HPX_MOVE(first1), HPX_MOVE(last1),
+                    HPX_MOVE(first2), HPX_MOVE(last2), HPX_MOVE(pred),
+                    HPX_MOVE(proj1), HPX_MOVE(proj2));
+            };
 
-            using iterator_type2 = std::ranges::iterator_t<Rng2>;
+            if constexpr (std::ranges::sized_range<Rng1> &&
+                !std::ranges::forward_range<Rng1>)
+            {
+                // A sized single-pass range may only support size before begin.
+                auto const distance1 = std::ranges::distance(rng1);
 
-            static_assert(std::input_iterator<iterator_type1>,
-                "Required at least input iterator.");
+                if constexpr (std::ranges::sized_range<Rng2> &&
+                    !std::ranges::forward_range<Rng2>)
+                {
+                    // Read both sizes before begin in case the ranges alias.
+                    auto const distance2 = std::ranges::distance(rng2);
+                    auto first1 = std::counted_iterator(
+                        std::ranges::begin(rng1), distance1);
+                    auto first2 = std::counted_iterator(
+                        std::ranges::begin(rng2), distance2);
 
-            static_assert(std::input_iterator<iterator_type2>,
-                "Required at least input iterator.");
+                    return call_ends_with(first1, std::default_sentinel, first2,
+                        std::default_sentinel);
+                }
+                else
+                {
+                    auto first1 = std::counted_iterator(
+                        std::ranges::begin(rng1), distance1);
+                    return call_ends_with(first1, std::default_sentinel,
+                        hpx::util::begin(rng2), hpx::util::end(rng2));
+                }
+            }
+            else if constexpr (std::ranges::sized_range<Rng2> &&
+                !std::ranges::forward_range<Rng2>)
+            {
+                auto const distance2 = std::ranges::distance(rng2);
+                auto first2 =
+                    std::counted_iterator(std::ranges::begin(rng2), distance2);
 
-            return hpx::parallel::detail::ends_with().call(hpx::execution::seq,
-                hpx::util::begin(rng1), hpx::util::end(rng1),
-                hpx::util::begin(rng2), hpx::util::end(rng2), HPX_MOVE(pred),
-                HPX_MOVE(proj1), HPX_MOVE(proj2));
+                return call_ends_with(hpx::util::begin(rng1),
+                    hpx::util::end(rng1), first2, std::default_sentinel);
+            }
+            else
+            {
+                return call_ends_with(hpx::util::begin(rng1),
+                    hpx::util::end(rng1), hpx::util::begin(rng2),
+                    hpx::util::end(rng2));
+            }
         }
 
         template <typename ExPolicy, typename Rng1, typename Rng2,

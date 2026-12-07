@@ -196,6 +196,12 @@ namespace hpx::actions {
         supervision_activity_invoke_if_active_action_id,
         supervision_activity_deactivate_and_wait_action_id,
 
+        // process component: the standard streams of a child redirected to
+        // those of the locality that started it
+        process_write_std_stream_action_id,
+        process_read_std_input_action_id,
+        process_unread_std_input_action_id,
+
         last_action_id
     };
     /// \endcond

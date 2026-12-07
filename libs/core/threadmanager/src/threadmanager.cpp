@@ -3,6 +3,7 @@
 //  Copyright (c) 2008-2009 Chirag Dekate, Anshul Tandon
 //  Copyright (c) 2015 Patricia Grubel
 //  Copyright (c) 2017 Shoshana Jakobovits
+//  Copyright (c) 2026 Shivansh Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -247,11 +248,12 @@ namespace hpx::threads {
       , network_background_callback_(HPX_MOVE(network_background_callback))
     {
         using placeholders::_1;
+        using placeholders::_2;
         using placeholders::_3;
 
         // Add callbacks local to threadmanager.
         notifier.add_on_start_thread_callback(
-            hpx::bind(&threadmanager::init_tss, _1));
+            hpx::bind(&threadmanager::init_tss, _2));
         notifier.add_on_stop_thread_callback(
             hpx::bind(&threadmanager::deinit_tss));
 

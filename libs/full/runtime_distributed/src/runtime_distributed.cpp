@@ -46,6 +46,7 @@
 #include <hpx/runtime_distributed/server/runtime_support.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -58,6 +59,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -661,6 +663,9 @@ namespace hpx {
     // schedule a task managed by timer_pool to initiate second part
     void runtime_distributed::stop(bool blocking)
     {
+        if (is_current_on_exit_functions_owner())
+            return;
+
         LRT_(warning).format("runtime_distributed: about to stop services");
 
         // flush all parcel buffers, stop buffering parcels at this point
@@ -785,6 +790,111 @@ namespace hpx {
         return runtime::resume();
     }
 
+#if defined(HPX_HAVE_NETWORKING)
+    namespace {
+
+        // A fatal error on a running locality ends the other localities as
+        // well: the root (which knows all localities) terminates the others,
+        // any other locality asks the root to terminate all of them. Without
+        // this, the other localities keep waiting for a shutdown that never
+        // comes once this locality has stopped.
+        //
+        // The threads of this locality don't run anymore (see
+        // scheduled_thread_pool::report_error), so nothing here waits on a
+        // future: each parcel gets a callback, which the parcelport calls
+        // once the parcel was sent, and this waits for those callbacks for a
+        // limited time only (a parcelport that needs this locality's threads
+        // to send doesn't get them).
+        void end_other_localities_after_fatal_error() noexcept
+        {
+            try
+            {
+                std::uint32_t const here = hpx::get_locality_id();
+                bool const is_root = here == agas::booststrap_prefix;
+
+                std::vector<hpx::id_type> targets;
+                if (is_root)
+                {
+                    std::vector<naming::gid_type> localities;
+                    naming::get_agas_client().get_localities(localities);
+                    for (naming::gid_type const& gid : localities)
+                    {
+                        if (naming::get_locality_id_from_gid(gid) != here)
+                        {
+                            targets.emplace_back(
+                                gid, hpx::id_type::management_type::unmanaged);
+                        }
+                    }
+                }
+                else
+                {
+                    targets.emplace_back(naming::get_id_from_locality_id(
+                        agas::booststrap_prefix));
+                }
+
+                if (targets.empty())
+                {
+                    return;
+                }
+
+                struct pending_sends
+                {
+                    std::mutex mtx;
+                    std::condition_variable cond;
+                    std::size_t count = 0;
+
+                    void done()
+                    {
+                        std::lock_guard<std::mutex> l(mtx);
+                        --count;
+                        cond.notify_all();
+                    }
+                };
+
+                // shared with the callbacks, which may run after the wait
+                // below gave up
+                auto const pending = std::make_shared<pending_sends>();
+                pending->count = targets.size();
+
+                auto sent = [pending](std::error_code const&,
+                                parcelset::parcel const&) { pending->done(); };
+
+                for (hpx::id_type const& target : targets)
+                {
+                    try
+                    {
+                        if (is_root)
+                        {
+                            hpx::post_cb<components::server::runtime_support::
+                                    terminate_action>(
+                                target, sent, hpx::invalid_id);
+                        }
+                        else
+                        {
+                            hpx::post_cb<components::server::runtime_support::
+                                    terminate_all_action>(target, sent);
+                        }
+                    }
+                    catch (...)
+                    {
+                        // nothing was sent, don't wait for it
+                        pending->done();
+                    }
+                }
+
+                std::unique_lock<std::mutex> l(pending->mtx);
+                pending->cond.wait_for(l, std::chrono::seconds(2),
+                    [&] { return pending->count == 0; });
+            }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
+            catch (...)
+            {
+                // this runs while reporting an error, don't add another
+            }
+        }
+    }    // namespace
+#endif
+
     ///////////////////////////////////////////////////////////////////////////
     bool runtime_distributed::report_error(
         std::size_t num_thread, std::exception_ptr const& e, bool terminate_all)
@@ -812,9 +922,28 @@ namespace hpx {
                 exception_ = e;
             }
 
+#if defined(HPX_HAVE_NETWORKING)
+            // a fatal error while the application runs (not an early or late
+            // one) ends the other localities too
+            if (terminate_all && get_state() == hpx::state::running &&
+                is_networking_enabled())
+            {
+                end_other_localities_after_fatal_error();
+            }
+#endif
+
             // initiate stopping the runtime system
             runtime_support_->notify_waiting_main();
-            stop(false);
+
+            // Once the runtime runs, the main thread waits for this (in
+            // run(), or the application in hpx::stop) or already stops the
+            // runtime (an error during the shutdown): it stops the runtime,
+            // stopping it here as well would run the shutdown twice. Only an
+            // error before that stops it here.
+            if (get_state() < hpx::state::running)
+            {
+                stop(false);
+            }
 
             return report_exception;
         }

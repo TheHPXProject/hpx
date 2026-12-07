@@ -303,6 +303,22 @@ namespace hpx::execution::experimental {
             std::atomic<bool> caller_parked_ = false;
 
         private:
+            // The width of the tree in which the worker threads are woken
+            // (see publish_region). Waking k suspended worker threads takes
+            // about L + k n, with L the time until a woken thread runs and n
+            // the cost of one more notification for the waking thread, so
+            // waking N of them in a tree of width k takes about
+            // (L + k n) ln N / ln k, which is smallest where
+            // k (ln k - 1) = L / n. Measured, L / n is between about 0.3 and
+            // 6, and a width of 4 is the fastest one, or within a few percent
+            // of it, for 8 to 128 worker threads on x86 and ARM machines. A
+            // binary tree takes up to 45 percent longer (most often 5 to 15
+            // percent), and waking all of them from the calling thread up to
+            // several times as long. The exception is 8 worker threads whose
+            // cores share an L3 cache in groups of 4, where a binary tree is
+            // about 15 percent faster.
+            static constexpr std::size_t wake_tree_width = 4;
+
             // The slots of a region: count slots, starting at slot first
             // (wrapping around).
             struct region_slots
@@ -949,6 +965,29 @@ namespace hpx::execution::experimental {
             return 0;
         }
 
+        // The smallest of the chunking costs this executor may get (see
+        // has_configured_chunking_costs_v): for a shared executor also those
+        // of the parallel_executor it runs its loops through while its
+        // shared instance is busy.
+        [[nodiscard]] static experimental::detail::chunking_cost_bounds query(
+            experimental::detail::get_chunking_cost_bounds_t) noexcept
+        {
+            auto const bounds =
+                experimental::detail::get_chunking_cost_bounds(experimental::
+                        detail::chunking_cost_executor::suspending_fork_join);
+            if constexpr (Shared)
+            {
+                return experimental::detail::min_chunking_cost_bounds(bounds,
+                    experimental::detail::get_chunking_cost_bounds(
+                        experimental::detail::chunking_cost_executor::
+                            parallel));
+            }
+            else
+            {
+                return bounds;
+            }
+        }
+
         // The minimal run time of a chunk and what more than one core costs
         // on this executor, for the number of its PUs
         // (hpx.task_size_chunk_size.suspending_fork_join, for the shared
@@ -971,8 +1010,7 @@ namespace hpx::execution::experimental {
             {
                 return experimental::detail::get_executor_chunking_costs(
                     "suspending_fork_join",
-                    hpx::threads::count(
-                        query(experimental::get_processing_units_mask_t{})));
+                    query(experimental::get_processing_units_mask_t{}));
             }
             catch (...)
             {
@@ -986,10 +1024,21 @@ namespace hpx::execution::experimental {
         // woken.
         [[nodiscard]] basic_suspending_fork_join_executor query(
             experimental::with_processing_units_count_t tag,
-            std::size_t const num_cores) const
+            std::size_t const num_cores) const&
         {
             auto exec = *this;
             exec.parallel_exec_ = tag(parallel_exec_, num_cores);
+            return exec;
+        }
+
+        // the same from an executor that isn't used anymore, without copying
+        // it (and the shared data)
+        [[nodiscard]] basic_suspending_fork_join_executor query(
+            experimental::with_processing_units_count_t tag,
+            std::size_t const num_cores) &&
+        {
+            basic_suspending_fork_join_executor exec(HPX_MOVE(*this));
+            exec.parallel_exec_ = tag(exec.parallel_exec_, num_cores);
             return exec;
         }
 
@@ -1004,6 +1053,18 @@ namespace hpx::execution::experimental {
             auto exec = *this;
             exec.parallel_exec_ = tag(parallel_exec_, first_core);
             return exec;
+        }
+
+        // the parameters choose the number of cores of a loop (see
+        // processing_units_count below), so they tell whether it runs on one
+        template <typename Parameters>
+            requires(hpx::executor_parameters<Parameters>)
+        [[nodiscard]] constexpr bool query(experimental::runs_on_one_core_t,
+            Parameters&& params, hpx::chrono::steady_duration const& iter_dur,
+            std::size_t num_tasks) const noexcept
+        {
+            return experimental::detail::parameters_runs_on_one_core(
+                params, *this, iter_dur, num_tasks);
         }
 
         template <typename Parameters>

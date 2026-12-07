@@ -9,12 +9,16 @@
 #include <hpx/config.hpp>
 #include <hpx/type_support/aligned_storage.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <type_traits>
+#endif
 
 #if !defined(HPX_GCC_VERSION) && !defined(HPX_CLANG_VERSION) &&                \
     !(HPX_INTEL_VERSION > 1200 && !defined(HPX_WINDOWS))
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <mutex>
+#endif
 #endif
 
 // clang-format off

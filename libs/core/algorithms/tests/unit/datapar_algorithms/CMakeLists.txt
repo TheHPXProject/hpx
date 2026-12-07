@@ -46,6 +46,7 @@ if(HPX_WITH_DATAPAR)
       replace_copy_datapar
       replace_datapar
       replace_if_datapar
+      scan_datapar
       search_datapar
       search_n_datapar
       transform_binary_datapar
@@ -56,6 +57,7 @@ if(HPX_WITH_DATAPAR)
       unique_datapar
       unique_copy_datapar
       vector_pack_traits_datapar
+      zip_iterator_datapar
   )
 endif()
 

@@ -854,7 +854,8 @@ the last cache (``hpx::threads::topology::get_cache_info``) if the whole
 loop's data fits it, else that of memory, whatever cores the loop runs on. The
 caches a core has to itself hold its share of the data only if the same core
 touched it last, so their rates are not used. A time given with
-``hpx::timed_task`` is used as it is.
+``hpx::timed_task`` is used as it is. ``hpx_tune`` measures these rates for a
+machine (see :ref:`hpx_tune_memory`).
 
 By default, ``task_size_chunk_size`` makes chunks of at least 2.5
 microseconds and gives each core 8 of them. Values given to its
@@ -891,8 +892,10 @@ another one):
    [hpx.task_size_chunk_size.fork_join.32]
    min_chunk_time_us = 0.8
 
-Without such an entry, the executor's loops use the default. These entries
-are not predefined, so on the command line (``--hpx:ini``) they need a ``!``
+Without such an entry, the executor's loops use the default. ``hpx_tune``
+measures these values, and the costs of a core and of starting the cores, for
+each executor and pool size of a machine (see :ref:`hpx_tune_chunk`). These
+entries are not predefined, so on the command line (``--hpx:ini``) they need a ``!``
 after the key, for instance
 ``--hpx:ini=hpx.task_size_chunk_size.fork_join.min_chunk_time_us!=0.5``.
 

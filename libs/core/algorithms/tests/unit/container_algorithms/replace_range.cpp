@@ -437,6 +437,67 @@ void replace_bad_alloc_test()
     test_replace_bad_alloc<std::forward_iterator_tag>();
 }
 
+////////////////////////////////////////////////////////////////////////////
+// The projection may yield a type other than the element type. The value
+// then compares with what the projection yields, as in std::ranges::replace.
+struct projected_item
+{
+    int id;
+    double weight;
+};
+
+std::vector<projected_item> make_projected_items()
+{
+    return {{1, 1.0}, {2, 2.0}, {3, 3.0}, {2, 4.0}, {5, 5.0}};
+}
+
+void test_replace_projection()
+{
+    projected_item const new_item{7, 7.0};
+    auto check_items = [](std::vector<projected_item> const& c) {
+        HPX_TEST_EQ(c[0].id, 1);
+        HPX_TEST_EQ(c[1].id, 7);
+        HPX_TEST_EQ(c[2].id, 3);
+        HPX_TEST_EQ(c[3].id, 7);
+        HPX_TEST_EQ(c[4].id, 5);
+    };
+
+    {
+        std::vector<projected_item> c = make_projected_items();
+        auto result = hpx::ranges::replace(
+            c.begin(), c.end(), 2, new_item, &projected_item::id);
+        HPX_TEST(result == c.end());
+        check_items(c);
+    }
+    {
+        std::vector<projected_item> c = make_projected_items();
+        auto result = hpx::ranges::replace(c, 2, new_item, &projected_item::id);
+        HPX_TEST(result == c.end());
+        check_items(c);
+    }
+    {
+        std::vector<projected_item> c = make_projected_items();
+        auto result = hpx::ranges::replace(hpx::execution::seq, c.begin(),
+            c.end(), 2, new_item, &projected_item::id);
+        HPX_TEST(result == c.end());
+        check_items(c);
+    }
+    {
+        std::vector<projected_item> c = make_projected_items();
+        auto result = hpx::ranges::replace(hpx::execution::par, c.begin(),
+            c.end(), 2, new_item, &projected_item::id);
+        HPX_TEST(result == c.end());
+        check_items(c);
+    }
+    {
+        std::vector<projected_item> c = make_projected_items();
+        auto result = hpx::ranges::replace(
+            hpx::execution::par, c, 2, new_item, &projected_item::id);
+        HPX_TEST(result == c.end());
+        check_items(c);
+    }
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -449,6 +510,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     replace_test();
     replace_exception_test();
     replace_bad_alloc_test();
+    test_replace_projection();
     return hpx::local::finalize();
 }
 

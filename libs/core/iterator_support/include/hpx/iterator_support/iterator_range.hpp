@@ -70,7 +70,9 @@ namespace hpx::util {
         size() const
             requires(std::sized_sentinel_for<Sentinel, Iterator>)
         {
-            return std::ranges::distance(_iterator, _sentinel);
+            // std::ranges::distance(_iterator, _sentinel) for a sized
+            // sentinel, but usable in device code
+            return _sentinel - _iterator;
         }
 
         [[nodiscard]] HPX_HOST_DEVICE constexpr bool empty() const

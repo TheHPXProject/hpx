@@ -37,7 +37,7 @@ namespace hpx::parallel::detail {
         static constexpr void invoke_default(std::size_t base_idx,
             ZipIterator it, std::size_t part_count, Token& tok, F&& f)
         {
-            util::loop_idx_n<ExPolicy>(base_idx, it, part_count, tok,
+            util::const_loop_idx_n<ExPolicy>(base_idx, it, part_count, tok,
                 [&f, &tok](auto t, std::size_t i) mutable -> void {
                     if (!hpx::invoke(f, hpx::get<0>(t), hpx::get<1>(t)))
                     {
@@ -99,7 +99,7 @@ namespace hpx::parallel::detail {
             ZipIterator it, std::size_t part_count, Token& tok, F&& f,
             Proj1&& proj1, Proj2&& proj2)
         {
-            util::loop_idx_n<ExPolicy>(base_idx, it, part_count, tok,
+            util::const_loop_idx_n<ExPolicy>(base_idx, it, part_count, tok,
                 [&f, &proj1, &proj2, &tok](
                     auto t, std::size_t i) mutable -> void {
                     if (!hpx::invoke(f, hpx::invoke(proj1, hpx::get<0>(t)),

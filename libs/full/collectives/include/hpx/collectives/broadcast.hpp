@@ -571,16 +571,21 @@ namespace hpx::collectives {
             auto const [run_gen, run_step] =
                 hierarchical_run_params(generation, num_generations);
 
-            std::decay_t<T> result = HPX_FORWARD(T, local_result);
-            for (std::size_t i = 0; i < communicators.size() - 1; ++i)
+            hpx::future<std::decay_t<T>> f =
+                broadcast_to(communicators.get(0), HPX_FORWARD(T, local_result),
+                    communicators.site(0), run_gen, run_step);
+            for (std::size_t i = 1; i < communicators.size(); ++i)
             {
-                result = broadcast_to(communicators.get(i), HPX_MOVE(result),
-                    communicators.site(i), run_gen, run_step)
-                             .get();
+                f = f.then(hpx::launch::async,
+                    [comm = communicators.get(i), site = communicators.site(i),
+                        run_gen,
+                        run_step](hpx::future<std::decay_t<T>>&& prev) {
+                        return broadcast_to(
+                            comm, prev.get(), site, run_gen, run_step);
+                    });
             }
 
-            return broadcast_to(communicators.back(), HPX_MOVE(result),
-                communicators.last_site(), run_gen, run_step);
+            return f;
         }
     }    // namespace detail
 
@@ -763,20 +768,21 @@ namespace hpx::collectives {
 
             if (communicators.size() > 1)
             {
-                T result = broadcast_from<T>(communicators.get(0),
-                    communicators.site(0), run_gen, run_step)
-                               .get();
+                hpx::future<T> f = broadcast_from<T>(communicators.get(0),
+                    communicators.site(0), run_gen, run_step);
 
-                for (std::size_t i = 1; i < communicators.size() - 1; ++i)
+                for (std::size_t i = 1; i < communicators.size(); ++i)
                 {
-                    result =
-                        broadcast_to(communicators.get(i), HPX_MOVE(result),
-                            communicators.site(i), run_gen, run_step)
-                            .get();
+                    f = f.then(hpx::launch::async,
+                        [comm = communicators.get(i),
+                            site = communicators.site(i), run_gen,
+                            run_step](hpx::future<T>&& prev) {
+                            return broadcast_to(
+                                comm, prev.get(), site, run_gen, run_step);
+                        });
                 }
 
-                return broadcast_to(communicators.back(), HPX_MOVE(result),
-                    communicators.last_site(), run_gen, run_step);
+                return f;
             }
 
             return broadcast_from<T>(communicators.back(),

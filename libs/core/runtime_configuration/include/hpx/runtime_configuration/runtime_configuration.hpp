@@ -18,6 +18,7 @@
 #include <hpx/runtime_configuration/runtime_mode.hpp>
 #include <hpx/runtime_configuration/static_factory_data.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -174,8 +175,10 @@ namespace hpx::util {
         ///               remain connected for normal operation.
         void tolerate_node_faults(bool const value) const
         {
-            tolerate_node_faults_value = value;
-            need_to_initialize_tolerate_node_faults = false;
+            tolerate_node_faults_.state.store(value ?
+                    tolerate_node_faults_state::enabled :
+                    tolerate_node_faults_state::disabled,
+                std::memory_order_release);
         }
 
     private:
@@ -223,8 +226,35 @@ namespace hpx::util {
         std::ptrdiff_t large_stacksize;
         std::ptrdiff_t huge_stacksize;
         bool need_to_call_pre_initialize;
-        mutable bool need_to_initialize_tolerate_node_faults;
-        mutable bool tolerate_node_faults_value;
+
+        // whether to tolerate node faults: read from the configuration on
+        // first use unless set before; set and read from any thread (the
+        // parcel layer reads it), so atomic, and copied with its value
+        struct tolerate_node_faults_state
+        {
+            static constexpr std::uint8_t unknown = 0;
+            static constexpr std::uint8_t disabled = 1;
+            static constexpr std::uint8_t enabled = 2;
+
+            tolerate_node_faults_state() = default;
+
+            tolerate_node_faults_state(
+                tolerate_node_faults_state const& rhs) noexcept
+              : state(rhs.state.load(std::memory_order_acquire))
+            {
+            }
+
+            tolerate_node_faults_state& operator=(
+                tolerate_node_faults_state const& rhs) noexcept
+            {
+                state.store(rhs.state.load(std::memory_order_acquire),
+                    std::memory_order_release);
+                return *this;
+            }
+
+            std::atomic<std::uint8_t> state{unknown};
+        };
+        mutable tolerate_node_faults_state tolerate_node_faults_;
 #if defined(__linux) || defined(linux) || defined(__linux__)
         char const* argv0;
 #endif

@@ -1,4 +1,5 @@
 # Copyright (c) 2017-2023 Hartmut Kaiser
+# Copyright (c) 2026 Shivansh Singh
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -7,6 +8,7 @@
 set(tests
     background_scheduler
     cross_pool_injection
+    default_scheduler_mode
     named_pool_executor
     resource_partitioner_info
     scheduler_binding_check
@@ -23,11 +25,13 @@ set(tests
     suspend_thread_external
     # suspend_thread_timed
     used_pus
+    worker_thread_num_pools
 )
 
 set(background_scheduler_PARAMETERS THREADS_PER_LOCALITY 2)
 
 set(cross_pool_injection_PARAMETERS THREADS_PER_LOCALITY -1 TIMEOUT 300)
+set(default_scheduler_mode_PARAMETERS THREADS_PER_LOCALITY 2)
 set(scheduler_binding_check_PARAMETERS THREADS_PER_LOCALITY -1)
 
 set(named_pool_executor_PARAMETERS THREADS_PER_LOCALITY 4)
@@ -39,6 +43,8 @@ set(scheduler_priority_check_PARAMETERS THREADS_PER_LOCALITY -1)
 # the default pool and two workers of the pool "work"
 set(shutdown_left_work_PARAMETERS THREADS_PER_LOCALITY 3)
 set(shutdown_suspended_pus_PARAMETERS THREADS_PER_LOCALITY 4)
+# the default pool (offset 0) and the other workers in the pool "custom"
+set(worker_thread_num_pools_PARAMETERS THREADS_PER_LOCALITY 2)
 
 if(CMAKE_SYSTEM_NAME MATCHES "Linux")
   set(additional_parameters "--hpx:ini=hpx.stacks.use_guard_pages=0")

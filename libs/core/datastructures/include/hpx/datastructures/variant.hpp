@@ -10,7 +10,9 @@
 
 #if defined(HPX_HAVE_CXX17_COPY_ELISION)
 #include <hpx/datastructures/variant_helper.hpp>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <variant>
+#endif
 
 namespace hpx {
 

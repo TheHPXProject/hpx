@@ -1,4 +1,5 @@
-//  Copyright (c) 2019-2025 Hartmut Kaiser
+//  Copyright (c) 2019-2026 Hartmut Kaiser
+//  Copyright (c) 2026 Anshuman Agrawal
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -563,16 +564,18 @@ namespace hpx::collectives {
         return detail::hierarchical_scan<arg_type>(
             operation, communicators, HPX_FORWARD(T, local_result), this_site,
             generation, root_site,
-            [&op](std::vector<arg_type>&& gathered) {
-                return detail::make_exclusive_scan_results(
-                    HPX_MOVE(gathered), HPX_FORWARD(F, op));
+            [](std::vector<arg_type>&& gathered, auto&& scan_op) {
+                return detail::make_exclusive_scan_results(HPX_MOVE(gathered),
+                    HPX_FORWARD(decltype(scan_op), scan_op));
             },
-            [&op](communicator const& comm, T&& result,
-                this_site_arg const flat_site, generation_arg const flat_gen) {
+            [](communicator const& comm, T&& result,
+                this_site_arg const flat_site, generation_arg const flat_gen,
+                auto&& scan_op) {
                 return detail::exclusive_scan(comm, HPX_FORWARD(T, result),
-                    HPX_FORWARD(F, op), flat_site, flat_gen,
-                    detail::generation_mode::double_step);
-            });
+                    HPX_FORWARD(decltype(scan_op), scan_op), flat_site,
+                    flat_gen, detail::generation_mode::double_step);
+            },
+            HPX_FORWARD(F, op));
     }
 
     HPX_CXX_EXPORT template <typename T, typename F>
@@ -766,16 +769,21 @@ namespace hpx::collectives {
         return detail::hierarchical_scan<arg_type>(
             operation, communicators, HPX_FORWARD(T, local_result), this_site,
             generation, root_site,
-            [&init, &op](std::vector<arg_type>&& gathered) {
+            [](std::vector<arg_type>&& gathered, auto&& scan_init,
+                auto&& scan_op) {
                 return detail::make_exclusive_scan_results(HPX_MOVE(gathered),
-                    HPX_FORWARD(Init, init), HPX_FORWARD(F, op));
+                    HPX_FORWARD(decltype(scan_init), scan_init),
+                    HPX_FORWARD(decltype(scan_op), scan_op));
             },
-            [&init, &op](communicator const& comm, T&& result,
-                this_site_arg const flat_site, generation_arg const flat_gen) {
+            [](communicator const& comm, T&& result,
+                this_site_arg const flat_site, generation_arg const flat_gen,
+                auto&& scan_init, auto&& scan_op) {
                 return detail::exclusive_scan(comm, HPX_FORWARD(T, result),
-                    HPX_FORWARD(Init, init), HPX_FORWARD(F, op), flat_site,
+                    HPX_FORWARD(decltype(scan_init), scan_init),
+                    HPX_FORWARD(decltype(scan_op), scan_op), flat_site,
                     flat_gen, detail::generation_mode::double_step);
-            });
+            },
+            HPX_FORWARD(Init, init), HPX_FORWARD(F, op));
     }
 
     HPX_CXX_EXPORT template <typename T, typename Init, typename F>

@@ -623,19 +623,25 @@ namespace hpx::collectives {
                 hierarchical_run_params(generation, num_generations);
 
             using value_type = std::decay_t<T>;
-            uniform_rows<value_type> result(HPX_FORWARD(T, local_result));
-            for (std::size_t i = communicators.size() - 1; i != 0; --i)
+            std::size_t const last = communicators.size() - 1;
+            hpx::future<uniform_rows<value_type>> f =
+                gather_here_impl<uniform_rows<value_type>>(
+                    communicators.get(last),
+                    uniform_rows<value_type>(HPX_FORWARD(T, local_result)),
+                    communicators.site(last), run_gen, run_step);
+            for (std::size_t i = last; i != 0; --i)
             {
-                result = gather_here_impl<uniform_rows<value_type>>(
-                    communicators.get(i), HPX_MOVE(result),
-                    communicators.site(i), run_gen, run_step)
-                             .get();
+                f = f.then(hpx::launch::async,
+                    [comm = communicators.get(i - 1),
+                        site = communicators.site(i - 1), run_gen, run_step](
+                        hpx::future<uniform_rows<value_type>>&& prev) {
+                        return gather_here_impl<uniform_rows<value_type>>(
+                            comm, prev.get(), site, run_gen, run_step);
+                    });
             }
 
             return hpx::make_future<std::vector<value_type>>(
-                gather_here_impl<uniform_rows<value_type>>(communicators.get(0),
-                    HPX_MOVE(result), communicators.site(0), run_gen, run_step),
-                [](uniform_rows<value_type>&& data) {
+                HPX_MOVE(f), [](uniform_rows<value_type>&& data) {
                     return HPX_MOVE(data).unwrap_values();
                 });
         }
@@ -825,17 +831,37 @@ namespace hpx::collectives {
                 hierarchical_run_params(generation, num_generations);
 
             using value_type = std::decay_t<T>;
-            uniform_rows<value_type> data(HPX_FORWARD(T, local_result));
-            for (std::size_t i = communicators.size() - 1; i != 0; --i)
+            if (communicators.size() == 1)
             {
-                data = gather_here_impl<uniform_rows<value_type>>(
-                    communicators.get(i), HPX_MOVE(data), communicators.site(i),
-                    run_gen, run_step)
-                           .get();
+                return gather_there(communicators.get(0),
+                    uniform_rows<value_type>(HPX_FORWARD(T, local_result)),
+                    communicators.site(0), run_gen, run_step);
             }
 
-            return gather_there(communicators.get(0), HPX_MOVE(data),
-                communicators.site(0), run_gen, run_step);
+            std::size_t const last = communicators.size() - 1;
+            hpx::future<uniform_rows<value_type>> f =
+                gather_here_impl<uniform_rows<value_type>>(
+                    communicators.get(last),
+                    uniform_rows<value_type>(HPX_FORWARD(T, local_result)),
+                    communicators.site(last), run_gen, run_step);
+            for (std::size_t i = last - 1; i != 0; --i)
+            {
+                f = f.then(hpx::launch::async,
+                    [comm = communicators.get(i), site = communicators.site(i),
+                        run_gen, run_step](
+                        hpx::future<uniform_rows<value_type>>&& prev) {
+                        return gather_here_impl<uniform_rows<value_type>>(
+                            comm, prev.get(), site, run_gen, run_step);
+                    });
+            }
+
+            return f.then(hpx::launch::async,
+                [comm = communicators.get(0), site = communicators.site(0),
+                    run_gen,
+                    run_step](hpx::future<uniform_rows<value_type>>&& prev) {
+                    return gather_there(
+                        comm, prev.get(), site, run_gen, run_step);
+                });
         }
     }    // namespace detail
 

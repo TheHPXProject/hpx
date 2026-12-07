@@ -549,25 +549,32 @@ namespace hpx::collectives {
         {
             // reduce phase advances each communicator by one (the broadcast
             // phase consumes 2k), so pass single_step.
-            arg_type reduced = detail::reduce_here(communicators,
+            return detail::reduce_here(communicators,
                 HPX_FORWARD(T, local_result), HPX_FORWARD(F, op), this_site,
                 reduce_gen, detail::generation_mode::single_step)
-                                   .get();
-
-            // broadcast phase advances each communicator by one (the reduce
-            // phase already consumed 2k-1), so pass single_step.
-            return detail::broadcast_to(communicators, HPX_MOVE(reduced),
-                this_site, broadcast_gen, detail::generation_mode::single_step);
+                .then(hpx::launch::async,
+                    [communicators, this_site, broadcast_gen](
+                        hpx::future<arg_type>&& prev) {
+                        // broadcast phase advances each communicator by one
+                        // (the reduce phase already consumed 2k-1).
+                        return detail::broadcast_to(communicators, prev.get(),
+                            this_site, broadcast_gen,
+                            detail::generation_mode::single_step);
+                    });
         }
         else
         {
-            detail::reduce_there(communicators, HPX_FORWARD(T, local_result),
-                HPX_FORWARD(F, op), this_site, reduce_gen,
-                detail::generation_mode::single_step)
-                .get();
-
-            return detail::broadcast_from<arg_type>(communicators, this_site,
-                broadcast_gen, detail::generation_mode::single_step);
+            return detail::reduce_there(communicators,
+                HPX_FORWARD(T, local_result), HPX_FORWARD(F, op), this_site,
+                reduce_gen, detail::generation_mode::single_step)
+                .then(hpx::launch::async,
+                    [communicators, this_site, broadcast_gen](
+                        hpx::future<void>&& prev) {
+                        prev.get();
+                        return detail::broadcast_from<arg_type>(communicators,
+                            this_site, broadcast_gen,
+                            detail::generation_mode::single_step);
+                    });
         }
     }
 

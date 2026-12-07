@@ -105,6 +105,27 @@ void test_find_if_not()
     test_find_if_not_async(par(task), IteratorTag());
 }
 
+// The predicate takes the projected type, not the element type (#8156)
+struct projected_item
+{
+    int value;
+};
+
+void test_find_if_not_projection()
+{
+    std::vector<projected_item> c{{1}, {2}, {3}, {2}};
+    auto pred = [](int v) { return v != 2; };
+    auto proj = &projected_item::value;
+
+    HPX_TEST(hpx::ranges::find_if_not(c.begin(), c.end(), pred, proj) ==
+        c.begin() + 1);
+    HPX_TEST(hpx::ranges::find_if_not(c, pred, proj) == c.begin() + 1);
+    HPX_TEST(hpx::ranges::find_if_not(hpx::execution::par, c.begin(), c.end(),
+                 pred, proj) == c.begin() + 1);
+    HPX_TEST(hpx::ranges::find_if_not(hpx::execution::par, c, pred, proj) ==
+        c.begin() + 1);
+}
+
 void find_if_not_test()
 {
     test_find_if_not<std::random_access_iterator_tag>();
@@ -120,6 +141,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     gen.seed(seed);
 
     find_if_not_test();
+    test_find_if_not_projection();
     return hpx::local::finalize();
 }
 
