@@ -15,10 +15,12 @@
 #include <hpx/errors/error.hpp>
 #include <hpx/errors/exception_fwd.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

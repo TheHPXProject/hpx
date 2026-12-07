@@ -12,8 +12,10 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 // clang-format off
 #if defined(__clang__)
@@ -94,7 +96,7 @@ namespace hpx::traits {
         HPX_CXX_CORE_EXPORT template <typename T, typename U>
         struct is_paren_constructible;
 
-        HPX_CXX_CORE_EXPORT template <typename T, std::size_t... I>
+        template <typename T, std::size_t... I>
         struct is_paren_constructible<T, std::index_sequence<I...>>
           : std::is_constructible<T, decltype(_wildcard<I>)...>
         {

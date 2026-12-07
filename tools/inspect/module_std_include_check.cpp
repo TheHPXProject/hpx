@@ -26,8 +26,15 @@ namespace {
     // Modules are added here as their include guards are implemented.
     constexpr char const* const converted_modules[] = {
         "assertion",
+        "checkpoint_base",
+        "datastructures",
+        "errors",
+        "hashing",
+        "logging",
+        "memory",
         "preprocessor",
         "properties",
+        "serialization",
         "tag_invoke",
         "type_support",
     };

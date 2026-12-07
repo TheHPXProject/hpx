@@ -15,8 +15,10 @@
 #include <hpx/serialization/serialize.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <unordered_map>
 #include <utility>
+#endif
 
 namespace hpx::serialization {
 
