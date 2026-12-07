@@ -393,47 +393,70 @@ if(HPX_WITH_DATAPAR_ARCH)
     endif()
     if(_datapar_arch_wider)
       include(CheckCXXSourceCompiles)
-      # the flags of the build type too (CMAKE_CXX_FLAGS_RELEASE, ...)
-      set(_datapar_arch_build_flags "${CMAKE_CXX_FLAGS}")
-      if(CMAKE_BUILD_TYPE)
-        string(TOUPPER "${CMAKE_BUILD_TYPE}" _datapar_arch_build_type)
-        string(APPEND _datapar_arch_build_flags
-               " ${CMAKE_CXX_FLAGS_${_datapar_arch_build_type}}"
-        )
+      # each configuration the build may use: those of a multi-configuration
+      # generator (Visual Studio, Ninja Multi-Config), chosen at build time,
+      # else the build type
+      get_property(
+        _datapar_arch_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG
+      )
+      if(_datapar_arch_multi_config)
+        set(_datapar_arch_configurations ${CMAKE_CONFIGURATION_TYPES})
+      elseif(CMAKE_BUILD_TYPE)
+        set(_datapar_arch_configurations ${CMAKE_BUILD_TYPE})
+      else()
+        set(_datapar_arch_configurations "")
       endif()
-      # the result is cached, one variable for each instruction set and set of
-      # flags
-      string(MD5 _datapar_arch_flags_hash
-                 "${_datapar_arch_build_flags} ${_datapar_arch_flags_string}"
-      )
-      string(SUBSTRING "${_datapar_arch_flags_hash}" 0 8
-                       _datapar_arch_flags_hash
-      )
-      string(MAKE_C_IDENTIFIER "${_datapar_arch}" _datapar_arch_id)
-      set(_datapar_arch_check
-          HPX_DATAPAR_ARCH_${_datapar_arch_id}_${_datapar_arch_flags_hash}_NOT_WIDER
-      )
-      # the check compiles with the flags of the build type in place of those of
-      # its default configuration
+      if(NOT _datapar_arch_configurations)
+        # (one check with CMAKE_CXX_FLAGS alone)
+        set(_datapar_arch_configurations "-")
+      endif()
       set(_datapar_arch_try_configuration "${CMAKE_TRY_COMPILE_CONFIGURATION}")
-      if(CMAKE_BUILD_TYPE)
-        set(CMAKE_TRY_COMPILE_CONFIGURATION "${CMAKE_BUILD_TYPE}")
-      endif()
-      set(CMAKE_REQUIRED_FLAGS "${_datapar_arch_flags_string}")
-      check_cxx_source_compiles(
-        "#if ${_datapar_arch_wider}
+      foreach(_datapar_arch_configuration ${_datapar_arch_configurations})
+        # the flags of the configuration too (CMAKE_CXX_FLAGS_RELEASE, ...)
+        set(_datapar_arch_build_flags "${CMAKE_CXX_FLAGS}")
+        if(NOT _datapar_arch_configuration STREQUAL "-")
+          string(TOUPPER "${_datapar_arch_configuration}"
+                         _datapar_arch_build_type
+          )
+          string(APPEND _datapar_arch_build_flags
+                 " ${CMAKE_CXX_FLAGS_${_datapar_arch_build_type}}"
+          )
+        endif()
+        # the result is cached, one variable for each instruction set and set of
+        # flags
+        string(MD5 _datapar_arch_flags_hash
+                   "${_datapar_arch_build_flags} ${_datapar_arch_flags_string}"
+        )
+        string(SUBSTRING "${_datapar_arch_flags_hash}" 0 8
+                         _datapar_arch_flags_hash
+        )
+        string(MAKE_C_IDENTIFIER "${_datapar_arch}" _datapar_arch_id)
+        set(_datapar_arch_check
+            HPX_DATAPAR_ARCH_${_datapar_arch_id}_${_datapar_arch_flags_hash}_NOT_WIDER
+        )
+        # the check compiles with the flags of the configuration in place of
+        # those of its default one
+        if(NOT _datapar_arch_configuration STREQUAL "-")
+          set(CMAKE_TRY_COMPILE_CONFIGURATION "${_datapar_arch_configuration}")
+        endif()
+        set(CMAKE_REQUIRED_FLAGS "${_datapar_arch_flags_string}")
+        check_cxx_source_compiles(
+          "#if ${_datapar_arch_wider}
 #error wider instruction set
 #endif
 int main() { return 0; }"
-        ${_datapar_arch_check}
-      )
-      unset(CMAKE_REQUIRED_FLAGS)
-      set(CMAKE_TRY_COMPILE_CONFIGURATION "${_datapar_arch_try_configuration}")
-      if(NOT ${_datapar_arch_check})
-        hpx_error(
-          "HPX_WITH_DATAPAR_ARCH=${_datapar_arch}: the compiler flags (${_datapar_arch_build_flags}) enable a wider instruction set, remove those flags or choose the instruction set they enable"
+          ${_datapar_arch_check}
         )
-      endif()
+        unset(CMAKE_REQUIRED_FLAGS)
+        set(CMAKE_TRY_COMPILE_CONFIGURATION
+            "${_datapar_arch_try_configuration}"
+        )
+        if(NOT ${_datapar_arch_check})
+          hpx_error(
+            "HPX_WITH_DATAPAR_ARCH=${_datapar_arch}: the compiler flags (${_datapar_arch_build_flags}) enable a wider instruction set, remove those flags or choose the instruction set they enable"
+          )
+        endif()
+      endforeach()
     endif()
   endif()
 

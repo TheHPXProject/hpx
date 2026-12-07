@@ -413,9 +413,11 @@ static_assert(pred_applies<counting_equal>);
 static_assert(!pred_applies<scalar_equal>);
 static_assert(!pred_applies<std::equal_to<long>>);
 
-// the packs of the number of lanes the policy asks for
+// the packs of the number of lanes the policy asks for (SVE gives the
+// native pack for any requested number)
 static_assert(pred_applies<native_equal>);
-static_assert(lanes == 2 ||
+static_assert(std::is_same_v<hpx::parallel::traits::vector_pack_type_t<int>,
+                  hpx::parallel::traits::vector_pack_type_t<int, 2>> ||
     !pred_applies<native_equal, hpx::identity, hpx::identity,
         hpx::execution::fixed_size_simd_policy<2>>);
 static_assert(pred_applies<std::equal_to<>, hpx::identity, hpx::identity,

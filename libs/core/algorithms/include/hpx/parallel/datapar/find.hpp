@@ -372,8 +372,10 @@ namespace hpx::parallel::detail {
                     ++idx;
                     bool local_cancelled = false;
                     util::cancellation_token<> local_tok;
-                    util::const_loop_n<hpx::execution::simd_policy>(begin, diff,
-                        local_tok,
+                    // (the packs of the policy's lane count, the ones
+                    // datapar_zip_predicate_applies checked the predicate
+                    // with)
+                    util::const_loop_n<ExPolicy>(begin, diff, local_tok,
                         [&op, &proj1, &proj2, &local_cancelled](
                             auto t) -> void {
                             if (!local_cancelled)
