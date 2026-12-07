@@ -15,10 +15,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <iosfwd>
 #include <string_view>
 #include <utility>
+#endif
 
 namespace hpx::threads {
 
