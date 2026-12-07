@@ -368,7 +368,6 @@ void closed_one_element_channel_pending_set()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-///////////////////////////////////////////////////////////////////////////////
 // A continuation that runs inline (hpx::launch::sync) when a channel makes a
 // future ready may use the channel again: the channel's lock is released
 // before. These used to deadlock.
@@ -488,10 +487,85 @@ void receive_buffer_close_while_storing()
     }
 }
 
+// one_element_channel: get makes room for a pending set whose value can't be
+// stored (its move assignment throws). The popped value is not lost, the set
+// fails with the exception instead of staying pending, and its continuation
+// may use the channel.
+struct throwing_move_assignment
+{
+    // throw from the next move assignment
+    static std::atomic<bool> armed;
+
+    throwing_move_assignment() = default;
+    explicit throwing_move_assignment(int v) noexcept
+      : value(v)
+    {
+    }
+
+    throwing_move_assignment(throwing_move_assignment const&) = default;
+    throwing_move_assignment(throwing_move_assignment&&) = default;
+    throwing_move_assignment& operator=(
+        throwing_move_assignment const&) = default;
+
+    throwing_move_assignment& operator=(throwing_move_assignment&& rhs)
+    {
+        if (armed.exchange(false))
+        {
+            throw std::runtime_error("move assignment failed");
+        }
+        value = rhs.value;
+        return *this;
+    }
+
+    int value = 0;
+};
+
+std::atomic<bool> throwing_move_assignment::armed(false);
+
+void one_element_channel_get_fails_pending_set()
+{
+    using value_type = throwing_move_assignment;
+
+    hpx::lcos::local::one_element_channel<value_type> c;
+    c.set(value_type(1));
+
+    bool failed = false;
+    hpx::future<void> next;
+    hpx::future<void> f =
+        c.set(hpx::launch::async, value_type(2))
+            .then(hpx::launch::sync, [&](hpx::future<void>&& done) {
+                try
+                {
+                    done.get();
+                }
+                catch (std::runtime_error const&)
+                {
+                    failed = true;
+                }
+                // the value of the failed set was not stored, the slot is
+                // empty again
+                next = c.set(hpx::launch::async, value_type(3));
+            });
+
+    value_type::armed = true;
+    HPX_TEST_EQ(c.get(hpx::launch::sync).value, 1);
+    HPX_TEST(!value_type::armed);
+
+    HPX_TEST(f.wait_for(std::chrono::seconds(10)) == hpx::future_status::ready);
+    f.get();
+    HPX_TEST(failed);
+
+    HPX_TEST(
+        next.wait_for(std::chrono::seconds(10)) == hpx::future_status::ready);
+    next.get();
+    HPX_TEST_EQ(c.get(hpx::launch::sync).value, 3);
+}
+
 void channel_reentry()
 {
     one_element_channel_set_reenters_get();
     one_element_channel_get_reenters_set();
+    one_element_channel_get_fails_pending_set();
     close_reenters_get<hpx::lcos::local::one_element_channel<int>>();
     close_reenters_get<hpx::lcos::local::channel<int>>();
 }

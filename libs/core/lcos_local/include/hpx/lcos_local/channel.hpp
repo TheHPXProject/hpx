@@ -393,15 +393,31 @@ namespace hpx::lcos::local {
                 T val = get();
                 if (push_active_)
                 {
-                    // the pending push takes the place of the value; it
-                    // stays pending (and is reached by cancel) if storing
-                    // the value throws
-                    set(HPX_MOVE(pushed_));
+                    // the pending push takes the place of the value. If
+                    // storing it throws, the slot stays empty and the push
+                    // fails with the exception; the popped value is
+                    // returned either way
+                    std::exception_ptr ep;
+                    try
+                    {
+                        set(HPX_MOVE(pushed_));
+                    }
+                    catch (...)
+                    {
+                        ep = std::current_exception();
+                    }
                     push_active_ = false;
                     hpx::promise<void> p = HPX_MOVE(push_);
                     l.unlock();
 
-                    p.set_value();
+                    if (ep)
+                    {
+                        p.set_exception(HPX_MOVE(ep));
+                    }
+                    else
+                    {
+                        p.set_value();
+                    }
                 }
                 return hpx::make_ready_future(HPX_MOVE(val));
             }
@@ -440,6 +456,7 @@ namespace hpx::lcos::local {
             bool pop_active_;
         };
 
+        ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT template <typename T>
         class one_element_channel : public channel_impl_base<T>
         {
