@@ -21,12 +21,14 @@
 #include <hpx/modules/memory.hpp>
 #include <hpx/modules/threading_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <type_traits>
 #include <utility>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::lcos::detail {

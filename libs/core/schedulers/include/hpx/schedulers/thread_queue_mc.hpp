@@ -22,9 +22,10 @@
 #include <hpx/modules/timing.hpp>
 #endif
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <exception>
 #include <functional>
 #include <list>
@@ -32,6 +33,7 @@
 #include <mutex>
 #include <string>
 #include <utility>
+#endif
 
 //#define DEBUG_QUEUE_EXTRA 1
 

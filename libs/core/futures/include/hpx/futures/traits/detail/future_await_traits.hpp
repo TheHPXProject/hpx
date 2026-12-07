@@ -17,16 +17,20 @@
 #include <hpx/modules/memory.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <atomic>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <exception>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 #if defined(__has_include)
 #if __has_include(<coroutine>)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <coroutine>
+#endif
 #elif __has_include(<experimental/coroutine>)
 #include <experimental/coroutine>
 #endif

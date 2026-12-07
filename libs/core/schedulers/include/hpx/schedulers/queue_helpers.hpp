@@ -16,11 +16,13 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/schedulers/deadlock_detection.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::threads::policies::detail {
