@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx { namespace ranges {
     // clang-format off
@@ -202,10 +204,12 @@ namespace hpx { namespace ranges {
 #include <hpx/parallel/algorithms/shift_right.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::ranges {
 
