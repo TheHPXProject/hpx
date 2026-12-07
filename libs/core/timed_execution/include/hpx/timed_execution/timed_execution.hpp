@@ -15,8 +15,10 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/timed_execution/timed_execution_fwd.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::execution::detail {
