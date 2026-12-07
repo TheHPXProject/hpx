@@ -14,11 +14,13 @@
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/synchronization.hpp>
 
-#include <atomic>
 #include <cstdlib>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <string>
 #include <thread>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

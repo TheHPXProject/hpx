@@ -11,10 +11,12 @@
 #include <hpx/modules/program_options.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::util {
 
