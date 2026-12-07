@@ -152,12 +152,16 @@ void test_binpacking_single()
 
     HPX_TEST_EQ(before + 1, after);
 
-    // Make the second locality two instances heavier than the first.
-    auto const extra_targets = hpx::new_<test_server[]>(localities[1], 2).get();
+    if (localities.size() > 1)
+    {
+        // Make the second locality two instances heavier than the first.
+        auto const extra_targets =
+            hpx::new_<test_server[]>(localities[1], 2).get();
 
-    auto const bulk_targets =
-        hpx::new_<test_server[]>(hpx::binpacked(localities), 1).get();
-    HPX_TEST_EQ(bulk_targets.size(), std::size_t{1});
+        auto const bulk_targets =
+            hpx::new_<test_server[]>(hpx::binpacked(localities), 1).get();
+        HPX_TEST_EQ(bulk_targets.size(), std::size_t{1});
+    }
 }
 
 int main()
