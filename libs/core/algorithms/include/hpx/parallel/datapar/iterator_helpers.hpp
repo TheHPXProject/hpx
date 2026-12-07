@@ -208,6 +208,42 @@ namespace hpx::parallel::util::detail {
         return traits::vector_pack_load<V, T>::unaligned(data);
     }
 
+    // Makes a pack of the values of the elements from it on, for iterators
+    // the loops can't load whole packs from: counting iterators (see
+    // hpx::traits::counting_iterator_traits) give the lane indices times the
+    // stride plus the first value, the others are read element by element.
+    HPX_CXX_CORE_EXPORT template <typename V, typename Iter>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr V make_vector_pack_from(
+        Iter const& it)
+    {
+        using value_type = std::iter_value_t<Iter>;
+
+        if constexpr (hpx::traits::is_counting_iterator_v<Iter>)
+        {
+            V const first(static_cast<value_type>(*it));
+            if constexpr (hpx::traits::counting_iterator_has_unit_stride_v<
+                              Iter>)
+            {
+                return traits::vector_pack_iota<V>() + first;
+            }
+            else
+            {
+                return traits::vector_pack_iota<V>() *
+                    V(hpx::traits::counting_iterator_stride(it)) +
+                    first;
+            }
+        }
+        else
+        {
+            Iter it1 = it;
+            return make_vector_pack<V, value_type>([&](std::size_t) {
+                value_type value = *it1;
+                ++it1;
+                return value;
+            });
+        }
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Iter, std::size_t N,
         bool IsConst = false, typename Enable = void>
@@ -287,13 +323,7 @@ namespace hpx::parallel::util::detail {
         {
             constexpr auto size = traits::vector_pack_size_v<V>;
 
-            Iter it1 = it;
-
-            V tmp = make_vector_pack<V, value_type>([&](std::size_t) {
-                value_type value = *it1;
-                ++it1;
-                return value;
-            });
+            V tmp = make_vector_pack_from<V>(it);
 
             if constexpr (IsConst)
             {
@@ -462,13 +492,7 @@ namespace hpx::parallel::util::detail {
         {
             constexpr auto size = traits::vector_pack_size_v<V>;
 
-            Iter it1 = it;
-
-            V tmp = make_vector_pack<V, value_type>([&](std::size_t) {
-                value_type value = *it1;
-                ++it1;
-                return value;
-            });
+            V tmp = make_vector_pack_from<V>(it);
 
             HPX_INVOKE(f, tmp);
 
