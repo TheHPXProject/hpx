@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
 
@@ -181,12 +183,14 @@ namespace hpx {
 #include <hpx/parallel/util/partitioner_with_cleanup.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 

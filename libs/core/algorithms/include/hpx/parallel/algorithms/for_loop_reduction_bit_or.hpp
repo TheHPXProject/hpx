@@ -14,7 +14,9 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/parallel/algorithms/for_loop_reduction.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
+#endif
 
 namespace hpx::experimental {
 
