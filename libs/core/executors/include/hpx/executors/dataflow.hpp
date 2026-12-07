@@ -24,11 +24,13 @@
 #include <hpx/modules/threading_base.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <functional>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // forward declare the type we will get function annotations from

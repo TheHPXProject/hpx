@@ -14,11 +14,15 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/threading_base.hpp>
 
+#include <hpx/config.hpp>
 #include <cstddef>
 #include <cstdint>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
 //#define GUIDED_POOL_EXECUTOR_FAKE_NOOP
 

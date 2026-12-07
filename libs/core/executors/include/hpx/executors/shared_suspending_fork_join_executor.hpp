@@ -13,7 +13,9 @@
 #include <hpx/executors/suspending_fork_join_executor.hpp>
 #include <hpx/modules/execution.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 namespace hpx::execution::experimental {
 

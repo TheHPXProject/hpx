@@ -14,8 +14,10 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/likwid.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <utility>
+#endif
 
 namespace hpx::execution::experimental {
 
