@@ -9,10 +9,14 @@
 
 #include <hpx/config.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#endif
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <utility>
+#endif
 
 namespace hpx::string_util {
 

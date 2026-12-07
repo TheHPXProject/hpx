@@ -14,11 +14,15 @@
 #include <hpx/plugin/config/defines.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#endif
 #include <cctype>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <string>
 #include <utility>
+#endif
 
 ////////////////////////////////////////////////////////////////////////////////
 #define HPX_PLUGIN_NAME_2(name1, name2)                                        \

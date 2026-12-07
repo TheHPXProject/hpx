@@ -26,6 +26,7 @@ namespace {
     // Modules are added here as their include guards are implemented.
     constexpr char const* const converted_modules[] = {
         "allocator_support",
+        "asio",
         "assertion",
         "cache",
         "checkpoint_base",
@@ -39,14 +40,17 @@ namespace {
         "functional",
         "hardware",
         "hashing",
+        "iterator_support",
         "itt_notify",
         "likwid",
         "lock_registration",
         "logging",
         "memory",
+        "plugin",
         "preprocessor",
         "properties",
         "serialization",
+        "string_util",
         "tag_invoke",
         "testing",
         "thread_support",
@@ -54,6 +58,7 @@ namespace {
         "tracing",
         "tracy",
         "type_support",
+        "util",
     };
 
     struct std_header
