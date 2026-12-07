@@ -39,8 +39,8 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
   hpx_option(
     HPX_WITH_Eve_TAG
     STRING
-    "Eve repository tag or branch (default: a commit of main, EVE has no release with the NTTP widths HPX uses)"
-    "9a80718aa2beaf4a9e5008967d61cf5e60d3afe9"
+    "Eve repository tag or branch (default: main, EVE has no release with the NTTP widths HPX uses)"
+    "main"
     CATEGORY "Build Targets"
     ADVANCED
   )
