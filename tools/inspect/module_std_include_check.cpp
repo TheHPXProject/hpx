@@ -51,6 +51,7 @@ namespace {
         "plugin",
         "prefix",
         "preprocessor",
+        "process_local",
         "program_options",
         "properties",
         "serialization",

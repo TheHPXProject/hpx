@@ -17,7 +17,9 @@
 #include <hpx/process_local/posix/initializers/initializer_base.hpp>
 
 #include <cerrno>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 #include <unistd.h>
 
 namespace hpx::process::posix::initializers {

@@ -23,10 +23,14 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <array>
+#endif
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <system_error>
+#endif
 
 namespace hpx::process::posix::initializers {
 
