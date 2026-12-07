@@ -39,12 +39,12 @@ jobs:
               -DHPX_WITH_CHECK_MODULE_DEPENDENCIES=On \
               -DHPX_WITH_GCC_VERSION_CHECK=OFF \
               -DHPX_WITH_CXX_STANDARD=20 \
-              -DCMAKE_CXX_FLAGS=-march=armv8-a+sve \
               -DBOOST_ROOT=/opt/install/boost/release/boost \
               -DHWLOC_ROOT=/opt/install/hwloc \
               -DHPX_WITH_GENERIC_CONTEXT_COROUTINES=On \
               -DHPX_WITH_DATAPAR_BACKEND=SVE \
-              -DSVE_ROOT=/opt/install/sve/release/sve
+              -DHPX_WITH_FETCH_SVE=ON \
+              -DHPX_WITH_DATAPAR_ARCH=SVE512
     - name: Build
       shell: bash
       run: |
