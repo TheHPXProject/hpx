@@ -644,6 +644,59 @@ void test_wait_for_either_of_two_deferred_futures()
     HPX_TEST_EQ(hpx::get<0>(t).get(), 42);
 }
 
+void test_when_any_empty()
+{
+    using result_type = hpx::when_any_result<std::vector<hpx::future<int>>>;
+
+    {
+        std::vector<hpx::future<int>> futures;
+
+        hpx::future<result_type> r = hpx::when_any(futures);
+        HPX_TEST(r.is_ready());
+
+        result_type raw = r.get();
+        HPX_TEST_EQ(raw.index, result_type::index_error());
+        HPX_TEST(raw.futures.empty());
+    }
+
+    {
+        std::vector<hpx::future<int>> futures;
+
+        hpx::future<result_type> r =
+            hpx::when_any(futures.begin(), futures.end());
+        HPX_TEST(r.is_ready());
+
+        result_type raw = r.get();
+        HPX_TEST_EQ(raw.index, result_type::index_error());
+        HPX_TEST(raw.futures.empty());
+    }
+
+    {
+        std::vector<hpx::future<int>> futures;
+
+        hpx::future<result_type> r = hpx::when_any_n(futures.begin(), 0);
+        HPX_TEST(r.is_ready());
+
+        result_type raw = r.get();
+        HPX_TEST_EQ(raw.index, result_type::index_error());
+        HPX_TEST(raw.futures.empty());
+    }
+
+    {
+        using shared_result_type =
+            hpx::when_any_result<std::vector<hpx::shared_future<int>>>;
+
+        std::vector<hpx::shared_future<int>> futures;
+
+        hpx::future<shared_result_type> r = hpx::when_any(futures);
+        HPX_TEST(r.is_ready());
+
+        shared_result_type raw = r.get();
+        HPX_TEST_EQ(raw.index, shared_result_type::index_error());
+        HPX_TEST(raw.futures.empty());
+    }
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 using hpx::program_options::options_description;
 using hpx::program_options::variables_map;
@@ -675,6 +728,7 @@ int hpx_main(variables_map&)
         //         test_wait_for_any_from_range();
         test_wait_for_either_of_two_late_futures();
         test_wait_for_either_of_two_deferred_futures();
+        test_when_any_empty();
     }
 
     hpx::local::finalize();

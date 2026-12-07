@@ -48,6 +48,20 @@ void test_wait_for_either_of_two_futures_list()
     HPX_TEST_EQ(t.front().get(), 42);
 }
 
+void test_when_any_empty_array()
+{
+    using result_type = hpx::when_any_result<std::array<hpx::future<int>, 0>>;
+
+    std::array<hpx::future<int>, 0> futures;
+
+    hpx::future<result_type> r = hpx::when_any(futures);
+    HPX_TEST(r.is_ready());
+
+    result_type raw = r.get();
+    HPX_TEST_EQ(raw.index, result_type::index_error());
+    HPX_TEST(raw.futures.empty());
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 using hpx::program_options::options_description;
 using hpx::program_options::variables_map;
@@ -57,6 +71,7 @@ using hpx::future;
 int hpx_main(variables_map&)
 {
     test_wait_for_either_of_two_futures_list();
+    test_when_any_empty_array();
 
     hpx::local::finalize();
     return hpx::util::report_errors();
