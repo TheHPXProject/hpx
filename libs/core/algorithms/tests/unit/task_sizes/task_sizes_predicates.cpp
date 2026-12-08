@@ -193,6 +193,31 @@ void test_predicate_sizes()
         },
         task_size::medium);
 
+    // a comparison bound to a value costs as much as the comparison
+    auto const equal_to_zero = hpx::bind_front(std::equal_to<>(), 0);
+    auto const zero_equal_to = hpx::bind_back(std::equal_to<>(), 0);
+    check_only_size(
+        [&] {
+            out = v;
+            hpx::replace_if(by_100, out.begin(), out.end(), equal_to_zero, 3)
+                .get();
+        },
+        task_size::small_);
+    check_only_size(
+        [&] {
+            out = v;
+            hpx::replace_if(by_100, out.begin(), out.end(), zero_equal_to, 3)
+                .get();
+        },
+        task_size::small_);
+    check_only_size(
+        [&] {
+            hpx::replace_copy_if(
+                by_100, v.begin(), v.end(), out.begin(), equal_to_zero, 3)
+                .get();
+        },
+        task_size::small_);
+
     // a generator has a size only if it is given one
     auto const one = [] { return 1; };
     check_only_size(
