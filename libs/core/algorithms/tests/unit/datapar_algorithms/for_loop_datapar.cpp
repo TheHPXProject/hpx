@@ -114,7 +114,7 @@ void test_for_loop_idx_induction(ExPolicy&& policy)
     std::vector<int> c(size, -1);
     long long sum = 0;
 
-    hpx::experimental::for_loop(std::forward<ExPolicy>(policy), 0, size,
+    hpx::experimental::for_loop(policy, 0, size,
         hpx::experimental::induction(0), hpx::experimental::reduction_plus(sum),
         [&c](int i, int ind, long long& s) {
             c[i] = ind;
@@ -126,6 +126,25 @@ void test_for_loop_idx_induction(ExPolicy&& policy)
         HPX_TEST_EQ(c[i], i);
     }
     HPX_TEST_EQ(sum, static_cast<long long>(size) * (size - 1) / 2);
+
+    // the function gets indices of the type of the bounds, also for types
+    // narrower than int
+    std::vector<int> d(1000, -1);
+    std::atomic<bool> other_type(false);
+    hpx::experimental::for_loop(std::forward<ExPolicy>(policy), short(0),
+        short(1000), hpx::experimental::induction(0),
+        [&d, &other_type](auto i, int ind) {
+            if constexpr (!std::is_same_v<decltype(i), short>)
+            {
+                other_type = true;
+            }
+            d[static_cast<std::size_t>(i)] = ind;
+        });
+    HPX_TEST(!other_type);
+    for (int i = 0; i != 1000; ++i)
+    {
+        HPX_TEST_EQ(d[static_cast<std::size_t>(i)], i);
+    }
 }
 
 void for_loop_test_idx()
