@@ -1437,9 +1437,13 @@ namespace hpx::execution::experimental {
     {
     };
 
+    // Only a shared executor has post(): a suspending_fork_join_executor
+    // runs a single task synchronously (see async_execute), the
+    // customization points emulate post() and then_execute() with that.
     template <bool Shared>
     struct is_never_blocking_one_way_executor<
-        basic_suspending_fork_join_executor<Shared>> : std::true_type
+        basic_suspending_fork_join_executor<Shared>>
+      : std::bool_constant<Shared>
     {
     };
 

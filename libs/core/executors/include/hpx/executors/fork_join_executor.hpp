@@ -1199,6 +1199,19 @@ namespace hpx::execution::experimental {
             void sync_invoke_helper(FunctionPack& function_pack,
                 std::size_t first, std::size_t size)
             {
+                // A single function runs on the calling thread if that runs
+                // on one of the executor's PUs: there is nothing to share
+                // out. This doesn't use the region data, so it works on a
+                // worker thread of a running region as well, for instance
+                // for a continuation (see post) of a future the region makes
+                // ready.
+                if (size == 1 && calling_thread_participates(pool_, pu_mask_))
+                {
+                    hpx::visit([](auto&& f) { f(); },
+                        hpx::detail::runtime_get(function_pack, first));
+                    return;
+                }
+
                 // protect against nested use of this executor instance
                 if (region_data_[main_thread_].data_.state_.load(
                         std::memory_order_relaxed) != thread_state::idle)
@@ -1337,15 +1350,36 @@ namespace hpx::execution::experimental {
                 HPX_FORWARD(F, f), HPX_FORWARD(Fs, fs)...);
         }
 
-    private:
-        std::shared_ptr<shared_data> shared_data_ = nullptr;
+        // Single tasks run through sync_invoke and async_invoke, i.e. on the
+        // calling thread if that runs on one of the executor's PUs (see
+        // sync_invoke_helper). Only functions returning void are supported.
+        // The bound function is called once, as an rvalue, so that it can
+        // pass move-only arguments (futures) on.
+        template <typename F, typename... Ts>
+            requires(std::is_void_v<std::invoke_result_t<F, Ts...>>)
+        void sync_execute(F&& f, Ts&&... ts) const
+        {
+            shared_data_->sync_invoke(hpx::util::one_shot(
+                hpx::bind_back(HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...)));
+        }
+
+        template <typename F, typename... Ts>
+            requires(std::is_void_v<std::invoke_result_t<F, Ts...>>)
+        hpx::future<void> async_execute(F&& f, Ts&&... ts) const
+        {
+            return shared_data_->async_invoke(hpx::util::one_shot(
+                hpx::bind_back(HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...)));
+        }
 
         template <typename F, typename... Ts>
         void post(F&& f, Ts&&... ts) const
         {
-            shared_data_->async_invoke(
-                hpx::bind_back(HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...));
+            shared_data_->async_invoke(hpx::util::one_shot(
+                hpx::bind_back(HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...)));
         }
+
+    private:
+        std::shared_ptr<shared_data> shared_data_ = nullptr;
 
     public:
         bool operator==(fork_join_executor const& rhs) const noexcept
@@ -1523,8 +1557,18 @@ namespace hpx::execution::experimental {
     /// \cond NOINTERNAL
 
     template <>
+    struct is_one_way_executor<fork_join_executor> : std::true_type
+    {
+    };
+
+    template <>
     struct is_never_blocking_one_way_executor<fork_join_executor>
       : std::true_type
+    {
+    };
+
+    template <>
+    struct is_two_way_executor<fork_join_executor> : std::true_type
     {
     };
 
