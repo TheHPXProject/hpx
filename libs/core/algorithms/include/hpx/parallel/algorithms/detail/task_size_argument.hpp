@@ -44,7 +44,8 @@ namespace hpx::parallel::detail {
         return {hpx::traits::get_task_size_for<F, Args...>::call(f),
             hpx::traits::get_task_time<F>::call(f),
             hpx::traits::get_task_bytes<F>::call(f),
-            hpx::traits::get_task_bytes_factor<F>::call(f)};
+            hpx::traits::get_task_bytes_factor<F>::call(f),
+            hpx::traits::get_task_footprint<F>::call(f)};
     }
 
     // The bytes of an element of Iter, 0 if it isn't of a builtin type or
@@ -117,6 +118,48 @@ namespace hpx::parallel::detail {
             }
         }
         return {size, hpx::chrono::picoseconds(0)};
+    }
+
+    // Whether the iterators dest and first refer to the same element, for
+    // an algorithm that may write its results over its input (transform
+    // into its input). Iterators of different types are compared by the
+    // address of their elements if both are contiguous, otherwise they are
+    // taken to refer to different sequences.
+    HPX_CXX_CORE_EXPORT template <typename OutIter, typename Iter>
+    [[nodiscard]] constexpr bool task_size_writes_input(
+        OutIter const& dest, Iter const& first) noexcept
+    {
+        if constexpr (std::is_same_v<OutIter, Iter> &&
+            std::equality_comparable<Iter>)
+        {
+            return dest == first;
+        }
+        else if constexpr (std::contiguous_iterator<OutIter> &&
+            std::contiguous_iterator<Iter>)
+        {
+            return static_cast<void const*>(std::to_address(dest)) ==
+                static_cast<void const*>(std::to_address(first));
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    // The size of an iteration (see task_size_of_iteration_writing) that
+    // writes its result to an element of OutIter it also reads: its bytes
+    // count that element twice, its footprint once (see
+    // task_size_and_time::footprint).
+    HPX_CXX_CORE_EXPORT template <typename OutIter>
+    [[nodiscard]] constexpr hpx::threads::task_size_and_time task_size_in_place(
+        hpx::threads::task_size_and_time size) noexcept
+    {
+        constexpr std::size_t written = task_size_element_bytes<OutIter>;
+        if (written != 0 && size.bytes > written)
+        {
+            size.footprint = size.bytes - written;
+        }
+        return size;
     }
 
     // The size of an iteration that calls f once per element.

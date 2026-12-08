@@ -84,7 +84,8 @@ namespace hpx::execution::experimental {
         // The run time of one iteration as given by the loop body: from the
         // bytes it reads and writes if it gives them (the library's
         // operations on builtin elements) at the rate for the loop's whole
-        // footprint, else its time if it gives one (see
+        // footprint (from the footprint of an iteration if it gives one, see
+        // hpx::task_size_and_time::footprint, else from its bytes), else its time if it gives one (see
         // hpx::timed_task), else the time its size stands for; f is not
         // invoked. null_duration if none is known.
         template <typename Executor, typename F>
@@ -102,14 +103,18 @@ namespace hpx::execution::experimental {
                 // rate is that of the cache the whole loop's data fits (or
                 // of memory), whatever cores it runs on: a core's share of
                 // the data is in its own caches only if it touched it last,
-                // which the loop doesn't know.
+                // which the loop doesn't know. A loop that writes the
+                // elements it reads touches fewer bytes than it moves: its
+                // footprint picks the rate, its bytes give the time.
                 float const factor =
                     hpx::traits::get_task_bytes_factor<std::decay_t<F>>::call(
                         f);
+                std::size_t const footprint =
+                    hpx::traits::get_task_footprint<std::decay_t<F>>::call(f);
                 auto const floor = static_cast<hpx::chrono::picoseconds::rep>(
                     detail::get_min_iteration_time_ps());
-                std::size_t const rate =
-                    detail::get_copy_bytes_per_ns(count * bytes);
+                std::size_t const rate = detail::get_copy_bytes_per_ns(
+                    count * (footprint != 0 ? footprint : bytes));
                 auto const of_bytes =
                     static_cast<hpx::chrono::picoseconds::rep>(
                         (bytes * 1000 + rate) / (2 * rate));
