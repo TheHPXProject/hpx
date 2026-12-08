@@ -40,6 +40,7 @@
 #undef VT2
 
 #include <cstddef>
+#include <exception>
 #include <memory>
 #include <system_error>
 #include <utility>
@@ -59,6 +60,7 @@ namespace hpx::parcelset::policies::tcp {
             [[maybe_unused]] parcelset::parcelport* pp)
           : socket_(io_service)
           , ack_(false)
+          , close_watch_pending_(false)
           , there_(locality_id)
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
           , pp_(pp)
@@ -132,6 +134,9 @@ namespace hpx::parcelset::policies::tcp {
                 HPX_FORWARD(ParcelPostprocess, parcel_postprocess);
             HPX_ASSERT(handler_);
             HPX_ASSERT(postprocess_handler_);
+
+            // Drop any peer-close watch before reusing the socket for I/O.
+            cancel_close_watch();
 
 #if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
             state_ = state_async_write;
@@ -283,14 +288,84 @@ namespace hpx::parcelset::policies::tcp {
             hpx::move_only_function<void(std::error_code const&,
                 parcelset::locality const&, std::shared_ptr<sender>)>
                 postprocess_handler;
+            // During early bootstrap, keep watching the socket so
+            // a peer that dies after the ack still wakes us up.
+            bool const early = is_early_phase();
+            if (!e && early)
+            {
+                arm_close_watch();
+            }
+
             std::swap(postprocess_handler, postprocess_handler_);
             postprocess_handler(e, there_, shared_from_this());
+
+            // Ack failed while still starting: bootstrap peer is
+            // gone — fail construction instead of waiting forever.
+            if (e && early)
+            {
+                hpx::report_error(std::make_exception_ptr(
+                    hpx::exception(hpx::error::network_error,
+                        "connection to bootstrap peer lost during "
+                        "startup")));
+            }
+        }
+
+        static bool is_early_phase()
+        {
+            if (hpx::runtime* rt = hpx::get_runtime_ptr(); rt != nullptr)
+            {
+                return rt->get_state() < hpx::state::running;
+            }
+            return false;
+        }
+
+        void cancel_close_watch()
+        {
+            if (close_watch_pending_)
+            {
+                close_watch_pending_ = false;
+                std::error_code ec;
+                socket_.cancel(ec);
+            }
+        }
+
+        void arm_close_watch()
+        {
+            if (close_watch_pending_ || !socket_.is_open())
+            {
+                return;
+            }
+            close_watch_pending_ = true;
+            void (sender::*f)(std::error_code const&) =
+                &sender::handle_close_watch;
+            ::asio::async_read(socket_, asio::buffer(&ack_, sizeof(ack_)),
+                hpx::bind(f, shared_from_this(), placeholders::_1));
+        }
+
+        void handle_close_watch(std::error_code const& e)
+        {
+            close_watch_pending_ = false;
+            if (e == ::asio::error::operation_aborted)
+            {
+                return;
+            }
+            // eof/reset/any failure: peer closed while we still
+            // needed it during startup.
+            if (e && is_early_phase())
+            {
+                hpx::report_error(std::make_exception_ptr(
+                    hpx::exception(hpx::error::network_error,
+                        "connection to bootstrap peer lost during "
+                        "startup")));
+            }
         }
 
         // Socket for the parcelport_connection.
         ::asio::ip::tcp::socket socket_;
 
         bool ack_;
+        // pending peer-close watch during early bootstrap
+        bool close_watch_pending_;
 
         // the other (receiving) end of this connection
         parcelset::locality there_;

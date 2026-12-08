@@ -4,10 +4,10 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 //
-// Bounded reproducer for H-B: early report_error during the
-// runtime_distributed constructor (Addresses #8278 investigation only).
-// Expected RED on master under --repro-mode=inject (hang).
-// Opt-in: -DHPX_WITH_STARTUP_REPRO_TESTS=ON. Not a fix for #8278.
+// Debug regression: early report_error during the runtime_distributed
+// constructor (Addresses #8278). Registered only under Debug (hook is
+// HPX_DEBUG-only; CONFIGURATIONS Debug). Not a proof that the original
+// MSVC failure is fixed.
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -21,11 +21,11 @@
 #include <hpx/parcelset/detail/startup_failure_injection.hpp>
 #endif
 
-#include <atomic>
 #include <chrono>
-#include <cstdint>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -35,10 +35,13 @@
 #endif
 
 namespace {
-    std::string repro_mode = "inject";    // inject | off | control
+    std::string repro_mode = "inject";    // inject | off
     std::uint32_t current_node = static_cast<std::uint32_t>(-1);
     bool hpx_main_entered = false;
-    std::atomic<bool> watchdog_armed{true};
+
+    std::mutex wd_mtx;
+    std::condition_variable wd_cv;
+    bool wd_done = false;
 
     int exit_with(char const* verdict, int code)
     {
@@ -47,49 +50,32 @@ namespace {
         return code;
     }
 
-    void best_effort_stacks()
+    void watchdog_main(std::uint64_t const seconds)
     {
-#if defined(__linux__)
-        char cmd[160];
-        int const pid = static_cast<int>(::getpid());
-        std::fprintf(
-            stderr, "REPRO-STACKS: pid=%d node=%u\n", pid, current_node);
-        std::snprintf(cmd, sizeof(cmd),
-            "timeout 20 gdb -p %d -batch -ex \"thread apply all bt\" >&2", pid);
-        int const rc = std::system(cmd);
-        if (rc != 0)
+        std::unique_lock<std::mutex> lk(wd_mtx);
+        if (!wd_cv.wait_for(
+                lk, std::chrono::seconds(seconds), [] { return wd_done; }))
         {
             std::fprintf(stderr,
-                "REPRO-STACKS: unavailable reason=gdb-or-timeout rc=%d\n", rc);
+                "REPRO-RESULT: HANG node=%u hpx::init did not return in %llu "
+                "s\n",
+                current_node, static_cast<unsigned long long>(seconds));
+            std::fflush(stderr);
+            std::_Exit(86);
         }
-        std::fflush(stderr);
-#else
-        std::fprintf(stderr, "REPRO-STACKS: unavailable reason=non-linux\n");
-        std::fflush(stderr);
-#endif
     }
 
-    void watchdog_main(std::uint64_t const seconds, bool const control)
+    void watchdog_finish(std::thread& wd)
     {
-        std::this_thread::sleep_for(std::chrono::seconds(seconds));
-        if (!watchdog_armed.load())
         {
-            return;
+            std::lock_guard<std::mutex> lk(wd_mtx);
+            wd_done = true;
         }
-        if (control)
+        wd_cv.notify_all();
+        if (wd.joinable())
         {
-            std::fprintf(stderr,
-                "CONTROL-RESULT: SPIN-ONLY-HANG-OBSERVED node=%u\n",
-                current_node);
-            std::fflush(stderr);
-            std::_Exit(0);
+            wd.join();
         }
-        std::fprintf(stderr,
-            "REPRO-RESULT: HANG node=%u hpx::init did not return in %llu s\n",
-            current_node, static_cast<unsigned long long>(seconds));
-        std::fflush(stderr);
-        best_effort_stacks();
-        std::_Exit(86);
     }
 
     bool injection_has_fired()
@@ -114,8 +100,7 @@ int main(int argc, char* argv[])
     po::options_description desc_commandline(
         "Usage: " HPX_APPLICATION_STRING " [options]");
     desc_commandline.add_options()("repro-mode",
-        po::value<std::string>()->default_value("inject"),
-        "inject | off | control");
+        po::value<std::string>()->default_value("inject"), "inject | off");
 
     po::variables_map vm;
     po::store(po::command_line_parser(argc, argv)
@@ -152,9 +137,7 @@ int main(int argc, char* argv[])
         current_node, ini_arg_seen ? 1 : 0);
     std::fflush(stderr);
 
-    bool const control = (repro_mode == "control");
-    std::uint64_t const watchdog_s = control ? 30u : 60u;
-    std::thread watchdog(watchdog_main, watchdog_s, control);
+    std::thread watchdog(watchdog_main, 60u);
 
     int rc = 0;
     std::string escaped;
@@ -169,17 +152,7 @@ int main(int argc, char* argv[])
         escaped = e.what();
     }
 
-    watchdog_armed.store(false);
-    if (watchdog.joinable())
-    {
-        watchdog.join();
-    }
-
-    if (control)
-    {
-        // Expected path is watchdog exit 0 on hang. Reaching here is wrong.
-        return exit_with("CONTROL hpx::init returned unexpectedly", 1);
-    }
+    watchdog_finish(watchdog);
 
 #if !defined(HPX_DEBUG)
     // inject/off require the hook; registered only under Debug (tripwire).
@@ -189,6 +162,11 @@ int main(int argc, char* argv[])
 
     if (repro_mode == "off")
     {
+        if (!escaped.empty())
+        {
+            return exit_with(
+                "FAIL off exception escaped hpx::init (exit 1)", 1);
+        }
         if (current_node == 0)
         {
             if (hpx_main_entered && rc == 0 && !fired)

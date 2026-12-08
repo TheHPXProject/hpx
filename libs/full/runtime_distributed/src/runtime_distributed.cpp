@@ -367,6 +367,33 @@ namespace hpx {
                 agas_client_.get_symbol_ns_lva(), agas_client_.is_connecting());
         }
 
+        // A startup error may have aborted the barrier while we
+        // waited above; stop the bootstrap parcelport (its acceptor
+        // must be closed before connection handlers are destroyed),
+        // then fail construction before bringing AGAS up.
+        std::exception_ptr startup_error;
+        {
+            std::lock_guard<std::mutex> l(mtx_);
+            if (exception_)
+            {
+                startup_error = exception_;
+            }
+        }
+        if (startup_error)
+        {
+            if (pp)
+            {
+                try
+                {
+                    pp->stop(true);
+                }
+                catch (...)
+                {
+                }
+            }
+            std::rethrow_exception(startup_error);
+        }
+
         agas_client_.initialize(
             reinterpret_cast<std::uint64_t>(runtime_support_.get()));
         parcel_handler_.initialize();
@@ -933,6 +960,26 @@ namespace hpx {
 #endif
 
             // initiate stopping the runtime system
+#if defined(HPX_HAVE_NETWORKING)
+            // Startup failure (before running): release main from
+            // big_boot_barrier::spin() so initialize_agas can rethrow
+            // and fail construction. Do not block this I/O thread in
+            // notify_waiting_main() waiting for stopped() — stop()
+            // cannot run until we return (that was the H-B deadlock).
+            if (get_state() < hpx::state::running)
+            {
+                try
+                {
+                    agas::abort_big_boot_barrier();
+                }
+                catch (...)
+                {
+                }
+                // Construction failure path owns teardown on main.
+                return report_exception;
+            }
+#endif
+
             runtime_support_->notify_waiting_main();
 
             // Once the runtime runs, the main thread waits for this (in

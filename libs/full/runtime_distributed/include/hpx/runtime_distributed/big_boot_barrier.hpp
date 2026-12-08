@@ -55,6 +55,9 @@ namespace hpx::agas {
         std::mutex mtx;
         std::size_t connected;
 
+        // set by abort() to release spin() on startup failure
+        bool aborted_;
+
         using thunk_type = hpx::move_only_function<void()>*;
         hpx::lockfree::queue<thunk_type,
             hpx::util::aligned_allocator<thunk_type>>
@@ -141,6 +144,9 @@ namespace hpx::agas {
         // no-op on non-bootstrap localities
         void trigger();
 
+        // Release all waiters in spin() after a startup failure.
+        void abort();
+
         void add_thunk(hpx::move_only_function<void()>* f);
 
         void add_locality_endpoints(std::uint32_t locality_id,
@@ -152,6 +158,8 @@ namespace hpx::agas {
         util::runtime_configuration const& ini_);
 
     HPX_CXX_EXPORT HPX_EXPORT void destroy_big_boot_barrier();
+
+    HPX_CXX_EXPORT HPX_EXPORT void abort_big_boot_barrier();
 
     HPX_CXX_EXPORT HPX_EXPORT big_boot_barrier& get_big_boot_barrier();
 }    // namespace hpx::agas
