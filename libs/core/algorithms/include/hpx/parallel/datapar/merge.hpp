@@ -71,10 +71,10 @@ namespace hpx::parallel::detail {
     // whose order on T is known (datapar_order_v), an integer type the
     // backend puts into packs (datapar_merge_value_type_v) and a pack whose
     // number of lanes is a power of two (the bitonic network swaps groups of
-    // half, a quarter, ... of the lanes). These comparators compare builtin integers (std::less and
-    // std::greater can't be specialized for them), so the kernel, which
-    // doesn't call them for each pair of elements, gives the same result as
-    // the scalar merge.
+    // half, a quarter, ... of the lanes). These comparators compare builtin
+    // integers (std::less and std::greater can't be specialized for them), so
+    // the kernel, which doesn't call them for each pair of elements, gives
+    // the same result as the scalar merge.
     //
     // The vectorpack policies (simd, par_simd, ...) merge with the pack they
     // name. As the result can't differ from the scalar merge, the other
