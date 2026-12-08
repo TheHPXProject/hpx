@@ -90,7 +90,8 @@ namespace hpx::parallel::detail {
         InIter first, Sent_ last, PredProj&& pred_projected)
     {
         using zip_iterator = hpx::util::zip_iterator<InIter, InIter>;
-        if constexpr (datapar_zip_predicate_applies<zip_iterator, PredProj>())
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, zip_iterator,
+                          PredProj>())
         {
             return datapar_adjacent_find<ExPolicy>::call(first, last,
                 datapar_zip_predicate_of<zip_iterator>(
@@ -114,7 +115,8 @@ namespace hpx::parallel::detail {
         std::size_t base_idx, ZipIter part_begin, std::size_t part_count,
         Token& tok, PredProj&& pred_projected)
     {
-        if constexpr (datapar_zip_predicate_applies<ZipIter, PredProj>())
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, ZipIter,
+                          PredProj>())
         {
             return datapar_adjacent_find<ExPolicy>::call(base_idx, part_begin,
                 part_count, tok,

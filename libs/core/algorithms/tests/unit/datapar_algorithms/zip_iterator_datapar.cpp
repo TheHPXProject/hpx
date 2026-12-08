@@ -363,15 +363,33 @@ namespace {
     using int_zip = hpx::util::zip_iterator<int*, int const*>;
 
     template <typename Pred, typename Proj1 = hpx::identity,
-        typename Proj2 = hpx::identity>
+        typename Proj2 = hpx::identity,
+        typename ExPolicy = hpx::execution::simd_policy>
     constexpr bool pred_applies =
-        hpx::parallel::detail::datapar_zip_predicate_applies<int_zip, Pred,
-            Proj1, Proj2>();
+        hpx::parallel::detail::datapar_zip_predicate_applies<ExPolicy, int_zip,
+            Pred, Proj1, Proj2>();
 
     // compares the elements, but not packs
     struct scalar_equal
     {
         bool operator()(int lhs, int rhs) const
+        {
+            return lhs == rhs;
+        }
+    };
+
+    // compares the elements and the packs of the native number of lanes,
+    // but not packs of another number of lanes
+    struct native_equal
+    {
+        using pack = hpx::parallel::traits::vector_pack_type_t<int>;
+
+        bool operator()(int lhs, int rhs) const
+        {
+            return lhs == rhs;
+        }
+
+        auto operator()(pack const& lhs, pack const& rhs) const
         {
             return lhs == rhs;
         }
@@ -394,6 +412,16 @@ static_assert(pred_applies<hpx::parallel::detail::equal_to>);
 static_assert(pred_applies<counting_equal>);
 static_assert(!pred_applies<scalar_equal>);
 static_assert(!pred_applies<std::equal_to<long>>);
+
+// the packs of the number of lanes the policy asks for (SVE gives the
+// native pack for any requested number)
+static_assert(pred_applies<native_equal>);
+static_assert(std::is_same_v<hpx::parallel::traits::vector_pack_type_t<int>,
+                  hpx::parallel::traits::vector_pack_type_t<int, 2>> ||
+    !pred_applies<native_equal, hpx::identity, hpx::identity,
+        hpx::execution::fixed_size_simd_policy<2>>);
+static_assert(pred_applies<std::equal_to<>, hpx::identity, hpx::identity,
+    hpx::execution::fixed_size_simd_policy<2>>);
 
 // a projection that is not the identity: called with packs
 static_assert(pred_applies<std::equal_to<>, negate, negate>);
@@ -526,6 +554,19 @@ int hpx_main()
     test_zip_kernels(hpx::execution::par_simd.with(
         hpx::execution::experimental::static_chunk_size(lanes + 3),
         hpx::execution::experimental::num_cores(4)));
+
+    // a predicate that takes the native packs only: the scalar loop
+    {
+        std::vector<int> a(16 * lanes + 3);
+        std::iota(a.begin(), a.end(), 0);
+        std::vector<int> b = a;
+        HPX_TEST(hpx::equal(hpx::execution::fixed_size_simd<2>, a.begin(),
+            a.end(), b.begin(), native_equal{}));
+        b[a.size() / 2] = -1;
+        HPX_TEST(hpx::mismatch(hpx::execution::fixed_size_simd<2>, a.begin(),
+                     a.end(), b.begin(), native_equal{})
+                     .first == a.begin() + a.size() / 2);
+    }
 
     return hpx::local::finalize();
 }

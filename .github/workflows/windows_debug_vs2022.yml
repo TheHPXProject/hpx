@@ -44,7 +44,9 @@ jobs:
               -DHPX_WITH_CHECK_MODULE_DEPENDENCIES=On \
               -DHPX_WITH_CONTRACTS=ON \
               -DHPX_WITH_DATAPAR=On \
-              -DHPX_WITH_DATAPAR_BACKEND=EMULATE
+              -DHPX_WITH_DATAPAR_BACKEND=EVE \
+              -DHPX_WITH_FETCH_EVE=ON \
+              -DHPX_WITH_Eve_TAG=main
     - name: Build
       shell: bash
       run: |

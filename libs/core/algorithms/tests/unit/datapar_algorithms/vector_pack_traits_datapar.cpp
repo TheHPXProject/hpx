@@ -17,8 +17,8 @@
 #include <cstddef>
 #include <cstdint>
 
-// the std::experimental::simd based backends (std, emulation, SVE); Vc and EVE
-// map the packs to their own types
+// the std::experimental::simd based backends (std, emulation, SVE); EVE
+// maps the packs to its own types
 #if defined(HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD)
 using hpx::parallel::traits::is_scalar_vector_pack_v;
 using hpx::parallel::traits::is_vector_pack_v;

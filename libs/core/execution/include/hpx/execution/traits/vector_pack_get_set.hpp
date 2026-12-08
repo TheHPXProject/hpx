@@ -13,7 +13,6 @@
 #if !defined(__CUDACC__)
 #include <hpx/execution/traits/detail/eve/vector_pack_get_set.hpp>
 #include <hpx/execution/traits/detail/simd/vector_pack_get_set.hpp>
-#include <hpx/execution/traits/detail/vc/vector_pack_get_set.hpp>
 #endif
 
 #endif

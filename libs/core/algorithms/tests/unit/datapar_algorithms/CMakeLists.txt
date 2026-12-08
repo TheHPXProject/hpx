@@ -21,6 +21,7 @@ if(HPX_WITH_DATAPAR)
       countif_datapar
       equal_binary_datapar
       equal_datapar
+      equal_mismatch_kernel_datapar
       fill_datapar
       filln_datapar
       find_datapar
@@ -38,6 +39,12 @@ if(HPX_WITH_DATAPAR)
       is_heap_until_datapar
       lexicographical_compare_datapar
       merge_datapar
+      merge_datapar_fixed_size
+      merge_datapar_par
+      merge_datapar_par_simd_task
+      merge_datapar_par_task
+      merge_datapar_seq
+      merge_datapar_task
       mismatch_binary_datapar
       mismatch_datapar
       none_of_datapar

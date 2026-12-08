@@ -15,7 +15,7 @@
 // gen(std::integral_constant<std::size_t, I>{}) returns the value of lane I.
 // The backends std::experimental::simd (HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD),
 // the emulation (HPX_HAVE_DATAPAR_EMULATION) and EVE (HPX_HAVE_DATAPAR_EVE)
-// provide these; Vc and SVE don't.
+// provide these; SVE doesn't.
 
 #pragma once
 
