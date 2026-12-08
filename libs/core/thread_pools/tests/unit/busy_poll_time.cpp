@@ -30,6 +30,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -53,9 +54,11 @@ namespace {
     // runs work items of about 1 us and yields after each one until the busy
     // time is over: a yielded thread goes back to the worker's queue right
     // away, so the worker always has a thread to run next and never takes the
-    // branch for an empty queue (which does background work as well)
-    void busy_task(std::chrono::steady_clock::time_point deadline)
+    // branch for an empty queue (which does background work as well); the
+    // busy time starts when the task runs, so a late start does not use it up
+    void busy_task()
     {
+        auto const deadline = std::chrono::steady_clock::now() + busy_time;
         if (++tasks_running == tasks)
             busy = true;
         while (true)
@@ -131,10 +134,9 @@ namespace {
         std::unique_lock<std::mutex> l(m);
         pool.run(l, num_threads);
 
-        auto const deadline = std::chrono::steady_clock::now() + busy_time;
         for (std::size_t t = 0; t != tasks; ++t)
         {
-            hpx::post(exec, &busy_task, deadline);
+            hpx::post(exec, &busy_task);
         }
         while (tasks_done.load() != tasks)
         {
