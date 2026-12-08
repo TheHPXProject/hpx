@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 
 ///////////////////////////////////////////////////////////////////////////////
 template <typename Vector>
@@ -121,6 +122,52 @@ void test_resize_move_only()
     {
         HPX_TEST(v[i] == nullptr);
     }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// arguments that bind only as rvalues still work with the fallback
+// bulk_construct (std::allocator has no bulk_construct of its own)
+struct from_rvalue
+{
+    explicit from_rvalue(int&& v) noexcept
+      : value(v)
+    {
+    }
+
+    int value;
+};
+
+struct from_unique_ptr
+{
+    explicit from_unique_ptr(std::unique_ptr<int> p) noexcept
+      : value(*p)
+    {
+    }
+
+    int value;
+};
+
+template <typename T, typename... Ts>
+void test_bulk_construct(int expected, Ts&&... vs)
+{
+    using allocator_type = std::allocator<T>;
+    using traits = hpx::compute::traits::allocator_traits<allocator_type>;
+
+    allocator_type alloc;
+    T* p = traits::allocate(alloc, 3);
+    traits::bulk_construct(alloc, p, 3, std::forward<Ts>(vs)...);
+    for (std::size_t i = 0; i != 3; ++i)
+    {
+        HPX_TEST_EQ(p[i].value, expected);
+    }
+    traits::bulk_destroy(alloc, p, 3);
+    traits::deallocate(alloc, p, 3);
+}
+
+void test_bulk_construct_rvalue_arguments()
+{
+    test_bulk_construct<from_rvalue>(42, 42);
+    test_bulk_construct<from_unique_ptr>(7, std::make_unique<int>(7));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -279,6 +326,7 @@ int hpx_main()
     test_resize_empty();
     test_resize_own_element();
     test_resize_move_only();
+    test_bulk_construct_rvalue_arguments();
     test_resize_lifetimes();
     test_resize_strong_guarantee(4);    // within capacity()
     test_resize_strong_guarantee(8);    // beyond capacity()

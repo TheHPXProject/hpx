@@ -15,6 +15,7 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <memory>
+#include <type_traits>
 #include <utility>
 
 namespace hpx::compute::traits {
@@ -119,22 +120,19 @@ namespace hpx::compute::traits {
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT struct bulk_construct
         {
+            // constructs every element from the same arguments, and destroys
+            // the ones already constructed if one of them throws
             template <typename Allocator, typename... Ts>
-            HPX_HOST_DEVICE static void call(hpx::traits::detail::wrap_int,
-                Allocator& alloc,
+            HPX_HOST_DEVICE static void construct_each(Allocator& alloc,
                 typename std::allocator_traits<Allocator>::pointer p,
                 typename std::allocator_traits<Allocator>::size_type count,
-                Ts&&... vs)
+                Ts&... vs)
             {
                 using pointer =
                     typename std::allocator_traits<Allocator>::pointer;
                 using size_type =
                     typename std::allocator_traits<Allocator>::size_type;
 
-                // Each element is constructed from the arguments instead of
-                // being copied from one temporary, so that a move-only type
-                // can be default-inserted. The arguments are used for every
-                // element, so they are passed on as lvalues.
                 pointer end = p + count;
                 size_type allocated = 0;
                 for (pointer it = p; it != end; ++it)
@@ -155,6 +153,33 @@ namespace hpx::compute::traits {
                     }
 #endif
                     ++allocated;
+                }
+            }
+
+            template <typename Allocator, typename... Ts>
+            HPX_HOST_DEVICE static void call(hpx::traits::detail::wrap_int,
+                Allocator& alloc,
+                typename std::allocator_traits<Allocator>::pointer p,
+                typename std::allocator_traits<Allocator>::size_type count,
+                Ts&&... vs)
+            {
+                using value_type =
+                    typename std::allocator_traits<Allocator>::value_type;
+
+                if constexpr (std::is_constructible_v<value_type, Ts&...>)
+                {
+                    // Each element is constructed from the arguments, so that
+                    // a move-only type can be default-inserted. They are used
+                    // for every element, so they are passed on as lvalues.
+                    construct_each(alloc, p, count, vs...);
+                }
+                else
+                {
+                    // An argument binds only as an rvalue (a move-only one,
+                    // or a constructor taking T&&): build one value from the
+                    // forwarded arguments and copy it into every element.
+                    value_type init_value(HPX_FORWARD(Ts, vs)...);
+                    construct_each(alloc, p, count, init_value);
                 }
             }
 
