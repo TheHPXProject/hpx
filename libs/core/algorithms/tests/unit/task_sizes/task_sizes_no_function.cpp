@@ -46,10 +46,17 @@ void test_builtin_elements()
     std::vector<int> v(10000, 1);
     std::vector<int> w(10000, 2);
 
+    // fill writes the bytes of a value memset stores, and stores other
+    // values element-wise in a nano iteration each, as copy copies the
+    // elements it can't copy with memmove
+    check_only_size([&] { hpx::fill(by_100, v.begin(), v.end(), 0).get(); },
+        task_size::small_);
+    check_only_size([&] { hpx::fill_n(by_100, v.begin(), 10000, -1).get(); },
+        task_size::small_);
     check_only_size([&] { hpx::fill(by_100, v.begin(), v.end(), 3).get(); },
-        task_size::small_);
+        task_size::medium);
     check_only_size([&] { hpx::fill_n(by_100, v.begin(), 10000, 4).get(); },
-        task_size::small_);
+        task_size::medium);
     // iota assigns an element and increments the value
     check_only_size([&] { hpx::iota(by_100, v.begin(), v.end(), 5).get(); },
         task_size::small_);
@@ -151,6 +158,10 @@ void test_unsequenced()
 
     std::vector<int> v(10000, 1);
     check_only_size(
+        [&] { hpx::fill(unseq_by_100, v.begin(), v.end(), 0).get(); },
+        task_size::small_);
+    // a value memset can't store: a nano iteration per vector register
+    check_only_size(
         [&] { hpx::fill(unseq_by_100, v.begin(), v.end(), 3).get(); },
         task_size::small_);
     check_only_size(
@@ -172,8 +183,12 @@ void test_datapar()
 
     std::vector<int> v(10000, 1);
     check_only_size(
-        [&] { hpx::fill(simd_by_100, v.begin(), v.end(), 3).get(); },
+        [&] { hpx::fill(simd_by_100, v.begin(), v.end(), 0).get(); },
         task_size::small_);
+    // a value memset can't store: a nano iteration per pack
+    check_only_size(
+        [&] { hpx::fill(simd_by_100, v.begin(), v.end(), 3).get(); },
+        lanes > 1 ? task_size::small_ : task_size::medium);
 
     // copy converts ints to doubles in packs only if their packs have the
     // same width, otherwise one by one in about a nanosecond each

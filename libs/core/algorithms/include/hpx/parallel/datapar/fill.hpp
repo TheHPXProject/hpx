@@ -16,6 +16,7 @@
 #include <hpx/parallel/util/result_types.hpp>
 
 #include <cstddef>
+#include <iterator>
 #include <type_traits>
 #include <utility>
 
@@ -29,9 +30,8 @@ namespace hpx::parallel::detail {
             util::detail::iterator_datapar_compatible_v<Iter>, Iter>::type
         call(ExPolicy&&, Iter first, Sent last, T const& val)
         {
-            hpx::parallel::util::loop_ind<std::decay_t<ExPolicy>>(
+            return hpx::parallel::util::loop_ind<std::decay_t<ExPolicy>>(
                 first, last, [&val](auto&& v) { v = val; });
-            return first;
         }
     };
 
@@ -46,6 +46,11 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE Iter hpx_invoke(sequential_fill_t,
         ExPolicy&& policy, Iter first, Sent last, T const& value)
     {
+        // memset where it can store the value (see fill_memset)
+        if (fill_memset(first, last, value))
+        {
+            return std::ranges::next(first, last);
+        }
         return datapar_fill::call(
             HPX_FORWARD(ExPolicy, policy), first, last, value);
     }
@@ -58,9 +63,8 @@ namespace hpx::parallel::detail {
             util::detail::iterator_datapar_compatible_v<Iter>, Iter>::type
         call(ExPolicy&&, Iter first, std::size_t count, T const& val)
         {
-            hpx::parallel::util::loop_n_ind<std::decay_t<ExPolicy>>(
+            return hpx::parallel::util::loop_n_ind<std::decay_t<ExPolicy>>(
                 first, count, [&val](auto&& v) { v = val; });
-            return first;
         }
     };
 
@@ -74,6 +78,12 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE Iter hpx_invoke(sequential_fill_n_t,
         ExPolicy&& policy, Iter first, std::size_t count, T const& value)
     {
+        // memset where it can store the value (see fill_n_memset)
+        if (fill_n_memset(first, count, value))
+        {
+            return std::next(
+                first, static_cast<std::iter_difference_t<Iter>>(count));
+        }
         return datapar_fill_n::call(
             HPX_FORWARD(ExPolicy, policy), first, count, value);
     }

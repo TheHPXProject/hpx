@@ -8,17 +8,115 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/algorithms/traits/pointer_category.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstddef>
+#include <cstring>
+#include <iterator>
+#include <memory>
+#include <type_traits>
 
 namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
+    // Whether fill may store the value with memset where all its bytes are
+    // the same (see hpx::traits::pointer_fill_category).
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename T>
+    inline constexpr bool fill_memset_category_v =
+        std::is_same_v<hpx::traits::pointer_fill_category_t<Iter, T>,
+            hpx::traits::trivially_copyable_pointer_tag>;
+
+    // The byte memset stores for the value, converted to the element type of
+    // Iter, where the iterator and the types allow it (see
+    // fill_memset_category_v) and all bytes of the converted value are the
+    // same, as for any value of a 1-byte type and for zero; -1 otherwise and
+    // in constant evaluation.
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename T>
+    constexpr int fill_memset_byte([[maybe_unused]] T const& value) noexcept
+    {
+        if constexpr (fill_memset_category_v<Iter, T>)
+        {
+            if (std::is_constant_evaluated())
+            {
+                return -1;
+            }
+
+            using value_type = std::iter_value_t<Iter>;
+            auto const bytes =
+                std::bit_cast<std::array<unsigned char, sizeof(value_type)>>(
+                    static_cast<value_type>(value));
+            if (!std::ranges::all_of(
+                    bytes, [&](unsigned char b) { return b == bytes[0]; }))
+            {
+                return -1;
+            }
+            return bytes[0];
+        }
+        else
+        {
+            return -1;
+        }
+    }
+
+    // Stores count copies of the value, converted to the element type, at
+    // first with memset where it can (see fill_memset_byte); returns whether
+    // it did. The sequential fill and fill_n and their datapar kernels try
+    // this first.
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename T>
+    constexpr bool fill_n_memset([[maybe_unused]] Iter first,
+        [[maybe_unused]] std::size_t count,
+        [[maybe_unused]] T const& value) noexcept
+    {
+        if constexpr (fill_memset_category_v<Iter, T>)
+        {
+            int const byte = fill_memset_byte<Iter>(value);
+            if (byte < 0)
+            {
+                return false;
+            }
+
+            if (count != 0)
+            {
+                std::memset(std::addressof(*first), byte,
+                    count * sizeof(std::iter_value_t<Iter>));
+            }
+            return true;
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    // The same for the range [first, last), which memset can fill only if
+    // its size is known.
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent, typename T>
+    constexpr bool fill_memset([[maybe_unused]] Iter first,
+        [[maybe_unused]] Sent last, [[maybe_unused]] T const& value) noexcept
+    {
+        if constexpr (std::sized_sentinel_for<Sent, Iter>)
+        {
+            return fill_n_memset(
+                first, static_cast<std::size_t>(last - first), value);
+        }
+        else
+        {
+            return false;
+        }
+    }
+
     HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent, typename T>
     constexpr Iter sequential_fill_helper(Iter first, Sent last, T const& value)
     {
+        if (fill_memset(first, last, value))
+        {
+            return std::ranges::next(first, last);
+        }
+
         for (; first != last; ++first)
         {
             *first = value;
@@ -56,6 +154,11 @@ namespace hpx::parallel::detail {
     constexpr Iter sequential_fill_n_helper(
         Iter first, std::size_t count, T const& value)
     {
+        if (fill_n_memset(first, count, value))
+        {
+            return std::next(
+                first, static_cast<std::iter_difference_t<Iter>>(count));
+        }
         return std::fill_n(first, count, value);
     }
 

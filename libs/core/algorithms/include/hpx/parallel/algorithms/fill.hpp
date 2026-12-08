@@ -169,6 +169,7 @@ namespace hpx {
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
+#include <hpx/parallel/util/partitioner.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -183,17 +184,34 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
-        HPX_CXX_CORE_EXPORT template <typename T>
-        struct fill_iteration
-        {
-            std::decay_t<T const&> val_;
 
-            template <typename U>
-            HPX_HOST_DEVICE void operator()(U&& u) const
-            {
-                u = val_;
-            }
-        };
+        // The parallel fill and fill_n store each part as the sequential
+        // fill_n does: with memset where possible (see sequential_fill_n), a
+        // datapar kernel for the vectorpack policies. The size of an element
+        // follows from whether memset stores the value (see
+        // get_fill_task_size), as that of copy from whether memmove copies
+        // the elements; copy knows that from the types, fill only from the
+        // value, at run time.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+            typename T>
+        decltype(auto) parallel_fill_n(
+            ExPolicy&& policy, Iter first, std::size_t count, T const& val)
+        {
+            auto f1 = [policy, val](
+                          Iter part_begin, std::size_t part_size) -> Iter {
+                return sequential_fill_n(policy, part_begin, part_size, val);
+            };
+
+            return util::partitioner<ExPolicy, Iter>::call(
+                HPX_FORWARD(ExPolicy, policy), first, count,
+                hpx::threads::detail::with_task_size(HPX_MOVE(f1),
+                    util::detail::get_fill_task_size<Iter>(
+                        fill_memset_byte<Iter>(val) >= 0)),
+                [first, count](auto&&) mutable -> Iter {
+                    std::advance(first, count);
+                    return first;
+                });
+        }
 
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct fill : public algorithm<fill<Iter>, Iter>
@@ -229,11 +247,9 @@ namespace hpx::parallel {
                     }
                 }
 
-                return for_each_n<FwdIter>().call(HPX_FORWARD(ExPolicy, policy),
-                    first, detail::distance(first, last),
-                    hpx::threads::detail::with_task_size(fill_iteration<T>{val},
-                        util::detail::element_access_size<1, FwdIter>()),
-                    hpx::identity_v);
+                return parallel_fill_n(HPX_FORWARD(ExPolicy, policy), first,
+                    static_cast<std::size_t>(detail::distance(first, last)),
+                    val);
             }
         };
         /// \endcond
@@ -264,12 +280,8 @@ namespace hpx::parallel {
             static decltype(auto) parallel(ExPolicy&& policy, FwdIter_ first,
                 std::size_t count, T const& val)
             {
-                return for_each_n<FwdIter_>().call(
-                    HPX_FORWARD(ExPolicy, policy), first, count,
-                    hpx::threads::detail::with_task_size(
-                        [val](auto&& v) -> void { v = val; },
-                        util::detail::element_access_size<1, FwdIter_>()),
-                    hpx::identity_v);
+                return parallel_fill_n(
+                    HPX_FORWARD(ExPolicy, policy), first, count, val);
             }
         };
         /// \endcond

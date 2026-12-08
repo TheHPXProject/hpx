@@ -17,7 +17,7 @@
 // function get the run time of the bytes they read and write per element, at
 // copy_bytes_per_ns (16 by default, so a double moved costs 0.5 ns): copy and
 // negate 16 bytes (0.5 ns), adding two doubles into a third 24 bytes
-// (0.75 ns), fill 8 bytes (0.25 ns).
+// (0.75 ns), fill with memset 8 bytes (0.25 ns).
 
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
@@ -157,10 +157,18 @@ namespace {
             },
             2, 2000);
 
-        // fill writes 8 bytes, 0.25 ns
+        // fill writes 8 bytes with memset, 0.25 ns
+        check_split(
+            [&](auto& policy) { hpx::fill(policy, c.begin(), c.end(), 0.0); },
+            1, 4000);
+        HPX_TEST_EQ(c[0], 0.0);
+
+        // a value memset can't store is stored element-wise, as copy copies
+        // the elements it can't copy with memmove: a nano call per element
+        // (1 ns), 4 cores of 1000
         check_split(
             [&](auto& policy) { hpx::fill(policy, c.begin(), c.end(), 4.0); },
-            1, 4000);
+            4, 1000);
         HPX_TEST_EQ(c[0], 4.0);
     }
 
@@ -239,14 +247,13 @@ namespace {
         };
         check_split(copy, 1, count);
 
-        // fill through for_each's wrapper, which passes the bytes on: 8
-        // bytes at 4 bytes per ns take 1 ns, 4 cores of 1000 (at the
-        // default rate, 0.25 ns, one core)
+        // fill with memset: 8 bytes at 4 bytes per ns take 1 ns, 4 cores of
+        // 1000 (at the default rate, 0.25 ns, one core)
         exd::set_memory_rates({{any_footprint, 4}});
         check_split(
-            [&](auto& policy) { hpx::fill(policy, c.begin(), c.end(), 4.0); },
+            [&](auto& policy) { hpx::fill(policy, c.begin(), c.end(), 0.0); },
             4, 1000);
-        HPX_TEST_EQ(c[0], 4.0);
+        HPX_TEST_EQ(c[0], 0.0);
 
         // A copy whose share per core fits a fast level although the whole
         // loop doesn't: 100000 doubles (1.6 MB) at 8 bytes per ns (1 ns per
