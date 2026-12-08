@@ -33,18 +33,12 @@ namespace hpx::parallel::detail {
     // The byte memset stores for the value, converted to the element type of
     // Iter, where the iterator and the types allow it (see
     // fill_memset_category_v) and all bytes of the converted value are the
-    // same, as for any value of a 1-byte type and for zero; -1 otherwise and
-    // in constant evaluation.
+    // same, as for any value of a 1-byte type and for zero; -1 otherwise.
     HPX_CXX_CORE_EXPORT template <typename Iter, typename T>
     constexpr int fill_memset_byte([[maybe_unused]] T const& value) noexcept
     {
         if constexpr (fill_memset_category_v<Iter, T>)
         {
-            if (std::is_constant_evaluated())
-            {
-                return -1;
-            }
-
             using value_type = std::iter_value_t<Iter>;
             auto const bytes =
                 std::bit_cast<std::array<unsigned char, sizeof(value_type)>>(
