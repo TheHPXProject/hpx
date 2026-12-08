@@ -103,10 +103,19 @@ namespace hpx::parallel::detail {
                 datapar_order_v<Comp, T> != datapar_order::none &&
                 datapar_identity_v<Proj1> && datapar_identity_v<Proj2>)
             {
-                using V = datapar_merge_pack_t<ExPolicy, T>;
-                if constexpr (traits::is_vector_pack_v<V>)
+                // the lanes the policy names (0 for the native pack) are
+                // checked first: some backends have no packs of other widths
+                // (EVE), or round them up (SVE)
+                constexpr std::size_t lanes = hpx::execution::policy_traits<
+                    std::decay_t<ExPolicy>>::num_lanes;
+                if constexpr (lanes == 0 || std::has_single_bit(lanes))
                 {
-                    return std::has_single_bit(traits::vector_pack_size_v<V>);
+                    using V = datapar_merge_pack_t<ExPolicy, T>;
+                    if constexpr (traits::is_vector_pack_v<V>)
+                    {
+                        return std::has_single_bit(
+                            traits::vector_pack_size_v<V>);
+                    }
                 }
             }
         }
