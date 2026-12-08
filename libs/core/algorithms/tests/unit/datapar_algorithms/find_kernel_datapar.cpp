@@ -93,8 +93,8 @@ static_assert(
 static_assert(!find_end_kernel<par_simd_policy, int, std::equal_to<>,
     hpx::identity, std::deque<int>::iterator>);
 // (the kernel reads volatile elements through pointers to const)
-static_assert(!find_end_kernel<simd_policy, int, std::equal_to<>,
-    hpx::identity, int volatile*>);
+static_assert(!find_end_kernel<simd_policy, int, std::equal_to<>, hpx::identity,
+    int volatile*>);
 
 // not for values the scalar comparison converts to a wider type, for value
 // types the backends don't put into packs, for projections, for ranges that
@@ -315,11 +315,11 @@ void test_algorithms(ExPolicy&& policy, std::size_t const size)
 
             // a sentinel that can only be compared (the policies other than
             // the vectorpack ones keep the scalar loop)
-            HPX_TEST(hpx::ranges::find_end(policy, hay.begin(),
-                         equality_sentinel<
-                             typename std::vector<T>::const_iterator>{
-                             hay.end()},
-                         needle.begin(), needle.end()) == expected);
+            HPX_TEST(
+                hpx::ranges::find_end(policy, hay.begin(),
+                    equality_sentinel<typename std::vector<T>::const_iterator>{
+                        hay.end()},
+                    needle.begin(), needle.end()) == expected);
 
             // the predicates the kernel takes the place of (the vectorpack
             // policies replace them by one that compares packs)
