@@ -91,13 +91,31 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE") AND NOT TARGET SVE::sve)
 
   # the datapar algorithms use swap_adjacent and blend_adjacent, which SVE has
   # since ef0711c75c; with an older SVE only the code using them would fail to
-  # compile
+  # compile. Look at the headers of the SVE target that was selected, a separate
+  # search could find another installation.
+  if(TARGET SVE::sve)
+    set(_hpx_sve_target SVE::sve)
+  else()
+    set(_hpx_sve_target sve)
+  endif()
+  get_target_property(
+    _hpx_sve_include_dirs ${_hpx_sve_target} INTERFACE_INCLUDE_DIRECTORIES
+  )
+  if(NOT _hpx_sve_include_dirs)
+    set(_hpx_sve_include_dirs)
+  endif()
+  # keep the build interface directories of a fetched target
+  list(FILTER _hpx_sve_include_dirs EXCLUDE REGEX "^\\$<INSTALL_INTERFACE:")
+  list(TRANSFORM _hpx_sve_include_dirs REPLACE "^\\$<BUILD_INTERFACE:(.*)>$"
+                                               "\\1"
+  )
   find_file(
     _hpx_sve_header sve/sve.hpp
-    HINTS "${Sve_ROOT}/include" "${SVE_DIR}/../../../include"
-          "${Sve_DIR}/../../../include"
+    HINTS ${_hpx_sve_include_dirs}
     NO_DEFAULT_PATH
   )
+  unset(_hpx_sve_include_dirs)
+  unset(_hpx_sve_target)
   if(_hpx_sve_header)
     file(STRINGS "${_hpx_sve_header}" _hpx_sve_blend_adjacent
          REGEX "blend_adjacent"
@@ -110,7 +128,7 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE") AND NOT TARGET SVE::sve)
     unset(_hpx_sve_blend_adjacent)
   else()
     hpx_warn(
-      "sve/sve.hpp not found below Sve_ROOT, the SVE library can't be checked for swap_adjacent and blend_adjacent (TheHPXProject/sve ef0711c75c or newer)"
+      "sve/sve.hpp not found in the include directories of the SVE target, the SVE library can't be checked for swap_adjacent and blend_adjacent (TheHPXProject/sve ef0711c75c or newer)"
     )
   endif()
   unset(_hpx_sve_header CACHE)
