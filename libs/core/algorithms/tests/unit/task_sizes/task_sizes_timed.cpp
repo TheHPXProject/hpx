@@ -216,6 +216,19 @@ namespace {
         {
             HPX_TEST_EQ(exd::get_copy_bytes_per_ns(1), std::size_t(8));
         }
+
+        // data in memory changed in place at 32 bytes per ns; data that
+        // fits the shared last cache has no in-place rate and takes its
+        // copy rate
+        HPX_TEST_EQ(
+            exd::get_in_place_bytes_per_ns(any_footprint), std::size_t(32));
+        if (shared != 0)
+        {
+            HPX_TEST_EQ(
+                exd::get_in_place_bytes_per_ns(shared), std::size_t(16));
+            HPX_TEST_EQ(
+                exd::get_in_place_bytes_per_ns(shared + 1), std::size_t(32));
+        }
         {
             // a copy of 4000 doubles, data that fits a core's L1: at
             // the shared level's 16 bytes per ns (0.5 ns) two cores, in
@@ -377,6 +390,74 @@ namespace {
         exd::set_memory_rates({});
     }
 
+    // Loops that write the elements they read take the rate at which a core
+    // changes data in place (memory_rate::in_place_bytes_per_ns), the others
+    // the copy rate of the same cache; without an in-place rate a level's
+    // copy rate is used for both (test_memory_rates checks the ones from the
+    // configuration).
+    void test_in_place_rates()
+    {
+        namespace exd = hpx::execution::experimental::detail;
+        constexpr std::size_t any_footprint =
+            (std::numeric_limits<std::size_t>::max)();
+
+        // without memory rates, copy_bytes_per_ns for both
+        exd::set_memory_rates({});
+        HPX_TEST_EQ(exd::get_in_place_bytes_per_ns(1000), std::size_t(16));
+
+        // an in-place rate of 0 is the copy rate
+        exd::set_memory_rates({{any_footprint, 4, 0}});
+        HPX_TEST_EQ(exd::get_in_place_bytes_per_ns(1000), std::size_t(4));
+
+        // copies at 4 bytes per ns, in place at 64
+        exd::set_memory_rates({{any_footprint, 4, 64}});
+        HPX_TEST_EQ(exd::get_copy_bytes_per_ns(1000), std::size_t(4));
+        HPX_TEST_EQ(exd::get_in_place_bytes_per_ns(1000), std::size_t(64));
+
+        std::vector<double> a(count, 1.0), c(count, 0.0);
+
+        // a negation in place: 16 bytes moved per element, 0.125 ns at 64
+        // bytes per ns, one core (at the copy rate 2 ns, eight cores)
+        check_split(
+            [&](auto& policy) {
+                hpx::transform(
+                    policy, c.begin(), c.end(), c.begin(), std::negate<>());
+            },
+            1, count);
+        HPX_TEST_EQ(c[0], -0.0);
+
+        // into another sequence it copies: 2 ns at 4 bytes per ns, eight
+        // cores of 500 iterations
+        check_split(
+            [&](auto& policy) {
+                hpx::transform(
+                    policy, a.begin(), a.end(), c.begin(), std::negate<>());
+            },
+            8, 500);
+        HPX_TEST_EQ(c[0], -1.0);
+
+        // swap_ranges: 32 bytes moved per element, 0.25 ns at 64 bytes per
+        // ns, one core
+        auto const swap = [&](auto& policy) {
+            hpx::swap_ranges(policy, a.begin(), a.end(), c.begin());
+        };
+        check_split(swap, 1, count);
+        HPX_TEST_EQ(a[0], -1.0);
+
+        // the other way around, copies at 64 bytes per ns, changes in place
+        // at 4: a copy 0.125 ns per element, one core; swap_ranges 4 ns,
+        // sixteen cores of 250 iterations
+        exd::set_memory_rates({{any_footprint, 64, 4}});
+        check_split(
+            [&](auto& policy) {
+                hpx::copy(policy, a.begin(), a.end(), c.begin());
+            },
+            1, count);
+        check_split(swap, 16, 250);
+
+        exd::set_memory_rates({});
+    }
+
     int hpx_main(int, char**)
     {
         // a nano body: 4000 iterations of 1 ns, 4 cores of 1000
@@ -424,6 +505,7 @@ namespace {
         // copy_bytes_per_ns for every footprint, whatever the caches
         test_memory_rates();
         test_footprint_rates();
+        test_in_place_rates();
         test_byte_rates();
 
         return hpx::local::finalize();
@@ -432,11 +514,12 @@ namespace {
 
 int main(int argc, char* argv[])
 {
-    // rates for data in memory and in the private L1 (see
-    // test_memory_rates); no rate for the L2, which is the shared last level
-    // where there is no L3 (Apple's M processors)
+    // rates for data in memory, copied and changed in place, and in the
+    // private L1 (see test_memory_rates); no rate for the L2, which is the
+    // shared last level where there is no L3 (Apple's M processors)
     hpx::local::init_params params;
     params.cfg = {"hpx.task_size_chunk_size.copy_bytes_per_ns_memory=8",
+        "hpx.task_size_chunk_size.in_place_bytes_per_ns_memory=32",
         "hpx.task_size_chunk_size.copy_bytes_per_ns_l1=4096"};
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, params), 0);
     return hpx::util::report_errors();

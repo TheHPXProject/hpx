@@ -6,13 +6,15 @@
 
 // A smoke test of hpx_tune's memory area: run the tool as a process of its
 // own, with one run and few samples, and check what it wrote. The file has
-// to hold a rate for data in memory (and copy_bytes_per_ns with it), each
-// between 1 and 4096 bytes per ns, and no rate for a level other than the
-// shared last level, which task_size_chunk_size doesn't use; the report has
-// to hold the area's part with a level for memory; hpx_tune --check has to
-// hold for the file, hold for one with a rate of a private level only and
-// report it as not used, and fail for one whose rate the runtime doesn't
-// take (above 4096). The test checks the form of the files and that HPX
+// to hold a copy rate and an in-place rate for data in memory (and
+// copy_bytes_per_ns with them), each between 1 and 4096 bytes per ns, and no
+// rate for a level other than the shared last level, which
+// task_size_chunk_size doesn't use; the report has to hold the area's part
+// with a level for memory and its in-place rates; hpx_tune --check has to
+// hold for the file, hold for one with rates of a private level only and
+// report it as not used, hold for one with an in-place rate of memory only,
+// and fail for one whose copy or in-place rate the runtime doesn't take
+// (above 4096). The test checks the form of the files and that HPX
 // takes their values, not whether the rates are good for the machine.
 //
 // HPX_TUNE_EXECUTABLE and HPX_TUNE_TEST_DIRECTORY are set by CMake.
@@ -42,6 +44,13 @@ namespace {
         std::string(HPX_TUNE_TEST_DIRECTORY) + "/hpx_tune_memory_private.ini";
     std::string const private_report_file =
         std::string(HPX_TUNE_TEST_DIRECTORY) + "/hpx_tune_memory_private.json";
+    std::string const in_place_file =
+        std::string(HPX_TUNE_TEST_DIRECTORY) + "/hpx_tune_memory_in_place.ini";
+    std::string const in_place_report_file =
+        std::string(HPX_TUNE_TEST_DIRECTORY) + "/hpx_tune_memory_in_place.json";
+    std::string const wrong_in_place_file =
+        std::string(HPX_TUNE_TEST_DIRECTORY) +
+        "/hpx_tune_memory_wrong_in_place.ini";
 
     // the shared last level as the runtime finds it (0 if none): the last
     // level up to L3 above the first processing unit, if more than one core
@@ -101,26 +110,32 @@ int main()
         hpx::util::section file;
         file.read(memory_file);
         check_rate(file, "hpx.task_size_chunk_size.copy_bytes_per_ns_memory");
+        check_rate(
+            file, "hpx.task_size_chunk_size.in_place_bytes_per_ns_memory");
         check_rate(file, "hpx.task_size_chunk_size.copy_bytes_per_ns");
 
-        // only the shared level's rate
+        // only the shared level's rates
         int const shared = shared_level();
         for (int level = 1; level <= 3; ++level)
         {
-            std::string const key =
-                "hpx.task_size_chunk_size.copy_bytes_per_ns_l" +
-                std::to_string(level);
-            if (level == shared)
-                check_rate(file, key);
-            else
-                HPX_TEST_MSG(!file.has_entry(key), key.c_str());
+            for (char const* kind : {"copy", "in_place"})
+            {
+                std::string const key =
+                    std::string("hpx.task_size_chunk_size.") + kind +
+                    "_bytes_per_ns_l" + std::to_string(level);
+                if (level == shared)
+                    check_rate(file, key);
+                else
+                    HPX_TEST_MSG(!file.has_entry(key), key.c_str());
+            }
         }
     }
     {
         std::string const json = read_file(report_file);
         for (char const* member : {"\"areas\": {\"memory\": {", "\"runs\": 1",
                  "\"level\": \"memory\"", "\"medians_between_runs\": ",
-                 "\"shared_level\": ", "\"used_by_hpx\": true"})
+                 "\"shared_level\": ", "\"used_by_hpx\": true",
+                 "\"in_place_runs\": [{", "\"in_place_bytes_per_ns\": "})
         {
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
         }
@@ -148,7 +163,8 @@ int main()
         {
             std::ofstream out(private_file);
             out << "[hpx.task_size_chunk_size]\n"
-                << "copy_bytes_per_ns_l1 = 100\n";
+                << "copy_bytes_per_ns_l1 = 100\n"
+                << "in_place_bytes_per_ns_l1 = 200\n";
         }
         HPX_TEST_EQ(run_tool("--memory --check \"" + private_file +
                         "\" --report \"" + private_report_file + "\""),
@@ -160,6 +176,37 @@ int main()
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
         }
     }
+
+    // an in-place rate of memory only: the runtime takes it for loops that
+    // change data in place and copy_bytes_per_ns for every copy, the check
+    // holds
+    {
+        {
+            std::ofstream out(in_place_file);
+            out << "[hpx.task_size_chunk_size]\n"
+                << "in_place_bytes_per_ns_memory = 24\n";
+        }
+        HPX_TEST_EQ(run_tool("--memory --check \"" + in_place_file +
+                        "\" --report \"" + in_place_report_file + "\""),
+            0);
+        std::string const json = read_file(in_place_report_file);
+        for (char const* member :
+            {"\"failures\": []", "\"runtime_in_place_bytes_per_ns\": 24",
+                "\"runtime_bytes_per_ns\": 16"})
+        {
+            HPX_TEST_MSG(json.find(member) != std::string::npos, member);
+        }
+    }
+
+    // an in-place rate the runtime doesn't take: it keeps the copy rate,
+    // the check fails
+    {
+        std::ofstream out(wrong_in_place_file);
+        out << "[hpx.task_size_chunk_size]\n"
+            << "in_place_bytes_per_ns_memory = 5000\n";
+    }
+    HPX_TEST_NEQ(
+        run_tool("--memory --check \"" + wrong_in_place_file + "\""), 0);
 
     // a rate the runtime doesn't take (above 4096): it keeps the default,
     // the check fails

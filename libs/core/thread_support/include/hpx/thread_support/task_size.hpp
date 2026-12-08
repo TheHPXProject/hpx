@@ -160,9 +160,10 @@ namespace hpx::threads {
         // reads and writes (bytes): a loop that writes the elements it reads
         // (replace, reverse, swap_ranges, transform into its input) moves an
         // element's bytes twice but holds them once. task_size_chunk_size
-        // picks the rate of the cache the loop's data fits by them (see
-        // get_copy_bytes_per_ns), the time still follows from bytes. Zero if
-        // it is the same as bytes.
+        // picks the cache the loop's data fits by them and takes that
+        // cache's rate for data changed in place (see
+        // get_in_place_bytes_per_ns), the time still follows from bytes.
+        // Zero if it is the same as bytes.
         std::size_t footprint = 0;
 
         // where only the size is needed

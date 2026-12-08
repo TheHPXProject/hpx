@@ -55,6 +55,7 @@ namespace hpx::execution::experimental::detail {
         constexpr std::size_t max_memory_rates = 8;
         std::atomic<std::size_t> memory_rate_limits[max_memory_rates] = {};
         std::atomic<std::size_t> memory_rate_values[max_memory_rates] = {};
+        std::atomic<std::size_t> memory_rate_in_place[max_memory_rates] = {};
         std::atomic<std::size_t> memory_rate_count(0);
 
         // the values configured for single executors, written at startup
@@ -273,8 +274,12 @@ namespace hpx::execution::experimental::detail {
         {
             memory_rate_limits[i].store(
                 rates[i].max_footprint, std::memory_order_relaxed);
-            memory_rate_values[i].store(
-                rates[i].bytes_per_ns == 0 ? 1 : rates[i].bytes_per_ns,
+            std::size_t const copy =
+                rates[i].bytes_per_ns == 0 ? 1 : rates[i].bytes_per_ns;
+            memory_rate_values[i].store(copy, std::memory_order_relaxed);
+            memory_rate_in_place[i].store(rates[i].in_place_bytes_per_ns == 0 ?
+                    copy :
+                    rates[i].in_place_bytes_per_ns,
                 std::memory_order_relaxed);
         }
         memory_rate_count.store(count, std::memory_order_release);
@@ -290,6 +295,21 @@ namespace hpx::execution::experimental::detail {
                 memory_rate_limits[i].load(std::memory_order_relaxed))
             {
                 return memory_rate_values[i].load(std::memory_order_relaxed);
+            }
+        }
+        return copy_bytes_per_ns.load(std::memory_order_relaxed);
+    }
+
+    std::size_t get_in_place_bytes_per_ns(std::size_t const footprint) noexcept
+    {
+        std::size_t const count =
+            memory_rate_count.load(std::memory_order_acquire);
+        for (std::size_t i = 0; i != count; ++i)
+        {
+            if (footprint <=
+                memory_rate_limits[i].load(std::memory_order_relaxed))
+            {
+                return memory_rate_in_place[i].load(std::memory_order_relaxed);
             }
         }
         return copy_bytes_per_ns.load(std::memory_order_relaxed);

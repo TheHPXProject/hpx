@@ -853,9 +853,14 @@ How fast a core moves data depends on where the data is. With the entries
 the last cache (``hpx::threads::topology::get_cache_info``) if the whole
 loop's data fits it, else that of memory, whatever cores the loop runs on. The
 caches a core has to itself hold its share of the data only if the same core
-touched it last, so their rates are not used. A time given with
-``hpx::timed_task`` is used as it is. ``hpx_tune`` measures these rates for a
-machine (see :ref:`hpx_tune_memory`).
+touched it last, so their rates are not used. A loop that writes the elements
+it reads (``replace``, ``reverse``, ``swap_ranges``, ``transform`` into its
+input) picks the cache by the bytes it touches and takes the rate of
+``in_place_bytes_per_ns_l1`` to ``in_place_bytes_per_ns_memory`` for it (the
+copy rate of the same cache where there is none): without a separate output
+to read for ownership, it runs faster than a copy in a shared cache and in
+memory. A time given with ``hpx::timed_task`` is used as it is. ``hpx_tune``
+measures these rates for a machine (see :ref:`hpx_tune_memory`).
 
 By default, ``task_size_chunk_size`` makes chunks of at least 2.5
 microseconds and gives each core 8 of them. Values given to its
