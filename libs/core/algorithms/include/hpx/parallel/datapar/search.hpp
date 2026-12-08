@@ -40,7 +40,8 @@ namespace hpx::parallel::detail {
             Proj1, Proj2>();
     }
 
-    HPX_CXX_CORE_EXPORT struct datapar_search
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    struct datapar_search
     {
         template <typename Iter1, typename Iter2, typename Stop, typename Pred,
             typename Proj1, typename Proj2>
@@ -50,7 +51,7 @@ namespace hpx::parallel::detail {
         {
             using kernel_type =
                 datapar_find_end_kernel<std::iter_value_t<Iter1>,
-                    std::iter_value_t<Iter2>>;
+                    std::iter_value_t<Iter2>, std::decay_t<ExPolicy>>;
             return kernel_type::first_match(hpx::util::get_unwrapped(first),
                 candidates, hpx::util::get_unwrapped(needle), n, stop, op,
                 proj1, proj2);
@@ -181,7 +182,8 @@ namespace hpx::parallel::detail {
                           Proj1, Proj2>())
         {
             using zip_iterator = hpx::util::zip_iterator<Iter1, Iter2>;
-            return datapar_search::call(first, last, s_first, s_last,
+            return datapar_search<datapar_kernel_policy_t<ExPolicy>>::call(
+                first, last, s_first, s_last,
                 datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
                     HPX_FORWARD(Pred, op)),
                 HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
@@ -212,7 +214,8 @@ namespace hpx::parallel::detail {
                           Proj1, Proj2>())
         {
             using zip_iterator = hpx::util::zip_iterator<Iter1, Iter2>;
-            datapar_search::call(it, s_first, base_idx, part_size, diff, tok,
+            datapar_search<datapar_kernel_policy_t<ExPolicy>>::call(it, s_first,
+                base_idx, part_size, diff, tok,
                 datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
                     HPX_FORWARD(Pred, op)),
                 HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
