@@ -8,11 +8,14 @@
 
 #include <hpx/config.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <array>
 #include <atomic>
 #include <chrono>
+#endif
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
 #include <sstream>
 #include <string>
@@ -20,6 +23,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 // ------------------------------------------------------------
 // This file provides a simple to use printf style debugging

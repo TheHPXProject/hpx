@@ -9,16 +9,22 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/timing.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
+#endif
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <initializer_list>
 #include <type_traits>
+#endif
 
 #if defined(HPX_HAVE_CXX26_REFLECTION) &&                                      \
     defined(HPX_HAVE_CXX26_REFLECTION_ANNOTATIONS)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <meta>
+#endif
 #endif
 
 namespace hpx::threads {
