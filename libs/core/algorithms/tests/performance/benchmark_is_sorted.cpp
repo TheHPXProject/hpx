@@ -11,6 +11,7 @@
 #include <hpx/program_options.hpp>
 
 #include <cstddef>
+#include <iostream>
 #include <limits>
 #include <numeric>
 #include <string>
@@ -23,6 +24,16 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::size_t const vector_size = vm["vector_size"].as<std::size_t>();
     std::size_t const break_pos = vm["break_pos"].as<std::size_t>();
     int const test_count = vm["test_count"].as<int>();
+
+    if (test_count < 1 || vector_size < 1 ||
+        vector_size >
+            static_cast<std::size_t>((std::numeric_limits<int>::max)()))
+    {
+        std::cerr << "test_count must be >= 1 and vector_size must be in [1, "
+                  << (std::numeric_limits<int>::max)() << "]\n";
+        HPX_TEST(false);
+        return hpx::local::finalize();
+    }
 
     hpx::util::perftests_init(vm, "benchmark_is_sorted");
 
