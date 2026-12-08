@@ -10,6 +10,8 @@
 
 #if defined(HPX_HAVE_DATAPAR)
 
+#include <cstddef>
+
 namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
@@ -25,6 +27,13 @@ namespace hpx::parallel::traits {
     find_first_not_of(bool msk) noexcept
     {
         return msk ? -1 : 0;
+    }
+
+    // whether the lane index of the mask is true (a bool has one lane)
+    HPX_CXX_CORE_EXPORT HPX_HOST_DEVICE HPX_FORCEINLINE constexpr bool
+    test_lane(bool msk, [[maybe_unused]] std::size_t index) noexcept
+    {
+        return msk;
     }
 }    // namespace hpx::parallel::traits
 

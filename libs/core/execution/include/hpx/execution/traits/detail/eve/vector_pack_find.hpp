@@ -12,6 +12,8 @@
 
 #include <hpx/execution/traits/detail/eve/vector_pack_simd.hpp>
 
+#include <cstddef>
+
 #include <eve/module/core.hpp>
 
 namespace hpx::parallel::traits {
@@ -48,6 +50,15 @@ namespace hpx::parallel::traits {
         {
             return find_first_of(!msk);
         }
+    }
+
+    // whether the lane index of the mask is true
+    HPX_CXX_CORE_EXPORT template <typename Mask>
+        requires(eve::logical_simd_value<Mask>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE bool test_lane(
+        Mask const& msk, std::size_t index) noexcept
+    {
+        return msk.get(index);
     }
 }    // namespace hpx::parallel::traits
 
