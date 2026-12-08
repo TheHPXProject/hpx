@@ -30,11 +30,84 @@
 namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
+    // Comparisons known to compare values of type T with ==, !=, <, >, <= or
+    // >=: type is the operation of hpx::parallel::detail (equal_to,
+    // not_equal_to, less, greater, less_equal, greater_equal) that compares
+    // as they do, so that a kernel can compare packs of T lane-wise with it
+    // instead of calling them; void for other comparisons. This holds for
+    // std::op<>, std::ranges::op (see below) and hpx::parallel::detail::op.
+    // std::op<U>
+    // converts its arguments to U first, which may change the result, so it
+    // counts only for U = T; converts_value says that it converts a value
+    // compared with the elements (see datapar_bound_comparison).
+    template <typename Comp, typename T>
+    struct datapar_comparison_of
+    {
+        using type = void;
+        static constexpr bool converts_value = false;
+    };
+
+#define HPX_DATAPAR_COMPARISON(op)                                             \
+    template <typename T>                                                      \
+    struct datapar_comparison_of<std::op<T>, T>                                \
+    {                                                                          \
+        using type = hpx::parallel::detail::op;                                \
+        static constexpr bool converts_value = true;                           \
+    };                                                                         \
+                                                                               \
+    template <typename T>                                                      \
+    struct datapar_comparison_of<std::op<>, T>                                 \
+    {                                                                          \
+        using type = hpx::parallel::detail::op;                                \
+        static constexpr bool converts_value = false;                          \
+    };                                                                         \
+                                                                               \
+    template <typename T>                                                      \
+    struct datapar_comparison_of<hpx::parallel::detail::op, T>                 \
+    {                                                                          \
+        using type = hpx::parallel::detail::op;                                \
+        static constexpr bool converts_value = false;                          \
+    } /**/
+
+    HPX_DATAPAR_COMPARISON(equal_to);
+    HPX_DATAPAR_COMPARISON(not_equal_to);
+    HPX_DATAPAR_COMPARISON(less);
+    HPX_DATAPAR_COMPARISON(greater);
+    HPX_DATAPAR_COMPARISON(less_equal);
+    HPX_DATAPAR_COMPARISON(greater_equal);
+
+#undef HPX_DATAPAR_COMPARISON
+
+    // std::ranges::equal_to, not_equal_to, less and greater compare with ==
+    // and <. std::ranges::less_equal and greater_equal are !(b < a) and
+    // !(a < b), which differ from <= and >= where a value is NaN: they count
+    // only for types other than floating point.
+#define HPX_DATAPAR_RANGES_COMPARISON(op, exact)                               \
+    template <typename T>                                                      \
+    struct datapar_comparison_of<std::ranges::op, T>                           \
+    {                                                                          \
+        using type =                                                           \
+            std::conditional_t<exact, hpx::parallel::detail::op, void>;        \
+        static constexpr bool converts_value = false;                          \
+    } /**/
+
+    HPX_DATAPAR_RANGES_COMPARISON(equal_to, true);
+    HPX_DATAPAR_RANGES_COMPARISON(not_equal_to, true);
+    HPX_DATAPAR_RANGES_COMPARISON(less, true);
+    HPX_DATAPAR_RANGES_COMPARISON(greater, true);
+    HPX_DATAPAR_RANGES_COMPARISON(less_equal, !std::is_floating_point_v<T>);
+    HPX_DATAPAR_RANGES_COMPARISON(greater_equal, !std::is_floating_point_v<T>);
+
+#undef HPX_DATAPAR_RANGES_COMPARISON
+
+    template <typename Comp, typename T>
+    using datapar_comparison_t =
+        typename datapar_comparison_of<std::decay_t<Comp>, T>::type;
+
+    ///////////////////////////////////////////////////////////////////////////
     // The order a comparator gives on values of type T: comparators known to
-    // compare values of type T with < (ascending) or > (descending), so that
-    // a kernel can compare packs of T lane-wise instead of calling them.
-    // std::less<U> and std::greater<U> convert to U first, which may change
-    // the order, so they count only for U = T (or void).
+    // compare values of type T with < (ascending) or > (descending), see
+    // datapar_comparison_of.
     enum class datapar_order
     {
         none,
@@ -43,97 +116,22 @@ namespace hpx::parallel::detail {
     };
 
     template <typename Comp, typename T>
-    struct datapar_order_of
-      : std::integral_constant<datapar_order, datapar_order::none>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<std::less<T>, T>
-      : std::integral_constant<datapar_order, datapar_order::ascending>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<std::less<>, T>
-      : std::integral_constant<datapar_order, datapar_order::ascending>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<std::ranges::less, T>
-      : std::integral_constant<datapar_order, datapar_order::ascending>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<hpx::parallel::detail::less, T>
-      : std::integral_constant<datapar_order, datapar_order::ascending>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<std::greater<T>, T>
-      : std::integral_constant<datapar_order, datapar_order::descending>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<std::greater<>, T>
-      : std::integral_constant<datapar_order, datapar_order::descending>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<std::ranges::greater, T>
-      : std::integral_constant<datapar_order, datapar_order::descending>
-    {
-    };
-
-    template <typename T>
-    struct datapar_order_of<hpx::parallel::detail::greater, T>
-      : std::integral_constant<datapar_order, datapar_order::descending>
-    {
-    };
-
-    template <typename Comp, typename T>
     inline constexpr datapar_order datapar_order_v =
-        datapar_order_of<std::decay_t<Comp>, T>::value;
+        std::is_same_v<datapar_comparison_t<Comp, T>,
+            hpx::parallel::detail::less> ?
+        datapar_order::ascending :
+        std::is_same_v<datapar_comparison_t<Comp, T>,
+            hpx::parallel::detail::greater> ?
+        datapar_order::descending :
+        datapar_order::none;
 
     ///////////////////////////////////////////////////////////////////////////
-    // Predicates known to compare values of type T with ==, so that a kernel
-    // can compare packs of T lane-wise (with hpx::parallel::detail::equal_to)
-    // instead of calling them. std::equal_to<U> converts to U first, which
-    // may change the result, so it counts only for U = T (or void).
-    template <typename Pred, typename T>
-    struct datapar_equality_of : std::false_type
-    {
-    };
-
-    template <typename T>
-    struct datapar_equality_of<std::equal_to<T>, T> : std::true_type
-    {
-    };
-
-    template <typename T>
-    struct datapar_equality_of<std::equal_to<>, T> : std::true_type
-    {
-    };
-
-    template <typename T>
-    struct datapar_equality_of<std::ranges::equal_to, T> : std::true_type
-    {
-    };
-
-    template <typename T>
-    struct datapar_equality_of<hpx::parallel::detail::equal_to, T>
-      : std::true_type
-    {
-    };
-
+    // Predicates known to compare values of type T with ==, see
+    // datapar_comparison_of.
     template <typename Pred, typename T>
     inline constexpr bool datapar_equality_v =
-        datapar_equality_of<std::decay_t<Pred>, T>::value;
+        std::is_same_v<datapar_comparison_t<Pred, T>,
+            hpx::parallel::detail::equal_to>;
 
     ///////////////////////////////////////////////////////////////////////////
     // Projections known to leave the values unchanged.
@@ -141,6 +139,63 @@ namespace hpx::parallel::detail {
     inline constexpr bool datapar_identity_v =
         std::is_same_v<std::decay_t<Proj>, hpx::identity> ||
         std::is_same_v<std::decay_t<Proj>, std::identity>;
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Unary predicates known to compare their argument of type T with a
+    // value: a comparison of T (see datapar_comparison_of) bound to its
+    // first (hpx::bind_front) or its second argument (hpx::bind_back), with
+    // a value of type T or, for a comparison that converts its arguments to
+    // T, a value that converts to T. pack_predicate gives the operation of
+    // the comparison bound to the value converted to T, which compares each
+    // lane of a pack of T as the predicate compares an element: a kernel
+    // can call it with packs instead of calling the predicate with elements.
+    template <typename Op, typename V, typename T>
+    inline constexpr bool datapar_comparison_with_value_v =
+        !std::is_void_v<datapar_comparison_t<Op, T>> &&
+        (std::is_same_v<V, T> ||
+            (datapar_comparison_of<Op, T>::converts_value &&
+                std::is_convertible_v<V const&, T>) );
+
+    template <typename F, typename T>
+    struct datapar_bound_comparison : std::false_type
+    {
+    };
+
+    template <typename Op, std::size_t I, typename V, typename T>
+    struct datapar_bound_comparison<
+        hpx::detail::bound_front<Op, hpx::util::index_pack<I>, V>, T>
+      : std::bool_constant<datapar_comparison_with_value_v<Op, V, T>>
+    {
+        template <typename F>
+        static constexpr auto pack_predicate(F const& f)
+        {
+            return hpx::bind_front(datapar_comparison_t<Op, T>(),
+                static_cast<T>(f.template get_bound_argument<0>()));
+        }
+    };
+
+    template <typename Op, std::size_t I, typename V, typename T>
+    struct datapar_bound_comparison<
+        hpx::detail::bound_back<Op, hpx::util::index_pack<I>, V>, T>
+      : std::bool_constant<datapar_comparison_with_value_v<Op, V, T>>
+    {
+        template <typename F>
+        static constexpr auto pack_predicate(F const& f)
+        {
+            return hpx::bind_back(datapar_comparison_t<Op, T>(),
+                static_cast<T>(f.template get_bound_argument<0>()));
+        }
+    };
+
+    template <typename F, typename T>
+    inline constexpr bool datapar_bound_comparison_v =
+        datapar_bound_comparison<std::decay_t<F>, T>::value;
+
+    // The predicate of datapar_bound_comparison<F, T>::pack_predicate
+    template <typename F, typename T>
+    using datapar_bound_pack_predicate_t =
+        std::decay_t<decltype(datapar_bound_comparison<std::decay_t<F>,
+            T>::pack_predicate(std::declval<F>()))>;
 
     ///////////////////////////////////////////////////////////////////////////
     // Whether Pred, called with the results of Proj1 and Proj2 for packs of
@@ -153,6 +208,14 @@ namespace hpx::parallel::detail {
                 pred, HPX_INVOKE(proj1, a), HPX_INVOKE(proj2, b)))>>);
         hpx::parallel::traits::all_of(
             HPX_INVOKE(pred, HPX_INVOKE(proj1, a), HPX_INVOKE(proj2, b)));
+    };
+
+    // Whether Pred, called with a pack of type V, gives a mask (not a plain
+    // bool).
+    template <typename Pred, typename V>
+    concept datapar_unary_pack_predicate = requires(Pred& pred, V const& v) {
+        requires(!std::is_arithmetic_v<std::decay_t<decltype(pred(v))>>);
+        hpx::parallel::traits::all_of(pred(v));
     };
 
     // The vectorpack policy whose datapar kernels a policy runs: the policy

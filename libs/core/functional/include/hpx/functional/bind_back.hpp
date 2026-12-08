@@ -125,6 +125,15 @@ namespace hpx::detail {
             // clang-format on
         }
 
+        // the bound argument I, for code that recognizes bound functions
+        // (for instance the datapar kernels of the algorithms, see
+        // hpx::parallel::detail::datapar_bound_comparison)
+        template <std::size_t I>
+        [[nodiscard]] constexpr auto const& get_bound_argument() const noexcept
+        {
+            return _args.template get<I>();
+        }
+
         [[nodiscard]] constexpr std::size_t get_function_address()
             const noexcept
         {
@@ -267,6 +276,17 @@ namespace hpx::traits {
         {
             return f.get_task_time();
         }
+    };
+
+    // a builtin operation that costs about the bytes of its operands, bound
+    // to values of builtin types (for instance a comparison with a value),
+    // costs about the bytes of the arguments it is called with
+    template <typename F, std::size_t... Is, typename... Ts>
+    struct is_memory_bound_builtin_operation<
+        hpx::detail::bound_back<F, hpx::util::index_pack<Is...>, Ts...>>
+      : std::bool_constant<is_memory_bound_builtin_operation<F>::value &&
+            (detail::builtin_operand<Ts> && ...)>
+    {
     };
 }    // namespace hpx::traits
 
