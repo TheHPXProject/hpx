@@ -159,7 +159,21 @@ namespace hpx::parallel::detail {
             return std::next(
                 first, static_cast<std::iter_difference_t<Iter>>(count));
         }
-        return std::fill_n(first, count, value);
+
+        if constexpr (std::is_volatile_v<T>)
+        {
+            // element-wise (MSVC's std::fill_n passes the value to memcmp,
+            // which doesn't take a pointer to volatile)
+            for (; count != 0; --count, ++first)
+            {
+                *first = value;
+            }
+            return first;
+        }
+        else
+        {
+            return std::fill_n(first, count, value);
+        }
     }
 
     HPX_CXX_CORE_EXPORT struct sequential_fill_n_t
