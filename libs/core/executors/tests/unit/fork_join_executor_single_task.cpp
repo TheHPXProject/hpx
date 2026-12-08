@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -332,6 +333,26 @@ void test_single_task_in_region(Executor& exec)
     HPX_TEST_EQ(sum.load(), std::size_t(28) + num_indices);
 }
 
+// The arguments are bound by value and passed on as rvalues, unless they are
+// wrapped in std::ref.
+void test_bound_arguments(fork_join_executor& exec)
+{
+    int n = 41;
+    int result = 0;
+
+    ex::sync_execute(exec, [&](int&& i) { result = i + 1; }, n);
+    HPX_TEST_EQ(result, 42);
+
+    ex::async_execute(exec, [&](int&& i) { result = i + 2; }, n).get();
+    HPX_TEST_EQ(result, 43);
+
+    ex::sync_execute(exec, [](int& i) { ++i; }, std::ref(n));
+    HPX_TEST_EQ(n, 42);
+
+    ex::async_execute(exec, [](int& i) { ++i; }, std::ref(n)).get();
+    HPX_TEST_EQ(n, 43);
+}
+
 template <typename Executor>
 void test_executor(Executor& exec, bool continuations_run_inline)
 {
@@ -350,6 +371,7 @@ int hpx_main()
     {
         fork_join_executor exec;
         test_executor(exec, true);
+        test_bound_arguments(exec);
     }
 
     {

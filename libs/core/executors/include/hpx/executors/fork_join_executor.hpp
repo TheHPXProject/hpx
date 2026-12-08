@@ -30,6 +30,7 @@
 #include <hpx/modules/threading.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/topology.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -1356,7 +1357,8 @@ namespace hpx::execution::experimental {
         // The bound function is called once, as an rvalue, so that it can
         // pass move-only arguments (futures) on.
         template <typename F, typename... Ts>
-            requires(std::is_void_v<std::invoke_result_t<F, Ts...>>)
+            requires(std::is_void_v<std::invoke_result_t<std::decay_t<F>,
+                    hpx::util::decay_unwrap_t<Ts>...>>)
         void sync_execute(F&& f, Ts&&... ts) const
         {
             shared_data_->sync_invoke(hpx::util::one_shot(
@@ -1364,7 +1366,8 @@ namespace hpx::execution::experimental {
         }
 
         template <typename F, typename... Ts>
-            requires(std::is_void_v<std::invoke_result_t<F, Ts...>>)
+            requires(std::is_void_v<std::invoke_result_t<std::decay_t<F>,
+                    hpx::util::decay_unwrap_t<Ts>...>>)
         hpx::future<void> async_execute(F&& f, Ts&&... ts) const
         {
             return shared_data_->async_invoke(hpx::util::one_shot(
