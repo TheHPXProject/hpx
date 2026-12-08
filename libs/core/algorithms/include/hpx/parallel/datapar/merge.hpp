@@ -29,7 +29,8 @@
 // for the vectorpack policies, like the other datapar algorithms, so that it
 // is tested with MSVC (see datapar_policy_takes_kernel_v).
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_EVE)
+    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_EVE) ||    \
+    defined(HPX_HAVE_DATAPAR_STD_SIMD)
 #define HPX_DATAPAR_MERGE_KERNEL 1
 #endif
 

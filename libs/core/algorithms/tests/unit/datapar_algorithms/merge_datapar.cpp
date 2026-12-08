@@ -27,7 +27,8 @@ using simd_policy = hpx::execution::simd_policy;
 using par_simd_policy = hpx::execution::par_simd_policy;
 
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_EVE)
+    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_EVE) ||    \
+    defined(HPX_HAVE_DATAPAR_STD_SIMD)
 static_assert(vectorized<simd_policy, int>);
 static_assert(vectorized<par_simd_policy, std::int8_t>);
 static_assert(vectorized<simd_policy, std::uint32_t, std::greater<>>);
@@ -63,7 +64,7 @@ using seq_policy = hpx::execution::sequenced_policy;
 using par_policy = hpx::execution::parallel_policy;
 
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE)
+    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_STD_SIMD)
 static_assert(vectorized<seq_policy, int>);
 static_assert(vectorized<par_policy, std::uint16_t, std::greater<>>);
 static_assert(
