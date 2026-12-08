@@ -135,7 +135,8 @@ int main()
         for (char const* member : {"\"areas\": {\"memory\": {", "\"runs\": 1",
                  "\"level\": \"memory\"", "\"medians_between_runs\": ",
                  "\"shared_level\": ", "\"used_by_hpx\": true",
-                 "\"in_place_runs\": [{", "\"in_place_bytes_per_ns\": "})
+                 "\"in_place_runs\": [{", "\"in_place_bytes_per_ns\": ",
+                 "\"run_orders\": [\"copy_first\"]"})
         {
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
         }

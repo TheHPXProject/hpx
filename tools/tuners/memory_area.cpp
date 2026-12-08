@@ -150,6 +150,9 @@ namespace hpx_tune {
                 ("memory-verify",
                     "read back the rates task_size_chunk_size uses instead "
                     "of timing kernels (hpx_tune --check)")
+                ("memory-in-place-first",
+                    "time the change in place of each footprint before its "
+                    "copy (the parent alternates the order between runs)")
                 ("memory-probe", po::value<std::vector<std::size_t>>(),
                     "a loop's footprint in bytes to read back the rate of");
             // clang-format on
@@ -295,7 +298,7 @@ namespace hpx_tune {
         }
 
         std::string report(std::vector<footprint> const& fps, int const shared,
-            std::size_t const runs,
+            std::size_t const runs, std::vector<std::string> const& orders,
             std::vector<std::vector<child_rate>> const& all,
             std::map<int, double> const& chosen,
             std::map<int, double> const& chosen_in_place,
@@ -358,6 +361,7 @@ namespace hpx_tune {
                 }
             }
             return tuning::json_object({{"runs", std::to_string(runs)},
+                {"run_orders", tuning::json_array(orders)},
                 {"shared_level",
                     shared == 0 ? "null" :
                                   tuning::json_string(level_name(shared))},
@@ -417,11 +421,21 @@ namespace hpx_tune {
                 ":" + std::to_string(f.bytes));
         }
 
+        // the runs alternate which kernel each footprint times first, so
+        // that the median between runs doesn't favor either by its position
         std::vector<std::vector<child_rate>> all;
+        std::vector<std::string> orders;
         for (std::size_t run = 0; run != runs; ++run)
         {
+            bool const in_place_first = run % 2 == 1;
+            std::vector<std::string> run_args = args;
+            if (in_place_first)
+                run_args.push_back("--memory-in-place-first");
+            orders.push_back(tuning::json_string(
+                in_place_first ? "in_place_first" : "copy_first"));
+
             std::vector<child_rate> rates;
-            for (std::string const& line : run_child("memory", args))
+            for (std::string const& line : run_child("memory", run_args))
             {
                 std::istringstream in(line);
                 std::string tag;
@@ -527,8 +541,8 @@ namespace hpx_tune {
         std::vector<tuning::ini_section> sections;
         if (!section.settings.empty())
             sections.push_back(section);
-        std::string json =
-            report(fps, shared, runs, all, chosen, chosen_in_place, sections);
+        std::string json = report(
+            fps, shared, runs, orders, all, chosen, chosen_in_place, sections);
         return area_result{
             HPX_MOVE(sections), HPX_MOVE(comments), HPX_MOVE(json)};
     }
@@ -562,22 +576,38 @@ namespace hpx_tune {
                 }
 
                 std::size_t const repeats = vm["repeats"].as<std::size_t>();
+                bool const in_place_first = vm.count("memory-in-place-first");
                 if (vm.count("memory-footprint"))
                 {
                     for (std::string const& s :
                         vm["memory-footprint"].as<std::vector<std::string>>())
                     {
                         auto const [level, bytes] = parse_pair(s);
-                        tuning::summary const rate = time_copy(bytes, repeats);
-                        std::cout << prefix << "rate " << level << " " << bytes
-                                  << " " << rate.min << " " << rate.median
-                                  << " " << rate.max << "\n";
-                        tuning::summary const in_place =
-                            time_in_place(bytes, repeats);
-                        std::cout << prefix << "in_place " << level << " "
-                                  << bytes << " " << in_place.min << " "
-                                  << in_place.median << " " << in_place.max
-                                  << "\n";
+                        auto const copy = [&, level = level, bytes = bytes] {
+                            tuning::summary const rate =
+                                time_copy(bytes, repeats);
+                            std::cout << prefix << "rate " << level << " "
+                                      << bytes << " " << rate.min << " "
+                                      << rate.median << " " << rate.max << "\n";
+                        };
+                        auto const in_place = [&, level = level,
+                                                  bytes = bytes] {
+                            tuning::summary const rate =
+                                time_in_place(bytes, repeats);
+                            std::cout << prefix << "in_place " << level << " "
+                                      << bytes << " " << rate.min << " "
+                                      << rate.median << " " << rate.max << "\n";
+                        };
+                        if (in_place_first)
+                        {
+                            in_place();
+                            copy();
+                        }
+                        else
+                        {
+                            copy();
+                            in_place();
+                        }
                     }
                 }
                 std::cout << std::flush;
