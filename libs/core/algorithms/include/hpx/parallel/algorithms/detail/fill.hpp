@@ -180,4 +180,23 @@ namespace hpx::parallel::detail {
     }
 #endif
 
+    ///////////////////////////////////////////////////////////////////////////
+    // The loop body of the parallel fill and fill_n: stores the value into a
+    // part as the sequential fill_n does with the policy (memset, a datapar
+    // kernel or the element-wise loop). A type of its own, so that the
+    // number of elements a call handles can be given for the datapar kernel
+    // (see datapar/fill.hpp). The value is kept decayed, so that a string
+    // literal is stored as a pointer, as std::fill does.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename T>
+    struct fill_n_iteration
+    {
+        ExPolicy policy_;
+        std::decay_t<T const&> value_;
+
+        template <typename Iter>
+        Iter operator()(Iter part_begin, std::size_t part_size) const
+        {
+            return sequential_fill_n(policy_, part_begin, part_size, value_);
+        }
+    };
 }    // namespace hpx::parallel::detail

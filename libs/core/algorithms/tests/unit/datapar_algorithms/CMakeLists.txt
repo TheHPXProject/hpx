@@ -23,6 +23,7 @@ if(HPX_WITH_DATAPAR)
       equal_datapar
       equal_mismatch_kernel_datapar
       fill_datapar
+      fill_kernel_datapar
       filln_datapar
       find_datapar
       findend_datapar

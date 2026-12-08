@@ -165,10 +165,22 @@ namespace {
 
         // a value memset can't store is stored element-wise, as copy copies
         // the elements it can't copy with memmove: a nano call per element
-        // (1 ns), 4 cores of 1000
+        // (1 ns), 4 cores of 1000; a nano call per pack where the datapar
+        // kernel stores it (see datapar_fill_applies), 4 / lanes cores
+#if defined(HPX_HAVE_DATAPAR)
+        std::size_t const per_call =
+            hpx::parallel::detail::datapar_fill_applies<
+                hpx::execution::parallel_policy, std::vector<double>::iterator,
+                double>() ?
+            hpx::parallel::traits::vector_pack_size_v<
+                hpx::parallel::traits::vector_pack_type_t<double>> :
+            1;
+#else
+        std::size_t const per_call = 1;
+#endif
         check_split(
             [&](auto& policy) { hpx::fill(policy, c.begin(), c.end(), 4.0); },
-            4, 1000);
+            (std::max) (std::size_t(1), 4 / per_call), 1000 * per_call);
         HPX_TEST_EQ(c[0], 4.0);
     }
 

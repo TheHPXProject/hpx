@@ -187,20 +187,18 @@ namespace hpx::parallel {
 
         // The parallel fill and fill_n store each part as the sequential
         // fill_n does: with memset where possible (see sequential_fill_n), a
-        // datapar kernel for the vectorpack policies. The size of an element
-        // follows from whether memset stores the value (see
-        // get_fill_task_size), as that of copy from whether memmove copies
-        // the elements; copy knows that from the types, fill only from the
-        // value, at run time.
+        // datapar kernel for the vectorpack policies and, with
+        // hpx/datapar.hpp, for the others where it gives the same result
+        // (see datapar/fill.hpp). The size of an element follows from whether
+        // memset stores the value (see get_fill_task_size), as that of copy
+        // from whether memmove copies the elements; copy knows that from the
+        // types, fill only from the value, at run time.
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
             typename T>
         decltype(auto) parallel_fill_n(
             ExPolicy&& policy, Iter first, std::size_t count, T const& val)
         {
-            auto f1 = [policy, val](
-                          Iter part_begin, std::size_t part_size) -> Iter {
-                return sequential_fill_n(policy, part_begin, part_size, val);
-            };
+            fill_n_iteration<std::decay_t<ExPolicy>, T> f1{policy, val};
 
             return util::partitioner<ExPolicy, Iter>::call(
                 HPX_FORWARD(ExPolicy, policy), first, count,
