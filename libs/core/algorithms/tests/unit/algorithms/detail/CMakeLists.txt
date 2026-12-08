@@ -8,6 +8,7 @@ set(tests
     chunk_size_iterator
     chunk_size_idx_iterator
     partitioner_bool_result
+    policy_kind
     test_insertion_sort
     test_parallel_stable_sort
     test_sample_sort
