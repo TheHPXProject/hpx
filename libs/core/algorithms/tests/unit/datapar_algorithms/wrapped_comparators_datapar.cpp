@@ -255,6 +255,8 @@ void test_wrapped_comparators(ExPolicy const& policy)
 {
     test_equal<wrapper<std::equal_to<>>>(policy);
     test_equal<member_wrapper<std::equal_to<>>>(policy);
+    test_equal<wrapper<std::equal_to<int>>>(policy);
+    test_equal<member_wrapper<std::equal_to<int>>>(policy);
     test_merge(policy);
     test_is_heap<wrapper<std::less<>>>(policy);
     test_is_heap<wrapper<std::less<int>>>(policy);

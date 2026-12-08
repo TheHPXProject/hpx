@@ -86,6 +86,24 @@ namespace hpx::parallel::detail {
         std::decay_t<decltype(hpx::execution::experimental::to_simd(
             std::declval<ExPolicy>()))>;
 
+    // Whether the kernels may call Pred with packs V1 and V2; not asked for
+    // a predicate known to compare with ==, which is replaced (a wrapper of
+    // a typed one, such as std::equal_to<int>, would instantiate its call
+    // operator with packs).
+    template <bool IsEquality, typename Pred, typename Proj1, typename Proj2,
+        typename V1, typename V2>
+    constexpr bool datapar_zip_accepts_packs() noexcept
+    {
+        if constexpr (IsEquality)
+        {
+            return false;
+        }
+        else
+        {
+            return datapar_pack_predicate<Pred, Proj1, Proj2, V1, V2>;
+        }
+    }
+
     // The predicate the datapar kernels of the algorithms comparing two
     // ranges element by element (equal, mismatch, find_end, adjacent_find)
     // call with the packs of a zip_iterator of the ranges. A predicate known
@@ -118,9 +136,10 @@ namespace hpx::parallel::detail {
             datapar_equality_v<Pred, value_type1> &&
             datapar_identity_v<Proj1> && datapar_identity_v<Proj2>;
 
-        static constexpr bool accepts_packs = datapar_pack_predicate<Pred,
-            Proj1, Proj2, traits::vector_pack_type_t<value_type1, Lanes>,
-            traits::vector_pack_type_t<value_type2, Lanes>>;
+        static constexpr bool accepts_packs =
+            datapar_zip_accepts_packs<is_equality, Pred, Proj1, Proj2,
+                traits::vector_pack_type_t<value_type1, Lanes>,
+                traits::vector_pack_type_t<value_type2, Lanes>>();
     };
 
     template <typename Iter1, typename Iter2, typename Pred, typename Proj,
