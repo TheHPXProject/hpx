@@ -109,6 +109,8 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE") AND NOT TARGET SVE::sve)
   list(TRANSFORM _hpx_sve_include_dirs REPLACE "^\\$<BUILD_INTERFACE:(.*)>$"
                                                "\\1"
   )
+  # a failed check stops before the unset below, don't reuse its result
+  unset(_hpx_sve_header CACHE)
   find_file(
     _hpx_sve_header sve/sve.hpp
     HINTS ${_hpx_sve_include_dirs}
