@@ -85,9 +85,9 @@ namespace hpx::execution::experimental {
         // bytes it reads and writes if it gives them (the library's
         // operations on builtin elements) at the rate for the loop's whole
         // footprint (from the footprint of an iteration if it gives one, see
-        // hpx::task_size_and_time::footprint, else from its bytes), else its time if it gives one (see
-        // hpx::timed_task), else the time its size stands for; f is not
-        // invoked. null_duration if none is known.
+        // hpx::task_size_and_time::footprint, else from its bytes), else its
+        // time if it gives one (see hpx::timed_task), else the time its size
+        // stands for; f is not invoked. null_duration if none is known.
         template <typename Executor, typename F>
         hpx::chrono::steady_duration measure_iteration(
             Executor&&, F&& f, std::size_t const count) const

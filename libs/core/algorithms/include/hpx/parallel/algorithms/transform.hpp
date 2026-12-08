@@ -521,7 +521,7 @@ namespace hpx::parallel {
                     HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
                 auto size = task_size_of_iteration_writing<FwdIter2,
                     task_size_argument_t<FwdIter1B, Proj>>(iteration.f_, first);
-                if (task_size_writes_input(dest, first))
+                if (task_size_writes_input(dest, first, first != last))
                 {
                     size = task_size_in_place<FwdIter2>(size);
                 }
@@ -780,8 +780,9 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter1B, Proj1>,
                     task_size_argument_t<FwdIter2, Proj2>>(
                     iteration.f_, first1, first2);
-                if (task_size_writes_input(dest, first1) ||
-                    task_size_writes_input(dest, first2))
+                if (bool const has_elements = first1 != last1;
+                    task_size_writes_input(dest, first1, has_elements) ||
+                    task_size_writes_input(dest, first2, has_elements))
                 {
                     size = task_size_in_place<FwdIter3>(size);
                 }
@@ -874,8 +875,10 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter1B, Proj1>,
                     task_size_argument_t<FwdIter2B, Proj2>>(
                     iteration.f_, first1, first2);
-                if (task_size_writes_input(dest, first1) ||
-                    task_size_writes_input(dest, first2))
+                if (bool const has_elements =
+                        first1 != last1 && first2 != last2;
+                    task_size_writes_input(dest, first1, has_elements) ||
+                    task_size_writes_input(dest, first2, has_elements))
                 {
                     size = task_size_in_place<FwdIter3>(size);
                 }
