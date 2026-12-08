@@ -303,7 +303,8 @@ namespace hpx::parallel {
                 // called with the result so far and an element of dest, which
                 // it updates
                 auto const size1 = task_size_of_iteration_into<FwdIter2,
-                    task_size_argument_t<FwdIter1>>(conv, dest, first);
+                    task_size_argument_t<FwdIter1>>(
+                    conv, dest, first, count != 0);
                 auto const size3 = task_size_of_iteration_updating<T const&,
                     task_size_argument_t<FwdIter2>>(op, dest);
 

@@ -165,14 +165,17 @@ namespace hpx::parallel::detail {
     // The size of an iteration that reads an element of first, calls f with
     // arguments of the types Args and writes the result to an element of
     // dest, which may be the same element (an algorithm that writes its
-    // results over its input, see task_size_in_place).
+    // results over its input, see task_size_in_place). has_elements says
+    // whether the range starting at first is not empty (see
+    // task_size_writes_input).
     HPX_CXX_CORE_EXPORT template <typename OutIter, typename... Args,
         typename F, typename Iter>
     [[nodiscard]] hpx::threads::task_size_and_time task_size_of_iteration_into(
-        F const& f, OutIter const& dest, Iter const& first) noexcept
+        F const& f, OutIter const& dest, Iter const& first,
+        bool const has_elements) noexcept
     {
         auto size = task_size_of_iteration_writing<OutIter, Args...>(f, first);
-        if (task_size_writes_input(dest, first))
+        if (task_size_writes_input(dest, first, has_elements))
         {
             size = task_size_in_place<OutIter>(size);
         }
