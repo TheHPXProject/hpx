@@ -125,14 +125,32 @@ namespace hpx::parcelset {
                 ec == make_error_code(::asio::error::eof);
         }
 
+        // locality_was_disconnected, as an HPX error code of any throw mode
+        bool is_disconnected_error(std::error_code const& ec) noexcept
+        {
+            if (ec.value() !=
+                static_cast<int>(hpx::error::locality_was_disconnected))
+            {
+                return false;
+            }
+
+            std::error_category const& category = ec.category();
+            return category == get_hpx_category() ||
+                category == get_lightweight_hpx_category() ||
+                category == get_hpx_rethrow_category() ||
+                category == get_lightweight_hpx_rethrow_category();
+        }
+
         // error code to pass on to a user supplied write handler
         std::error_code write_handler_error_code(
             std::error_code const& ec, bool const handled)
         {
             // Report a destination that went away as disconnected, even if
             // the error was handled. Passing on success would leave the
-            // caller waiting for a reply that never arrives.
-            if (is_peer_gone_error(ec))
+            // caller waiting for a reply that never arrives. This includes
+            // parcels to a disconnected locality, which the parcelport
+            // completes with locality_was_disconnected.
+            if (is_peer_gone_error(ec) || is_disconnected_error(ec))
             {
                 return make_system_error_code(
                     hpx::error::locality_was_disconnected,
