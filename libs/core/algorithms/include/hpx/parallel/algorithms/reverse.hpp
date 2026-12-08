@@ -225,11 +225,22 @@ namespace hpx::parallel {
                 ExPolicy, BidirIter first, Sent last)
             {
                 auto last2 = detail::advance_to_sentinel(first, last);
-                // NOLINTNEXTLINE(bugprone-inc-dec-in-conditions)
-                for (auto tail = last2; !(first == tail || first == --tail);
-                    ++first)
+                if constexpr (std::random_access_iterator<BidirIter>)
                 {
-                    std::ranges::iter_swap(first, tail);
+                    auto tail = last2;
+                    for (auto n = (tail - first) / 2; n > 0; --n)
+                    {
+                        std::ranges::iter_swap(first++, --tail);
+                    }
+                }
+                else
+                {
+                    // NOLINTNEXTLINE(bugprone-inc-dec-in-conditions)
+                    for (auto tail = last2; !(first == tail || first == --tail);
+                        ++first)
+                    {
+                        std::ranges::iter_swap(first, tail);
+                    }
                 }
                 return last2;
             }
