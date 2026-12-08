@@ -154,10 +154,14 @@ namespace hpx::threads::policies {
 
     void scheduler_tuner_driver::sync_wake_one_max_size() noexcept
     {
+        // the scheduler keeps a copy of the setting only if it wakes up
+        // workers itself (see scheduler_base::wakes_up_for)
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
         if (wake_one_max_size_ != scheduler_tuning_parameters::npos)
         {
             scheduler_.set_wake_one_max_size(static_cast<threads::task_size>(
                 rules_.parameters().get<std::uint32_t>(wake_one_max_size_)));
         }
+#endif
     }
 }    // namespace hpx::threads::policies
