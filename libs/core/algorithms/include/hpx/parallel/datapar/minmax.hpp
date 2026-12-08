@@ -95,7 +95,12 @@ namespace hpx::parallel::detail {
                             datapar_order::none &&
                         datapar_identity_v<Proj>)
                     {
-                        return datapar_policy_takes_kernel_v<ExPolicy>;
+                        // (the other policies only for the value types
+                        // they run through the kernels)
+                        return datapar_policy_takes_kernel_v<ExPolicy> &&
+                            (hpx::is_vectorpack_execution_policy_v<
+                                 std::decay_t<ExPolicy>> ||
+                                datapar_kernel_value_type_v<T>);
                     }
                     else if constexpr (hpx::is_vectorpack_execution_policy_v<
                                            std::decay_t<ExPolicy>>)
@@ -550,7 +555,7 @@ namespace hpx::parallel::detail {
             using base_policy_type =
                 decltype((hpx::execution::experimental::to_non_simd(
                     std::declval<ExPolicy>())));
-            return sequential_min_element_t<base_policy_type>{}(
+            return sequential_min_element_t<base_policy_type>::invoke_default(
                 hpx::execution::experimental::to_non_simd(
                     HPX_FORWARD(Policy, policy)),
                 first, last, HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
@@ -578,7 +583,7 @@ namespace hpx::parallel::detail {
             using base_policy_type =
                 decltype((hpx::execution::experimental::to_non_simd(
                     std::declval<ExPolicy>())));
-            return sequential_min_element_t<base_policy_type>{}(
+            return sequential_min_element_t<base_policy_type>::invoke_default(
                 it, count, f, proj);
         }
     }
@@ -607,7 +612,7 @@ namespace hpx::parallel::detail {
             using base_policy_type =
                 decltype((hpx::execution::experimental::to_non_simd(
                     std::declval<ExPolicy>())));
-            return sequential_max_element_t<base_policy_type>{}(
+            return sequential_max_element_t<base_policy_type>::invoke_default(
                 hpx::execution::experimental::to_non_simd(
                     HPX_FORWARD(Policy, policy)),
                 first, last, HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
@@ -635,7 +640,7 @@ namespace hpx::parallel::detail {
             using base_policy_type =
                 decltype((hpx::execution::experimental::to_non_simd(
                     std::declval<ExPolicy>())));
-            return sequential_max_element_t<base_policy_type>{}(
+            return sequential_max_element_t<base_policy_type>::invoke_default(
                 it, count, f, proj);
         }
     }

@@ -187,18 +187,36 @@ std::optional<std::pair<std::size_t, std::size_t>> min_max_positions(
         static_cast<std::size_t>(result->max - v.data()));
 }
 
+// the positions the scalar loops find: the first element that no later
+// one comes before, the first element that no later one comes after (with
+// NaN, < is no strict weak order, so std::min_element and
+// std::max_element are no reference there)
 template <typename T, typename F>
 std::size_t expected_min(std::vector<T> const& v, F f)
 {
-    return static_cast<std::size_t>(
-        std::min_element(v.begin(), v.end(), f) - v.begin());
+    std::size_t smallest = 0;
+    for (std::size_t i = 1; i < v.size(); ++i)
+    {
+        if (f(v[i], v[smallest]))
+        {
+            smallest = i;
+        }
+    }
+    return smallest;
 }
 
 template <typename T, typename F>
 std::size_t expected_max(std::vector<T> const& v, F f)
 {
-    return static_cast<std::size_t>(
-        std::max_element(v.begin(), v.end(), f) - v.begin());
+    std::size_t largest = 0;
+    for (std::size_t i = 1; i < v.size(); ++i)
+    {
+        if (f(v[largest], v[i]))
+        {
+            largest = i;
+        }
+    }
+    return largest;
 }
 
 template <typename T, typename F>
@@ -439,9 +457,13 @@ void test_algorithms(ExPolicy&& policy, std::size_t const size)
             v[size / 3] = T(-0.0);
             v[size - 1] = T(0.0);
             HPX_TEST(hpx::min_element(policy, v.begin(), v.end()) ==
-                std::min_element(v.begin(), v.end()));
+                v.begin() +
+                    static_cast<std::ptrdiff_t>(
+                        expected_min(v, std::less<T>())));
             HPX_TEST(hpx::max_element(policy, v.begin(), v.end()) ==
-                std::max_element(v.begin(), v.end()));
+                v.begin() +
+                    static_cast<std::ptrdiff_t>(
+                        expected_max(v, std::less<T>())));
             // the parallel forms pair the elements by part, so with NaN
             // their result can differ from the one of the scalar loop
             if constexpr (!hpx::is_parallel_execution_policy_v<
@@ -546,8 +568,50 @@ void test_algorithms_all(std::size_t const size)
         fixed_size_simd<1>, size);
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// comparators and projections whose call operator isn't const, as the scalar
+// loops take them
+struct non_const_less
+{
+    bool operator()(int lhs, int rhs)
+    {
+        return lhs < rhs;
+    }
+};
+
+struct non_const_negate
+{
+    int operator()(int value)
+    {
+        return -value;
+    }
+};
+
+void test_non_const_callables()
+{
+    std::vector<int> const v = {2, 1, 3};
+
+    HPX_TEST(hpx::min_element(v.begin(), v.end(), non_const_less()) ==
+        v.begin() + 1);
+    HPX_TEST(hpx::max_element(v.begin(), v.end(), non_const_less()) ==
+        v.begin() + 2);
+    auto const result =
+        hpx::minmax_element(v.begin(), v.end(), non_const_less());
+    HPX_TEST(result.min == v.begin() + 1 && result.max == v.begin() + 2);
+
+    HPX_TEST(hpx::ranges::min_element(v, std::less<>(), non_const_negate()) ==
+        v.begin() + 2);
+    HPX_TEST(hpx::ranges::max_element(v, std::less<>(), non_const_negate()) ==
+        v.begin() + 1);
+    auto const projected =
+        hpx::ranges::minmax_element(v, std::less<>(), non_const_negate());
+    HPX_TEST(projected.min == v.begin() + 2 && projected.max == v.begin() + 1);
+}
+
 int hpx_main()
 {
+    test_non_const_callables();
+
     test_kernels<int>();
     test_kernels<std::uint8_t>();
     test_kernels<double>();
