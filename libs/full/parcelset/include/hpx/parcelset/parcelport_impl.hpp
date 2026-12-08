@@ -958,13 +958,21 @@ namespace hpx::parcelset {
             }
         }
 
+        // With wait, this waits for the lock instead of giving up when
+        // another thread holds it.
         bool dequeue_parcels(locality const& locality_id,
             std::vector<parcel>& parcels,
-            std::vector<write_handler_type>& handlers)
+            std::vector<write_handler_type>& handlers, bool const wait = false)
         {
-            std::unique_lock const l(mtx_, std::try_to_lock);
-            if (!l.owns_lock())
+            std::unique_lock l(mtx_, std::defer_lock);
+            if (wait)
+            {
+                l.lock();
+            }
+            else if (!l.try_lock())
+            {
                 return false;
+            }
 
             auto const it = pending_parcels_.find(locality_id);
 
@@ -1143,12 +1151,15 @@ namespace hpx::parcelset {
             if (!sender_connection)
             {
                 // A clear error means that creating a new connection failed.
-                // Complete the queued parcels instead of retrying them.
+                // Complete the queued parcels instead of retrying them. Wait
+                // for the lock: the threads that find no free connection
+                // meanwhile take it often, and parcels left queued would be
+                // retried with another connect that fails the same way.
                 if (ec)
                 {
                     std::vector<parcel> parcels;
                     std::vector<write_handler_type> handlers;
-                    if (dequeue_parcels(locality_id, parcels, handlers))
+                    if (dequeue_parcels(locality_id, parcels, handlers, true))
                     {
                         detail::call_for_each(
                             HPX_MOVE(handlers), HPX_MOVE(parcels))(ec);
