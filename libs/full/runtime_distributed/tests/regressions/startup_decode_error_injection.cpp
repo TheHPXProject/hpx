@@ -18,11 +18,12 @@
 #include <hpx/modules/testing.hpp>
 
 #if defined(HPX_DEBUG)
-#include <hpx/parcelset/detail/startup_failure_injection.hpp>
+#include <hpx/parcelset/startup_failure_injection.hpp>
 #endif
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -81,7 +82,7 @@ namespace {
     bool injection_has_fired()
     {
 #if defined(HPX_DEBUG)
-        return hpx::parcelset::detail::injection_has_fired();
+        return hpx::parcelset::injection_has_fired();
 #else
         return false;
 #endif

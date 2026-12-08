@@ -8,9 +8,10 @@
 
 #if defined(HPX_DEBUG)
 
+#include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/parcelset/detail/startup_failure_injection.hpp>
-#include <hpx/modules/runtime_configuration.hpp>
+#include <hpx/parcelset/startup_failure_injection.hpp>
 
 #include <atomic>
 #include <cstdio>
@@ -122,5 +123,12 @@ namespace hpx::parcelset::detail {
         return g_injection_has_fired.load(std::memory_order_relaxed);
     }
 }    // namespace hpx::parcelset::detail
+
+namespace hpx::parcelset {
+    bool injection_has_fired() noexcept
+    {
+        return detail::injection_has_fired();
+    }
+}    // namespace hpx::parcelset
 
 #endif    // HPX_DEBUG
