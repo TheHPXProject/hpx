@@ -388,13 +388,28 @@ void test_algorithms_all(std::size_t const size)
 // policy's lane count (single elements only for one lane), and at most
 // n * (count - n + 1) times, counting a call with packs once: every
 // position of a range of ones starts and ends like the needle {1, 2, 1}.
+// The packs are those vector_pack_type names for that lane count, which
+// can be wider: SVE's fixed size packs always have the native width.
 template <typename ExPolicy, typename T>
 void test_find_end_predicate_calls(ExPolicy&& policy)
 {
     constexpr std::size_t policy_lanes =
         hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
-    constexpr std::size_t widest =
-        policy_lanes == 0 ? lanes_of<T> : policy_lanes;
+    constexpr std::size_t widest = [] {
+        if constexpr (policy_lanes == 0)
+        {
+            return lanes_of<T>;
+        }
+        else if constexpr (policy_lanes == 1)
+        {
+            return std::size_t(1);
+        }
+        else
+        {
+            return hpx::parallel::traits::vector_pack_size_v<
+                hpx::parallel::traits::vector_pack_type_t<T, policy_lanes>>;
+        }
+    }();
 
     std::size_t const count = 4 * lanes_of<T> + 3;
     std::vector<T> const hay(count, T(1));
