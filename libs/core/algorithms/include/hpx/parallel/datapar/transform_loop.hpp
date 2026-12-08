@@ -136,13 +136,21 @@ namespace hpx::parallel::util {
                             f, first, dest);
                     }
 
-                    // one-time check: vectorize only if dest is also aligned
-                    // now
+                    // one-time check: aligned packs if dest is also aligned
+                    // now, unaligned packs for ranges aligned differently
                     if (is_pack_aligned<VOut>(dest))
                     {
                         for (/* */; len >= size; len -= size)
                         {
                             datapar_transform_loop_step_ind<N>::callv(
+                                f, first, dest);
+                        }
+                    }
+                    else
+                    {
+                        for (/* */; len >= size; len -= size)
+                        {
+                            invoke_vectorized_inout1_ind<V>::call_unaligned(
                                 f, first, dest);
                         }
                     }
