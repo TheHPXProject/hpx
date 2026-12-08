@@ -25,8 +25,10 @@
 #include <cstring>
 #include <deque>
 #include <iterator>
+#include <limits>
 #include <list>
 #include <memory>
+#include <stdexcept>
 #include <type_traits>
 #include <vector>
 
@@ -74,6 +76,11 @@ static_assert(!memset_category_v<char volatile*, char>);
 static_assert(!memset_category_v<double volatile*, double>);
 static_assert(!memset_category_v<small_enum volatile*, small_enum>);
 static_assert(!memset_category_v<int**, int*>);
+
+// not: volatile values, the element-wise assignment reads them once per
+// element
+static_assert(!memset_category_v<int*, int volatile>);
+static_assert(!memset_category_v<char*, char const volatile>);
 
 ///////////////////////////////////////////////////////////////////////////////
 // Arrays of size elements set to init (not std::vector, which stores bits for
@@ -177,6 +184,86 @@ void test_fill_other_iterators(ExPolicy const& policy)
         [](int const volatile& i) { return i == -1; }));
 }
 
+// A sentinel whose distance to the iterator throws.
+struct throwing_sentinel
+{
+    int* end = nullptr;
+
+    friend bool operator==(int* it, throwing_sentinel const& s) noexcept
+    {
+        return it == s.end;
+    }
+
+    friend std::ptrdiff_t operator-(throwing_sentinel const&, int*)
+    {
+        throw std::runtime_error("throwing_sentinel");
+    }
+
+    friend std::ptrdiff_t operator-(int*, throwing_sentinel const&)
+    {
+        throw std::runtime_error("throwing_sentinel");
+    }
+};
+
+static_assert(std::sized_sentinel_for<throwing_sentinel, int*>);
+
+template <typename ExPolicy>
+void test_fill_edge_cases(ExPolicy const& policy)
+{
+    std::size_t const size = 1000;
+
+    // no element: memset is done without converting the value (the element
+    // type may not hold it)
+    auto const a = make_array(size, 5);
+    double const inf = std::numeric_limits<double>::infinity();
+    HPX_TEST(hpx::parallel::detail::fill_n_memset(a.get(), 0, inf));
+    HPX_TEST(hpx::parallel::detail::fill_memset(a.get(), a.get(), inf));
+    HPX_TEST(hpx::fill_n(policy, a.get(), 0, 0) == a.get());
+    HPX_TEST(
+        std::all_of(a.get(), a.get() + size, [](int i) { return i == 5; }));
+
+    // a volatile value is stored element-wise
+    int volatile value = 0;
+    hpx::fill(policy, a.get(), a.get() + size, value);
+    HPX_TEST(
+        std::all_of(a.get(), a.get() + size, [](int i) { return i == 0; }));
+
+    value = -1;
+    HPX_TEST(hpx::fill_n(policy, a.get(), size, value) == a.get() + size);
+    HPX_TEST(
+        std::all_of(a.get(), a.get() + size, [](int i) { return i == -1; }));
+}
+
+// the exception of the distance of a sentinel leaves the algorithm
+void test_fill_throwing_sentinel()
+{
+    std::size_t const size = 1000;
+    auto const a = make_array(size, 5);
+
+    bool caught = false;
+    try
+    {
+        hpx::ranges::fill(a.get(), throwing_sentinel{a.get() + size}, 0);
+    }
+    catch (...)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+
+    caught = false;
+    try
+    {
+        hpx::ranges::fill(
+            hpx::execution::seq, a.get(), throwing_sentinel{a.get() + size}, 0);
+    }
+    catch (...)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+}
+
 int hpx_main()
 {
     using namespace hpx::execution;
@@ -187,6 +274,13 @@ int hpx_main()
 
     test_fill_other_iterators(seq);
     test_fill_other_iterators(par);
+
+    test_fill_edge_cases(seq);
+    test_fill_edge_cases(par);
+#if defined(HPX_HAVE_DATAPAR)
+    test_fill_edge_cases(simd);
+#endif
+    test_fill_throwing_sentinel();
 
     // the bulk execution of the fork-join executors returns nothing
     test_fill_values(

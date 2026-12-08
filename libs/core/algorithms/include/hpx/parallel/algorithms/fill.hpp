@@ -204,7 +204,7 @@ namespace hpx::parallel {
                 HPX_FORWARD(ExPolicy, policy), first, count,
                 hpx::threads::detail::with_task_size(HPX_MOVE(f1),
                     util::detail::get_fill_task_size<Iter>(
-                        fill_memset_byte<Iter>(val) >= 0)),
+                        count != 0 && fill_memset_byte<Iter>(val) >= 0)),
                 // (called without arguments where the executor's bulk
                 // execution returns nothing, as the fork-join executors')
                 [first, count](auto&&...) mutable -> Iter {

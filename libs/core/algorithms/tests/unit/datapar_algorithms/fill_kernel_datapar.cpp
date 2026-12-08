@@ -69,7 +69,7 @@ static_assert(!kernel<par_simd_policy, int>);
 
 // not for value types the backends don't put into packs, for values that
 // aren't arithmetic or of the element type, for ranges that aren't
-// contiguous and for volatile elements
+// contiguous, for volatile elements and volatile values
 struct to_int
 {
     operator int() const
@@ -83,6 +83,8 @@ static_assert(!kernel<seq_policy, long double>);
 static_assert(!kernel<seq_policy, int, to_int>);
 static_assert(!kernel<seq_policy, int, int, std::deque<int>::iterator>);
 static_assert(!kernel<seq_policy, int, int, int volatile*>);
+static_assert(!kernel<seq_policy, int, int volatile>);
+static_assert(!kernel<seq_policy, double, int volatile>);
 
 ///////////////////////////////////////////////////////////////////////////////
 template <typename T>

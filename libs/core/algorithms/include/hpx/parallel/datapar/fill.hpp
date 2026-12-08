@@ -14,6 +14,7 @@
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/parallel/algorithms/detail/fill.hpp>
 #include <hpx/parallel/datapar/handle_local_exceptions.hpp>
+#include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/datapar/loop.hpp>
 #include <hpx/parallel/util/detail/elements_per_task_size.hpp>
@@ -33,9 +34,11 @@ namespace hpx::parallel::detail {
     // still goes first): where the backend has fast pack operations
     // (datapar_policy_takes_kernel_v), for contiguous ranges of value types
     // it puts into packs (datapar_kernel_value_type_v) that aren't volatile,
-    // and for values that the assignment converts as a static_cast does. The
-    // kernel stores the converted value, the same as the element-wise
-    // assignment.
+    // and for values that aren't volatile either (the element-wise
+    // assignment reads those once per element) and that the assignment
+    // converts as a static_cast does. The kernel stores the converted value,
+    // the same as the element-wise assignment, and reads no element (see
+    // datapar_fill_store_n).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename T>
     constexpr bool datapar_fill_applies() noexcept
     {
@@ -48,6 +51,7 @@ namespace hpx::parallel::detail {
             using fill_type = std::remove_cvref_t<T>;
             if constexpr (!std::is_volatile_v<std::remove_reference_t<
                               std::iter_reference_t<Iter>>> &&
+                !std::is_volatile_v<std::remove_reference_t<T>> &&
                 datapar_kernel_value_type_v<value_type> &&
                 (std::is_arithmetic_v<fill_type> ||
                     std::is_same_v<fill_type, value_type>) )
@@ -62,6 +66,82 @@ namespace hpx::parallel::detail {
             }
         }
         return false;
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Stores count copies of the value at first, packs of N lanes where they
+    // are aligned (or all of them unaligned, where the elements never reach
+    // the alignment of a pack), single elements before and after them. The
+    // kernel for the policies other than the vectorpack ones: it only stores,
+    // as the element-wise assignment does, and reads no element (they may be
+    // uninitialized).
+    HPX_CXX_CORE_EXPORT template <typename Iter, std::size_t N>
+    struct datapar_fill_store_n
+    {
+        using value_type = std::iter_value_t<Iter>;
+        using V = traits::vector_pack_type_t<value_type, N>;
+
+        HPX_HOST_DEVICE HPX_FORCEINLINE static Iter call(
+            Iter first, std::size_t count, value_type const& val)
+        {
+            constexpr std::size_t size = traits::vector_pack_size_v<V>;
+
+            std::size_t len = count;
+            if constexpr (size != 1)
+            {
+                // at most size - 1 single elements reach the alignment of a
+                // pack
+                for (std::size_t i = 1; i < size && len != 0 &&
+                    !util::detail::is_pack_aligned<V>(first);
+                    (void) ++i, --len)
+                {
+                    *first = val;
+                    ++first;
+                }
+
+                if (len >= size)
+                {
+                    V pack(val);
+                    if (util::detail::is_pack_aligned<V>(first))
+                    {
+                        for (/* */; len >= size; len -= size)
+                        {
+                            traits::vector_pack_store<V, value_type>::aligned(
+                                pack, first);
+                            std::advance(first, size);
+                        }
+                    }
+                    else
+                    {
+                        for (/* */; len >= size; len -= size)
+                        {
+                            traits::vector_pack_store<V, value_type>::unaligned(
+                                pack, first);
+                            std::advance(first, size);
+                        }
+                    }
+                }
+            }
+
+            for (/* */; len != 0; --len)
+            {
+                *first = val;
+                ++first;
+            }
+            return first;
+        }
+    };
+
+    // The kernel of the policies other than the vectorpack ones with the
+    // lanes of datapar_kernel_policy_t<ExPolicy> (see datapar_fill_applies).
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename T>
+    HPX_HOST_DEVICE HPX_FORCEINLINE Iter datapar_fill_kernel(
+        Iter first, std::size_t count, T const& value)
+    {
+        constexpr std::size_t num_lanes = hpx::execution::policy_traits<
+            datapar_kernel_policy_t<ExPolicy>>::num_lanes;
+        return datapar_fill_store_n<Iter, num_lanes>::call(
+            first, count, static_cast<std::iter_value_t<Iter>>(value));
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -102,7 +182,8 @@ namespace hpx::parallel::detail {
             (datapar_fill_applies<ExPolicy, Iter, T>() &&
                 std::sized_sentinel_for<Sent, Iter>) )
     HPX_HOST_DEVICE HPX_FORCEINLINE Iter hpx_invoke(sequential_fill_t,
-        ExPolicy&& policy, Iter first, Sent last, T const& value)
+        [[maybe_unused]] ExPolicy&& policy, Iter first, Sent last,
+        T const& value)
     {
         // memset where it can store the value (see fill_memset)
         if (fill_memset(first, last, value))
@@ -118,10 +199,8 @@ namespace hpx::parallel::detail {
         else
         {
             // (as fill_n, the end of the range may be a sentinel)
-            return datapar_fill_n::call(
-                hpx::execution::experimental::to_simd(policy), first,
-                static_cast<std::size_t>(last - first),
-                static_cast<std::iter_value_t<Iter>>(value));
+            return datapar_fill_kernel<ExPolicy>(
+                first, static_cast<std::size_t>(last - first), value);
         }
     }
 
@@ -133,7 +212,8 @@ namespace hpx::parallel::detail {
                          Iter>::value) ||
             datapar_fill_applies<ExPolicy, Iter, T>())
     HPX_HOST_DEVICE HPX_FORCEINLINE Iter hpx_invoke(sequential_fill_n_t,
-        ExPolicy&& policy, Iter first, std::size_t count, T const& value)
+        [[maybe_unused]] ExPolicy&& policy, Iter first, std::size_t count,
+        T const& value)
     {
         // memset where it can store the value (see fill_n_memset)
         if (fill_n_memset(first, count, value))
@@ -149,9 +229,7 @@ namespace hpx::parallel::detail {
         }
         else
         {
-            return datapar_fill_n::call(
-                hpx::execution::experimental::to_simd(policy), first, count,
-                static_cast<std::iter_value_t<Iter>>(value));
+            return datapar_fill_kernel<ExPolicy>(first, count, value);
         }
     }
 }    // namespace hpx::parallel::detail

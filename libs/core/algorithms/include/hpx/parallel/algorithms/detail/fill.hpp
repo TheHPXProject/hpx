@@ -67,17 +67,21 @@ namespace hpx::parallel::detail {
     {
         if constexpr (fill_memset_category_v<Iter, T>)
         {
+            // nothing to store, and the value is not converted (it may not
+            // fit into the element type)
+            if (count == 0)
+            {
+                return true;
+            }
+
             int const byte = fill_memset_byte<Iter>(value);
             if (byte < 0)
             {
                 return false;
             }
 
-            if (count != 0)
-            {
-                std::memset(std::addressof(*first), byte,
-                    count * sizeof(std::iter_value_t<Iter>));
-            }
+            std::memset(std::addressof(*first), byte,
+                count * sizeof(std::iter_value_t<Iter>));
             return true;
         }
         else
@@ -87,12 +91,14 @@ namespace hpx::parallel::detail {
     }
 
     // The same for the range [first, last), which memset can fill only if
-    // its size is known.
+    // its size is known. (Not noexcept: the subtraction of a sentinel may
+    // throw. It is done only where memset may store the value.)
     HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent, typename T>
     constexpr bool fill_memset([[maybe_unused]] Iter first,
-        [[maybe_unused]] Sent last, [[maybe_unused]] T const& value) noexcept
+        [[maybe_unused]] Sent last, [[maybe_unused]] T const& value)
     {
-        if constexpr (std::sized_sentinel_for<Sent, Iter>)
+        if constexpr (fill_memset_category_v<Iter, T> &&
+            std::sized_sentinel_for<Sent, Iter>)
         {
             return fill_n_memset(
                 first, static_cast<std::size_t>(last - first), value);

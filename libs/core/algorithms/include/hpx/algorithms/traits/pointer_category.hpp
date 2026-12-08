@@ -179,6 +179,11 @@ namespace hpx::traits {
             static constexpr bool is_volatile =
                 std::is_volatile_v<std::remove_reference_t<reference>>;
 
+            // a volatile value must be read once per element, as the
+            // element-wise assignment does
+            static constexpr bool is_volatile_value =
+                std::is_volatile_v<std::remove_reference_t<T>>;
+
             // the assignment of the value to an element converts it as a
             // static_cast to the element type does
             static constexpr bool converts_as_cast =
@@ -186,10 +191,11 @@ namespace hpx::traits {
                     std::is_arithmetic_v<value_type>) ||
                 std::is_same_v<fill_type, value_type>;
 
-            using type = std::conditional_t<!is_volatile &&
-                    std::is_same_v<reference, value_type&> &&
-                    is_memset_fillable_v<value_type> && converts_as_cast,
-                trivially_copyable_pointer_tag, general_pointer_tag>;
+            using type =
+                std::conditional_t<!is_volatile && !is_volatile_value &&
+                        std::is_same_v<reference, value_type&> &&
+                        is_memset_fillable_v<value_type> && converts_as_cast,
+                    trivially_copyable_pointer_tag, general_pointer_tag>;
         };
 
         template <typename Iter, typename T>
