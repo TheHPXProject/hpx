@@ -112,10 +112,24 @@ void test_for_each_index(ExPolicy policy, Mapping const& m)
     for (std::size_t i = 0; i != total; ++i)
         visits[i] = 0;
 
+    // the innermost (contiguous) extent: packs of indices need at least
+    // expected_lanes of them, shorter ones come as single indices
+    std::size_t innermost = m.extents().extent(rank - 1);
+    if constexpr (rank >= 2 && requires { m.stride(0); })
+    {
+        innermost = m.extents().extent(0);
+    }
+    std::size_t const expected_widest =
+        innermost >= expected_lanes ? expected_lanes : 1;
+
     std::atomic<std::size_t> widest(0);
     std::atomic<std::size_t> wrong_calls(0);
 
-    hpx::experimental::for_each_index(policy, m, [&](auto... idx) {
+    // chunks of a fixed size, so that with many cores the parts of the
+    // rank-1 mapping are still longer than a pack
+    hpx::execution::experimental::static_chunk_size const chunk(1000);
+
+    hpx::experimental::for_each_index(policy.with(chunk), m, [&](auto... idx) {
         constexpr std::size_t packs =
             (std::size_t(!std::is_same_v<decltype(idx), int>) + ...);
         if (packs > 1)
@@ -148,18 +162,60 @@ void test_for_each_index(ExPolicy policy, Mapping const& m)
     for (std::size_t i = 0; i != total; ++i)
         HPX_TEST_EQ(visits[i].load(), 1);
     HPX_TEST_EQ(wrong_calls.load(), std::size_t(0));
-    HPX_TEST_EQ(widest.load(), expected_lanes);
+    HPX_TEST_EQ(widest.load(), expected_widest);
 }
 
 template <typename ExPolicy>
 void test_policy(ExPolicy policy)
 {
-    // the innermost extents (1003, 37, 41) are longer than any pack
+    // the innermost extents (1003, 37, 41) are longer than the packs of most
+    // backends (not of SVE with 2048 bits, 64 lanes of int)
     test_for_each_index(policy, simple_mapping<1>{{{1003}}});
     test_for_each_index(policy, simple_mapping<2>{{{7, 37}}});
     test_for_each_index(policy, simple_mapping<3>{{{3, 5, 41}}});
     test_for_each_index(policy, simple_mapping_left<2>{{{{37, 7}}}});
     test_for_each_index(policy, simple_mapping_left<3>{{{{41, 5, 3}}}});
+}
+
+// A rank-1 mapping with indices of type short: the function gets short,
+// also for the indices the unrolled scalar loop computes (i + 1, ...).
+struct short_mapping : simple_mapping<1>
+{
+    using index_type = short;
+};
+
+struct takes_short
+{
+    std::atomic<int>* visits;
+
+    void operator()(short i) const
+    {
+        ++visits[i];
+    }
+    void operator()(int) const = delete;
+};
+
+template <typename ExPolicy>
+void test_short_indices(ExPolicy policy)
+{
+    std::atomic<int> visits[10] = {};
+    hpx::experimental::for_each_index(
+        policy, short_mapping{{{{10}}}}, takes_short{visits});
+    for (auto const& v : visits)
+        HPX_TEST_EQ(v.load(), 1);
+}
+
+// A row-major mapping without strides: the function only needs to take
+// the pack of indices in the last position.
+template <typename ExPolicy>
+void test_row_major_only(ExPolicy policy)
+{
+    std::atomic<int> visits(0);
+    hpx::experimental::for_each_index(
+        policy, simple_mapping<2>{{{7, 37}}}, [&](int, auto const& columns) {
+            visits += static_cast<int>(lanes_of(columns));
+        });
+    HPX_TEST_EQ(visits.load(), 7 * 37);
 }
 
 int hpx_main()
@@ -170,6 +226,14 @@ int hpx_main()
     test_policy(par_simd);
     test_policy(fixed_size_simd<4>);
     test_policy(par_fixed_size_simd<4>);
+
+    test_short_indices(seq);
+    test_short_indices(par);
+
+    test_row_major_only(simd);
+    test_row_major_only(par_simd);
+    test_row_major_only(fixed_size_simd<4>);
+    test_row_major_only(par_fixed_size_simd<4>);
 
     return hpx::local::finalize();
 }

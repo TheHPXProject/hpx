@@ -106,6 +106,23 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     /// \cond NOINTERNAL
 
+    // An index of the innermost loop as the function gets it: packs as they
+    // are, single indices as index_type (the unrolled loop passes i + 1, ...,
+    // which the integral promotions turn into int for narrower types).
+    template <typename IndexType, typename I>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr decltype(auto) for_each_index_arg(
+        I const& i) noexcept
+    {
+        if constexpr (std::is_integral_v<I>)
+        {
+            return static_cast<IndexType>(i);
+        }
+        else
+        {
+            return (i);
+        }
+    }
+
     // Sequential recursive core.
     //
     // Accumulates one index per dimension each level of recursion, then calls
@@ -130,8 +147,9 @@ namespace hpx::parallel::detail {
                 static_cast<std::size_t>(m.extents().extent(RankIdx));
 
             hpx::parallel::util::const_loop_n<std::decay_t<ExPolicy>>(
-                index_type{0}, bound,
-                [&](auto const& i) { HPX_INVOKE(f, idx..., i); });
+                index_type{0}, bound, [&](auto const& i) {
+                    HPX_INVOKE(f, idx..., for_each_index_arg<index_type>(i));
+                });
         }
         else
         {
@@ -205,7 +223,9 @@ namespace hpx::parallel::detail {
                 // the partitioned dimension is the innermost one
                 hpx::parallel::util::const_loop_n<std::decay_t<ExPolicy>>(
                     static_cast<index_type>(*part_begin), part_size,
-                    [&](auto const& i) { HPX_INVOKE(fun_, i); });
+                    [&](auto const& i) {
+                        HPX_INVOKE(fun_, for_each_index_arg<index_type>(i));
+                    });
             }
             else
             {
@@ -246,8 +266,9 @@ namespace hpx::parallel::detail {
                 static_cast<std::size_t>(m.extents().extent(0));
 
             hpx::parallel::util::const_loop_n<std::decay_t<ExPolicy>>(
-                index_type{0}, bound,
-                [&](auto const& i) { HPX_INVOKE(f, i, idx...); });
+                index_type{0}, bound, [&](auto const& i) {
+                    HPX_INVOKE(f, for_each_index_arg<index_type>(i), idx...);
+                });
         }
         else
         {
@@ -326,13 +347,21 @@ namespace hpx::parallel::detail {
         }
     };
 
+    // Whether a mapping may be column-major: only mappings of rank 2 or more
+    // with strides. The traversal of the others is not instantiated, so that
+    // a function that takes the pack of indices in the last position only
+    // (as the row-major traversal gives them) can be used with them.
+    template <typename Mapping>
+    inline constexpr bool for_each_index_may_be_left_v =
+        Mapping::rank() >= 2 && requires(Mapping const& m) { m.stride(0); };
+
     // Whether a mapping is column-major (layout_left): its first dimension is
     // the contiguous one and is iterated innermost, its last one outermost.
     template <typename Mapping>
     [[nodiscard]] HPX_HOST_DEVICE constexpr bool for_each_index_is_left(
         Mapping const& m)
     {
-        if constexpr (Mapping::rank() >= 2 && requires { m.stride(0); })
+        if constexpr (for_each_index_may_be_left_v<Mapping>)
         {
             return m.stride(0) == 1 && m.stride(Mapping::rank() - 1) > 1;
         }
@@ -347,7 +376,7 @@ namespace hpx::parallel::detail {
     template <typename ExPolicy, typename Mapping, typename Fun>
     HPX_HOST_DEVICE constexpr void for_each_index_seq(Mapping const& m, Fun& f)
     {
-        if constexpr (Mapping::rank() >= 2)
+        if constexpr (for_each_index_may_be_left_v<Mapping>)
         {
             if (for_each_index_is_left(m))
             {
@@ -424,7 +453,7 @@ namespace hpx::parallel::detail {
             }
             else
             {
-                if constexpr (Mapping::rank() >= 2)
+                if constexpr (for_each_index_may_be_left_v<Mapping>)
                 {
                     if (for_each_index_is_left(m))
                     {
