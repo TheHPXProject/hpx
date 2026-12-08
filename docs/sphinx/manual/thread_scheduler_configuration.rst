@@ -348,9 +348,9 @@ by default, which turns it off) sets a target for this wait: a busy worker
 thread that does background work reads the clock once every 8 |hpx| threads it
 runs and does background work if this much time passed since it last did so
 because of this setting. The wait can be longer than the target, because the
-clock is read only every 8 threads. Each background work call costs time even
-if no parcel arrived, so a smaller value gives faster replies but less time for
-the |hpx| threads.
+clock is read only every 8 threads and never while an |hpx| thread runs. Each
+background work call costs time even if no parcel arrived, so a smaller value
+gives faster replies but less time for the |hpx| threads.
 
 .. _thread_scheduler_recycling:
 

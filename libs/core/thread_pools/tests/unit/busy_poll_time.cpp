@@ -43,6 +43,15 @@ namespace {
     std::atomic<std::size_t> busy_background_calls(0);
     std::atomic<std::size_t> tasks_running(0);
     std::atomic<std::size_t> tasks_done(0);
+    // end of the busy time in steady clock nanoseconds, 0 until all tasks run
+    std::atomic<std::int64_t> busy_deadline_ns(0);
+
+    std::int64_t now_ns()
+    {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    }
 
     bool count_background_work()
     {
@@ -55,18 +64,22 @@ namespace {
     // time is over: a yielded thread goes back to the worker's queue right
     // away, so the worker always has a thread to run next and never takes the
     // branch for an empty queue (which does background work as well); the
-    // busy time starts when the task runs, so a late start does not use it up
+    // busy time starts when the last task starts, so all of it is counted
     void busy_task()
     {
-        auto const deadline = std::chrono::steady_clock::now() + busy_time;
         if (++tasks_running == tasks)
+        {
+            busy_deadline_ns =
+                now_ns() + std::chrono::nanoseconds(busy_time).count();
             busy = true;
+        }
         while (true)
         {
-            auto const now = std::chrono::steady_clock::now();
-            if (now >= deadline)
+            std::int64_t const deadline = busy_deadline_ns.load();
+            if (deadline != 0 && now_ns() >= deadline)
                 break;
-            while (std::chrono::steady_clock::now() - now <
+            auto const start = std::chrono::steady_clock::now();
+            while (std::chrono::steady_clock::now() - start <
                 std::chrono::microseconds(1))
             {
             }
@@ -87,6 +100,7 @@ namespace {
         busy_background_calls = 0;
         tasks_running = 0;
         tasks_done = 0;
+        busy_deadline_ns = 0;
 
         std::size_t const num_threads = 1;
         hpx::threads::policies::detail::affinity_data ad{};
