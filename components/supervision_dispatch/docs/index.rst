@@ -353,8 +353,8 @@ Fenced dispatch
     ``ts...`` (``epoch`` is not forwarded).
 
     :throws: :hpx:class:`hpx::exception <hpx::exception>` with ``hpx::error::target_fenced`` if the
-             target has latched a terminal event for ``epoch``; ``act`` is
-             not invoked in that case. The caller of :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>`
+             target has latched a terminal event for ``epoch`` or has moved on
+             to a newer epoch; ``act`` is not invoked in that case. The caller of :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>`
              sees this as the exceptional state of the returned future.
 
 .. cpp:struct:: template <typename Action, typename IdType, typename Epoch, typename... Ts> hpx::supervision::fenced_action

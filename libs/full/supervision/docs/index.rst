@@ -180,7 +180,9 @@ Checking dispatch admission
     consulted by ``await_terminal``: it returns
     ``dispatch_outcome::rejected_fenced`` if ``target`` has already latched a
     terminal event (``event::completed`` or ``event::failed``) under
-    ``epoch``, and ``dispatch_outcome::admitted`` otherwise. Unlike
+    ``epoch``, or if ``epoch`` is older than ``target``'s current epoch, and
+    ``dispatch_outcome::admitted`` otherwise. An epoch newer than the current
+    one is admitted. Unlike
     ``publish_result``, which reports how a publication was resolved,
     ``dispatch_outcome`` answers the separate, consumer-side question of
     whether dispatch should proceed; it must only be called on the locality

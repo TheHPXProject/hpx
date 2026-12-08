@@ -577,7 +577,10 @@ whatever epoch is currently in effect for that target:
 
 The same epoch value is consulted end-to-end: ``check_admission(target,
 epoch)`` compares the *epoch you pass in* against the target's current epoch,
-not just whether the target is terminal in some absolute sense. This is why
+not just whether the target is terminal in some absolute sense. A lower epoch
+than the current one is rejected, since the generation of the target it refers
+to is gone; the current epoch is rejected once the target is terminal; and a
+higher epoch is admitted. This is why
 both :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>`'s local check and :hpx:func:`invoke_fenced_action() <hpx::supervision::invoke_fenced_action>`'s
 remote re-check take an explicit ``epoch`` argument rather than operating on
 "the" state of the target.
@@ -641,7 +644,8 @@ is the entry point callers use. It performs two distinct steps, on two different
    (via :hpx:func:`hpx::sync <hpx::sync>`, invoked directly/locally with no further parcel hop),
    this second check is authoritative. If it also reports
    ``rejected_fenced`` - meaning the target latched a terminal event for
-   this epoch sometime between the caller's stale check and this point -
+   this epoch, or moved on to a newer one, without the caller's shadow state
+   reflecting it yet -
    :hpx:func:`invoke_fenced_action() <hpx::supervision::invoke_fenced_action>` throws ``hpx::error::target_fenced`` instead of
    invoking the action.
 
@@ -877,7 +881,8 @@ Waiting on a dispatch outcome with a timeout
         if (e.get_error() == hpx::error::target_fenced)
         {
             // Authoritative rejection: the target latched a terminal event
-            // for this epoch before the action could run.
+            // for this epoch, or moved on to a newer one, before the action
+            // could run.
         }
         else
         {

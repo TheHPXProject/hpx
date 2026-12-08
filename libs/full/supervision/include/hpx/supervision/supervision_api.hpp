@@ -938,12 +938,13 @@ namespace hpx::supervision {
     /// resolved, \c dispatch_outcome answers a *consumer-side* question:
     /// is it safe to schedule/route work to this target right now?
     HPX_CXX_EXPORT enum class dispatch_outcome : std::uint8_t {
-        /// The target has not latched a terminal event for the queried
-        /// epoch; dispatch may proceed.
+        /// The target has neither latched a terminal event for the queried
+        /// epoch nor moved on to a newer one; dispatch may proceed.
         admitted,
         /// The target has already latched a terminal event (\c completed or
-        /// \c failed) for the queried epoch, as observed by the *local*
-        /// supervision manager; dispatch was refused. This is final relative to
+        /// \c failed) for the queried epoch, or has moved on to a newer epoch,
+        /// as observed by the *local* supervision manager; dispatch was
+        /// refused. This is final relative to
         /// this locality's latch state - not a stale read - so callers on the
         /// locality that owns \a target should not retry against this
         /// target/epoch. It says nothing about localities other than the one
@@ -970,9 +971,11 @@ namespace hpx::supervision {
     ///
     /// \returns      \c dispatch_outcome::rejected_fenced if \a target has
     ///               already latched a terminal event (\c completed or
-    ///               \c failed) under \a epoch, \c dispatch_outcome::admitted
-    ///               otherwise (including when \a target is unknown locally or
-    ///               invalid).
+    ///               \c failed) under \a epoch, or if \a epoch is older than
+    ///               \a target's current epoch, \c dispatch_outcome::admitted
+    ///               otherwise (including when \a epoch is newer than
+    ///               \a target's current epoch, or when \a target is unknown
+    ///               locally or invalid).
     ///
     /// \note         This is a pure local read of already-resident latch
     ///               state, not a query that can fail the way a remote

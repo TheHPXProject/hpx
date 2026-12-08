@@ -1774,8 +1774,19 @@ namespace hpx::supervision::server {
         hpx::id_type const& target, std::uint64_t const epoch) const noexcept
     {
         std::scoped_lock<hpx::spinlock> l(mtx_);
-        if (auto const it = states_.find(target); it != states_.end() &&
-            it->second.epoch == epoch && is_terminal(it->second.last_event))
+
+        auto const it = states_.find(target);
+        if (it == states_.end())
+        {
+            return dispatch_outcome::admitted;
+        }
+
+        // An epoch older than the current one has been superseded, whether or
+        // not it latched a terminal event. This matches publish_event(), which
+        // rejects such an epoch as stale.
+        auto const& state = it->second;
+        if (epoch < state.epoch ||
+            (epoch == state.epoch && is_terminal(state.last_event)))
         {
             return dispatch_outcome::rejected_fenced;
         }
