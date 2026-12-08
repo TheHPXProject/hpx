@@ -147,8 +147,8 @@ namespace hpx::threads {
 
         /// Called by the runtime with true before it suspends the thread
         /// pools and with false after it resumed them. A paused sampler
-        /// waits without waking up until it is resumed or stopped.
-        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_thread_pool_sampler_paused(
-            bool paused) noexcept;
+        /// waits without waking up until it is resumed or stopped. Only the
+        /// runtime in this module calls it, so it is not exported.
+        void set_thread_pool_sampler_paused(bool paused) noexcept;
     }    // namespace detail
 }    // namespace hpx::threads
