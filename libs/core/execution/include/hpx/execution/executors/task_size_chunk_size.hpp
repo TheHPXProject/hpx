@@ -230,13 +230,15 @@ namespace hpx::execution::experimental {
 
                 if (bounds.core_cost.count() > 0 &&
                     !(work < single_core_work({bounds.min_chunk_time,
-                                 bounds.core_cost, bounds.start_cost})))
+                                 bounds.core_cost, bounds.start_cost,
+                                 std::chrono::nanoseconds(0)})))
                 {
                     return false;
                 }
                 return !bounds.without_core_cost ||
                     work < single_core_work({bounds.min_chunk_time,
-                               std::chrono::nanoseconds(0), bounds.start_cost});
+                               std::chrono::nanoseconds(0), bounds.start_cost,
+                               std::chrono::nanoseconds(0)});
             }
             else
             {

@@ -7,7 +7,9 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/execution.hpp>
+#include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/tuning/chunk_costs.hpp>
 #include <hpx/tuning/ini_file.hpp>
@@ -521,6 +523,273 @@ namespace hpx::tuning {
                 s.settings.insert(
                     s.settings.end(), it->second.begin(), it->second.end());
             }
+        }
+    }
+
+    namespace {
+
+        // The chains of one executor for each length: a few to warm up,
+        // then repeats samples of options.chains chains each. A chain is
+        // built before it is timed, its first task waiting for a promise;
+        // the time runs from setting the promise to the end of the last
+        // task. Each task is a continuation on the executor (then_execute,
+        // as future::then runs it), as an algorithm chains its tasks; an
+        // executor that isn't a two-way executor has no futures, so no
+        // chains.
+        template <typename Executor>
+        void measure_chains(Executor const& exec, std::string const& name,
+            std::size_t const pool_size, continuation_options const& options,
+            std::vector<continuation_time>& times)
+        {
+            if constexpr (hpx::traits::is_two_way_executor_v<Executor>)
+            {
+                auto const chain = [&exec](std::size_t const length) {
+                    hpx::promise<void> start;
+                    hpx::future<void> last = start.get_future();
+                    for (std::size_t i = 0; i != length; ++i)
+                    {
+                        last =
+                            last.then(exec, [](hpx::future<void>&& previous) {
+                                previous.get();
+                            });
+                    }
+
+                    auto const begin = std::chrono::steady_clock::now();
+                    start.set_value();
+                    last.get();
+                    return std::chrono::duration<double, std::micro>(
+                        std::chrono::steady_clock::now() - begin)
+                        .count();
+                };
+
+                std::size_t const chains =
+                    (std::max) (options.chains, std::size_t(1));
+                for (std::size_t const length : options.lengths)
+                {
+                    for (std::size_t i = 0; i != 10; ++i)
+                    {
+                        chain(length);
+                    }
+
+                    std::vector<double> samples;
+                    samples.reserve(options.repeats);
+                    for (std::size_t r = 0; r != options.repeats; ++r)
+                    {
+                        double total = 0.0;
+                        for (std::size_t i = 0; i != chains; ++i)
+                        {
+                            total += chain(length);
+                        }
+                        samples.push_back(total / static_cast<double>(chains));
+                    }
+                    times.push_back(continuation_time{
+                        name, pool_size, length, summarize(HPX_MOVE(samples))});
+                }
+            }
+        }
+    }    // namespace
+
+    std::vector<continuation_time> measure_continuation_times(
+        continuation_options const& options)
+    {
+        namespace ex = hpx::execution::experimental;
+
+        std::size_t const pool_size =
+            ex::processing_units_count(hpx::execution::parallel_executor());
+        std::vector<continuation_time> times;
+
+        // one executor after the other, as for the regions
+        measure_chains(hpx::execution::parallel_executor(), "parallel",
+            pool_size, options, times);
+        {
+            ex::fork_join_executor const exec;
+            measure_chains(exec, "fork_join", pool_size, options, times);
+        }
+        {
+            ex::suspending_fork_join_executor const exec;
+            measure_chains(
+                exec, "suspending_fork_join", pool_size, options, times);
+        }
+        return times;
+    }
+
+    std::string to_line(continuation_time const& time)
+    {
+        std::ostringstream os;
+        os << std::setprecision(17) << "continuation " << time.executor << ' '
+           << time.pool_size << ' ' << time.length << ' ' << time.time_us.count
+           << ' ' << time.time_us.min << ' ' << time.time_us.q1 << ' '
+           << time.time_us.median << ' ' << time.time_us.q3 << ' '
+           << time.time_us.p90 << ' ' << time.time_us.max;
+        return os.str();
+    }
+
+    std::optional<continuation_time> continuation_from_line(
+        std::string const& line)
+    {
+        std::istringstream is(line);
+        std::string tag;
+        continuation_time time;
+        if (!(is >> tag >> time.executor >> time.pool_size >> time.length >>
+                time.time_us.count >> time.time_us.min >> time.time_us.q1 >>
+                time.time_us.median >> time.time_us.q3 >> time.time_us.p90 >>
+                time.time_us.max) ||
+            tag != "continuation")
+        {
+            return std::nullopt;
+        }
+        std::string rest;
+        if (is >> rest)
+            return std::nullopt;
+        return time;
+    }
+
+    std::vector<continuation_time> median_of_continuation_runs(
+        std::vector<continuation_time> const& times)
+    {
+        using key_type = std::tuple<std::string, std::size_t, std::size_t>;
+        std::vector<key_type> order;
+        std::map<key_type, std::vector<continuation_time const*>> runs;
+        for (continuation_time const& t : times)
+        {
+            key_type key(t.executor, t.pool_size, t.length);
+            auto& run = runs[key];
+            if (run.empty())
+                order.push_back(key);
+            run.push_back(&t);
+        }
+
+        std::vector<continuation_time> combined;
+        combined.reserve(order.size());
+        for (key_type const& key : order)
+        {
+            auto& run = runs[key];
+            std::sort(run.begin(), run.end(),
+                [](continuation_time const* a, continuation_time const* b) {
+                    return a->time_us.median < b->time_us.median;
+                });
+            combined.push_back(*run[(run.size() - 1) / 2]);
+        }
+        return combined;
+    }
+
+    std::vector<continuation_cost> fit_continuation_costs(
+        std::vector<continuation_time> const& times)
+    {
+        // the chain times of each executor and pool size, in the order of
+        // their first appearance
+        using key_type = std::pair<std::string, std::size_t>;
+        std::vector<key_type> order;
+        std::map<key_type, std::vector<continuation_time const*>> groups;
+        for (continuation_time const& t : times)
+        {
+            key_type const key(t.executor, t.pool_size);
+            auto& group = groups[key];
+            if (group.empty())
+                order.push_back(key);
+            group.push_back(&t);
+        }
+
+        std::vector<continuation_cost> costs;
+        for (auto const& key : order)
+        {
+            auto const& group = groups[key];
+            if (group.size() < 2)
+                continue;
+
+            // t = c + n * h, by least squares
+            double mean_n = 0.0;
+            double mean_t = 0.0;
+            for (continuation_time const* t : group)
+            {
+                mean_n += static_cast<double>(t->length);
+                mean_t += t->time_us.median;
+            }
+            mean_n /= static_cast<double>(group.size());
+            mean_t /= static_cast<double>(group.size());
+
+            double snn = 0.0;
+            double snt = 0.0;
+            for (continuation_time const* t : group)
+            {
+                double const n = static_cast<double>(t->length) - mean_n;
+                snn += n * n;
+                snt += n * (t->time_us.median - mean_t);
+            }
+            if (snn <= 0.0)
+                continue;
+
+            continuation_cost cost;
+            cost.executor = key.first;
+            cost.pool_size = key.second;
+            cost.continuation_us = snt / snn;
+            cost.chain_us = mean_t - cost.continuation_us * mean_n;
+            for (continuation_time const* t : group)
+            {
+                double const fitted = cost.chain_us +
+                    static_cast<double>(t->length) * cost.continuation_us;
+                cost.residual_us = (std::max) (cost.residual_us,
+                    t->time_us.median > fitted ? t->time_us.median - fitted :
+                                                 fitted - t->time_us.median);
+                if (t->time_us.median > 0.0)
+                {
+                    cost.spread = (std::max) (cost.spread,
+                        (t->time_us.q3 - t->time_us.q1) / t->time_us.median);
+                }
+            }
+            costs.push_back(cost);
+        }
+        return costs;
+    }
+
+    void add_continuation_cost_settings(std::vector<ini_section>& sections,
+        std::vector<continuation_cost> const& costs)
+    {
+        // the setting of each executor and pool size, and the largest pool
+        // size of each executor
+        std::map<std::string, tuned_setting> by_section;
+        std::map<std::string, std::pair<std::size_t, std::string>> largest;
+        for (continuation_cost const& c : costs)
+        {
+            if (!(c.continuation_us > 0.0))
+                continue;
+
+            std::string const name = "hpx.task_size_chunk_size." + c.executor;
+            std::string const size_name =
+                name + "." + std::to_string(c.pool_size);
+            by_section[size_name] =
+                tuned_setting{size_name + ".continuation_cost_ns",
+                    number(1000.0 * c.continuation_us),
+                    "a chain of continuations grows by " +
+                        number(c.continuation_us) + " us per task at " +
+                        std::to_string(c.pool_size) +
+                        " workers (fitted; chain " + number(c.chain_us) +
+                        " us, residual " + number(c.residual_us) +
+                        " us, spread " + number(100.0 * c.spread) + "%)",
+                    false};
+
+            auto& l = largest[name];
+            if (c.pool_size >= l.first)
+                l = {c.pool_size, size_name};
+        }
+
+        for (auto const& [name, l] : largest)
+        {
+            tuned_setting s = by_section[l.second];
+            s.key = name + s.key.substr(l.second.size());
+            s.reason = "the value of " + std::to_string(l.first) +
+                " workers, for the pool sizes not measured";
+            by_section[name] = HPX_MOVE(s);
+        }
+
+        for (auto& [name, setting] : by_section)
+        {
+            auto const it = std::find_if(sections.begin(), sections.end(),
+                [&](ini_section const& s) { return s.name == name; });
+            if (it != sections.end())
+                it->settings.push_back(HPX_MOVE(setting));
+            else
+                sections.push_back(ini_section{name, {HPX_MOVE(setting)}});
         }
     }
 }    // namespace hpx::tuning

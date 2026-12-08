@@ -423,6 +423,45 @@ An executor and pool size without the times on two workers get neither. The
 costs are measured with the loops back to back, so a suspending executor
 whose workers suspended before a loop pays more.
 
+The cost of a continuation is measured with chains of tasks:
+
+.. code-block:: c++
+
+    struct continuation_options
+    {
+        std::size_t chains = 50;     // chains timed together for one sample
+        std::size_t repeats = 21;
+        std::vector<std::size_t> lengths = {8, 32};
+    };
+    std::vector<continuation_time> median_of_continuation_runs(
+        std::vector<continuation_time> const& times);
+    std::vector<continuation_time> measure_continuation_times(
+        continuation_options const& = {});
+
+    struct continuation_cost
+    {
+        std::string executor;
+        std::size_t pool_size;
+        double chain_us, continuation_us, residual_us, spread;
+    };
+    std::vector<continuation_cost> fit_continuation_costs(
+        std::vector<continuation_time> const& times);
+    void add_continuation_cost_settings(std::vector<ini_section>& sections,
+        std::vector<continuation_cost> const& costs);
+
+A chain is a number of tasks with a trivial body, each a continuation of the
+one before it on the executor (``future::then``), so that only one of them is
+ready at any time and the other workers go idle meanwhile. It is built before
+it is timed, and the time runs from making its first task ready to the end of
+its last one. All executors of ``chunk_executors()`` are measured.
+``fit_continuation_costs`` fits the
+medians of each executor and pool size by least squares: a chain of ``n``
+tasks takes about ``chain_us + n * continuation_us``.
+``add_continuation_cost_settings`` writes ``continuation_cost_ns``, the
+fitted ``continuation_us``, for each executor and pool size where it is
+above zero, and the value of the largest pool size into
+``hpx.task_size_chunk_size.<executor>``.
+
 .. _modules_tuning_ini:
 
 Settings as an ini file

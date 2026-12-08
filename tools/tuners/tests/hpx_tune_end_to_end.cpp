@@ -152,6 +152,7 @@ namespace {
         std::size_t chunks_per_core = default_chunks_per_core;
         std::int64_t core_cost_ns = 0;
         std::int64_t start_cost_ns = 0;
+        std::int64_t continuation_cost_ns = 0;
 
         std::size_t rate(std::size_t const footprint) const
         {
@@ -217,15 +218,16 @@ namespace {
         return largest;
     }
 
-    // A cost of the fork-join executor in nanoseconds as the runtime reads
-    // it from the file: its pool size's section, else the executor's, else
-    // the global entry, else 0.
-    std::int64_t config_cost(std::string const& key)
+    // A cost of an executor (the fork-join executor by default) in
+    // nanoseconds as the runtime reads it from the file: its pool size's
+    // section, else the executor's, else the global entry, else 0.
+    std::int64_t config_cost(
+        std::string const& key, std::string const& executor = "fork_join")
     {
         std::string const prefix = "hpx.task_size_chunk_size.";
         for (std::string const& entry :
-            {prefix + "fork_join." + std::to_string(pool_size) + "." + key,
-                prefix + "fork_join." + key})
+            {prefix + executor + "." + std::to_string(pool_size) + "." + key,
+                prefix + executor + "." + key})
         {
             std::string const value = hpx::get_config_entry(entry, "");
             if (!value.empty())
@@ -294,6 +296,7 @@ namespace {
         }
         v.core_cost_ns = config_cost("core_cost_ns");
         v.start_cost_ns = config_cost("start_cost_ns");
+        v.continuation_cost_ns = config_cost("continuation_cost_ns");
         return v;
     }
 
@@ -510,12 +513,52 @@ namespace {
         return copy_times;
     }
 
+    // the cost of a continuation the executor gives: the file's, else
+    // HPX's compiled-in default for the executor's kind
+    std::int64_t expected_continuation_cost(std::int64_t const file_value,
+        std::string const& executor = "fork_join")
+    {
+        return file_value > 0 ?
+            file_value :
+            static_cast<std::int64_t>(
+                ex::detail::get_default_continuation_cost(executor).count());
+    }
+
+    // the cost of a continuation each executor gives, as the file (if any)
+    // says; the shared suspending executor reads the suspending executor's
+    // entries
+    void check_continuation_costs()
+    {
+        auto const check = [](auto const& exec, std::string const& executor) {
+            HPX_TEST_EQ_MSG(
+                static_cast<std::int64_t>(
+                    ex::get_chunking_costs(exec).continuation_cost.count()),
+                expected_continuation_cost(
+                    config_cost("continuation_cost_ns", executor), executor),
+                executor.c_str());
+        };
+        check(hpx::execution::parallel_executor(), "parallel");
+        {
+            ex::fork_join_executor const exec;
+            check(exec, "fork_join");
+        }
+        {
+            ex::suspending_fork_join_executor const exec;
+            check(exec, "suspending_fork_join");
+        }
+        check(
+            ex::shared_suspending_fork_join_executor(), "suspending_fork_join");
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     // the runtime started with the tool's file
     int check_with_file()
     {
         values const v = file_values();
         HPX_TEST_MSG(v.rates, "the file's rates");
+
+        // the cost of a continuation the file gives, as the executors answer
+        check_continuation_costs();
 
         std::vector<std::int64_t> const times = check_loops(v);
         HPX_TEST_LTE(std::size_t(v.shared_size != 0 ? 2 : 1), times.size());
@@ -551,6 +594,9 @@ namespace {
             static_cast<std::int64_t>(costs.core_cost.count()), v.core_cost_ns);
         HPX_TEST_EQ(static_cast<std::int64_t>(costs.start_cost.count()),
             v.start_cost_ns);
+        HPX_TEST_EQ(static_cast<std::int64_t>(costs.continuation_cost.count()),
+            expected_continuation_cost(v.continuation_cost_ns));
+        check_continuation_costs();
         check_loops(v);
         return hpx::local::finalize();
     }
@@ -580,7 +626,8 @@ int main(int argc, char* argv[])
     HPX_TEST_EQ(run_command("\"" + std::string(HPX_TUNE_EXECUTABLE) +
                     "\" --memory --memory-runs 1 --chunk --chunk-pool-size " +
                     std::to_string(pool_size) +
-                    " --chunk-runs 1 --chunk-regions 50 --repeats 3"
+                    " --chunk-runs 1 --chunk-regions 50 --chunk-chains 5"
+                    " --repeats 3"
                     " --output \"" +
                     areas_file + "\""),
         0);

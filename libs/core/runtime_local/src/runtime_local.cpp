@@ -815,9 +815,10 @@ namespace hpx {
                     chunks_per_core, copy_bytes_per_ns});
         }
 
-        // The minimal time of an iteration (up to 1 us), the cost of a core
-        // and that of starting the cores (up to 1 ms each), zero if not given
-        // or out of range.
+        // The minimal time of an iteration (up to 1 us), the cost of a core,
+        // that of starting the cores and that of a continuation (up to 1 ms
+        // each), zero if not given or out of range (for the continuation:
+        // its compiled-in default).
         void configure_iteration_and_core_costs(
             hpx::util::runtime_configuration const& cfg)
         {
@@ -841,6 +842,13 @@ namespace hpx {
             ex::detail::set_start_cost(std::chrono::nanoseconds(
                 start_cost_ns > 0.0 && start_cost_ns <= 1e6 ?
                     static_cast<std::int64_t>(start_cost_ns) :
+                    0));
+
+            double const continuation_cost_ns = hpx::util::get_entry_as<double>(
+                cfg, "hpx.task_size_chunk_size.continuation_cost_ns", 0.0);
+            ex::detail::set_continuation_cost(std::chrono::nanoseconds(
+                continuation_cost_ns > 0.0 && continuation_cost_ns <= 1e6 ?
+                    static_cast<std::int64_t>(continuation_cost_ns) :
                     0));
         }
 
@@ -910,8 +918,9 @@ namespace hpx {
         }
 
         // The values of single executors:
-        // hpx.task_size_chunk_size.<executor>.min_chunk_time_us, .core_cost_ns
-        // and .start_cost_ns, hpx.task_size_chunk_size.<executor>.<pool
+        // hpx.task_size_chunk_size.<executor>.min_chunk_time_us, .core_cost_ns,
+        // .start_cost_ns and .continuation_cost_ns,
+        // hpx.task_size_chunk_size.<executor>.<pool
         // size>.<the same> for one number of worker threads, and
         // hpx.task_size_chunk_size.<executor>.<composition>.<the same> for
         // pools of one composition (the number of worker threads per kind of
@@ -940,10 +949,17 @@ namespace hpx {
                 ex::detail::executor_min_chunk_time entry{executor, pool_size,
                     value("min_chunk_time_us", std::micro{}),
                     value("core_cost_ns", std::nano{}),
-                    value("start_cost_ns", std::nano{}), HPX_MOVE(composition)};
+                    value("start_cost_ns", std::nano{}), HPX_MOVE(composition),
+                    value("continuation_cost_ns", std::nano{})};
+                // a continuation cost of 0 stands for the default
+                if (entry.continuation_cost.count() == 0)
+                {
+                    entry.continuation_cost = std::chrono::nanoseconds(-1);
+                }
                 if (entry.min_chunk_time.count() >= 0 ||
                     entry.core_cost.count() >= 0 ||
-                    entry.start_cost.count() >= 0)
+                    entry.start_cost.count() >= 0 ||
+                    entry.continuation_cost.count() >= 0)
                 {
                     executor_times.push_back(HPX_MOVE(entry));
                 }

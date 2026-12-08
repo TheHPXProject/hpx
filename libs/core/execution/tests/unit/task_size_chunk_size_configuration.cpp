@@ -196,16 +196,27 @@ int hpx_main_executor_costs()
         ex::detail::get_executor_chunking_costs("parallel", 2);
     HPX_TEST(parallel.core_cost == 300ns);
     HPX_TEST(parallel.start_cost == 5us);
+    HPX_TEST(parallel.continuation_cost == 30us);
 
     auto const fork_join_2 =
         ex::detail::get_executor_chunking_costs("fork_join", 2);
     HPX_TEST(fork_join_2.core_cost == 100ns);
     HPX_TEST(fork_join_2.start_cost == 20us);
+    HPX_TEST(fork_join_2.continuation_cost == 8us);
 
     auto const fork_join_3 =
         ex::detail::get_executor_chunking_costs("fork_join", 3);
     HPX_TEST(fork_join_3.core_cost == 100ns);
     HPX_TEST(fork_join_3.start_cost == 0ns);
+    HPX_TEST(fork_join_3.continuation_cost == 12us);
+
+    // an entry with only a continuation cost is kept
+    HPX_TEST(ex::detail::get_executor_chunking_costs("suspending_fork_join", 2)
+                 .continuation_cost == 40us);
+    HPX_TEST(ex::detail::get_continuation_cost() == 12us);
+    // the configured global value replaces the default of every kind
+    HPX_TEST(ex::detail::get_default_continuation_cost("parallel") == 12us);
+    HPX_TEST(ex::detail::get_default_continuation_cost("fork_join") == 12us);
 
     // an entry with costs only leaves the minimal run time of a chunk alone
     HPX_TEST(ex::detail::get_executor_min_chunk_time("parallel", 2) ==
@@ -215,10 +226,12 @@ int hpx_main_executor_costs()
     hpx::execution::parallel_executor exec;
     HPX_TEST(ex::get_chunking_costs(exec).core_cost == 300ns);
     HPX_TEST(ex::get_chunking_costs(exec).start_cost == 5us);
+    HPX_TEST(ex::get_chunking_costs(exec).continuation_cost == 30us);
 
     hpx::execution::sequenced_executor seq;
     HPX_TEST(ex::get_chunking_costs(seq).core_cost == 100ns);
     HPX_TEST(ex::get_chunking_costs(seq).start_cost == 0ns);
+    HPX_TEST(ex::get_chunking_costs(seq).continuation_cost == 12us);
 
     // a loop shorter than the start cost runs on one core: 4000 iterations
     // of 1 ns (4 us) against 5 us; 1000 of 8 ns (8 us) on the square root of
@@ -382,6 +395,10 @@ int hpx_main_compositions()
     return hpx::local::finalize();
 }
 
+// the compiled-in cost of a continuation, from the first runtime without a
+// value (negative until then)
+std::chrono::nanoseconds compiled_continuation_cost(-1);
+
 int hpx_main_compiled()
 {
     // a runtime started without the configuration entries uses the compiled
@@ -395,6 +412,39 @@ int hpx_main_compiled()
     HPX_TEST_EQ(ex::detail::get_min_iteration_time_ps(), 0);
     HPX_TEST(ex::detail::get_core_cost() == 0ns);
     HPX_TEST(ex::detail::get_start_cost() == 0ns);
+    // the compiled-in cost of a continuation, the same for every runtime
+    // without a value of its own, also for one with a value of 0 or out of
+    // range
+    if (compiled_continuation_cost.count() < 0)
+    {
+        compiled_continuation_cost = ex::detail::get_continuation_cost();
+    }
+    HPX_TEST(ex::detail::get_continuation_cost() == compiled_continuation_cost);
+    HPX_TEST(compiled_continuation_cost.count() > 0);
+    // a default per kind of executor: the fork-join executors (and those of
+    // other kinds) get the compiled-in global value, a parallel_executor,
+    // which wakes another worker for a continuation, a larger one
+    HPX_TEST(ex::detail::get_default_continuation_cost("fork_join") ==
+        compiled_continuation_cost);
+    HPX_TEST(ex::detail::get_default_continuation_cost(
+                 "suspending_fork_join") == compiled_continuation_cost);
+    HPX_TEST(ex::detail::get_default_continuation_cost("parallel") >
+        compiled_continuation_cost);
+    HPX_TEST(ex::get_chunking_costs(hpx::execution::parallel_executor())
+                 .continuation_cost ==
+        ex::detail::get_default_continuation_cost("parallel"));
+    {
+        ex::fork_join_executor const exec;
+        HPX_TEST(ex::get_chunking_costs(exec).continuation_cost ==
+            compiled_continuation_cost);
+    }
+    {
+        ex::suspending_fork_join_executor const exec;
+        HPX_TEST(ex::get_chunking_costs(exec).continuation_cost ==
+            compiled_continuation_cost);
+    }
+    HPX_TEST(ex::get_chunking_costs(hpx::execution::sequenced_executor())
+                 .continuation_cost == compiled_continuation_cost);
     HPX_TEST(!ex::detail::has_executor_compositions());
 
     // 8 chunks of 2.5 us on every executor: a loop shorter than 20 us runs
@@ -479,7 +529,13 @@ int main(int argc, char* argv[])
             "hpx.task_size_chunk_size.parallel.core_cost_ns!=300",
             "hpx.task_size_chunk_size.parallel.start_cost_ns!=5000",
             "hpx.task_size_chunk_size.fork_join.2.start_cost_ns!=20000",
-            "hpx.task_size_chunk_size.fork_join.core_cost_ns!=-5"};
+            "hpx.task_size_chunk_size.fork_join.core_cost_ns!=-5",
+            "hpx.task_size_chunk_size.continuation_cost_ns=12000",
+            "hpx.task_size_chunk_size.parallel.continuation_cost_ns!=30000",
+            "hpx.task_size_chunk_size.fork_join.2.continuation_cost_ns!=8000",
+            "hpx.task_size_chunk_size.fork_join.continuation_cost_ns!=-1",
+            "hpx.task_size_chunk_size.suspending_fork_join.2."
+            "continuation_cost_ns!=40000"};
 
         HPX_TEST_EQ_MSG(
             hpx::local::init(hpx_main_executor_costs, argc, argv, init_args), 0,
@@ -531,7 +587,11 @@ int main(int argc, char* argv[])
         {"hpx.task_size_chunk_size.min_chunk_time_us=inf"},
         {"hpx.task_size_chunk_size.min_iteration_time_ps=-1",
             "hpx.task_size_chunk_size.core_cost_ns=2000000",
-            "hpx.task_size_chunk_size.start_cost_ns=-1"},
+            "hpx.task_size_chunk_size.start_cost_ns=-1",
+            "hpx.task_size_chunk_size.continuation_cost_ns=2000000"},
+        {"hpx.task_size_chunk_size.continuation_cost_ns=-1"},
+        {"hpx.task_size_chunk_size.continuation_cost_ns=0",
+            "hpx.task_size_chunk_size.parallel.continuation_cost_ns!=0"},
         {"hpx.task_size_chunk_size.fork_join.min_chunk_time_us!=-1",
             "hpx.task_size_chunk_size.fork_join.2.min_chunk_time_us!=nan"}};
     for (auto const& cfg : out_of_range)
