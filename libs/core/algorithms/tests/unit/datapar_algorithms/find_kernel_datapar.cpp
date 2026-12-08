@@ -429,12 +429,15 @@ void test_find_end_predicate_calls(ExPolicy&& policy)
 
     HPX_TEST(hpx::find_end(policy, hay.begin(), hay.end(), needle.begin(),
                  needle.end(), pred) == hay.end());
-    HPX_TEST_LTE_MSG(widest_type.load(), widest,
-        "pack type wider than the policy's lanes (policy lanes " +
-            std::to_string(policy_lanes) + ")");
-    HPX_TEST_LTE_MSG(widest_size.load(), widest,
-        "pack wider than the policy's lanes (policy lanes " +
-            std::to_string(policy_lanes) + ")");
+    // pass char const*: the std::string overload swaps the operands
+    std::string const lanes_note =
+        " (policy lanes " + std::to_string(policy_lanes) + ")";
+    std::string const type_msg =
+        "pack type wider than the policy's lanes" + lanes_note;
+    std::string const size_msg =
+        "pack wider than the policy's lanes" + lanes_note;
+    HPX_TEST_LTE_MSG(widest_type.load(), widest, type_msg.c_str());
+    HPX_TEST_LTE_MSG(widest_size.load(), widest, size_msg.c_str());
     HPX_TEST_LTE(calls.load(), 3 * (count - 2));
 }
 
