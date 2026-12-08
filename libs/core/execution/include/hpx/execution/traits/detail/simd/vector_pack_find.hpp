@@ -12,6 +12,8 @@
 
 #include <hpx/execution/traits/detail/simd/vector_pack_simd.hpp>
 
+#include <cstddef>
+
 namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
@@ -37,6 +39,15 @@ namespace hpx::parallel::traits {
             return datapar::experimental::find_first_set(!msk);
         }
         return -1;
+    }
+
+    // whether the lane index of the mask is true
+    HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
+    HPX_HOST_DEVICE HPX_FORCEINLINE bool test_lane(
+        datapar::experimental::simd_mask<T, Abi> const& msk,
+        std::size_t index) noexcept
+    {
+        return msk[index];
     }
 }    // namespace hpx::parallel::traits
 
