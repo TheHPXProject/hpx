@@ -140,7 +140,7 @@ void test_fill_values(ExPolicy const& policy)
     test_fill_value<std::uint16_t>(policy, static_cast<std::uint16_t>(0x0101),
         static_cast<std::uint16_t>(5));
     test_fill_value<float>(policy, 0.0f, 1.0f);
-    test_fill_value<double>(policy, 0.0f, 1.0);
+    test_fill_value<double>(policy, 0.0, 1.0);
 
     // the element-wise assignment: values whose bytes differ
     test_fill_value<int>(policy, 3, 5);
