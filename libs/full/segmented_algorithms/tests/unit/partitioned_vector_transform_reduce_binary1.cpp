@@ -166,6 +166,33 @@ void transform_reduce_binary_regressions(
     }
 }
 
+void transform_reduce_binary_bool()
+{
+    std::vector<hpx::id_type> owners(2, hpx::find_here());
+    hpx::partitioned_vector<int> first(
+        6, 1, hpx::explicit_container_layout({2, 4}, owners));
+    hpx::partitioned_vector<int> second(
+        6, 1, hpx::explicit_container_layout({4, 2}, owners));
+
+    auto check = [&](auto policy, bool expected) {
+        auto result = hpx::transform_reduce(policy, first.begin(), first.end(),
+            second.begin(), true, std::logical_and<>(), std::equal_to<>());
+        if constexpr (hpx::is_async_execution_policy_v<decltype(policy)>)
+            HPX_TEST_EQ(result.get(), expected);
+        else
+            HPX_TEST_EQ(result, expected);
+    };
+
+    for (bool expected : {true, false})
+    {
+        check(hpx::execution::seq, expected);
+        check(hpx::execution::par, expected);
+        check(hpx::execution::seq(hpx::execution::task), expected);
+        check(hpx::execution::par(hpx::execution::task), expected);
+        second[3] = 0;
+    }
+}
+
 void transform_reduce_binary_multiple_exceptions()
 {
     std::vector<hpx::id_type> owners(2, hpx::find_here());
@@ -225,6 +252,7 @@ int main()
     std::vector<hpx::id_type> localities = hpx::find_all_localities();
     transform_reduce_binary_tests<int>(localities);
     transform_reduce_binary_regressions(localities);
+    transform_reduce_binary_bool();
     transform_reduce_binary_multiple_exceptions();
     transform_reduce_binary_sequential_thread();
     return hpx::util::report_errors();
