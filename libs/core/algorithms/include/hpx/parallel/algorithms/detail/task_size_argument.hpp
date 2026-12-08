@@ -162,6 +162,16 @@ namespace hpx::parallel::detail {
         return size;
     }
 
+    // The size of an iteration that calls f once per element.
+    HPX_CXX_CORE_EXPORT template <typename OutIter, typename... Args,
+        typename F, typename... Iters>
+    [[nodiscard]] hpx::threads::task_size_and_time
+    task_size_of_iteration_writing(F const& f, Iters const&... its) noexcept
+    {
+        return task_size_of_iteration_with<OutIter, std::ratio<1>, Args...>(
+            f, its...);
+    }
+
     // The size of an iteration that reads an element of first, calls f with
     // arguments of the types Args and writes the result to an element of
     // dest, which may be the same element (an algorithm that writes its
@@ -192,16 +202,6 @@ namespace hpx::parallel::detail {
     {
         return task_size_in_place<OutIter>(
             task_size_of_iteration_writing<OutIter, Args...>(f, dest));
-    }
-
-    // The size of an iteration that calls f once per element.
-    HPX_CXX_CORE_EXPORT template <typename OutIter, typename... Args,
-        typename F, typename... Iters>
-    [[nodiscard]] hpx::threads::task_size_and_time
-    task_size_of_iteration_writing(F const& f, Iters const&... its) noexcept
-    {
-        return task_size_of_iteration_with<OutIter, std::ratio<1>, Args...>(
-            f, its...);
     }
 
     // The size of an iteration that dereferences the iterators its and calls
