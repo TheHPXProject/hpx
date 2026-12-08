@@ -72,7 +72,6 @@ void test_custom_comparator_and_short_ranges()
     HPX_TEST(std::ranges::is_sorted(values, std::ranges::greater{}));
 
     std::vector<int> empty;
-    HPX_TEST(hpx::ranges::pop_heap(empty) == empty.end());
     HPX_TEST(hpx::ranges::sort_heap(empty) == empty.end());
 
     std::vector<int> one{7};

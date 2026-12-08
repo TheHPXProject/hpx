@@ -30,7 +30,6 @@ namespace hpx {
       : hpx::detail::tag_dispatch<sort_heap_t, hpx::detail::no_base>
     {
         template <std::random_access_iterator Iter, typename Comp = std::less<>>
-            requires(std::sortable<Iter, Comp>)
         static void invoke_default(Iter first, Iter last, Comp comp = Comp{})
         {
             std::sort_heap(first, last, HPX_MOVE(comp));

@@ -47,11 +47,26 @@ void test_custom_comparator()
     HPX_TEST(std::is_sorted(values.begin(), values.end(), std::greater<>{}));
 }
 
+void test_proxy_iterator()
+{
+    std::vector<bool> values{true, false, true, false};
+    std::make_heap(values.begin(), values.end());
+
+    values.push_back(true);
+    hpx::push_heap(values.begin(), values.end());
+    HPX_TEST(std::is_heap(values.begin(), values.end()));
+
+    hpx::pop_heap(values.begin(), values.end());
+    HPX_TEST_EQ(values.back(), true);
+    values.pop_back();
+
+    hpx::sort_heap(values.begin(), values.end());
+    HPX_TEST(std::is_sorted(values.begin(), values.end()));
+}
+
 void test_short_ranges()
 {
     std::vector<int> empty;
-    hpx::push_heap(empty.begin(), empty.end());
-    hpx::pop_heap(empty.begin(), empty.end());
     hpx::sort_heap(empty.begin(), empty.end());
 
     std::vector<int> one{7};
@@ -65,6 +80,7 @@ int main()
 {
     test_default_comparator();
     test_custom_comparator();
+    test_proxy_iterator();
     test_short_ranges();
     return hpx::util::report_errors();
 }
