@@ -33,16 +33,18 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND NOT TARGET eve::eve)
     set(EVE_BUILD_DOCUMENTATION OFF)
 
     include(FetchContent)
+    # We only use EVE's headers, through the `eve` INTERFACE target below.
+    # SOURCE_SUBDIR points at a path that doesn't exist, so that
+    # FetchContent_MakeAvailable doesn't add EVE's own CMakeLists.txt (calling
+    # FetchContent_Populate directly is deprecated since CMake 3.30, CMP0169).
     fetchcontent_declare(
       eve
       GIT_REPOSITORY https://github.com/jfalcou/eve.git
       GIT_TAG ${HPX_WITH_Eve_TAG}
+      SOURCE_SUBDIR _hpx_skip_eve_cmakelists
     )
 
-    fetchcontent_getproperties(eve)
-    if(NOT eve_POPULATED)
-      fetchcontent_populate(eve)
-    endif()
+    fetchcontent_makeavailable(eve)
     set(Eve_ROOT ${eve_SOURCE_DIR})
 
     add_library(eve INTERFACE)
