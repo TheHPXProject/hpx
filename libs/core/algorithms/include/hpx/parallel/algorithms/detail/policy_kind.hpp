@@ -65,4 +65,20 @@ namespace hpx::parallel::detail {
 #else
         policy_kind<Traits::is_vectorpack, Traits::is_unsequenced>;
 #endif
+
+    // The kind of an execution policy for the dispatch points of algorithms
+    // that have no unsequenced implementation (no unseq loops below them):
+    // the unsequenced policies run the code of the sequenced and parallel
+    // ones (their datapar kernels included) and share their instantiation.
+    // Use policy_kind_t wherever the default implementation runs loops that
+    // have unseq overloads (util::loop_n and the like), otherwise unseq and
+    // par_unseq lose them.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy,
+        typename Traits = hpx::execution::policy_traits<std::decay_t<ExPolicy>>>
+    using policy_kind_no_unseq_t =
+#if defined(HPX_HAVE_DATAPAR)
+        policy_kind<Traits::is_vectorpack, false, Traits::num_lanes>;
+#else
+        policy_kind<Traits::is_vectorpack, false>;
+#endif
 }    // namespace hpx::parallel::detail

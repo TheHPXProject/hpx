@@ -80,6 +80,20 @@ static_assert(std::is_same_v<detail::policy_kind_t<decltype(ex::unseq)>,
 static_assert(!std::is_same_v<detail::policy_kind_t<decltype(ex::seq)>,
     detail::policy_kind_t<decltype(ex::unseq)>>);
 
+// without an unsequenced implementation, the unsequenced policies take the
+// kind of the sequenced and parallel ones
+static_assert(std::is_same_v<detail::policy_kind_no_unseq_t<decltype(ex::seq)>,
+    detail::policy_kind_t<decltype(ex::seq)>>);
+static_assert(
+    std::is_same_v<detail::policy_kind_no_unseq_t<decltype(ex::par_unseq)>,
+        detail::policy_kind_t<decltype(ex::par)>>);
+static_assert(std::is_same_v<
+    detail::policy_kind_no_unseq_t<decltype(ex::unseq(ex::task))>,
+    detail::policy_kind_t<decltype(ex::seq)>>);
+static_assert(std::is_same_v<
+    detail::policy_kind_no_unseq_t<detail::policy_kind_t<decltype(ex::unseq)>>,
+    detail::policy_kind_t<decltype(ex::seq)>>);
+
 #if defined(HPX_HAVE_DATAPAR)
 static_assert(kind_answers_like_policy<decltype(ex::simd)>());
 static_assert(kind_answers_like_policy<decltype(ex::par_simd)>());
@@ -92,6 +106,14 @@ static_assert(kind_answers_like_policy<decltype(ex::par_fixed_size_simd<8>)>());
 static_assert(std::is_same_v<detail::policy_kind_t<decltype(ex::simd)>,
     detail::policy_kind_t<decltype(ex::par_simd(ex::task))>>);
 static_assert(!std::is_same_v<detail::policy_kind_t<decltype(ex::simd)>,
+    detail::policy_kind_t<decltype(ex::fixed_size_simd<4>)>>);
+
+// the vectorpack policies keep their kind
+static_assert(
+    std::is_same_v<detail::policy_kind_no_unseq_t<decltype(ex::par_simd)>,
+        detail::policy_kind_t<decltype(ex::par_simd)>>);
+static_assert(std::is_same_v<
+    detail::policy_kind_no_unseq_t<decltype(ex::fixed_size_simd<4>)>,
     detail::policy_kind_t<decltype(ex::fixed_size_simd<4>)>>);
 #endif
 
