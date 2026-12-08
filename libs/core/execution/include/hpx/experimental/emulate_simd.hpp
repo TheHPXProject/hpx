@@ -518,14 +518,21 @@ namespace hpx::datapar::experimental {
             return y > x;
         }
 
+        // (lane-wise: !(y > x) and !(x > y) would be true for NaN)
         friend mask_type operator>=(simd const& x, simd const& y)
         {
-            return !(y > x);
+            mask_type result;
+            std::transform(x.vec.begin(), x.vec.end(), y.vec.begin(),
+                result.mask.begin(), [](T lhs, T rhs) { return lhs >= rhs; });
+            return result;
         }
 
         friend mask_type operator<=(simd const& x, simd const& y)
         {
-            return !(x > y);
+            mask_type result;
+            std::transform(x.vec.begin(), x.vec.end(), y.vec.begin(),
+                result.mask.begin(), [](T lhs, T rhs) { return lhs <= rhs; });
+            return result;
         }
 
         // ----------------------------------------------------------------------

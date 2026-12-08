@@ -111,10 +111,12 @@ namespace hpx::parallel::detail {
             {
                 using type = typename std::iterator_traits<InIter>::value_type;
 
-                // an element has the size of the predicate called with it
+                // an element has the size of the predicate called with it; a
+                // builtin comparison (for instance bound to a value) costs as
+                // much as the comparison of replace with the old value
                 auto const size =
-                    task_size_of_iteration<task_size_argument_t<InIter, Proj>>(
-                        f, first);
+                    task_size_of_iteration_with<void, std::ratio<3, 2>,
+                        task_size_argument_t<InIter, Proj>>(f, first);
 
                 return for_each_n<InIter>().call(HPX_FORWARD(ExPolicy, policy),
                     first, hpx::parallel::detail::distance(first, last),
@@ -246,10 +248,12 @@ namespace hpx::parallel::detail {
                 using zip_iterator = hpx::util::zip_iterator<InIter, OutIter>;
                 using reference = typename zip_iterator::reference;
 
-                // an element has the size of the predicate called with it
+                // an element has the size of the predicate called with it; a
+                // builtin comparison (for instance bound to a value) costs as
+                // much as the comparison of replace with the old value
                 auto const size =
-                    task_size_of_iteration<task_size_argument_t<InIter, Proj>>(
-                        f, first);
+                    task_size_of_iteration_with<void, std::ratio<3, 2>,
+                        task_size_argument_t<InIter, Proj>>(f, first);
 
                 return util::detail::get_in_out_result(
                     for_each_n<zip_iterator>().call(

@@ -169,6 +169,16 @@ namespace hpx::detail {
             return traits::get_task_size<F, Size>::call(_f);
         }
 
+        // the size of a call with arguments of the types Args: of the bound
+        // function called with the bound values (first) and the arguments
+        template <typename... Args>
+        [[nodiscard]] constexpr threads::task_size get_task_size_for()
+            const noexcept
+        {
+            return traits::get_task_size_for<F, Ts const&..., Args...>::call(
+                _f);
+        }
+
         [[nodiscard]] constexpr hpx::chrono::picoseconds get_task_time()
             const noexcept
         {
@@ -265,6 +275,26 @@ namespace hpx::traits {
             hpx::detail::bound_front<F, Ts...> const& f) noexcept
         {
             return f.template get_task_size<Size>();
+        }
+    };
+
+    // a bound function called with arguments has the size of the function
+    // it calls with the bound values and these arguments (for instance a
+    // builtin comparison bound to a value, see get_task_size_for)
+    template <typename F, std::size_t... Is, typename... Ts, typename... Args>
+        requires(sizeof...(Args) != 0)
+    struct get_task_size_for<
+        hpx::detail::bound_front<F, hpx::util::index_pack<Is...>, Ts...>,
+        Args...>
+    {
+        static constexpr threads::task_size value =
+            get_task_size_for<F, Ts const&..., Args...>::value;
+
+        [[nodiscard]] static constexpr threads::task_size call(
+            hpx::detail::bound_front<F, hpx::util::index_pack<Is...>,
+                Ts...> const& f) noexcept
+        {
+            return f.template get_task_size_for<Args...>();
         }
     };
 
