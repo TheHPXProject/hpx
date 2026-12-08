@@ -49,17 +49,66 @@ namespace hpx::execution::experimental {
                     Tag>(hpx::execution::experimental::get_env(s)))>;
         };
 
-        // Whether Sender reports inline_scheduler as the scheduler of all
-        // of its completions: value, error, and stopped. A sender that does
-        // so only for some of them may complete elsewhere with the others.
+        template <typename... Ts>
+        struct type_list
+        {
+        };
+
+        // Whether the completion signatures of Sender (in the empty
+        // environment) contain completions of the kind Tag
+        template <typename Sender, typename Tag>
+        consteval bool declares_completion() noexcept
+        {
+            namespace ex = hpx::execution::experimental;
+            if constexpr (std::is_same_v<Tag, ex::set_value_t>)
+            {
+                return !std::is_same_v<ex::value_types_of_t<Sender,
+                                           ex::empty_env, type_list, type_list>,
+                    type_list<>>;
+            }
+            else if constexpr (std::is_same_v<Tag, ex::set_error_t>)
+            {
+                return !std::is_same_v<
+                    ex::error_types_of_t<Sender, ex::empty_env, type_list>,
+                    type_list<>>;
+            }
+            else
+            {
+                return ex::sends_stopped<Sender, ex::empty_env>;
+            }
+        }
+
+        // Whether Sender reports inline_scheduler as the scheduler of each
+        // kind of completion its completion signatures contain: value,
+        // error, and stopped. A sender that does so only for some of them
+        // may complete elsewhere with the others. A sender whose completion
+        // signatures aren't known without the environment of a receiver
+        // doesn't count as completing on inline_scheduler.
+        template <typename Sender>
+        consteval bool completes_on_inline_scheduler() noexcept
+        {
+            namespace ex = hpx::execution::experimental;
+            if constexpr (ex::sender_in<Sender, ex::empty_env>)
+            {
+                return (!declares_completion<Sender, ex::set_value_t>() ||
+                           reports_inline_scheduler_for_v<Sender,
+                               ex::set_value_t>) &&
+                    (!declares_completion<Sender, ex::set_error_t>() ||
+                        reports_inline_scheduler_for_v<Sender,
+                            ex::set_error_t>) &&
+                    (!declares_completion<Sender, ex::set_stopped_t>() ||
+                        reports_inline_scheduler_for_v<Sender,
+                            ex::set_stopped_t>);
+            }
+            else
+            {
+                return false;
+            }
+        }
+
         template <typename Sender>
         inline constexpr bool completes_on_inline_scheduler_v =
-            reports_inline_scheduler_for_v<Sender,
-                hpx::execution::experimental::set_value_t> &&
-            reports_inline_scheduler_for_v<Sender,
-                hpx::execution::experimental::set_error_t> &&
-            reports_inline_scheduler_for_v<Sender,
-                hpx::execution::experimental::set_stopped_t>;
+            completes_on_inline_scheduler<Sender>();
 
         // Whether Sender is known to complete inline, on the thread that
         // starts it: just, just_error, just_stopped, read_env, the sender of

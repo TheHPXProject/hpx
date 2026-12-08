@@ -587,6 +587,69 @@ void test_inline_sender_is_elided()
     }
 }
 
+// A sender whose only completion is a value, which it reports to run on
+// inline_scheduler: that covers all of its completions, so the transition
+// is left out. (reports_inline_sender<false> also declares error and
+// stopped completions, without a scheduler for them, and is transitioned.)
+struct value_only_inline_sender
+{
+    using sender_concept = ex::sender_t;
+
+    template <typename Receiver>
+    struct operation_state
+    {
+        Receiver receiver;
+
+        void start() & noexcept
+        {
+            ex::set_value(std::move(receiver), 3);
+        }
+    };
+
+    template <typename Receiver>
+    operation_state<std::decay_t<Receiver>> connect(Receiver&& r) const
+    {
+        return {std::forward<Receiver>(r)};
+    }
+
+    template <typename Self, typename... Env>
+    static consteval auto get_completion_signatures() noexcept
+        -> ex::completion_signatures<ex::set_value_t(int)>
+    {
+        return {};
+    }
+
+    struct env
+    {
+        ex::inline_scheduler query(
+            ex::get_completion_scheduler_t<ex::set_value_t>) const noexcept
+        {
+            return {};
+        }
+    };
+
+    env get_env() const noexcept
+    {
+        return {};
+    }
+};
+
+void test_value_only_inline_sender_is_elided()
+{
+    dedicated_thread_context ctx;
+    auto const sch = ctx.get_scheduler();
+
+    static_assert(ex::detail::elides_affine_on_v<value_only_inline_sender,
+        dedicated_thread_context::scheduler>);
+    static_assert(std::is_same_v<decltype(ex::detail::affine_on(
+                                     value_only_inline_sender{}, sch)),
+        value_only_inline_sender>);
+
+    // completes where it was started, not on the scheduler's thread
+    HPX_TEST(
+        completion_thread(value_only_inline_sender{}, sch) != ctx.get_id());
+}
+
 int hpx_main()
 {
     test_completions_run_on_scheduler();
@@ -596,6 +659,7 @@ int hpx_main()
     test_hpx_schedulers();
     test_partially_inline_sender_is_transitioned();
     test_inline_sender_is_elided();
+    test_value_only_inline_sender_is_elided();
 
     return hpx::local::finalize();
 }
