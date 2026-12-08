@@ -195,10 +195,13 @@ void test_counting_packs(
     HPX_TEST_LT(static_cast<std::size_t>(1), widest.load());
 
     // one dereference per pack and per element of the tails of the parts:
-    // fewer than half of the elements with packs of 4 lanes or more
+    // at most size / lanes packs and fewer than lanes elements per part
     if constexpr (requires { Iter::dereferences.load(); })
     {
-        HPX_TEST_LT(Iter::dereferences.load() - dereferences_before, size / 2);
+        std::size_t const lanes = widest.load();
+        std::size_t const parts = (size + 999) / 1000;
+        HPX_TEST_LTE(Iter::dereferences.load() - dereferences_before,
+            size / lanes + parts * (lanes - 1));
     }
 }
 
