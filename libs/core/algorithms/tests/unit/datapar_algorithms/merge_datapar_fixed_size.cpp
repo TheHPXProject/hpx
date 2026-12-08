@@ -20,6 +20,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_merge(par_fixed_size_simd<8>);
     test_merge(fixed_size_simd<16>(task));
 
+    // the bitonic network needs a power of two lanes, other widths merge
+    // with the scalar loop
+    static_assert(!hpx::parallel::detail::datapar_merge_applies<
+        hpx::execution::fixed_size_simd_policy<6>, int*, int*, int*,
+        std::less<>, hpx::identity, hpx::identity>());
+    test_merge(fixed_size_simd<6>);
+
     return hpx::local::finalize();
 }
 

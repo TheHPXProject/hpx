@@ -99,8 +99,10 @@ namespace hpx::parallel::traits {
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_swap_adjacent(
         Vector v) noexcept
     {
-        static_assert(Group != 0 && Group < vector_pack_size_v<Vector>,
-            "vector_pack_swap_adjacent needs 0 < Group < the pack size");
+        static_assert(Group != 0 && Group < vector_pack_size_v<Vector> &&
+                vector_pack_size_v<Vector> % (2 * Group) == 0,
+            "vector_pack_swap_adjacent needs 0 < Group < the pack size and "
+            "the pack size a multiple of 2 * Group");
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
         return vector_pack_generate<Vector>([&](auto i) {
             return hpx::parallel::traits::get(v, decltype(i)::value ^ Group);
@@ -115,8 +117,10 @@ namespace hpx::parallel::traits {
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_blend_adjacent(
         Vector lhs, Vector rhs) noexcept
     {
-        static_assert(Group != 0 && Group < vector_pack_size_v<Vector>,
-            "vector_pack_blend_adjacent needs 0 < Group < the pack size");
+        static_assert(Group != 0 && Group < vector_pack_size_v<Vector> &&
+                vector_pack_size_v<Vector> % (2 * Group) == 0,
+            "vector_pack_blend_adjacent needs 0 < Group < the pack size and "
+            "the pack size a multiple of 2 * Group");
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
         // the groups alternate between lhs and rhs
         return vector_pack_generate<Vector>([&](auto i) {

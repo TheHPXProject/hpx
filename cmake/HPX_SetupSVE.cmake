@@ -88,4 +88,30 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE") AND NOT TARGET SVE::sve)
       hpx_error("Sve_ROOT not set")
     endif()
   endif()
+
+  # the datapar algorithms use swap_adjacent and blend_adjacent, which SVE has
+  # since ef0711c75c; with an older SVE only the code using them would fail to
+  # compile
+  find_file(
+    _hpx_sve_header sve/sve.hpp
+    HINTS "${Sve_ROOT}/include" "${SVE_DIR}/../../../include"
+          "${Sve_DIR}/../../../include"
+    NO_DEFAULT_PATH
+  )
+  if(_hpx_sve_header)
+    file(STRINGS "${_hpx_sve_header}" _hpx_sve_blend_adjacent
+         REGEX "blend_adjacent"
+    )
+    if(NOT _hpx_sve_blend_adjacent)
+      hpx_error(
+        "The SVE library at ${_hpx_sve_header} doesn't provide swap_adjacent and blend_adjacent, update it to TheHPXProject/sve ef0711c75c or newer (or set HPX_WITH_FETCH_SVE=ON)"
+      )
+    endif()
+    unset(_hpx_sve_blend_adjacent)
+  else()
+    hpx_warn(
+      "sve/sve.hpp not found below Sve_ROOT, the SVE library can't be checked for swap_adjacent and blend_adjacent (TheHPXProject/sve ef0711c75c or newer)"
+    )
+  endif()
+  unset(_hpx_sve_header CACHE)
 endif()

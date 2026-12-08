@@ -17,7 +17,9 @@
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
+#include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <iterator>
 #include <type_traits>
@@ -39,14 +41,37 @@ namespace hpx::parallel::detail {
     using datapar_merge_pack_t = traits::vector_pack_type_t<T,
         hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes>;
 
+    // The integer types the backend puts into packs. SVE has packs of the
+    // fixed width integers only (not of char, long long, char8_t, ...), EVE
+    // loads plain char only on x86 (elsewhere its loads pass a char* to
+    // intrinsics that take std::int8_t* or std::uint8_t*).
+    template <typename T>
+    inline constexpr bool datapar_merge_value_type_v =
+#if defined(HPX_HAVE_DATAPAR_SVE)
+        std::is_same_v<T, std::int8_t> || std::is_same_v<T, std::uint8_t> ||
+        std::is_same_v<T, std::int16_t> || std::is_same_v<T, std::uint16_t> ||
+        std::is_same_v<T, std::int32_t> || std::is_same_v<T, std::uint32_t> ||
+        std::is_same_v<T, std::int64_t> || std::is_same_v<T, std::uint64_t>;
+#else
+        std::is_integral_v<T> && !std::is_same_v<T, bool>
+#if defined(HPX_HAVE_DATAPAR_EVE) &&                                           \
+    !(defined(__x86_64__) || defined(_M_X64) || defined(__i386__) ||           \
+        defined(_M_IX86))
+        && !std::is_same_v<T, char>
+#endif
+        ;
+#endif
+
     // Whether the vector kernel merges these ranges. It needs contiguous
     // ranges of elements that aren't volatile (it loads and stores whole
     // packs) and of the same integral type (equal elements are then
     // indistinguishable, so the kernel's order of equal elements from both
     // inputs, which differs from std::merge's, can't be observed; floating
     // point (-0.0 and +0.0) and projections could observe it), a comparator
-    // whose order on T is known (datapar_order_v) and a pack of more than one
-    // lane. These comparators compare builtin integers (std::less and
+    // whose order on T is known (datapar_order_v), an integer type the
+    // backend puts into packs (datapar_merge_value_type_v) and a pack whose
+    // number of lanes is a power of two (the bitonic network swaps groups of
+    // half, a quarter, ... of the lanes). These comparators compare builtin integers (std::less and
     // std::greater can't be specialized for them), so the kernel, which
     // doesn't call them for each pair of elements, gives the same result as
     // the scalar merge.
@@ -74,12 +99,15 @@ namespace hpx::parallel::detail {
             using T = std::iter_value_t<Iter1>;
             if constexpr (std::is_same_v<T, std::iter_value_t<Iter2>> &&
                 std::is_same_v<T, std::iter_value_t<OutIter>> &&
-                std::is_integral_v<T> && !std::is_same_v<T, bool> &&
+                datapar_merge_value_type_v<T> &&
                 datapar_order_v<Comp, T> != datapar_order::none &&
                 datapar_identity_v<Proj1> && datapar_identity_v<Proj2>)
             {
-                return traits::is_vector_pack_v<
-                    datapar_merge_pack_t<ExPolicy, T>>;
+                using V = datapar_merge_pack_t<ExPolicy, T>;
+                if constexpr (traits::is_vector_pack_v<V>)
+                {
+                    return std::has_single_bit(traits::vector_pack_size_v<V>);
+                }
             }
         }
         return false;
