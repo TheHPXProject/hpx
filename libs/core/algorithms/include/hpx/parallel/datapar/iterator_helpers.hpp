@@ -147,10 +147,14 @@ namespace hpx::parallel::util::detail {
         iterators_datapar_compatible<Iter1, Iter2>::value;
 
     ///////////////////////////////////////////////////////////////////////////
+    // Pack loads and stores cannot access volatile elements.
     HPX_CXX_CORE_EXPORT template <typename Iter, typename Enable = void>
     struct iterator_datapar_compatible_impl
-      : std::bool_constant<hpx::parallel::detail::is_vectorizable_value_type_v<
-            typename std::iterator_traits<Iter>::value_type>>
+      : std::bool_constant<
+            hpx::parallel::detail::is_vectorizable_value_type_v<
+                typename std::iterator_traits<Iter>::value_type> &&
+            !std::is_volatile_v<
+                std::remove_reference_t<std::iter_reference_t<Iter>>>>
     {
     };
 
