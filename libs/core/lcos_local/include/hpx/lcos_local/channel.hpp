@@ -326,7 +326,16 @@ namespace hpx::lcos::local {
                     hpx::promise<T> p = HPX_MOVE(pop_);
                     l.unlock();
 
-                    p.set_value(HPX_MOVE(value));
+                    // if moving the value into the shared state throws, the
+                    // pop fails with that exception (not broken_promise)
+                    try
+                    {
+                        p.set_value(HPX_MOVE(value));
+                    }
+                    catch (...)
+                    {
+                        p.set_exception(std::current_exception());
+                    }
                     return hpx::make_ready_future();
                 }
 
