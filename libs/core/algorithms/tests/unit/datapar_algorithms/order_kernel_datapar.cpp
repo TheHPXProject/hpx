@@ -18,6 +18,8 @@
 #include "order_kernel_datapar_tests.hpp"
 
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
