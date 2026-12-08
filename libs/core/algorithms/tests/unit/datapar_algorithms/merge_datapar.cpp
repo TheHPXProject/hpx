@@ -49,6 +49,10 @@ static_assert(!vectorized<par_simd_policy, int>);
 
 static_assert(!vectorized<simd_policy, double>);
 static_assert(!vectorized<simd_policy, bool>);
+// the bitonic network needs a power of two lanes
+static_assert(!vectorized<hpx::execution::fixed_size_simd_policy<3>, int>);
+static_assert(
+    !vectorized<hpx::execution::par_fixed_size_simd_policy<6>, std::int64_t>);
 static_assert(!vectorized<simd_policy, int, std::less_equal<>>);
 static_assert(!vectorized<simd_policy, int, std::less<unsigned>>);
 static_assert(!vectorized<simd_policy, std::int64_t, std::greater<int>>);

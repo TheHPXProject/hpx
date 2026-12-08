@@ -87,6 +87,23 @@ namespace hpx::parallel::util::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // The native packs of both value types have the same size and alignment.
+    // The packs are formed only for value types the backends put into packs
+    // (std::simd::vec<long double>, for one, is a disabled type without a
+    // size), the others take the scalar loops.
+    template <typename Value1, typename Value2>
+    struct datapar_packs_compatible
+    {
+        using pack1_type = traits::vector_pack_type_t<Value1>;
+        using pack2_type = traits::vector_pack_type_t<Value2>;
+
+        using type = std::integral_constant<bool,
+            traits::vector_pack_size_v<pack1_type> ==
+                    traits::vector_pack_size_v<pack2_type> &&
+                traits::vector_pack_alignment_v<pack1_type> ==
+                    traits::vector_pack_alignment_v<pack2_type>>;
+    };
+
     HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2>
     struct iterators_datapar_compatible_impl
     {
@@ -96,14 +113,12 @@ namespace hpx::parallel::util::detail {
         using value1_type = std::iterator_traits<iterator1_type>::value_type;
         using value2_type = std::iterator_traits<iterator2_type>::value_type;
 
-        using pack1_type = traits::vector_pack_type_t<value1_type>;
-        using pack2_type = traits::vector_pack_type_t<value2_type>;
-
-        using type = std::integral_constant<bool,
-            traits::vector_pack_size_v<pack1_type> ==
-                    traits::vector_pack_size_v<pack2_type> &&
-                traits::vector_pack_alignment_v<pack1_type> ==
-                    traits::vector_pack_alignment_v<pack2_type>>;
+        using type = std::conditional_t<
+            hpx::parallel::detail::is_vectorizable_value_type_v<value1_type> &&
+                hpx::parallel::detail::is_vectorizable_value_type_v<
+                    value2_type>,
+            datapar_packs_compatible<value1_type, value2_type>,
+            std::type_identity<std::false_type>>::type;
     };
 
     HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2>

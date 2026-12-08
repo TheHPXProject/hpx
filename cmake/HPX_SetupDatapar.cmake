@@ -14,8 +14,10 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
   )
 endif()
 
-# C++26 std::simd is the default where the standard library has it
-if(HPX_WITH_CXX26_SIMD)
+# C++26 std::simd is the default where the standard library has it (the C++
+# standard is checked as well: HPX_WITH_CXX26_SIMD stays in the cache when it
+# is lowered)
+if(HPX_WITH_CXX26_SIMD AND HPX_WITH_CXX_STANDARD GREATER_EQUAL 26)
   set(DATAPAR_BACKEND "STD_SIMD")
 else()
   set(DATAPAR_BACKEND "NONE")
@@ -90,7 +92,7 @@ endif()
 # HPX STD_SIMD configuration (C++26 std::simd)
 # ##############################################################################
 if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "STD_SIMD")
-  if(HPX_WITH_CXX26_SIMD)
+  if(HPX_WITH_CXX26_SIMD AND HPX_WITH_CXX_STANDARD GREATER_EQUAL 26)
     hpx_option(
       HPX_WITH_DATAPAR
       BOOL
@@ -98,8 +100,11 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "STD_SIMD")
       ON
       ADVANCED
     )
-    hpx_add_config_define(HPX_HAVE_DATAPAR_STD_SIMD)
-    hpx_add_config_define(HPX_HAVE_DATAPAR)
+    # STD_SIMD is the default backend, so HPX_WITH_DATAPAR=OFF turns it off
+    if(HPX_WITH_DATAPAR)
+      hpx_add_config_define(HPX_HAVE_DATAPAR_STD_SIMD)
+      hpx_add_config_define(HPX_HAVE_DATAPAR)
+    endif()
   else()
     hpx_error(
       "HPX_WITH_DATAPAR_BACKEND=STD_SIMD needs C++26 std::simd (<simd>): set HPX_WITH_CXX_STANDARD to 26 and use a standard library that has it (libstdc++ 16 or later on x86)"

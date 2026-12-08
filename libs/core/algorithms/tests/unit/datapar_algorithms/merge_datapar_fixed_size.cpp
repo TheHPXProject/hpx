@@ -20,6 +20,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_merge(par_fixed_size_simd<8>);
     test_merge(fixed_size_simd<16>(task));
 
+    // packs whose lane count isn't a power of two take the scalar merge
+    test_merge(fixed_size_simd<3>);
+    test_merge(par_fixed_size_simd<6>);
+
     return hpx::local::finalize();
 }
 
