@@ -16,6 +16,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <type_traits>
+#include <utility>
 
 namespace detail = hpx::parallel::detail;
 
