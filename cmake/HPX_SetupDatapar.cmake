@@ -15,8 +15,8 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
 endif()
 
 # C++26 std::simd is the default where the standard library has it (the C++
-# standard is checked as well: HPX_WITH_CXX26_SIMD stays in the cache when it
-# is lowered)
+# standard is checked as well: HPX_WITH_CXX26_SIMD stays in the cache when it is
+# lowered)
 if(HPX_WITH_CXX26_SIMD AND HPX_WITH_CXX_STANDARD GREATER_EQUAL 26)
   set(DATAPAR_BACKEND "STD_SIMD")
 else()

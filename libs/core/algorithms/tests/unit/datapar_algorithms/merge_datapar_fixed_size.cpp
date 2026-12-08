@@ -20,9 +20,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_merge(par_fixed_size_simd<8>);
     test_merge(fixed_size_simd<16>(task));
 
-    // packs whose lane count isn't a power of two take the scalar merge
+    // packs whose lane count isn't a power of two take the scalar merge (the
+    // backends with packs of other widths)
+#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
+    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_STD_SIMD)
     test_merge(fixed_size_simd<3>);
     test_merge(par_fixed_size_simd<6>);
+#endif
 
     return hpx::local::finalize();
 }
