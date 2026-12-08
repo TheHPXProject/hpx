@@ -407,9 +407,12 @@ void test_bound(T value, T new_value)
             new_value);
 
         // typed comparisons of the element type, also with a value of a
-        // narrower type, which they convert
-        using narrower_type = std::conditional_t<std::is_floating_point_v<T>,
-            float, std::conditional_t<(sizeof(T) > 1), std::uint8_t, T>>;
+        // narrower integral type, which they convert (floating point
+        // values keep their type: -Wdouble-promotion rejects float to
+        // double)
+        using narrower_type =
+            std::conditional_t<std::is_floating_point_v<T> || sizeof(T) == 1, T,
+                std::uint8_t>;
         test_if_values(init, hpx::bind_front(std::less<T>(), value), new_value);
         test_if_values(
             init, hpx::bind_back(std::equal_to<T>(), value), new_value);
