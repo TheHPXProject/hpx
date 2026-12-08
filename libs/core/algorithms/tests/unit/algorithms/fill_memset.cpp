@@ -14,6 +14,7 @@
 #if defined(HPX_HAVE_DATAPAR)
 #include <hpx/datapar.hpp>
 #endif
+#include <hpx/execution.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 
@@ -185,6 +186,10 @@ int hpx_main()
 
     test_fill_other_iterators(seq);
     test_fill_other_iterators(par);
+
+    // the bulk execution of the fork-join executors returns nothing
+    test_fill_values(par.on(experimental::fork_join_executor()));
+    test_fill_values(par.on(experimental::block_fork_join_executor()));
 
 #if defined(HPX_HAVE_DATAPAR)
     test_fill_values(simd);
