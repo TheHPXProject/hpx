@@ -122,23 +122,22 @@ namespace hpx::parallel::detail {
 
     // Whether the iterators dest and first refer to the same element, for
     // an algorithm that may write its results over its input (transform
-    // into its input). Iterators of different types are compared by the
-    // address of their elements if both are contiguous, otherwise they are
-    // taken to refer to different sequences.
+    // into its input). Only contiguous iterators are compared, by the address
+    // of their elements: iterators into different containers must not be
+    // compared with each other (checked iterators abort), so other iterators
+    // are taken to refer to different sequences. has_elements says whether
+    // the range starting at first is not empty: the addresses are read only
+    // for iterators that refer to an element.
     HPX_CXX_CORE_EXPORT template <typename OutIter, typename Iter>
-    [[nodiscard]] constexpr bool task_size_writes_input(
-        OutIter const& dest, Iter const& first) noexcept
+    [[nodiscard]] constexpr bool task_size_writes_input(OutIter const& dest,
+        Iter const& first, bool const has_elements) noexcept
     {
-        if constexpr (std::is_same_v<OutIter, Iter> &&
-            std::equality_comparable<Iter>)
-        {
-            return dest == first;
-        }
-        else if constexpr (std::contiguous_iterator<OutIter> &&
+        if constexpr (std::contiguous_iterator<OutIter> &&
             std::contiguous_iterator<Iter>)
         {
-            return static_cast<void const*>(std::to_address(dest)) ==
-                static_cast<void const*>(std::to_address(first));
+            return has_elements &&
+                static_cast<void const volatile*>(std::to_address(dest)) ==
+                static_cast<void const volatile*>(std::to_address(first));
         }
         else
         {
@@ -149,13 +148,14 @@ namespace hpx::parallel::detail {
     // The size of an iteration (see task_size_of_iteration_writing) that
     // writes its result to an element of OutIter it also reads: its bytes
     // count that element twice, its footprint once (see
-    // task_size_and_time::footprint).
+    // task_size_and_time::footprint). A footprint the function gives itself
+    // is kept.
     HPX_CXX_CORE_EXPORT template <typename OutIter>
     [[nodiscard]] constexpr hpx::threads::task_size_and_time task_size_in_place(
         hpx::threads::task_size_and_time size) noexcept
     {
         constexpr std::size_t written = task_size_element_bytes<OutIter>;
-        if (written != 0 && size.bytes > written)
+        if (size.footprint == 0 && written != 0 && size.bytes > written)
         {
             size.footprint = size.bytes - written;
         }
