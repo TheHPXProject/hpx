@@ -373,7 +373,7 @@ namespace hpx::parallel::detail {
                     ++next;
                 }
                 auto results = get_capture_results<ExPolicy>(HPX_MOVE(values));
-                for (auto& value : results)
+                for (auto&& value : results)
                     init = HPX_INVOKE(red_op, HPX_MOVE(init), HPX_MOVE(value));
             }
             return init;
