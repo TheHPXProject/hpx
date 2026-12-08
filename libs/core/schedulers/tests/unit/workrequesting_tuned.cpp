@@ -64,9 +64,13 @@ void check_requests(policies::scheduler_tuning_counters const& counters)
         HPX_TEST_LTE(sent, ended + 1);
     }
 
+    // tasks were stolen if there was another worker to steal them
     std::uint64_t const received =
         total(counters, counter::steal_tasks_received);
-    HPX_TEST_LT(std::uint64_t(0), received);
+    if (counters.num_workers() > 1)
+    {
+        HPX_TEST_LT(std::uint64_t(0), received);
+    }
     HPX_TEST_EQ(total(counters, counter::steal_tasks_sent), received);
     HPX_TEST_EQ(total(counters, counter::steal_request_answered),
         total(counters, counter::steal_answers_received));
@@ -240,8 +244,14 @@ int hpx_main()
         HPX_TEST_NEQ(parameters->find("hpx.scheduler_policy.wake_target_only"),
             policies::scheduler_tuning_parameters::npos);
         test_update();
-        test_steal(*counters);
-        test_wake(*counters);
+
+        // stealing and waking up take a second worker (the test asks for
+        // four, --hpx:threads may give fewer)
+        if (hpx::get_os_thread_count() > 1)
+        {
+            test_steal(*counters);
+            test_wake(*counters);
+        }
     }
     return hpx::local::finalize();
 }

@@ -35,8 +35,12 @@ namespace hpx::threads::policies {
     /// of its scheduling loop, each looks at the clock only every
     /// tuner_check_interval calls, and the first to find the period passed runs
     /// the update on its own OS thread. So the tuner has no thread or timer of
-    /// its own, and nothing wakes a sleeping worker for it: while all workers
-    /// sleep, or the pool is suspended or stopped, the tuner waits.
+    /// its own, and nothing wakes a sleeping worker for it. An idle pool still
+    /// gets updates: a worker sleeps at most for its backoff period (see
+    /// hpx.max_idle_backoff_time) and polls again when it wakes up, so updates
+    /// may come late but don't stop. They stop only while the pool is
+    /// suspended or stopped. Under long-running tasks a worker polls only
+    /// between tasks, so updates may also come later than the period.
     HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT scheduler_tuner_driver
     {
     public:
