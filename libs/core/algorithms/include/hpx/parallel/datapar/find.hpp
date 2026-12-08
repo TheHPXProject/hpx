@@ -72,7 +72,8 @@ namespace hpx::parallel::detail {
     // instead of running the scalar loop. This is the case for the policies
     // other than the vectorpack ones (which always do, see below)
     // where the result can't differ from the scalar algorithm: a contiguous,
-    // non-volatile range of a vectorizable value type V, an identity
+    // non-volatile range of a value type V the kernels load
+    // (datapar_kernel_value_type_v), an identity
     // projection, and an arithmetic T that the scalar comparison
     // *it == value converts to V (the common type of V and T is V). The packs
     // are then compared with the value converted to V, as the scalar
@@ -95,7 +96,7 @@ namespace hpx::parallel::detail {
             if constexpr (!std::is_volatile_v<std::remove_reference_t<
                               std::iter_reference_t<Iter>>> &&
                 !std::is_volatile_v<std::remove_reference_t<T>> &&
-                is_vectorizable_value_type_v<V> && std::is_arithmetic_v<U> &&
+                datapar_kernel_value_type_v<V> && std::is_arithmetic_v<U> &&
                 datapar_identity_v<Proj>)
             {
                 if constexpr (std::is_same_v<std::common_type_t<V, U>, V>)
@@ -267,6 +268,38 @@ namespace hpx::parallel::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // The first lane of r, a predicate's result for packs of type V, that is
+    // false (-1 if there is none), and whether all lanes are true. Results
+    // the backends' reductions don't take (see datapar_mask_result) are
+    // negated first, which converts them to bool.
+    template <typename V, typename R>
+    [[nodiscard]] HPX_HOST_DEVICE HPX_FORCEINLINE int datapar_find_first_false(
+        R const& r) noexcept
+    {
+        if constexpr (datapar_mask_result<R, V>)
+        {
+            return hpx::parallel::traits::find_first_not_of(r);
+        }
+        else
+        {
+            return hpx::parallel::traits::find_first_of(!r);
+        }
+    }
+
+    template <typename V, typename R>
+    [[nodiscard]] HPX_HOST_DEVICE HPX_FORCEINLINE bool datapar_all_true(
+        R const& r) noexcept
+    {
+        if constexpr (datapar_mask_result<R, V>)
+        {
+            return hpx::parallel::traits::all_of(r);
+        }
+        else
+        {
+            return !hpx::parallel::traits::any_of(!r);
+        }
+    }
+
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct datapar_find_if_not
     {
@@ -277,7 +310,9 @@ namespace hpx::parallel::detail {
         {
             return util::loop_pred<std::decay_t<ExPolicy>>(
                 first, last, [&pred, &proj](auto const& curr) mutable {
-                    return hpx::parallel::traits::find_first_not_of(
+                    using pack_type =
+                        std::decay_t<decltype(HPX_INVOKE(proj, *curr))>;
+                    return datapar_find_first_false<pack_type>(
                         HPX_INVOKE(pred, HPX_INVOKE(proj, *curr)));
                 });
         }
@@ -291,7 +326,9 @@ namespace hpx::parallel::detail {
                 tok, [&op, &cancelled, &proj](auto const& curr) {
                     if (!cancelled)
                     {
-                        if (!hpx::parallel::traits::all_of(
+                        using pack_type =
+                            std::decay_t<decltype(HPX_INVOKE(proj, *curr))>;
+                        if (!datapar_all_true<pack_type>(
                                 HPX_INVOKE(op, HPX_INVOKE(proj, *curr))))
                         {
                             cancelled = true;
@@ -373,8 +410,9 @@ namespace hpx::parallel::detail {
     // call the predicate with packs), for the others where
     // datapar_equality_applies does (they compare with
     // hpx::parallel::detail::equal_to instead of calling the predicate). The
-    // kernel calls the predicate with native packs whatever lane count the
-    // policy asks for, so the predicate is checked with those.
+    // kernel calls the predicate with packs of the lane count the policy asks
+    // for, so the predicate is checked with those. Volatile ranges keep the
+    // scalar loop: the kernel reads the elements through pointers to const.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Iter2, typename Pred, typename Proj1 = hpx::identity,
         typename Proj2 = hpx::identity>
@@ -387,11 +425,17 @@ namespace hpx::parallel::detail {
             // (nested, the pack types are named only for datapar compatible
             // ranges)
             if constexpr (util::detail::iterator_datapar_compatible_v<
-                              zip_iterator>)
+                              zip_iterator> &&
+                !std::is_volatile_v<
+                    std::remove_reference_t<std::iter_reference_t<Iter1>>> &&
+                !std::is_volatile_v<
+                    std::remove_reference_t<std::iter_reference_t<Iter2>>>)
             {
                 using predicate =
                     datapar_zip_predicate<zip_iterator, std::decay_t<Pred>,
-                        std::decay_t<Proj1>, std::decay_t<Proj2>, 0>;
+                        std::decay_t<Proj1>, std::decay_t<Proj2>,
+                        hpx::execution::policy_traits<
+                            datapar_kernel_policy_t<ExPolicy>>::num_lanes>;
                 return predicate::is_equality || predicate::accepts_packs;
             }
             else
@@ -411,21 +455,26 @@ namespace hpx::parallel::detail {
     // first + p match [needle, needle + n), or candidates (1 <= n, and the
     // range holds candidates + n - 1 elements). Elements match if the
     // predicate, called with the projected elements, gives true; it is called
-    // with packs (single elements in packs of one lane at the ends). Walks
-    // the positions from the back in native packs: a pack of positions is
-    // checked further only if one of them starts with an element matching
-    // the first one of the needle and one ends with an element matching its
-    // last one; its positions are then checked one by one, from the back, the
-    // elements between the first and the last with datapar_equal_binary. The
-    // packs are walked in a loop of their own (skip_back), which calls
-    // nothing for the positions. stop is asked before every run of at most
-    // 64 packs with the highest position not yet checked; it returns true if
-    // a match after it has been found elsewhere.
-    HPX_CXX_CORE_EXPORT template <typename T1, typename T2 = T1>
+    // with packs of the lane count ExPolicy asks for (single elements in
+    // packs of one lane at the ends). Walks the positions from the back in
+    // such packs: the positions of a pack whose first element matches the
+    // first one of the needle and whose last element matches its last one
+    // (a mask, candidates_at) are checked further, from the back, the
+    // elements between the first and the last with datapar_equal_binary.
+    // The predicate is thus called at most n times per position, counting a
+    // call with packs once. The packs are walked in a loop of their own
+    // (skip_back), which calls nothing for the positions. stop is asked
+    // before every run of at most 64 packs with the highest position not yet
+    // checked; it returns true if a match after it has been found elsewhere.
+    HPX_CXX_CORE_EXPORT template <typename T1, typename T2 = T1,
+        typename ExPolicy = hpx::execution::simd_policy>
     struct datapar_find_end_kernel
     {
-        using V1 = traits::vector_pack_type_t<T1, 0>;
-        using V2 = traits::vector_pack_type_t<T2, 0>;
+        static constexpr std::size_t lanes =
+            hpx::execution::policy_traits<ExPolicy>::num_lanes;
+
+        using V1 = traits::vector_pack_type_t<T1, lanes>;
+        using V2 = traits::vector_pack_type_t<T2, lanes>;
         using S1 = traits::vector_pack_type_t<T1, 1>;
         using S2 = traits::vector_pack_type_t<T2, 1>;
 
@@ -461,52 +510,63 @@ namespace hpx::parallel::detail {
             {
                 return false;
             }
-            return n == 2 ||
-                datapar_equal_binary<hpx::execution::simd_policy>::call(
-                    first + p + 1, first + p + n - 1, needle + 1,
-                    needle + n - 1, pred, proj1, proj2);
+            return interior_matches(first, p, needle, n, pred, proj1, proj2);
         }
 
-        // Whether one of the positions [q, q + size) starts with an element
-        // matching the first one of the needle and one ends with an element
+        // Whether the elements between the first and the last of the n
+        // starting at first + p match those of the needle.
+        template <typename Pred, typename Proj1, typename Proj2>
+        [[nodiscard]] static bool interior_matches(T1 const* first,
+            std::size_t const p, T2 const* needle, std::size_t const n,
+            Pred& pred, Proj1& proj1, Proj2& proj2)
+        {
+            return n <= 2 ||
+                datapar_equal_binary<ExPolicy>::call(first + p + 1,
+                    first + p + n - 1, needle + 1, needle + n - 1, pred, proj1,
+                    proj2);
+        }
+
+        // The mask of the positions [q, q + size) that start with an element
+        // matching the first one of the needle and end with an element
         // matching its last one (for n == 1 both are the same element).
         template <typename Pred, typename Proj1, typename Proj2>
-        [[nodiscard]] static bool pack_may_match(T1 const* first,
+        [[nodiscard]] static auto candidates_at(T1 const* first,
             std::size_t const q, std::size_t const n, V2 const& front,
             V2 const& back, Pred& pred, Proj1& proj1, Proj2& proj2)
         {
             T1 const* p1 = first + q;
             V1 const a(traits::vector_pack_load<V1, T1>::unaligned(p1));
-            if (!traits::any_of(HPX_INVOKE(
-                    pred, HPX_INVOKE(proj1, a), HPX_INVOKE(proj2, front))))
+            auto const starts = HPX_INVOKE(
+                pred, HPX_INVOKE(proj1, a), HPX_INVOKE(proj2, front));
+            using mask_type = std::decay_t<decltype(starts)>;
+            if (n == 1 || !traits::any_of(starts))
             {
-                return false;
-            }
-            if (n == 1)
-            {
-                return true;
+                return starts;
             }
             T1 const* p2 = first + q + n - 1;
             V1 const b(traits::vector_pack_load<V1, T1>::unaligned(p2));
-            return traits::any_of(HPX_INVOKE(
-                pred, HPX_INVOKE(proj1, b), HPX_INVOKE(proj2, back)));
+            return mask_type(starts &&
+                HPX_INVOKE(
+                    pred, HPX_INVOKE(proj1, b), HPX_INVOKE(proj2, back)));
         }
 
         // Walks the packs of positions below top down to lowest (top - lowest
-        // is a multiple of size) until one may match (pack_may_match):
-        // returns the end of that pack, lowest if none may. The positions of
-        // a pack that may match are checked by the caller, outside this loop.
-        template <typename Pred, typename Proj1, typename Proj2>
+        // is a multiple of size) until one has candidates (candidates_at):
+        // returns the end of that pack and stores its candidates in found,
+        // returns lowest if none has. The candidates are checked by the
+        // caller, outside this loop.
+        template <typename Mask, typename Pred, typename Proj1, typename Proj2>
         [[nodiscard]] static std::size_t skip_back(T1 const* first,
             std::size_t top, std::size_t const lowest, std::size_t const n,
-            V2 const& front, V2 const& back, Pred& pred, Proj1& proj1,
-            Proj2& proj2)
+            V2 const& front, V2 const& back, Mask& found, Pred& pred,
+            Proj1& proj1, Proj2& proj2)
         {
             while (top != lowest)
             {
                 top -= size;
-                if (pack_may_match(
-                        first, top, n, front, back, pred, proj1, proj2))
+                found = candidates_at(
+                    first, top, n, front, back, pred, proj1, proj2);
+                if (traits::any_of(found))
                 {
                     return top + size;
                 }
@@ -524,6 +584,10 @@ namespace hpx::parallel::detail {
             V2 const front(needle[0]);
             V2 const back(needle[n - 1]);
 
+            using mask_type = decltype(candidates_at(
+                first, 0, n, front, back, pred, proj1, proj2));
+            mask_type found{};
+
             std::size_t q = candidates;
             while (q >= size)
             {
@@ -535,22 +599,26 @@ namespace hpx::parallel::detail {
                 // at most 64 packs between the questions to stop
                 std::size_t const run = q / size < 64 ? q / size : 64;
                 std::size_t const lowest = q - run * size;
-                std::size_t const top = skip_back(
-                    first, q, lowest, n, front, back, pred, proj1, proj2);
+                std::size_t const top = skip_back(first, q, lowest, n, front,
+                    back, found, pred, proj1, proj2);
                 if (top == lowest)
                 {
                     q = lowest;
                     continue;
                 }
 
-                for (std::size_t j = top; j != top - size; --j)
+                // the candidates, from the back; their first and last
+                // elements match
+                q = top - size;
+                for (std::size_t lane = size; lane != 0; --lane)
                 {
-                    if (matches_at(first, j - 1, needle, n, pred, proj1, proj2))
+                    if (traits::test_lane(found, lane - 1) &&
+                        interior_matches(
+                            first, q + lane - 1, needle, n, pred, proj1, proj2))
                     {
-                        return j - 1;
+                        return q + lane - 1;
                     }
                 }
-                q = top - size;
             }
 
             if (q != 0 && stop(q - 1))
@@ -583,7 +651,7 @@ namespace hpx::parallel::detail {
         {
             using kernel_type =
                 datapar_find_end_kernel<std::iter_value_t<Iter1>,
-                    std::iter_value_t<Iter2>>;
+                    std::iter_value_t<Iter2>, std::decay_t<ExPolicy>>;
             return kernel_type::call(hpx::util::get_unwrapped(first),
                 candidates, hpx::util::get_unwrapped(needle), n, stop, op,
                 proj1, proj2);
@@ -648,15 +716,18 @@ namespace hpx::parallel::detail {
     // The vectorpack policies call the predicate with packs where the
     // iterators and the predicate allow it (datapar_zip_predicate_applies).
     // The other policies run the same kernel with to_simd(policy) where
-    // datapar_equality_applies accepts the call; the predicate is then
+    // datapar_equality_applies accepts the call and both ranges are sized
+    // (the kernel measures them before searching); the predicate is then
     // replaced by hpx::parallel::detail::equal_to (see
     // datapar/known_operations.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Sent1, typename Iter2, typename Sent2, typename Pred,
         typename Proj1, typename Proj2>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
-            datapar_equality_applies<ExPolicy, Iter1, Iter2, Pred, Proj1,
-                Proj2>())
+            (datapar_equality_applies<ExPolicy, Iter1, Iter2, Pred, Proj1,
+                 Proj2>() &&
+                std::sized_sentinel_for<Sent1, Iter1> &&
+                std::sized_sentinel_for<Sent2, Iter2>) )
     HPX_HOST_DEVICE HPX_FORCEINLINE Iter1 hpx_invoke(
         sequential_find_end_t<ExPolicy>, Iter1 first1, Sent1 last1,
         Iter2 first2, Sent2 last2, Pred&& op, Proj1&& proj1, Proj2&& proj2)

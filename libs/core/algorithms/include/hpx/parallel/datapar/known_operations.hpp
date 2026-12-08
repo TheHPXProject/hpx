@@ -172,15 +172,32 @@ namespace hpx::parallel::detail {
         std::decay_t<decltype(hpx::execution::experimental::to_simd(
             std::declval<ExPolicy>()))>;
 
+    // Whether R, the result of a predicate called with packs of type V, is one
+    // the reductions of the backends (all_of, any_of, find_first_of, ...) take:
+    // bool or the mask of V. Other results (a type with an explicit
+    // conversion to bool, say) are accepted by some backends' unconstrained
+    // reductions but fail to compile in them.
+    template <typename R, typename V>
+    concept datapar_mask_result =
+        std::is_same_v<std::remove_cvref_t<R>, bool> ||
+        std::is_same_v<std::remove_cvref_t<R>,
+            hpx::parallel::traits::vector_pack_mask_type_t<V>>;
+
     // Whether Pred can be called with the results of Proj1 and Proj2 for
     // packs of one lane of types S1 and S2 (the elements themselves with the
-    // current backends), as the kernels call it at the ends of the ranges.
+    // current backends), as the kernels call it at the ends of the ranges,
+    // and gives a result the backend reduces (see datapar_mask_result).
     template <typename Pred, typename Proj1, typename Proj2, typename S1,
         typename S2>
     concept datapar_lane_predicate = requires(
         Pred& pred, Proj1& proj1, Proj2& proj2, S1 const& a, S2 const& b) {
-        hpx::parallel::traits::all_of(
-            HPX_INVOKE(pred, HPX_INVOKE(proj1, a), HPX_INVOKE(proj2, b)));
+        requires(
+            datapar_mask_result<decltype(HPX_INVOKE(pred, HPX_INVOKE(proj1, a),
+                                    HPX_INVOKE(proj2, b))),
+                S1> ||
+            datapar_mask_result<decltype(HPX_INVOKE(pred, HPX_INVOKE(proj1, a),
+                                    HPX_INVOKE(proj2, b))),
+                S2>);
     };
 
     // The predicate the datapar kernels of the algorithms comparing two
