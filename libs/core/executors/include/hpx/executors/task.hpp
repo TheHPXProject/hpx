@@ -748,9 +748,8 @@ namespace hpx::execution::experimental {
                             HPX_FORWARD(Sender, s), [](auto&& ref) noexcept {
                                 return std::addressof(ref);
                             });
-                        auto cont_sender =
-                            hpx::execution::experimental::affine_on(
-                                HPX_MOVE(ptr_sender), *scheduler_);
+                        auto cont_sender = detail::affine_on(
+                            HPX_MOVE(ptr_sender), *scheduler_);
                         return detail::reference_unwrapping_awaiter<
                             decltype(cont_sender), val_t,
                             task_promise<T, TaskEnv>>{
@@ -760,9 +759,10 @@ namespace hpx::execution::experimental {
                 else
                 {
                     // the task resumes on its scheduler (P3552R3
-                    // [task.promise]), see affine_on. Where affine_on would
-                    // leave out the transition, the sender is awaited as it
-                    // is, without the copy affine_on makes of an lvalue.
+                    // [task.promise]), see detail::affine_on. Where the
+                    // transition is left out, the sender is awaited as it
+                    // is, without the copy detail::affine_on makes of an
+                    // lvalue.
                     if constexpr (detail::elides_affine_on_v<Sender,
                                       scheduler_type>)
                     {
@@ -775,9 +775,9 @@ namespace hpx::execution::experimental {
                     {
                         return this->hpx::execution::experimental::
                             template with_awaitable_senders<
-                                task_promise<T, TaskEnv>>::await_transform(hpx::
-                                    execution::experimental::affine_on(
-                                        HPX_FORWARD(Sender, s), *scheduler_));
+                                task_promise<T, TaskEnv>>::
+                                await_transform(detail::affine_on(
+                                    HPX_FORWARD(Sender, s), *scheduler_));
                     }
                 }
             }

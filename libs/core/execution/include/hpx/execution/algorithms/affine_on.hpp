@@ -5,12 +5,13 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 /// \file
-/// The sender adaptor affine_on of P3552R3 (Add a Coroutine Task Type).
+/// The scheduler affinity of task<T> (P3552R3, Add a Coroutine Task Type):
+/// the helper that makes an awaited sender complete on the task's
+/// scheduler, in the manner of affine_on.
 
 #pragma once
 
 #include <hpx/config.hpp>
-#include <hpx/execution/algorithms/detail/partial_algorithm.hpp>
 #include <hpx/modules/execution_base.hpp>
 
 #include <type_traits>
@@ -26,7 +27,7 @@ namespace hpx::execution::experimental {
 
         // Whether Sender is the result of the sender factory Factory (for
         // instance just), identified by its tag
-        HPX_CXX_CORE_EXPORT template <typename Sender, typename Factory>
+        template <typename Sender, typename Factory>
         inline constexpr bool is_sender_from_factory_v = requires {
             typename stdexec::tag_of_t<std::decay_t<Sender>>;
             requires std::is_same_v<stdexec::tag_of_t<std::decay_t<Sender>>,
@@ -40,7 +41,7 @@ namespace hpx::execution::experimental {
 
         // Whether the environment of Sender reports inline_scheduler as the
         // scheduler its completions of the kind Tag run on
-        HPX_CXX_CORE_EXPORT template <typename Sender, typename Tag>
+        template <typename Sender, typename Tag>
         inline constexpr bool reports_inline_scheduler_for_v = requires(
             Sender const& s) {
             requires is_inline_scheduler_v<
@@ -51,7 +52,7 @@ namespace hpx::execution::experimental {
         // Whether Sender reports inline_scheduler as the scheduler of all
         // of its completions: value, error, and stopped. A sender that does
         // so only for some of them may complete elsewhere with the others.
-        HPX_CXX_CORE_EXPORT template <typename Sender>
+        template <typename Sender>
         inline constexpr bool completes_on_inline_scheduler_v =
             reports_inline_scheduler_for_v<Sender,
                 hpx::execution::experimental::set_value_t> &&
@@ -63,7 +64,7 @@ namespace hpx::execution::experimental {
         // Whether Sender is known to complete inline, on the thread that
         // starts it: just, just_error, just_stopped, read_env, the sender of
         // inline_scheduler, and senders that complete on inline_scheduler
-        HPX_CXX_CORE_EXPORT template <typename Sender>
+        template <typename Sender>
         inline constexpr bool completes_inline_v =
             std::is_same_v<std::decay_t<Sender>,
                 hpx::execution::experimental::schedule_result_t<
@@ -79,41 +80,35 @@ namespace hpx::execution::experimental {
             completes_on_inline_scheduler_v<Sender>;
 
         // Whether affine_on(sndr, sch) leaves out the transition to sch: if
-        // sch is inline_scheduler, or if sndr completes inline. Shared with
-        // the scheduler affinity of task<T>.
+        // sch is inline_scheduler, or if sndr completes inline (see
+        // completes_inline_v)
         HPX_CXX_CORE_EXPORT template <typename Sender, typename Scheduler>
         inline constexpr bool elides_affine_on_v =
             is_inline_scheduler_v<Scheduler> || completes_inline_v<Sender>;
-    }    // namespace detail
 
-    /// affine_on(sndr, sch) adapts the sender sndr so that it completes on
-    /// the scheduler sch: its value, error, and stopped completions are all
-    /// delivered on an execution agent of sch (P3552R3, [exec.affine.on]).
-    ///
-    /// Unlike continues_on, affine_on may leave out the transition to sch
-    /// where it is known to be unnecessary, which it does if sch is
-    /// inline_scheduler, or if sndr is known to complete inline on the
-    /// thread that starts it (just, just_error, just_stopped, read_env,
-    /// schedule(inline_scheduler), and senders that report inline_scheduler
-    /// as the completion scheduler of all of their value, error, and stopped
-    /// completions). A sender started on sch then completes on sch as well.
-    /// Otherwise the result is continues_on(sndr, sch), whose environment
-    /// reports sch as its completion scheduler (when queried with the
-    /// receiver's environment).
-    ///
-    /// The result owns a decayed copy of sndr (moved from if sndr is an
-    /// rvalue). affine_on(sch) returns a sender adaptor closure:
-    /// sndr | affine_on(sch) is affine_on(sndr, sch).
-    HPX_CXX_CORE_EXPORT inline constexpr struct affine_on_t final
-    {
-        template <typename Sender, typename Scheduler>
+        /// affine_on(sndr, sch) returns a sender that completes like sndr,
+        /// with its value, error, and stopped completions on the scheduler
+        /// sch, in the manner of affine_on of P3552R3: continues_on(sndr,
+        /// sch), unless the transition to sch is left out (see
+        /// elides_affine_on_v), in which case it returns a decayed copy of
+        /// sndr (moved from if sndr is an rvalue). This is the scheduler
+        /// affinity of task<T>; it is not a public sender adaptor.
+        ///
+        /// Precondition: sndr is started on an execution agent of sch if
+        /// its completions are expected on sch. Where the transition is
+        /// left out because sndr completes inline (for instance just()),
+        /// sndr completes on the thread that starts it instead of moving to
+        /// sch, and where sch is inline_scheduler, it completes wherever it
+        /// completes.
+        HPX_CXX_CORE_EXPORT template <typename Sender, typename Scheduler>
             requires(hpx::execution::experimental::is_sender_v<
                          std::decay_t<Sender>> &&
                 hpx::execution::experimental::is_scheduler_v<
                     std::decay_t<Scheduler>>)
-        constexpr auto operator()(Sender&& sndr, Scheduler&& sch) const
+        constexpr auto affine_on(
+            Sender&& sndr, [[maybe_unused]] Scheduler&& sch)
         {
-            if constexpr (detail::elides_affine_on_v<Sender, Scheduler>)
+            if constexpr (elides_affine_on_v<Sender, Scheduler>)
             {
                 return std::decay_t<Sender>(HPX_FORWARD(Sender, sndr));
             }
@@ -123,14 +118,5 @@ namespace hpx::execution::experimental {
                     HPX_FORWARD(Sender, sndr), HPX_FORWARD(Scheduler, sch));
             }
         }
-
-        template <typename Scheduler>
-            requires(hpx::execution::experimental::is_scheduler_v<
-                std::decay_t<Scheduler>>)
-        constexpr auto operator()(Scheduler&& sch) const
-        {
-            return detail::partial_algorithm<affine_on_t, Scheduler>{
-                HPX_FORWARD(Scheduler, sch)};
-        }
-    } affine_on{};
+    }    // namespace detail
 }    // namespace hpx::execution::experimental

@@ -4,10 +4,11 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The sender adaptor affine_on of P3552R3: affine_on(sndr, sch) completes
-// sndr's value, error, and stopped completions on sch, and leaves out the
-// transition where it is known to be unnecessary (sch is inline_scheduler,
-// or sndr completes inline).
+// The scheduler affinity of task<T>, affine_on of P3552R3: the internal
+// helper detail::affine_on(sndr, sch) completes sndr's value, error, and
+// stopped completions on sch, and leaves out the transition where it is
+// known to be unnecessary (sch is inline_scheduler, or sndr completes
+// inline).
 
 #include <hpx/init.hpp>
 #include <hpx/modules/execution.hpp>
@@ -236,10 +237,12 @@ void test_completions_run_on_scheduler()
     // set_value(int)
     {
         std::thread::id producer, consumer;
-        auto s = ex::starts_on(pool, ex::just(42)) | ex::then([&](int v) {
-            producer = std::this_thread::get_id();
-            return v;
-        }) | ex::affine_on(sch) |
+        auto s = ex::detail::affine_on(
+                     ex::starts_on(pool, ex::just(42)) | ex::then([&](int v) {
+                         producer = std::this_thread::get_id();
+                         return v;
+                     }),
+                     sch) |
             ex::then([&](int v) {
                 consumer = std::this_thread::get_id();
                 return v + 1;
@@ -254,7 +257,7 @@ void test_completions_run_on_scheduler()
     // set_value()
     {
         std::thread::id consumer;
-        auto s = ex::affine_on(ex::starts_on(pool, ex::just()), sch) |
+        auto s = ex::detail::affine_on(ex::starts_on(pool, ex::just()), sch) |
             ex::then([&] { consumer = std::this_thread::get_id(); });
         HPX_TEST(tt::sync_wait(std::move(s)).has_value());
         HPX_TEST(consumer == ctx.get_id());
@@ -263,8 +266,9 @@ void test_completions_run_on_scheduler()
     // set_value(move_only)
     {
         std::thread::id consumer;
-        auto s = ex::starts_on(pool, ex::just()) |
-            ex::then([] { return move_only(7); }) | ex::affine_on(sch) |
+        auto s = ex::detail::affine_on(ex::starts_on(pool, ex::just()) |
+                         ex::then([] { return move_only(7); }),
+                     sch) |
             ex::then([&](move_only m) {
                 consumer = std::this_thread::get_id();
                 return *m.value;
@@ -279,7 +283,7 @@ void test_completions_run_on_scheduler()
     {
         std::thread::id consumer;
         auto s =
-            ex::affine_on(
+            ex::detail::affine_on(
                 ex::starts_on(pool, ex::just_error(custom_error{13})), sch) |
             ex::upon_error([&](auto&& e) {
                 consumer = std::this_thread::get_id();
@@ -302,7 +306,8 @@ void test_completions_run_on_scheduler()
     // set_stopped()
     {
         std::thread::id consumer;
-        auto s = ex::affine_on(ex::starts_on(pool, ex::just_stopped()), sch) |
+        auto s = ex::detail::affine_on(
+                     ex::starts_on(pool, ex::just_stopped()), sch) |
             ex::upon_stopped([&] {
                 consumer = std::this_thread::get_id();
                 return 9;
@@ -322,58 +327,60 @@ void test_completion_signatures()
     auto const sch = ctx.get_scheduler();
     ex::thread_pool_scheduler const pool{};
 
-    auto s = ex::affine_on(
+    auto s = ex::detail::affine_on(
         ex::starts_on(pool, ex::just_error(custom_error{1})), sch);
     using error_types =
         ex::error_types_of_t<decltype(s), ex::empty_env, hpx::variant>;
     static_assert(variant_has_v<custom_error, error_types>);
 
-    auto v = ex::affine_on(
+    auto v = ex::detail::affine_on(
         ex::starts_on(pool, ex::just()) | ex::then([] { return move_only(1); }),
         sch);
     check_value_types<hpx::variant<hpx::tuple<move_only>>>(v);
 }
 
 // No transition to inline_scheduler, and none for senders that complete
-// inline: affine_on returns the sender itself
+// inline: detail::affine_on returns the sender itself
 void test_elision()
 {
     ex::thread_pool_scheduler const pool{};
 
     {
         auto s = ex::starts_on(pool, ex::just(1));
-        auto a = ex::affine_on(s, ex::inline_scheduler{});
+        auto a = ex::detail::affine_on(s, ex::inline_scheduler{});
         static_assert(std::is_same_v<decltype(a), decltype(s)>);
 
         std::thread::id producer, consumer;
-        auto r =
-            tt::sync_wait(ex::then(ex::starts_on(pool, ex::just()),
-                              [&] { producer = std::this_thread::get_id(); }) |
-                ex::affine_on(ex::inline_scheduler{}) |
-                ex::then([&] { consumer = std::this_thread::get_id(); }));
+        auto r = tt::sync_wait(
+            ex::detail::affine_on(
+                ex::then(ex::starts_on(pool, ex::just()),
+                    [&] { producer = std::this_thread::get_id(); }),
+                ex::inline_scheduler{}) |
+            ex::then([&] { consumer = std::this_thread::get_id(); }));
         HPX_TEST(r.has_value());
         HPX_TEST(producer == consumer);
     }
 
     {
         auto s = ex::just(1, 2);
-        static_assert(
-            std::is_same_v<decltype(ex::affine_on(s, pool)), decltype(s)>);
+        static_assert(std::is_same_v<decltype(ex::detail::affine_on(s, pool)),
+            decltype(s)>);
         auto e = ex::just_error(custom_error{3});
-        static_assert(
-            std::is_same_v<decltype(ex::affine_on(e, pool)), decltype(e)>);
+        static_assert(std::is_same_v<decltype(ex::detail::affine_on(e, pool)),
+            decltype(e)>);
         auto st = ex::just_stopped();
-        static_assert(
-            std::is_same_v<decltype(ex::affine_on(st, pool)), decltype(st)>);
+        static_assert(std::is_same_v<decltype(ex::detail::affine_on(st, pool)),
+            decltype(st)>);
         auto re = ex::read_env(ex::get_scheduler);
-        static_assert(
-            std::is_same_v<decltype(ex::affine_on(re, pool)), decltype(re)>);
+        static_assert(std::is_same_v<decltype(ex::detail::affine_on(re, pool)),
+            decltype(re)>);
         auto sched = ex::schedule(ex::inline_scheduler{});
-        static_assert(std::is_same_v<decltype(ex::affine_on(sched, pool)),
-            decltype(sched)>);
+        static_assert(
+            std::is_same_v<decltype(ex::detail::affine_on(sched, pool)),
+                decltype(sched)>);
 
         // the elided sender still works, and is a copy (s is unchanged)
-        auto r = tt::sync_wait(ex::affine_on(s, pool));
+        auto r = tt::sync_wait(ex::detail::affine_on(s, pool));
         HPX_TEST(r.has_value());
         HPX_TEST_EQ(hpx::get<0>(*r), 1);
         HPX_TEST_EQ(hpx::get<1>(*r), 2);
@@ -384,8 +391,8 @@ void test_elision()
     // a sender that doesn't complete inline is adapted
     {
         auto s = ex::just(1) | ex::then([](int v) { return v; });
-        static_assert(
-            !std::is_same_v<decltype(ex::affine_on(s, pool)), decltype(s)>);
+        static_assert(!std::is_same_v<decltype(ex::detail::affine_on(s, pool)),
+            decltype(s)>);
     }
 }
 
@@ -399,43 +406,43 @@ void test_completion_scheduler()
     ex::thread_pool_scheduler const pool{};
     ex::empty_env const env{};
 
-    auto s = ex::affine_on(ex::starts_on(pool, ex::just(1)), sch);
+    auto s = ex::detail::affine_on(ex::starts_on(pool, ex::just(1)), sch);
     auto const completes_on =
         ex::get_completion_scheduler<ex::set_value_t>(ex::get_env(s), env);
     static_assert(std::is_same_v<std::decay_t<decltype(completes_on)>,
         dedicated_thread_context::scheduler>);
     HPX_TEST(completes_on == sch);
 
-    auto p =
-        ex::affine_on(ex::just(1) | ex::then([](int v) { return v; }), pool);
+    auto p = ex::detail::affine_on(
+        ex::just(1) | ex::then([](int v) { return v; }), pool);
     HPX_TEST(ex::get_completion_scheduler<ex::set_value_t>(
                  ex::get_env(p), env) == pool);
 }
 
-// HPX's schedulers as the target of affine_on
+// HPX's schedulers as the target of detail::affine_on
 void test_hpx_schedulers()
 {
     ex::thread_pool_scheduler const pool{};
 
     {
-        auto r = tt::sync_wait(ex::just(20) |
-            ex::then([](int v) { return v + 1; }) | ex::affine_on(pool));
+        auto r = tt::sync_wait(ex::detail::affine_on(
+            ex::just(20) | ex::then([](int v) { return v + 1; }), pool));
         HPX_TEST(r.has_value());
         HPX_TEST_EQ(hpx::get<0>(*r), 21);
     }
 
     {
         ex::task_scheduler const sch(pool);
-        auto r = tt::sync_wait(ex::just(1) |
-            ex::then([](int v) { return v + 1; }) | ex::affine_on(sch));
+        auto r = tt::sync_wait(ex::detail::affine_on(
+            ex::just(1) | ex::then([](int v) { return v + 1; }), sch));
         HPX_TEST(r.has_value());
         HPX_TEST_EQ(hpx::get<0>(*r), 2);
     }
 
     {
-        auto r = tt::sync_wait(ex::just(3) | ex::then([](int v) {
-            return v * 2;
-        }) | ex::affine_on(ex::get_parallel_scheduler()));
+        auto r = tt::sync_wait(ex::detail::affine_on(
+            ex::just(3) | ex::then([](int v) { return v * 2; }),
+            ex::get_parallel_scheduler()));
         HPX_TEST(r.has_value());
         HPX_TEST_EQ(hpx::get<0>(*r), 6);
     }
@@ -513,13 +520,13 @@ struct reports_inline_sender
     }
 };
 
-// Run s | affine_on(sch), and return the thread its completion arrived on
+// Run affine_on(s, sch), and return the thread its completion arrived on
 template <typename Sender, typename Scheduler>
 std::thread::id completion_thread(Sender s, Scheduler const& sch)
 {
     std::thread::id consumer;
     auto record = [&] { consumer = std::this_thread::get_id(); };
-    auto r = tt::sync_wait(ex::affine_on(std::move(s), sch) |
+    auto r = tt::sync_wait(ex::detail::affine_on(std::move(s), sch) |
         ex::then([&](auto&&...) {
             record();
             return 0;
@@ -545,13 +552,11 @@ void test_partially_inline_sender_is_transitioned()
     auto const sch = ctx.get_scheduler();
 
     using sender_type = reports_inline_sender<false>;
-    static_assert(ex::detail::reports_inline_scheduler_for_v<sender_type,
-        ex::set_value_t>);
-    static_assert(!ex::detail::completes_on_inline_scheduler_v<sender_type>);
     static_assert(!ex::detail::elides_affine_on_v<sender_type,
         dedicated_thread_context::scheduler>);
-    static_assert(!std::is_same_v<decltype(ex::affine_on(sender_type{}, sch)),
-        sender_type>);
+    static_assert(
+        !std::is_same_v<decltype(ex::detail::affine_on(sender_type{}, sch)),
+            sender_type>);
 
     for (auto kind : {completion_kind::value, completion_kind::error,
              completion_kind::stopped})
@@ -568,11 +573,11 @@ void test_inline_sender_is_elided()
     auto const sch = ctx.get_scheduler();
 
     using sender_type = reports_inline_sender<true>;
-    static_assert(ex::detail::completes_on_inline_scheduler_v<sender_type>);
     static_assert(ex::detail::elides_affine_on_v<sender_type,
         dedicated_thread_context::scheduler>);
-    static_assert(std::is_same_v<decltype(ex::affine_on(sender_type{}, sch)),
-        sender_type>);
+    static_assert(
+        std::is_same_v<decltype(ex::detail::affine_on(sender_type{}, sch)),
+            sender_type>);
 
     for (auto kind : {completion_kind::value, completion_kind::error,
              completion_kind::stopped})
