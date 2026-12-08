@@ -25,6 +25,7 @@
 #include <deque>
 #include <functional>
 #include <limits>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -401,15 +402,26 @@ void test_find_end_predicate_calls(ExPolicy&& policy)
 
     // par_simd may call the predicate from several threads
     std::atomic<std::size_t> calls(0);
-    std::atomic<bool> wider(false);
-    auto const pred = [&calls, &wider](auto const& a, auto const& b) {
+    // the widest pack the predicate is called with (its type's and its
+    // own number of lanes)
+    std::atomic<std::size_t> widest_type(1);
+    std::atomic<std::size_t> widest_size(1);
+    auto const pred = [&calls, &widest_type, &widest_size](
+                          auto const& a, auto const& b) {
         using pack_type = std::decay_t<decltype(a)>;
         if constexpr (!std::is_arithmetic_v<pack_type>)
         {
-            if (hpx::parallel::traits::vector_pack_size_v<pack_type> > widest)
-            {
-                wider.store(true, std::memory_order_relaxed);
-            }
+            auto const record = [](std::atomic<std::size_t>& widest_seen,
+                                    std::size_t const lanes) {
+                std::size_t current = widest_seen.load();
+                while (lanes > current &&
+                    !widest_seen.compare_exchange_weak(current, lanes))
+                {
+                }
+            };
+            record(widest_type,
+                hpx::parallel::traits::vector_pack_size_v<pack_type>);
+            record(widest_size, hpx::parallel::traits::size(a));
         }
         calls.fetch_add(1, std::memory_order_relaxed);
         return a == b;
@@ -417,7 +429,12 @@ void test_find_end_predicate_calls(ExPolicy&& policy)
 
     HPX_TEST(hpx::find_end(policy, hay.begin(), hay.end(), needle.begin(),
                  needle.end(), pred) == hay.end());
-    HPX_TEST(!wider.load());
+    HPX_TEST_LTE_MSG(widest_type.load(), widest,
+        "pack type wider than the policy's lanes (policy lanes " +
+            std::to_string(policy_lanes) + ")");
+    HPX_TEST_LTE_MSG(widest_size.load(), widest,
+        "pack wider than the policy's lanes (policy lanes " +
+            std::to_string(policy_lanes) + ")");
     HPX_TEST_LTE(calls.load(), 3 * (count - 2));
 }
 
