@@ -37,7 +37,7 @@ namespace hpx::parallel::detail {
 
     HPX_CXX_CORE_EXPORT template <typename FwdIter, typename Proj>
     constexpr decltype(auto) min_max_element_projected(
-        FwdIter const& it, Proj const& proj)
+        FwdIter const& it, Proj& proj)
     {
         if constexpr (std::is_same_v<std::decay_t<Proj>, hpx::identity>)
         {
@@ -199,7 +199,7 @@ namespace hpx::parallel::detail {
         static constexpr void pairs(util::min_max_result<FwdIter>& result,
             min_max_element_type<FwdIter, Proj>& min_value,
             min_max_element_type<FwdIter, Proj>& max_value, FwdIter first,
-            AtEnd&& at_end, F const& f, Proj const& proj)
+            AtEnd&& at_end, F& f, Proj& proj)
         {
             using element_type = min_max_element_type<FwdIter, Proj>;
 
@@ -261,7 +261,7 @@ namespace hpx::parallel::detail {
         // on).
         template <typename FwdIter, typename AtEnd, typename F, typename Proj>
         static constexpr util::min_max_result<FwdIter> first_two(
-            FwdIter first, AtEnd&& at_end, F const& f, Proj const& proj)
+            FwdIter first, AtEnd&& at_end, F& f, Proj& proj)
         {
             using element_type = min_max_element_type<FwdIter, Proj>;
 
