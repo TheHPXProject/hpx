@@ -26,6 +26,7 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/topology.hpp>
+#include <hpx/numeric.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -156,6 +157,16 @@ namespace {
                 hpx::copy(policy, a.begin(), a.end(), c.begin());
             },
             2, 2000);
+
+        // the first step of a scan reads a double and writes one: 16 bytes,
+        // 0.5 ns (with an initial value, so that all elements are chunked)
+        check_split(
+            [&](auto& policy) {
+                hpx::inclusive_scan(
+                    policy, a.begin(), a.end(), c.begin(), std::plus<>(), 0.0);
+            },
+            2, 2000);
+        HPX_TEST_EQ(c[count - 1], static_cast<double>(count));
 
         // fill writes 8 bytes, 0.25 ns
         check_split(
@@ -360,6 +371,25 @@ namespace {
             },
             8, 500);
         HPX_TEST_EQ(a[0], 1.0);
+
+        // a scan in place: the first step moves 16 bytes per element
+        // (64 KB) and touches 8 (32 KB), one core; into another sequence
+        // eight cores, as the negation
+        std::fill(c.begin(), c.end(), 1.0);
+        check_split(
+            [&](auto& policy) {
+                hpx::inclusive_scan(
+                    policy, c.begin(), c.end(), c.begin(), std::plus<>(), 0.0);
+            },
+            1, count);
+        HPX_TEST_EQ(c[count - 1], static_cast<double>(count));
+        check_split(
+            [&](auto& policy) {
+                hpx::exclusive_scan(
+                    policy, c.begin(), c.end(), a.begin(), 0.0, std::plus<>());
+            },
+            8, 500);
+        HPX_TEST_EQ(a[1], 1.0);
 
         // reverse swaps 2000 pairs: 32 bytes moved per pair (64 KB), 16
         // touched (32 KB), 0.25 ns at 64 bytes per ns, one core (at 4 bytes

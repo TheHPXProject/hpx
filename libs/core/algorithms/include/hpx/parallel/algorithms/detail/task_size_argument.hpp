@@ -162,6 +162,35 @@ namespace hpx::parallel::detail {
         return size;
     }
 
+    // The size of an iteration that reads an element of first, calls f with
+    // arguments of the types Args and writes the result to an element of
+    // dest, which may be the same element (an algorithm that writes its
+    // results over its input, see task_size_in_place).
+    HPX_CXX_CORE_EXPORT template <typename OutIter, typename... Args,
+        typename F, typename Iter>
+    [[nodiscard]] hpx::threads::task_size_and_time task_size_of_iteration_into(
+        F const& f, OutIter const& dest, Iter const& first) noexcept
+    {
+        auto size = task_size_of_iteration_writing<OutIter, Args...>(f, first);
+        if (task_size_writes_input(dest, first))
+        {
+            size = task_size_in_place<OutIter>(size);
+        }
+        return size;
+    }
+
+    // The size of an iteration that reads an element of dest, calls f with
+    // arguments of the types Args and writes the result back to that
+    // element: it moves the element's bytes twice and touches them once.
+    HPX_CXX_CORE_EXPORT template <typename... Args, typename F,
+        typename OutIter>
+    [[nodiscard]] hpx::threads::task_size_and_time
+    task_size_of_iteration_updating(F const& f, OutIter const& dest) noexcept
+    {
+        return task_size_in_place<OutIter>(
+            task_size_of_iteration_writing<OutIter, Args...>(f, dest));
+    }
+
     // The size of an iteration that calls f once per element.
     HPX_CXX_CORE_EXPORT template <typename OutIter, typename... Args,
         typename F, typename... Iters>
