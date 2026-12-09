@@ -1,4 +1,5 @@
 //  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026 Aryan K. Gupta
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -62,6 +63,15 @@ namespace hpx::parallel::traits {
     {
         HPX_ASSERT(index == 0);
         sc = val;
+    }
+
+    ///////////////////////////////////////////////////////////////////////
+    HPX_CXX_CORE_EXPORT template <typename Vector>
+        requires(is_vector_pack_v<Vector>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_iota() noexcept
+    {
+        using value_type = typename Vector::value_type;
+        return Vector([](auto i) { return static_cast<value_type>(i); });
     }
 }    // namespace hpx::parallel::traits
 
