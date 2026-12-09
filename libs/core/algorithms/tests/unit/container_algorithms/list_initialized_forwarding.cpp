@@ -134,6 +134,12 @@ void test_list_initialized_default_projection()
     std::vector<int> w{1, 2, 2, 3};
     auto removed = hpx::ranges::remove(par, w, {2}, {});
     HPX_TEST(removed.begin() == w.begin() + 2);
+
+    // the value type of std::vector<bool> is bool, not its proxy reference
+    std::vector<bool> b{true, false, true};
+    auto removed_bool = hpx::ranges::remove(seq, b, {true});
+    HPX_TEST(removed_bool.begin() == b.begin() + 1);
+    HPX_TEST(!b[0]);
     auto res = hpx::ranges::remove_copy(par, v, out.begin(), {2}, {});
     HPX_TEST(res.out == out.begin() + 2);
 }
