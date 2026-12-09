@@ -209,9 +209,11 @@ used CMake options.
    ``par`` and their unsequenced variants) when the vectorized code applies to the call, for
    instance ``hpx::equal`` and ``hpx::mismatch`` on contiguous ranges of arithmetic values (not
    with ``EMULATE``, see below).
-   Possible values are ``STD_EXPERIMENTAL_SIMD`` (``<experimental/simd>``
-   from libstdc++), ``EVE``, ``SVE``, ``EMULATE`` and ``NONE`` (the default, no
-   data-parallel support).
+   Possible values are ``STD_SIMD`` (the C++26 ``std::simd`` of ``<simd>``, so far only in
+   libstdc++ 16 and later, on x86), ``STD_EXPERIMENTAL_SIMD`` (``<experimental/simd>`` from
+   libstdc++), ``EVE``, ``SVE``, ``EMULATE`` and ``NONE`` (no data-parallel support). The default
+   is ``STD_SIMD`` if :option:`HPX_WITH_CXX_STANDARD` is 26 or later and the standard library has
+   ``<simd>``, ``NONE`` otherwise.
 
    ``EMULATE`` uses |hpx|'s own emulation of ``std::experimental::simd`` and is meant for platforms
    without a vectorization library, for instance MSVC, mainly to build and test the data-parallel
@@ -221,9 +223,10 @@ used CMake options.
 .. option:: HPX_WITH_DATAPAR_ARCH
 
    Select the instruction set |hpx| and the code using it are compiled for, and with it the width
-   of the native vector packs (``simd`` and ``par_simd``) of the data-parallel backends, except
-   ``EMULATE``, whose native packs are always 32 bytes wide. Empty (the default) leaves the
-   compiler's default. The values depend on the target:
+   of the native vector packs (``simd`` and ``par_simd``) of the data-parallel backends ``EVE``,
+   ``STD_EXPERIMENTAL_SIMD`` and ``SVE``. It isn't offered with ``EMULATE``, whose native packs
+   are always 32 bytes wide, nor without a backend (``NONE``); a value given there is ignored.
+   Empty (the default) leaves the compiler's default. The values depend on the target:
 
    * x86 (64 and 32 bit): ``SSE2``, ``SSE4.2``, ``AVX``, ``AVX2``, ``AVX512`` and ``AUTO``. On
      32-bit x86, GCC and Clang also get ``-mfpmath=sse``, so that the scalar floating-point math

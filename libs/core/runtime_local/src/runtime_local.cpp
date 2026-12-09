@@ -857,8 +857,11 @@ namespace hpx {
         // half a microsecond to start, while too few cores for data that
         // other cores wrote can make the loop two to five times slower. So a
         // loop's rate is never one that only data in a core's own caches
-        // reaches. Without a rate for the last level and memory,
-        // copy_bytes_per_ns is the only rate.
+        // reaches. Each level and memory also has a rate for loops that
+        // change their data in place (in_place_bytes_per_ns_<level>), which
+        // takes that level's copy rate where it isn't configured. Without a
+        // rate for the last level and memory, copy_bytes_per_ns is the only
+        // rate.
         void configure_memory_rates(hpx::util::runtime_configuration const& cfg)
         {
             auto const level_rate = [&](std::string const& key) {
@@ -868,6 +871,8 @@ namespace hpx {
             };
             std::string const prefix =
                 "hpx.task_size_chunk_size.copy_bytes_per_ns_";
+            std::string const in_place_prefix =
+                "hpx.task_size_chunk_size.in_place_bytes_per_ns_";
 
             // the last level, if it is shared
             auto const& topo = threads::get_topology();
@@ -891,9 +896,16 @@ namespace hpx {
                 level_rate(prefix + "l" + std::to_string(shared_level)) :
                 0;
             std::size_t const memory_rate = level_rate(prefix + "memory");
+            std::size_t const shared_in_place = shared_level != 0 ?
+                level_rate(
+                    in_place_prefix + "l" + std::to_string(shared_level)) :
+                0;
+            std::size_t const memory_in_place =
+                level_rate(in_place_prefix + "memory");
 
             std::vector<ex::detail::memory_rate> rates;
-            if (memory_rate != 0 || shared_rate != 0)
+            if (memory_rate != 0 || shared_rate != 0 || memory_in_place != 0 ||
+                shared_in_place != 0)
             {
                 std::size_t const copy_bytes_per_ns =
                     ex::detail::get_task_size_chunk_size_defaults()
@@ -901,10 +913,12 @@ namespace hpx {
                 if (shared_level != 0)
                 {
                     rates.push_back({shared.size,
-                        shared_rate != 0 ? shared_rate : copy_bytes_per_ns});
+                        shared_rate != 0 ? shared_rate : copy_bytes_per_ns,
+                        shared_in_place});
                 }
                 rates.push_back({(std::numeric_limits<std::size_t>::max)(),
-                    memory_rate != 0 ? memory_rate : copy_bytes_per_ns});
+                    memory_rate != 0 ? memory_rate : copy_bytes_per_ns,
+                    memory_in_place});
             }
             ex::detail::set_memory_rates(rates);
         }

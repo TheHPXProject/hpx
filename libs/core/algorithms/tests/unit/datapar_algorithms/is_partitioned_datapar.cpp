@@ -144,20 +144,54 @@ struct record
     int key;
 };
 
+struct mutable_scalar_projection
+{
+    int operator()(int& value) const
+    {
+        return value;
+    }
+
+    template <typename T>
+        requires(!std::is_arithmetic_v<T>)
+    T operator()(T const& values) const
+    {
+        return values;
+    }
+};
+
 void test_ranges_and_projection()
 {
     std::vector<int> values = {0, 0, 1, 1};
     HPX_TEST(hpx::ranges::is_partitioned(hpx::execution::simd,
         std::span<int>(values), [](int value) { return value < 1; }));
 
-    std::vector<record> records = {{0}, {0}, {1}, {1}};
-    auto const pred = [](int key) { return key < 1; };
+    std::atomic<std::size_t> pack_calls(0);
+    std::vector<int> many_values(10007, 1);
+    std::fill_n(many_values.begin(), 5003, 0);
+    auto const pred = pack_predicate{&pack_calls};
     HPX_TEST(hpx::ranges::is_partitioned(
-        hpx::execution::simd, records, pred, &record::key));
+        hpx::execution::par_simd, many_values, pred));
+    HPX_TEST(hpx::ranges::is_partitioned(
+        hpx::execution::par_simd, many_values, pred, hpx::identity{}));
+    HPX_TEST(hpx::ranges::is_partitioned(
+        hpx::execution::simd, many_values, pred, mutable_scalar_projection{}));
+    HPX_TEST(hpx::ranges::is_partitioned(hpx::execution::par_simd, many_values,
+        pred, mutable_scalar_projection{}));
+    if (lanes > 1)
+        HPX_TEST_LT(std::size_t(0), pack_calls.load());
+
+    many_values.back() = 0;
+    HPX_TEST(!hpx::ranges::is_partitioned(hpx::execution::par_simd, many_values,
+        pred, mutable_scalar_projection{}));
+
+    std::vector<record> records = {{0}, {0}, {1}, {1}};
+    auto const record_pred = [](int key) { return key < 1; };
+    HPX_TEST(hpx::ranges::is_partitioned(
+        hpx::execution::simd, records, record_pred, &record::key));
 
     records.back().key = 0;
     HPX_TEST(!hpx::ranges::is_partitioned(
-        hpx::execution::par_simd, records, pred, &record::key));
+        hpx::execution::par_simd, records, record_pred, &record::key));
 }
 
 int hpx_main()

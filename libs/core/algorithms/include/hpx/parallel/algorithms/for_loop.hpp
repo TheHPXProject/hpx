@@ -1101,10 +1101,28 @@ namespace hpx::parallel {
                 auto pack = hpx::util::make_index_pack_t<sizeof...(Ts)>();
                 detail::init_iteration(args, pack, part_index, current_thread);
 
-                parallel::util::const_loop_n<std::decay_t<ExPolicy>>(
+                // the induction and reduction objects step once per call;
+                // with packs of indices they would step once per pack, so
+                // integral loops with such objects stay scalar
+                constexpr bool scalar_fallback = std::is_integral_v<B> &&
+                    hpx::is_vectorpack_execution_policy_v<ExPolicy>;
+                using loop_policy = std::conditional_t<scalar_fallback,
+                    hpx::execution::sequenced_policy, std::decay_t<ExPolicy>>;
+
+                parallel::util::const_loop_n<loop_policy>(
                     part_begin, part_steps, [&](auto it) {
-                        detail::invoke_iteration(
-                            args, pack, f_, it, current_thread);
+                        // the scalar loop's indices of a narrow type B are
+                        // promoted (it + 1 is an int); the function gets B
+                        if constexpr (scalar_fallback)
+                        {
+                            detail::invoke_iteration(args, pack, f_,
+                                static_cast<B>(it), current_thread);
+                        }
+                        else
+                        {
+                            detail::invoke_iteration(
+                                args, pack, f_, it, current_thread);
+                        }
                         detail::next_iteration(args, pack, current_thread);
                     });
             }
@@ -1909,6 +1927,18 @@ struct hpx::traits::get_task_bytes_factor<
             f) noexcept
     {
         return get_task_bytes_factor<std::decay_t<F>>::call(f.f_);
+    }
+};
+
+template <typename ExPolicy, typename F, typename S, typename Tuple>
+struct hpx::traits::get_task_footprint<
+    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
+{
+    [[nodiscard]] static constexpr std::size_t call(
+        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
+            f) noexcept
+    {
+        return get_task_footprint<std::decay_t<F>>::call(f.f_);
     }
 };
 

@@ -546,6 +546,14 @@ function(hpx_check_for_cxx26_experimental_scope)
   )
 endfunction()
 
+function(hpx_check_for_cxx26_simd)
+  add_hpx_config_test(
+    HPX_WITH_CXX26_SIMD
+    SOURCE cmake/tests/cxx26_simd.cpp
+    FILE ${ARGN}
+  )
+endfunction()
+
 function(hpx_check_for_cxx26_contracts)
   add_hpx_config_test(
     HPX_WITH_CXX26_CONTRACTS

@@ -39,6 +39,13 @@ namespace hpx::execution::detail {
 #else
             return "std::experimental::simd";
 #endif
+#elif defined(HPX_HAVE_DATAPAR_STD_SIMD)
+#if defined(_GLIBCXX_RELEASE)
+            return "std::simd (libstdc++ " + std::to_string(_GLIBCXX_RELEASE) +
+                ")";
+#else
+            return "std::simd";
+#endif
 #elif defined(HPX_HAVE_DATAPAR_SVE)
             return "SVE";
 #elif defined(HPX_HAVE_DATAPAR_EMULATION)

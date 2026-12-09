@@ -86,7 +86,7 @@ namespace hpx::parallel::detail {
             auto values =
                 traits::vector_pack_load<vector_type, value_type>::unaligned(
                     first);
-            auto mask = HPX_INVOKE(pred_projected, values);
+            auto mask = HPX_INVOKE(pred_projected, std::as_const(values));
             std::size_t const true_count = traits::count_bits(mask);
 
             if (saw_false)
@@ -144,8 +144,9 @@ namespace hpx::parallel::detail {
         if constexpr (is_partitioned_datapar_compatible<ExPolicy, Iter, Sent,
                           Pred, Proj>())
         {
-            auto projected = [&pred, &proj](auto const& value) {
-                return HPX_INVOKE(pred, HPX_INVOKE(proj, value));
+            auto projected = [&pred, &proj](auto&& value) {
+                return HPX_INVOKE(pred,
+                    HPX_INVOKE(proj, HPX_FORWARD(decltype(value), value)));
             };
             std::size_t const count =
                 static_cast<std::size_t>(detail::distance(first, last));

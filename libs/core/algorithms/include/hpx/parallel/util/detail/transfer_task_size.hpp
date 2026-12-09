@@ -44,8 +44,13 @@ namespace hpx::parallel::util::detail {
     // twice that many bytes takes a nanosecond. With the default (16 bytes
     // per ns) copying a double takes 0.5 ns, adding two doubles into a third
     // 0.75 ns.
+    //
+    // footprint is the number of bytes of the data the operation touches if
+    // it is smaller than bytes, for instance for an operation that writes the
+    // element it reads (see task_size_and_time::footprint), zero otherwise.
     HPX_CXX_CORE_EXPORT [[nodiscard]] inline hpx::threads::task_size_and_time
-    memory_task_size(std::size_t const bytes) noexcept
+    memory_task_size(
+        std::size_t const bytes, std::size_t const footprint = 0) noexcept
     {
         std::size_t const rate =
             (std::max) (hpx::execution::experimental::detail::
@@ -54,7 +59,8 @@ namespace hpx::parallel::util::detail {
                 std::size_t(1));
         hpx::chrono::picoseconds const time(
             static_cast<std::int64_t>((bytes * 1000 + rate) / (2 * rate)));
-        return {hpx::threads::task_size_of_duration(time), time, bytes};
+        return {hpx::threads::task_size_of_duration(time), time, bytes, 0.f,
+            footprint};
     }
 
     // The size of an iteration that reads and writes the given number of
@@ -62,10 +68,12 @@ namespace hpx::parallel::util::detail {
     // cost to move (see task_size_and_time::factor): factor times the
     // larger of the time of the bytes (see memory_task_size) and the minimal
     // time of an iteration (task_size_chunk_size_defaults). The bytes are
-    // those moved, so that the footprint of a loop follows from them.
+    // those moved; the footprint of a loop follows from them unless
+    // footprint, the bytes of the data an iteration touches, is given (see
+    // memory_task_size).
     HPX_CXX_CORE_EXPORT [[nodiscard]] inline hpx::threads::task_size_and_time
-    iteration_memory_task_size(
-        std::size_t const bytes, float const factor) noexcept
+    iteration_memory_task_size(std::size_t const bytes, float const factor,
+        std::size_t const footprint = 0) noexcept
     {
         auto const defaults = hpx::execution::experimental::detail::
             get_task_size_chunk_size_defaults();
@@ -78,14 +86,18 @@ namespace hpx::parallel::util::detail {
         hpx::chrono::picoseconds const time(
             static_cast<std::int64_t>(std::llround(static_cast<double>(factor) *
                 static_cast<double>((std::max) (of_bytes, floor)))));
-        return {hpx::threads::task_size_of_duration(time), time, bytes, factor};
+        return {hpx::threads::task_size_of_duration(time), time, bytes, factor,
+            footprint};
     }
 
     // The size of an operation that reads and writes each element of the
     // iterator types Iters Accesses times and calls no user function, for
     // instance an assignment (once) or a swap (twice, for both elements): the
     // run time of its bytes for elements of builtin types (see
-    // memory_task_size), not known for others.
+    // memory_task_size), not known for others. An iteration touches one
+    // element of each of Iters however often it accesses it, which is its
+    // footprint (an iteration that swaps two elements of the same sequence
+    // names its iterator type twice).
     HPX_CXX_CORE_EXPORT template <std::size_t Accesses, typename... Iters>
     [[nodiscard]] hpx::threads::task_size_and_time
     element_access_size() noexcept
@@ -94,8 +106,10 @@ namespace hpx::parallel::util::detail {
                            std::iter_value_t<Iters>> &&
                           ...))
         {
-            return memory_task_size(
-                Accesses * (sizeof(std::iter_value_t<Iters>) + ...));
+            constexpr std::size_t footprint =
+                (sizeof(std::iter_value_t<Iters>) + ...);
+            return memory_task_size(Accesses * footprint,
+                Accesses != 1 ? footprint : std::size_t(0));
         }
         else
         {
@@ -125,6 +139,25 @@ namespace hpx::parallel::util::detail {
             return {element_operation_size<InIter, OutIter>(),
                 hpx::chrono::picoseconds(0)};
         }
+    }
+
+    // The size of storing a value into an element of Iter, which depends on
+    // the value as copy's depends on the elements (see get_transfer_task_size):
+    // a value that memset stores (see fill_memset_byte and sequential_fill_n)
+    // is written as the bytes of the elements (see memory_task_size), other
+    // values into elements of builtin types take a nanosecond per call of
+    // the loop body, which handles as many elements as the policy hands it
+    // (see policy_elements_per_call). The size of storing into other
+    // elements is not known.
+    HPX_CXX_CORE_EXPORT template <typename Iter>
+    [[nodiscard]] hpx::threads::task_size_and_time get_fill_task_size(
+        bool const memset) noexcept
+    {
+        if (memset)
+        {
+            return memory_task_size(sizeof(std::iter_value_t<Iter>));
+        }
+        return {element_operation_size<Iter>(), hpx::chrono::picoseconds(0)};
     }
 
     // The number of elements a call of a loop body that copies elements from
