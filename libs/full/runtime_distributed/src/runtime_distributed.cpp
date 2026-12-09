@@ -11,6 +11,7 @@
 #include <hpx/modules/async_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
@@ -520,10 +521,19 @@ namespace hpx {
                 "runtime_support component";
 
 #ifdef HPX_HAVE_IO_POOL
-        // start the io pool
-        io_pool_->run(false);
-        lbt_ << "(1st stage) runtime_distributed::start: started the "
-                "application I/O service pool";
+        {
+            // start the io pool and wait for all of its threads to have
+            // started (and to have called the thread start callbacks)
+            auto const p =
+                std::make_shared<util::barrier>(io_pool_->size() + 1);
+            if (io_pool_->run(false, p))
+            {
+                p->wait();
+            }
+
+            lbt_ << "(1st stage) runtime_distributed::start: started the "
+                    "application I/O service pool";
+        }
 #endif
         // start the thread manager
         thread_manager_->run();
