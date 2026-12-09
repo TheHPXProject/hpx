@@ -6,8 +6,10 @@
 
 #include <hpx/algorithm.hpp>
 #include <hpx/init.hpp>
+#include <hpx/numeric.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <random>
 #include <string>
@@ -73,6 +75,60 @@ void reduce_test3()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// an element larger than one vector lane (HPX_LANE_SIZE bytes)
+struct large_value
+{
+    double values[32] = {};
+
+    large_value() = default;
+
+    explicit large_value(double v)
+    {
+        values[0] = v;
+        values[31] = v;
+    }
+
+    friend large_value operator+(large_value const& a, large_value const& b)
+    {
+        large_value r;
+        for (std::size_t i = 0; i != 32; ++i)
+            r.values[i] = a.values[i] + b.values[i];
+        return r;
+    }
+};
+
+template <typename ExPolicy>
+void test_reduce_large_value(ExPolicy policy)
+{
+    for (std::size_t size = 0; size <= 40; ++size)
+    {
+        std::vector<large_value> c(size, large_value(1.0));
+
+        large_value r =
+            hpx::reduce(policy, std::begin(c), std::end(c), large_value(2.0));
+
+        HPX_TEST_EQ(r.values[0], static_cast<double>(size + 2));
+        HPX_TEST_EQ(r.values[31], static_cast<double>(size + 2));
+        HPX_TEST_EQ(r.values[1], 0.0);
+
+        r = hpx::transform_reduce(policy, std::begin(c), std::end(c),
+            large_value(2.0), std::plus<>(),
+            [](large_value const& v) { return v + v; });
+
+        HPX_TEST_EQ(r.values[0], static_cast<double>(2 * size + 2));
+        HPX_TEST_EQ(r.values[31], static_cast<double>(2 * size + 2));
+    }
+}
+
+void reduce_test_large_value()
+{
+    using namespace hpx::execution;
+
+    test_reduce_large_value(unseq);
+    test_reduce_large_value(par_unseq);
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = std::random_device{}();
@@ -85,6 +141,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     reduce_test1();
     reduce_test2();
     reduce_test3();
+    reduce_test_large_value();
     return hpx::local::finalize();
 }
 
