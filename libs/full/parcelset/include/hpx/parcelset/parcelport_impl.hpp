@@ -192,6 +192,7 @@ namespace hpx::parcelset {
                 max_connections(ini), max_connections_per_loc(ini))
           , archive_flags_(0)
           , operations_in_flight_(0)
+          , sends_on_hpx_threads_(0)
           , num_thread_(0)
           , max_background_thread_(max_background_threads(ini))
           , fast_path_(hpx::util::get_entry_as<int>(
@@ -305,11 +306,19 @@ namespace hpx::parcelset {
             hpx::execution_base::this_thread::yield(
                 "parcelport_impl::flush_parcels");
 
+            // Sends started by HPX threads finish only if HPX threads still
+            // run. When the runtime stops, this is called on the main thread
+            // once the thread manager has stopped: no HPX thread runs anymore,
+            // and after a fatal error threads that were suspended in a send
+            // (create_connection retrying a connect) never resume.
+            bool const hpx_threads_run = threads::get_self_ptr() != nullptr;
+
             // make sure no more work is pending, wait for service pool to get
             // empty
             hpx::util::yield_while(
-                [this]() {
+                [this, hpx_threads_run]() {
                     return operations_in_flight_ != 0 ||
+                        (hpx_threads_run && sends_on_hpx_threads_ != 0) ||
                         get_pending_parcels_count(false) != 0;
                 },
                 "parcelport_impl::flush_parcels");
@@ -1172,9 +1181,13 @@ namespace hpx::parcelset {
                 return;
             }
 
-            ++operations_in_flight_;
+            // a send on an HPX thread may suspend (see flush_parcels)
+            hpx::util::atomic_count& in_progress =
+                threads::get_self_ptr() != nullptr ? sends_on_hpx_threads_ :
+                                                     operations_in_flight_;
+            ++in_progress;
             auto finish_operation = hpx::experimental::scope_exit(
-                [this] { --operations_in_flight_; });
+                [&in_progress] { --in_progress; });
 
             // If one of the sending threads are in suspended state, we need to
             // force a new connection to avoid deadlocks.
@@ -1354,6 +1367,9 @@ namespace hpx::parcelset {
         int archive_flags_;
         bool receive_device_memory_ = false;
         hpx::util::atomic_count operations_in_flight_;
+
+        // get_connection_and_send_parcels calls running on HPX threads
+        hpx::util::atomic_count sends_on_hpx_threads_;
 
         std::atomic<std::size_t> num_thread_;
         std::size_t const max_background_thread_;
