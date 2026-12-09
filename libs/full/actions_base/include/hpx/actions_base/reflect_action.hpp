@@ -156,6 +156,14 @@ namespace hpx::actions {
                 hpx::serialization::detail::scope_builder<F>::value.data, lva);
         }
 
+        /// The address of the reflected member function, which names it to
+        /// tools that are only given an address.
+        static std::size_t get_function_address() noexcept
+        {
+            return hpx::traits::get_function_address<decltype(&[:F:])>::call(
+                &[:F:]);
+        }
+
         /// Invokes the reflected member function on the component located
         /// at \a lva, mirroring component_action.hpp's action::invoke.
         template <typename... Ts>
@@ -292,6 +300,14 @@ namespace hpx::actions {
         {
             return hpx::actions::detail::make_plain_action_name(
                 std::string_view(name_storage.data, name_storage.size));
+        }
+
+        /// The address of the reflected function, which names it to tools
+        /// that are only given an address.
+        static std::size_t get_function_address() noexcept
+        {
+            return hpx::traits::get_function_address<func_ptr_type>::call(
+                func_ptr);
         }
 
         /// Invokes the reflected function with the given arguments.

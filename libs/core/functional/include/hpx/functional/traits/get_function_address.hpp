@@ -130,4 +130,24 @@ namespace hpx::traits {
         }
     };
     // clang-format on
+
+    // A noexcept function (or member function) pointer converts implicitly to
+    // the pointer to the function without noexcept, so it has the same address.
+    template <typename R, typename... Ts>
+    struct get_function_address<R (*)(Ts...) noexcept>
+      : get_function_address<R (*)(Ts...)>
+    {
+    };
+
+    template <typename R, typename Obj, typename... Ts>
+    struct get_function_address<R (Obj::*)(Ts...) noexcept>
+      : get_function_address<R (Obj::*)(Ts...)>
+    {
+    };
+
+    template <typename R, typename Obj, typename... Ts>
+    struct get_function_address<R (Obj::*)(Ts...) const noexcept>
+      : get_function_address<R (Obj::*)(Ts...) const>
+    {
+    };
 }    // namespace hpx::traits

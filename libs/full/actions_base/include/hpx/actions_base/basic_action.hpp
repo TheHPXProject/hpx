@@ -261,6 +261,25 @@ namespace hpx::actions {
         static R invoke(naming::address_type /*lva*/,
             naming::component_type /*comptype*/, Ts&&... /*vs*/);
 
+        // The address of the function that stands for the action, which names
+        // it to tools that are only given an address. Action flavors that wrap
+        // a function F hide this with the address of F. For any other Derived
+        // this is its invoke, a fixed instantiation of it if it is a template.
+        static std::size_t get_function_address() noexcept
+        {
+            if constexpr (requires { &Derived::invoke; })
+            {
+                return reinterpret_cast<std::size_t>(&Derived::invoke);
+            }
+            else
+            {
+                return reinterpret_cast<std::size_t>(
+                    static_cast<R (*)(naming::address_type,
+                        naming::component_type, Args&&...)>(
+                        &Derived::template invoke<Args...>));
+            }
+        }
+
         template <typename... Ts>
         static remote_result_type invoker(naming::address_type lva,
             naming::component_type comptype, Ts&&... vs)
