@@ -149,9 +149,11 @@ namespace hpx_tune {
 
         // A value the file gives an executor for a pool, in nanoseconds as
         // the runtime reads it: that of the first of the pool's sections
-        // that has it (its pool size), else the executor's; nothing if none
-        // has it. key is min_chunk_time_us (in microseconds), core_cost_ns,
-        // start_cost_ns or continuation_cost_ns (in nanoseconds).
+        // that has it (its pool size), else the executor's, else for the
+        // costs the global one; nothing if none has it. key is
+        // min_chunk_time_us (in microseconds), core_cost_ns, start_cost_ns or
+        // continuation_cost_ns (in nanoseconds). A global 0 and a
+        // continuation_cost_ns of 0 stand for the default, as unset.
         std::optional<std::int64_t> file_value(hpx::util::section const& file,
             std::string const& executor,
             std::vector<std::string> const& sections, std::string const& key)
@@ -165,11 +167,21 @@ namespace hpx_tune {
             }
             entries.push_back(
                 "hpx.task_size_chunk_size." + executor + "." + key);
+            std::string const global = "hpx.task_size_chunk_size." + key;
+            if (!micro)
+            {
+                entries.push_back(global);
+            }
             for (std::string const& entry : entries)
             {
                 if (file.has_entry(entry))
                 {
                     double const v = std::stod(file.get_entry(entry));
+                    if (v == 0.0 &&
+                        (entry == global || key == "continuation_cost_ns"))
+                    {
+                        continue;
+                    }
                     return micro ?
                         std::chrono::duration_cast<std::chrono::nanoseconds>(
                             std::chrono::duration<double, std::micro>(v))

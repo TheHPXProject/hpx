@@ -751,22 +751,24 @@ namespace hpx::tuning {
         std::map<std::string, std::pair<std::size_t, std::string>> largest;
         for (continuation_cost const& c : costs)
         {
-            if (!(c.continuation_us > 0.0))
+            // only a cost the runtime takes, at least a nanosecond and at
+            // most a millisecond: a larger one it ignores for the default
+            double const continuation_ns = 1000.0 * c.continuation_us;
+            if (!(continuation_ns >= 1.0 && continuation_ns <= 1e6))
                 continue;
 
             std::string const name = "hpx.task_size_chunk_size." + c.executor;
             std::string const size_name =
                 name + "." + std::to_string(c.pool_size);
-            by_section[size_name] =
-                tuned_setting{size_name + ".continuation_cost_ns",
-                    number(1000.0 * c.continuation_us),
-                    "a chain of continuations grows by " +
-                        number(c.continuation_us) + " us per task at " +
-                        std::to_string(c.pool_size) +
-                        " workers (fitted; chain " + number(c.chain_us) +
-                        " us, residual " + number(c.residual_us) +
-                        " us, spread " + number(100.0 * c.spread) + "%)",
-                    false};
+            by_section[size_name] = tuned_setting{
+                size_name + ".continuation_cost_ns", number(continuation_ns),
+                "a chain of continuations grows by " +
+                    number(c.continuation_us) + " us per task at " +
+                    std::to_string(c.pool_size) + " workers (fitted; chain " +
+                    number(c.chain_us) + " us, residual " +
+                    number(c.residual_us) + " us, spread " +
+                    number(100.0 * c.spread) + "%)",
+                false};
 
             auto& l = largest[name];
             if (c.pool_size >= l.first)

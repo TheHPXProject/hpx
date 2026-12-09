@@ -316,6 +316,15 @@ int main(int argc, char* argv[])
     }
     HPX_TEST_NEQ(run_tool("--chunk --check \"" + wrong_file + "\""), 0);
 
+    // the same as the global value: the runtime keeps the defaults, the
+    // check fails
+    {
+        std::ofstream out(wrong_file);
+        out << "[hpx.task_size_chunk_size]\n"
+            << "continuation_cost_ns = 2000000\n";
+    }
+    HPX_TEST_NEQ(run_tool("--chunk --check \"" + wrong_file + "\""), 0);
+
     // a rule the tool doesn't know: it fails and writes no file
     std::remove(refused_file.c_str());
     HPX_TEST_NEQ(run_tool(options + " --chunk-rule no_such_rule --output \"" +
