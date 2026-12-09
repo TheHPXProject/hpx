@@ -412,10 +412,12 @@ namespace hpx::parallel {
                 using hpx::threads::detail::with_task_size;
 
                 // an iteration of steps 1 and 3 has the size of op called with
-                // the result so far and an element
-                auto const size1 = task_size_of_iteration<T const&,
-                    task_size_argument_t<FwdIter1>>(op, first);
-                auto const size3 = task_size_of_iteration<T const&,
+                // the result so far and an element; step 1 reads an element
+                // and writes one, step 3 updates an element of dest
+                auto const size1 = task_size_of_iteration_into<FwdIter2,
+                    T const&, task_size_argument_t<FwdIter1>>(
+                    op, dest, first, count != 0);
+                auto const size3 = task_size_of_iteration_updating<T const&,
                     task_size_argument_t<FwdIter2>>(op, dest);
 
                 // step 1 performs first part of scan algorithm
