@@ -26,15 +26,11 @@
 #include <utility>
 
 // The kernel needs vector_pack_min/max/reverse/swap_adjacent/blend_adjacent,
-// which all backends but std::simd (HPX_HAVE_DATAPAR_STD_SIMD) provide; there
-// merge merges with the scalar loop. The emulation runs each pack operation
-// as a loop over the lanes, which makes the kernel slower than the scalar
-// merge; it is enabled there anyway for the vectorpack policies, like the
-// other datapar algorithms, so that it is tested with MSVC (see
+// which all backends provide. The emulation runs each pack operation as a
+// loop over the lanes, which makes the kernel slower than the scalar merge;
+// it is enabled there anyway for the vectorpack policies, like the other
+// datapar algorithms, so that it is tested with MSVC (see
 // datapar_policy_takes_kernel_v).
-#if !defined(HPX_HAVE_DATAPAR_STD_SIMD)
-#define HPX_DATAPAR_MERGE_KERNEL 1
-#endif
 
 namespace hpx::parallel::detail {
 
@@ -93,7 +89,6 @@ namespace hpx::parallel::detail {
         typename Proj2>
     constexpr bool datapar_merge_applies() noexcept
     {
-#if defined(HPX_DATAPAR_MERGE_KERNEL)
         if constexpr (datapar_policy_takes_kernel_v<ExPolicy> &&
             hpx::traits::is_contiguous_iterator_v<Iter1> &&
             hpx::traits::is_contiguous_iterator_v<Iter2> &&
@@ -128,11 +123,9 @@ namespace hpx::parallel::detail {
                 }
             }
         }
-#endif
         return false;
     }
 
-#if defined(HPX_DATAPAR_MERGE_KERNEL)
     ///////////////////////////////////////////////////////////////////////////
     // Merge of two sorted ranges of integers with packs V: one pack is loaded
     // from each input and the two are merged with a bitonic network (lane-wise
@@ -256,7 +249,6 @@ namespace hpx::parallel::detail {
                 .out;
         }
     };
-#endif
 
     ///////////////////////////////////////////////////////////////////////////
     // The kernel handles a pack of output elements in a step of the size of
@@ -298,7 +290,6 @@ namespace hpx::parallel::detail {
         sequential_merge_t<ExPolicy>, Iter1 first1, Sent1 last1, Iter2 first2,
         Sent2 last2, OutIter dest, Comp&& comp, Proj1&& proj1, Proj2&& proj2)
     {
-#if defined(HPX_DATAPAR_MERGE_KERNEL)
         if constexpr (datapar_merge_applies<ExPolicy, Iter1, Iter2, OutIter,
                           Comp, Proj1, Proj2>())
         {
@@ -320,7 +311,6 @@ namespace hpx::parallel::detail {
             return {end1, end2, std::next(dest, len1 + len2)};
         }
         else
-#endif
         {
             return sequential_merge(first1, last1, first2, last2, dest,
                 HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj1, proj1),
@@ -328,7 +318,5 @@ namespace hpx::parallel::detail {
         }
     }
 }    // namespace hpx::parallel::detail
-
-#undef HPX_DATAPAR_MERGE_KERNEL
 
 #endif

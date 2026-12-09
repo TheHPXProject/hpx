@@ -24,8 +24,9 @@
 // permutations through vector_pack_generate.
 //
 // The backends std::experimental::simd (HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD),
-// the emulation (HPX_HAVE_DATAPAR_EMULATION) and EVE (HPX_HAVE_DATAPAR_EVE)
-// provide all of these; SVE (HPX_HAVE_DATAPAR_SVE) provides all but
+// std::simd (HPX_HAVE_DATAPAR_STD_SIMD), the emulation
+// (HPX_HAVE_DATAPAR_EMULATION) and EVE (HPX_HAVE_DATAPAR_EVE) provide all of
+// these; SVE (HPX_HAVE_DATAPAR_SVE) provides all but
 // vector_pack_generate.
 
 #pragma once
