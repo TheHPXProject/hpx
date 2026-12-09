@@ -23,6 +23,7 @@ if(HPX_WITH_DATAPAR)
       equal_datapar
       equal_mismatch_kernel_datapar
       fill_datapar
+      fill_kernel_datapar
       filln_datapar
       find_datapar
       findend_datapar
@@ -37,6 +38,7 @@ if(HPX_WITH_DATAPAR)
       generaten_datapar
       is_heap_datapar
       is_heap_until_datapar
+      is_sorted_datapar
       lexicographical_compare_datapar
       merge_datapar
       merge_datapar_fixed_size
@@ -64,6 +66,7 @@ if(HPX_WITH_DATAPAR)
       unique_datapar
       unique_copy_datapar
       vector_pack_traits_datapar
+      wrapped_comparators_datapar
       zip_iterator_datapar
   )
 endif()

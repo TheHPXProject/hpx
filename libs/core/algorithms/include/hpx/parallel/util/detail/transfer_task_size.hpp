@@ -141,6 +141,25 @@ namespace hpx::parallel::util::detail {
         }
     }
 
+    // The size of storing a value into an element of Iter, which depends on
+    // the value as copy's depends on the elements (see get_transfer_task_size):
+    // a value that memset stores (see fill_memset_byte and sequential_fill_n)
+    // is written as the bytes of the elements (see memory_task_size), other
+    // values into elements of builtin types take a nanosecond per call of
+    // the loop body, which handles as many elements as the policy hands it
+    // (see policy_elements_per_call). The size of storing into other
+    // elements is not known.
+    HPX_CXX_CORE_EXPORT template <typename Iter>
+    [[nodiscard]] hpx::threads::task_size_and_time get_fill_task_size(
+        bool const memset) noexcept
+    {
+        if (memset)
+        {
+            return memory_task_size(sizeof(std::iter_value_t<Iter>));
+        }
+        return {element_operation_size<Iter>(), hpx::chrono::picoseconds(0)};
+    }
+
     // The number of elements a call of a loop body that copies elements from
     // InIter to OutIter handles in the time of its size, for the elements
     // whose copy has no run time of its own (see get_transfer_task_size): a

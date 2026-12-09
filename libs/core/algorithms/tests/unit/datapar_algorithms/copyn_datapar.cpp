@@ -9,6 +9,7 @@
 #include <hpx/init.hpp>
 
 #include <iostream>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -29,10 +30,26 @@ void test_copy_n()
         hpx::execution::par_simd(hpx::execution::task), IteratorTag());
 }
 
+// long double isn't put into packs (std::simd::vec<long double> is a
+// disabled type), so this copy takes the scalar loop
+template <typename ExPolicy>
+void test_copy_n_long_double(ExPolicy&& policy)
+{
+    std::vector<long double> c(10007);
+    std::vector<long double> d(c.size());
+    std::iota(c.begin(), c.end(), 0.5L);
+
+    hpx::copy_n(policy, c.data(), c.size(), d.data());
+    HPX_TEST(c == d);
+}
+
 void n_copy_test()
 {
     test_copy_n<std::random_access_iterator_tag>();
     test_copy_n<std::forward_iterator_tag>();
+
+    test_copy_n_long_double(hpx::execution::simd);
+    test_copy_n_long_double(hpx::execution::par_simd);
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)
