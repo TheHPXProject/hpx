@@ -23,6 +23,7 @@ set(benchmarks
     benchmark_remove
     benchmark_remove_if
     benchmark_reverse
+    benchmark_rotate
     benchmark_scan_algorithms
     benchmark_unique
     benchmark_unique_copy
