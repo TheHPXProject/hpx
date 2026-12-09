@@ -23,7 +23,7 @@ namespace hpx::parallel::traits {
     HPX_CXX_CORE_EXPORT template <typename Vector>
         requires(is_vector_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_min(
-        Vector const& lhs, Vector const& rhs) noexcept
+        Vector lhs, Vector rhs) noexcept
     {
         return (eve::min) (lhs, rhs);
     }
@@ -31,7 +31,7 @@ namespace hpx::parallel::traits {
     HPX_CXX_CORE_EXPORT template <typename Vector>
         requires(is_vector_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_max(
-        Vector const& lhs, Vector const& rhs) noexcept
+        Vector lhs, Vector rhs) noexcept
     {
         return (eve::max) (lhs, rhs);
     }
@@ -56,6 +56,45 @@ namespace hpx::parallel::traits {
                 ...);
             return result;
         }(gen, std::make_index_sequence<vector_pack_size_v<Vector>>{});
+    }
+
+    ///////////////////////////////////////////////////////////////////////
+    // the shuffles with fixed patterns are EVE's named shuffles, which pick
+    // the instructions for the pattern (instead of setting the lanes one by
+    // one as vector_pack_generate does)
+    HPX_CXX_CORE_EXPORT template <typename Vector>
+        requires(is_vector_pack_v<Vector>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_reverse(
+        Vector v) noexcept
+    {
+        return eve::reverse(v);
+    }
+
+    HPX_CXX_CORE_EXPORT template <std::size_t Group, typename Vector>
+        requires(is_vector_pack_v<Vector>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_swap_adjacent(
+        Vector v) noexcept
+    {
+        static_assert(Group != 0 && Group < vector_pack_size_v<Vector>,
+            "vector_pack_swap_adjacent needs 0 < Group < the pack size");
+        return eve::swap_adjacent(
+            v, eve::lanes<static_cast<std::ptrdiff_t>(Group)>);
+    }
+
+    HPX_CXX_CORE_EXPORT template <std::size_t Group, typename Vector>
+        requires(is_vector_pack_v<Vector>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_blend_adjacent(
+        Vector lhs, Vector rhs) noexcept
+    {
+        static_assert(Group != 0 && Group < vector_pack_size_v<Vector>,
+            "vector_pack_blend_adjacent needs 0 < Group < the pack size");
+
+        // the groups alternate between lhs and rhs
+        return [&]<std::size_t... I>(std::index_sequence<I...>) {
+            return eve::blend(lhs, rhs,
+                eve::lanes<static_cast<std::ptrdiff_t>(Group)>,
+                eve::pattern<static_cast<std::ptrdiff_t>(I % 2)...>);
+        }(std::make_index_sequence<vector_pack_size_v<Vector> / Group>{});
     }
 
     ///////////////////////////////////////////////////////////////////////

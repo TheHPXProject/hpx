@@ -28,6 +28,40 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct datapar_reduce
     {
+        // The lanes of a pack are combined in its element type. When the
+        // reduction on two elements gives another type (std::plus<> on char
+        // or short gives int), combining them in the element type wraps
+        // around where the scalar reduction doesn't. For such packs, fold the
+        // lanes into the result one at a time instead.
+        template <typename T, typename Reduce, typename V>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static void reduce_into(
+            T& init, Reduce& r, V val)
+        {
+            if constexpr (traits::is_vector_pack_v<V>)
+            {
+                using element_type = typename V::value_type;
+                if constexpr (std::is_invocable_v<Reduce&, element_type,
+                                  element_type>)
+                {
+                    if constexpr (!std::is_same_v<
+                                      std::decay_t<std::invoke_result_t<Reduce&,
+                                          element_type, element_type>>,
+                                      element_type>)
+                    {
+                        for (std::size_t i = 0;
+                            i != traits::vector_pack_size_v<V>; ++i)
+                        {
+                            // (as an element: get may give a proxy)
+                            init = r(init,
+                                static_cast<element_type>(traits::get(val, i)));
+                        }
+                        return;
+                    }
+                }
+            }
+            init = r(init, hpx::parallel::traits::reduce(r, HPX_MOVE(val)));
+        }
+
         template <typename InIterB, typename InIterE, typename T,
             typename Reduce>
         HPX_HOST_DEVICE HPX_FORCEINLINE static T call(
@@ -35,8 +69,7 @@ namespace hpx::parallel::detail {
         {
             util::loop_ind<ExPolicy>(
                 first, last, [&init, &r](auto const& val) mutable {
-                    T partial_res = hpx::parallel::traits::reduce(r, val);
-                    init = r(init, partial_res);
+                    reduce_into(init, r, val);
                 });
             return init;
         }
@@ -47,8 +80,7 @@ namespace hpx::parallel::detail {
         {
             util::loop_n_ind<ExPolicy>(
                 part_begin, part_size, [&init, &r](auto const& val) mutable {
-                    T partial_res = hpx::parallel::traits::reduce(r, val);
-                    init = r(init, partial_res);
+                    reduce_into(init, r, val);
                 });
             return init;
         }
@@ -60,8 +92,7 @@ namespace hpx::parallel::detail {
         {
             util::loop_ind<ExPolicy>(
                 first, last, [&init, &r, &conv](auto const& v) mutable {
-                    T partial_res = hpx::parallel::traits::reduce(r, conv(v));
-                    init = r(init, partial_res);
+                    reduce_into(init, r, conv(v));
                 });
             return init;
         }
@@ -71,10 +102,8 @@ namespace hpx::parallel::detail {
             std::size_t part_size, T init, Reduce r, Convert conv)
         {
             util::loop_n_ind<ExPolicy>(part_begin, part_size,
-                [&init, &r, &conv](auto const& v) mutable {
-                    T partial_res = hpx::parallel::traits::reduce(r, conv(v));
-                    init = r(init, partial_res);
-                });
+                [&init, &r, &conv](
+                    auto const& v) mutable { reduce_into(init, r, conv(v)); });
             return init;
         }
 
@@ -85,9 +114,7 @@ namespace hpx::parallel::detail {
         {
             util::loop2<ExPolicy>(
                 first1, last1, first2, [&init, &r, &conv](auto it1, auto it2) {
-                    auto partial_res = hpx::parallel::traits::reduce(
-                        r, HPX_INVOKE(conv, it1, it2));
-                    init = r(init, partial_res);
+                    reduce_into(init, r, HPX_INVOKE(conv, it1, it2));
                 });
             return init;
         }

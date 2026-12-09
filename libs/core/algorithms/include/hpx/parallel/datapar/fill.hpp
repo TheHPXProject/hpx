@@ -147,25 +147,29 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT struct datapar_fill
     {
-        template <typename ExPolicy, typename Iter, typename Sent, typename T>
+        // (the value is taken as the element type, by value, converted as
+        // by assignment: std::simd broadcasts only value-preserving
+        // conversions)
+        template <typename ExPolicy, typename Iter, typename Sent>
         HPX_HOST_DEVICE HPX_FORCEINLINE static typename std::enable_if<
             util::detail::iterator_datapar_compatible_v<Iter>, Iter>::type
-        call(Iter first, Sent last, T const& val)
+        call(Iter first, Sent last, std::iter_value_t<Iter> const val)
         {
             return hpx::parallel::util::loop_ind<ExPolicy>(
-                first, last, [&val](auto&& v) { v = val; });
+                first, last, [val](auto&& v) { v = val; });
         }
     };
 
     HPX_CXX_CORE_EXPORT struct datapar_fill_n
     {
-        template <typename ExPolicy, typename Iter, typename T>
+        // (as datapar_fill)
+        template <typename ExPolicy, typename Iter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static typename std::enable_if<
             util::detail::iterator_datapar_compatible_v<Iter>, Iter>::type
-        call(Iter first, std::size_t count, T const& val)
+        call(Iter first, std::size_t count, std::iter_value_t<Iter> const val)
         {
             return hpx::parallel::util::loop_n_ind<ExPolicy>(
-                first, count, [&val](auto&& v) { v = val; });
+                first, count, [val](auto&& v) { v = val; });
         }
     };
 
@@ -192,6 +196,12 @@ namespace hpx::parallel::detail {
 
         if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
         {
+            // (the value is converted, as by assignment, only where it is
+            // stored)
+            if (first == last)
+            {
+                return first;
+            }
             return datapar_fill::call<ExPolicy>(first, last, value);
         }
         else
@@ -222,6 +232,10 @@ namespace hpx::parallel::detail {
 
         if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
         {
+            if (count == 0)
+            {
+                return first;
+            }
             return datapar_fill_n::call<ExPolicy>(first, count, value);
         }
         else

@@ -630,6 +630,13 @@ namespace hpx::datapar::experimental {
 
         template <typename T_, typename Abi_>
         friend simd<T_, Abi_> reverse(simd<T_, Abi_> const& x);
+
+        template <std::size_t G, typename T_, typename Abi_>
+        friend simd<T_, Abi_> swap_adjacent(simd<T_, Abi_> const& x);
+
+        template <std::size_t G, typename T_, typename Abi_>
+        friend simd<T_, Abi_> blend_adjacent(
+            simd<T_, Abi_> const& x, simd<T_, Abi_> const& y);
     };
 
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
@@ -761,10 +768,51 @@ namespace hpx::datapar::experimental {
     //{
     //}
 
-    //template <typename T_, typename Abi_>
-    //inline simd<T_, Abi_> reverse(simd<T_, Abi_> const& x)
-    //{
-    //}
+    // the lanes in reverse order
+    HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
+    simd<T, Abi> reverse(simd<T, Abi> const& x)
+    {
+        simd<T, Abi> result;
+        std::reverse_copy(x.vec.begin(), x.vec.end(), result.vec.begin());
+        return result;
+    }
+
+    // the adjacent groups of G lanes swapped: lane i is lane i ^ G of x (G is
+    // a power of two less than the size, and the size a multiple of 2 * G)
+    HPX_CXX_CORE_EXPORT template <std::size_t G, typename T, typename Abi>
+    simd<T, Abi> swap_adjacent(simd<T, Abi> const& x)
+    {
+        static_assert(std::has_single_bit(G) && G < simd<T, Abi>::size() &&
+                simd<T, Abi>::size() % (2 * G) == 0,
+            "swap_adjacent: G must be a power of two less than the size "
+            "that divides it into pairs of groups");
+
+        simd<T, Abi> result;
+        for (std::size_t i = 0; i != simd<T, Abi>::size(); ++i)
+        {
+            result.vec[i] = x.vec[i ^ G];
+        }
+        return result;
+    }
+
+    // the adjacent groups of G lanes taken from x and y alternately: lane i
+    // is lane i of y if i & G, of x otherwise (G is a power of two less than
+    // the size, and the size a multiple of 2 * G)
+    HPX_CXX_CORE_EXPORT template <std::size_t G, typename T, typename Abi>
+    simd<T, Abi> blend_adjacent(simd<T, Abi> const& x, simd<T, Abi> const& y)
+    {
+        static_assert(std::has_single_bit(G) && G < simd<T, Abi>::size() &&
+                simd<T, Abi>::size() % (2 * G) == 0,
+            "blend_adjacent: G must be a power of two less than the size "
+            "that divides it into pairs of groups");
+
+        simd<T, Abi> result;
+        for (std::size_t i = 0; i != simd<T, Abi>::size(); ++i)
+        {
+            result.vec[i] = (i & G) != 0 ? y.vec[i] : x.vec[i];
+        }
+        return result;
+    }
 
     ////////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>

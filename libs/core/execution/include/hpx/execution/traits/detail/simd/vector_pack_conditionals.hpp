@@ -17,9 +17,9 @@ namespace hpx::parallel::traits {
     ////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE auto choose(
-        datapar::experimental::simd_mask<T, Abi> const& msk,
-        datapar::experimental::simd<T, Abi> const& v_true,
-        datapar::experimental::simd<T, Abi> const& v_false) noexcept
+        datapar::experimental::simd_mask<T, Abi> msk,
+        datapar::experimental::simd<T, Abi> v_true,
+        datapar::experimental::simd<T, Abi> v_false) noexcept
     {
         return datapar::experimental::choose(msk, v_true, v_false);
     }
@@ -27,9 +27,9 @@ namespace hpx::parallel::traits {
     ////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE void mask_assign(
-        datapar::experimental::simd_mask<T, Abi> const& msk,
+        datapar::experimental::simd_mask<T, Abi> msk,
         datapar::experimental::simd<T, Abi>& v,
-        datapar::experimental::simd<T, Abi> const& val) noexcept
+        datapar::experimental::simd<T, Abi> val) noexcept
     {
         datapar::experimental::mask_assign(msk, v, val);
     }

@@ -21,7 +21,7 @@ namespace hpx::parallel::traits {
     HPX_CXX_CORE_EXPORT template <typename T, eve::width_type Width,
         typename Reduce>
     HPX_HOST_DEVICE HPX_FORCEINLINE T reduce(
-        Reduce r, eve::wide<T, Width> const& val) noexcept
+        Reduce r, eve::wide<T, Width> val) noexcept
     {
         return eve::reduce(val, r);
     }

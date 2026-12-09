@@ -76,6 +76,7 @@ if(HPX_WITH_DATAPAR)
       transform_reduce_binary_datapar
       unique_datapar
       unique_copy_datapar
+      vector_pack_permute_datapar
       vector_pack_traits_datapar
       volatile_iterator_datapar
       wrapped_comparators_datapar
