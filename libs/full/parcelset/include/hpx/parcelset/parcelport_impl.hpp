@@ -1008,13 +1008,21 @@ namespace hpx::parcelset {
             }
         }
 
+        // With wait, this waits for the lock instead of giving up when
+        // another thread holds it.
         bool dequeue_parcels(locality const& locality_id,
             std::vector<parcel>& parcels,
-            std::vector<write_handler_type>& handlers)
+            std::vector<write_handler_type>& handlers, bool const wait = false)
         {
-            std::unique_lock const l(mtx_, std::try_to_lock);
-            if (!l.owns_lock())
+            std::unique_lock l(mtx_, std::defer_lock);
+            if (wait)
+            {
+                l.lock();
+            }
+            else if (!l.try_lock())
+            {
                 return false;
+            }
 
             auto const it = pending_parcels_.find(locality_id);
 
@@ -1200,12 +1208,15 @@ namespace hpx::parcelset {
             if (!sender_connection)
             {
                 // A clear error means that creating a new connection failed.
-                // Complete the queued parcels instead of retrying them.
+                // Complete the queued parcels instead of retrying them. Wait
+                // for the lock: the threads that find no free connection
+                // meanwhile take it often, and parcels left queued would be
+                // retried with another connect that fails the same way.
                 if (ec)
                 {
                     std::vector<parcel> parcels;
                     std::vector<write_handler_type> handlers;
-                    if (dequeue_parcels(locality_id, parcels, handlers))
+                    if (dequeue_parcels(locality_id, parcels, handlers, true))
                     {
                         detail::call_for_each(
                             HPX_MOVE(handlers), HPX_MOVE(parcels))(ec);
@@ -1269,8 +1280,24 @@ namespace hpx::parcelset {
                 }
             }
 
-            // Create a new HPX thread which sends parcels that are still
-            // pending.
+            // Send the parcels that are still pending from a new HPX thread.
+            // This is called on an I/O thread, where create_connection sleeps
+            // between the retries of a refused connect instead of suspending:
+            // a destination that went away would block the I/O thread for up
+            // to HPX_MAX_NETWORK_RETRIES * HPX_NETWORK_RETRIES_SLEEP ms while
+            // the connection's cache slot stays reserved. Send from this
+            // thread only if no HPX thread can run anymore.
+            if (threads::get_self_ptr() == nullptr && hpx::is_running() &&
+                connection_handler().reschedule_on_thread(
+                    util::deferred_call(
+                        &parcelport_impl::get_connection_and_send_parcels, this,
+                        locality_id, false),
+                    threads::thread_schedule_state::pending,
+                    "send_pending_parcels_trampoline"))
+            {
+                return;
+            }
+
             get_connection_and_send_parcels(locality_id);
         }
 
