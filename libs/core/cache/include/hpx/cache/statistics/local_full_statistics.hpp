@@ -13,7 +13,9 @@
 #include <hwi/include/bqc/A2_inlines.h>
 #endif
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
+#endif
 #include <cstdint>
 
 ///////////////////////////////////////////////////////////////////////////////

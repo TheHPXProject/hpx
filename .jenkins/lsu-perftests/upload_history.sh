@@ -15,8 +15,14 @@
 #                    in timeline/), and links to the runs of every year
 #   LICENSE_1_0.txt  the Boost Software License
 #   runs.tsv         the index of all runs, one line per run
-#   timeline.csv     the medians of all measurements of all runs (see
-#                    tools/perftests_ci/perftests_history.py)
+#   timeline-csv/    the medians of all measurements of all runs, a file
+#                    <year>-<month>.csv per month of the commit dates (see
+#                    tools/perftests_ci/perftests_history.py); a timeline.csv
+#                    of before is split into them by the next upload
+#   arguments.csv    the arguments the benchmarks ran with, one line per
+#                    benchmark and change, read from the HPX tree at the
+#                    commits of the runs (see
+#                    tools/perftests_ci/perftests_arguments.py)
 #   timeline/        the graphs of the README.md, one per benchmark, and a
 #                    page for each graph with the table of its changes (see
 #                    tools/perftests_ci/perftests_timeline.py)
@@ -85,7 +91,7 @@ git_history clone --quiet --depth 1 --filter=blob:none --sparse \
     "${history_repo}" data 2> "${work_dir}/clone.err" ||
     { cat "${work_dir}/clone.err" >&2; exit 1; }
 git_history -C data sparse-checkout init --cone
-git_history -C data sparse-checkout set "${target}" timeline
+git_history -C data sparse-checkout set "${target}" timeline timeline-csv
 if git_history -C data rev-parse --verify --quiet HEAD > /dev/null; then
     perftest_log "The repository is at $(git_history -C data log -1 \
         --format='%h (%cI)'), $(($(wc -l < "${work_dir}/data/runs.tsv" \
@@ -93,6 +99,12 @@ if git_history -C data rev-parse --verify --quiet HEAD > /dev/null; then
 else
     perftest_log "The repository is empty, this run starts it"
 fi
+
+# Prints the number of rows of the time line in the directory $1 (without the
+# headers of its files)
+timeline_rows() {
+    awk 'FNR > 1' "$1"/*.csv 2> /dev/null | wc -l
+}
 
 # Prints the README.md of the repository
 main_readme() {
@@ -112,6 +124,12 @@ main_readme() {
         "the graph, and the ringed points are the medians that changed (red" \
         "slower, green faster)."
     echo
+    echo "The [heatmap](https://thehpxproject.github.io/hpx-performance/)" \
+        "shows all measurements over all master commits on one page," \
+        "colored by the change of their median time. It is built from" \
+        "\`timeline-csv/\` whenever it changes (\`heatmap/\` and" \
+        "\`.github/workflows/heatmap.yml\` of this repository)."
+    echo
     echo "## Layout"
     echo
     echo "- \`<year>/<node>/<commit date>-<commit>-b<build>/\`: one run, with" \
@@ -120,10 +138,11 @@ main_readme() {
         "medians of all measurements (\`summary.json\`), the results of all" \
         "benchmarks as measured (\`results.tar.gz\`), and the comparison with" \
         "the references of the node."
-    echo "- \`runs.tsv\`: all runs. \`timeline.csv\`: the medians of all" \
-        "measurements of all runs, as written by" \
-        "\`tools/perftests_ci/perftests_history.py\`, which rebuilds it from" \
-        "the run directories. \`timeline/\`: the graphs below and the" \
+    echo "- \`runs.tsv\`: all runs. \`timeline-csv/\`: the medians of all" \
+        "measurements of all runs, a file per month of the commit dates, as" \
+        "written by \`tools/perftests_ci/perftests_history.py\`, which" \
+        "rebuilds them from the run directories. \`timeline/\`: the graphs" \
+        "below and the" \
         "pages with their tables, written by" \
         "\`tools/perftests_ci/perftests_timeline.py\`."
     echo
@@ -139,7 +158,7 @@ main_readme() {
     # The links of the graphs, their pages and the runs are relative to
     # timeline/
     if [[ -s "${data}/timeline/README-timeline.md" ]]; then
-        sed -e 's|](\([^/)]*\.svg\))|](timeline/\1)|g' \
+        sed -e 's|](\([^/) ]*\.svg\)\( "[^"]*"\)\{0,1\})|](timeline/\1\2)|g' \
             -e 's|](\([^/)]*\.md\))|](timeline/\1)|g' -e 's|](\.\./|](|g' \
             "${data}/timeline/README-timeline.md"
     else
@@ -244,18 +263,39 @@ add_run() {
     tr -d '\r' < "${record_dir}/run.tsv" >> "${data}/runs.tsv"
 
     # The medians of all measurements of all runs, and their graphs
-    local rows_before=0
-    if [[ -e "${data}/timeline.csv" ]]; then
-        rows_before=$(($(wc -l < "${data}/timeline.csv") - 1))
-        python3 "${tools_dir}/perftests_history.py" "${data}" \
-            --run "${target}" --no-header >> "${data}/timeline.csv"
-    else
-        python3 "${tools_dir}/perftests_history.py" "${data}" \
-            --run "${target}" > "${data}/timeline.csv"
+    # (timeline-csv/, a file per month of the commit dates, keeps the files
+    # small; the time line of before, in a single file, is split first)
+    local timeline="${data}/timeline-csv" rows_before
+    if [[ -e "${data}/timeline.csv" ]] &&
+        python3 "${tools_dir}/perftests_history.py" \
+            --from "${data}/timeline.csv" --split "${timeline}"; then
+        perftest_log "Split timeline.csv into the months of timeline-csv/"
+        rm -f "${data}/timeline.csv"
     fi
-    perftest_log "Added $(($(wc -l < "${data}/timeline.csv") - 1 - \
-        rows_before)) measurements to timeline.csv," \
-        "$(($(wc -l < "${data}/timeline.csv") - 1)) in all"
+    rows_before=$(timeline_rows "${timeline}")
+    python3 "${tools_dir}/perftests_history.py" "${data}" \
+        --run "${target}" --split "${timeline}"
+    perftest_log "Added $(($(timeline_rows "${timeline}") - rows_before))" \
+        "measurements to timeline-csv/, $(timeline_rows "${timeline}") in all"
+    # The arguments the benchmarks of the run ran with, if they changed:
+    # read from the commit in the git repository of this tree, which has it;
+    # a backfill runs a copy of the scripts without the repository, its
+    # commits are checked out in PERFTEST_BACKFILL_SRC (see backfill.sh)
+    if python3 "${tools_dir}/perftests_arguments.py" \
+        "${PERFTEST_BACKFILL_SRC:-${src_dir}}" \
+        "${timeline}" --known "${data}/arguments.csv" \
+        --run "${target}" --no-header > "${work_dir}/arguments.csv"; then
+        if [[ ! -s "${data}/arguments.csv" ]]; then
+            python3 "${tools_dir}/perftests_arguments.py" --header-only \
+                > "${data}/arguments.csv"
+        fi
+        cat "${work_dir}/arguments.csv" >> "${data}/arguments.csv"
+        perftest_log "Added $(grep -c . "${work_dir}/arguments.csv")" \
+            "changes of the arguments to arguments.csv"
+    else
+        echo "Warning: could not read the arguments of the benchmarks," \
+            "arguments.csv is left as it was" >&2
+    fi
     perftest_log "Drawing the graphs of all benchmarks over time" \
         "(Python environment ${python_env})"
     if ! (
@@ -271,7 +311,8 @@ add_run() {
             source "${python_env}/bin/activate"
         fi
         set -u
-        python3 "${tools_dir}/perftests_timeline.py" "${data}/timeline.csv" \
+        python3 "${tools_dir}/perftests_timeline.py" \
+            --arguments "${data}/arguments.csv" "${timeline}" \
             "${data}/timeline" >&2
     ); then
         echo "Warning: could not draw the graphs of the performance" \

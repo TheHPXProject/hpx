@@ -26,16 +26,21 @@ namespace hpx::parallel::traits {
         template <typename T, std::size_t N, typename Abi>
         struct vector_pack_type
         {
-            using type = eve::wide<T, eve::fixed<N>>;
+            using type = eve::wide<T, static_cast<eve::width_type>(N)>;
         };
 
+        // Abi, if given, is a width type (eve::lanes_t<N> or another
+        // integral constant)
         template <typename T, typename Abi>
         struct vector_pack_type<T, 0, Abi>
         {
-            using abi_type = std::conditional_t<std::is_void_v<Abi>,
-                eve::expected_cardinal_t<T>, Abi>;
+            using type = eve::wide<T, static_cast<eve::width_type>(Abi::value)>;
+        };
 
-            using type = eve::wide<T, abi_type>;
+        template <typename T>
+        struct vector_pack_type<T, 0, void>
+        {
+            using type = eve::wide<T>;
         };
 
         template <typename T, typename Abi>

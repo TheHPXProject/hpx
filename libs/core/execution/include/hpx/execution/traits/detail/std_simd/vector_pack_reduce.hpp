@@ -1,0 +1,46 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_DATAPAR_STD_SIMD)
+
+#include <hpx/execution/traits/detail/std_simd/vector_pack_simd.hpp>
+
+#include <concepts>
+
+namespace hpx::parallel::traits {
+
+    ///////////////////////////////////////////////////////////////////////
+    // std::simd::reduce applies the operation to packs (of every width down
+    // to one lane); an operation on elements only (such as std::plus<T>, a
+    // lambda taking T) is applied to the lanes one at a time instead.
+    HPX_CXX_CORE_EXPORT template <typename T, typename Abi, typename Reduce>
+    HPX_HOST_DEVICE HPX_FORCEINLINE T reduce(
+        Reduce r, std::simd::basic_vec<T, Abi> const& val) noexcept
+    {
+        using one_lane = std::simd::vec<T, 1>;
+        if constexpr (requires(Reduce const& op, one_lane const& a) {
+                          { op(a, a) } -> std::same_as<one_lane>;
+                      })
+        {
+            return std::simd::reduce(val, r);
+        }
+        else
+        {
+            T result = val[0];
+            for (int i = 1; i != val.size(); ++i)
+            {
+                result = r(result, val[i]);
+            }
+            return result;
+        }
+    }
+}    // namespace hpx::parallel::traits
+
+#endif

@@ -203,12 +203,18 @@ namespace hpx::threads::policies {
         /// Whether this scheduler wakes up workers for new threads of the
         /// given size itself (in create_thread). Then create_thread and
         /// create_work don't call do_some_work for them.
-        [[nodiscard]] constexpr bool wakes_up_for(
+        [[nodiscard]] bool wakes_up_for(
             [[maybe_unused]] threads::task_size size) const noexcept
         {
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            // The largest size may change while the scheduler runs (see
+            // set_wake_one_max_size). The thread created next sees the change
+            // (create_thread reads it, and create_thread or create_work again
+            // right after it), a thread created at the same time may see
+            // either value in each place: woken up twice, or only after the
+            // backoff period of a sleeping worker (hpx.max_idle_backoff_time).
             return size != threads::task_size::unknown &&
-                size <= wake_one_max_size_;
+                size <= wake_one_max_size_.load(std::memory_order_relaxed);
 #else
             return false;
 #endif
@@ -513,10 +519,19 @@ namespace hpx::threads::policies {
         std::vector<util::aligned_line_data<idle_backoff_data>>
             wait_count_data_;
 
-        // set by schedulers that wake up workers for new threads up to this
+        // Set by schedulers that wake up workers for new threads up to this
         // size themselves (rule 1 of scheduling_policy), see wakes_up_for;
-        // unknown for the others
-        threads::task_size wake_one_max_size_ = threads::task_size::unknown;
+        // unknown for the others. A scheduler with a tuner sets it again
+        // whenever its tuner may have changed the setting
+        // (hpx.scheduler_policy.wake_one_max_size).
+        std::atomic<threads::task_size> wake_one_max_size_{
+            threads::task_size::unknown};
+        static_assert(std::atomic<threads::task_size>::is_always_lock_free);
+
+        void set_wake_one_max_size(threads::task_size const size) noexcept
+        {
+            wake_one_max_size_.store(size, std::memory_order_relaxed);
+        }
 
         // one bit per worker that announced it is going to sleep
         std::vector<util::aligned_line_data<std::atomic<std::uint64_t>>>

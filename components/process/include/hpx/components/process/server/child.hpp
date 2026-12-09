@@ -66,6 +66,10 @@ namespace hpx::components::process::server {
             }
         }
 
+        // waits for the child's end and collects its exit code (run on an
+        // OS thread, once)
+        int collect_exit();
+
         // ready once all forwardings have ended (each is waited for, also
         // after another one failed); holds the first error then
         static hpx::shared_future<void> all_forwarded(
@@ -79,7 +83,10 @@ namespace hpx::components::process::server {
         hpx::shared_future<int> exit_code_;
         hpx::shared_future<void> forwarded_;
         // set once wait_for_exit has collected the child's exit (on POSIX
-        // systems its pid may then belong to another process)
+        // systems its pid may then belong to another process); the exit is
+        // collected and terminate signals the child under reap_mtx_, so
+        // that no signal is sent once the pid may have been reused
+        hpx::spinlock reap_mtx_;
         std::atomic<bool> exited_{false};
     };
 }    // namespace hpx::components::process::server

@@ -33,6 +33,24 @@ namespace hpx::process {
     template <typename Path>
     unspecified run_exe(Path const& path);
 
+    /// Sets the program a child process runs, found as the system finds a
+    /// program it is given by name (see \a hpx::process::execute). On
+    /// POSIX systems as execvp(3) does: the child tries the name in each
+    /// entry of the PATH in their order (see \a hpx::process::search_path),
+    /// going on after one that isn't there or can't be run, so that a
+    /// relative entry is relative to the child's working directory. On
+    /// Windows by CreateProcess's own search, from the first word of the
+    /// command line (set by \a hpx::process::set_args or
+    /// \a hpx::process::set_cmd_line, or the name alone). A name with a
+    /// directory is that file (on Windows with .exe appended if it has no
+    /// extension). A program that isn't found isn't started: the launch
+    /// fails (see \a hpx::process::throw_on_error).
+    ///
+    /// \param name The name of the program.
+    ///
+    /// \returns    The initializer.
+    unspecified run_exe_from_path(std::string name);
+
     /// Sets the command line arguments of a child process (see
     /// \a hpx::process::execute), the first of which is the program's name
     /// as the program sees it.

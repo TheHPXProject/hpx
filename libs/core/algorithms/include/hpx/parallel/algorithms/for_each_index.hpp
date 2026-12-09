@@ -58,7 +58,15 @@ namespace hpx { namespace experimental {
     /// \param mapping    The layout mapping whose extents define the iteration
     ///                   domain.
     /// \param fun        Callable invoked as \c fun(i0, i1, ...) for every
-    ///                   multidimensional index in the domain.
+    ///                   multidimensional index in the domain. With the
+    ///                   vectorpack policies (\a simd, \a par_simd and
+    ///                   their variants), the index of the dimension that
+    ///                   is iterated innermost (the last one, or the first
+    ///                   one for column-major mappings) is a pack of
+    ///                   consecutive indices of \a Mapping::index_type
+    ///                   (a pack of one
+    ///                   index for the indices that don't fill a pack), as
+    ///                   for \a hpx::experimental::for_loop.
     ///
     /// \returns  \a hpx::future<void> if the execution policy is
     ///           \a sequenced_task_policy or \a parallel_task_policy,
@@ -98,6 +106,23 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     /// \cond NOINTERNAL
 
+    // An index of the innermost loop as the function gets it: packs as they
+    // are, single indices as index_type (the unrolled loop passes i + 1, ...,
+    // which the integral promotions turn into int for narrower types).
+    template <typename IndexType, typename I>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr decltype(auto) for_each_index_arg(
+        I const& i) noexcept
+    {
+        if constexpr (std::is_integral_v<I>)
+        {
+            return static_cast<IndexType>(i);
+        }
+        else
+        {
+            return (i);
+        }
+    }
+
     // Sequential recursive core.
     //
     // Accumulates one index per dimension each level of recursion, then calls
@@ -112,18 +137,18 @@ namespace hpx::parallel::detail {
     {
         if constexpr (RankIdx == Mapping::rank())
         {
-            hpx::invoke(f, idx...);
+            HPX_INVOKE(f, idx...);
         }
         else if constexpr (RankIdx == Mapping::rank() - 1)
         {
+            // the innermost dimension: one loop over the indices
             using index_type = typename Mapping::index_type;
             std::size_t const bound =
                 static_cast<std::size_t>(m.extents().extent(RankIdx));
 
-            hpx::util::counting_iterator<std::size_t> first(std::size_t{0});
-            hpx::parallel::util::loop_n<std::decay_t<ExPolicy>>(
-                first, bound, [&](auto const& it) {
-                    hpx::invoke(f, idx..., static_cast<index_type>(*it));
+            hpx::parallel::util::const_loop_n<std::decay_t<ExPolicy>>(
+                index_type{0}, bound, [&](auto const& i) {
+                    HPX_INVOKE(f, idx..., for_each_index_arg<index_type>(i));
                 });
         }
         else
@@ -193,12 +218,25 @@ namespace hpx::parallel::detail {
         HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void operator()(
             Iter part_begin, std::size_t part_size)
         {
-            hpx::parallel::util::loop_n<std::decay_t<ExPolicy>>(
-                part_begin, part_size, [&](auto const& it) {
-                    auto i0 = static_cast<index_type>(*it);
-                    for_each_index_seq_impl_right<1, ExPolicy>(
-                        mapping_, fun_, i0);
-                });
+            if constexpr (Mapping::rank() == 1)
+            {
+                // the partitioned dimension is the innermost one
+                hpx::parallel::util::const_loop_n<std::decay_t<ExPolicy>>(
+                    static_cast<index_type>(*part_begin), part_size,
+                    [&](auto const& i) {
+                        HPX_INVOKE(fun_, for_each_index_arg<index_type>(i));
+                    });
+            }
+            else
+            {
+                // one index of the partitioned dimension at a time
+                hpx::parallel::util::loop_n<hpx::execution::sequenced_policy>(
+                    part_begin, part_size, [&](auto const& it) {
+                        auto i0 = static_cast<index_type>(*it);
+                        for_each_index_seq_impl_right<1, ExPolicy>(
+                            mapping_, fun_, i0);
+                    });
+            }
         }
 
         // Overload for partitioners that pass a chunk index.
@@ -222,14 +260,14 @@ namespace hpx::parallel::detail {
     {
         if constexpr (RankIdx == 0)
         {
+            // the innermost dimension: one loop over the indices
             using index_type = typename Mapping::index_type;
             std::size_t const bound =
                 static_cast<std::size_t>(m.extents().extent(0));
 
-            hpx::util::counting_iterator<std::size_t> first(std::size_t{0});
-            hpx::parallel::util::loop_n<std::decay_t<ExPolicy>>(
-                first, bound, [&](auto const& it) {
-                    hpx::invoke(f, static_cast<index_type>(*it), idx...);
+            hpx::parallel::util::const_loop_n<std::decay_t<ExPolicy>>(
+                index_type{0}, bound, [&](auto const& i) {
+                    HPX_INVOKE(f, for_each_index_arg<index_type>(i), idx...);
                 });
         }
         else
@@ -292,7 +330,8 @@ namespace hpx::parallel::detail {
         {
             static_assert(Mapping::rank() >= 2,
                 "for_each_index_iteration_left requires rank >= 2");
-            hpx::parallel::util::loop_n<std::decay_t<ExPolicy>>(
+            // one index of the partitioned dimension at a time
+            hpx::parallel::util::loop_n<hpx::execution::sequenced_policy>(
                 part_begin, part_size, [&](auto const& it) {
                     auto i_last = static_cast<index_type>(*it);
                     for_each_index_seq_impl_left<Mapping::rank() - 2, ExPolicy>(
@@ -307,6 +346,53 @@ namespace hpx::parallel::detail {
             (*this)(part_begin, part_size);
         }
     };
+
+    // Whether a mapping may be column-major: only mappings of rank 2 or more
+    // with strides. The traversal of the others is not instantiated, so that
+    // a function that takes the pack of indices in the last position only
+    // (as the row-major traversal gives them) can be used with them.
+    template <typename Mapping>
+    inline constexpr bool for_each_index_may_be_left_v =
+        Mapping::rank() >= 2 && requires(Mapping const& m) { m.stride(0); };
+
+    // Whether a mapping is column-major (layout_left): its first dimension is
+    // the contiguous one and is iterated innermost, its last one outermost.
+    template <typename Mapping>
+    [[nodiscard]] HPX_HOST_DEVICE constexpr bool for_each_index_is_left(
+        Mapping const& m)
+    {
+        if constexpr (for_each_index_may_be_left_v<Mapping>)
+        {
+            return m.stride(0) == 1 && m.stride(Mapping::rank() - 1) > 1;
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    // Sequential iteration, layout-aware as the parallel one: the contiguous
+    // dimension is iterated innermost.
+    template <typename ExPolicy, typename Mapping, typename Fun>
+    HPX_HOST_DEVICE constexpr void for_each_index_seq(Mapping const& m, Fun& f)
+    {
+        if constexpr (for_each_index_may_be_left_v<Mapping>)
+        {
+            if (for_each_index_is_left(m))
+            {
+                using index_type = typename Mapping::index_type;
+                std::size_t const bound = static_cast<std::size_t>(
+                    m.extents().extent(Mapping::rank() - 1));
+                for (std::size_t i = std::size_t{0}; i < bound; ++i)
+                {
+                    for_each_index_seq_impl_left<Mapping::rank() - 2, ExPolicy>(
+                        m, f, static_cast<index_type>(i));
+                }
+                return;
+            }
+        }
+        for_each_index_seq_impl_right<0, ExPolicy>(m, f);
+    }
 
     // The size of an iteration of the partitioned extent Extent, which calls
     // f once for each index of the other extents.
@@ -343,7 +429,7 @@ namespace hpx::parallel::detail {
         HPX_HOST_DEVICE static constexpr hpx::util::unused_type sequential(
             ExPolicy&&, Mapping const& m, Fun&& f)
         {
-            for_each_index_seq_impl_right<0, std::decay_t<ExPolicy>>(m, f);
+            for_each_index_seq<std::decay_t<ExPolicy>>(m, f);
             return {};
         }
 
@@ -362,24 +448,14 @@ namespace hpx::parallel::detail {
             // rank-0: exactly one invocation - execute sequentially.
             if constexpr (Mapping::rank() == 0)
             {
-                hpx::invoke(f);
+                HPX_INVOKE(f);
                 return util::detail::algorithm_result<ExPolicy>::get();
             }
             else
             {
-                if constexpr (Mapping::rank() >= 2)
+                if constexpr (for_each_index_may_be_left_v<Mapping>)
                 {
-                    bool prefer_left = false;
-                    if constexpr (requires { m.stride(0); })
-                    {
-                        if (m.stride(0) == 1 &&
-                            m.stride(Mapping::rank() - 1) > 1)
-                        {
-                            prefer_left = true;
-                        }
-                    }
-
-                    if (prefer_left)
+                    if (for_each_index_is_left(m))
                     {
                         std::size_t const count = static_cast<std::size_t>(
                             m.extents().extent(Mapping::rank() - 1));
@@ -530,7 +606,7 @@ namespace hpx::experimental {
         // clang-format on
         static constexpr void invoke_default(Mapping const& mapping, Fun fun)
         {
-            hpx::parallel::detail::for_each_index_seq_impl_right<0,
+            hpx::parallel::detail::for_each_index_seq<
                 hpx::execution::sequenced_policy>(mapping, fun);
         }
 

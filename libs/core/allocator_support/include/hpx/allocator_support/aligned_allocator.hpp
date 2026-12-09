@@ -12,11 +12,13 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <limits>
 #include <memory>
 #include <new>
 #include <type_traits>
 #include <utility>
+#endif
 
 #if defined(HPX_HAVE_JEMALLOC_PREFIX)
 // this is currently used only for jemalloc and if a special API prefix is

@@ -632,16 +632,33 @@ namespace hpx::collectives {
             auto const [run_gen, run_step] =
                 hierarchical_run_params(generation, num_generations);
 
-            std::decay_t<T> result = HPX_FORWARD(T, local_result);
-            for (std::size_t i = communicators.size() - 1; i != 0; --i)
+            if (communicators.size() == 1)
             {
-                result = reduce_here(communicators.get(i), HPX_MOVE(result), op,
-                    communicators.site(i), run_gen, run_step)
-                             .get();
+                return reduce_here(communicators.get(0),
+                    HPX_FORWARD(T, local_result), HPX_FORWARD(F, op),
+                    communicators.site(0), run_gen, run_step);
             }
 
-            return reduce_here(communicators.get(0), HPX_MOVE(result),
-                HPX_FORWARD(F, op), communicators.site(0), run_gen, run_step);
+            using value_type = std::decay_t<T>;
+            using op_type = std::decay_t<F>;
+            op_type reduce_op(HPX_FORWARD(F, op));
+            std::size_t const last = communicators.size() - 1;
+
+            hpx::future<value_type> f = reduce_here(communicators.get(last),
+                HPX_FORWARD(T, local_result), reduce_op,
+                communicators.site(last), run_gen, run_step);
+            for (std::size_t i = last; i != 0; --i)
+            {
+                f = f.then(hpx::launch::async,
+                    [comm = communicators.get(i - 1),
+                        site = communicators.site(i - 1), reduce_op, run_gen,
+                        run_step](hpx::future<value_type>&& prev) mutable {
+                        return reduce_here(comm, prev.get(),
+                            HPX_MOVE(reduce_op), site, run_gen, run_step);
+                    });
+            }
+
+            return f;
         }
     }    // namespace detail
 
@@ -832,16 +849,38 @@ namespace hpx::collectives {
             auto const [run_gen, run_step] =
                 hierarchical_run_params(generation, num_generations);
 
-            std::decay_t<T> result = HPX_FORWARD(T, local_result);
-            for (std::size_t i = communicators.size() - 1; i != 0; --i)
+            if (communicators.size() == 1)
             {
-                result = reduce_here(communicators.get(i), HPX_MOVE(result), op,
-                    communicators.site(i), run_gen, run_step)
-                             .get();
+                return reduce_there(communicators.get(0),
+                    HPX_FORWARD(T, local_result), communicators.site(0),
+                    run_gen, run_step);
             }
 
-            return reduce_there(communicators.get(0), HPX_MOVE(result),
-                communicators.site(0), run_gen, run_step);
+            using value_type = std::decay_t<T>;
+            using op_type = std::decay_t<F>;
+            op_type reduce_op(HPX_FORWARD(F, op));
+            std::size_t const last = communicators.size() - 1;
+
+            hpx::future<value_type> f = reduce_here(communicators.get(last),
+                HPX_FORWARD(T, local_result), reduce_op,
+                communicators.site(last), run_gen, run_step);
+            for (std::size_t i = last - 1; i != 0; --i)
+            {
+                f = f.then(hpx::launch::async,
+                    [comm = communicators.get(i), site = communicators.site(i),
+                        reduce_op, run_gen,
+                        run_step](hpx::future<value_type>&& prev) mutable {
+                        return reduce_here(comm, prev.get(),
+                            HPX_MOVE(reduce_op), site, run_gen, run_step);
+                    });
+            }
+
+            return f.then(hpx::launch::async,
+                [comm = communicators.get(0), site = communicators.site(0),
+                    run_gen, run_step](hpx::future<value_type>&& prev) {
+                    return reduce_there(
+                        comm, prev.get(), site, run_gen, run_step);
+                });
         }
     }    // namespace detail
 

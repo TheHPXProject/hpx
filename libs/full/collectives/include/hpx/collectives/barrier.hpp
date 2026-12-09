@@ -298,23 +298,32 @@ namespace hpx::collectives {
         // shallowest (start). Each sub-barrier releases only after all sites
         // within that sub-communicator have checked in, which propagates
         // arrival up the tree.
-        for (std::size_t i = communicators.size(); i > 0; --i)
+        std::size_t const last = communicators.size() - 1;
+        hpx::future<void> f = barrier(
+            communicators.get(last), communicators.site(last), reduce_gen);
+        for (std::size_t i = last; i != 0; --i)
         {
-            barrier(
-                communicators.get(i - 1), communicators.site(i - 1), reduce_gen)
-                .get();
+            f = f.then(hpx::launch::async,
+                [comm = communicators.get(i - 1),
+                    site = communicators.site(i - 1),
+                    reduce_gen](hpx::future<void>&& prev) {
+                    prev.get();
+                    return barrier(comm, site, reduce_gen);
+                });
         }
 
         // Broadcast phase: walk sub-communicators from shallowest to deepest.
-        // Returning the final future lets the caller chain on completion.
-        for (std::size_t i = 0; i + 1 < communicators.size(); ++i)
+        for (std::size_t i = 0; i < communicators.size(); ++i)
         {
-            barrier(communicators.get(i), communicators.site(i), broadcast_gen)
-                .get();
+            f = f.then(hpx::launch::async,
+                [comm = communicators.get(i), site = communicators.site(i),
+                    broadcast_gen](hpx::future<void>&& prev) {
+                    prev.get();
+                    return barrier(comm, site, broadcast_gen);
+                });
         }
 
-        return barrier(
-            communicators.back(), communicators.last_site(), broadcast_gen);
+        return f;
     }
 
     HPX_CXX_EXPORT inline void barrier(hpx::launch::sync_policy,

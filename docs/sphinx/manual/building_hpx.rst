@@ -205,14 +205,50 @@ used CMake options.
 
    Select the library the data-parallel (vectorized) algorithms use, that is, the algorithms
    called with the execution policies ``simd``, ``par_simd``, ``fixed_size_simd<N>`` and
-   ``par_fixed_size_simd<N>``. Possible values are ``STD_EXPERIMENTAL_SIMD`` (``<experimental/simd>``
-   from libstdc++), ``EVE``, ``VC``, ``SVE``, ``EMULATE`` and ``NONE`` (the default, no
-   data-parallel support).
+   ``par_fixed_size_simd<N>``. Some algorithms use them with the other policies as well (``seq``,
+   ``par`` and their unsequenced variants) when the vectorized code applies to the call, for
+   instance ``hpx::equal`` and ``hpx::mismatch`` on contiguous ranges of arithmetic values (not
+   with ``EMULATE``, see below).
+   Possible values are ``STD_SIMD`` (the C++26 ``std::simd`` of ``<simd>``, so far only in
+   libstdc++ 16 and later, on x86), ``STD_EXPERIMENTAL_SIMD`` (``<experimental/simd>`` from
+   libstdc++), ``EVE``, ``SVE``, ``EMULATE`` and ``NONE`` (no data-parallel support). The default
+   is ``STD_SIMD`` if :option:`HPX_WITH_CXX_STANDARD` is 26 or later and the standard library has
+   ``<simd>``, ``NONE`` otherwise.
 
    ``EMULATE`` uses |hpx|'s own emulation of ``std::experimental::simd`` and is meant for platforms
    without a vectorization library, for instance MSVC, mainly to build and test the data-parallel
    algorithms. It runs each operation on a pack as a loop over the lanes, so the data-parallel
    algorithms are usually slower with it than with the ``seq`` and ``par`` policies.
+
+.. option:: HPX_WITH_DATAPAR_ARCH
+
+   Select the instruction set |hpx| and the code using it are compiled for, and with it the width
+   of the native vector packs (``simd`` and ``par_simd``) of the data-parallel backends ``EVE``,
+   ``STD_EXPERIMENTAL_SIMD`` and ``SVE``. It isn't offered with ``EMULATE``, whose native packs
+   are always 32 bytes wide, nor without a backend (``NONE``); a value given there is ignored.
+   Empty (the default) leaves the compiler's default. The values depend on the target:
+
+   * x86 (64 and 32 bit): ``SSE2``, ``SSE4.2``, ``AVX``, ``AVX2``, ``AVX512`` and ``AUTO``. On
+     32-bit x86, GCC and Clang also get ``-mfpmath=sse``, so that the scalar floating-point math
+     doesn't use the x87 unit.
+   * AArch64: ``NEON``, ``SVE128``, ``SVE256``, ``SVE512``, ``SVE1024``, ``SVE2048`` and ``AUTO``
+     (MSVC: ``NEON`` and ``AUTO``). ``NEON`` adds no flags, since every AArch64 CPU has it. The
+     vector length of SVE is chosen by the hardware, but the data-parallel backends need it at
+     compile time, so the ``SVE`` values name it in bits (``-msve-vector-bits``); binaries compiled
+     for one length don't run correctly on a machine with another.
+   * Every target, GCC and Clang only: ``native`` (``-march=native``).
+
+   ``AUTO`` runs a test program while configuring and picks the widest of the values for the
+   target that the CPU and the operating system of the configuring machine support (on AArch64,
+   SVE with the vector length of the machine on Linux, ``NEON`` otherwise); the binaries then need
+   a machine with at least that instruction set (with SVE: the same vector length). It can't be
+   used when cross-compiling or with ``HPX_WITH_BUILD_BINARY_PACKAGE``. Unlike ``native``, it sets
+   only the vector instruction set, not the tuning for the CPU.
+
+   The flags (``/arch:...`` with MSVC, ``-m...`` with GCC and Clang) are public: targets linking to
+   |hpx| are compiled with them as well, since the pack widths have to agree between |hpx| and its
+   users. ``fixed_size_simd<N>`` isn't limited by the instruction set: its packs may be wider than
+   a register.
 
 .. option:: HPX_WITH_EXAMPLES
 

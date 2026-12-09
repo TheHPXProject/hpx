@@ -10,11 +10,13 @@
 #include <hpx/config.hpp>
 #include <hpx/errors/error_code.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <type_traits>
 #include <typeinfo>
 #include <utility>
+#endif
 
 #if defined(HPX_WINDOWS)
 #include <excpt.h>

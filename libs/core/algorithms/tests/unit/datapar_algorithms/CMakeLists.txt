@@ -19,9 +19,12 @@ if(HPX_WITH_DATAPAR)
       copyn_datapar
       count_datapar
       countif_datapar
+      counting_iterator_packs_datapar
       equal_binary_datapar
       equal_datapar
+      equal_mismatch_kernel_datapar
       fill_datapar
+      fill_kernel_datapar
       filln_datapar
       find_datapar
       findend_datapar
@@ -31,13 +34,21 @@ if(HPX_WITH_DATAPAR)
       foreach_datapar
       foreach_datapar_zipiter
       foreachn_datapar
+      for_each_index_datapar
       for_loop_datapar
       generate_datapar
       generaten_datapar
       is_heap_datapar
       is_heap_until_datapar
+      is_sorted_datapar
       lexicographical_compare_datapar
       merge_datapar
+      merge_datapar_fixed_size
+      merge_datapar_par
+      merge_datapar_par_simd_task
+      merge_datapar_par_task
+      merge_datapar_seq
+      merge_datapar_task
       mismatch_binary_datapar
       mismatch_datapar
       none_of_datapar
@@ -57,6 +68,8 @@ if(HPX_WITH_DATAPAR)
       unique_datapar
       unique_copy_datapar
       vector_pack_traits_datapar
+      wrapped_comparators_datapar
+      zip_iterator_datapar
   )
 endif()
 

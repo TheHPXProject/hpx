@@ -724,19 +724,26 @@ namespace hpx::collectives {
                     current_communicator, current_site, run_gen, run_step);
             }
 
-            uniform_rows<T> data = scatter_rows_from<T>(
-                current_communicator, current_site, run_gen, run_step)
-                                       .get();
+            hpx::future<uniform_rows<T>> f = scatter_rows_from<T>(
+                current_communicator, current_site, run_gen, run_step);
 
             for (std::size_t i = 1; i < communicators.size() - 1; ++i)
             {
-                data = scatter_rows_to(communicators.get(i), HPX_MOVE(data),
-                    communicators.site(i), run_gen, run_step)
-                           .get();
+                f = f.then(hpx::launch::async,
+                    [comm = communicators.get(i), site = communicators.site(i),
+                        run_gen,
+                        run_step](hpx::future<uniform_rows<T>>&& prev) {
+                        return scatter_rows_to(
+                            comm, prev.get(), site, run_gen, run_step);
+                    });
             }
 
-            return scatter_leaf_to(communicators.back(), HPX_MOVE(data),
-                communicators.last_site(), run_gen, run_step);
+            return f.then(hpx::launch::async,
+                [comm = communicators.back(), site = communicators.last_site(),
+                    run_gen, run_step](hpx::future<uniform_rows<T>>&& prev) {
+                    return scatter_leaf_to(
+                        comm, prev.get(), site, run_gen, run_step);
+                });
         }
     }    // namespace detail
 
@@ -1006,16 +1013,26 @@ namespace hpx::collectives {
                     run_gen, run_step);
             }
 
-            uniform_rows<T> data(HPX_MOVE(local_result));
-            for (std::size_t i = 0; i < communicators.size() - 1; ++i)
+            hpx::future<uniform_rows<T>> f = scatter_rows_to(
+                current_communicator, uniform_rows<T>(HPX_MOVE(local_result)),
+                current_site, run_gen, run_step);
+            for (std::size_t i = 1; i < communicators.size() - 1; ++i)
             {
-                data = scatter_rows_to(communicators.get(i), HPX_MOVE(data),
-                    communicators.site(i), run_gen, run_step)
-                           .get();
+                f = f.then(hpx::launch::async,
+                    [comm = communicators.get(i), site = communicators.site(i),
+                        run_gen,
+                        run_step](hpx::future<uniform_rows<T>>&& prev) {
+                        return scatter_rows_to(
+                            comm, prev.get(), site, run_gen, run_step);
+                    });
             }
 
-            return scatter_leaf_to(communicators.back(), HPX_MOVE(data),
-                communicators.last_site(), run_gen, run_step);
+            return f.then(hpx::launch::async,
+                [comm = communicators.back(), site = communicators.last_site(),
+                    run_gen, run_step](hpx::future<uniform_rows<T>>&& prev) {
+                    return scatter_leaf_to(
+                        comm, prev.get(), site, run_gen, run_step);
+                });
         }
     }    // namespace detail
 

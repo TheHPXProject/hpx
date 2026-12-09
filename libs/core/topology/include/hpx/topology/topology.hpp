@@ -13,6 +13,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/hardware.hpp>
 #include <hpx/topology/cpu_mask.hpp>
 
 #include <cstddef>
@@ -449,8 +450,6 @@ namespace hpx::threads {
 
     private:
         static mask_type empty_mask;
-        static std::size_t memory_page_size_;
-        friend std::size_t get_memory_page_size();
 
         std::size_t init_node_number(
             std::size_t num_thread, hwloc_obj_type_t type) const;
@@ -564,10 +563,10 @@ namespace hpx::threads {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    // abstract away memory page size, calls to system functions are
-    // expensive, so return a value initialized at startup
+    // Forwards to hpx::util::hardware::page_size(), which the coroutines use
+    // too.
     HPX_CXX_CORE_EXPORT inline std::size_t get_memory_page_size()
     {
-        return hpx::threads::topology::memory_page_size_;
+        return hpx::util::hardware::page_size();
     }
 }    // namespace hpx::threads

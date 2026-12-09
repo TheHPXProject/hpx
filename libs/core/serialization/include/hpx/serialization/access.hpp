@@ -19,9 +19,11 @@
 #include <hpx/serialization/traits/is_serializable.hpp>
 #include <hpx/serialization/traits/polymorphic_traits.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::serialization {
 

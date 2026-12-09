@@ -13,12 +13,16 @@
 #include <hpx/type_support/relocate_at.hpp>
 
 #include <cstring>    // for memmove
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <tuple>
 #include <type_traits>
+#endif
 
 #if defined(HPX_HAVE_P1144_RELOCATE_AT)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#endif
 #endif
 
 namespace hpx::experimental::util {

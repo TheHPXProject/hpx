@@ -1,4 +1,5 @@
 //  Copyright (c) 2017-2026 Hartmut Kaiser
+//  Copyright (c) 2026 Shivansh Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -129,7 +130,7 @@ namespace hpx::detail {
                     HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...),
                 desc, policy.priority(),
                 threads::thread_schedule_hint(
-                    static_cast<std::int16_t>(get_worker_thread_num()),
+                    static_cast<std::int16_t>(get_local_worker_thread_num()),
                     hint.placement_mode(),
                     hpx::threads::thread_execution_hint::none,
                     hint.sharing_mode(), hint.task_size()),

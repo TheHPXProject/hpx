@@ -11,11 +11,13 @@
 #include <hpx/errors/exception_info.hpp>
 #include <hpx/errors/macros.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <typeinfo>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

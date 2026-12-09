@@ -1,0 +1,141 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+/// \file comparator_order.hpp
+/// Comparators and predicates whose comparison the algorithms know.
+
+#pragma once
+
+#include <hpx/config.hpp>
+#include <hpx/modules/thread_support.hpp>
+
+#include <functional>
+#include <type_traits>
+
+namespace hpx::traits {
+
+    /// The order a comparator gives on values (see comparator_order).
+    HPX_CXX_CORE_EXPORT enum class comparison_order {
+        none,          ///< not known
+        ascending,     ///< the comparator compares with <
+        descending,    ///< the comparator compares with >
+    };
+
+    /// The order the comparator \a Comp gives on values of type \a T: whether
+    /// it compares them with < (ascending) or > (descending). The
+    /// data-parallel algorithms then compare packs of values lane-wise
+    /// instead of calling the comparator for each pair of elements.
+    ///
+    /// Specialize it for a comparator type deriving from
+    /// std::integral_constant<comparison_order, comparison_order::ascending>
+    /// or std::integral_constant<comparison_order,
+    /// comparison_order::descending>. A comparator that converts its
+    /// arguments to another type before comparing them (as std::less<U>
+    /// does) may change their order, it counts only for its own type.
+    /// Wrappers of comparators (see wrapped_function_traits) have the order
+    /// of the comparator they wrap.
+    HPX_CXX_CORE_EXPORT template <typename Comp, typename T,
+        typename Enable = void>
+    struct comparator_order
+      : std::integral_constant<comparison_order, comparison_order::none>
+    {
+    };
+
+    /// The order the comparator \a Comp gives on values of type \a T (see
+    /// comparator_order).
+    HPX_CXX_CORE_EXPORT template <typename Comp, typename T>
+    inline constexpr comparison_order comparator_order_v =
+        comparator_order<std::remove_cvref_t<Comp>, T>::value;
+
+    /// Whether the predicate \a Pred compares values of type \a T with ==.
+    /// The data-parallel algorithms then compare packs of values lane-wise
+    /// instead of calling the predicate for each pair of elements.
+    ///
+    /// Specialize it for a predicate type deriving from std::true_type. A
+    /// predicate that converts its arguments to another type before
+    /// comparing them (as std::equal_to<U> does) may change the result, it
+    /// counts only for its own type. Wrappers of predicates (see
+    /// wrapped_function_traits) compare as the predicate they wrap.
+    HPX_CXX_CORE_EXPORT template <typename Pred, typename T,
+        typename Enable = void>
+    struct is_equality_predicate : std::false_type
+    {
+    };
+
+    /// Whether the predicate \a Pred compares values of type \a T with ==
+    /// (see is_equality_predicate).
+    HPX_CXX_CORE_EXPORT template <typename Pred, typename T>
+    inline constexpr bool is_equality_predicate_v =
+        is_equality_predicate<std::remove_cvref_t<Pred>, T>::value;
+
+    ///////////////////////////////////////////////////////////////////////////
+    // the comparators of the standard library
+    template <typename T>
+    struct comparator_order<std::less<T>, T>
+      : std::integral_constant<comparison_order, comparison_order::ascending>
+    {
+    };
+
+    template <typename T>
+    struct comparator_order<std::less<>, T>
+      : std::integral_constant<comparison_order, comparison_order::ascending>
+    {
+    };
+
+    template <typename T>
+    struct comparator_order<std::ranges::less, T>
+      : std::integral_constant<comparison_order, comparison_order::ascending>
+    {
+    };
+
+    template <typename T>
+    struct comparator_order<std::greater<T>, T>
+      : std::integral_constant<comparison_order, comparison_order::descending>
+    {
+    };
+
+    template <typename T>
+    struct comparator_order<std::greater<>, T>
+      : std::integral_constant<comparison_order, comparison_order::descending>
+    {
+    };
+
+    template <typename T>
+    struct comparator_order<std::ranges::greater, T>
+      : std::integral_constant<comparison_order, comparison_order::descending>
+    {
+    };
+
+    template <typename T>
+    struct is_equality_predicate<std::equal_to<T>, T> : std::true_type
+    {
+    };
+
+    template <typename T>
+    struct is_equality_predicate<std::equal_to<>, T> : std::true_type
+    {
+    };
+
+    template <typename T>
+    struct is_equality_predicate<std::ranges::equal_to, T> : std::true_type
+    {
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
+    // wrappers compare as the function they wrap
+    template <typename Comp, typename T>
+    struct comparator_order<Comp, T, std::enable_if_t<wrapping_function<Comp>>>
+      : comparator_order<wrapped_function_t<Comp>, T>
+    {
+    };
+
+    template <typename Pred, typename T>
+    struct is_equality_predicate<Pred, T,
+        std::enable_if_t<wrapping_function<Pred>>>
+      : is_equality_predicate<wrapped_function_t<Pred>, T>
+    {
+    };
+}    // namespace hpx::traits

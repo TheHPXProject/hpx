@@ -1,5 +1,4 @@
-//  Copyright (c) 2016-2025 Hartmut Kaiser
-//  Copyright (c) 2016 Matthias Kretz
+//  Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -9,13 +8,12 @@
 
 #include <hpx/config.hpp>
 
-#if defined(HPX_HAVE_DATAPAR_VC)
+#if defined(HPX_HAVE_DATAPAR_STD_SIMD)
+
+#include <hpx/execution/traits/detail/std_simd/vector_pack_simd.hpp>
 
 #include <cstddef>
 #include <type_traits>
-
-#include <Vc/Vc>
-#include <Vc/global.h>
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::traits {
@@ -26,22 +24,24 @@ namespace hpx::parallel::traits {
         template <typename T, std::size_t N, typename Abi>
         struct vector_pack_type
         {
-            using type = Vc::SimdArray<T, N>;
+            static_assert(N <= datapar::experimental::max_fixed_size<T>);
+
+            using type = datapar::experimental::fixed_size_simd<T, N>;
         };
 
         template <typename T, typename Abi>
         struct vector_pack_type<T, 0, Abi>
         {
             using abi_type = std::conditional_t<std::is_void_v<Abi>,
-                Vc::VectorAbi::Best<T>, Abi>;
+                datapar::experimental::native<T>, Abi>;
 
-            using type = Vc::Vector<T, abi_type>;
+            using type = std::simd::basic_vec<T, abi_type>;
         };
 
         template <typename T, typename Abi>
         struct vector_pack_type<T, 1, Abi>
         {
-            using type = Vc::Scalar::Vector<T>;
+            using type = T;
         };
     }    // namespace detail
 
@@ -51,33 +51,12 @@ namespace hpx::parallel::traits {
     {
     };
 
-    // don't wrap types twice
-    HPX_CXX_CORE_EXPORT template <typename T, std::size_t N, typename Abi1,
-        typename Abi2>
-    struct vector_pack_type<Vc::Vector<T, Abi1>, N, Abi2>
-    {
-        using type = Vc::Vector<T, Abi1>;
-    };
-
-    HPX_CXX_CORE_EXPORT template <typename T, std::size_t N1, typename V,
-        std::size_t W, std::size_t N2, typename Abi>
-    struct vector_pack_type<Vc::SimdArray<T, N1, V, W>, N2, Abi>
-    {
-        using type = Vc::SimdArray<T, N1, V, W>;
-    };
-
-    HPX_CXX_CORE_EXPORT template <typename T, std::size_t N, typename Abi>
-    struct vector_pack_type<Vc::Scalar::Vector<T>, N, Abi>
-    {
-        using type = Vc::Scalar::Vector<T>;
-    };
-
     ////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T>
+    template <typename T>
     struct vector_pack_mask_type<T,
-        std::enable_if_t<Vc::Traits::is_simd_vector<T>::value>>
+        std::enable_if_t<datapar::experimental::is_simd_v<T>>>
     {
-        using type = typename T::mask_type;
+        using type = T::mask_type;
     };
 }    // namespace hpx::parallel::traits
 

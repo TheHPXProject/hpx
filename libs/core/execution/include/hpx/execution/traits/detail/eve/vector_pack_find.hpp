@@ -23,7 +23,7 @@ namespace hpx::parallel::traits {
         auto tmp = eve::first_true(msk);
         if (tmp.has_value())
         {
-            return tmp.value();
+            return static_cast<int>(tmp.value());
         }
         return -1;
     }

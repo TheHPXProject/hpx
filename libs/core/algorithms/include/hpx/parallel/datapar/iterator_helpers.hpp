@@ -24,17 +24,50 @@
 #include <utility>
 
 ///////////////////////////////////////////////////////////////////////////////
+namespace hpx::parallel::detail {
+
+    // The value types the datapar backends put into packs: the arithmetic
+    // types except bool and long double (which not all backends support).
+    HPX_CXX_CORE_EXPORT template <typename T>
+    inline constexpr bool is_vectorizable_value_type_v =
+        std::is_arithmetic_v<T> && !std::is_same_v<std::remove_cv_t<T>, bool> &&
+        !std::is_same_v<std::remove_cv_t<T>, long double>;
+
+    // The value types that have packs: the vectorizable ones and tuples of
+    // them (the value types of zip_iterators).
+    HPX_CXX_CORE_EXPORT template <typename T>
+    struct has_vector_pack : std::bool_constant<is_vectorizable_value_type_v<T>>
+    {
+    };
+
+    template <typename... T>
+    struct has_vector_pack<hpx::tuple<T...>>
+      : std::bool_constant<(has_vector_pack<T>::value && ...)>
+    {
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename T>
+    inline constexpr bool has_vector_pack_v = has_vector_pack<T>::value;
+}    // namespace hpx::parallel::detail
+
+///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {
 
     ///////////////////////////////////////////////////////////////////////////
+    // The loops store a pack back only if the iterator's reference is an
+    // lvalue reference that can be assigned to (not to const). The reference
+    // of a zip_iterator qualifies if one of its elements does; the stores of
+    // zip_iterators skip the others (see datapar/zip_iterator.hpp).
     HPX_CXX_CORE_EXPORT template <typename T>
-    struct is_lvalue_ref : std::is_lvalue_reference<T>
+    struct is_lvalue_ref
+      : std::bool_constant<std::is_lvalue_reference_v<T> &&
+            !std::is_const_v<std::remove_reference_t<T>>>
     {
     };
 
     template <typename... Ts>
     struct is_lvalue_ref<hpx::tuple<Ts...>>
-      : hpx::util::all_of<std::is_lvalue_reference<Ts>...>
+      : std::disjunction<is_lvalue_ref<Ts>...>
     {
     };
 
@@ -70,6 +103,23 @@ namespace hpx::parallel::util::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // The native packs of both value types have the same size and alignment.
+    // The packs are formed only for value types that have them (see
+    // has_vector_pack; std::simd::vec<long double>, for one, is a disabled
+    // type without a size), the others take the scalar loops.
+    template <typename Value1, typename Value2>
+    struct datapar_packs_compatible
+    {
+        using pack1_type = traits::vector_pack_type_t<Value1>;
+        using pack2_type = traits::vector_pack_type_t<Value2>;
+
+        using type = std::integral_constant<bool,
+            traits::vector_pack_size_v<pack1_type> ==
+                    traits::vector_pack_size_v<pack2_type> &&
+                traits::vector_pack_alignment_v<pack1_type> ==
+                    traits::vector_pack_alignment_v<pack2_type>>;
+    };
+
     HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2>
     struct iterators_datapar_compatible_impl
     {
@@ -79,14 +129,11 @@ namespace hpx::parallel::util::detail {
         using value1_type = std::iterator_traits<iterator1_type>::value_type;
         using value2_type = std::iterator_traits<iterator2_type>::value_type;
 
-        using pack1_type = traits::vector_pack_type_t<value1_type>;
-        using pack2_type = traits::vector_pack_type_t<value2_type>;
-
-        using type = std::integral_constant<bool,
-            traits::vector_pack_size_v<pack1_type> ==
-                    traits::vector_pack_size_v<pack2_type> &&
-                traits::vector_pack_alignment_v<pack1_type> ==
-                    traits::vector_pack_alignment_v<pack2_type>>;
+        using type = std::conditional_t<
+            hpx::parallel::detail::has_vector_pack_v<value1_type> &&
+                hpx::parallel::detail::has_vector_pack_v<value2_type>,
+            datapar_packs_compatible<value1_type, value2_type>,
+            std::type_identity<std::false_type>>::type;
     };
 
     HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2>
@@ -102,7 +149,8 @@ namespace hpx::parallel::util::detail {
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Iter, typename Enable = void>
     struct iterator_datapar_compatible_impl
-      : std::is_arithmetic<typename std::iterator_traits<Iter>::value_type>
+      : std::bool_constant<hpx::parallel::detail::is_vectorizable_value_type_v<
+            typename std::iterator_traits<Iter>::value_type>>
     {
     };
 
@@ -111,16 +159,120 @@ namespace hpx::parallel::util::detail {
     {
     };
 
+    // (zip_iterators are handled below)
     template <typename Iter>
     struct iterator_datapar_compatible<Iter,
-        std::enable_if_t<std::random_access_iterator<Iter>>>
+        std::enable_if_t<std::random_access_iterator<Iter> &&
+            !hpx::traits::is_zip_iterator_v<Iter>>>
       : iterator_datapar_compatible_impl<std::decay_t<Iter>>::type
+    {
+    };
+
+    // The native packs of the value types of all iterators have the same
+    // number of lanes (the loops advance a zip_iterator by the lanes of the
+    // first pack).
+    template <typename Iter, typename... Iters>
+    struct datapar_same_lanes
+    {
+        template <typename It>
+        static constexpr std::size_t lanes = traits::vector_pack_size_v<
+            traits::vector_pack_type_t<std::iter_value_t<It>>>;
+
+        static constexpr bool value =
+            (true && ... && (lanes<Iters> == lanes<Iter>) );
+    };
+
+    // The datapar loops load a pack from each of the iterators of a
+    // zip_iterator (see datapar/zip_iterator.hpp). So a zip_iterator is
+    // datapar compatible if each of its iterators is, if they are contiguous
+    // (the loops can't assemble the tuple of packs of a zip_iterator element
+    // by element), and if their packs have the same number of lanes.
+    template <typename... Iter>
+    struct iterator_datapar_compatible<hpx::util::zip_iterator<Iter...>>
+      : std::conjunction<iterator_datapar_compatible<Iter>...,
+            hpx::traits::is_contiguous_iterator<Iter>...,
+            datapar_same_lanes<Iter...>>
     {
     };
 
     HPX_CXX_CORE_EXPORT template <typename Iter>
     inline constexpr bool iterator_datapar_compatible_v =
         iterator_datapar_compatible<Iter>::value;
+
+    // Iterators the datapar loops load whole packs from (aligned or
+    // unaligned): contiguous iterators, and zip_iterators of them. The loops
+    // assemble the packs of other iterators element by element.
+    HPX_CXX_CORE_EXPORT template <typename Iter>
+    struct iterator_datapar_loadable : hpx::traits::is_contiguous_iterator<Iter>
+    {
+    };
+
+    template <typename... Iter>
+    struct iterator_datapar_loadable<hpx::util::zip_iterator<Iter...>>
+      : std::conjunction<hpx::traits::is_contiguous_iterator<Iter>...>
+    {
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename Iter>
+    inline constexpr bool iterator_datapar_loadable_v =
+        iterator_datapar_loadable<Iter>::value;
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Makes a pack of the values gen(0), gen(1), ... (in this order): they go
+    // to an array, which is then loaded as a whole. That is cheaper than
+    // setting the lanes one by one (traits::set), and it avoids a code
+    // generation bug of MSVC 19.52 (/O2 with /arch:AVX2 or /arch:AVX512), which
+    // keeps only the last of the lanes EVE's wide::set sets one after the other.
+    HPX_CXX_CORE_EXPORT template <typename V, typename T, typename Gen>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr V make_vector_pack(Gen&& gen)
+    {
+        constexpr std::size_t size = traits::vector_pack_size_v<V>;
+
+        T values[size];
+        for (std::size_t e = 0; e != size; ++e)
+        {
+            values[e] = static_cast<T>(gen(e));
+        }
+
+        T const* data = &values[0];
+        return traits::vector_pack_load<V, T>::unaligned(data);
+    }
+
+    // Makes a pack of the values of the elements from it on, for iterators
+    // the loops can't load whole packs from: counting iterators (see
+    // hpx::traits::counting_iterator_traits) give the lane indices times the
+    // stride plus the first value, the others are read element by element.
+    HPX_CXX_CORE_EXPORT template <typename V, typename Iter>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr V make_vector_pack_from(
+        Iter const& it)
+    {
+        using value_type = std::iter_value_t<Iter>;
+
+        if constexpr (hpx::traits::is_counting_iterator_v<Iter>)
+        {
+            V const first(static_cast<value_type>(*it));
+            if constexpr (hpx::traits::counting_iterator_has_unit_stride_v<
+                              Iter>)
+            {
+                return traits::vector_pack_iota<V>() + first;
+            }
+            else
+            {
+                return traits::vector_pack_iota<V>() *
+                    V(hpx::traits::counting_iterator_stride(it)) +
+                    first;
+            }
+        }
+        else
+        {
+            Iter it1 = it;
+            return make_vector_pack<V, value_type>([&](std::size_t) {
+                value_type value = *it1;
+                ++it1;
+                return value;
+            });
+        }
+    }
 
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Iter, std::size_t N,
@@ -173,17 +325,35 @@ namespace hpx::parallel::util::detail {
             std::advance(it, traits::vector_pack_size_v<V>);
         }
 
+        // a pack from an iterator that is not pack aligned
+        template <typename F>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void callu(
+            F&& f, Iter& it)
+        {
+            V tmp(traits::vector_pack_load<V, value_type>::unaligned(it));
+            if constexpr (IsConst)
+            {
+                HPX_INVOKE(f, static_cast<V const*>(&tmp));
+            }
+            else
+            {
+                HPX_INVOKE(f, &tmp);
+                if constexpr (dereference_is_lvalue_ref_v<Iter>)
+                {
+                    traits::vector_pack_store<V, value_type>::unaligned(
+                        tmp, it);
+                }
+            }
+            std::advance(it, traits::vector_pack_size_v<V>);
+        }
+
         template <typename F>
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void calls(
             F&& f, Iter& it)
         {
             constexpr auto size = traits::vector_pack_size_v<V>;
 
-            Iter it1 = it;
-
-            V tmp;
-            for (std::size_t e = 0; e != size; (void) ++it1, ++e)
-                traits::set(tmp, e, *it1);
+            V tmp = make_vector_pack_from<V>(it);
 
             if constexpr (IsConst)
             {
@@ -225,12 +395,11 @@ namespace hpx::parallel::util::detail {
         template <typename F>
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void callv(F&& f, I& i)
         {
-            constexpr auto size = traits::vector_pack_size_v<V>;
-            V tmp;
-            for (std::size_t e = 0; e != size; ++e)
-                traits::set(tmp, e, static_cast<I>(i + e));
+            // the lane indices plus the broadcast first index: a constant
+            // and two instructions instead of setting each lane
+            V tmp = traits::vector_pack_iota<V>() + V(i);
             HPX_INVOKE(f, tmp);
-            i += size;
+            i += traits::vector_pack_size_v<V>;
         }
 
         template <typename F>
@@ -281,6 +450,20 @@ namespace hpx::parallel::util::detail {
             }
             return idx;
         }
+
+        // a pack from an iterator that is not pack aligned
+        template <typename Pred>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr int callu(
+            Pred&& pred, Iter& it)
+        {
+            V tmp(traits::vector_pack_load<V, value_type>::unaligned(it));
+            int const idx = HPX_INVOKE(pred, &tmp);
+            if constexpr (dereference_is_lvalue_ref_v<Iter>)
+            {
+                traits::vector_pack_store<V, value_type>::unaligned(tmp, it);
+            }
+            return idx;
+        }
     };
 
     ///////////////////////////////////////////////////////////////////////////
@@ -319,17 +502,27 @@ namespace hpx::parallel::util::detail {
             std::advance(it, traits::vector_pack_size_v<V>);
         }
 
+        // a pack from an iterator that is not pack aligned
+        template <typename F>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void callu(
+            F&& f, Iter& it)
+        {
+            V tmp(traits::vector_pack_load<V, value_type>::unaligned(it));
+            HPX_INVOKE(f, tmp);
+            if constexpr (dereference_is_lvalue_ref_v<Iter>)
+            {
+                traits::vector_pack_store<V, value_type>::unaligned(tmp, it);
+            }
+            std::advance(it, traits::vector_pack_size_v<V>);
+        }
+
         template <typename F>
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void calls(
             F&& f, Iter& it)
         {
             constexpr auto size = traits::vector_pack_size_v<V>;
 
-            Iter it1 = it;
-
-            V tmp;
-            for (std::size_t e = 0; e != size; (void) ++it1, ++e)
-                traits::set(tmp, e, *it1);
+            V tmp = make_vector_pack_from<V>(it);
 
             HPX_INVOKE(f, tmp);
 
@@ -346,7 +539,13 @@ namespace hpx::parallel::util::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename Iter, std::size_t N>
+    // The steps of loop_idx_n and const_loop_idx_n. Those of const_loop_idx_n
+    // (IsConst) pass the packs as const and don't store them back: the
+    // algorithms that only read the elements use them, so that parts of a
+    // partitioned call that share elements (adjacent_find, overlapping
+    // ranges) don't write to the same element concurrently.
+    HPX_CXX_CORE_EXPORT template <typename Iter, std::size_t N,
+        bool IsConst = false>
     struct datapar_loop_idx_step
     {
         using value_type = std::iterator_traits<Iter>::value_type;
@@ -359,10 +558,18 @@ namespace hpx::parallel::util::detail {
             F&& f, Iter& it, std::size_t base_idx)
         {
             V1 tmp(traits::vector_pack_load<V1, value_type>::unaligned(it));
-            HPX_INVOKE(f, tmp, base_idx);
-            if constexpr (dereference_is_lvalue_ref_v<Iter>)
+            if constexpr (IsConst)
             {
-                traits::vector_pack_store<V1, value_type>::unaligned(tmp, it);
+                HPX_INVOKE(f, static_cast<V1 const&>(tmp), base_idx);
+            }
+            else
+            {
+                HPX_INVOKE(f, tmp, base_idx);
+                if constexpr (dereference_is_lvalue_ref_v<Iter>)
+                {
+                    traits::vector_pack_store<V1, value_type>::unaligned(
+                        tmp, it);
+                }
             }
         }
 
@@ -371,10 +578,38 @@ namespace hpx::parallel::util::detail {
             F&& f, Iter& it, std::size_t base_idx)
         {
             V tmp(traits::vector_pack_load<V, value_type>::aligned(it));
-            HPX_INVOKE(f, tmp, base_idx);
-            if constexpr (dereference_is_lvalue_ref_v<Iter>)
+            if constexpr (IsConst)
             {
-                traits::vector_pack_store<V, value_type>::aligned(tmp, it);
+                HPX_INVOKE(f, static_cast<V const&>(tmp), base_idx);
+            }
+            else
+            {
+                HPX_INVOKE(f, tmp, base_idx);
+                if constexpr (dereference_is_lvalue_ref_v<Iter>)
+                {
+                    traits::vector_pack_store<V, value_type>::aligned(tmp, it);
+                }
+            }
+        }
+
+        // a pack from an iterator that is not pack aligned
+        template <typename F>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void callu(
+            F&& f, Iter& it, std::size_t base_idx)
+        {
+            V tmp(traits::vector_pack_load<V, value_type>::unaligned(it));
+            if constexpr (IsConst)
+            {
+                HPX_INVOKE(f, static_cast<V const&>(tmp), base_idx);
+            }
+            else
+            {
+                HPX_INVOKE(f, tmp, base_idx);
+                if constexpr (dereference_is_lvalue_ref_v<Iter>)
+                {
+                    traits::vector_pack_store<V, value_type>::unaligned(
+                        tmp, it);
+                }
             }
         }
     };
@@ -849,11 +1084,6 @@ namespace hpx::parallel::util::detail {
 }    // namespace hpx::parallel::util::detail
 
 namespace hpx::parallel::detail {
-
-    HPX_CXX_CORE_EXPORT template <typename T>
-    inline constexpr bool is_vectorizable_value_type_v =
-        std::is_arithmetic_v<T> && !std::is_same_v<std::remove_cv_t<T>, bool> &&
-        !std::is_same_v<std::remove_cv_t<T>, long double>;
 
     HPX_CXX_CORE_EXPORT template <typename Mask>
     inline constexpr bool has_mask_lane_access_v =

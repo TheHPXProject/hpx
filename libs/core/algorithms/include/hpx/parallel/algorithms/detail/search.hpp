@@ -55,7 +55,7 @@ namespace hpx::parallel::detail {
         {
             using reference = typename std::iterator_traits<Iter1>::reference;
             Iter1 curr = it;
-            util::loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
+            util::const_loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
                 [diff, count, s_first, &tok, &curr, op = HPX_FORWARD(Pred, op),
                     proj1 = HPX_FORWARD(Proj1, proj1),
                     proj2 = HPX_FORWARD(Proj2, proj2)](
@@ -105,7 +105,7 @@ namespace hpx::parallel::detail {
                 typename std::iterator_traits<Iter>::difference_type;
             using reference = typename std::iterator_traits<Iter>::reference;
             std::size_t idx = 0;
-            util::loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
+            util::const_loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
                 [max_start, count, it, &value_proj, &tok, &idx, &pred, &proj](
                     reference, std::size_t abs_idx) mutable -> void {
                     if (static_cast<difference_type>(abs_idx) >= max_start)

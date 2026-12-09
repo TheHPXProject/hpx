@@ -17,9 +17,10 @@
 #include <cstddef>
 #include <cstdint>
 
-// the std::experimental::simd based backends (std, emulation, SVE); Vc and EVE
-// map the packs to their own types
-#if defined(HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD)
+// the std::experimental::simd based backends (std, emulation, SVE) and the
+// C++26 std::simd backend; EVE maps the packs to its own types
+#if defined(HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD) ||                             \
+    defined(HPX_HAVE_DATAPAR_STD_SIMD)
 using hpx::parallel::traits::is_scalar_vector_pack_v;
 using hpx::parallel::traits::is_vector_pack_v;
 using hpx::parallel::traits::vector_pack_type_t;
@@ -42,8 +43,51 @@ static_assert(is_pack<float, 16>);
 static_assert(is_pack<std::uint8_t, 32>);
 #endif
 
+// vector_pack_iota gives the lane indices, for all backends
+template <typename V>
+void test_iota()
+{
+    using T = typename V::value_type;
+    constexpr std::size_t size = hpx::parallel::traits::vector_pack_size_v<V>;
+
+    V v = hpx::parallel::traits::vector_pack_iota<V>();
+    for (std::size_t e = 0; e != size; ++e)
+    {
+        HPX_TEST_EQ(hpx::parallel::traits::get(v, e), static_cast<T>(e));
+    }
+
+    // consecutive indices from 1000 (from 100 for 8 bit integers)
+    T const first = static_cast<T>(sizeof(T) == 1 ? 100 : 1000);
+    V w = hpx::parallel::traits::vector_pack_iota<V>() + V(first);
+    for (std::size_t e = 0; e != size; ++e)
+    {
+        HPX_TEST_EQ(
+            hpx::parallel::traits::get(w, e), static_cast<T>(first + e));
+    }
+}
+
+template <typename T>
+void test_iota_type()
+{
+    using hpx::parallel::traits::vector_pack_type_t;
+
+    test_iota<vector_pack_type_t<T>>();
+    test_iota<vector_pack_type_t<T, 4>>();
+    test_iota<vector_pack_type_t<T, 8>>();
+    test_iota<vector_pack_type_t<T, 16>>();
+}
+
 int hpx_main()
 {
+    test_iota_type<std::int8_t>();
+    test_iota_type<std::uint8_t>();
+    test_iota_type<std::int16_t>();
+    test_iota_type<std::int32_t>();
+    test_iota_type<std::uint32_t>();
+    test_iota_type<std::int64_t>();
+    test_iota_type<float>();
+    test_iota_type<double>();
+
     return hpx::local::finalize();
 }
 

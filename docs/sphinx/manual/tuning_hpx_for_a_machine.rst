@@ -347,8 +347,10 @@ The memory area (``--memory``)
 
 The memory area tunes the rates from which ``task_size_chunk_size`` derives
 the run time of an iteration that moves data (see :ref:`task_sizes`). It
-times a copy of half of a footprint to the other half on one core of an
-otherwise idle machine, for a footprint in each level of the caches (half of
+times a copy of half of a footprint to the other half, and a change of the
+whole footprint in place (each element read, incremented and written back),
+on one core of an otherwise idle machine, for a footprint in each level of
+the caches (half of
 the level, at most four times the level below) and one in memory (four times
 the largest cache), in child processes with one worker thread on the first
 processing unit, whose caches |hpx| takes. It writes:
@@ -370,6 +372,13 @@ processing unit, whose caches |hpx| takes. It writes:
     The rate of memory as well, the rate of all data where the two entries
     above are missing.
 
+``hpx.task_size_chunk_size.in_place_bytes_per_ns_l<level>`` and ``_memory``
+    The rates at which a core changes data in place, in the shared last level
+    and in memory, counted as for a copy (half of the bytes read and
+    written), for loops that write the elements they read. Such a loop skips
+    the read for ownership of a separate output, so in a shared cache and in
+    memory it is faster than a copy of the same footprint.
+
 A rate is the median of the child processes' rates, in whole bytes per
 nanosecond, from 1 up to 4096. The settings are written into
 ``hpx.task_size_chunk_size`` (:ref:`ini_hpx_task_size_chunk_size`). The area
@@ -380,7 +389,8 @@ by ``hpx_tune --check`` only.
 .. list-table:: The options of the memory area
 
    * * ``--memory-runs``
-     * The child processes that time the copies, one after the other (``3``
+     * The child processes that time the copies and the changes in place,
+       one after the other (``3``
        by default); the median of their rates is used.
 
 The check of the memory area starts a child process with the file and one
@@ -491,9 +501,25 @@ by placement and parcelport, is for information.
    * * ``--child-threads``
      * The worker threads per locality of a child (``4`` by default).
    * * ``--child-timeout``
-     * The seconds after which a child is stopped (``600`` by default, ``0``
-       for never), with the ``timeout`` command. Where it doesn't exist (and
-       on Windows) the children run without a time limit.
+     * The seconds after which a child and everything it started is stopped
+       (``600`` by default, ``0`` for never). On POSIX systems the child's
+       process group gets ``SIGTERM``, and ``SIGKILL`` if anything of it
+       still runs 10 seconds later, or as soon as the child's output has
+       ended and the child has exited; the child's output is then taken as
+       it is, even if a process that left the group still holds it open or
+       writes to it. The group is in the background of the tool's terminal:
+       a child reads ``/dev/null`` instead of the terminal and ignores
+       ``SIGTTOU``, so that reading or writing the terminal doesn't stop it
+       (``--child-timeout 0`` keeps the child in the tool's group, with the
+       tool's standard input). On Windows the job object the child runs in
+       is terminated, which ends everything the child started at once (a
+       child that can't be put into a job object, for instance because the
+       tool runs in a job that forbids it, fails); the tool then takes what
+       is in the pipe with a few more reads and the child's output as it is,
+       also if a process outside the job still holds the pipe open and more
+       output is still coming. What a child leaves running in its group or
+       job when it exits is stopped as well, so that it doesn't overlap the
+       next child.
    * * ``--hpxrun``
      * The ``hpxrun.py`` that starts the localities of a child. The default
        is the one of the build tree or of the installation.

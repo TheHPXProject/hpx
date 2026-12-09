@@ -13,8 +13,12 @@
 
 #include <hpx/config/export_definitions.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
 #include <source_location>
+#endif
 
 namespace hpx {
 

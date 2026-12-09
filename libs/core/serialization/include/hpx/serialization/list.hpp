@@ -13,7 +13,9 @@
 #include <hpx/serialization/serialize.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <list>
+#endif
 
 namespace hpx::serialization {
 

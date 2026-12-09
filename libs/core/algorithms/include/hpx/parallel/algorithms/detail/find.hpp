@@ -45,8 +45,8 @@ namespace hpx::parallel::detail {
             FwdIter part_begin, std::size_t part_count, Token& tok,
             T const& val, Proj&& proj)
         {
-            util::loop_idx_n<ExPolicy>(base_idx, part_begin, part_count, tok,
-                [&val, &proj, &tok](auto&& v, std::size_t i) -> void {
+            util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
+                tok, [&val, &proj, &tok](auto&& v, std::size_t i) -> void {
                     if (HPX_INVOKE(proj, v) == val)
                     {
                         tok.cancel(i);
@@ -113,8 +113,8 @@ namespace hpx::parallel::detail {
             FwdIter part_begin, std::size_t part_count, Token& tok, F&& f,
             Proj&& proj)
         {
-            util::loop_idx_n<ExPolicy>(base_idx, part_begin, part_count, tok,
-                [&f, &proj, &tok](auto&& v, std::size_t i) -> void {
+            util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
+                tok, [&f, &proj, &tok](auto&& v, std::size_t i) -> void {
                     if (HPX_INVOKE(f, HPX_INVOKE(proj, v)))
                     {
                         tok.cancel(i);
@@ -191,8 +191,8 @@ namespace hpx::parallel::detail {
             FwdIter part_begin, std::size_t part_count, Token& tok, F&& f,
             Proj&& proj)
         {
-            util::loop_idx_n<ExPolicy>(base_idx, part_begin, part_count, tok,
-                [&f, &proj, &tok](auto&& v, std::size_t i) -> void {
+            util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
+                tok, [&f, &proj, &tok](auto&& v, std::size_t i) -> void {
                     if (!HPX_INVOKE(f, HPX_INVOKE(proj, v)))
                     {
                         tok.cancel(i);
@@ -314,7 +314,7 @@ namespace hpx::parallel::detail {
             // an iterator in step with it to walk the rest of the candidate
             // match
             Iter1 curr = it;
-            util::loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
+            util::const_loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
                 [=, &tok, &curr, &op, &proj1, &proj2](
                     reference t, std::size_t i) -> void {
                     ++curr;
@@ -422,7 +422,7 @@ namespace hpx::parallel::detail {
                 HPX_FORWARD(Pred, op), HPX_FORWARD(Proj1, proj1),
                 HPX_FORWARD(Proj2, proj2));
 
-            util::loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
+            util::const_loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
                 [cmp = HPX_MOVE(cmp), s_first, s_last, &tok](
                     auto v, std::size_t i) mutable -> void {
                     for (FwdIter2 iter = s_first; iter != s_last; ++iter)
@@ -514,8 +514,8 @@ namespace hpx::parallel::detail {
             FwdIter part_begin, std::size_t part_count, Token& tok,
             T const& val, Proj&& proj)
         {
-            util::loop_idx_n<ExPolicy>(base_idx, part_begin, part_count, tok,
-                [&val, &proj, &tok](auto&& v, std::size_t i) -> void {
+            util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
+                tok, [&val, &proj, &tok](auto&& v, std::size_t i) -> void {
                     if (HPX_INVOKE(proj, v) == val)
                     {
                         tok.cancel(i);
@@ -594,8 +594,8 @@ namespace hpx::parallel::detail {
             FwdIter part_begin, std::size_t part_count, Token& tok, F&& f,
             Proj&& proj)
         {
-            util::loop_idx_n<ExPolicy>(base_idx, part_begin, part_count, tok,
-                [&f, &proj, &tok](auto&& v, std::size_t i) -> void {
+            util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
+                tok, [&f, &proj, &tok](auto&& v, std::size_t i) -> void {
                     if (HPX_INVOKE(f, HPX_INVOKE(proj, v)))
                     {
                         tok.cancel(i);
@@ -673,8 +673,8 @@ namespace hpx::parallel::detail {
             FwdIter part_begin, std::size_t part_count, Token& tok, F&& f,
             Proj&& proj)
         {
-            util::loop_idx_n<ExPolicy>(base_idx, part_begin, part_count, tok,
-                [&f, &proj, &tok](auto&& v, std::size_t i) -> void {
+            util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
+                tok, [&f, &proj, &tok](auto&& v, std::size_t i) -> void {
                     if (!HPX_INVOKE(f, HPX_INVOKE(proj, v)))
                     {
                         tok.cancel(i);

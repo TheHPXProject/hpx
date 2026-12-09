@@ -169,6 +169,7 @@ namespace hpx {
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
+#include <hpx/parallel/util/partitioner.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -183,17 +184,34 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
-        HPX_CXX_CORE_EXPORT template <typename T>
-        struct fill_iteration
-        {
-            std::decay_t<T const&> val_;
 
-            template <typename U>
-            HPX_HOST_DEVICE void operator()(U&& u) const
-            {
-                u = val_;
-            }
-        };
+        // The parallel fill and fill_n store each part as the sequential
+        // fill_n does: with memset where possible (see sequential_fill_n), a
+        // datapar kernel for the vectorpack policies and, with
+        // hpx/datapar.hpp, for the others where it gives the same result
+        // (see datapar/fill.hpp). The size of an element follows from whether
+        // memset stores the value (see get_fill_task_size), as that of copy
+        // from whether memmove copies the elements; copy knows that from the
+        // types, fill only from the value, at run time.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+            typename T>
+        decltype(auto) parallel_fill_n(
+            ExPolicy&& policy, Iter first, std::size_t count, T const& val)
+        {
+            fill_n_iteration<std::decay_t<ExPolicy>, T> f1{val};
+
+            return util::partitioner<ExPolicy, Iter>::call(
+                HPX_FORWARD(ExPolicy, policy), first, count,
+                hpx::threads::detail::with_task_size(HPX_MOVE(f1),
+                    util::detail::get_fill_task_size<Iter>(
+                        count != 0 && fill_memset_byte<Iter>(val) >= 0)),
+                // (called without arguments where the executor's bulk
+                // execution returns nothing, as the fork-join executors')
+                [first, count](auto&&...) mutable -> Iter {
+                    std::advance(first, count);
+                    return first;
+                });
+        }
 
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct fill : public algorithm<fill<Iter>, Iter>
@@ -206,10 +224,9 @@ namespace hpx::parallel {
             template <typename ExPolicy, typename InIter, typename Sent,
                 typename T>
             HPX_HOST_DEVICE static constexpr InIter sequential(
-                ExPolicy&& policy, InIter first, Sent last, T const& val)
+                ExPolicy&&, InIter first, Sent last, T const& val)
             {
-                return detail::sequential_fill(
-                    HPX_FORWARD(ExPolicy, policy), first, last, val);
+                return detail::sequential_fill<ExPolicy>(first, last, val);
             }
 
             template <typename ExPolicy, typename FwdIter, typename Sent,
@@ -229,11 +246,9 @@ namespace hpx::parallel {
                     }
                 }
 
-                return for_each_n<FwdIter>().call(HPX_FORWARD(ExPolicy, policy),
-                    first, detail::distance(first, last),
-                    hpx::threads::detail::with_task_size(fill_iteration<T>{val},
-                        util::detail::element_access_size<1, FwdIter>()),
-                    hpx::identity_v);
+                return parallel_fill_n(HPX_FORWARD(ExPolicy, policy), first,
+                    static_cast<std::size_t>(detail::distance(first, last)),
+                    val);
             }
         };
         /// \endcond
@@ -253,23 +268,18 @@ namespace hpx::parallel {
             }
 
             template <typename ExPolicy, typename InIter, typename T>
-            static constexpr InIter sequential(ExPolicy&& policy, InIter first,
-                std::size_t count, T const& val)
+            static constexpr InIter sequential(
+                ExPolicy&&, InIter first, std::size_t count, T const& val)
             {
-                return detail::sequential_fill_n(
-                    HPX_FORWARD(ExPolicy, policy), first, count, val);
+                return detail::sequential_fill_n<ExPolicy>(first, count, val);
             }
 
             template <typename ExPolicy, typename FwdIter_, typename T>
             static decltype(auto) parallel(ExPolicy&& policy, FwdIter_ first,
                 std::size_t count, T const& val)
             {
-                return for_each_n<FwdIter_>().call(
-                    HPX_FORWARD(ExPolicy, policy), first, count,
-                    hpx::threads::detail::with_task_size(
-                        [val](auto&& v) -> void { v = val; },
-                        util::detail::element_access_size<1, FwdIter_>()),
-                    hpx::identity_v);
+                return parallel_fill_n(
+                    HPX_FORWARD(ExPolicy, policy), first, count, val);
             }
         };
         /// \endcond

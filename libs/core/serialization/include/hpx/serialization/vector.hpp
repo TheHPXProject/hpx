@@ -19,8 +19,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <vector>
+#endif
 
 namespace hpx::serialization {
 
