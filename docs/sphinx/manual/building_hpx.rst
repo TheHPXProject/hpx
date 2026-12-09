@@ -209,9 +209,11 @@ used CMake options.
    ``par`` and their unsequenced variants) when the vectorized code applies to the call, for
    instance ``hpx::equal`` and ``hpx::mismatch`` on contiguous ranges of arithmetic values (not
    with ``EMULATE``, see below).
-   Possible values are ``STD_EXPERIMENTAL_SIMD`` (``<experimental/simd>``
-   from libstdc++), ``EVE``, ``SVE``, ``EMULATE`` and ``NONE`` (the default, no
-   data-parallel support).
+   Possible values are ``STD_SIMD`` (the C++26 ``std::simd`` of ``<simd>``, so far only in
+   libstdc++ 16 and later, on x86), ``STD_EXPERIMENTAL_SIMD`` (``<experimental/simd>`` from
+   libstdc++), ``EVE``, ``SVE``, ``EMULATE`` and ``NONE`` (no data-parallel support). The default
+   is ``STD_SIMD`` if :option:`HPX_WITH_CXX_STANDARD` is 26 or later and the standard library has
+   ``<simd>``, ``NONE`` otherwise.
 
    ``EMULATE`` uses |hpx|'s own emulation of ``std::experimental::simd`` and is meant for platforms
    without a vectorization library, for instance MSVC, mainly to build and test the data-parallel

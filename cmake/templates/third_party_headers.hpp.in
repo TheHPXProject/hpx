@@ -109,4 +109,7 @@
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
 #include <experimental/simd>
 #endif
+#if defined(HPX_HAVE_DATAPAR_STD_SIMD)
+#include <simd>
+#endif
 #endif
