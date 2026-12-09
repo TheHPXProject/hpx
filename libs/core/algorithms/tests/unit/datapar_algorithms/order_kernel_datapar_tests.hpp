@@ -76,6 +76,35 @@ static_assert(detail::datapar_order_applies_zip_v<seq_policy,
 static_assert(detail::datapar_lexicographical_compare_applies<
     hpx::util::zip_iterator<int*, int*>, std::less<int>, hpx::identity,
     hpx::identity>::value);
+
+// with the packs of the number of lanes the policy asks for: a predicate that
+// takes the native packs only isn't called with others (SVE gives the native
+// pack for any requested number)
+namespace order_kernel_tests {
+    struct native_less
+    {
+        using pack = hpx::parallel::traits::vector_pack_type_t<int>;
+
+        bool operator()(int lhs, int rhs) const
+        {
+            return lhs < rhs;
+        }
+
+        auto operator()(pack const& lhs, pack const& rhs) const
+        {
+            return lhs < rhs;
+        }
+    };
+}    // namespace order_kernel_tests
+
+static_assert(std::is_same_v<hpx::parallel::traits::vector_pack_type_t<int>,
+                  hpx::parallel::traits::vector_pack_type_t<int, 2>> ||
+    !detail::datapar_lexicographical_compare_applies<
+        hpx::util::zip_iterator<int*, int*>, order_kernel_tests::native_less,
+        hpx::identity, hpx::identity, 2>::value);
+static_assert(detail::datapar_lexicographical_compare_applies<
+    hpx::util::zip_iterator<int*, int*>, std::less<int>, hpx::identity,
+    hpx::identity, 2>::value);
 #elif defined(HPX_HAVE_DATAPAR_EMULATION)
 // the emulation runs each pack operation as a loop over the lanes, slower
 // than the scalar algorithm
