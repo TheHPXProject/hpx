@@ -23,7 +23,7 @@ function(hpx_perform_cxx_feature_tests)
     hpx_check_for_cxx11_atomic_init_flag(
       DEFINITIONS HPX_HAVE_CXX11_ATOMIC_FLAG_INIT
     )
-    if(NOT HPX_WITH_CXX11_ATOMIC_FLAG_INIT)
+    if(NOT HPX_WITH_CXX11_ATOMIC_INIT_FLAG)
       set(atomics_additional_flags)
     endif()
   else()
