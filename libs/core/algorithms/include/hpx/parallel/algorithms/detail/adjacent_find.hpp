@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/loop.hpp>
 
@@ -60,15 +61,16 @@ namespace hpx::parallel::detail {
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_adjacent_find_t<ExPolicy>
-        sequential_adjacent_find = sequential_adjacent_find_t<ExPolicy>{};
+    inline constexpr sequential_adjacent_find_t<policy_kind_t<ExPolicy>>
+        sequential_adjacent_find =
+            sequential_adjacent_find_t<policy_kind_t<ExPolicy>>{};
 #else
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
         typename Sent_, typename PredProj>
     HPX_HOST_DEVICE HPX_FORCEINLINE InIter sequential_adjacent_find(
         InIter first, Sent_ last, PredProj&& pred_projected)
     {
-        return sequential_adjacent_find_t<ExPolicy>{}(
+        return sequential_adjacent_find_t<policy_kind_t<ExPolicy>>{}(
             first, last, HPX_FORWARD(PredProj, pred_projected));
     }
 
@@ -78,8 +80,8 @@ namespace hpx::parallel::detail {
         std::size_t base_idx, ZipIter part_begin, std::size_t part_count,
         Token& tok, PredProj&& pred_projected)
     {
-        return sequential_adjacent_find_t<ExPolicy>{}(base_idx, part_begin,
-            part_count, tok, HPX_FORWARD(PredProj, pred_projected));
+        return sequential_adjacent_find_t<policy_kind_t<ExPolicy>>{}(base_idx,
+            part_begin, part_count, tok, HPX_FORWARD(PredProj, pred_projected));
     }
 #endif
 
