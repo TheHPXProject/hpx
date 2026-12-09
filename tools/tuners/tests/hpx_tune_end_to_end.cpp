@@ -529,7 +529,8 @@ namespace {
     // entries
     void check_continuation_costs()
     {
-        auto const check = [](auto const& exec, std::string const& executor) {
+        auto const check_cost = [](auto const& exec,
+                                    std::string const& executor) {
             HPX_TEST_EQ_MSG(
                 static_cast<std::int64_t>(
                     ex::get_chunking_costs(exec).continuation_cost.count()),
@@ -537,16 +538,16 @@ namespace {
                     config_cost("continuation_cost_ns", executor), executor),
                 executor.c_str());
         };
-        check(hpx::execution::parallel_executor(), "parallel");
+        check_cost(hpx::execution::parallel_executor(), "parallel");
         {
             ex::fork_join_executor const exec;
-            check(exec, "fork_join");
+            check_cost(exec, "fork_join");
         }
         {
             ex::suspending_fork_join_executor const exec;
-            check(exec, "suspending_fork_join");
+            check_cost(exec, "suspending_fork_join");
         }
-        check(
+        check_cost(
             ex::shared_suspending_fork_join_executor(), "suspending_fork_join");
     }
 

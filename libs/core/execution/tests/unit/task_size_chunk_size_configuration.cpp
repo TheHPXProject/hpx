@@ -534,8 +534,8 @@ int main(int argc, char* argv[])
             "hpx.task_size_chunk_size.parallel.continuation_cost_ns!=30000",
             "hpx.task_size_chunk_size.fork_join.2.continuation_cost_ns!=8000",
             "hpx.task_size_chunk_size.fork_join.continuation_cost_ns!=-1",
-            "hpx.task_size_chunk_size.suspending_fork_join.2."
-            "continuation_cost_ns!=40000"};
+            std::string("hpx.task_size_chunk_size.suspending_fork_join.2.") +
+                "continuation_cost_ns!=40000"};
 
         HPX_TEST_EQ_MSG(
             hpx::local::init(hpx_main_executor_costs, argc, argv, init_args), 0,
