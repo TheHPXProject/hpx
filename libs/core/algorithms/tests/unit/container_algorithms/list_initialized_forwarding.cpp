@@ -68,6 +68,19 @@ namespace test {
     }
 
     template <typename ExPolicy>
+    int hpx_invoke(hpx::ranges::remove_t, ExPolicy&&, my_range&, int const&)
+    {
+        return 1007;
+    }
+
+    template <typename ExPolicy>
+    int hpx_invoke(
+        hpx::ranges::remove_t, ExPolicy&&, my_range&, int const&, lvalue_proj&)
+    {
+        return 1008;
+    }
+
+    template <typename ExPolicy>
     int hpx_invoke(
         hpx::ranges::remove_copy_t, ExPolicy&&, my_range&, int*, int const&)
     {
@@ -93,11 +106,13 @@ void test_list_initialized_forwarding()
     // no projection
     HPX_TEST_EQ(hpx::ranges::count(par, r, {2}), 1001);
     HPX_TEST_EQ(hpx::ranges::contains(par, r, {2}), 1003);
+    HPX_TEST_EQ(hpx::ranges::remove(par, r, {2}), 1007);
     HPX_TEST_EQ(hpx::ranges::remove_copy(par, r, out, {2}), 1005);
 
     // a projection that is an lvalue
     HPX_TEST_EQ(hpx::ranges::count(par, r, {2}, p), 1002);
     HPX_TEST_EQ(hpx::ranges::contains(par, r, {2}, p), 1004);
+    HPX_TEST_EQ(hpx::ranges::remove(par, r, {2}, p), 1008);
     HPX_TEST_EQ(hpx::ranges::remove_copy(par, r, out, {2}, p), 1006);
 
     // the same with a value that is not list-initialized
@@ -116,6 +131,9 @@ void test_list_initialized_default_projection()
     HPX_TEST_EQ(hpx::ranges::count(par, v, {2}, {}), std::ptrdiff_t(2));
     HPX_TEST(hpx::ranges::contains(par, v, {2}, {}));
     HPX_TEST(hpx::ranges::contains(par, v.begin(), v.end(), {2}, {}));
+    std::vector<int> w{1, 2, 2, 3};
+    auto removed = hpx::ranges::remove(par, w, {2}, {});
+    HPX_TEST(removed.begin() == w.begin() + 2);
     auto res = hpx::ranges::remove_copy(par, v, out.begin(), {2}, {});
     HPX_TEST(res.out == out.begin() + 2);
 }
