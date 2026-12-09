@@ -164,6 +164,11 @@ namespace hpx::execution::experimental {
             hpx::spinlock exception_mutex_;
             std::exception_ptr exception_;
 
+            // Set while a region runs (see bulk_sync_execute and
+            // sync_invoke_helper). The states of the threads don't tell: the
+            // main thread is idle again while the others finish their part.
+            std::atomic<bool> region_running_ = false;
+
             threads::thread_priority main_priority_ =
                 threads::thread_priority::default_;
 
@@ -1082,6 +1087,18 @@ namespace hpx::execution::experimental {
                         "fork_join_executor being used in nested ways?");
                 }
 
+                if (bool expected = false;
+                    !region_running_.compare_exchange_strong(
+                        expected, true, std::memory_order_acq_rel))
+                {
+                    HPX_THROW_EXCEPTION(error::bad_request, "bulk_sync_execute",
+                        "unexpected state, is this instance of "
+                        "fork_join_executor being used in nested ways?");
+                }
+                auto const region_done = hpx::experimental::scope_exit([this] {
+                    region_running_.store(false, std::memory_order_release);
+                });
+
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
                 hpx::scoped_annotation annotate(
                     generate_annotation(hpx::get_worker_thread_num(),
@@ -1200,18 +1217,38 @@ namespace hpx::execution::experimental {
             void sync_invoke_helper(FunctionPack& function_pack,
                 std::size_t first, std::size_t size)
             {
-                // A single function runs on the calling thread if that runs
-                // on one of the executor's PUs: there is nothing to share
-                // out. This doesn't use the region data, so it works on a
-                // worker thread of a running region as well, for instance
-                // for a continuation (see post) of a future the region makes
-                // ready.
-                if (size == 1 && calling_thread_participates(pool_, pu_mask_))
-                {
+                // A single function runs as a region of its own on one of the
+                // worker threads. If a region runs already, i.e. this is called
+                // from inside one (for instance for a continuation, see post,
+                // of a future the region makes ready), or the executor has no
+                // worker thread besides the calling one, it runs on the
+                // calling thread instead if that runs on one of the executor's
+                // PUs: that doesn't use the region data.
+                bool const run_inline_if_busy =
+                    size == 1 && calling_thread_participates(pool_, pu_mask_);
+                auto const run_inline = [&] {
                     hpx::visit([](auto&& f) { f(); },
                         hpx::detail::runtime_get(function_pack, first));
-                    return;
+                };
+
+                if (bool expected = false;
+                    !region_running_.compare_exchange_strong(
+                        expected, true, std::memory_order_acq_rel))
+                {
+                    if (run_inline_if_busy)
+                    {
+                        run_inline();
+                        return;
+                    }
+
+                    HPX_THROW_EXCEPTION(error::bad_request,
+                        "sync_invoke_helper",
+                        "unexpected state, is this instance of "
+                        "fork_join_executor being used in nested ways?");
                 }
+                auto const region_done = hpx::experimental::scope_exit([this] {
+                    region_running_.store(false, std::memory_order_release);
+                });
 
                 // protect against nested use of this executor instance
                 if (region_data_[main_thread_].data_.state_.load(
@@ -1251,6 +1288,12 @@ namespace hpx::execution::experimental {
                 if (worker_thread == static_cast<std::size_t>(-1))
                 {
                     delete sync_with_main_thread;
+
+                    if (run_inline_if_busy)
+                    {
+                        run_inline();
+                        return;
+                    }
 
                     HPX_THROW_EXCEPTION(error::bad_request,
                         "sync_invoke_helper",
@@ -1351,8 +1394,9 @@ namespace hpx::execution::experimental {
                 HPX_FORWARD(F, f), HPX_FORWARD(Fs, fs)...);
         }
 
-        // Single tasks run through sync_invoke and async_invoke, i.e. on the
-        // calling thread if that runs on one of the executor's PUs (see
+        // Single tasks run through sync_invoke and async_invoke, i.e. as a
+        // region on one of the worker threads, or on the calling thread if a
+        // region runs already and that thread runs on one of its PUs (see
         // sync_invoke_helper). Only functions returning void are supported.
         // The bound function is called once, as an rvalue, so that it can
         // pass move-only arguments (futures) on.

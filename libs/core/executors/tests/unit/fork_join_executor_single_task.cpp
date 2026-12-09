@@ -67,14 +67,14 @@ void test_then_execute(Executor& exec)
         HPX_TEST_EQ(result.load(), 6);
     }
 
-    // predecessor made ready later by another task
+    // predecessor made ready later by a single task on the executor
     {
         std::atomic<int> result(0);
         hpx::promise<int> p;
         hpx::future<void> g = ex::then_execute(
             exec, [&](hpx::future<int>&& v) { result = v.get() * 2; },
             p.get_future());
-        hpx::future<void> setter = hpx::async([&p] { p.set_value(21); });
+        hpx::future<void> setter = hpx::async(exec, [&p] { p.set_value(21); });
         g.get();
         setter.get();
         HPX_TEST_EQ(result.load(), 42);
@@ -195,7 +195,7 @@ void test_dataflow(Executor& exec)
         HPX_TEST_EQ(result.load(), 42);
     }
 
-    // predecessors made ready later by other tasks
+    // predecessors made ready later by single tasks on the executor
     {
         std::atomic<int> result(0);
         hpx::promise<int> p1, p2;
@@ -205,8 +205,8 @@ void test_dataflow(Executor& exec)
                 result = x.get() + y.get();
             },
             p1.get_future(), p2.get_future());
-        hpx::future<void> s1 = hpx::async([&p1] { p1.set_value(40); });
-        hpx::future<void> s2 = hpx::async([&p2] { p2.set_value(2); });
+        hpx::future<void> s1 = hpx::async(exec, [&p1] { p1.set_value(40); });
+        hpx::future<void> s2 = hpx::async(exec, [&p2] { p2.set_value(2); });
         r.get();
         s1.get();
         s2.get();
@@ -333,6 +333,29 @@ void test_single_task_in_region(Executor& exec)
     HPX_TEST_EQ(sum.load(), std::size_t(28) + num_indices);
 }
 
+// A single task started outside of a region runs as a region of its own on
+// one of the executor's worker threads, not on the calling thread (if the
+// executor has more than one).
+void test_single_task_region(fork_join_executor& exec)
+{
+    if (hpx::get_num_worker_threads() < 2)
+    {
+        return;
+    }
+
+    std::size_t const caller = hpx::get_worker_thread_num();
+
+    std::size_t worker = caller;
+    ex::sync_execute(exec, [&] { worker = hpx::get_worker_thread_num(); });
+    HPX_TEST_NEQ(worker, caller);
+
+    worker = caller;
+    ex::async_execute(exec, [&] {
+        worker = hpx::get_worker_thread_num();
+    }).get();
+    HPX_TEST_NEQ(worker, caller);
+}
+
 // The arguments are bound by value and passed on as rvalues, unless they are
 // wrapped in std::ref.
 void test_bound_arguments(fork_join_executor& exec)
@@ -371,6 +394,7 @@ int hpx_main()
     {
         fork_join_executor exec;
         test_executor(exec, true);
+        test_single_task_region(exec);
         test_bound_arguments(exec);
     }
 
@@ -379,6 +403,7 @@ int hpx_main()
             hpx::threads::thread_stacksize::small_,
             fork_join_executor::loop_schedule::static_);
         test_executor(exec, true);
+        test_single_task_region(exec);
     }
 
     {
