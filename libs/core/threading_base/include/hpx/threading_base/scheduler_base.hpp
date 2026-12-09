@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -129,6 +130,153 @@ namespace hpx::threads::policies {
             return (std::min) (steal_staged_threshold_, late_threshold);
         }
 
+        /// The number of backoff steps the idle callback keeps the empty
+        /// rounds of the scheduling loop for (see idle_round_limit); later
+        /// steps use the last.
+        static constexpr std::size_t idle_round_steps = 11;
+
+        /// The number of rounds of the scheduling loop before fast idle mode
+        /// was tied to the backoff steps: max_idle_loop_count / 1024 was
+        /// added to the count of every empty round.
+        [[nodiscard]] static constexpr std::int64_t fast_idle_round_cap(
+            std::int64_t const max) noexcept
+        {
+            return max / (1 + max / 1024);
+        }
+
+        /// How far the given worker, idle for the given number of empty
+        /// rounds of its scheduling loop, has got towards the thresholds
+        /// derived from hpx.max_idle_loop_count
+        /// (hpx.thread_queue.idle_loop_count_steal_staged, half of
+        /// hpx.max_idle_loop_count), in their units. In normal mode that is
+        /// the number of rounds. In fast idle mode a round used to add
+        /// 1 + max_idle_loop_count / 1024 to the count, and the count
+        /// restarted before every backoff step after about 1024 rounds, so
+        /// that a worker passed the thresholds in the first part of the rounds
+        /// before every step. With a scale the rounds before a step last
+        /// about as long as the step (see idle_round_limit), only a few
+        /// before the first steps, so the progress is measured by the backoff
+        /// instead: the rounds scaled as before until the worker takes its
+        /// first step, and past every threshold once it has backed off.
+        [[nodiscard]] std::int64_t idle_loop_progress(
+            std::size_t num_thread, std::int64_t const rounds) const noexcept
+        {
+            if (!has_scheduler_mode(
+                    policies::scheduler_mode::fast_idle_mode, num_thread))
+            {
+                return rounds;
+            }
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            if (wait_count_data_[num_thread].data_.wait_count.load(
+                    std::memory_order_relaxed) != 0)
+            {
+                return max_idle_loop_count_;
+            }
+#endif
+            return rounds * (1 + max_idle_loop_count_ / 1024);
+        }
+
+        /// The number of consecutive empty rounds of the scheduling loop
+        /// after which the given worker takes its next backoff step (calls
+        /// the idle callback). In normal mode that is the given max
+        /// (hpx.max_idle_loop_count). In fast idle mode it is
+        /// fast_idle_round_cap(max) before every step, unless a scale is set
+        /// (hpx.idle_backoff_rounds_scale, which a tuner may change; 0 by
+        /// default, and always for the schedulers without a tuner): then the
+        /// rounds before a step last about as long as the step itself, its
+        /// nominal period (1, 2, 4 ... us, at most hpx.max_idle_backoff_time)
+        /// times the scale. Either way they last at most
+        /// hpx.fast_idle_cap_time if that is set, in rounds of the worker at
+        /// the rate it measured over its last run of rounds (see
+        /// set_idle_rounds_rate); at least 1 and at most
+        /// fast_idle_round_cap(max), which is also the limit until the worker
+        /// has measured its rate. Called in every empty round.
+        [[nodiscard]] std::int64_t idle_round_limit(
+            std::size_t num_thread, std::int64_t const max) const noexcept
+        {
+            if (!has_scheduler_mode(
+                    policies::scheduler_mode::fast_idle_mode, num_thread))
+            {
+                return max;
+            }
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            auto const& data = wait_count_data_[num_thread].data_;
+            std::uint32_t const count =
+                data.wait_count.load(std::memory_order_relaxed);
+            std::int32_t const limit = data.round_limits[(std::min) (count,
+                static_cast<std::uint32_t>(idle_round_steps - 1))];
+            if (limit != 0)
+            {
+                return limit;
+            }
+#endif
+            return fast_idle_round_cap(max);
+        }
+
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+        /// The backoff steps the given worker took since it last found work.
+        [[nodiscard]] std::uint32_t idle_backoff_count(
+            std::size_t const num_thread) const noexcept
+        {
+            return wait_count_data_[num_thread].data_.wait_count.load(
+                std::memory_order_relaxed);
+        }
+
+        /// Whether fast idle mode was switched on for any worker (by
+        /// set_scheduler_mode, add_scheduler_mode or
+        /// add_remove_scheduler_mode) since the given worker last asked: an
+        /// idle period that ends after that may have begun in normal mode.
+        /// Called by the worker itself only.
+        [[nodiscard]] bool fast_idle_mode_entered(
+            std::size_t const num_thread) const noexcept
+        {
+            auto& seen = wait_count_data_[num_thread].data_.fast_idle_entries;
+            std::uint32_t const entries =
+                fast_idle_entries_.load(std::memory_order_acquire);
+            if (entries == seen)
+            {
+                return false;
+            }
+            seen = entries;
+            return true;
+        }
+#endif
+
+        /// The cap of the rounds before a step in fast idle mode in
+        /// microseconds, 0 for none (hpx.fast_idle_cap_time); set by the
+        /// pool before its workers start.
+        void set_fast_idle_cap_time([[maybe_unused]] double const cap) noexcept
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            fast_idle_cap_time_ = cap;
+#endif
+        }
+
+        /// Fast idle mode: the rate of the given worker's empty rounds in
+        /// rounds per microsecond, measured by its scheduling loop over its
+        /// last run of rounds between two backoff steps. Its round limits
+        /// follow at its next step (see idle_round_limit). Called by the
+        /// worker itself only.
+        void set_idle_rounds_rate([[maybe_unused]] std::size_t const num_thread,
+            [[maybe_unused]] double const rounds_per_us) noexcept
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            wait_count_data_[num_thread].data_.rounds_per_us = rounds_per_us;
+#endif
+        }
+
+        /// Called by the scheduling loop when the given worker got work after
+        /// rounds empty rounds (0 if right after a backoff step). Nothing
+        /// here; a scheduler that counts for a tuner counts it.
+        ///
+        /// The loop calls it on the worker, each time it got a thread to
+        /// run, before it resets the worker's idle backoff: the backoff
+        /// count still says how many steps the idle period took, and rounds
+        /// how many empty rounds since the last step. Not virtual: the loop
+        /// is a template on the scheduler type, so a scheduler hides this
+        /// with its own, and the default schedulers pay nothing.
+        void on_found_work(std::size_t, std::int64_t) const noexcept {}
+
         std::size_t global_to_local_thread_index(std::size_t n) const
         {
             return n - parent_pool_->get_thread_offset();
@@ -152,8 +300,8 @@ namespace hpx::threads::policies {
         /// own (see local_priority_queue_scheduler): if Rules::tunes_idle,
         /// rules 6 to 8 come from rules, otherwise from idle_step_for and
         /// free_pass_after_wake, as in idle_callback. Defined in
-        /// detail/idle_callback.hpp, instantiated for fixed_scheduling_rules
-        /// in scheduler_base.cpp and for tuned_scheduling_rules in
+        /// detail/idle_callback.hpp, instantiated for fixed_scheduling_rules in
+        /// scheduler_base.cpp and for tuned_scheduling_rules in
         /// scheduler_base_tuned.cpp.
         template <typename Rules>
         bool idle_callback_with_rules(
@@ -170,9 +318,9 @@ namespace hpx::threads::policies {
         [[nodiscard]] idle_step idle_step_for(
             std::size_t num_thread, std::uint32_t count) const;
 
-        /// Whether a worker woken up by a notification may steal once
-        /// without the early minima of the scheduler (rule 8 of
-        /// scheduling_policy, called by idle_callback, as idle_step_for).
+        /// Whether a worker woken up by a notification may steal once without
+        /// the early minima of the scheduler (rule 8 of scheduling_policy,
+        /// called by idle_callback, as idle_step_for).
         [[nodiscard]] constexpr bool free_pass_after_wake() const noexcept
         {
             return true;
@@ -260,6 +408,7 @@ namespace hpx::threads::policies {
         }
 
         // adjust mode flags before they are stored
+        //
         // This hook is invoked by all mode modifying functions below so that
         // flags may be overridden by schedulers that do not support certain
         // operations/modes, or that need to react to changed flags.
@@ -323,10 +472,9 @@ namespace hpx::threads::policies {
 
         // Is there work the given worker could take: in its own queues, in
         // queues all workers share, and, if it may steal, in the queues it
-        // steals from? Used by idle workers (see has_visible_work).
-        // Schedulers that steal only from some queues (bound threads can't
-        // be stolen, NUMA domains limit the victims) should look only at
-        // those.
+        // steals from? Used by idle workers (see has_visible_work). Schedulers
+        // that steal only from some queues (bound threads can't be stolen, NUMA
+        // domains limit the victims) should look only at those.
         virtual bool has_work_for(
             std::size_t const num_thread, bool const may_steal) const
         {
@@ -353,21 +501,20 @@ namespace hpx::threads::policies {
         // once its own queues are empty, but HPX threads running on other
         // workers can still schedule work on them. The last worker to leave
         // checks all queues: leave_scheduling_loop returns false if work is
-        // left, and the worker has to take it over.
-        // abandon_scheduling_loop is for a worker that exits the loop without
-        // leaving it (on an error): it is no longer counted and checks
-        // nothing.
+        // left, and the worker has to take it over. abandon_scheduling_loop is
+        // for a worker that exits the loop without leaving it (on an error): it
+        // is no longer counted and checks nothing.
         void enter_scheduling_loop() noexcept;
         [[nodiscard]] bool leave_scheduling_loop();
         void abandon_scheduling_loop() noexcept;
 
         // A thread created from outside the workers (by an OS thread that is
-        // not a worker, such as a parcelport's, or by an HPX thread of
-        // another pool) can arrive while the last worker leaves. The pool
-        // brackets such a creation with these: begin_outside_creation returns
-        // false if the pool is stopping and no worker is left to run the new
-        // thread, and the last worker to leave waits for the creations that
-        // have begun, so that it sees their threads.
+        // not a worker, such as a parcelport's, or by an HPX thread of another
+        // pool) can arrive while the last worker leaves. The pool brackets such
+        // a creation with these: begin_outside_creation returns false if the
+        // pool is stopping and no worker is left to run the new thread, and the
+        // last worker to leave waits for the creations that have begun, so that
+        // it sees their threads.
         [[nodiscard]] bool begin_outside_creation() noexcept;
         void end_outside_creation() noexcept;
 
@@ -494,10 +641,10 @@ namespace hpx::threads::policies {
             return true;
         }
 
-        // Called by a thread running on the given worker before it runs
-        // another task directly (see thread_execution_hint::run_as_child), as
-        // the worker doesn't get back to its scheduling loop in the meantime.
-        // Only schedulers that rely on steal requests need to do anything.
+        // Called by a thread running on the given worker before it runs another
+        // task directly (see thread_execution_hint::run_as_child), as the
+        // worker doesn't get back to its scheduling loop in the meantime. Only
+        // schedulers that rely on steal requests need to do anything.
         virtual void handle_steal_requests(std::size_t /*num_thread*/) noexcept
         {
         }
@@ -517,6 +664,12 @@ namespace hpx::threads::policies {
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
         // support for suspension on idle queues
         double max_idle_backoff_time_;
+        // fast idle mode: the cap of the rounds before a step in
+        // microseconds, 0 for none (hpx.fast_idle_cap_time, the pool's)
+        double fast_idle_cap_time_ = 0.0;
+        // how often fast idle mode was switched on (see
+        // fast_idle_mode_entered)
+        std::atomic<std::uint32_t> fast_idle_entries_{0};
         // shorter backoff periods are spent spinning, see idle_callback
         double min_idle_backoff_time_;
         // spin rounds per microsecond, measured at startup
@@ -525,14 +678,42 @@ namespace hpx::threads::policies {
         std::uint64_t idle_backoff_steal_check_rounds_;
         struct idle_backoff_data
         {
-            pu_mutex_type wait_mtx;
-            std::condition_variable wait_cond;
+            // the backoff steps taken since the worker last found work
             std::atomic<std::uint32_t> wait_count{0};
             // set when this worker was woken by a notification: it may steal
             // once without the early minima (only the worker itself reads and
             // writes it)
             bool free_pass = false;
+            // Fast idle mode: the empty rounds of the scheduling loop before
+            // each step, by wait_count (the last one for all later steps), 0
+            // until the worker has measured its rate (see idle_round_limit).
+            // Next to wait_count, as the loop reads both in every empty
+            // round. Only the worker itself reads and writes them and the
+            // rest below.
+            std::array<std::int32_t, idle_round_steps> round_limits{};
+            // the worker's rounds per microsecond over its last measured run
+            // of rounds (0 until then, see set_idle_rounds_rate), and what
+            // the limits were made with: the rate, the scale, the maximum
+            // period and the cap (us)
+            double rounds_per_us = 0.0;
+            double limits_rate = 0.0;
+            float rounds_scale = 1.0f;
+            double limits_max_period = 0.0;
+            double limits_cap = 0.0;
+            // fast_idle_entries_ when the worker last asked (see
+            // fast_idle_mode_entered)
+            mutable std::uint32_t fast_idle_entries = 0;
+
+            pu_mutex_type wait_mtx;
+            std::condition_variable wait_cond;
         };
+
+        // Make the round limits of a worker that has measured its rate again
+        // if the rate changed by more than a sixteenth since they were made,
+        // or the scale, the maximum period or the cap (us, 0 for none)
+        // changed.
+        void refresh_idle_round_limits(idle_backoff_data& data, float scale,
+            double max_period, double cap) const noexcept;
         std::vector<util::aligned_line_data<idle_backoff_data>>
             wait_count_data_;
 
@@ -572,15 +753,14 @@ namespace hpx::threads::policies {
         util::aligned_line_data<std::atomic<std::size_t>> spinning_workers_{0};
 
         // The sentinel: one idle worker that would go to sleep spins instead,
-        // for as long as it would have slept (see idle_callback). worker is
-        // the number of that worker plus one (0 if there is none),
-        // new_threads counts the threads queued while it spins, so that it
-        // looks at the queues of the others right after one arrives. Both
-        // are on one cache line: a worker that queues a thread reads worker
-        // and, if there is a sentinel, increments new_threads. The sentinel
-        // isn't counted in spinning_workers_, so a worker that queues small
-        // threads for itself still wakes up a sleeper (see
-        // has_spinning_worker).
+        // for as long as it would have slept (see idle_callback). worker is the
+        // number of that worker plus one (0 if there is none), new_threads
+        // counts the threads queued while it spins, so that it looks at the
+        // queues of the others right after one arrives. Both are on one cache
+        // line: a worker that queues a thread reads worker and, if there is a
+        // sentinel, increments new_threads. The sentinel isn't counted in
+        // spinning_workers_, so a worker that queues small threads for itself
+        // still wakes up a sleeper (see has_spinning_worker).
         struct idle_sentinel_data
         {
             std::atomic<std::size_t> worker{0};
@@ -600,26 +780,26 @@ namespace hpx::threads::policies {
 
         void notify_worker(std::size_t i);
         bool has_visible_work(std::size_t num_thread) const;
-        void spin_as_sentinel(std::size_t num_thread, idle_step const& step);
+        // returns whether the sentinel found work before the period ended
+        bool spin_as_sentinel(std::size_t num_thread, idle_step const& step);
 
-        // Is an idle worker spinning, so that it will probably find work
-        // queued before this call without being woken up? Call it after
-        // queuing the work.
+        // Is an idle worker spinning, so that it will probably find work queued
+        // before this call without being woken up? Call it after queuing the
+        // work.
         bool has_spinning_worker() const noexcept
         {
-            // No fence between queuing the work and this load: it would run
-            // for each small thread a worker queues for itself (see
-            // idle_callback for the one it would pair with). Without it, this
-            // may still see a worker spinning that has just stopped and
-            // missed the new work, and then nobody is woken up. That work
-            // waits for its caller, for the next look for work of that
-            // worker, or for a sleeper's backoff period to end (at most
-            // max_idle_backoff_time), and is never lost.
+            // No fence between queuing the work and this load: it would run for
+            // each small thread a worker queues for itself (see idle_callback
+            // for the one it would pair with). Without it, this may still see a
+            // worker spinning that has just stopped and missed the new work,
+            // and then nobody is woken up. That work waits for its caller, for
+            // the next look for work of that worker, or for a sleeper's backoff
+            // period to end (at most max_idle_backoff_time), and is never lost.
             return spinning_workers_.data_.load(std::memory_order_relaxed) != 0;
         }
 
-        // Does an idle worker spin as the sentinel (see spin_as_sentinel)?
-        // Not counted by has_spinning_worker; read only to count events.
+        // Does an idle worker spin as the sentinel (see spin_as_sentinel)? Not
+        // counted by has_spinning_worker; read only to count events.
         bool has_sentinel() const noexcept
         {
             return sentinel_.data_.worker.load(std::memory_order_relaxed) != 0;
@@ -733,6 +913,8 @@ namespace hpx::threads::policies {
         template <typename F>
         void apply_to_matching_modes(
             hpx::threads::mask_cref_type pu_mask, F&& f) noexcept;
+
+        void count_fast_idle_entry(scheduler_mode mode) noexcept;
     };
 
     // see scheduler_base.cpp and scheduler_base_tuned.cpp

@@ -8,12 +8,14 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/threading_base/scheduler_tuning.hpp>
+#include <hpx/threading_base/tuners/adaptive_spin_tuner.hpp>
 #include <hpx/threading_base/tuners/recording_tuner.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -141,6 +143,66 @@ namespace hpx::threads::policies {
     }
 
     namespace {
+        // a number of at least 0, or default_value for an empty entry
+        float read_non_negative(std::string const& value, char const* entry,
+            float const default_value)
+        {
+            if (value.empty())
+                return default_value;
+
+            float number = 0.0f;
+            auto const [ptr, ec] = std::from_chars(
+                value.data(), value.data() + value.size(), number);
+            if (ec != std::errc() || ptr != value.data() + value.size() ||
+                !(number >= 0.0f) || !std::isfinite(number))
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "adaptive_spin_tuner",
+                    "invalid hpx.scheduler_tuner.{}: {} (expected a number "
+                    "of at least 0)",
+                    entry, value);
+            }
+            return number;
+        }
+
+        // a whole number of milliseconds of at least 0
+        std::chrono::milliseconds read_max_age(std::string const& value)
+        {
+            long long ms = 0;
+            auto const [ptr, ec] =
+                std::from_chars(value.data(), value.data() + value.size(), ms);
+            if (ec != std::errc() || ptr != value.data() + value.size() ||
+                ms < 0)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "adaptive_spin_tuner",
+                    "invalid hpx.scheduler_tuner.max_age: {} (expected a "
+                    "whole number of milliseconds of at least 0)",
+                    value);
+            }
+            return std::chrono::milliseconds(ms);
+        }
+
+        // The "adaptive-spin" tuner, configured with
+        // hpx.scheduler_tuner.<key>:
+        //   period       ms between updates (100)
+        //   wake_cost    us it takes to wake up a sleeping worker (empty: the
+        //                configured spin time of each worker)
+        //   spin_weight  a us of spinning against one of waking up (empty:
+        //                adaptive_spin_tuner::default_spin_weight)
+        //   max_age      ms a worker collects new idle periods at most before
+        //                its counts are halved (0: halved at every update)
+        std::unique_ptr<scheduler_tuner> make_adaptive_spin_tuner(
+            scheduler_tuner_context const& context)
+        {
+            return make_scheduler_tuner<adaptive_spin_tuner>(context,
+                read_period(context.get_entry("period", "100")),
+                read_non_negative(
+                    context.get_entry("wake_cost", ""), "wake_cost", 0.0f),
+                read_non_negative(context.get_entry("spin_weight", ""),
+                    "spin_weight", adaptive_spin_tuner::default_spin_weight),
+                read_max_age(context.get_entry("max_age", "0")));
+        }
 
         // The "null" tuner: an update every period that changes nothing
         // and writes nothing (hpx.scheduler_tuner.period, 100 ms by
@@ -177,6 +239,7 @@ namespace hpx::threads::policies {
                         return make_scheduler_tuner<null_tuner>(context,
                             read_period(context.get_entry("period", "100")));
                     });
+                factories.emplace("adaptive-spin", &make_adaptive_spin_tuner);
             }
 
             std::mutex mtx;

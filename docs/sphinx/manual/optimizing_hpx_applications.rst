@@ -2636,7 +2636,10 @@ system and application performance.
        tuner keeps for it, with ``-`` in place of ``_`` in its name (see
        :ref:`scheduler_tuning_counters`), for instance
        ``/scheduler/tuning/run-small`` or
-       ``/scheduler/tuning/idle-wait-timed-out``
+       ``/scheduler/tuning/idle-wait-timed-out``; the counters by the step of
+       the idle backoff are one counter type each, whose value is an array
+       with one element per step, for instance
+       ``/scheduler/tuning/spin-found-work``
    * * Counter instance formatting
      * ``locality#*/total`` or
 
@@ -2662,7 +2665,8 @@ system and application performance.
        (zero based) number identifying the worker thread. If no pool is
        specified the counter refers to the 'default' pool.
    * * Description
-     * Returns the current value of the counter. The scheduler keeps it for its
+     * Returns the current value of the counter (an array of values for the
+       counters by step). The scheduler keeps it for its
        tuner as a 32-bit number per worker thread that wraps around, so the
        value of a worker thread wraps around as well. The value of a pool, or
        of ``total``, is the sum of these 32-bit numbers (as a 64-bit number):

@@ -17,6 +17,7 @@
 #include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/topology.hpp>
 #include <hpx/thread.hpp>
 
@@ -104,9 +105,16 @@ namespace {
             pool.get_fast_idle_runs(static_cast<std::size_t>(-1));
         HPX_TEST_LT(std::int64_t(0), runs.count);
         HPX_TEST_LT(std::int64_t(0), runs.time_ns);
-        // a cap of 2 us cuts every run to a few rounds, at least 8 (runs
-        // measured before the first cut are longer)
-        HPX_TEST_LTE(runs.count * 8, runs.rounds);
+        // a cap of 2 us cuts every run to the rounds of about 2 us, at least
+        // 1; the runs before a worker measured its rate have the old count
+        // (fast_idle_round_cap), so most runs are far shorter than that
+        std::int64_t const max_rounds =
+            hpx::threads::policies::scheduler_base::fast_idle_round_cap(
+                hpx::threads::get_self_id_data()
+                    ->get_scheduler_base()
+                    ->get_max_idle_loop_count());
+        HPX_TEST_LTE(runs.count, runs.rounds);
+        HPX_TEST_LT(runs.rounds, runs.count * (max_rounds / 4));
 
         return hpx::local::finalize();
     }

@@ -222,6 +222,30 @@ The idle area tunes the settings of :ref:`thread_scheduler_idle_backoff`:
     written only where a pool has a slower state, in which most worker threads
     stay awake and poll slowly; otherwise the default (no cap) is kept.
 
+``hpx.scheduler_tuner.wake_cost``
+    For the ``adaptive-spin`` tuner of the ``local-priority-tuned-fifo``
+    scheduler only: the measured cost of a wake up, the price of a wake up in
+    the tuner's cost model (see :ref:`ini_hpx_scheduler_tuner`). The tuner
+    decides by the ratio of this price to ``spin_weight`` alone, the longest
+    spin that pays against one wake up, so the price written is kept so that
+    the ratio lies between 200 and 400 microseconds: with a shorter one a
+    worker that has stopped spinning keeps sleeping through idle periods a
+    spin would have ended, with a longer one idle worker threads keep
+    spinning where sleeping would save the time. The reason in the file
+    gives the measured cost. It goes into the section of that scheduler and
+    tuner, where it takes precedence over ``hpx.scheduler_tuner.wake_cost``.
+
+``hpx.scheduler_tuner.spin_weight``
+    For the ``adaptive-spin`` tuner only, as ``wake_cost``: the price of a
+    microsecond of spinning against one of a wake up. The area times a fixed
+    compute kernel on the first core with nothing else running, and with
+    threads spinning as idle worker threads spin on one neighbouring core and
+    on all other cores (where |hpx| places its worker threads, one per core);
+    the weight is the larger slowdown that a one-sided rank test tells from
+    the kernel's own variation (p below 0.05), at least ``0.1``. The kernel's
+    SMT sibling is measured too and reported, not counted. Measured only when
+    a configuration names ``adaptive-spin`` (a few seconds).
+
 How the settings follow from the measurements is described in
 :ref:`modules_tuning_rules`. The settings are written into
 ``hpx.idle_tuning`` (:ref:`ini_hpx_idle_tuning`), one section for each
@@ -237,7 +261,11 @@ processes on Windows).
    * * ``--configuration``, ``-c``
      * A scheduler and its tuner as ``<scheduler>[:<tuner>]``, named as
        :option:`--hpx:queuing` and ``hpx.scheduler_tuner`` name them; may be
-       given more than once. The default is ``local-priority-fifo``.
+       given more than once. The default is ``local-priority-fifo``. Only
+       ``local-priority-tuned-fifo`` has a tuner; without one it gets the
+       tuner the runtime gives it (``HPX_SCHEDULER_TUNER``, else
+       ``static``), so that its section is the one its pools read. A tuner
+       for another scheduler is an error.
    * * ``--pool-size``, ``-p``
      * A pool size in worker threads to measure the cap for; may be given
        more than once. The default is the number of cores of the machine, and

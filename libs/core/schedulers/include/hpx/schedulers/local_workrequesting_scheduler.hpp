@@ -2307,8 +2307,8 @@ namespace hpx::threads::policies {
             {
                 std::int64_t const min_tasks_to_steal_staged =
                     detail::get_workrequesting_staged_steal_minimum(
-                        idle_loop_count, get_max_idle_loop_count(),
-                        get_steal_staged_threshold(),
+                        this->idle_loop_progress(num_thread, idle_loop_count),
+                        get_max_idle_loop_count(), get_steal_staged_threshold(),
                         thread_queue_init_.min_tasks_to_steal_staged_early_);
 
                 send_steal_request(d, min_tasks_to_steal_staged);

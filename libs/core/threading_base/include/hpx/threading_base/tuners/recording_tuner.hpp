@@ -35,7 +35,8 @@ namespace hpx::threads::policies {
     /// Writes what a scheduler counted, and the values of its settings, to a
     /// stream: CSV rows with the time in ms since the recorder was created,
     /// the pool, the worker (a number, or external for the threads from
-    /// outside the pool), the counters (see scheduler_counter), and the
+    /// outside the pool), the counters (see scheduler_counter), the step
+    /// counters (see scheduler_step_counter, as <name>_<step>), and the
     /// values of the settings the worker decided with. The stream belongs to
     /// the caller and has to outlive the recorder.
     ///

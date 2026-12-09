@@ -71,13 +71,25 @@ is started.
 
 The scheduler counts what it does where it makes its decisions: the threads it
 creates, runs and steals by their size, whom it wakes up for new threads, and
-how the idle periods of its worker threads end. A tuner with an update period
+how the idle periods of its worker threads end and how long they were. A
+tuner with an update period
 (``hpx::threads::policies::scheduler_tuner::update_period``) reads these
 counters every period, run by a worker of the scheduler's pool in its scheduling
 loop (the tuner has no thread of its own), and may change
 the settings in response. The ``recording`` tuner keeps the configured values
 and writes the counters to a CSV file, to collect what a tuner would see from
-real workloads (see :ref:`ini_hpx_scheduler_tuner`). With
+real workloads (see :ref:`ini_hpx_scheduler_tuner`). The ``adaptive-spin``
+tuner learns the idle spin time of each worker thread
+(``hpx.min_idle_backoff_time``) from how long its idle periods were: it spins
+through the backoff steps that the periods seen so far are expected to end in
+and sleeps through the others, weighing the time spent spinning against what
+it costs to wake up a sleeping worker thread (``hpx.scheduler_tuner.wake_cost``
+and ``hpx.scheduler_tuner.spin_weight``), once for each step slept through
+after the spin, or once for a worker thread without a spin, which sleeps
+through a single long period. In fast idle mode it also chooses how many empty
+scheduling loop iterations each worker thread runs before a backoff step
+(``hpx.idle_backoff_rounds_scale``), from the idle periods that ended in them.
+With
 ``hpx.scheduler_tuner.record`` any tuner writes the same rows after each of
 its updates, so that what it decided can be checked against what it saw.
 Recording is a mixin, ``hpx::threads::policies::recorded<Base>``, that adds
