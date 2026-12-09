@@ -128,6 +128,11 @@ function(hpx_perform_cxx_feature_tests)
 
   hpx_check_for_cxx26_contracts(DEFINITIONS HPX_HAVE_CXX26_CONTRACTS)
 
+  if(HPX_WITH_CXX_STANDARD GREATER_EQUAL 26)
+    # C++26 std::simd, for the datapar backend STD_SIMD
+    hpx_check_for_cxx26_simd(DEFINITIONS HPX_HAVE_CXX26_SIMD)
+  endif()
+
   hpx_check_for_cxx_lambda_capture_decltype(
     DEFINITIONS HPX_HAVE_CXX_LAMBDA_CAPTURE_DECLTYPE
   )

@@ -6,12 +6,15 @@
 
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/lcos_local.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <numeric>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -365,6 +368,208 @@ void closed_one_element_channel_pending_set()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A continuation that runs inline (hpx::launch::sync) when a channel makes a
+// future ready may use the channel again: the channel's lock is released
+// before. These used to deadlock.
+
+// one_element_channel: set makes a pending get ready
+void one_element_channel_set_reenters_get()
+{
+    hpx::lcos::local::one_element_channel<int> c;
+    hpx::future<int> next;
+    hpx::future<void> f =
+        c.get().then(hpx::launch::sync, [&](hpx::future<int>&& value) {
+            HPX_TEST_EQ(value.get(), 1);
+            next = c.get();
+        });
+
+    c.set(1);
+    f.get();
+
+    c.set(2);
+    HPX_TEST_EQ(next.get(), 2);
+}
+
+// one_element_channel: get makes a pending set ready
+void one_element_channel_get_reenters_set()
+{
+    hpx::lcos::local::one_element_channel<int> c;
+    c.set(1);
+
+    hpx::future<void> next;
+    hpx::future<void> f =
+        c.set(hpx::launch::async, 2)
+            .then(hpx::launch::sync, [&](hpx::future<void>&& done) {
+                done.get();
+                next = c.set(hpx::launch::async, 3);
+            });
+
+    HPX_TEST_EQ(c.get(hpx::launch::sync), 1);
+    f.get();
+    HPX_TEST_EQ(c.get(hpx::launch::sync), 2);
+    next.get();
+    HPX_TEST_EQ(c.get(hpx::launch::sync), 3);
+}
+
+// close cancels a pending get, its continuation uses the closed channel
+template <typename Channel>
+void close_reenters_get()
+{
+    Channel c;
+    bool canceled = false;
+    bool closed = false;
+    hpx::future<void> f =
+        c.get().then(hpx::launch::sync, [&](hpx::future<int>&& value) {
+            try
+            {
+                value.get();
+            }
+            catch (hpx::exception const&)
+            {
+                canceled = true;
+            }
+
+            // the channel is closed and empty now
+            try
+            {
+                c.get(hpx::launch::sync);
+            }
+            catch (hpx::exception const&)
+            {
+                closed = true;
+            }
+        });
+
+    c.close();
+    f.get();
+    HPX_TEST(canceled);
+    HPX_TEST(closed);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// store_received unlocks the given lock before it sets the value of the
+// entry; a close (cancel_waiting) in that gap must leave the entry alone
+template <typename Buffer>
+struct cancel_on_unlock
+{
+    void unlock()
+    {
+        canceled = buffer.cancel_waiting(
+            std::make_exception_ptr(std::runtime_error("closed")));
+    }
+
+    Buffer& buffer;
+    std::size_t canceled = static_cast<std::size_t>(-1);
+};
+
+void receive_buffer_close_while_storing()
+{
+    {
+        using buffer_type = hpx::lcos::local::receive_buffer<int>;
+        buffer_type buffer;
+        cancel_on_unlock<buffer_type> lock{buffer};
+
+        buffer.store_received(0, 42, &lock);
+        HPX_TEST_EQ(lock.canceled, std::size_t(0));
+        HPX_TEST_EQ(buffer.receive(0).get(), 42);
+        HPX_TEST(buffer.empty());
+    }
+    {
+        using buffer_type = hpx::lcos::local::receive_buffer<void>;
+        buffer_type buffer;
+        cancel_on_unlock<buffer_type> lock{buffer};
+
+        buffer.store_received(0, &lock);
+        HPX_TEST_EQ(lock.canceled, std::size_t(0));
+        hpx::future<void> f = buffer.receive(0);
+        HPX_TEST(f.is_ready() && !f.has_exception());
+        HPX_TEST(buffer.empty());
+    }
+}
+
+// one_element_channel: get makes room for a pending set whose value can't be
+// stored (its move assignment throws). The popped value is not lost, the set
+// fails with the exception instead of staying pending, and its continuation
+// may use the channel.
+struct throwing_move_assignment
+{
+    // throw from the next move assignment
+    static std::atomic<bool> armed;
+
+    throwing_move_assignment() = default;
+    explicit throwing_move_assignment(int v) noexcept
+      : value(v)
+    {
+    }
+
+    throwing_move_assignment(throwing_move_assignment const&) = default;
+    throwing_move_assignment(throwing_move_assignment&&) = default;
+    throwing_move_assignment& operator=(
+        throwing_move_assignment const&) = default;
+
+    throwing_move_assignment& operator=(throwing_move_assignment&& rhs)
+    {
+        if (armed.exchange(false))
+        {
+            throw std::runtime_error("move assignment failed");
+        }
+        value = rhs.value;
+        return *this;
+    }
+
+    int value = 0;
+};
+
+std::atomic<bool> throwing_move_assignment::armed(false);
+
+void one_element_channel_get_fails_pending_set()
+{
+    using value_type = throwing_move_assignment;
+
+    hpx::lcos::local::one_element_channel<value_type> c;
+    c.set(value_type(1));
+
+    bool failed = false;
+    hpx::future<void> next;
+    hpx::future<void> f =
+        c.set(hpx::launch::async, value_type(2))
+            .then(hpx::launch::sync, [&](hpx::future<void>&& done) {
+                try
+                {
+                    done.get();
+                }
+                catch (std::runtime_error const&)
+                {
+                    failed = true;
+                }
+                // the value of the failed set was not stored, the slot is
+                // empty again
+                next = c.set(hpx::launch::async, value_type(3));
+            });
+
+    value_type::armed = true;
+    HPX_TEST_EQ(c.get(hpx::launch::sync).value, 1);
+    HPX_TEST(!value_type::armed);
+
+    HPX_TEST(f.wait_for(std::chrono::seconds(10)) == hpx::future_status::ready);
+    f.get();
+    HPX_TEST(failed);
+
+    HPX_TEST(
+        next.wait_for(std::chrono::seconds(10)) == hpx::future_status::ready);
+    next.get();
+    HPX_TEST_EQ(c.get(hpx::launch::sync).value, 3);
+}
+
+void channel_reentry()
+{
+    one_element_channel_set_reenters_get();
+    one_element_channel_get_reenters_set();
+    one_element_channel_get_fails_pending_set();
+    close_reenters_get<hpx::lcos::local::one_element_channel<int>>();
+    close_reenters_get<hpx::lcos::local::channel<int>>();
+}
+
 int hpx_main()
 {
     calculate_sum();
@@ -386,6 +591,9 @@ int hpx_main()
     closed_channel_set1();
     closed_one_element_channel_pending_get();
     closed_one_element_channel_pending_set();
+
+    channel_reentry();
+    receive_buffer_close_while_storing();
 
     return hpx::local::finalize();
 }
