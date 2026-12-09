@@ -295,6 +295,17 @@ namespace hpx::parcelset::policies::tcp {
         s.set_option(::asio::ip::tcp::no_delay(true));
         s.set_option(::asio::socket_base::linger(true, 0));
 
+#if defined(HPX_DEBUG)
+        HPX_ASSERT(l == sender_connection->destination());
+
+        std::string const connection_addr =
+            s.remote_endpoint().address().to_string();
+        std::uint16_t const connection_port = s.remote_endpoint().port();
+        HPX_ASSERT(hpx::util::cleanup_ip_address(l.get<locality>().address()) ==
+            hpx::util::cleanup_ip_address(connection_addr));
+        HPX_ASSERT(l.get<locality>().port() == connection_port);
+#endif
+
         {
             std::lock_guard<hpx::spinlock> lock(connections_mtx_);
             if (stopping_)
@@ -316,16 +327,6 @@ namespace hpx::parcelset::policies::tcp {
             }
             write_connections_.insert(sender_connection);
         }
-#if defined(HPX_DEBUG)
-        HPX_ASSERT(l == sender_connection->destination());
-
-        std::string const connection_addr =
-            s.remote_endpoint().address().to_string();
-        std::uint16_t const connection_port = s.remote_endpoint().port();
-        HPX_ASSERT(hpx::util::cleanup_ip_address(l.get<locality>().address()) ==
-            hpx::util::cleanup_ip_address(connection_addr));
-        HPX_ASSERT(l.get<locality>().port() == connection_port);
-#endif
 
         if (&ec != &throws)
             ec = make_success_code();

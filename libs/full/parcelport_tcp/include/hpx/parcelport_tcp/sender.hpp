@@ -99,7 +99,7 @@ namespace hpx::parcelset::policies::tcp {
 
         void shutdown()
         {
-            std::lock_guard<std::mutex> lock(close_watch_mtx_);
+            std::lock_guard<std::mutex> lock(socket_mtx_);
             close_watch_stopped_ = true;
             close_watch_pending_ = false;
             ++close_watch_generation_;
@@ -112,6 +112,7 @@ namespace hpx::parcelset::policies::tcp {
             const
         {
 #if defined(HPX_DEBUG)
+            std::lock_guard<std::mutex> lock(socket_mtx_);
             std::error_code ec;
             ::asio::ip::tcp::socket::endpoint_type const endpoint =
                 socket_.remote_endpoint(ec);
@@ -147,9 +148,6 @@ namespace hpx::parcelset::policies::tcp {
                 HPX_FORWARD(ParcelPostprocess, parcel_postprocess);
             HPX_ASSERT(handler_);
             HPX_ASSERT(postprocess_handler_);
-
-            // Drop any peer-close watch before reusing the socket for I/O.
-            cancel_close_watch();
 
 #if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
             state_ = state_async_write;
@@ -204,9 +202,24 @@ namespace hpx::parcelset::policies::tcp {
             void (sender::*f)(std::error_code const&, std::size_t) =
                 &sender::handle_write;
 
-            ::asio::async_write(socket_, buffers,
-                hpx::bind(f, shared_from_this(), hpx::placeholders::_1,
-                    hpx::placeholders::_2));
+            std::error_code e;
+            {
+                std::lock_guard<std::mutex> lock(socket_mtx_);
+                if (close_watch_stopped_)
+                {
+                    e = ::asio::error::operation_aborted;
+                }
+                else
+                {
+                    // Drop any peer-close watch before reusing the socket.
+                    cancel_close_watch_locked();
+                    ::asio::async_write(socket_, buffers,
+                        hpx::bind(f, shared_from_this(), hpx::placeholders::_1,
+                            hpx::placeholders::_2));
+                    return;
+                }
+            }
+            handle_write(e, 0);
         }
 
     private:
@@ -274,18 +287,33 @@ namespace hpx::parcelset::policies::tcp {
             pp_->add_sent_data(buffer_.data_point_);
 #endif
 
-            // now handle the acknowledgment byte which is sent by the receiver
+            // Handle the acknowledgment byte sent by the receiver.
+            std::error_code ack_error;
+            {
+                std::lock_guard<std::mutex> lock(socket_mtx_);
+                if (close_watch_stopped_)
+                {
+                    ack_error = ::asio::error::operation_aborted;
+                }
+                else
+                {
 #if defined(__linux) || defined(linux) || defined(__linux__)
-            ::asio::detail::socket_option::boolean<IPPROTO_TCP, TCP_QUICKACK>
-                quickack(true);
-            socket_.set_option(quickack);
+                    ::asio::detail::socket_option::boolean<IPPROTO_TCP,
+                        TCP_QUICKACK>
+                        quickack(true);
+                    socket_.set_option(quickack);
 #endif
 
-            void (sender::*f)(std::error_code const&) =
-                &sender::handle_read_ack;
+                    void (sender::*f)(std::error_code const&) =
+                        &sender::handle_read_ack;
 
-            ::asio::async_read(socket_, asio::buffer(&ack_, sizeof(ack_)),
-                hpx::bind(f, shared_from_this(), placeholders::_1));
+                    ::asio::async_read(socket_,
+                        asio::buffer(&ack_, sizeof(ack_)),
+                        hpx::bind(f, shared_from_this(), placeholders::_1));
+                    return;
+                }
+            }
+            handle_read_ack(ack_error);
         }
 
         void handle_read_ack(std::error_code const& e)
@@ -332,9 +360,8 @@ namespace hpx::parcelset::policies::tcp {
             return false;
         }
 
-        void cancel_close_watch()
+        void cancel_close_watch_locked()
         {
-            std::lock_guard<std::mutex> lock(close_watch_mtx_);
             if (close_watch_pending_)
             {
                 close_watch_pending_ = false;
@@ -346,7 +373,7 @@ namespace hpx::parcelset::policies::tcp {
 
         void arm_close_watch()
         {
-            std::lock_guard<std::mutex> lock(close_watch_mtx_);
+            std::lock_guard<std::mutex> lock(socket_mtx_);
             if (close_watch_stopped_ || close_watch_pending_ ||
                 !socket_.is_open())
             {
@@ -364,7 +391,7 @@ namespace hpx::parcelset::policies::tcp {
             std::error_code const& e, std::uint64_t generation)
         {
             {
-                std::lock_guard<std::mutex> lock(close_watch_mtx_);
+                std::lock_guard<std::mutex> lock(socket_mtx_);
                 if (generation != close_watch_generation_)
                 {
                     return;
@@ -390,7 +417,7 @@ namespace hpx::parcelset::policies::tcp {
         ::asio::ip::tcp::socket socket_;
 
         bool ack_;
-        std::mutex close_watch_mtx_;
+        mutable std::mutex socket_mtx_;
         std::uint64_t close_watch_generation_ = 0;
         bool close_watch_stopped_;
         // pending peer-close watch during early bootstrap

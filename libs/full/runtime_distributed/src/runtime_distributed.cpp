@@ -251,10 +251,25 @@ namespace hpx {
                 }
             },
             [&](std::exception_ptr e) {
+                std::exception_ptr cleanup_error;
 #if defined(HPX_HAVE_NETWORKING)
-                parcel_handler_.stop(true);
+                try
+                {
+                    parcel_handler_.stop(true);
+                }
+                catch (...)
+                {
+                    cleanup_error = std::current_exception();
+                }
 #endif
                 deinit_global_data();
+                if (cleanup_error)
+                {
+                    LERR_(always).format(
+                        "failed to stop parcelports while unwinding runtime "
+                        "construction: {}",
+                        hpx::get_error_what(cleanup_error));
+                }
                 std::rethrow_exception(HPX_MOVE(e));
             });
     }
