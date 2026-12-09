@@ -365,11 +365,11 @@ namespace hpx::parallel::util::detail {
         template <typename F>
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void callv(F&& f, I& i)
         {
-            constexpr auto size = traits::vector_pack_size_v<V>;
-            V tmp = make_vector_pack<V, I>(
-                [&](std::size_t e) { return static_cast<I>(i + e); });
+            // the lane indices plus the broadcast first index: a constant
+            // and two instructions instead of setting each lane
+            V tmp = traits::vector_pack_iota<V>() + V(i);
             HPX_INVOKE(f, tmp);
-            i += size;
+            i += traits::vector_pack_size_v<V>;
         }
 
         template <typename F>
