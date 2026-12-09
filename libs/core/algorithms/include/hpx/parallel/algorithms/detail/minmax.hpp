@@ -10,6 +10,7 @@
 #include <hpx/algorithms/traits/is_value_proxy.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/iterator_support.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/result_types.hpp>
@@ -320,24 +321,28 @@ namespace hpx::parallel::detail {
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_min_element_t<ExPolicy> sequential_min_element =
-        sequential_min_element_t<ExPolicy>{};
+    inline constexpr sequential_min_element_t<policy_kind_t<ExPolicy>>
+        sequential_min_element =
+            sequential_min_element_t<policy_kind_t<ExPolicy>>{};
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_max_element_t<ExPolicy> sequential_max_element =
-        sequential_max_element_t<ExPolicy>{};
+    inline constexpr sequential_max_element_t<policy_kind_t<ExPolicy>>
+        sequential_max_element =
+            sequential_max_element_t<policy_kind_t<ExPolicy>>{};
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_minmax_element_t<ExPolicy>
-        sequential_minmax_element = sequential_minmax_element_t<ExPolicy>{};
+    inline constexpr sequential_minmax_element_t<policy_kind_t<ExPolicy>>
+        sequential_minmax_element =
+            sequential_minmax_element_t<policy_kind_t<ExPolicy>>{};
 #else
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Policy,
         typename FwdIter, typename Sent, typename F, typename Proj>
     HPX_HOST_DEVICE HPX_FORCEINLINE FwdIter sequential_min_element(
         Policy&& policy, FwdIter first, Sent last, F&& f, Proj&& proj)
     {
-        return sequential_min_element_t<ExPolicy>{}(HPX_FORWARD(Policy, policy),
-            first, last, HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
+        return sequential_min_element_t<policy_kind_t<ExPolicy>>{}(
+            HPX_FORWARD(Policy, policy), first, last, HPX_FORWARD(F, f),
+            HPX_FORWARD(Proj, proj));
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
@@ -345,7 +350,8 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE FwdIter sequential_min_element(
         FwdIter it, std::size_t const count, F const& f, Proj const& proj)
     {
-        return sequential_min_element_t<ExPolicy>{}(it, count, f, proj);
+        return sequential_min_element_t<policy_kind_t<ExPolicy>>{}(
+            it, count, f, proj);
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Policy,
@@ -353,8 +359,9 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE FwdIter sequential_max_element(
         Policy&& policy, FwdIter first, Sent last, F&& f, Proj&& proj)
     {
-        return sequential_max_element_t<ExPolicy>{}(HPX_FORWARD(Policy, policy),
-            first, last, HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
+        return sequential_max_element_t<policy_kind_t<ExPolicy>>{}(
+            HPX_FORWARD(Policy, policy), first, last, HPX_FORWARD(F, f),
+            HPX_FORWARD(Proj, proj));
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
@@ -362,7 +369,8 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE FwdIter sequential_max_element(
         FwdIter it, std::size_t const count, F const& f, Proj const& proj)
     {
-        return sequential_max_element_t<ExPolicy>{}(it, count, f, proj);
+        return sequential_max_element_t<policy_kind_t<ExPolicy>>{}(
+            it, count, f, proj);
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Policy,
@@ -371,7 +379,7 @@ namespace hpx::parallel::detail {
     sequential_minmax_element(
         Policy&& policy, FwdIter first, Sent last, F&& f, Proj&& proj)
     {
-        return sequential_minmax_element_t<ExPolicy>{}(
+        return sequential_minmax_element_t<policy_kind_t<ExPolicy>>{}(
             HPX_FORWARD(Policy, policy), first, last, HPX_FORWARD(F, f),
             HPX_FORWARD(Proj, proj));
     }
@@ -382,7 +390,8 @@ namespace hpx::parallel::detail {
     sequential_minmax_element(
         FwdIter it, std::size_t const count, F const& f, Proj const& proj)
     {
-        return sequential_minmax_element_t<ExPolicy>{}(it, count, f, proj);
+        return sequential_minmax_element_t<policy_kind_t<ExPolicy>>{}(
+            it, count, f, proj);
     }
 #endif
 }    // namespace hpx::parallel::detail
