@@ -7,7 +7,8 @@
 // The shuffles with fixed patterns of the vector pack traits, lane by lane:
 // vector_pack_reverse, vector_pack_swap_adjacent<G> and
 // vector_pack_blend_adjacent<G> for each group size G, with the native and
-// fixed size packs of each backend.
+// fixed size packs of each backend. The std::simd backend doesn't have
+// them (the merge kernel, which uses them, isn't enabled there).
 
 #include <hpx/datapar.hpp>
 #include <hpx/init.hpp>
@@ -19,6 +20,7 @@
 #include <cstdint>
 #include <utility>
 
+#if !defined(HPX_HAVE_DATAPAR_STD_SIMD)
 namespace traits = hpx::parallel::traits;
 
 template <typename V>
@@ -98,8 +100,11 @@ void test_type()
     test_permute<traits::vector_pack_type_t<T, 16>>();
 }
 
+#endif
+
 int hpx_main()
 {
+#if !defined(HPX_HAVE_DATAPAR_STD_SIMD)
     test_type<std::int8_t>();
     test_type<std::uint8_t>();
     test_type<std::int16_t>();
@@ -108,6 +113,7 @@ int hpx_main()
     test_type<std::int64_t>();
     test_type<float>();
     test_type<double>();
+#endif
 
     return hpx::local::finalize();
 }

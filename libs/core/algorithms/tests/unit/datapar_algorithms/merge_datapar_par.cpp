@@ -29,13 +29,16 @@ inline constexpr std::size_t native_lanes =
     hpx::parallel::traits::vector_pack_size_v<
         hpx::parallel::traits::vector_pack_type_t<T>>;
 
+// (the std::simd backend has no kernel, see datapar/merge.hpp)
+#if !defined(HPX_HAVE_DATAPAR_STD_SIMD)
 static_assert(
     merge_elements_per_step<hpx::execution::simd_policy, std::int32_t> ==
     native_lanes<std::int32_t>);
 static_assert(
     merge_elements_per_step<hpx::execution::par_simd_policy, std::uint16_t,
         std::greater<>> == native_lanes<std::uint16_t>);
-#if !defined(HPX_HAVE_DATAPAR_EMULATION)
+#endif
+#if !defined(HPX_HAVE_DATAPAR_EMULATION) && !defined(HPX_HAVE_DATAPAR_STD_SIMD)
 static_assert(
     merge_elements_per_step<hpx::execution::parallel_policy, std::int32_t> ==
     native_lanes<std::int32_t>);
