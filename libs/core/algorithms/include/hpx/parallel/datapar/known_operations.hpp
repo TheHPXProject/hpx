@@ -55,6 +55,16 @@ namespace hpx::parallel::detail {
     {
     };
 
+    // util::invoke_projected (adjacent_find) compares with == if its
+    // predicate does and its projection is an identity.
+    template <typename Pred, typename Proj, typename T>
+    struct datapar_equality_of<util::invoke_projected<Pred, Proj>, T>
+      : std::bool_constant<datapar_equality_of<std::decay_t<Pred>, T>::value &&
+            (std::is_same_v<std::decay_t<Proj>, hpx::identity> ||
+                std::is_same_v<std::decay_t<Proj>, std::identity>)>
+    {
+    };
+
     template <typename Pred, typename T>
     inline constexpr bool datapar_equality_v =
         datapar_equality_of<std::decay_t<Pred>, T>::value;

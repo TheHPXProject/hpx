@@ -442,8 +442,9 @@ namespace hpx::parallel::detail {
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_find_first_of_t<ExPolicy>
-        sequential_find_first_of = sequential_find_first_of_t<ExPolicy>{};
+    inline constexpr sequential_find_first_of_t<policy_kind_t<ExPolicy>>
+        sequential_find_first_of =
+            sequential_find_first_of_t<policy_kind_t<ExPolicy>>{};
 #else
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter1,
         typename Sent1, typename InIter2, typename Sent2, typename Pred,
@@ -452,9 +453,9 @@ namespace hpx::parallel::detail {
         InIter1 first, Sent1 last, InIter2 s_first, Sent2 s_last, Pred&& op,
         Proj1&& proj1, Proj2&& proj2)
     {
-        return sequential_find_first_of_t<ExPolicy>{}(first, last, s_first,
-            s_last, HPX_FORWARD(Pred, op), HPX_FORWARD(Proj1, proj1),
-            HPX_FORWARD(Proj2, proj2));
+        return sequential_find_first_of_t<policy_kind_t<ExPolicy>>{}(first,
+            last, s_first, s_last, HPX_FORWARD(Pred, op),
+            HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
@@ -465,8 +466,8 @@ namespace hpx::parallel::detail {
         std::size_t part_size, Token& tok, Pred&& op, Proj1&& proj1,
         Proj2&& proj2)
     {
-        return sequential_find_first_of_t<ExPolicy>{}(it, s_first, s_last,
-            base_idx, part_size, tok, HPX_FORWARD(Pred, op),
+        return sequential_find_first_of_t<policy_kind_t<ExPolicy>>{}(it,
+            s_first, s_last, base_idx, part_size, tok, HPX_FORWARD(Pred, op),
             HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
     }
 #endif
