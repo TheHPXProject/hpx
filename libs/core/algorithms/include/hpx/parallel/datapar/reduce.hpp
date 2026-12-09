@@ -51,7 +51,9 @@ namespace hpx::parallel::detail {
                         for (std::size_t i = 0;
                             i != traits::vector_pack_size_v<V>; ++i)
                         {
-                            init = r(init, traits::get(val, i));
+                            // (as an element: get may give a proxy)
+                            init = r(init,
+                                static_cast<element_type>(traits::get(val, i)));
                         }
                         return;
                     }
