@@ -199,7 +199,9 @@ namespace hpx::parallel::util::detail {
             is_not_omp_reduction_v<T, Reduce>, T>
         reduce(Iter1 it, std::size_t count, T init, Reduce r, Convert conv)
         {
-            constexpr std::size_t block_size = HPX_LANE_SIZE / sizeof(T);
+            constexpr std::size_t block_size =
+                (std::max) (HPX_LANE_SIZE / sizeof(T),
+                    static_cast<std::size_t>(1));
 
             // To small, just run sequential
             if (count <= 2 * block_size)
@@ -212,7 +214,8 @@ namespace hpx::parallel::util::detail {
             }
             else
             {
-                alignas(HPX_LANE_SIZE) std::uint8_t block[HPX_LANE_SIZE] = {};
+                alignas(HPX_LANE_SIZE)
+                    std::uint8_t block[block_size * sizeof(T)] = {};
                 T* tblock = reinterpret_cast<T*>(block);
 
                 // Initialize block[i] = r(f(2*i), f(2*i + 1))

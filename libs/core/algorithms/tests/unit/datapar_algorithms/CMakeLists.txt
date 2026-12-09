@@ -64,6 +64,7 @@ if(HPX_WITH_DATAPAR)
       replace_copy_datapar
       replace_datapar
       replace_if_datapar
+      replace_kernel_datapar
       scan_datapar
       search_datapar
       search_kernel_datapar
@@ -76,6 +77,7 @@ if(HPX_WITH_DATAPAR)
       unique_datapar
       unique_copy_datapar
       vector_pack_traits_datapar
+      volatile_iterator_datapar
       wrapped_comparators_datapar
       zip_iterator_datapar
   )
