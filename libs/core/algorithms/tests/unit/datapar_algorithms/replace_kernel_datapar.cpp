@@ -499,6 +499,12 @@ void test_string_literal()
         .get();
     HPX_TEST(t == expected);
 
+    std::vector<std::string> tc(init.size());
+    hpx::replace_copy_if(hpx::execution::par(hpx::execution::task),
+        init.begin(), init.end(), tc.begin(), is_a, "new")
+        .get();
+    HPX_TEST(tc == expected);
+
     // an old value that is an array
     std::vector<std::string> r = init;
     hpx::ranges::replace(r, "a", std::string("new"));
