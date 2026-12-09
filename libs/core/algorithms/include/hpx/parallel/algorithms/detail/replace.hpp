@@ -250,8 +250,15 @@ namespace hpx::parallel::detail {
 
         // NOLINTNEXTLINE(google-explicit-constructor)
         constexpr replace_value(T const (&v)[N])
+          : replace_value(v, std::make_index_sequence<N>())
         {
-            std::copy(std::begin(v), std::end(v), std::begin(value));
+        }
+
+        // (the elements are copy constructed, as by a lambda capture)
+        template <std::size_t... Is>
+        constexpr replace_value(T const (&v)[N], std::index_sequence<Is...>)
+          : value{v[Is]...}
+        {
         }
 
         [[nodiscard]] constexpr auto const& get() const noexcept

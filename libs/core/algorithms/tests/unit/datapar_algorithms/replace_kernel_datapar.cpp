@@ -53,7 +53,8 @@ using simd_policy = hpx::execution::simd_policy;
 using par_simd_policy = hpx::execution::par_simd_policy;
 
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE)
+    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE) ||          \
+    defined(HPX_HAVE_DATAPAR_STD_SIMD)
 inline constexpr bool takes_kernel = true;
 
 static_assert(kernel<seq_policy, int>);
@@ -128,7 +129,8 @@ using bound_back_t =
     decltype(hpx::bind_back(std::declval<Op>(), std::declval<V>()));
 
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE)
+    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE) ||          \
+    defined(HPX_HAVE_DATAPAR_STD_SIMD)
 static_assert(if_kernel<seq_policy, int, bound_front_t<std::less<>, int>>);
 static_assert(
     if_kernel<par_policy, double, bound_back_t<std::equal_to<>, double>>);
@@ -184,6 +186,10 @@ struct converts_differently
 };
 static_assert(!if_kernel<seq_policy, int,
     bound_back_t<std::equal_to<int>, converts_differently>>);
+// a floating point value for integral elements: the kernel would convert it
+// before it knows whether it compares any element
+static_assert(
+    !if_kernel<seq_policy, int, bound_back_t<std::equal_to<int>, double>>);
 inline constexpr auto less_than_one = [](int x) { return x < 1; };
 static_assert(
     !if_kernel<seq_policy, int, std::decay_t<decltype(less_than_one)>>);

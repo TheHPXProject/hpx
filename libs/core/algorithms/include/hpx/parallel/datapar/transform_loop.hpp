@@ -148,8 +148,13 @@ namespace hpx::parallel::util {
                                 f, first, dest);
                         }
                     }
-                    else
+                    else if constexpr (hpx::traits::is_contiguous_iterator_v<
+                                           InIter> &&
+                        hpx::traits::is_contiguous_iterator_v<OutIter>)
                     {
+                        // (unaligned packs are loaded and stored from the
+                        // addresses of the elements, which have to be
+                        // contiguous; others go element by element)
                         for (/* */; len >= size; len -= size)
                         {
                             invoke_vectorized_inout1_ind<V>::call_unaligned(

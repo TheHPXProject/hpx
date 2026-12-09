@@ -146,18 +146,22 @@ namespace hpx::parallel::detail {
     // value: a comparison of T (see datapar_comparison_of) bound to its
     // first (hpx::bind_front) or its second argument (hpx::bind_back), with
     // a value of type T or, for a comparison that converts its arguments to
-    // T, an arithmetic value that converts to T (a class type might convert
+    // T, an arithmetic value that converts to T. A class type might convert
     // differently with the implicit conversion the comparison applies and
-    // the static_cast below). pack_predicate gives the operation of
-    // the comparison bound to the value converted to T, which compares each
-    // lane of a pack of T as the predicate compares an element: a kernel
-    // can call it with packs instead of calling the predicate with elements.
+    // the static_cast below, and a floating point value for integral T is
+    // converted before the kernel knows whether it compares any element
+    // (undefined where the value doesn't fit). pack_predicate gives the
+    // operation of the comparison bound to the value converted to T, which
+    // compares each lane of a pack of T as the predicate compares an
+    // element: a kernel can call it with packs instead of calling the
+    // predicate with elements.
     template <typename Op, typename V, typename T>
     inline constexpr bool datapar_comparison_with_value_v =
         !std::is_void_v<datapar_comparison_t<Op, T>> &&
         (std::is_same_v<V, T> ||
             (datapar_comparison_of<Op, T>::converts_value &&
                 std::is_arithmetic_v<V> &&
+                !(std::is_floating_point_v<V> && std::is_integral_v<T>) &&
                 std::is_convertible_v<V const&, T>) );
 
     template <typename F, typename T>
