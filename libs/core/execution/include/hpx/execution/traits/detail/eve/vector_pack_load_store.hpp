@@ -30,7 +30,7 @@ namespace hpx::parallel::traits {
         HPX_HOST_DEVICE HPX_FORCEINLINE static V aligned(Iter& iter)
         {
             return V(
-                eve::as_aligned(std::addressof(*iter), eve::cardinal_t<V>{}));
+                eve::as_aligned(std::addressof(*iter), eve::lanes<V::size()>));
         }
 
         template <typename Iter>
@@ -61,7 +61,7 @@ namespace hpx::parallel::traits {
             V& value, Iter& iter)
         {
             eve::store(value,
-                eve::as_aligned(std::addressof(*iter), eve::cardinal_t<V>{}));
+                eve::as_aligned(std::addressof(*iter), eve::lanes<V::size()>));
         }
 
         template <typename Iter>

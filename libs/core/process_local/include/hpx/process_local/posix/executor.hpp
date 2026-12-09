@@ -147,8 +147,15 @@ namespace hpx::process::posix {
                 if (exec_error == 0)
                 {
                     exec_error_origin = error_origin::execve;
-                    ::execve(exe, cmd_line, env);
-                    exec_error = errno;
+                    if (exe_candidates != nullptr)
+                    {
+                        exec_error = exec_candidates();
+                    }
+                    else
+                    {
+                        ::execve(exe, cmd_line, env);
+                        exec_error = errno;
+                    }
                 }
                 (call_on_exec_error(*this)(ts), ...);
 
@@ -161,7 +168,42 @@ namespace hpx::process::posix {
             return child(pid);
         }
 
+    private:
+        // In the child: the candidates in their order, as execvp(3) tries
+        // them; the next one after one that isn't there or can't be run
+        // (the error of the last, or EACCES if one was there but couldn't be
+        // run), none after another error. Only async-signal-safe calls.
+        int exec_candidates() const noexcept
+        {
+            bool denied = false;
+            int error = ENOENT;
+            for (char const* const* p = exe_candidates; *p != nullptr; ++p)
+            {
+                ::execve(*p, cmd_line, env);
+                error = errno;
+                switch (error)
+                {
+                case EACCES:
+                    denied = true;
+                    break;
+                case ENOENT:
+                case ENOTDIR:
+                case ESTALE:
+                case ENODEV:
+                case ETIMEDOUT:
+                    break;
+                default:
+                    return error;
+                }
+            }
+            return denied ? EACCES : error;
+        }
+
+    public:
         char const* exe;
+        // the programs to try instead of exe, in their order, ended by a
+        // nullptr (run_exe_from_path)
+        char const* const* exe_candidates = nullptr;
         char** cmd_line;
         char** env;
         // Preserve child setup errors until the error initializers report them.

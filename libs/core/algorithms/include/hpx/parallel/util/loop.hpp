@@ -1417,6 +1417,96 @@ namespace hpx::parallel::util {
     }
 #endif
 
+    // As loop_idx_n, for the algorithms that only read the elements: the
+    // vectorpack loops don't store the packs back.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    struct const_loop_idx_n_t final
+      : hpx::detail::tag_dispatch<const_loop_idx_n_t<ExPolicy>,
+            hpx::detail::no_base>
+    {
+        template <typename Iter, typename F>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Iter invoke_default(
+            std::size_t base_idx, Iter it, std::size_t count, F&& f)
+        {
+            using cat = std::iterator_traits<Iter>::iterator_category;
+            return detail::loop_idx_n<cat>::call(
+                base_idx, it, count, HPX_FORWARD(F, f));
+        }
+
+        template <typename Iter, typename CancelToken, typename F>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Iter invoke_default(
+            std::size_t base_idx, Iter it, std::size_t count, CancelToken& tok,
+            F&& f)
+        {
+            using cat = std::iterator_traits<Iter>::iterator_category;
+            return detail::loop_idx_n<cat>::call(
+                base_idx, it, count, tok, HPX_FORWARD(F, f));
+        }
+    };
+
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    inline constexpr const_loop_idx_n_t<ExPolicy> const_loop_idx_n =
+        const_loop_idx_n_t<ExPolicy>{};
+#else
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename F>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr decltype(auto) const_loop_idx_n(
+        std::size_t base_idx, Iter it, std::size_t count, F&& f)
+    {
+        return hpx::parallel::util::const_loop_idx_n_t<ExPolicy>{}(
+            base_idx, it, count, HPX_FORWARD(F, f));
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename CancelToken, typename F>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr decltype(auto) const_loop_idx_n(
+        std::size_t base_idx, Iter it, std::size_t count, CancelToken& tok,
+        F&& f)
+    {
+        return hpx::parallel::util::const_loop_idx_n_t<ExPolicy>{}(
+            base_idx, it, count, tok, HPX_FORWARD(F, f));
+    }
+#endif
+
+    // Calls f with the elements of [it, it + count) in order until f finds
+    // one: f returns whether it finds its argument, the vectorpack policies
+    // call it with packs and it returns the mask of the lanes it finds.
+    // Returns the position of the first element found relative to it, count
+    // if f found none. The elements are only read.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    struct const_loop_find_n_t final
+      : hpx::detail::tag_dispatch<const_loop_find_n_t<ExPolicy>,
+            hpx::detail::no_base>
+    {
+        template <typename Iter, typename F>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr std::size_t
+        invoke_default(Iter it, std::size_t const count, F&& f)
+        {
+            for (std::size_t pos = 0; pos != count; (void) ++pos, ++it)
+            {
+                if (HPX_INVOKE(f, *it))
+                {
+                    return pos;
+                }
+            }
+            return count;
+        }
+    };
+
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    inline constexpr const_loop_find_n_t<ExPolicy> const_loop_find_n =
+        const_loop_find_n_t<ExPolicy>{};
+#else
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename F>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr std::size_t const_loop_find_n(
+        Iter it, std::size_t count, F&& f)
+    {
+        return hpx::parallel::util::const_loop_find_n_t<ExPolicy>{}(
+            it, count, HPX_FORWARD(F, f));
+    }
+#endif
+
     ///////////////////////////////////////////////////////////////////////////
     namespace detail {
 

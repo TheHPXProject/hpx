@@ -14,13 +14,14 @@ the way the job would have: the same lane steps (`batch.sh`, without the CDash
 submits), at a path of the same length as the Jenkins workspace, and the same
 upload, into a local clone that is pushed when the runs are ready.
 
-| script               | does                                                                                          |
-|----------------------|-----------------------------------------------------------------------------------------------|
-| `missing_commits.sh` | lists the master commits after a commit that aren't in the history yet                        |
-| `backfill.sh`        | runs the benchmarks of each commit in `commits.txt` on the held node and commits the run locally |
-| `after.sh`           | waits for a process to exit (and for a held job to run), then starts `backfill.sh`            |
-| `push.sh`            | pushes the runs committed locally to the history                                              |
-| `skip_commits.txt`   | the master commits whose runs are left out on purpose (`backfill_history.sh` skips them)      |
+| script                 | does                                                                                             |
+|------------------------|--------------------------------------------------------------------------------------------------|
+| `missing_commits.sh`   | lists the master commits after a commit that aren't in the history yet                           |
+| `without_docs_only.sh` | leaves the commits that change only the documentation out of a list of commits                   |
+| `backfill.sh`          | runs the benchmarks of each commit in `commits.txt` on the held node and commits the run locally |
+| `after.sh`             | waits for a process to exit (and for a held job to run), then starts `backfill.sh`               |
+| `push.sh`              | pushes the runs committed locally to the history                                                 |
+| `skip_commits.txt`     | the master commits whose runs are left out on purpose (`backfill_history.sh` skips them)         |
 
 A run takes about 17 minutes on medusa00 (build and benchmarks).
 
@@ -31,8 +32,13 @@ itself (`../backfill_history.sh`, called by `entry.sh` after the build has added
 its own run and set its status):
 
 - A commit is missing if it is a first parent of master, has no run in
-  `runs.tsv`, isn't in `skip_commits.txt` and was merged more than an hour ago
-  (its build may not be in Slurm yet).
+  `runs.tsv`, isn't in `skip_commits.txt`, changes more than the documentation
+  and was merged more than an hour ago (its build may not be in Slurm yet).
+- A commit changes only the documentation if all files it changes against its
+  first parent are under `docs/` or Markdown or reStructuredText files
+  (`without_docs_only.sh`). Such a commit can't change the performance: it gets
+  no run, neither from its own master build (`entry.sh` builds it as any
+  branch) nor from a backfill (`missing_commits.sh` leaves it out as well).
 - A commit gets one run. All runs share the history node, so the allocation
   serializes them; right before it starts the benchmarks of a commit,
   `backfill.sh` looks at the history on GitHub again and skips the commit if

@@ -62,6 +62,15 @@ namespace hpx::process::windows {
         return static_cast<int>(exit_code);
     }
 
+    // Waits until the child has exited, without collecting it (the process
+    // handle keeps its id in any case); false if waiting failed.
+    HPX_CXX_CORE_EXPORT template <typename Process>
+    bool wait_until_exited(Process const& p) noexcept
+    {
+        return ::WaitForSingleObject(p.process_handle(), INFINITE) ==
+            WAIT_OBJECT_0;
+    }
+
     // Waits at most rel_time (rounded up to whole milliseconds) for the child
     // to exit: its exit code, or none if it still runs.
     HPX_CXX_CORE_EXPORT template <typename Process, typename Rep,

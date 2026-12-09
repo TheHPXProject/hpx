@@ -15,7 +15,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    container: stellargroup/gcc_trunk_build_env:2
+    container: stellargroup/gcc_trunk_build_env:3
 
     steps:
     - uses: actions/checkout@v7

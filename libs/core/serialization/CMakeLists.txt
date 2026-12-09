@@ -121,7 +121,6 @@ set(serialization_headers
     hpx/serialization/detail/receive_device.hpp
     hpx/serialization/detail/serialize_collection.hpp
     hpx/serialization/detail/to_size.hpp
-    hpx/serialization/detail/vc.hpp
     hpx/serialization/detail/refl_qualified_name_of.hpp
     hpx/serialization/detail/refl_serialize_impl.hpp
     hpx/serialization/array.hpp
@@ -252,10 +251,6 @@ set(serialization_sources
     detail/receive_device.cpp
     exception_ptr.cpp
 )
-
-if(TARGET Vc::vc)
-  set(serialization_optional_dependencies Vc::vc)
-endif()
 
 include(HPX_AddModule)
 add_hpx_module(

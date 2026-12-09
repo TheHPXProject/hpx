@@ -262,6 +262,9 @@ namespace hpx::threads::coroutines {
                         "could not allocate memory for stack");
                 }
 
+                posix::watermark_stack(
+                    m_stack, static_cast<std::size_t>(m_stack_size));
+
                 [[maybe_unused]] int error = HPX_COROUTINE_MAKE_CONTEXT(
                     &m_ctx, m_stack, m_stack_size, funp_, this, nullptr);
 

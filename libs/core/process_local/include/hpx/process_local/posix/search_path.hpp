@@ -16,10 +16,18 @@
 #if !defined(HPX_WINDOWS)
 
 #include <string>
+#include <vector>
 
 namespace hpx::process::posix {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string search_path(
         std::string const& filename, std::string path = "");
+
+    // The paths execvp(3) tries for a program, in their order: the name
+    // itself if it has a slash; otherwise the name in each entry of the
+    // search path (PATH if path is empty, the system's default search path
+    // if PATH isn't set), ./name for an empty entry. None for an empty name.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::string>
+    search_path_candidates(std::string const& filename, std::string path = "");
 }    // namespace hpx::process::posix
 
 #endif

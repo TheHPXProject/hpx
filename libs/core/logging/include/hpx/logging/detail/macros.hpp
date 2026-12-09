@@ -22,7 +22,11 @@
 
 #include <hpx/modules/preprocessor.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 /**
 @page macros Macros - how, what for?

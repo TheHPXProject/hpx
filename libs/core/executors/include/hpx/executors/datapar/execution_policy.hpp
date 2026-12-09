@@ -448,6 +448,38 @@ namespace hpx::execution {
             return map_execution_policy<par_simd_task_policy>(
                 *this, hpx::execution::experimental::to_simd);
         }
+
+        template <typename Executor, typename Parameters>
+        constexpr auto unsequenced_policy_shim<Executor, Parameters>::to_simd()
+            const
+        {
+            return map_execution_policy<simd_policy>(
+                *this, hpx::execution::experimental::to_simd);
+        }
+
+        template <typename Executor, typename Parameters>
+        constexpr auto
+        unsequenced_task_policy_shim<Executor, Parameters>::to_simd() const
+        {
+            return map_execution_policy<simd_task_policy>(
+                *this, hpx::execution::experimental::to_simd);
+        }
+
+        template <typename Executor, typename Parameters>
+        constexpr auto
+        parallel_unsequenced_policy_shim<Executor, Parameters>::to_simd() const
+        {
+            return map_execution_policy<par_simd_policy>(
+                *this, hpx::execution::experimental::to_simd);
+        }
+
+        template <typename Executor, typename Parameters>
+        constexpr auto parallel_unsequenced_task_policy_shim<Executor,
+            Parameters>::to_simd() const
+        {
+            return map_execution_policy<par_simd_task_policy>(
+                *this, hpx::execution::experimental::to_simd);
+        }
     }    // namespace detail
 }    // namespace hpx::execution
 

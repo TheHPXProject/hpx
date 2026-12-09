@@ -26,13 +26,20 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE") AND NOT TARGET SVE::sve)
       )
     endif()
 
-    if("${HPX_WITH_SVE_LENGTH}" STREQUAL "")
+    set(_sve_length "${HPX_WITH_SVE_LENGTH}")
+    if("${_sve_length}" STREQUAL "" AND "${HPX_WITH_DATAPAR_ARCH}" MATCHES
+                                        "^SVE([0-9]+)$"
+    )
+      set(_sve_length ${CMAKE_MATCH_1})
+    endif()
+    if("${_sve_length}" STREQUAL "")
       hpx_error(
-        "When using HPX_WITH_FETCH_SVE, set HPX_WITH_SVE_LENGTH to appropriate length based on the architecture."
+        "When using HPX_WITH_FETCH_SVE, set HPX_WITH_SVE_LENGTH (or HPX_WITH_DATAPAR_ARCH=SVE<bits>) to appropriate length based on the architecture."
       )
     endif()
 
-    set(Sve_LENGTH "${HPX_WITH_SVE_LENGTH}")
+    # the variable the SVE library reads
+    set(SVE_LENGTH "${_sve_length}")
 
     include(FetchContent)
     fetchcontent_declare(

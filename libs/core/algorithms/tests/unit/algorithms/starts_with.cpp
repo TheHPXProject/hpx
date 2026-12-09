@@ -14,6 +14,8 @@
 #include <iterator>
 #include <numeric>
 #include <random>
+#include <ranges>
+#include <sstream>
 
 #include <string>
 #include <vector>
@@ -22,6 +24,81 @@
 
 unsigned int seed = std::random_device{}();
 std::mt19937 gen(seed);
+
+void test_starts_with_input_iterators()
+{
+    using iterator = std::istream_iterator<int>;
+
+    struct test_case
+    {
+        char const* first;
+        char const* second;
+        bool expected;
+    };
+
+    test_case const cases[] = {
+        {"1 2 3 4 5", "1 2 3", true},
+        {"1 2 3 4 5", "1 9 3", false},
+        {"1 2", "1 2 3", false},
+        {"1 2 3", "", true},
+        {"", "1 2", false},
+        {"", "", true},
+        {"1 2 3", "1 2 3", true},
+    };
+
+    auto const check_starts_with = [](test_case const& test,
+                                       char const* overload, auto starts_with) {
+        std::istringstream first(test.first);
+        std::istringstream second(test.second);
+        HPX_TEST_EQ_MSG(starts_with(iterator(first), iterator(second)),
+            test.expected,
+            std::string(overload) + " with inputs \"" + test.first +
+                "\" and \"" + test.second + "\"");
+    };
+
+    for (auto const& test : cases)
+    {
+        check_starts_with(
+            test, "hpx::starts_with", [](iterator first, iterator second) {
+                return hpx::starts_with(first, iterator(), second, iterator());
+            });
+        check_starts_with(test, "hpx::ranges::starts_with (iterators)",
+            [](iterator first, iterator second) {
+                return hpx::ranges::starts_with(
+                    first, iterator(), second, std::default_sentinel);
+            });
+        check_starts_with(test, "hpx::ranges::starts_with (ranges)",
+            [](iterator first, iterator second) {
+                return hpx::ranges::starts_with(
+                    std::ranges::subrange(first, iterator()),
+                    std::ranges::subrange(second, std::default_sentinel));
+            });
+    }
+
+    auto const pred = [](int lhs, int rhs) { return lhs == rhs + 1; };
+    auto const proj1 = [](int value) { return 2 * value; };
+    auto const proj2 = [](int value) { return value - 9; };
+
+    check_starts_with({"2 3 4", "1 2", true}, "hpx::starts_with with predicate",
+        [&](iterator first, iterator second) {
+            return hpx::starts_with(
+                first, iterator(), second, iterator(), pred);
+        });
+    check_starts_with({"1 2 3", "10 12", true},
+        "hpx::ranges::starts_with (iterators) with predicate and projections",
+        [&](iterator first, iterator second) {
+            return hpx::ranges::starts_with(first, iterator(), second,
+                std::default_sentinel, pred, proj1, proj2);
+        });
+    check_starts_with({"1 2 3", "10 12", true},
+        "hpx::ranges::starts_with (ranges) with predicate and projections",
+        [&](iterator first, iterator second) {
+            return hpx::ranges::starts_with(
+                std::ranges::subrange(first, iterator()),
+                std::ranges::subrange(second, std::default_sentinel), pred,
+                proj1, proj2);
+        });
+}
 
 ////////////////////////////////////////////////////////////////////////////
 template <typename IteratorTag>
@@ -121,6 +198,7 @@ void test_starts_with()
 
 void starts_with_test()
 {
+    test_starts_with_input_iterators();
     test_starts_with<std::random_access_iterator_tag>();
     test_starts_with<std::forward_iterator_tag>();
 }

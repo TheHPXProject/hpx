@@ -10,7 +10,9 @@
 
 #if defined(HPX_HAVE_TRACY)
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::tracy {

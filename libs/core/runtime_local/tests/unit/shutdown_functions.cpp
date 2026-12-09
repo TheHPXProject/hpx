@@ -16,6 +16,8 @@
 
 std::string calls;
 bool on_hpx_thread = true;
+bool reentrant_stop_returned = false;
+bool later_exit_callback_ran = false;
 
 void record(char const* name)
 {
@@ -26,6 +28,12 @@ void record(char const* name)
 
 int hpx_main()
 {
+    HPX_TEST(hpx::register_on_exit([] {
+        hpx::get_runtime().stop(false);
+        reentrant_stop_returned = true;
+    }));
+    HPX_TEST(hpx::register_on_exit([] { later_exit_callback_ran = true; }));
+
     hpx::register_shutdown_function([] { record("shutdown"); });
     hpx::register_pre_shutdown_function([] {
         record("pre_shutdown");
@@ -49,6 +57,8 @@ int main(int argc, char* argv[])
     HPX_TEST_EQ(calls,
         std::string("early_pre_shutdown pre_shutdown shutdown late_shutdown "));
     HPX_TEST(on_hpx_thread);
+    HPX_TEST(reentrant_stop_returned);
+    HPX_TEST(later_exit_callback_ran);
 
     return hpx::util::report_errors();
 }

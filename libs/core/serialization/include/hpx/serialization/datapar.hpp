@@ -8,8 +8,5 @@
 
 #include <hpx/config.hpp>
 
-#if defined(HPX_HAVE_DATAPAR)
-
-#include <hpx/serialization/detail/vc.hpp>
-
-#endif
+// None of the datapar backends provides serialization of its packs
+// (only Vc did, its backend was removed).

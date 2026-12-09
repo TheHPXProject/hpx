@@ -124,9 +124,12 @@ A few rules apply to all hierarchical collectives:
   the result (``all_gather``, ``all_reduce``, the scans, and ``barrier``)
   accept only 0 (the default) or the root of the communicator, and report
   ``bad_parameter`` for any other site.
-* The futures returned by the asynchronous hierarchical operations are not
-  fully non-blocking: walking the tree of communicators can wait internally
-  before the returned future is ready.
+* The futures returned by the asynchronous hierarchical operations chain tree
+  levels and internal phases without blocking the calling thread. Keeping
+  multiple hierarchical operations in flight on the same communicator requires
+  explicit generation numbers: because calls no longer block, back-to-back
+  operations using the default generation can reach lower-level
+  sub-communicators in either order.
 
 Generation model
 ~~~~~~~~~~~~~~~~

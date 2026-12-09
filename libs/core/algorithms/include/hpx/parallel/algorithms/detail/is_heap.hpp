@@ -96,7 +96,7 @@ namespace hpx::parallel::detail {
             using type = typename std::iterator_traits<Iter>::value_type;
             std::size_t cancelled = static_cast<std::size_t>(-1);
 
-            util::loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
+            util::const_loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
                 [&cancelled, first, &comp, &proj](
                     type const& v, std::size_t const i) -> void {
                     if constexpr (std::is_same_v<hpx::identity,

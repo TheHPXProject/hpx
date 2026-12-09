@@ -66,6 +66,21 @@ namespace hpx::process {
     std::optional<int> wait_for_exit_for(Process const& p,
         std::chrono::duration<Rep, Period> const& rel_time,
         hpx::error_code& ec = hpx::throws);
+
+    /// Waits until the given child process has exited, without collecting
+    /// its exit status: on POSIX systems the child's pid, and the id of a
+    /// process group it leads (see \a hpx::process::process_group), can't
+    /// be reused until \a hpx::process::wait_for_exit has collected it, so
+    /// that what is left of its group can still be signaled safely in
+    /// between. On Windows the child's process handle keeps its id in any
+    /// case.
+    ///
+    /// \param p    The child process (see \a hpx::process::execute).
+    ///
+    /// \returns    False if waiting for the child failed (which
+    ///             \a hpx::process::wait_for_exit then reports).
+    template <typename Process>
+    bool wait_until_exited(Process const& p) noexcept;
 }    // namespace hpx::process
 
 #else
@@ -77,6 +92,7 @@ namespace hpx::process {
 
     HPX_CXX_CORE_EXPORT using windows::wait_for_exit;
     HPX_CXX_CORE_EXPORT using windows::wait_for_exit_for;
+    HPX_CXX_CORE_EXPORT using windows::wait_until_exited;
 }    // namespace hpx::process
 
 #else
@@ -86,6 +102,7 @@ namespace hpx::process {
 
     HPX_CXX_CORE_EXPORT using posix::wait_for_exit;
     HPX_CXX_CORE_EXPORT using posix::wait_for_exit_for;
+    HPX_CXX_CORE_EXPORT using posix::wait_until_exited;
 }    // namespace hpx::process
 
 #endif

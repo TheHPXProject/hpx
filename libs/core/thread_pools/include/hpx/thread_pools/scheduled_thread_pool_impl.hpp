@@ -138,7 +138,17 @@ namespace hpx::threads::detail {
         sched_->Scheduler::set_all_states_at_least(hpx::state::terminating);
         bool const result =
             this->thread_pool_base::report_error(global_thread_num, e);
-        sched_->Scheduler::on_error(global_thread_num, e);
+
+        // The scheduler expects the number of the thread in this pool. Errors
+        // are reported to all pools (see threadmanager::report_error): the
+        // thread may belong to another pool, or may not be a worker thread at
+        // all (-1). The difference wraps around for a thread in front of this
+        // pool.
+        std::size_t const thread_num = global_thread_num - this->thread_offset_;
+        if (thread_num < counter_data_.size())
+        {
+            sched_->Scheduler::on_error(thread_num, e);
+        }
         return result;
     }
 
@@ -1971,11 +1981,18 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::get_scheduler_utilization()
         const
     {
+        // no worker runs before run() and after stop()
+        std::int64_t const count = thread_count_.load();
+        if (count == 0)
+        {
+            return 0;
+        }
+
         return (accumulate_projected(counter_data_.begin(), counter_data_.end(),
                     static_cast<std::int64_t>(0),
                     &scheduling_counter_data::tasks_active_) *
                    100) /
-            thread_count_.load();
+            count;
     }
 
     template <typename Scheduler>

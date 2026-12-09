@@ -33,9 +33,8 @@ namespace hpx::process::windows::initializers {
         {
             ::SetHandleInformation(
                 source_.handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
-            detail::use_std_handles(e.startup_info);
             e.startup_info.hStdInput = source_.handle();
-            e.inherit_handles = true;
+            e.startup_info.dwFlags |= STARTF_USESTDHANDLES;
         }
 
     private:

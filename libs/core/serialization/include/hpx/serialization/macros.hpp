@@ -12,8 +12,10 @@
 #include <hpx/serialization/config/defines.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <type_traits>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // from file: hpx/serialization/serialization_fwd.hpp

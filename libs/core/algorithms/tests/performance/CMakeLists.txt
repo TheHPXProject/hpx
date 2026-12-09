@@ -23,6 +23,7 @@ set(benchmarks
     benchmark_remove
     benchmark_remove_if
     benchmark_reverse
+    benchmark_rotate
     benchmark_scan_algorithms
     benchmark_unique
     benchmark_unique_copy
@@ -34,8 +35,14 @@ set(benchmarks
 )
 
 if(HPX_WITH_DATAPAR)
-  list(APPEND benchmarks benchmark_copy_if benchmark_search benchmark_search_n
-       benchmark_lexicographical_compare
+  list(
+    APPEND
+    benchmarks
+    benchmark_copy_if
+    benchmark_search
+    benchmark_search_n
+    benchmark_lexicographical_compare
+    benchmark_is_sorted
   )
 endif()
 

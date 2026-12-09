@@ -1,4 +1,4 @@
-//  Copyright (c) 2021 Srinivas Yadav
+//  Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -8,36 +8,36 @@
 
 #include <hpx/config.hpp>
 
-#if defined(HPX_HAVE_DATAPAR_VC)
-#include <cstddef>
+#if defined(HPX_HAVE_DATAPAR_STD_SIMD)
 
-#include <Vc/Vc>
-#include <Vc/global.h>
+#include <hpx/execution/traits/detail/std_simd/vector_pack_simd.hpp>
+
+#include <cstddef>
 
 namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
+    HPX_CXX_CORE_EXPORT template <std::size_t Bytes, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE std::size_t all_of(
-        Vc::Mask<T, Abi> const& msk) noexcept
+        std::simd::basic_mask<Bytes, Abi> const& msk) noexcept
     {
-        return Vc::all_of(msk);
+        return std::simd::all_of(msk);
     }
 
     ///////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
+    HPX_CXX_CORE_EXPORT template <std::size_t Bytes, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE std::size_t any_of(
-        Vc::Mask<T, Abi> const& msk) noexcept
+        std::simd::basic_mask<Bytes, Abi> const& msk) noexcept
     {
-        return Vc::any_of(msk);
+        return std::simd::any_of(msk);
     }
 
     ///////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
+    HPX_CXX_CORE_EXPORT template <std::size_t Bytes, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE std::size_t none_of(
-        Vc::Mask<T, Abi> const& msk) noexcept
+        std::simd::basic_mask<Bytes, Abi> const& msk) noexcept
     {
-        return Vc::none_of(msk);
+        return std::simd::none_of(msk);
     }
 }    // namespace hpx::parallel::traits
 

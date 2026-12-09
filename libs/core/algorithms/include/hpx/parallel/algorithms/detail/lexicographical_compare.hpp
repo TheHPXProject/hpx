@@ -55,7 +55,7 @@ namespace hpx::parallel::detail {
 
             // Note: replacing hpx::invoke() with HPX_INVOKE() below
             // may make gcc/cuda generate errors
-            util::loop_idx_n<ExPolicy>(base_idx, it, part_count, tok,
+            util::const_loop_idx_n<ExPolicy>(base_idx, it, part_count, tok,
                 [&pred, &tok, &proj1, &proj2](
                     reference t, std::size_t i) -> void {
                     using hpx::get;

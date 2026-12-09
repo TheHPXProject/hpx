@@ -1,5 +1,4 @@
-//  Copyright (c) 2007-2016 Hartmut Kaiser
-//  Copyright (c) 2016 Matthias Kretz
+//  Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -9,20 +8,20 @@
 
 #include <hpx/config.hpp>
 
-#if defined(HPX_HAVE_DATAPAR_VC)
-#include <cstddef>
+#if defined(HPX_HAVE_DATAPAR_STD_SIMD)
 
-#include <Vc/Vc>
-#include <Vc/global.h>
+#include <hpx/execution/traits/detail/std_simd/vector_pack_simd.hpp>
+
+#include <cstddef>
 
 namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
+    HPX_CXX_CORE_EXPORT template <std::size_t Bytes, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE std::size_t count_bits(
-        Vc::Mask<T, Abi> const& mask) noexcept
+        std::simd::basic_mask<Bytes, Abi> const& mask) noexcept
     {
-        return mask.count();
+        return static_cast<std::size_t>(std::simd::reduce_count(mask));
     }
 }    // namespace hpx::parallel::traits
 

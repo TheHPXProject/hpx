@@ -20,6 +20,7 @@
 #include <memory>
 #include <mutex>
 #include <utility>
+#include <vector>
 
 namespace hpx::lcos::local {
 
@@ -49,7 +50,7 @@ namespace hpx::lcos::local {
             template <typename Val>
             void set_value(Val&& val)
             {
-                value_set_ = true;
+                HPX_ASSERT(value_set_);
                 promise_.set_value(HPX_FORWARD(Val, val));
             }
 
@@ -169,6 +170,11 @@ namespace hpx::lcos::local {
 
                 entry = it->second;
 
+                // claim the entry under the lock: its promise is fulfilled
+                // only after the lock was released, cancel_waiting must not
+                // cancel or drop it in between
+                entry->value_set_ = true;
+
                 if (!entry->can_be_deleted_)
                 {
                     // if the future was not retrieved yet mark the entry as to
@@ -198,22 +204,45 @@ namespace hpx::lcos::local {
             return buffer_map_.empty();
         }
 
-        // return the number of deleted buffer entries
-        std::size_t cancel_waiting(
-            std::exception_ptr const& e, bool force_delete_entries = false)
+        // Cancel the entries whose value was not set (store_received has not
+        // claimed them), and delete them (all entries if force_delete_entries
+        // is given). Returns the number of deleted buffer entries. If a lock
+        // is given, it is unlocked before the futures of the entries are made
+        // ready (see store_received): a continuation that runs inline must
+        // not run under it.
+        template <typename Lock = hpx::no_mutex>
+        std::size_t cancel_waiting(std::exception_ptr const& e,
+            bool force_delete_entries = false, Lock* lock = nullptr)
         {
-            std::lock_guard<mutex_type> l(mtx_);
-
+            std::vector<std::shared_ptr<entry_data>> to_cancel;
             std::size_t count = 0;
-            iterator end = buffer_map_.end();
-            for (iterator it = buffer_map_.begin(); it != end; /**/)
+
             {
-                iterator to_delete = it++;
-                if (to_delete->second->cancel(e) || force_delete_entries)
+                std::lock_guard<mutex_type> l(mtx_);
+
+                iterator end = buffer_map_.end();
+                for (iterator it = buffer_map_.begin(); it != end; /**/)
                 {
+                    iterator to_delete = it++;
+                    if (!to_delete->second->value_set_)
+                    {
+                        to_cancel.push_back(HPX_MOVE(to_delete->second));
+                    }
+                    else if (!force_delete_entries)
+                    {
+                        continue;
+                    }
                     buffer_map_.erase(to_delete);
                     ++count;
                 }
+            }
+
+            if (lock)
+                lock->unlock();
+
+            for (auto const& entry : to_cancel)
+            {
+                entry->cancel(e);
             }
             return count;
         }
@@ -267,7 +296,7 @@ namespace hpx::lcos::local {
 
             void set_value()
             {
-                value_set_ = true;
+                HPX_ASSERT(value_set_);
                 promise_.set_value();
             }
 
@@ -379,6 +408,11 @@ namespace hpx::lcos::local {
 
                 entry = it->second;
 
+                // claim the entry under the lock: its promise is fulfilled
+                // only after the lock was released, cancel_waiting must not
+                // cancel or drop it in between
+                entry->value_set_ = true;
+
                 if (!entry->can_be_deleted_)
                 {
                     // if the future was not retrieved yet mark the entry as to
@@ -405,22 +439,45 @@ namespace hpx::lcos::local {
             return buffer_map_.empty();
         }
 
-        // return the number of deleted buffer entries
-        std::size_t cancel_waiting(
-            std::exception_ptr const& e, bool force_delete_entries = false)
+        // Cancel the entries whose value was not set (store_received has not
+        // claimed them), and delete them (all entries if force_delete_entries
+        // is given). Returns the number of deleted buffer entries. If a lock
+        // is given, it is unlocked before the futures of the entries are made
+        // ready (see store_received): a continuation that runs inline must
+        // not run under it.
+        template <typename Lock = hpx::no_mutex>
+        std::size_t cancel_waiting(std::exception_ptr const& e,
+            bool force_delete_entries = false, Lock* lock = nullptr)
         {
-            std::lock_guard<mutex_type> l(mtx_);
-
+            std::vector<std::shared_ptr<entry_data>> to_cancel;
             std::size_t count = 0;
-            iterator end = buffer_map_.end();
-            for (iterator it = buffer_map_.begin(); it != end; /**/)
+
             {
-                iterator to_delete = it++;
-                if (to_delete->second->cancel(e) || force_delete_entries)
+                std::lock_guard<mutex_type> l(mtx_);
+
+                iterator end = buffer_map_.end();
+                for (iterator it = buffer_map_.begin(); it != end; /**/)
                 {
+                    iterator to_delete = it++;
+                    if (!to_delete->second->value_set_)
+                    {
+                        to_cancel.push_back(HPX_MOVE(to_delete->second));
+                    }
+                    else if (!force_delete_entries)
+                    {
+                        continue;
+                    }
                     buffer_map_.erase(to_delete);
                     ++count;
                 }
+            }
+
+            if (lock)
+                lock->unlock();
+
+            for (auto const& entry : to_cancel)
+            {
+                entry->cancel(e);
             }
             return count;
         }

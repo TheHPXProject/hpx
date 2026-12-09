@@ -25,13 +25,21 @@ namespace hpx::process {
 
     /// Finds a program in the directories of a search path.
     ///
+    /// On POSIX systems the program is looked for as execvp(3) does: a name
+    /// with a slash is returned as it is; otherwise the entries of the
+    /// search path are tried in their order, an empty entry being the
+    /// working directory (returned as ./filename), and the first executable
+    /// regular file is taken. Without \a path the PATH environment variable
+    /// is used, or the system's default search path if PATH is not set (an
+    /// empty PATH is one empty entry).
+    ///
     /// \param filename The name of the program (on Windows it is also tried
     ///                 with .exe, .com and .bat appended, in this order).
     /// \param path     The directories to search, separated as in the PATH
     ///                 environment variable (default: the value of PATH).
     ///
-    /// \returns        The full path of the program, or an empty string if
-    ///                 it wasn't found.
+    /// \returns        The path of the program, or an empty string if it
+    ///                 wasn't found.
     HPX_CORE_EXPORT std::string search_path(
         std::string const& filename, std::string path = "");
 }    // namespace hpx::process

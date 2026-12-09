@@ -7,12 +7,14 @@
 // An end-to-end test of hpx_tune's chunk and memory areas: one run of the
 // tool writes a file with both kinds of values (the minimal chunk time per
 // executor and pool size and its costs of a core and of starting the cores,
-// the copy rates of the shared last cache level and of memory), the runtime
-// is started with it, and library loops on doubles (hpx::copy,
-// hpx::transform with std::plus) whose whole footprint fits the shared level
-// or doesn't are observed through a parameters object that forwards to
-// task_size_chunk_size and records its decisions: the bytes of an element,
-// the time of an iteration, the cores and the chunk size. They have to be
+// the copy and in-place rates of the shared last cache level and of memory),
+// the runtime is started with it, and library loops on doubles (hpx::copy,
+// hpx::transform with std::plus, hpx::transform with std::negate into its
+// input) whose whole footprint fits the shared level or doesn't are
+// observed through a parameters object that forwards to
+// task_size_chunk_size and records its decisions: the bytes of an element
+// and the ones it touches, the time of an iteration, the cores and the chunk
+// size. They have to be
 // the ones the file's values give. A second process of this test, started without the
 // file, checks that the same loops decide with HPX's compiled-in defaults.
 // The test checks that HPX applies the values, not whether they are good for
@@ -79,6 +81,7 @@ namespace {
     struct decision
     {
         std::size_t bytes = 0;
+        std::size_t footprint = 0;
         std::int64_t iteration_ps = 0;
         std::size_t cores = 0;
         std::size_t chunk_size = 0;
@@ -96,6 +99,8 @@ namespace {
         {
             record->bytes =
                 hpx::traits::get_task_bytes<std::decay_t<F>>::call(f);
+            record->footprint =
+                hpx::traits::get_task_footprint<std::decay_t<F>>::call(f);
             auto const time = tscs.measure_iteration(exec, f, count);
             record->iteration_ps = time.as_picoseconds().count();
             return time;
@@ -141,25 +146,28 @@ namespace {
     struct values
     {
         // the size of the shared last level (0 if there is none) and its
-        // rate, the memory rate; without rates copy_bytes_per_ns for every
-        // footprint
+        // rates, the memory rates (copies and changes in place); without
+        // rates copy_bytes_per_ns for every footprint
         bool rates = false;
         std::size_t shared_size = 0;
         std::size_t shared_rate = default_copy_bytes_per_ns;
         std::size_t memory_rate = default_copy_bytes_per_ns;
+        std::size_t shared_in_place = default_copy_bytes_per_ns;
+        std::size_t memory_in_place = default_copy_bytes_per_ns;
         std::size_t copy_bytes_per_ns = default_copy_bytes_per_ns;
         std::int64_t min_chunk_time_ps = default_min_chunk_time_ps;
         std::size_t chunks_per_core = default_chunks_per_core;
         std::int64_t core_cost_ns = 0;
         std::int64_t start_cost_ns = 0;
 
-        std::size_t rate(std::size_t const footprint) const
+        std::size_t rate(
+            std::size_t const footprint, bool const in_place = false) const
         {
             if (!rates)
                 return copy_bytes_per_ns;
             if (shared_size != 0 && footprint <= shared_size)
-                return shared_rate;
-            return memory_rate;
+                return in_place ? shared_in_place : shared_rate;
+            return in_place ? memory_in_place : memory_rate;
         }
 
         // 1 for a footprint that fits the shared level, 2 for memory, 0
@@ -263,7 +271,14 @@ namespace {
             config_rate(prefix + "copy_bytes_per_ns_l" + std::to_string(level));
         std::size_t const memory_rate =
             config_rate(prefix + "copy_bytes_per_ns_memory");
-        if (shared_rate != 0 || memory_rate != 0)
+        std::size_t const shared_in_place = level == 0 ?
+            0 :
+            config_rate(
+                prefix + "in_place_bytes_per_ns_l" + std::to_string(level));
+        std::size_t const memory_in_place =
+            config_rate(prefix + "in_place_bytes_per_ns_memory");
+        if (shared_rate != 0 || memory_rate != 0 || shared_in_place != 0 ||
+            memory_in_place != 0)
         {
             v.rates = true;
             v.shared_size = size;
@@ -271,6 +286,11 @@ namespace {
                 shared_rate != 0 ? shared_rate : v.copy_bytes_per_ns;
             v.memory_rate =
                 memory_rate != 0 ? memory_rate : v.copy_bytes_per_ns;
+            // a level without an in-place rate takes its copy rate
+            v.shared_in_place =
+                shared_in_place != 0 ? shared_in_place : v.shared_rate;
+            v.memory_in_place =
+                memory_in_place != 0 ? memory_in_place : v.memory_rate;
         }
 
         // the fork-join executor's value for this pool size, else the one
@@ -312,10 +332,10 @@ namespace {
         int level = 0;    // of the footprint the time comes from
     };
 
-    std::int64_t time_for(
-        values const& v, std::size_t const bytes, std::size_t const footprint)
+    std::int64_t time_for(values const& v, std::size_t const bytes,
+        std::size_t const footprint, bool const in_place)
     {
-        std::size_t const rate = v.rate(footprint);
+        std::size_t const rate = v.rate(footprint, in_place);
         return static_cast<std::int64_t>((bytes * 1000 + rate) / (2 * rate));
     }
 
@@ -345,13 +365,17 @@ namespace {
         return std::clamp(cores, std::size_t(1), pool_size);
     }
 
-    expected_decision expect(
-        values const& v, std::size_t const bytes, std::size_t const count)
+    // touched: the bytes of an element the loop touches if it changes them
+    // in place (fewer than it moves), 0 if it touches what it moves
+    expected_decision expect(values const& v, std::size_t const bytes,
+        std::size_t const touched, std::size_t const count)
     {
         expected_decision e;
         e.d.bytes = bytes;
-        std::size_t const footprint = count * bytes;
-        std::int64_t const time = time_for(v, bytes, footprint);
+        e.d.footprint = touched;
+        bool const in_place = touched != 0 && touched < bytes;
+        std::size_t const footprint = count * (touched != 0 ? touched : bytes);
+        std::int64_t const time = time_for(v, bytes, footprint, in_place);
         e.d.iteration_ps = time;
         e.level = v.level(footprint);
 
@@ -374,17 +398,19 @@ namespace {
 
     bool same(decision const& lhs, decision const& rhs)
     {
-        return lhs.bytes == rhs.bytes && lhs.iteration_ps == rhs.iteration_ps &&
-            lhs.cores == rhs.cores && lhs.chunk_size == rhs.chunk_size;
+        return lhs.bytes == rhs.bytes && lhs.footprint == rhs.footprint &&
+            lhs.iteration_ps == rhs.iteration_ps && lhs.cores == rhs.cores &&
+            lhs.chunk_size == rhs.chunk_size;
     }
 
     // An element count whose footprint is in the shared level (1, half its
     // size) or in memory (2, twice the shared level's size, or of the
     // largest cache), away from a boundary of the rule: the counts next to
     // it decide the same cores and level. 0 if there is none.
-    std::size_t count_for_level(
-        values const& v, std::size_t const bytes, int const level)
+    std::size_t count_for_level(values const& v, std::size_t const bytes,
+        std::size_t const touched, int const level)
     {
+        std::size_t const element = touched != 0 ? touched : bytes;
         std::size_t const shared = shared_cache().second;
         std::size_t target = 0;
         if (level == 1)
@@ -403,14 +429,16 @@ namespace {
                  std::size_t(110), std::size_t(80), std::size_t(120),
                  std::size_t(70), std::size_t(130)})
         {
-            std::size_t const count = target / 100 * percent / bytes;
+            std::size_t const count = target / 100 * percent / element;
             if (count < 2)
                 continue;
-            expected_decision const e = expect(v, bytes, count);
+            expected_decision const e = expect(v, bytes, touched, count);
             if (v.rates && e.level != level)
                 continue;
-            expected_decision const lower = expect(v, bytes, count - 1);
-            expected_decision const upper = expect(v, bytes, count + 1);
+            expected_decision const lower =
+                expect(v, bytes, touched, count - 1);
+            expected_decision const upper =
+                expect(v, bytes, touched, count + 1);
             if (lower.d.cores == e.d.cores && upper.d.cores == e.d.cores &&
                 lower.level == e.level && upper.level == e.level)
             {
@@ -460,6 +488,24 @@ namespace {
         return d;
     }
 
+    // a negation in place: 16 bytes moved per element, 8 touched
+    decision run_negate_in_place(
+        ex::fork_join_executor const& exec, std::size_t count)
+    {
+        std::vector<double> a(count);
+        for (std::size_t i = 0; i != count; ++i)
+            a[i] = static_cast<double>(i);
+        decision const d = observe(exec, [&](auto const& policy) {
+            hpx::transform(
+                policy, a.begin(), a.end(), a.begin(), std::negate<>());
+        });
+        std::size_t wrong = 0;
+        for (std::size_t i = 0; i != count; ++i)
+            wrong += a[i] != -static_cast<double>(i) ? 1 : 0;
+        HPX_TEST_EQ_MSG(wrong, std::size_t(0), "negate in place");
+        return d;
+    }
+
     void print(char const* what, decision const& d)
     {
         std::cout << "  " << what << ": " << d.bytes << " bytes, "
@@ -471,6 +517,7 @@ namespace {
     {
         char const* name;
         std::size_t bytes;
+        std::size_t touched;    // 0: the loop touches what it moves
         decision (*run)(ex::fork_join_executor const&, std::size_t);
     };
 
@@ -479,15 +526,17 @@ namespace {
     std::vector<std::int64_t> check_loops(values const& v)
     {
         ex::fork_join_executor const exec;
-        loop const loops[] = {
-            {"copy", 16, &run_copy}, {"transform", 24, &run_transform}};
+        loop const loops[] = {{"copy", 16, 0, &run_copy},
+            {"transform", 24, 0, &run_transform},
+            {"negate in place", 16, 8, &run_negate_in_place}};
 
         std::vector<std::int64_t> copy_times;
         for (int level = 1; level <= 2; ++level)
         {
             for (loop const& l : loops)
             {
-                std::size_t const count = count_for_level(v, l.bytes, level);
+                std::size_t const count =
+                    count_for_level(v, l.bytes, l.touched, level);
                 std::string const what = std::string(l.name) + " at level " +
                     std::to_string(level) + ", " + std::to_string(count) +
                     " elements";
@@ -497,13 +546,14 @@ namespace {
                               << ": no count away from a boundary, skipped\n";
                     continue;
                 }
-                expected_decision const e = expect(v, l.bytes, count);
+                expected_decision const e =
+                    expect(v, l.bytes, l.touched, count);
                 decision const d = l.run(exec, count);
                 std::cout << what << "\n";
                 print("expected", e.d);
                 print("recorded", d);
                 HPX_TEST_MSG(same(d, e.d), what.c_str());
-                if (l.bytes == 16)
+                if (l.bytes == 16 && l.touched == 0)
                     copy_times.push_back(d.iteration_ps);
             }
         }

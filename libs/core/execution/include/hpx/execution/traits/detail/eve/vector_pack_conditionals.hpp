@@ -17,20 +17,20 @@
 namespace hpx::parallel::traits {
 
     ////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
-    HPX_HOST_DEVICE HPX_FORCEINLINE eve::wide<T, Abi> choose(
-        eve::logical<eve::wide<T, Abi>> const& msk,
-        eve::wide<T, Abi> const& v_true,
-        eve::wide<T, Abi> const& v_false) noexcept
+    HPX_CXX_CORE_EXPORT template <typename T, eve::width_type Width>
+    HPX_HOST_DEVICE HPX_FORCEINLINE eve::wide<T, Width> choose(
+        eve::logical<eve::wide<T, Width>> const& msk,
+        eve::wide<T, Width> const& v_true,
+        eve::wide<T, Width> const& v_false) noexcept
     {
         return eve::if_else(msk, v_true, v_false);
     }
 
     ////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
+    HPX_CXX_CORE_EXPORT template <typename T, eve::width_type Width>
     HPX_HOST_DEVICE HPX_FORCEINLINE void mask_assign(
-        eve::logical<eve::wide<T, Abi>> const& msk, eve::wide<T, Abi>& v,
-        eve::wide<T, Abi> const& val) noexcept
+        eve::logical<eve::wide<T, Width>> const& msk, eve::wide<T, Width>& v,
+        eve::wide<T, Width> const& val) noexcept
     {
         v = eve::if_else(msk, val, v);
     }

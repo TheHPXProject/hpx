@@ -47,6 +47,10 @@ namespace hpx {
     ///             are all have the same type. The order of the futures in the
     ///             output container will be the same as given by the input
     ///             iterator.
+    ///
+    /// \note Calling this version of \a when_any where first == last, returns
+    ///       a future with an empty container that is immediately ready, its
+    ///       index is when_any_result<>::index_error().
     template <typename InputIter,
         typename Container = vector<
             future<typename std::iterator_traits<InputIter>::value_type>>>
@@ -67,6 +71,10 @@ namespace hpx {
     ///             are all have the same type. The order of the futures in the
     ///             output container will be the same as given by the input
     ///             iterator.
+    ///
+    /// \note Calling this version of \a when_any where the input container is
+    ///       empty, returns a future with an empty container that is
+    ///       immediately ready, its index is when_any_result<>::index_error().
     template <typename Range>
     future<when_any_result<Range>> when_any(Range& values);
 
@@ -112,6 +120,9 @@ namespace hpx {
     ///             iterator.
     ///
     /// \note     None of the futures in the input sequence are invalidated.
+    ///           Calling \a when_any_n where count == 0, returns a future with
+    ///           an empty container that is immediately ready, its index is
+    ///           when_any_result<>::index_error().
     template <typename InputIter,
         typename Container = vector<
             future<typename std::iterator_traits<InputIter>::value_type>>>
@@ -381,8 +392,19 @@ namespace hpx {
         {
             using result_type = std::decay_t<Range>;
 
+            result_type acquired =
+                hpx::traits::acquire_future<result_type>()(values);
+
+            // there is nothing to wait for, return an immediately ready
+            // future (index == when_any_result<>::index_error())
+            if (std::begin(acquired) == std::end(acquired))
+            {
+                return hpx::make_ready_future(
+                    hpx::when_any_result<result_type>(HPX_MOVE(acquired)));
+            }
+
             auto f = std::make_shared<lcos::detail::when_any<result_type>>(
-                hpx::traits::acquire_future<result_type>()(values));
+                HPX_MOVE(acquired));
 
             lcos::local::futures_factory<hpx::when_any_result<result_type>()> p(
                 [f = HPX_MOVE(f)]() -> hpx::when_any_result<result_type> {

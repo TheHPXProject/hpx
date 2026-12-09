@@ -76,16 +76,10 @@ namespace hpx::parallel::detail {
         static constexpr std::size_t uninit_len = static_cast<std::size_t>(0);
         static constexpr std::size_t uninit_start_index =
             static_cast<std::size_t>(-1);
-        static constexpr std::size_t uninit_first1 =
-            static_cast<std::size_t>(-1);
-        static constexpr std::size_t uninit_first2 =
-            static_cast<std::size_t>(-1);
 
         std::size_t start = uninit_start;
         std::size_t len = uninit_len;
         std::size_t start_index = uninit_start_index;
-        std::size_t first1 = uninit_first1;
-        std::size_t first2 = uninit_first2;
     };
 
     ///////////////////////////////////////////////////////////////////////////
@@ -138,8 +132,6 @@ namespace hpx::parallel::detail {
                 auto buffer_dest = buffer.get() + curr_chunk->start;
                 auto op_result = setop(
                     first1, first1, first2, first2 + len2, buffer_dest, f);
-                curr_chunk->first1 = op_result.in1 - first1;
-                curr_chunk->first2 = op_result.in2 - first2;
                 curr_chunk->len = op_result.out - buffer_dest;
                 return;
             }
@@ -223,8 +215,6 @@ namespace hpx::parallel::detail {
             auto buffer_dest = buffer.get() + curr_chunk->start;
             auto op_result = setop(first1 + start1, first1 + end1,
                 first2 + start2, first2 + end2, buffer_dest, f);
-            curr_chunk->first1 = op_result.in1 - first1;
-            curr_chunk->first2 = op_result.in2 - first2;
             curr_chunk->len = op_result.out - buffer_dest;
         };
 
@@ -242,7 +232,7 @@ namespace hpx::parallel::detail {
         // second step, is executed after all partitions are done running
 
         // different versions of clang-format produce different formatting
-        auto f2 = [buffer, chunks, cores, first1, first2, dest](
+        auto f2 = [buffer, chunks, cores, first1, len1, first2, len2, dest](
                       auto&&... data) -> result_type {
             static_assert(sizeof...(data) < 2);
 
@@ -250,33 +240,12 @@ namespace hpx::parallel::detail {
             // to futures are invalidated
             util::detail::clear_container(data...);
 
-            // accumulate real length and rightmost positions in input sequences
-            std::size_t first1_pos = 0;
-            std::size_t first2_pos = 0;
-
             set_chunk_data* chunk = chunks.get();
             chunk->start_index = 0;
             for (size_t i = 1; i != cores; ++i)
             {
                 set_chunk_data const* curr_chunk = chunk++;
                 chunk->start_index = curr_chunk->start_index + curr_chunk->len;
-                if (curr_chunk->first1 != static_cast<std::size_t>(-1))
-                {
-                    first1_pos = (std::max) (first1_pos, curr_chunk->first1);
-                }
-                if (curr_chunk->first2 != static_cast<std::size_t>(-1))
-                {
-                    first2_pos = (std::max) (first2_pos, curr_chunk->first2);
-                }
-            }
-
-            if (chunk->first1 != set_chunk_data::uninit_first1)
-            {
-                first1_pos = (std::max) (first1_pos, chunk->first1);
-            }
-            if (chunk->first2 != set_chunk_data::uninit_first2)
-            {
-                first2_pos = (std::max) (first2_pos, chunk->first2);
             }
 
             // finally, copy data to destination
@@ -323,8 +292,9 @@ namespace hpx::parallel::detail {
                         });
             }
 
-            return {std::next(first1, first1_pos),
-                std::next(first2, first2_pos),
+            // The ranges overloads specify the returned input iterators as
+            // last1 and last2, independently of where the operation stopped.
+            return {std::next(first1, len1), std::next(first2, len2),
                 std::next(dest, chunk->start_index + chunk->len)};
         };
 

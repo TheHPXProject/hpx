@@ -13,7 +13,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -346,18 +349,18 @@ void test_concurrent_start_stop()
     hpx::util::pool_timer const timer(
         []() -> bool { return false; }, []() {}, "concurrent_start_stop", true);
 
-    std::atomic<bool> stop_requested{false};
     std::atomic<int> start_success{0};
     std::atomic<int> stop_success{0};
 
     constexpr int num_threads = 4;
+    constexpr int num_iterations = 1000;
     std::vector<hpx::thread> threads;
     threads.reserve(num_threads);
 
     for (int i = 0; i != num_threads; ++i)
     {
         threads.emplace_back([&]() {
-            while (!stop_requested.load(std::memory_order_acquire))
+            for (int j = 0; j != num_iterations; ++j)
             {
                 if (timer.start(std::chrono::milliseconds(50)))
                 {
@@ -371,9 +374,6 @@ void test_concurrent_start_stop()
         });
     }
 
-    hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
-    stop_requested.store(true, std::memory_order_release);
-
     for (auto& t : threads)
     {
         t.join();
@@ -385,6 +385,64 @@ void test_concurrent_start_stop()
 
     HPX_TEST(start_success.load() > 0);
     HPX_TEST(stop_success.load() > 0);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+void test_cancelled_handler_does_not_affect_restart()
+{
+    std::mutex blocker_mtx;
+    std::condition_variable blocker_cv;
+    bool release_blocker = false;
+    std::atomic<bool> blocker_entered{false};
+    std::atomic<bool> sentinel_fired{false};
+
+    hpx::util::pool_timer blocker(
+        [&]() {
+            std::unique_lock<std::mutex> l(blocker_mtx);
+            blocker_entered.store(true, std::memory_order_release);
+            blocker_cv.notify_one();
+            blocker_cv.wait(l, [&]() { return release_blocker; });
+            return false;
+        },
+        []() {}, "pool_timer_blocker", true);
+
+    HPX_TEST(blocker.start(std::chrono::milliseconds(1)));
+    auto const blocker_timeout =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!blocker_entered.load(std::memory_order_acquire) &&
+        std::chrono::steady_clock::now() < blocker_timeout)
+    {
+        std::this_thread::yield();
+    }
+    HPX_TEST(blocker_entered.load(std::memory_order_acquire));
+
+    hpx::util::pool_timer timer(
+        []() { return false; }, []() {}, "cancelled_handler_restart", true);
+    HPX_TEST(timer.start(std::chrono::hours(1)));
+    HPX_TEST(timer.stop());
+    HPX_TEST(timer.start(std::chrono::hours(1)));
+
+    // This later expiry acts as a completion barrier. The cancelled handler is
+    // already queued while the single timer-pool worker is blocked.
+    hpx::util::pool_timer sentinel(
+        [&]() {
+            sentinel_fired.store(true, std::memory_order_release);
+            return false;
+        },
+        []() {}, "pool_timer_sentinel", true);
+    HPX_TEST(sentinel.start(std::chrono::milliseconds(10)));
+
+    {
+        std::lock_guard<std::mutex> l(blocker_mtx);
+        release_blocker = true;
+    }
+    blocker_cv.notify_one();
+
+    HPX_TEST(wait_for_atomic(
+        [&]() { return sentinel_fired.load(std::memory_order_acquire); }));
+    HPX_TEST(timer.is_started());
+    HPX_TEST(!timer.start(std::chrono::hours(1)));
+    HPX_TEST(timer.stop());
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -410,6 +468,7 @@ int hpx_main()
 
     test_race_stop_before_fire();
     test_concurrent_start_stop();
+    test_cancelled_handler_does_not_affect_restart();
 
     // hpx::finalize() causes for all registered pre-shutdown and shutdown
     // functions (on all localities) to be invoked; this includes the

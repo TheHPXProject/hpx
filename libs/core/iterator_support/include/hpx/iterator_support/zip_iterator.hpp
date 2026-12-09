@@ -214,6 +214,24 @@ namespace hpx::util {
         };
 
         ///////////////////////////////////////////////////////////////////////
+        // All iterators of the tuple are C++20 random access iterators (a
+        // sentinel isn't).
+        HPX_CXX_CORE_EXPORT template <typename IteratorTuple>
+        inline constexpr bool all_random_access_iterators_v = false;
+
+        template <typename... Ts>
+        inline constexpr bool all_random_access_iterators_v<hpx::tuple<Ts...>> =
+            (std::random_access_iterator<Ts> && ...);
+
+        // All iterators of the tuple can be subtracted from each other.
+        HPX_CXX_CORE_EXPORT template <typename IteratorTuple>
+        inline constexpr bool all_sized_iterators_v = false;
+
+        template <typename... Ts>
+        inline constexpr bool all_sized_iterators_v<hpx::tuple<Ts...>> =
+            (std::sized_sentinel_for<Ts, Ts> && ...);
+
+        ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT template <typename IteratorTuple, typename Derived>
         class zip_iterator_base
           : public hpx::util::iterator_facade<Derived,
@@ -227,7 +245,46 @@ namespace hpx::util {
                 typename zip_iterator_category<IteratorTuple>::type,
                 typename zip_iterator_reference<IteratorTuple>::type>;
 
+            using facade_type = hpx::util::iterator_facade<Derived,
+                typename zip_iterator_value<IteratorTuple>::type,
+                typename zip_iterator_category<IteratorTuple>::type,
+                typename zip_iterator_reference<IteratorTuple>::type>;
+
+            // Only zips of the random access category have an operator[]
+            // (the facade's category, which maps categories derived from
+            // std::random_access_iterator_tag to it).
+            static constexpr bool random_access_category =
+                std::is_same_v<typename facade_type::iterator_category,
+                    std::random_access_iterator_tag>;
+
         public:
+            // Indexing a zip_iterator of random access iterators indexes each
+            // of them (as std::views::zip does) and returns the reference
+            // type. This makes it a std::random_access_iterator. The
+            // references are those of the zipped iterators' own operator[], so
+            // they stay valid as long as those do.
+            HPX_HOST_DEVICE constexpr typename base_type::reference operator[](
+                std::ptrdiff_t n) const
+                requires(random_access_category &&
+                    all_random_access_iterators_v<IteratorTuple>)
+            {
+                return subscript(n,
+                    util::make_index_pack_t<
+                        hpx::tuple_size<IteratorTuple>::value>());
+            }
+
+            // Otherwise iterator_facade's operator[] applies (it returns a
+            // proxy that keeps the advanced iterator alive). The facade has
+            // one only for the random access category; zips of a lower
+            // category have none.
+            HPX_HOST_DEVICE constexpr decltype(auto) operator[](
+                std::ptrdiff_t n) const
+                requires(random_access_category &&
+                    !all_random_access_iterators_v<IteratorTuple>)
+            {
+                return facade_type::operator[](n);
+            }
+
             // NOLINTBEGIN(bugprone-crtp-constructor-accessibility)
             HPX_HOST_DEVICE zip_iterator_base() = default;
 
@@ -329,13 +386,64 @@ namespace hpx::util {
                 this->apply(advance_iterator(n));
             }
 
+            // As for std::views::zip, the distance is the difference of the
+            // zipped iterators with the smallest absolute value: it agrees
+            // with equal, so that the shortest range limits a loop that
+            // counts the distance as well (the zips of ranges of the same
+            // length have the same differences). Iterators that can't be
+            // subtracted from each other leave the difference of the first
+            // ones.
             HPX_HOST_DEVICE
             std::ptrdiff_t distance_to(zip_iterator_base const& other) const
             {
-                return hpx::get<0>(other.iterators_) - hpx::get<0>(iterators_);
+                if constexpr (all_sized_iterators_v<IteratorTuple>)
+                {
+                    return nearest_distance(iterators_, other.iterators_,
+                        util::make_index_pack_t<
+                            hpx::tuple_size<IteratorTuple>::value>());
+                }
+                else
+                {
+                    return hpx::get<0>(other.iterators_) -
+                        hpx::get<0>(iterators_);
+                }
             }
 
         private:
+            // the absolute value of d, without overflow for PTRDIFF_MIN
+            HPX_HOST_DEVICE static constexpr std::size_t magnitude(
+                std::ptrdiff_t const d) noexcept
+            {
+                auto const u = static_cast<std::size_t>(d);
+                return d < 0 ? std::size_t(0) - u : u;
+            }
+
+            template <std::size_t... Is>
+            HPX_HOST_DEVICE static constexpr std::ptrdiff_t nearest_distance(
+                IteratorTuple const& from, IteratorTuple const& to,
+                util::index_pack<Is...>)
+            {
+                std::ptrdiff_t result = static_cast<std::ptrdiff_t>(
+                    hpx::get<0>(to) - hpx::get<0>(from));
+                (
+                    [&](std::ptrdiff_t const d) {
+                        if (magnitude(d) < magnitude(result))
+                            result = d;
+                    }(static_cast<std::ptrdiff_t>(
+                        hpx::get<Is>(to) - hpx::get<Is>(from))),
+                    ...);
+                return result;
+            }
+
+            template <std::size_t... Is>
+            HPX_HOST_DEVICE constexpr typename base_type::reference subscript(
+                std::ptrdiff_t n, util::index_pack<Is...>) const
+            {
+                return typename base_type::reference(
+                    hpx::get<Is>(iterators_)[static_cast<std::iter_difference_t<
+                        hpx::tuple_element_t<Is, IteratorTuple>>>(n)]...);
+            }
+
             template <typename F, std::size_t... Is>
             HPX_HOST_DEVICE void apply(F&& f, util::index_pack<Is...>)
             {

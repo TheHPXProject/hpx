@@ -23,6 +23,7 @@
 #include <hpx/process_local/windows/initializers/on_CreateProcess_setup.hpp>
 #include <hpx/process_local/windows/initializers/on_CreateProcess_success.hpp>
 #include <hpx/process_local/windows/initializers/run_exe.hpp>
+#include <hpx/process_local/windows/initializers/run_exe_from_path.hpp>
 #include <hpx/process_local/windows/initializers/set_args.hpp>
 #include <hpx/process_local/windows/initializers/set_cmd_line.hpp>
 #include <hpx/process_local/windows/initializers/set_env.hpp>
