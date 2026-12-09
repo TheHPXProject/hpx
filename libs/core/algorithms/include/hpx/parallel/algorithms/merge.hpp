@@ -302,6 +302,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/upper_lower_bound.hpp>
 #include <hpx/parallel/util/compare_projected.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
+#include <hpx/parallel/util/detail/elements_per_task_size.hpp>
 #include <hpx/parallel/util/detail/handle_local_exceptions.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/foreach_partitioner.hpp>
@@ -776,6 +777,43 @@ namespace hpx::parallel {
             }
         };
 
+        // The number of output elements sequential_merge_t of the same
+        // policy (kind) handles in one step of the size of a comparison:
+        // one, unless the vector kernel merges the ranges (hpx_invoke,
+        // datapar/merge.hpp), which handles a pack of them.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+        struct merge_elements_per_step_t final
+          : hpx::detail::tag_dispatch<merge_elements_per_step_t<ExPolicy>,
+                hpx::detail::no_base>
+        {
+            template <typename Iter1, typename Iter2, typename OutIter,
+                typename Comp, typename Proj1, typename Proj2>
+            static constexpr std::size_t invoke_default(
+                std::type_identity<Iter1>, std::type_identity<Iter2>,
+                std::type_identity<OutIter>, std::type_identity<Comp>,
+                std::type_identity<Proj1>, std::type_identity<Proj2>) noexcept
+            {
+                return 1;
+            }
+        };
+
+        // The function the chunks of parallel_merge run. It handles
+        // ElementsPerStep output elements in the time of the size it is
+        // given (see the specialization of elements_per_call at the end of
+        // this file).
+        HPX_CXX_CORE_EXPORT template <std::size_t ElementsPerStep, typename F>
+        struct merge_chunk_function
+        {
+            F f;
+
+            template <typename... Ts>
+                requires(hpx::is_invocable_v<F const&, Ts...>)
+            decltype(auto) operator()(Ts&&... ts) const
+            {
+                return HPX_INVOKE(f, HPX_FORWARD(Ts, ts)...);
+            }
+        };
+
         class const_index_value_iterator
           : public hpx::util::iterator_facade<const_index_value_iterator,
                 hpx::tuple<std::size_t, std::size_t>,
@@ -1041,16 +1079,37 @@ namespace hpx::parallel {
             // an iteration (an output element) has the size of the
             // comparison of two elements; a builtin comparison on builtin
             // elements the run time of the element it reads (from one of the
-            // inputs) and of the one it writes
-            auto f1 =
-                hpx::threads::detail::with_task_size(HPX_MOVE(merge_chunk),
-                    // a builtin comparison on builtin elements 6 times the
-                    // run time of the element read and the one written: the
-                    // comparison decides which input to read next, a branch
-                    // that mispredicts on unordered data
-                    task_size_of_iteration_with<Iter3, std::ratio<6>,
-                        task_size_argument_t<Iter1, Proj1>,
-                        task_size_argument_t<Iter2, Proj2>>(comp, first1));
+            // inputs) and of the one it writes, 6 times: the comparison
+            // decides which input to read next, a branch that mispredicts on
+            // unordered data
+            hpx::threads::task_size_and_time step =
+                task_size_of_iteration_with<Iter3, std::ratio<6>,
+                    task_size_argument_t<Iter1, Proj1>,
+                    task_size_argument_t<Iter2, Proj2>>(comp, first1);
+
+            // The vector kernel handles a pack of output elements in such a
+            // step: the run time of an element (from its time, or from its
+            // bytes and their factor) is that of a step divided by the width
+            // of the pack, and the partitioner is told so for a step of a
+            // known size only (see elements_per_call).
+            constexpr std::size_t elements_per_step =
+                merge_elements_per_step_t<policy_kind_t<ExPolicy>>{}(
+                    std::type_identity<Iter1>{}, std::type_identity<Iter2>{},
+                    std::type_identity<Iter3>{},
+                    std::type_identity<std::decay_t<Comp>>{},
+                    std::type_identity<std::decay_t<Proj1>>{},
+                    std::type_identity<std::decay_t<Proj2>>{});
+            if constexpr (elements_per_step > 1)
+            {
+                step.time /= static_cast<hpx::chrono::picoseconds::rep>(
+                    elements_per_step);
+                step.factor /= static_cast<float>(elements_per_step);
+            }
+
+            auto f1 = hpx::threads::detail::with_task_size(
+                merge_chunk_function<elements_per_step, decltype(merge_chunk)>{
+                    HPX_MOVE(merge_chunk)},
+                step);
 
             auto f2 = [end1, end2, len1, len2, dest](auto&&) {
                 return result_type{end1, end2, std::next(dest, len1 + len2)};
@@ -1515,5 +1574,21 @@ namespace hpx {
         }
     } inplace_merge{};
 }    // namespace hpx
+
+// A chunk of the parallel merge handles as many output elements in the time
+// of the size of a step as sequential_merge_t of its policy kind does (see
+// merge_elements_per_step_t), whatever the partitioner's own iterator is.
+template <typename ExPolicy, typename Iter, std::size_t ElementsPerStep,
+    typename F>
+struct hpx::parallel::util::detail::elements_per_call<ExPolicy, Iter,
+    hpx::parallel::detail::merge_chunk_function<ElementsPerStep, F>>
+{
+    [[nodiscard]] static constexpr std::size_t call(
+        hpx::parallel::detail::merge_chunk_function<ElementsPerStep, F> const&,
+        hpx::threads::task_size) noexcept
+    {
+        return ElementsPerStep;
+    }
+};
 
 #endif    // DOXYGEN

@@ -251,6 +251,33 @@ namespace hpx::parallel::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
+    // The kernel handles a pack of output elements in a step of the size of
+    // a comparison (see parallel_merge), for the policies the overload of
+    // sequential_merge_t below takes it with.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
+        typename Iter2, typename OutIter, typename Comp, typename Proj1,
+        typename Proj2>
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_merge_applies<ExPolicy, Iter1, Iter2, OutIter, Comp, Proj1,
+                Proj2>())
+    constexpr std::size_t hpx_invoke(merge_elements_per_step_t<ExPolicy>,
+        std::type_identity<Iter1>, std::type_identity<Iter2>,
+        std::type_identity<OutIter>, std::type_identity<Comp>,
+        std::type_identity<Proj1>, std::type_identity<Proj2>) noexcept
+    {
+        if constexpr (datapar_merge_applies<ExPolicy, Iter1, Iter2, OutIter,
+                          Comp, Proj1, Proj2>())
+        {
+            return traits::vector_pack_size_v<
+                datapar_merge_pack_t<ExPolicy, std::iter_value_t<Iter1>>>;
+        }
+        else
+        {
+            return 1;
+        }
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
     // Chosen for all policies whose merge datapar_merge_applies accepts; the
     // other merges keep sequential_merge_t's default.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
