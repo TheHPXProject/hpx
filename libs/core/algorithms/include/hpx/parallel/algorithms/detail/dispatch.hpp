@@ -19,12 +19,14 @@
 #include <hpx/parallel/util/detail/scoped_executor_parameters.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
 #include <execution>
 #endif
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 

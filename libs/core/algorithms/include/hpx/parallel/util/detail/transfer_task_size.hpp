@@ -13,12 +13,14 @@
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/parallel/util/detail/elements_per_task_size.hpp>
 
-#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
+#endif
 
 namespace hpx::parallel::util::detail {
 

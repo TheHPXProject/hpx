@@ -13,7 +13,9 @@
 #include <hpx/parallel/util/loop.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 

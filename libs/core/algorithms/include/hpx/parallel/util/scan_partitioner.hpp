@@ -26,8 +26,9 @@
 #include <hpx/modules/async_local.hpp>
 #endif
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <exception>
 #include <list>
 #include <memory>
@@ -35,6 +36,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util {

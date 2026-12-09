@@ -9,10 +9,12 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/execution.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
     /// \cond NOINTERNAL

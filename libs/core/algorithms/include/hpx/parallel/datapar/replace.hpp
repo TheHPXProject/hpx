@@ -26,9 +26,11 @@
 #include <hpx/parallel/util/zip_iterator.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx { namespace parallel { namespace detail {
 

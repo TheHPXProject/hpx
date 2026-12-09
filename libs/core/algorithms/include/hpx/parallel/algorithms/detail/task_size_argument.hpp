@@ -14,9 +14,11 @@
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <ratio>
 #include <type_traits>
+#endif
 
 namespace hpx::parallel::detail {
 

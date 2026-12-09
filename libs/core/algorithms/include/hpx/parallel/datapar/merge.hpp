@@ -17,12 +17,14 @@
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
-#include <bit>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <bit>
 #include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 // The kernel needs vector_pack_min/max/generate, which these backends provide.
 // The emulation runs each pack operation as a loop over the lanes, which

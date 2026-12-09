@@ -9,7 +9,11 @@
 #include <hpx/resiliency/config.hpp>
 #include <hpx/modules/async_local.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 namespace hpx::resiliency::experimental {
 

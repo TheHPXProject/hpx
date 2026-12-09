@@ -13,13 +13,7 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/util/loop.hpp>
 
-#include <algorithm>
 #include <cstddef>
-#include <functional>
-#include <iterator>
-#include <type_traits>
-#include <utility>
-
 #if defined(HPX_HAVE_MM_PREFETCH)
 #if defined(HPX_MSVC)
 #include <intrin.h>
@@ -27,6 +21,14 @@
 #if defined(HPX_GCC_VERSION)
 #include <emmintrin.h>
 #endif
+#endif
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <functional>
+#include <iterator>
+#include <type_traits>
+#include <utility>
 #endif
 
 namespace hpx::parallel::util {

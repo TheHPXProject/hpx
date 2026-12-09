@@ -25,6 +25,7 @@ namespace {
     // List of HPX modules that have been converted to guard standard includes.
     // Modules are added here as their include guards are implemented.
     constexpr char const* const converted_modules[] = {
+        "algorithms",
         "allocator_support",
         "assertion",
         "cache",
@@ -45,13 +46,17 @@ namespace {
         "memory",
         "preprocessor",
         "properties",
+        "resiliency",
         "serialization",
         "tag_invoke",
         "testing",
+        "thread_pool_util",
         "thread_support",
+        "threadmanager",
         "timing",
         "tracing",
         "tracy",
+        "tuning",
         "type_support",
     };
 

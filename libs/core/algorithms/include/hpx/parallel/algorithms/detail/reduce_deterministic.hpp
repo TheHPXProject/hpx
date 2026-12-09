@@ -14,9 +14,11 @@
 
 #include <cstddef>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <limits>
 #include <type_traits>
 #include <utility>
+#endif
 #include "rfa.hpp"
 
 namespace hpx::parallel::detail {
