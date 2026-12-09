@@ -187,8 +187,7 @@ if(HPX_WITH_NETWORKING)
 endif()
 
 # Startup decode-error inject/off regressions (Addresses #8278). Debug-only: the
-# decode hook is HPX_DEBUG-only. CONFIGURATIONS Debug keeps multi-config Release
-# from running them.
+# decode hook is HPX_DEBUG-only. Disable the tests in non-Debug configurations.
 get_property(_hpx_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 
 if(HPX_WITH_NETWORKING AND (_hpx_multi_config OR CMAKE_BUILD_TYPE STREQUAL
@@ -223,10 +222,12 @@ if(HPX_WITH_NETWORKING AND (_hpx_multi_config OR CMAKE_BUILD_TYPE STREQUAL
     TIMEOUT 120
     ARGS "--repro-mode=inject" "--hpx:ini=hpx.startup.inject_decode_error!=1"
   )
-  set_tests_properties(
-    tests.regressions.modules.runtime_distributed.distributed.tcp.startup_decode_error_injection_inject
-    PROPERTIES CONFIGURATIONS Debug
-  )
+  if(HPX_WITH_PARCELPORT_TCP)
+    set_tests_properties(
+      tests.regressions.modules.runtime_distributed.distributed.tcp.startup_decode_error_injection_inject
+      PROPERTIES DISABLED "$<NOT:$<CONFIG:Debug>>"
+    )
+  endif()
 
   add_hpx_regression_test(
     "modules.runtime_distributed" startup_decode_error_injection_off
@@ -238,10 +239,12 @@ if(HPX_WITH_NETWORKING AND (_hpx_multi_config OR CMAKE_BUILD_TYPE STREQUAL
     TIMEOUT 120
     ARGS "--repro-mode=off"
   )
-  set_tests_properties(
-    tests.regressions.modules.runtime_distributed.distributed.tcp.startup_decode_error_injection_off
-    PROPERTIES CONFIGURATIONS Debug
-  )
+  if(HPX_WITH_PARCELPORT_TCP)
+    set_tests_properties(
+      tests.regressions.modules.runtime_distributed.distributed.tcp.startup_decode_error_injection_off
+      PROPERTIES DISABLED "$<NOT:$<CONFIG:Debug>>"
+    )
+  endif()
 endif()
 
 # a component created on another locality from a CUDA (or HIP) translation unit;

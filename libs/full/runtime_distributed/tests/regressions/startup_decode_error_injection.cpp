@@ -5,9 +5,9 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 //
 // Debug regression: early report_error during the runtime_distributed
-// constructor (Addresses #8278). Registered only under Debug (hook is
-// HPX_DEBUG-only; CONFIGURATIONS Debug). Not a proof that the original
-// MSVC failure is fixed.
+// constructor (Addresses #8278). The hook is HPX_DEBUG-only, and the test is
+// disabled outside Debug configurations. Not a proof that the original MSVC
+// failure is fixed.
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)

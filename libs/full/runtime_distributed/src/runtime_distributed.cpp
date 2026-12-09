@@ -238,8 +238,22 @@ namespace hpx {
 
                 applier_.initialize(
                     reinterpret_cast<std::uint64_t>(runtime_support_.get()));
+
+                std::exception_ptr startup_error;
+                {
+                    std::lock_guard<std::mutex> l(mtx_);
+                    constructor_can_consume_error_ = false;
+                    startup_error = exception_;
+                }
+                if (startup_error)
+                {
+                    std::rethrow_exception(startup_error);
+                }
             },
             [&](std::exception_ptr e) {
+#if defined(HPX_HAVE_NETWORKING)
+                parcel_handler_.stop(true);
+#endif
                 deinit_global_data();
                 std::rethrow_exception(HPX_MOVE(e));
             });
@@ -443,11 +457,27 @@ namespace hpx {
             // Change our thread description, as we're about to call pre_main
             threads::set_thread_description(threads::get_self_id(), "pre_main");
 
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                if (exception_)
+                {
+                    std::rethrow_exception(exception_);
+                }
+            }
+
             // Finish the bootstrap
             result = 0;
             if (pre_main_ != nullptr)
             {
                 result = pre_main_(mode_);
+            }
+
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                if (exception_)
+                {
+                    std::rethrow_exception(exception_);
+                }
             }
 
             if (result)
@@ -461,7 +491,14 @@ namespace hpx {
 
             lbt_ << "(4th stage) runtime_distributed::run_helper: bootstrap "
                     "complete";
-            set_state(hpx::state::running);
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                if (exception_)
+                {
+                    std::rethrow_exception(exception_);
+                }
+                set_state(hpx::state::running);
+            }
 
 #if defined(HPX_HAVE_NETWORKING)
             parcel_handler_.enable_alternative_parcelports();
@@ -577,7 +614,22 @@ namespace hpx {
             threads::thread_priority::normal, threads::thread_schedule_hint(0),
             threads::thread_stacksize::large);
 
-        this->runtime::starting();
+        {
+            std::exception_ptr startup_error;
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                startup_error = exception_;
+                if (!startup_error)
+                {
+                    this->runtime::starting();
+                }
+            }
+            if (startup_error)
+            {
+                stop(true);
+                std::rethrow_exception(startup_error);
+            }
+        }
         threads::thread_id_ref_type id = threads::invalid_thread_id;
         thread_manager_->register_thread(data, id);
         // }}}
@@ -944,9 +996,11 @@ namespace hpx {
             }
 
             // store the exception to be able to rethrow it later
+            [[maybe_unused]] bool constructor_can_consume_error = false;
             {
                 std::lock_guard<std::mutex> l(mtx_);
                 exception_ = e;
+                constructor_can_consume_error = constructor_can_consume_error_;
             }
 
 #if defined(HPX_HAVE_NETWORKING)
@@ -966,7 +1020,7 @@ namespace hpx {
             // and fail construction. Do not block this I/O thread in
             // notify_waiting_main() waiting for stopped() — stop()
             // cannot run until we return (that was the H-B deadlock).
-            if (get_state() < hpx::state::running)
+            if (constructor_can_consume_error)
             {
                 try
                 {
@@ -976,6 +1030,12 @@ namespace hpx {
                 {
                 }
                 // Construction failure path owns teardown on main.
+                return report_exception;
+            }
+            if (get_state() == hpx::state::initialized)
+            {
+                // start() checks constructor-time asynchronous errors while
+                // transitioning to starting, before application entry.
                 return report_exception;
             }
 #endif
