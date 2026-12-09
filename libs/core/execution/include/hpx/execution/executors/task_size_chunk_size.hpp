@@ -104,8 +104,10 @@ namespace hpx::execution::experimental {
                 // of memory), whatever cores it runs on: a core's share of
                 // the data is in its own caches only if it touched it last,
                 // which the loop doesn't know. A loop that writes the
-                // elements it reads touches fewer bytes than it moves: its
-                // footprint picks the rate, its bytes give the time.
+                // elements it reads touches fewer bytes than it moves (a
+                // footprint below its bytes): its footprint picks the rate,
+                // the one at which a core changes data in place, its bytes
+                // give the time.
                 float const factor =
                     hpx::traits::get_task_bytes_factor<std::decay_t<F>>::call(
                         f);
@@ -113,8 +115,10 @@ namespace hpx::execution::experimental {
                     hpx::traits::get_task_footprint<std::decay_t<F>>::call(f);
                 auto const floor = static_cast<hpx::chrono::picoseconds::rep>(
                     detail::get_min_iteration_time_ps());
-                std::size_t const rate = detail::get_copy_bytes_per_ns(
-                    count * (footprint != 0 ? footprint : bytes));
+                std::size_t const rate = footprint != 0 && footprint < bytes ?
+                    detail::get_in_place_bytes_per_ns(count * footprint) :
+                    detail::get_copy_bytes_per_ns(
+                        count * (footprint != 0 ? footprint : bytes));
                 auto const of_bytes =
                     static_cast<hpx::chrono::picoseconds::rep>(
                         (bytes * 1000 + rate) / (2 * rate));

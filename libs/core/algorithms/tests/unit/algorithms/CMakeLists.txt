@@ -42,6 +42,7 @@ set(tests
     exclusive_scan_bad_alloc
     exclusive_scan_validate
     fill
+    fill_memset
     filln
     find
     find_last

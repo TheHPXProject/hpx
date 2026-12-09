@@ -11,6 +11,7 @@ if(HPX_WITH_DATAPAR)
       ${tests}
       adjacentfind_datapar
       adjacentdifference_datapar
+      adjacent_find_first_of_kernel_datapar
       datapar_zip_iterator_guard
       all_of_datapar
       any_of_datapar
@@ -19,12 +20,15 @@ if(HPX_WITH_DATAPAR)
       copyn_datapar
       count_datapar
       countif_datapar
+      counting_iterator_packs_datapar
       equal_binary_datapar
       equal_datapar
       equal_mismatch_kernel_datapar
       fill_datapar
+      fill_kernel_datapar
       filln_datapar
       find_datapar
+      find_kernel_datapar
       findend_datapar
       findfirstof_datapar
       findif_datapar
@@ -32,11 +36,13 @@ if(HPX_WITH_DATAPAR)
       foreach_datapar
       foreach_datapar_zipiter
       foreachn_datapar
+      for_each_index_datapar
       for_loop_datapar
       generate_datapar
       generaten_datapar
       is_heap_datapar
       is_heap_until_datapar
+      is_sorted_datapar
       lexicographical_compare_datapar
       merge_datapar
       merge_datapar_fixed_size
@@ -45,6 +51,7 @@ if(HPX_WITH_DATAPAR)
       merge_datapar_par_task
       merge_datapar_seq
       merge_datapar_task
+      min_max_element_kernel_datapar
       mismatch_binary_datapar
       mismatch_datapar
       none_of_datapar
@@ -53,8 +60,10 @@ if(HPX_WITH_DATAPAR)
       replace_copy_datapar
       replace_datapar
       replace_if_datapar
+      replace_kernel_datapar
       scan_datapar
       search_datapar
+      search_kernel_datapar
       search_n_datapar
       transform_binary_datapar
       transform_binary2_datapar

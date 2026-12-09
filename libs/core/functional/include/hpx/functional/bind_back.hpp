@@ -125,6 +125,15 @@ namespace hpx::detail {
             // clang-format on
         }
 
+        // the bound argument I, for code that recognizes bound functions
+        // (for instance the datapar kernels of the algorithms, see
+        // hpx::parallel::detail::datapar_bound_comparison)
+        template <std::size_t I>
+        [[nodiscard]] constexpr auto const& get_bound_argument() const noexcept
+        {
+            return _args.template get<I>();
+        }
+
         [[nodiscard]] constexpr std::size_t get_function_address()
             const noexcept
         {
@@ -160,10 +169,28 @@ namespace hpx::detail {
             return traits::get_task_size<F, Size>::call(_f);
         }
 
+        // the size of a call with arguments of the types Args: of the bound
+        // function called with the bound values (last) and the arguments
+        template <typename... Args>
+        [[nodiscard]] constexpr threads::task_size get_task_size_for()
+            const noexcept
+        {
+            return traits::get_task_size_for<F, Args..., Ts const&...>::call(
+                _f);
+        }
+
         [[nodiscard]] constexpr hpx::chrono::picoseconds get_task_time()
             const noexcept
         {
             return traits::get_task_time<F>::call(_f);
+        }
+
+        template <threads::thread_stacksize Default =
+                      threads::thread_stacksize::unknown>
+        [[nodiscard]] constexpr threads::thread_stacksize get_stack_size()
+            const noexcept
+        {
+            return traits::get_stack_size<F, Default>::call(_f);
         }
 
     private:
@@ -259,6 +286,26 @@ namespace hpx::traits {
         }
     };
 
+    // a bound function called with arguments has the size of the function
+    // it calls with the bound values and these arguments (for instance a
+    // builtin comparison bound to a value, see get_task_size_for)
+    template <typename F, std::size_t... Is, typename... Ts, typename... Args>
+        requires(sizeof...(Args) != 0)
+    struct get_task_size_for<
+        hpx::detail::bound_back<F, hpx::util::index_pack<Is...>, Ts...>,
+        Args...>
+    {
+        static constexpr threads::task_size value =
+            get_task_size_for<F, Args..., Ts const&...>::value;
+
+        [[nodiscard]] static constexpr threads::task_size call(
+            hpx::detail::bound_back<F, hpx::util::index_pack<Is...>,
+                Ts...> const& f) noexcept
+        {
+            return f.template get_task_size_for<Args...>();
+        }
+    };
+
     template <typename F, typename... Ts>
     struct get_task_time<hpx::detail::bound_back<F, Ts...>>
     {
@@ -266,6 +313,29 @@ namespace hpx::traits {
             hpx::detail::bound_back<F, Ts...> const& f) noexcept
         {
             return f.get_task_time();
+        }
+    };
+
+    // a builtin operation that costs about the bytes of its operands, bound
+    // to values of builtin types (for instance a comparison with a value),
+    // costs about the bytes of the arguments it is called with
+    template <typename F, std::size_t... Is, typename... Ts>
+    struct is_memory_bound_builtin_operation<
+        hpx::detail::bound_back<F, hpx::util::index_pack<Is...>, Ts...>>
+      : std::bool_constant<is_memory_bound_builtin_operation<F>::value &&
+            (detail::builtin_operand<Ts> && ...)>
+    {
+    };
+
+    // the stack size is the one of the function it calls
+    template <threads::thread_stacksize Default, typename F, typename... Ts>
+    struct get_stack_size<hpx::detail::bound_back<F, Ts...>, Default>
+      : get_stack_size<F, Default>
+    {
+        [[nodiscard]] static constexpr threads::thread_stacksize call(
+            hpx::detail::bound_back<F, Ts...> const& f) noexcept
+        {
+            return f.template get_stack_size<Default>();
         }
     };
 }    // namespace hpx::traits

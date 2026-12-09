@@ -300,8 +300,8 @@ namespace hpx::parallel::detail {
         template <typename T>
         HPX_HOST_DEVICE HPX_FORCEINLINE constexpr auto operator()(
             T const& t) const
-            noexcept(noexcept(std::declval<Value>() == std::declval<T>()))
-                -> decltype(std::declval<Value>() == t)
+            noexcept(noexcept(std::declval<Value const&>() == t))
+                -> decltype(std::declval<Value const&>() == t)
         {
             return value_ == t;
         }

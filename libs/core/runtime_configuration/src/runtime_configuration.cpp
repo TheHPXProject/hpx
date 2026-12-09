@@ -303,6 +303,7 @@ namespace hpx::util {
             "[hpx.scheduler_policy]",
             "wake_one_max_size = "
             "${HPX_SCHEDULER_POLICY_WAKE_ONE_MAX_SIZE:small}",
+            "wake_one_unsized = ${HPX_SCHEDULER_POLICY_WAKE_ONE_UNSIZED:1}",
             "wake_target_only = ${HPX_SCHEDULER_POLICY_WAKE_TARGET_ONLY:1}",
             "wake_if_nobody_spins = "
             "${HPX_SCHEDULER_POLICY_WAKE_IF_NOBODY_SPINS:1}",
@@ -386,6 +387,14 @@ namespace hpx::util {
             "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L3}",
             "copy_bytes_per_ns_memory = "
             "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_MEMORY}",
+            "in_place_bytes_per_ns_l1 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_L1}",
+            "in_place_bytes_per_ns_l2 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_L2}",
+            "in_place_bytes_per_ns_l3 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_L3}",
+            "in_place_bytes_per_ns_memory = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_MEMORY}",
             "min_iteration_time_ps = "
             "${HPX_TASK_SIZE_CHUNK_SIZE_MIN_ITERATION_TIME_PS}",
             "core_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CORE_COST_NS}",
