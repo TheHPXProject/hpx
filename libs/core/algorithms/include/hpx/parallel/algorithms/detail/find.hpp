@@ -58,15 +58,16 @@ namespace hpx::parallel::detail {
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_find_t<ExPolicy> sequential_find =
-        sequential_find_t<ExPolicy>{};
+    inline constexpr sequential_find_t<policy_kind_t<ExPolicy>>
+        sequential_find = sequential_find_t<policy_kind_t<ExPolicy>>{};
 #else
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iterator,
         typename Sentinel, typename T, typename Proj = hpx::identity>
     constexpr Iterator sequential_find(
         Iterator first, Sentinel last, T const& val, Proj proj = Proj())
     {
-        return sequential_find_t<ExPolicy>{}(first, last, val, proj);
+        return sequential_find_t<policy_kind_t<ExPolicy>>{}(
+            first, last, val, proj);
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
@@ -74,8 +75,8 @@ namespace hpx::parallel::detail {
     constexpr void sequential_find(std::size_t base_idx, FwdIter part_begin,
         std::size_t part_count, Token& tok, T const& val, Proj&& proj)
     {
-        return sequential_find_t<ExPolicy>{}(base_idx, part_begin, part_count,
-            tok, val, HPX_FORWARD(Proj, proj));
+        return sequential_find_t<policy_kind_t<ExPolicy>>{}(base_idx,
+            part_begin, part_count, tok, val, HPX_FORWARD(Proj, proj));
     }
 #endif
 
@@ -353,8 +354,8 @@ namespace hpx::parallel::detail {
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_find_end_t<ExPolicy> sequential_find_end =
-        sequential_find_end_t<ExPolicy>{};
+    inline constexpr sequential_find_end_t<policy_kind_t<ExPolicy>>
+        sequential_find_end = sequential_find_end_t<policy_kind_t<ExPolicy>>{};
 #else
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Sent1, typename Iter2, typename Sent2, typename Pred,
@@ -363,8 +364,8 @@ namespace hpx::parallel::detail {
         Sent1 last1, Iter2 first2, Sent2 last2, Pred&& op, Proj1&& proj1,
         Proj2&& proj2)
     {
-        return sequential_find_end_t<ExPolicy>{}(first1, last1, first2, last2,
-            HPX_FORWARD(Pred, op), HPX_FORWARD(Proj1, proj1),
+        return sequential_find_end_t<policy_kind_t<ExPolicy>>{}(first1, last1,
+            first2, last2, HPX_FORWARD(Pred, op), HPX_FORWARD(Proj1, proj1),
             HPX_FORWARD(Proj2, proj2));
     }
 
@@ -375,8 +376,8 @@ namespace hpx::parallel::detail {
         Iter2 first2, std::size_t base_idx, std::size_t part_size,
         std::size_t diff, Token& tok, Pred&& op, Proj1&& proj1, Proj2&& proj2)
     {
-        return sequential_find_end_t<ExPolicy>{}(it, first2, base_idx,
-            part_size, diff, tok, HPX_FORWARD(Pred, op),
+        return sequential_find_end_t<policy_kind_t<ExPolicy>>{}(it, first2,
+            base_idx, part_size, diff, tok, HPX_FORWARD(Pred, op),
             HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
     }
 #endif
