@@ -35,6 +35,7 @@ namespace hpx::parallel::traits {
 #if !defined(__CUDACC__)
 #include <hpx/execution/traits/detail/eve/vector_pack_conditionals.hpp>
 #include <hpx/execution/traits/detail/simd/vector_pack_conditionals.hpp>
+#include <hpx/execution/traits/detail/std_simd/vector_pack_conditionals.hpp>
 #endif
 
 #endif

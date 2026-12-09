@@ -13,6 +13,7 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/is_heap.hpp>
@@ -33,11 +34,48 @@ namespace hpx::parallel::detail {
     {
     };
 
+    // The function object a wrapper (see hpx::traits::wrapped_function_traits)
+    // calls, through all wrappers. The kernel compares the packs with it
+    // instead of the wrapper: asking whether the wrapper takes packs
+    // instantiates its call operator, which fails to compile (instead of
+    // failing the requirement) when its return type is deduced, and a
+    // wrapper may take single elements only. (The kernel runs only for
+    // comparators known to compare with < or >, see is_heap_datapar_compatible
+    // below, whose wrappers compare as the function they wrap.)
+    template <typename F>
+    struct is_heap_innermost_function
+    {
+        using type = F;
+
+        // (the kernels use the result only within the call they pass f to)
+        static constexpr F const& get(F const& f) noexcept
+        {
+            // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
+            return f;
+        }
+    };
+
+    template <typename F>
+        requires(hpx::traits::wrapping_function<F>)
+    struct is_heap_innermost_function<F>
+    {
+        using inner =
+            is_heap_innermost_function<hpx::traits::wrapped_function_t<F>>;
+        using type = typename inner::type;
+
+        static constexpr type const& get(F const& f) noexcept
+        {
+            return inner::get(hpx::traits::unwrap_function(f));
+        }
+    };
+
     template <typename Comp, typename Proj, typename Vector>
     struct is_heap_datapar_compatible_impl<true, Comp, Proj, Vector>
     {
         static constexpr bool value = requires(
-            std::decay_t<Comp>& comp, std::decay_t<Proj>& proj, Vector& v) {
+            typename is_heap_innermost_function<std::decay_t<Comp>>::type const&
+                comp,
+            std::decay_t<Proj>& proj, Vector& v) {
             requires(!std::is_convertible_v<
                 std::decay_t<decltype(HPX_INVOKE(
                     comp, HPX_INVOKE(proj, v), HPX_INVOKE(proj, v)))>,
@@ -150,7 +188,10 @@ namespace hpx::parallel::detail {
                                 traits::vector_pack_load<vector_type,
                                     value_type>::unaligned(it);
 
-                            auto mask = HPX_INVOKE(comp, parent_vec, child_vec);
+                            auto mask =
+                                HPX_INVOKE(is_heap_innermost_function<
+                                               std::decay_t<Comp>>::get(comp),
+                                    parent_vec, child_vec);
                             int const offset = traits::find_first_of(mask);
 
                             if (offset != -1)
@@ -262,7 +303,10 @@ namespace hpx::parallel::detail {
                         auto child_vec = traits::vector_pack_load<vector_type,
                             value_type>::unaligned(it);
 
-                        auto mask = HPX_INVOKE(comp, parent_vec, child_vec);
+                        auto mask = HPX_INVOKE(
+                            is_heap_innermost_function<std::decay_t<Comp>>::get(
+                                comp),
+                            parent_vec, child_vec);
                         int const offset = traits::find_first_of(mask);
 
                         if (offset != -1)

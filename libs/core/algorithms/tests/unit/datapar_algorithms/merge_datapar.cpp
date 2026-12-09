@@ -25,6 +25,7 @@ constexpr bool vectorized =
 using simd_policy = hpx::execution::simd_policy;
 using par_simd_policy = hpx::execution::par_simd_policy;
 
+#if !defined(HPX_HAVE_DATAPAR_STD_SIMD)
 static_assert(vectorized<simd_policy, int>);
 static_assert(vectorized<par_simd_policy, std::int8_t>);
 static_assert(vectorized<simd_policy, std::uint32_t, std::greater<>>);
@@ -38,9 +39,21 @@ static_assert(vectorized<
 static_assert(vectorized<hpx::execution::fixed_size_simd_policy<8>, int>);
 static_assert(
     vectorized<hpx::execution::par_fixed_size_simd_policy<16>, std::int64_t>);
+#else
+static_assert(!vectorized<simd_policy, int>);
+static_assert(!vectorized<par_simd_policy, int>);
+#endif
 
 static_assert(!vectorized<simd_policy, double>);
 static_assert(!vectorized<simd_policy, bool>);
+// the bitonic network needs a power of two lanes (the backends with packs of
+// other widths)
+#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
+    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_STD_SIMD)
+static_assert(!vectorized<hpx::execution::fixed_size_simd_policy<3>, int>);
+static_assert(
+    !vectorized<hpx::execution::par_fixed_size_simd_policy<6>, std::int64_t>);
+#endif
 static_assert(!vectorized<simd_policy, int, std::less_equal<>>);
 static_assert(!vectorized<simd_policy, int, std::less<unsigned>>);
 static_assert(!vectorized<simd_policy, std::int64_t, std::greater<int>>);
@@ -55,7 +68,7 @@ static_assert(
 using seq_policy = hpx::execution::sequenced_policy;
 using par_policy = hpx::execution::parallel_policy;
 
-#if !defined(HPX_HAVE_DATAPAR_EMULATION)
+#if !defined(HPX_HAVE_DATAPAR_EMULATION) && !defined(HPX_HAVE_DATAPAR_STD_SIMD)
 static_assert(vectorized<seq_policy, int>);
 static_assert(vectorized<par_policy, std::uint16_t, std::greater<>>);
 static_assert(

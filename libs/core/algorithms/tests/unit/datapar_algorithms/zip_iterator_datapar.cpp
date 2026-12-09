@@ -60,6 +60,16 @@ static_assert(!datapar_detail::iterator_datapar_compatible_v<
 static_assert(!datapar_detail::iterator_datapar_compatible_v<
     hpx::util::zip_iterator<long double*, long double*>>);
 
+// pairs of iterators: zip_iterators too, if their iterators have packs
+static_assert(datapar_detail::iterators_datapar_compatible_v<int*, int*>);
+static_assert(!datapar_detail::iterators_datapar_compatible_v<long double*,
+    long double*>);
+static_assert(datapar_detail::iterators_datapar_compatible_v<
+    hpx::util::zip_iterator<int*, int*>, hpx::util::zip_iterator<int*, int*>>);
+static_assert(!datapar_detail::iterators_datapar_compatible_v<
+    hpx::util::zip_iterator<int*, long double*>,
+    hpx::util::zip_iterator<int*, int*>>);
+
 ///////////////////////////////////////////////////////////////////////////////
 // number of lanes of the native pack of T
 template <typename T>

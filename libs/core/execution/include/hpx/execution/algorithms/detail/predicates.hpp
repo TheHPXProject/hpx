@@ -464,6 +464,27 @@ HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(multiplies);
 
 #undef HPX_TASK_SIZE_MEMORY_BOUND_OPERATION
 
+// less and greater compare any two values with < and >, equal_to with ==.
+template <typename T>
+struct hpx::traits::comparator_order<hpx::parallel::detail::less, T>
+  : std::integral_constant<hpx::traits::comparison_order,
+        hpx::traits::comparison_order::ascending>
+{
+};
+
+template <typename T>
+struct hpx::traits::comparator_order<hpx::parallel::detail::greater, T>
+  : std::integral_constant<hpx::traits::comparison_order,
+        hpx::traits::comparison_order::descending>
+{
+};
+
+template <typename T>
+struct hpx::traits::is_equality_predicate<hpx::parallel::detail::equal_to, T>
+  : std::true_type
+{
+};
+
 // min_of and max_of name the type of their operands.
 template <typename T>
 struct hpx::traits::is_typed_builtin_operation<hpx::parallel::detail::min_of<T>>
