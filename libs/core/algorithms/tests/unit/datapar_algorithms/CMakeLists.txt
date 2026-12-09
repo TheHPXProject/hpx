@@ -27,6 +27,7 @@ if(HPX_WITH_DATAPAR)
       fill_kernel_datapar
       filln_datapar
       find_datapar
+      find_kernel_datapar
       findend_datapar
       findfirstof_datapar
       findif_datapar

@@ -28,6 +28,28 @@ namespace hpx::parallel::traits {
         }
         return -1;
     }
+
+    // the position of the first false element of the mask, -1 if there is
+    // none
+    HPX_CXX_CORE_EXPORT template <std::size_t Bytes, typename Abi>
+    HPX_HOST_DEVICE HPX_FORCEINLINE int find_first_not_of(
+        std::simd::basic_mask<Bytes, Abi> const& msk) noexcept
+    {
+        if (!std::simd::all_of(msk))
+        {
+            return static_cast<int>(std::simd::reduce_min_index(!msk));
+        }
+        return -1;
+    }
+
+    // whether the lane index of the mask is true
+    HPX_CXX_CORE_EXPORT template <std::size_t Bytes, typename Abi>
+    HPX_HOST_DEVICE HPX_FORCEINLINE bool test_lane(
+        std::simd::basic_mask<Bytes, Abi> const& msk,
+        std::size_t index) noexcept
+    {
+        return msk[static_cast<int>(index)];
+    }
 }    // namespace hpx::parallel::traits
 
 #endif
