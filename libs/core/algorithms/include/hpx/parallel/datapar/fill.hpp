@@ -147,8 +147,9 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT struct datapar_fill
     {
-        // (the value is taken as the element type, by value: std::simd
-        // broadcasts only value-preserving conversions)
+        // (the value is taken as the element type, by value, converted as
+        // by assignment: std::simd broadcasts only value-preserving
+        // conversions)
         template <typename ExPolicy, typename Iter, typename Sent>
         HPX_HOST_DEVICE HPX_FORCEINLINE static typename std::enable_if<
             util::detail::iterator_datapar_compatible_v<Iter>, Iter>::type
@@ -195,8 +196,13 @@ namespace hpx::parallel::detail {
 
         if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
         {
-            return datapar_fill::call<ExPolicy>(
-                first, last, static_cast<std::iter_value_t<Iter>>(value));
+            // (the value is converted, as by assignment, only where it is
+            // stored)
+            if (first == last)
+            {
+                return first;
+            }
+            return datapar_fill::call<ExPolicy>(first, last, value);
         }
         else
         {
@@ -226,8 +232,11 @@ namespace hpx::parallel::detail {
 
         if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
         {
-            return datapar_fill_n::call<ExPolicy>(
-                first, count, static_cast<std::iter_value_t<Iter>>(value));
+            if (count == 0)
+            {
+                return first;
+            }
+            return datapar_fill_n::call<ExPolicy>(first, count, value);
         }
         else
         {
