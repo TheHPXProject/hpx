@@ -7,6 +7,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/synchronization/detail/condition_variable.hpp>
 #include <hpx/synchronization/detail/counting_semaphore.hpp>
@@ -32,9 +33,23 @@ namespace hpx::lcos::local::detail {
     {
         HPX_ASSERT_OWNS_LOCK(l);
 
-        while (value_ < count)    //-V776
+        if (value_ < count)
         {
-            cond_.wait(l, "counting_semaphore::wait");
+            // let signal() know that this waiter may not be able to proceed
+            // when it is woken up (see multi_credit_waiters_)
+            bool const multi_credit = count > 1;
+            if (multi_credit)
+                ++multi_credit_waiters_;
+
+            auto on_exit = hpx::experimental::scope_exit([&] {
+                if (multi_credit)
+                    --multi_credit_waiters_;
+            });
+
+            while (value_ < count)    //-V776
+            {
+                cond_.wait(l, "counting_semaphore::wait");
+            }
         }
         value_ -= count;
     }
@@ -43,6 +58,17 @@ namespace hpx::lcos::local::detail {
         hpx::chrono::steady_time_point const& abs_time, std::ptrdiff_t count)
     {
         HPX_ASSERT_OWNS_LOCK(l);
+
+        // let signal() know that this waiter may not be able to proceed when
+        // it is woken up (see multi_credit_waiters_)
+        bool const multi_credit = count > 1 && value_ < count;
+        if (multi_credit)
+            ++multi_credit_waiters_;
+
+        auto on_exit = hpx::experimental::scope_exit([&] {
+            if (multi_credit)
+                --multi_credit_waiters_;
+        });
 
         while (value_ < count)
         {
@@ -94,8 +120,20 @@ namespace hpx::lcos::local::detail {
 
         mutex_type* mtx = l.mutex();
 
-        // release no more threads than we get resources
         value_ += count;
+
+        // A waiter that needs more credits than are available consumes a
+        // notification without being able to proceed, while a waiter behind
+        // it in the queue could. Wake up all waiters in this case and let
+        // each of them check whether there are enough credits for it.
+        if (multi_credit_waiters_ != 0)
+        {
+            if (value_ > 0)
+                cond_.notify_all(HPX_MOVE(l));
+            return;
+        }
+
+        // release no more threads than we get resources
         for (std::int64_t i = 0; value_ >= 0 && i < count; ++i)
         {
             // notify_one() returns false if no more threads are waiting
