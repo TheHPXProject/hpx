@@ -49,7 +49,9 @@ jobs:
       shell: bash
       run: |
           cmake --build build --target core
-          cmake --build build --target tests.unit.modules.algorithms.datapar_algorithms
+          # the datapar tests need much memory to compile: two at a time
+          cmake --build build --parallel 2 --target \
+              tests.unit.modules.algorithms.datapar_algorithms
           cmake --build build --target tests.regressions.modules.algorithms.for_each_datapar
           cmake --build build --target tests.regressions.modules.algorithms.counting_iterator_datapar
     - name: Test

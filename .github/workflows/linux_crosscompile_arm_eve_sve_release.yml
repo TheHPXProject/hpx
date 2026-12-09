@@ -49,13 +49,9 @@ jobs:
       shell: bash
       run: |
           cmake --build build --target core
-          # the merge tests need much memory to compile: two at a time
+          # the datapar tests need much memory to compile: two at a time
           cmake --build build --parallel 2 --target \
-              merge_datapar_test merge_datapar_fixed_size_test \
-              merge_datapar_par_test merge_datapar_par_simd_task_test \
-              merge_datapar_par_task_test merge_datapar_seq_test \
-              merge_datapar_task_test
-          cmake --build build --target tests.unit.modules.algorithms.datapar_algorithms
+              tests.unit.modules.algorithms.datapar_algorithms
           cmake --build build --target tests.regressions.modules.algorithms.for_each_datapar
           cmake --build build --target tests.regressions.modules.algorithms.counting_iterator_datapar
     - name: Test
