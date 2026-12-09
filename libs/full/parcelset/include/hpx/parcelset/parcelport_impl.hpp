@@ -1223,8 +1223,24 @@ namespace hpx::parcelset {
                 }
             }
 
-            // Create a new HPX thread which sends parcels that are still
-            // pending.
+            // Send the parcels that are still pending from a new HPX thread.
+            // This is called on an I/O thread, where create_connection sleeps
+            // between the retries of a refused connect instead of suspending:
+            // a destination that went away would block the I/O thread for up
+            // to HPX_MAX_NETWORK_RETRIES * HPX_NETWORK_RETRIES_SLEEP ms while
+            // the connection's cache slot stays reserved. Send from this
+            // thread only if no HPX thread can run anymore.
+            if (threads::get_self_ptr() == nullptr && hpx::is_running() &&
+                connection_handler().reschedule_on_thread(
+                    util::deferred_call(
+                        &parcelport_impl::get_connection_and_send_parcels, this,
+                        locality_id, false),
+                    threads::thread_schedule_state::pending,
+                    "send_pending_parcels_trampoline"))
+            {
+                return;
+            }
+
             get_connection_and_send_parcels(locality_id);
         }
 
