@@ -1912,6 +1912,18 @@ struct hpx::traits::get_task_bytes_factor<
     }
 };
 
+template <typename ExPolicy, typename F, typename S, typename Tuple>
+struct hpx::traits::get_task_footprint<
+    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
+{
+    [[nodiscard]] static constexpr std::size_t call(
+        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
+            f) noexcept
+    {
+        return get_task_footprint<std::decay_t<F>>::call(f.f_);
+    }
+};
+
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
 namespace hpx::traits {
 

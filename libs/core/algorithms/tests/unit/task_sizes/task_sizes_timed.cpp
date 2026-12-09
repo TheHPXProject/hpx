@@ -281,6 +281,102 @@ namespace {
         check_split(copy, 2, 2000);
     }
 
+    // Loops that write the elements they read touch fewer bytes than they
+    // move (see hpx::task_size_and_time::footprint): their rate follows from
+    // the bytes they touch, their time from the bytes they move. With a rate
+    // of 64 bytes per ns for data that fits the limit and 4 above it, such a
+    // loop over data whose moved bytes cross the limit but whose footprint
+    // doesn't runs at 64 bytes per ns.
+    void test_footprint_rates()
+    {
+        namespace exd = hpx::execution::experimental::detail;
+        namespace utd = hpx::parallel::util::detail;
+        constexpr std::size_t any_footprint =
+            (std::numeric_limits<std::size_t>::max)();
+
+        // an assignment touches what it moves, a swap half of it
+        {
+            auto const assign = utd::element_access_size<1, double*>();
+            HPX_TEST_EQ(assign.bytes, sizeof(double));
+            HPX_TEST_EQ(assign.footprint, std::size_t(0));
+
+            auto const swap = utd::element_access_size<2, double*, float*>();
+            HPX_TEST_EQ(swap.bytes, 2 * (sizeof(double) + sizeof(float)));
+            HPX_TEST_EQ(swap.footprint, sizeof(double) + sizeof(float));
+
+            auto const moved = utd::memory_task_size(16);
+            HPX_TEST_EQ(moved.footprint, std::size_t(0));
+            auto const in_place = utd::memory_task_size(16, 8);
+            HPX_TEST_EQ(in_place.bytes, std::size_t(16));
+            HPX_TEST_EQ(in_place.footprint, std::size_t(8));
+            HPX_TEST(in_place.time == moved.time);
+        }
+
+        std::vector<double> a(count, 1.0), c(count, 0.0);
+
+        // the footprint is carried through the wrappers
+        {
+            auto const wrapped = hpx::threads::detail::with_task_size(
+                [](double) {}, utd::memory_task_size(16, 8));
+            HPX_TEST_EQ(
+                hpx::traits::get_task_bytes<decltype(wrapped)>::call(wrapped),
+                std::size_t(16));
+            HPX_TEST_EQ(
+                hpx::traits::get_task_footprint<decltype(wrapped)>::call(
+                    wrapped),
+                std::size_t(8));
+        }
+
+        // swap_ranges of 4000 doubles: 32 bytes moved per element (128 KB),
+        // 16 touched (64 KB): 0.25 ns per element at 64 bytes per ns, one
+        // core (at 4 bytes per ns 4 ns, all cores)
+        exd::set_memory_rates({{std::size_t(64000), 64}, {any_footprint, 4}});
+        check_split(
+            [&](auto& policy) {
+                hpx::swap_ranges(policy, a.begin(), a.end(), c.begin());
+            },
+            1, count);
+        HPX_TEST_EQ(a[0], 0.0);
+        HPX_TEST_EQ(c[count - 1], 1.0);
+
+        exd::set_memory_rates({{std::size_t(32000), 64}, {any_footprint, 4}});
+
+        // a negation in place: 16 bytes moved per element (64 KB), 8 touched
+        // (32 KB), 0.125 ns at 64 bytes per ns, one core
+        check_split(
+            [&](auto& policy) {
+                hpx::transform(
+                    policy, c.begin(), c.end(), c.begin(), std::negate<>());
+            },
+            1, count);
+        HPX_TEST_EQ(c[0], -1.0);
+
+        // into another sequence it touches what it moves: 2 ns at 4 bytes
+        // per ns, eight cores of 500 iterations
+        check_split(
+            [&](auto& policy) {
+                hpx::transform(
+                    policy, c.begin(), c.end(), a.begin(), std::negate<>());
+            },
+            8, 500);
+        HPX_TEST_EQ(a[0], 1.0);
+
+        // reverse swaps 2000 pairs: 32 bytes moved per pair (64 KB), 16
+        // touched (32 KB), 0.25 ns at 64 bytes per ns, one core (at 4 bytes
+        // per ns 4 ns per pair, all cores)
+        {
+            a[0] = 2.0;
+            recorded result;
+            auto policy =
+                hpx::execution::par.with(recording_parameters(&result));
+            hpx::reverse(policy, a.begin(), a.end());
+            HPX_TEST_EQ(result.cores, std::size_t(1));
+            HPX_TEST_EQ(a[count - 1], 2.0);
+        }
+
+        exd::set_memory_rates({});
+    }
+
     int hpx_main(int, char**)
     {
         // a nano body: 4000 iterations of 1 ns, 4 cores of 1000
@@ -323,9 +419,11 @@ namespace {
             1, count);
 
         // test_memory_rates checks the rate from the configuration first and
-        // clears the rates at its end, so that test_byte_rates sees
+        // clears the rates at its end (as does test_footprint_rates), so that
+        // test_byte_rates sees
         // copy_bytes_per_ns for every footprint, whatever the caches
         test_memory_rates();
+        test_footprint_rates();
         test_byte_rates();
 
         return hpx::local::finalize();

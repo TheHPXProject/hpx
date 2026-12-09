@@ -156,6 +156,15 @@ namespace hpx::threads {
         // whose time is that of their bytes alone.
         float factor = 0.f;
 
+        // The bytes of the data a call touches, if it touches fewer than it
+        // reads and writes (bytes): a loop that writes the elements it reads
+        // (replace, reverse, swap_ranges, transform into its input) moves an
+        // element's bytes twice but holds them once. task_size_chunk_size
+        // picks the rate of the cache the loop's data fits by them (see
+        // get_copy_bytes_per_ns), the time still follows from bytes. Zero if
+        // it is the same as bytes.
+        std::size_t footprint = 0;
+
         // where only the size is needed
         constexpr operator task_size() const noexcept
         {
@@ -380,6 +389,24 @@ namespace hpx::traits {
         requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
     struct get_task_bytes_factor<F>
       : get_task_bytes_factor<std::remove_cvref_t<F>>
+    {
+    };
+
+    // The footprint of a call of F (see task_size_and_time::footprint), zero
+    // for all functions that don't give one: their data is as large as the
+    // bytes they read and write.
+    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
+    struct get_task_footprint
+    {
+        [[nodiscard]] static constexpr std::size_t call(F const&) noexcept
+        {
+            return 0;
+        }
+    };
+
+    template <typename F>
+        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
+    struct get_task_footprint<F> : get_task_footprint<std::remove_cvref_t<F>>
     {
     };
 
