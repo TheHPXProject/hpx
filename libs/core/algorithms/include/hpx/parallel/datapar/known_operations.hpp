@@ -105,33 +105,34 @@ namespace hpx::parallel::detail {
         typename datapar_comparison_of<std::decay_t<Comp>, T>::type;
 
     ///////////////////////////////////////////////////////////////////////////
-    // The order a comparator gives on values of type T: comparators known to
-    // compare values of type T with < (ascending) or > (descending), see
-    // datapar_comparison_of.
-    enum class datapar_order
+    // The order a comparator gives on values of type T (see
+    // hpx::traits::comparator_order): comparators known to compare values of
+    // type T with < (ascending) or > (descending), so that a kernel can
+    // compare packs of T lane-wise instead of calling them.
+    using datapar_order = hpx::traits::comparison_order;
+
+    template <typename Comp, typename T>
+    struct datapar_order_of : hpx::traits::comparator_order<Comp, T>
     {
-        none,
-        ascending,
-        descending
     };
 
     template <typename Comp, typename T>
     inline constexpr datapar_order datapar_order_v =
-        std::is_same_v<datapar_comparison_t<Comp, T>,
-            hpx::parallel::detail::less> ?
-        datapar_order::ascending :
-        std::is_same_v<datapar_comparison_t<Comp, T>,
-            hpx::parallel::detail::greater> ?
-        datapar_order::descending :
-        datapar_order::none;
+        datapar_order_of<std::decay_t<Comp>, T>::value;
 
     ///////////////////////////////////////////////////////////////////////////
-    // Predicates known to compare values of type T with ==, see
-    // datapar_comparison_of.
+    // Predicates known to compare values of type T with == (see
+    // hpx::traits::is_equality_predicate), so that a kernel can compare packs
+    // of T lane-wise (with hpx::parallel::detail::equal_to) instead of
+    // calling them.
+    template <typename Pred, typename T>
+    struct datapar_equality_of : hpx::traits::is_equality_predicate<Pred, T>
+    {
+    };
+
     template <typename Pred, typename T>
     inline constexpr bool datapar_equality_v =
-        std::is_same_v<datapar_comparison_t<Pred, T>,
-            hpx::parallel::detail::equal_to>;
+        datapar_equality_of<std::decay_t<Pred>, T>::value;
 
     ///////////////////////////////////////////////////////////////////////////
     // Projections known to leave the values unchanged.
@@ -225,6 +226,24 @@ namespace hpx::parallel::detail {
         std::decay_t<decltype(hpx::execution::experimental::to_simd(
             std::declval<ExPolicy>()))>;
 
+    // Whether the kernels may call Pred with packs V1 and V2; not asked for
+    // a predicate known to compare with ==, which is replaced (a wrapper of
+    // a typed one, such as std::equal_to<int>, would instantiate its call
+    // operator with packs).
+    template <bool IsEquality, typename Pred, typename Proj1, typename Proj2,
+        typename V1, typename V2>
+    constexpr bool datapar_zip_accepts_packs() noexcept
+    {
+        if constexpr (IsEquality)
+        {
+            return false;
+        }
+        else
+        {
+            return datapar_pack_predicate<Pred, Proj1, Proj2, V1, V2>;
+        }
+    }
+
     // The predicate the datapar kernels of the algorithms comparing two
     // ranges element by element (equal, mismatch, find_end, adjacent_find)
     // call with the packs of a zip_iterator of the ranges. A predicate known
@@ -257,9 +276,10 @@ namespace hpx::parallel::detail {
             datapar_equality_v<Pred, value_type1> &&
             datapar_identity_v<Proj1> && datapar_identity_v<Proj2>;
 
-        static constexpr bool accepts_packs = datapar_pack_predicate<Pred,
-            Proj1, Proj2, traits::vector_pack_type_t<value_type1, Lanes>,
-            traits::vector_pack_type_t<value_type2, Lanes>>;
+        static constexpr bool accepts_packs =
+            datapar_zip_accepts_packs<is_equality, Pred, Proj1, Proj2,
+                traits::vector_pack_type_t<value_type1, Lanes>,
+                traits::vector_pack_type_t<value_type2, Lanes>>();
     };
 
     template <typename Iter1, typename Iter2, typename Pred, typename Proj,

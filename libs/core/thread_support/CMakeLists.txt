@@ -73,6 +73,7 @@ set(thread_support_headers
     hpx/thread_support/thread_specific_ptr.hpp
     hpx/thread_support/unlock_guard.hpp
     hpx/thread_support/win_nanosleep.hpp
+    hpx/thread_support/wrapped_function_traits.hpp
 )
 
 # cmake-format: off
