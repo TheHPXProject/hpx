@@ -1820,6 +1820,30 @@ void test_bulk_range_shape()
         expect_values(hits, {3, 5, 7, 11});
     }
 
+    // a function object that can only be called as an lvalue, as the
+    // workers call it
+    {
+        struct lvalue_only_recorder
+        {
+            std::vector<std::atomic<int>>* hits;
+
+            void operator()(int i) &
+            {
+                HPX_TEST(i >= 0 && i < max_value);
+                if (i >= 0 && i < max_value)
+                {
+                    ++(*hits)[i];
+                }
+            }
+        };
+
+        std::vector<std::atomic<int>> hits(max_value);
+        std::vector<int> const shape{3, 5, 7, 11};
+        tt::sync_wait(ex::schedule(ex::thread_pool_scheduler{}) |
+            ex::bulk(shape, lvalue_only_recorder{&hits}));
+        expect_values(hits, {3, 5, 7, 11});
+    }
+
     // the values sent by the predecessor are passed on after the element
     {
         std::vector<std::atomic<int>> hits(max_value);

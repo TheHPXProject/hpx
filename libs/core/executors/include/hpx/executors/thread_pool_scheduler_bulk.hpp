@@ -729,12 +729,13 @@ namespace hpx::execution::experimental::detail {
             }
         }
 
+        // f is called as an lvalue (see do_work_chunk)
         template <typename... Ts>
             requires((OperationState::is_chunked &&
-                         std::invocable<F, range_value_type, range_value_type,
+                         std::invocable<F&, range_value_type, range_value_type,
                              std::add_lvalue_reference_t<Ts>...>) ||
                 (!OperationState::is_chunked &&
-                    std::invocable<F, range_value_type,
+                    std::invocable<F&, range_value_type,
                         std::add_lvalue_reference_t<Ts>...>) )
         void set_value(Ts&&... ts) & noexcept
         {
@@ -746,12 +747,13 @@ namespace hpx::execution::experimental::detail {
                 });
         }
 
+        // f is called as an lvalue (see do_work_chunk)
         template <typename... Ts>
             requires((OperationState::is_chunked &&
-                         std::invocable<F, range_value_type, range_value_type,
+                         std::invocable<F&, range_value_type, range_value_type,
                              std::add_lvalue_reference_t<Ts>...>) ||
                 (!OperationState::is_chunked &&
-                    std::invocable<F, range_value_type,
+                    std::invocable<F&, range_value_type,
                         std::add_lvalue_reference_t<Ts>...>) )
         void set_value(Ts&&... ts) && noexcept
         {
