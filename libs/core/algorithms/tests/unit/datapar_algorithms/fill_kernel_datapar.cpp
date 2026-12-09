@@ -103,8 +103,7 @@ void test_elements_per_call(V const value)
         kernel<par_policy, T, V> ? lanes_of<T> : std::size_t(1);
     std::size_t const per_call =
         hpx::parallel::util::detail::elements_per_call<par_policy, iterator,
-            iteration>::call(iteration{hpx::execution::par, value},
-            hpx::threads::task_size::nano);
+            iteration>::call(iteration{value}, hpx::threads::task_size::nano);
     HPX_TEST_EQ(per_call, expected);
 }
 

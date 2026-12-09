@@ -150,9 +150,9 @@ namespace hpx::parallel::detail {
         template <typename ExPolicy, typename Iter, typename Sent, typename T>
         HPX_HOST_DEVICE HPX_FORCEINLINE static typename std::enable_if<
             util::detail::iterator_datapar_compatible_v<Iter>, Iter>::type
-        call(ExPolicy&&, Iter first, Sent last, T const& val)
+        call(Iter first, Sent last, T const& val)
         {
-            return hpx::parallel::util::loop_ind<std::decay_t<ExPolicy>>(
+            return hpx::parallel::util::loop_ind<ExPolicy>(
                 first, last, [&val](auto&& v) { v = val; });
         }
     };
@@ -162,9 +162,9 @@ namespace hpx::parallel::detail {
         template <typename ExPolicy, typename Iter, typename T>
         HPX_HOST_DEVICE HPX_FORCEINLINE static typename std::enable_if<
             util::detail::iterator_datapar_compatible_v<Iter>, Iter>::type
-        call(ExPolicy&&, Iter first, std::size_t count, T const& val)
+        call(Iter first, std::size_t count, T const& val)
         {
-            return hpx::parallel::util::loop_n_ind<std::decay_t<ExPolicy>>(
+            return hpx::parallel::util::loop_n_ind<ExPolicy>(
                 first, count, [&val](auto&& v) { v = val; });
         }
     };
@@ -181,9 +181,8 @@ namespace hpx::parallel::detail {
                          Iter>::value) ||
             (datapar_fill_applies<ExPolicy, Iter, T>() &&
                 std::sized_sentinel_for<Sent, Iter>) )
-    HPX_HOST_DEVICE HPX_FORCEINLINE Iter hpx_invoke(sequential_fill_t,
-        [[maybe_unused]] ExPolicy&& policy, Iter first, Sent last,
-        T const& value)
+    HPX_HOST_DEVICE HPX_FORCEINLINE Iter hpx_invoke(
+        sequential_fill_t<ExPolicy>, Iter first, Sent last, T const& value)
     {
         // memset where it can store the value (see fill_memset)
         if (fill_memset(first, last, value))
@@ -193,8 +192,7 @@ namespace hpx::parallel::detail {
 
         if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
         {
-            return datapar_fill::call(
-                HPX_FORWARD(ExPolicy, policy), first, last, value);
+            return datapar_fill::call<ExPolicy>(first, last, value);
         }
         else
         {
@@ -211,8 +209,8 @@ namespace hpx::parallel::detail {
                      parallel::util::detail::iterator_datapar_compatible<
                          Iter>::value) ||
             datapar_fill_applies<ExPolicy, Iter, T>())
-    HPX_HOST_DEVICE HPX_FORCEINLINE Iter hpx_invoke(sequential_fill_n_t,
-        [[maybe_unused]] ExPolicy&& policy, Iter first, std::size_t count,
+    HPX_HOST_DEVICE HPX_FORCEINLINE Iter hpx_invoke(
+        sequential_fill_n_t<ExPolicy>, Iter first, std::size_t count,
         T const& value)
     {
         // memset where it can store the value (see fill_n_memset)
@@ -224,8 +222,7 @@ namespace hpx::parallel::detail {
 
         if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
         {
-            return datapar_fill_n::call(
-                HPX_FORWARD(ExPolicy, policy), first, count, value);
+            return datapar_fill_n::call<ExPolicy>(first, count, value);
         }
         else
         {

@@ -198,7 +198,7 @@ namespace hpx::parallel {
         decltype(auto) parallel_fill_n(
             ExPolicy&& policy, Iter first, std::size_t count, T const& val)
         {
-            fill_n_iteration<std::decay_t<ExPolicy>, T> f1{policy, val};
+            fill_n_iteration<std::decay_t<ExPolicy>, T> f1{val};
 
             return util::partitioner<ExPolicy, Iter>::call(
                 HPX_FORWARD(ExPolicy, policy), first, count,
@@ -224,10 +224,9 @@ namespace hpx::parallel {
             template <typename ExPolicy, typename InIter, typename Sent,
                 typename T>
             HPX_HOST_DEVICE static constexpr InIter sequential(
-                ExPolicy&& policy, InIter first, Sent last, T const& val)
+                ExPolicy&&, InIter first, Sent last, T const& val)
             {
-                return detail::sequential_fill(
-                    HPX_FORWARD(ExPolicy, policy), first, last, val);
+                return detail::sequential_fill<ExPolicy>(first, last, val);
             }
 
             template <typename ExPolicy, typename FwdIter, typename Sent,
@@ -269,11 +268,10 @@ namespace hpx::parallel {
             }
 
             template <typename ExPolicy, typename InIter, typename T>
-            static constexpr InIter sequential(ExPolicy&& policy, InIter first,
-                std::size_t count, T const& val)
+            static constexpr InIter sequential(
+                ExPolicy&&, InIter first, std::size_t count, T const& val)
             {
-                return detail::sequential_fill_n(
-                    HPX_FORWARD(ExPolicy, policy), first, count, val);
+                return detail::sequential_fill_n<ExPolicy>(first, count, val);
             }
 
             template <typename ExPolicy, typename FwdIter_, typename T>

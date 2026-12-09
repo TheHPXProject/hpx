@@ -9,6 +9,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/algorithms/traits/pointer_category.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 
 #include <algorithm>
@@ -124,28 +125,33 @@ namespace hpx::parallel::detail {
         return first;
     }
 
-    HPX_CXX_CORE_EXPORT struct sequential_fill_t
-      : hpx::detail::tag_dispatch<sequential_fill_t, hpx::detail::no_base>
+    // The dispatch points are templates on the kind of the policy only (see
+    // policy_kind_t): the datapar overloads (see datapar/fill.hpp) ask it
+    // whether it is a vectorpack policy and for its lane count.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    struct sequential_fill_t final
+      : hpx::detail::tag_dispatch<sequential_fill_t<ExPolicy>,
+            hpx::detail::no_base>
     {
-        template <typename ExPolicy, typename Iter, typename Sent, typename T>
+        template <typename Iter, typename Sent, typename T>
         static constexpr Iter invoke_default(
-            ExPolicy&&, Iter first, Sent last, T const& value)
+            Iter first, Sent last, T const& value)
         {
             return sequential_fill_helper(first, last, value);
         }
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
-    HPX_CXX_CORE_EXPORT inline constexpr sequential_fill_t sequential_fill =
-        sequential_fill_t{};
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    inline constexpr sequential_fill_t<policy_kind_t<ExPolicy>>
+        sequential_fill = sequential_fill_t<policy_kind_t<ExPolicy>>{};
 #else
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Sent, typename T>
     HPX_HOST_DEVICE HPX_FORCEINLINE Iter sequential_fill(
-        ExPolicy&& policy, Iter first, Sent last, T const& value)
+        Iter first, Sent last, T const& value)
     {
-        return sequential_fill_t{}(
-            HPX_FORWARD(ExPolicy, policy), first, last, value);
+        return sequential_fill_t<policy_kind_t<ExPolicy>>{}(first, last, value);
     }
 #endif
 
@@ -176,33 +182,36 @@ namespace hpx::parallel::detail {
         }
     }
 
-    HPX_CXX_CORE_EXPORT struct sequential_fill_n_t
-      : hpx::detail::tag_dispatch<sequential_fill_n_t, hpx::detail::no_base>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    struct sequential_fill_n_t final
+      : hpx::detail::tag_dispatch<sequential_fill_n_t<ExPolicy>,
+            hpx::detail::no_base>
     {
-        template <typename ExPolicy, typename Iter, typename T>
+        template <typename Iter, typename T>
         static constexpr Iter invoke_default(
-            ExPolicy&&, Iter first, std::size_t count, T const& value)
+            Iter first, std::size_t count, T const& value)
         {
             return sequential_fill_n_helper(first, count, value);
         }
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
-    HPX_CXX_CORE_EXPORT inline constexpr sequential_fill_n_t sequential_fill_n =
-        sequential_fill_n_t{};
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    inline constexpr sequential_fill_n_t<policy_kind_t<ExPolicy>>
+        sequential_fill_n = sequential_fill_n_t<policy_kind_t<ExPolicy>>{};
 #else
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename T>
     HPX_HOST_DEVICE HPX_FORCEINLINE Iter sequential_fill_n(
-        ExPolicy&& policy, Iter first, std::size_t count, T const& value)
+        Iter first, std::size_t count, T const& value)
     {
-        return sequential_fill_n_t{}(
-            HPX_FORWARD(ExPolicy, policy), first, count, value);
+        return sequential_fill_n_t<policy_kind_t<ExPolicy>>{}(
+            first, count, value);
     }
 #endif
 
     ///////////////////////////////////////////////////////////////////////////
     // The loop body of the parallel fill and fill_n: stores the value into a
-    // part as the sequential fill_n does with the policy (memset, a datapar
+    // part as the sequential fill_n does for the policy (memset, a datapar
     // kernel or the element-wise loop). A type of its own, so that the
     // number of elements a call handles can be given for the datapar kernel
     // (see datapar/fill.hpp). The value is kept decayed, so that a string
@@ -210,13 +219,12 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename T>
     struct fill_n_iteration
     {
-        ExPolicy policy_;
         std::decay_t<T const&> value_;
 
         template <typename Iter>
         Iter operator()(Iter part_begin, std::size_t part_size) const
         {
-            return sequential_fill_n(policy_, part_begin, part_size, value_);
+            return sequential_fill_n<ExPolicy>(part_begin, part_size, value_);
         }
     };
 }    // namespace hpx::parallel::detail
