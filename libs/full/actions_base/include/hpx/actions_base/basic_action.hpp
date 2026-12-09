@@ -273,10 +273,12 @@ namespace hpx::actions {
             }
             else
             {
-                return reinterpret_cast<std::size_t>(
-                    static_cast<R (*)(naming::address_type,
-                        naming::component_type, Args&&...)>(
-                        &Derived::template invoke<Args...>));
+                // No cast to a fixed signature: invoke may take its arguments
+                // by const reference or by value, so let the explicitly
+                // specialized template-id give its own pointer type.
+                auto const f = &Derived::template invoke<Args...>;
+                return hpx::traits::get_function_address<
+                    std::decay_t<decltype(f)>>::call(f);
             }
         }
 
