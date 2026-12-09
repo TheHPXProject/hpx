@@ -1402,6 +1402,51 @@ namespace hpx::threads::policies {
             bool allow_fallback = false,
             thread_priority priority = thread_priority::default_) override
         {
+            schedule_thread_impl(
+                HPX_MOVE(thrd), schedulehint, allow_fallback, priority);
+        }
+
+        // A thread made pending again (set_thread_state) goes through the
+        // rules for new threads if its size is one they handle (rules 1, 1a
+        // and 1b of scheduling_policy, see scheduler_base::wakes_up_for), with
+        // the worker it was queued for as the target; otherwise workers are
+        // woken up through do_some_work. Only a scheduler with a tuner
+        // (local-priority-tuned-fifo) does this, the local priority queue
+        // scheduler wakes up workers for such a thread as before.
+        void schedule_thread_and_wake(threads::thread_id_ref_type thrd,
+            threads::thread_schedule_hint const schedulehint,
+            bool allow_fallback = false,
+            thread_priority priority = thread_priority::default_) override
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            if constexpr (Rules::counts)
+            {
+                if (this->wakes_up_for(
+                        get_thread_id_data(thrd)->get_task_size()))
+                {
+                    // the caller chose the worker (as opposed to round-robin
+                    // placement), as in create_thread
+                    bool const placed_by_caller = schedulehint.mode() ==
+                        thread_schedule_hint_mode::thread;
+                    std::size_t const caller = calling_worker();
+                    std::size_t const target = schedule_thread_impl(
+                        HPX_MOVE(thrd), schedulehint, allow_fallback, priority);
+                    wake_up_for_small(
+                        target, caller, priority, placed_by_caller);
+                    return;
+                }
+            }
+#endif
+            scheduler_base::schedule_thread_and_wake(
+                HPX_MOVE(thrd), schedulehint, allow_fallback, priority);
+        }
+
+    private:
+        // queue the thread, return the worker it was queued for
+        std::size_t schedule_thread_impl(threads::thread_id_ref_type thrd,
+            threads::thread_schedule_hint const schedulehint,
+            bool allow_fallback, thread_priority const priority)
+        {
             // NOTE: This scheduler ignores NUMA hints.
             auto num_thread = static_cast<std::size_t>(-1);
             if (schedulehint.mode() == thread_schedule_hint_mode::thread)
@@ -1508,8 +1553,10 @@ namespace hpx::threads::policies {
                     "unknown thread priority value (thread_priority::unknown)");
             }
             }
+            return num_thread;
         }
 
+    public:
         void schedule_thread_last(threads::thread_id_ref_type thrd,
             threads::thread_schedule_hint const schedulehint,
             bool allow_fallback = false,
