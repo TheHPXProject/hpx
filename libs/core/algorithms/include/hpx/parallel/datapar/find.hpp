@@ -466,6 +466,10 @@ namespace hpx::parallel::detail {
     // (skip_back), which calls nothing for the positions. stop is asked
     // before every run of at most 64 packs with the highest position not yet
     // checked; it returns true if a match after it has been found elsewhere.
+    // first_match does the same from the front (skip_forward), for search: it
+    // returns the first matching position, and stop is asked with the lowest
+    // position not yet checked and returns true if a match before it has
+    // been found.
     HPX_CXX_CORE_EXPORT template <typename T1, typename T2 = T1,
         typename ExPolicy = hpx::execution::simd_policy>
     struct datapar_find_end_kernel
@@ -574,6 +578,29 @@ namespace hpx::parallel::detail {
             return lowest;
         }
 
+        // Walks the packs of positions from q up to highest (highest - q is
+        // a multiple of size) until one has candidates (candidates_at):
+        // returns the start of that pack and stores its candidates in found,
+        // returns highest if none has. The candidates are checked by the
+        // caller, outside this loop.
+        template <typename Mask, typename Pred, typename Proj1, typename Proj2>
+        [[nodiscard]] static std::size_t skip_forward(T1 const* first,
+            std::size_t q, std::size_t const highest, std::size_t const n,
+            V2 const& front, V2 const& back, Mask& found, Pred& pred,
+            Proj1& proj1, Proj2& proj2)
+        {
+            for (/* */; q != highest; q += size)
+            {
+                found =
+                    candidates_at(first, q, n, front, back, pred, proj1, proj2);
+                if (traits::any_of(found))
+                {
+                    return q;
+                }
+            }
+            return highest;
+        }
+
         template <typename Stop, typename Pred, typename Proj1, typename Proj2>
         [[nodiscard]] static std::size_t call(T1 const* first,
             std::size_t const candidates, T2 const* needle, std::size_t const n,
@@ -628,6 +655,65 @@ namespace hpx::parallel::detail {
             while (q != 0)
             {
                 --q;
+                if (matches_at(first, q, needle, n, pred, proj1, proj2))
+                {
+                    return q;
+                }
+            }
+            return candidates;
+        }
+
+        template <typename Stop, typename Pred, typename Proj1, typename Proj2>
+        [[nodiscard]] static std::size_t first_match(T1 const* first,
+            std::size_t const candidates, T2 const* needle, std::size_t const n,
+            Stop&& stop, Pred& pred, Proj1& proj1, Proj2& proj2)
+        {
+            V2 const front(needle[0]);
+            V2 const back(needle[n - 1]);
+
+            using mask_type = decltype(candidates_at(
+                first, 0, n, front, back, pred, proj1, proj2));
+            mask_type found{};
+
+            std::size_t q = 0;
+            while (candidates - q >= size)
+            {
+                if (stop(q))
+                {
+                    return candidates;
+                }
+
+                // at most 64 packs between the questions to stop
+                std::size_t const left = (candidates - q) / size;
+                std::size_t const highest = q + (left < 64 ? left : 64) * size;
+                std::size_t const start = skip_forward(first, q, highest, n,
+                    front, back, found, pred, proj1, proj2);
+                if (start == highest)
+                {
+                    q = highest;
+                    continue;
+                }
+
+                // the candidates, from the front; their first and last
+                // elements match
+                for (std::size_t lane = 0; lane != size; ++lane)
+                {
+                    if (traits::test_lane(found, lane) &&
+                        interior_matches(
+                            first, start + lane, needle, n, pred, proj1, proj2))
+                    {
+                        return start + lane;
+                    }
+                }
+                q = start + size;
+            }
+
+            if (q != candidates && stop(q))
+            {
+                return candidates;
+            }
+            for (; q != candidates; ++q)
+            {
                 if (matches_at(first, q, needle, n, pred, proj1, proj2))
                 {
                     return q;
