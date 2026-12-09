@@ -41,6 +41,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -87,6 +88,26 @@ namespace {
     std::vector<std::string> const executors = {
         "parallel", "fork_join", "suspending_fork_join"};
 
+    // the cost of a continuation the report fitted for an executor, in
+    // microseconds, if it has the executor's row
+    std::optional<double> reported_continuation_us(
+        std::string const& json, std::string const& executor)
+    {
+        std::string const row = "{\"executor\": \"" + executor +
+            "\", \"pool_size\": " + std::to_string(pool_size) +
+            ", \"chain_us\": ";
+        std::string const member = "\"continuation_us\": ";
+        std::size_t const at =
+            json.find(row, json.find("\"continuation_costs\": ["));
+        std::size_t const value =
+            at == std::string::npos ? at : json.find(member, at);
+        if (value == std::string::npos)
+        {
+            return std::nullopt;
+        }
+        return std::stod(json.substr(value + member.size()));
+    }
+
     std::string key(std::string const& executor, std::string const& size)
     {
         return "hpx.task_size_chunk_size." + executor +
@@ -101,6 +122,7 @@ namespace {
     {
         hpx::util::section file;
         file.read(chunk_file);
+        std::string const json = read_file(report_file);
         std::string const size = std::to_string(pool_size);
         for (std::string const& executor : executors)
         {
@@ -116,12 +138,25 @@ namespace {
                     key(executor, "").c_str());
             }
 
-            // every executor gets the cost of a continuation
+            // every executor gets the cost of a continuation the report
+            // fitted for it, if the runtime takes it (1 ns to 1 ms; a noisy
+            // fit can be negative)
             std::string const continuation = "hpx.task_size_chunk_size." +
                 executor + ".continuation_cost_ns";
             std::string const cost = file.get_entry(continuation, "");
-            HPX_TEST_MSG(
-                !cost.empty() && std::stod(cost) > 0.0, continuation.c_str());
+            std::optional<double> const fitted =
+                reported_continuation_us(json, executor);
+            HPX_TEST_MSG(fitted.has_value(), continuation.c_str());
+            double const fitted_ns = fitted ? 1000.0 * *fitted : 0.0;
+            if (fitted_ns >= 1.0 && fitted_ns <= 1e6)
+            {
+                HPX_TEST_MSG(!cost.empty() && std::stod(cost) > 0.0,
+                    continuation.c_str());
+            }
+            else
+            {
+                HPX_TEST_MSG(cost.empty(), continuation.c_str());
+            }
 
             for (char const* const entry : {"min_chunk_time_us",
                      "start_cost_ns", "core_cost_ns", "continuation_cost_ns"})

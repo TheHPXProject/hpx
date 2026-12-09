@@ -177,18 +177,21 @@ namespace hpx_tune {
                 if (file.has_entry(entry))
                 {
                     double const v = std::stod(file.get_entry(entry));
-                    if (v == 0.0 &&
-                        (entry == global || key == "continuation_cost_ns"))
-                    {
-                        continue;
-                    }
-                    return micro ?
+                    std::int64_t const ns = micro ?
                         std::chrono::duration_cast<std::chrono::nanoseconds>(
                             std::chrono::duration<double, std::micro>(v))
                             .count() :
                         std::chrono::duration_cast<std::chrono::nanoseconds>(
                             std::chrono::duration<double, std::nano>(v))
                             .count();
+                    // compared as the runtime converts it: below a
+                    // nanosecond is 0
+                    if (ns == 0 &&
+                        (entry == global || key == "continuation_cost_ns"))
+                    {
+                        continue;
+                    }
+                    return ns;
                 }
             }
             return std::nullopt;
