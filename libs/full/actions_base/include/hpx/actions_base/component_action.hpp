@@ -194,6 +194,13 @@ namespace hpx::actions {
                 get_lva<Component>::call(lva));
         }
 
+        // The address of the function the action wraps, which names it to
+        // tools that are only given an address.
+        static std::size_t get_function_address() noexcept
+        {
+            return hpx::traits::get_function_address<decltype(F)>::call(F);
+        }
+
         template <typename... Ts>
         static R invoke(naming::address_type lva,
             naming::component_type comptype, Ts&&... vs)
@@ -232,6 +239,13 @@ namespace hpx::actions {
             return detail::make_component_action_name(
                 detail::get_action_name<derived_type>(),
                 get_lva<Component>::call(lva));
+        }
+
+        // The address of the function the action wraps, which names it to
+        // tools that are only given an address.
+        static std::size_t get_function_address() noexcept
+        {
+            return hpx::traits::get_function_address<decltype(F)>::call(F);
         }
 
         template <typename... Ts>
@@ -274,6 +288,13 @@ namespace hpx::actions {
                 get_lva<Component>::call(lva));
         }
 
+        // The address of the function the action wraps, which names it to
+        // tools that are only given an address.
+        static std::size_t get_function_address() noexcept
+        {
+            return hpx::traits::get_function_address<decltype(F)>::call(F);
+        }
+
         template <typename... Ts>
         static R invoke(naming::address_type lva,
             naming::component_type comptype, Ts&&... vs)
@@ -312,6 +333,13 @@ namespace hpx::actions {
             return detail::make_component_action_name(
                 detail::get_action_name<derived_type>(),
                 get_lva<Component>::call(lva));
+        }
+
+        // The address of the function the action wraps, which names it to
+        // tools that are only given an address.
+        static std::size_t get_function_address() noexcept
+        {
+            return hpx::traits::get_function_address<decltype(F)>::call(F);
         }
 
         template <typename... Ts>
