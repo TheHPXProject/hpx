@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/result_types.hpp>
@@ -49,15 +50,15 @@ namespace hpx::parallel::detail {
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_mismatch_t<ExPolicy> sequential_mismatch =
-        sequential_mismatch_t<ExPolicy>{};
+    inline constexpr sequential_mismatch_t<policy_kind_t<ExPolicy>>
+        sequential_mismatch = sequential_mismatch_t<policy_kind_t<ExPolicy>>{};
 #else
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Sent, typename Iter2, typename F>
     HPX_HOST_DEVICE HPX_FORCEINLINE auto sequential_mismatch(
         Iter1 first1, Sent last1, Iter2 first2, F&& f)
     {
-        return sequential_mismatch_t<ExPolicy>{}(
+        return sequential_mismatch_t<policy_kind_t<ExPolicy>>{}(
             first1, last1, first2, HPX_FORWARD(F, f));
     }
 
@@ -67,7 +68,7 @@ namespace hpx::parallel::detail {
         std::size_t base_idx, ZipIterator it, std::size_t part_count,
         Token& tok, F&& f)
     {
-        return sequential_mismatch_t<ExPolicy>{}(
+        return sequential_mismatch_t<policy_kind_t<ExPolicy>>{}(
             base_idx, it, part_count, tok, HPX_FORWARD(F, f));
     }
 #endif
@@ -113,8 +114,9 @@ namespace hpx::parallel::detail {
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_mismatch_binary_t<ExPolicy>
-        sequential_mismatch_binary = sequential_mismatch_binary_t<ExPolicy>{};
+    inline constexpr sequential_mismatch_binary_t<policy_kind_t<ExPolicy>>
+        sequential_mismatch_binary =
+            sequential_mismatch_binary_t<policy_kind_t<ExPolicy>>{};
 #else
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Sent1, typename Iter2, typename Sent2, typename F,
@@ -123,8 +125,8 @@ namespace hpx::parallel::detail {
     sequential_mismatch_binary(Iter1 first1, Sent1 last1, Iter2 first2,
         Sent2 last2, F&& f, Proj1&& proj1, Proj2&& proj2)
     {
-        return sequential_mismatch_binary_t<ExPolicy>{}(first1, last1, first2,
-            last2, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
+        return sequential_mismatch_binary_t<policy_kind_t<ExPolicy>>{}(first1,
+            last1, first2, last2, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
             HPX_FORWARD(Proj2, proj2));
     }
 
@@ -134,8 +136,8 @@ namespace hpx::parallel::detail {
         std::size_t base_idx, ZipIterator it, std::size_t part_count,
         Token& tok, F&& f, Proj1&& proj1, Proj2&& proj2)
     {
-        return sequential_mismatch_binary_t<ExPolicy>{}(base_idx, it,
-            part_count, tok, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
+        return sequential_mismatch_binary_t<policy_kind_t<ExPolicy>>{}(base_idx,
+            it, part_count, tok, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
             HPX_FORWARD(Proj2, proj2));
     }
 #endif
