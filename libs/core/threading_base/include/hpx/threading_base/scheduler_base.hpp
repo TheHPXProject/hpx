@@ -213,8 +213,15 @@ namespace hpx::threads::policies {
             // right after it), a thread created at the same time may see
             // either value in each place: woken up twice, or only after the
             // backoff period of a sleeping worker (hpx.max_idle_backoff_time).
-            return size != threads::task_size::unknown &&
-                size <= wake_one_max_size_.load(std::memory_order_relaxed);
+            // Unsized threads are handled by the rules whenever the rules are
+            // on, if the scheduler says so (see set_wake_one_unsized).
+            threads::task_size const max =
+                wake_one_max_size_.load(std::memory_order_relaxed);
+            if (size == threads::task_size::unknown)
+            {
+                return wake_one_unsized_ && max != threads::task_size::unknown;
+            }
+            return size <= max;
 #else
             return false;
 #endif
@@ -389,6 +396,16 @@ namespace hpx::threads::policies {
             bool allow_fallback = false,
             thread_priority priority = thread_priority::default_) = 0;
 
+        // Schedule a thread that was made pending again (see
+        // set_thread_state) and wake up workers for it. By default this is
+        // schedule_thread followed by do_some_work; a scheduler that wakes up
+        // workers by task size itself (see wakes_up_for) may decide by the
+        // thread's size instead.
+        virtual void schedule_thread_and_wake(threads::thread_id_ref_type thrd,
+            threads::thread_schedule_hint schedulehint,
+            bool allow_fallback = false,
+            thread_priority priority = thread_priority::default_);
+
         virtual void destroy_thread(threads::thread_data* thrd) = 0;
 
         virtual void on_start_thread(std::size_t num_thread) = 0;
@@ -531,6 +548,18 @@ namespace hpx::threads::policies {
         void set_wake_one_max_size(threads::task_size const size) noexcept
         {
             wake_one_max_size_.store(size, std::memory_order_relaxed);
+        }
+
+        // Set by schedulers whose rules handle unsized threads too
+        // (hpx.scheduler_policy.wake_one_unsized), once at construction: then
+        // wakes_up_for is true for them as long as wake_one_max_size_ isn't
+        // unknown. Without it, unsized threads wake up workers through
+        // do_some_work.
+        bool wake_one_unsized_ = false;
+
+        void set_wake_one_unsized(bool const value) noexcept
+        {
+            wake_one_unsized_ = value;
         }
 
         // one bit per worker that announced it is going to sleep

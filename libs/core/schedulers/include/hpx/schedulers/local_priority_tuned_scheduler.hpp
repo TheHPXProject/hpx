@@ -90,6 +90,10 @@ namespace hpx::threads::policies {
                 wake_one_max_size_id_ != scheduler_tuning_parameters::npos);
             this->rules_.set_tuner(create_scheduler_tuner("static"));
             sync_wake_one_max_size();
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            // rule 1a of scheduling_policy, fixed while the scheduler runs
+            this->set_wake_one_unsized(init.policy_init_.wake_one_unsized_);
+#endif
         }
 
         static std::string_view get_scheduler_name()

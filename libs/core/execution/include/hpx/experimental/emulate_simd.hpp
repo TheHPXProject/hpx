@@ -205,6 +205,13 @@ namespace hpx::datapar::experimental {
             return simd_size<T, Abi>::value;
         }
 
+        // the lane indices 0, 1, ..., size() - 1 (as the SVE backend's simd)
+        static constexpr Vector index0123 = [] {
+            Vector result{};
+            std::iota(result.begin(), result.end(), T(0));
+            return result;
+        }();
+
         // ----------------------------------------------------------------------
         //  constructors
         // ----------------------------------------------------------------------

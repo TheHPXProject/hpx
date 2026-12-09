@@ -614,6 +614,7 @@ their defaults the scheduler decides like the local priority scheduler (see
 
    [hpx.scheduler_policy]
    wake_one_max_size = ${HPX_SCHEDULER_POLICY_WAKE_ONE_MAX_SIZE:small}
+   wake_one_unsized = ${HPX_SCHEDULER_POLICY_WAKE_ONE_UNSIZED:1}
    wake_target_only = ${HPX_SCHEDULER_POLICY_WAKE_TARGET_ONLY:1}
    wake_if_nobody_spins = ${HPX_SCHEDULER_POLICY_WAKE_IF_NOBODY_SPINS:1}
    wake_one_unless_placed_by_caller = ${HPX_SCHEDULER_POLICY_WAKE_ONE_UNLESS_PLACED_BY_CALLER:1}
@@ -628,12 +629,19 @@ their defaults the scheduler decides like the local priority scheduler (see
    * * ``hpx.scheduler_policy.wake_one_max_size``
      * New threads up to this size (``nano``, ``small``, ``medium`` or
        ``large``, see :ref:`task_sizes`) wake up at most one sleeping worker
-       thread; larger and unsized threads wake up the sleeping worker threads
-       as before. ``unknown`` turns this off. The tuner may change it (in its
-       ``attach`` or ``update``) while the scheduler runs; a thread created at
-       the same time may still be handled with the previous value. A tuner
-       sees the sizes as numbers in their order, from ``0`` (``unknown``) to
-       ``4`` (``large``).
+       thread; larger threads wake up the sleeping worker threads as before.
+       ``unknown`` turns this off, also for unsized threads. The tuner may
+       change it (in its ``attach`` or ``update``) while the scheduler runs; a
+       thread created at the same time may still be handled with the previous
+       value. A tuner sees the sizes as numbers in their order, from ``0``
+       (``unknown``) to ``4`` (``large``). Threads made pending again (for
+       instance after waiting for a future) are handled as new threads of
+       their size.
+   * * ``hpx.scheduler_policy.wake_one_unsized``
+     * If ``1`` (the default), unsized threads are handled as those up to
+       ``hpx.scheduler_policy.wake_one_max_size``; if ``0``, they wake up the
+       sleeping worker threads as before. Read when the scheduler is created;
+       a tuner can't change it.
    * * ``hpx.scheduler_policy.wake_target_only``
      * If ``1``, such a thread placed on another worker thread wakes up only
        that worker thread, and only if it sleeps.
@@ -719,10 +727,13 @@ performance counters too, see :ref:`scheduler_tuning_performance_counters`):
      * Threads handed to a worker thread to run, by task size.
    * * ``wake_none``, ``wake_target_if_sleeping``, ``wake_one``, ``wake_all``
      * What the scheduler decided to wake up for a new thread up to
-       ``hpx.scheduler_policy.wake_one_max_size``.
+       ``hpx.scheduler_policy.wake_one_max_size`` (or without a size, see
+       ``hpx.scheduler_policy.wake_one_unsized``), or for such a thread made
+       pending again.
    * * ``wake_by_creator``
-     * New threads above that size or without a size, for which the creator
-       wakes up sleeping worker threads as before.
+     * New threads above that size (or without a size if
+       ``hpx.scheduler_policy.wake_one_unsized`` is ``0``), for which the
+       creator wakes up sleeping worker threads as before.
    * * ``woke_sleeper``
      * Decisions to wake up a worker thread that found one asleep.
    * * ``sleeper_woken_while_spinning``, ``sleeper_woken_with_sentinel``
@@ -956,6 +967,10 @@ defaults compiled into |hpx|.
    copy_bytes_per_ns_l2 = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L2}
    copy_bytes_per_ns_l3 = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L3}
    copy_bytes_per_ns_memory = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_MEMORY}
+   in_place_bytes_per_ns_l1 = ${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_L1}
+   in_place_bytes_per_ns_l2 = ${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_L2}
+   in_place_bytes_per_ns_l3 = ${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_L3}
+   in_place_bytes_per_ns_memory = ${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_MEMORY}
    min_iteration_time_ps = ${HPX_TASK_SIZE_CHUNK_SIZE_MIN_ITERATION_TIME_PS}
    core_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CORE_COST_NS}
    start_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_START_COST_NS}
@@ -1000,6 +1015,23 @@ defaults compiled into |hpx|.
        doesn't fit the last cache. Empty by default: such data is copied at
        ``copy_bytes_per_ns``. Without this entry and the one of the last
        level, ``copy_bytes_per_ns`` is the rate for all data.
+   * * ``hpx.task_size_chunk_size.in_place_bytes_per_ns_l1``,
+       ``hpx.task_size_chunk_size.in_place_bytes_per_ns_l2``,
+       ``hpx.task_size_chunk_size.in_place_bytes_per_ns_l3``,
+       ``hpx.task_size_chunk_size.in_place_bytes_per_ns_memory``
+     * The value of each of these properties defines the number of bytes a
+       core changes in place in a nanosecond, from ``1`` up to ``4096``, each
+       byte read and written back (counted as for a copy, so that the rates
+       compare), if the data is in the cache of that level or, for
+       ``_memory``, doesn't fit the last cache. The run time of a loop that
+       writes the elements it reads (``replace``, ``reverse``,
+       ``swap_ranges``, ``transform`` into its input) takes this rate instead
+       of the copy rate: such a loop skips the read for ownership of a
+       separate output and runs faster than a copy where the data is in a
+       shared cache or in memory. The level is picked as for the copy rates,
+       by the bytes the loop touches, and only the rates of the last level
+       and of memory are used. Empty by default: such data is changed at the
+       copy rate of the same level.
    * * ``hpx.task_size_chunk_size.min_iteration_time_ps``
      * The value of this property defines the minimal run time, in
        picoseconds, up to ``1000000``, of an iteration that calls a builtin

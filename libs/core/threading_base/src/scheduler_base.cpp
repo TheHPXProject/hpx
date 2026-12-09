@@ -386,6 +386,20 @@ namespace hpx::threads::policies {
 #endif
     }
 
+    // by default a thread made pending again wakes up workers through
+    // do_some_work (see set_thread_state)
+    void scheduler_base::schedule_thread_and_wake(
+        threads::thread_id_ref_type thrd,
+        threads::thread_schedule_hint const schedulehint,
+        bool const allow_fallback, thread_priority const priority)
+    {
+        schedule_thread(HPX_MOVE(thrd), schedulehint, allow_fallback, priority);
+        do_some_work(schedulehint.mode() ==
+                    hpx::threads::thread_schedule_hint_mode::numa ?
+                static_cast<std::size_t>(-1) :
+                schedulehint.hint);
+    }
+
     void scheduler_base::suspend(std::size_t num_thread)
     {
         HPX_ASSERT(num_thread < suspend_conds_.size());

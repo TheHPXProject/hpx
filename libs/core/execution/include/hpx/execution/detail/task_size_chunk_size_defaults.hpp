@@ -56,19 +56,28 @@ namespace hpx::execution::experimental::detail {
 
     // The rate at which a core copies the data of a loop whose whole
     // footprint is at most max_footprint: the size of a shared cache, or the
-    // largest std::size_t for data in memory.
+    // largest std::size_t for data in memory; and the rate at which it
+    // changes such data in place (reads and writes the same elements), in
+    // bytes changed per nanosecond, so that, as for a copy, the bytes an
+    // iteration reads and writes take half a nanosecond each at a rate of 1.
+    // An in-place rate of 0 is that of a copy: a loop that writes the
+    // elements it reads skips the read for ownership of a separate output,
+    // which makes it faster than a copy where the data is in memory or in a
+    // shared cache.
     HPX_CXX_CORE_EXPORT struct memory_rate
     {
         std::size_t max_footprint;
         std::size_t bytes_per_ns;
+        std::size_t in_place_bytes_per_ns = 0;
     };
 
     // The rates by footprint, by ascending max_footprint (at most eight are
     // kept); empty, copy_bytes_per_ns is the rate for every footprint. The
     // runtime sets them at startup from the last cache level of the topology
-    // that more than one core shares, with that level's entry
-    // (hpx.task_size_chunk_size.copy_bytes_per_ns_l<level>, l3 on most
-    // machines), and from _memory. A rate of 0 is taken as 1.
+    // that more than one core shares, with that level's entries
+    // (hpx.task_size_chunk_size.copy_bytes_per_ns_l<level> and
+    // in_place_bytes_per_ns_l<level>, l3 on most machines), and from
+    // _memory. A rate of 0 is taken as 1.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_memory_rates(
         std::vector<memory_rate> const& rates) noexcept;
 
@@ -77,6 +86,13 @@ namespace hpx::execution::experimental::detail {
     // nanosecond: that of the first of the memory rates the footprint fits,
     // else copy_bytes_per_ns.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::size_t get_copy_bytes_per_ns(
+        std::size_t footprint) noexcept;
+
+    // The rate at which a core changes the data of a loop of the given
+    // footprint in place (the bytes all its iterations touch), in bytes per
+    // nanosecond: the in-place rate of the first of the memory rates the
+    // footprint fits (its copy rate if it has none), else copy_bytes_per_ns.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::size_t get_in_place_bytes_per_ns(
         std::size_t footprint) noexcept;
 
     // The minimal time of an iteration that calls a function on the elements

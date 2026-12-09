@@ -32,6 +32,22 @@ namespace hpx::parallel::detail {
     inline constexpr bool is_vectorizable_value_type_v =
         std::is_arithmetic_v<T> && !std::is_same_v<std::remove_cv_t<T>, bool> &&
         !std::is_same_v<std::remove_cv_t<T>, long double>;
+
+    // The value types that have packs: the vectorizable ones and tuples of
+    // them (the value types of zip_iterators).
+    HPX_CXX_CORE_EXPORT template <typename T>
+    struct has_vector_pack : std::bool_constant<is_vectorizable_value_type_v<T>>
+    {
+    };
+
+    template <typename... T>
+    struct has_vector_pack<hpx::tuple<T...>>
+      : std::bool_constant<(has_vector_pack<T>::value && ...)>
+    {
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename T>
+    inline constexpr bool has_vector_pack_v = has_vector_pack<T>::value;
 }    // namespace hpx::parallel::detail
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -87,6 +103,23 @@ namespace hpx::parallel::util::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // The native packs of both value types have the same size and alignment.
+    // The packs are formed only for value types that have them (see
+    // has_vector_pack; std::simd::vec<long double>, for one, is a disabled
+    // type without a size), the others take the scalar loops.
+    template <typename Value1, typename Value2>
+    struct datapar_packs_compatible
+    {
+        using pack1_type = traits::vector_pack_type_t<Value1>;
+        using pack2_type = traits::vector_pack_type_t<Value2>;
+
+        using type = std::integral_constant<bool,
+            traits::vector_pack_size_v<pack1_type> ==
+                    traits::vector_pack_size_v<pack2_type> &&
+                traits::vector_pack_alignment_v<pack1_type> ==
+                    traits::vector_pack_alignment_v<pack2_type>>;
+    };
+
     HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2>
     struct iterators_datapar_compatible_impl
     {
@@ -96,14 +129,11 @@ namespace hpx::parallel::util::detail {
         using value1_type = std::iterator_traits<iterator1_type>::value_type;
         using value2_type = std::iterator_traits<iterator2_type>::value_type;
 
-        using pack1_type = traits::vector_pack_type_t<value1_type>;
-        using pack2_type = traits::vector_pack_type_t<value2_type>;
-
-        using type = std::integral_constant<bool,
-            traits::vector_pack_size_v<pack1_type> ==
-                    traits::vector_pack_size_v<pack2_type> &&
-                traits::vector_pack_alignment_v<pack1_type> ==
-                    traits::vector_pack_alignment_v<pack2_type>>;
+        using type = std::conditional_t<
+            hpx::parallel::detail::has_vector_pack_v<value1_type> &&
+                hpx::parallel::detail::has_vector_pack_v<value2_type>,
+            datapar_packs_compatible<value1_type, value2_type>,
+            std::type_identity<std::false_type>>::type;
     };
 
     HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2>
@@ -208,6 +238,42 @@ namespace hpx::parallel::util::detail {
         return traits::vector_pack_load<V, T>::unaligned(data);
     }
 
+    // Makes a pack of the values of the elements from it on, for iterators
+    // the loops can't load whole packs from: counting iterators (see
+    // hpx::traits::counting_iterator_traits) give the lane indices times the
+    // stride plus the first value, the others are read element by element.
+    HPX_CXX_CORE_EXPORT template <typename V, typename Iter>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr V make_vector_pack_from(
+        Iter const& it)
+    {
+        using value_type = std::iter_value_t<Iter>;
+
+        if constexpr (hpx::traits::is_counting_iterator_v<Iter>)
+        {
+            V const first(static_cast<value_type>(*it));
+            if constexpr (hpx::traits::counting_iterator_has_unit_stride_v<
+                              Iter>)
+            {
+                return traits::vector_pack_iota<V>() + first;
+            }
+            else
+            {
+                return traits::vector_pack_iota<V>() *
+                    V(hpx::traits::counting_iterator_stride(it)) +
+                    first;
+            }
+        }
+        else
+        {
+            Iter it1 = it;
+            return make_vector_pack<V, value_type>([&](std::size_t) {
+                value_type value = *it1;
+                ++it1;
+                return value;
+            });
+        }
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Iter, std::size_t N,
         bool IsConst = false, typename Enable = void>
@@ -287,13 +353,7 @@ namespace hpx::parallel::util::detail {
         {
             constexpr auto size = traits::vector_pack_size_v<V>;
 
-            Iter it1 = it;
-
-            V tmp = make_vector_pack<V, value_type>([&](std::size_t) {
-                value_type value = *it1;
-                ++it1;
-                return value;
-            });
+            V tmp = make_vector_pack_from<V>(it);
 
             if constexpr (IsConst)
             {
@@ -335,11 +395,11 @@ namespace hpx::parallel::util::detail {
         template <typename F>
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void callv(F&& f, I& i)
         {
-            constexpr auto size = traits::vector_pack_size_v<V>;
-            V tmp = make_vector_pack<V, I>(
-                [&](std::size_t e) { return static_cast<I>(i + e); });
+            // the lane indices plus the broadcast first index: a constant
+            // and two instructions instead of setting each lane
+            V tmp = traits::vector_pack_iota<V>() + V(i);
             HPX_INVOKE(f, tmp);
-            i += size;
+            i += traits::vector_pack_size_v<V>;
         }
 
         template <typename F>
@@ -462,13 +522,7 @@ namespace hpx::parallel::util::detail {
         {
             constexpr auto size = traits::vector_pack_size_v<V>;
 
-            Iter it1 = it;
-
-            V tmp = make_vector_pack<V, value_type>([&](std::size_t) {
-                value_type value = *it1;
-                ++it1;
-                return value;
-            });
+            V tmp = make_vector_pack_from<V>(it);
 
             HPX_INVOKE(f, tmp);
 

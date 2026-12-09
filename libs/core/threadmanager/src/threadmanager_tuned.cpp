@@ -67,6 +67,10 @@ namespace hpx::threads {
         policy_init.wake_one_max_size_ = get_task_size_entry(rtcfg_,
             "hpx.scheduler_policy.wake_one_max_size",
             policy_init.wake_one_max_size_);
+        policy_init.wake_one_unsized_ =
+            hpx::util::get_entry_as<int>(rtcfg_,
+                "hpx.scheduler_policy.wake_one_unsized",
+                policy_init.wake_one_unsized_) != 0;
         policy_init.wake_target_only_ =
             hpx::util::get_entry_as<int>(rtcfg_,
                 "hpx.scheduler_policy.wake_target_only",

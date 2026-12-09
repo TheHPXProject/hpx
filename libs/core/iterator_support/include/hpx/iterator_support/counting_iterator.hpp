@@ -13,6 +13,7 @@
 #include <hpx/iterator_support/iterator_adaptor.hpp>
 #include <hpx/iterator_support/iterator_range.hpp>
 #include <hpx/iterator_support/range.hpp>
+#include <hpx/iterator_support/traits/counting_iterator_traits.hpp>
 #include <hpx/iterator_support/traits/is_range.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
@@ -202,6 +203,21 @@ namespace hpx::util {
     // Manufacture a counting iterator for an arbitrary incrementable type
     HPX_CXX_CORE_EXPORT template <typename Incrementable>
     counting_iterator(Incrementable x) -> counting_iterator<Incrementable>;
+}    // namespace hpx::util
+
+namespace hpx::traits {
+
+    // the counting iterators of integral types count with a stride of 1
+    template <typename Incrementable, typename CategoryOrTraversal,
+        typename Difference>
+    struct counting_iterator_traits<hpx::util::counting_iterator<Incrementable,
+                                        CategoryOrTraversal, Difference>,
+        std::enable_if_t<std::is_integral_v<Incrementable>>> : std::true_type
+    {
+    };
+}    // namespace hpx::traits
+
+namespace hpx::util {
 
     template <typename Incrementable>
     HPX_DEPRECATED_V(1, 9,

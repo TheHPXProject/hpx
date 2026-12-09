@@ -7,9 +7,11 @@
 // The tunable settings of the rules of the local-priority-tuned-fifo
 // scheduler are registered with the values they were configured with, a tuner
 // selected with hpx.scheduler_tuner sees them before the workers start, and
-// the values are clamped to their ranges.
+// the values are clamped to their ranges. Unsized threads and threads made
+// pending again go through the rules for waking up workers.
 
 #include <hpx/config.hpp>
+#include <hpx/future.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
@@ -360,16 +362,17 @@ struct wake_size_tuner final : policies::scheduler_tuner
 };
 
 // whether the scheduler wakes up workers for exactly the sizes up to the
-// given one (none for unknown)
+// given one (none for unknown), and for unsized threads if unsized is set
+// (hpx.scheduler_policy.wake_one_unsized) and the rules are on
 bool wakes_up_for_sizes_up_to(policies::scheduler_base const& scheduler,
-    hpx::threads::task_size const max_size)
+    hpx::threads::task_size const max_size, bool const unsized)
 {
     using hpx::threads::task_size;
     for (task_size const size : {task_size::unknown, task_size::nano,
              task_size::small_, task_size::medium, task_size::large})
     {
-        bool const expected = size != task_size::unknown &&
-            max_size != task_size::unknown && size <= max_size;
+        bool const expected = max_size != task_size::unknown &&
+            (size == task_size::unknown ? unsized : size <= max_size);
         if (scheduler.wakes_up_for(size) != expected)
         {
             return false;
@@ -379,7 +382,8 @@ bool wakes_up_for_sizes_up_to(policies::scheduler_base const& scheduler,
 }
 
 // let the tuner set the given size, wait until the scheduler uses it (it
-// takes it over after the tuner's update)
+// takes it over after the tuner's update); the runtime it is called in has
+// hpx.scheduler_policy.wake_one_unsized=0
 void apply_wake_one_max_size(policies::scheduler_base const& scheduler,
     hpx::threads::task_size const size)
 {
@@ -390,13 +394,13 @@ void apply_wake_one_max_size(policies::scheduler_base const& scheduler,
     auto const deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while ((wake_one_max_size_applied.load() != value ||
-               !wakes_up_for_sizes_up_to(scheduler, size)) &&
+               !wakes_up_for_sizes_up_to(scheduler, size, false)) &&
         std::chrono::steady_clock::now() < deadline)
     {
         hpx::this_thread::yield();
     }
     HPX_TEST_EQ(wake_one_max_size_applied.load(), value);
-    HPX_TEST(wakes_up_for_sizes_up_to(scheduler, size));
+    HPX_TEST(wakes_up_for_sizes_up_to(scheduler, size, false));
 }
 
 // the given counter of all workers and of the threads from outside the pool
@@ -492,8 +496,146 @@ int test_wake_one_max_size_runtime()
             check_wake_one_max_size(scheduler, *counters, max_size, size);
         }
     }
-    // unsized threads are always woken up for by their creator
+    // with hpx.scheduler_policy.wake_one_unsized=0 unsized threads are
+    // always woken up for by their creator
     HPX_TEST(!scheduler.wakes_up_for(task_size::unknown));
+#endif
+    return hpx::local::finalize();
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// With hpx.scheduler_policy.wake_one_unsized (the default) unsized threads go
+// through the rules as those up to hpx.scheduler_policy.wake_one_max_size do,
+// and threads made pending again go through them by their size either way.
+// Other threads of the runtime may add decisions too, so only lower bounds are
+// checked.
+constexpr std::size_t num_waiting_tasks = 50;
+
+// whether all of the given threads are suspended
+bool all_suspended(std::vector<hpx::threads::thread_id_type> const& ids)
+{
+    for (auto const& id : ids)
+    {
+        if (hpx::threads::get_thread_state(id).state() !=
+            hpx::threads::thread_schedule_state::suspended)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// wait until pred holds, at most 10 s; whether it held
+template <typename Pred>
+bool wait_for(Pred&& pred)
+{
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!pred())
+    {
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            return false;
+        }
+        hpx::this_thread::yield();
+    }
+    return true;
+}
+
+// create small threads that wait for a future, make it ready once all of them
+// are suspended, and wait until all of them ran: each is made pending again
+// once
+void resume_small_threads()
+{
+    // shared with the threads, which may outlive this function if a wait
+    // below fails
+    struct waiters
+    {
+        std::vector<hpx::threads::thread_id_type> ids =
+            std::vector<hpx::threads::thread_id_type>(num_waiting_tasks);
+        std::atomic<std::size_t> started{0};
+        std::atomic<std::size_t> done{0};
+    };
+    auto const w = std::make_shared<waiters>();
+
+    hpx::promise<void> ready;
+    hpx::shared_future<void> f = ready.get_future().share();
+    for (std::size_t i = 0; i != num_waiting_tasks; ++i)
+    {
+        hpx::threads::thread_init_data data(
+            hpx::threads::make_thread_function_nullary([w, f, i] {
+                w->ids[i] = hpx::threads::get_self_id();
+                ++w->started;
+                f.get();
+                ++w->done;
+            }),
+            "resume_small_threads", hpx::threads::thread_priority::normal,
+            hpx::threads::thread_schedule_hint(
+                hpx::threads::task_size::small_));
+        hpx::threads::register_work(data);
+    }
+
+    // a thread that isn't suspended yet when the future becomes ready isn't
+    // made pending again, and would be missing from the decisions counted
+    HPX_TEST(wait_for([&] { return w->started.load() == num_waiting_tasks; }) &&
+        wait_for([&] { return all_suspended(w->ids); }));
+
+    ready.set_value();
+    HPX_TEST(wait_for([&] { return w->done.load() == num_waiting_tasks; }));
+}
+
+int test_wake_one_unsized()
+{
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+    using hpx::threads::task_size;
+
+    auto const& scheduler =
+        *hpx::threads::get_self_id_data()->get_scheduler_base();
+    auto const* counters = scheduler.get_tuning_counters();
+    HPX_TEST(counters != nullptr);
+    if (counters == nullptr)
+        return hpx::local::finalize();
+
+    HPX_TEST(wakes_up_for_sizes_up_to(scheduler, task_size::small_, true));
+
+    // unsized threads are decided by the rules
+    std::uint64_t decisions = wake_decisions(*counters);
+    create_sized(task_size::unknown);
+    HPX_TEST_LTE(decisions + num_wake_tasks, wake_decisions(*counters));
+
+    // the small threads once when created and once when resumed
+    decisions = wake_decisions(*counters);
+    resume_small_threads();
+    HPX_TEST_LTE(decisions + 2 * num_waiting_tasks, wake_decisions(*counters));
+#endif
+    return hpx::local::finalize();
+}
+
+// without hpx.scheduler_policy.wake_one_unsized, unsized threads are woken up
+// for by their creator, threads made pending again still go through the rules
+int test_wake_one_unsized_off()
+{
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+    using hpx::threads::task_size;
+
+    auto const& scheduler =
+        *hpx::threads::get_self_id_data()->get_scheduler_base();
+    auto const* counters = scheduler.get_tuning_counters();
+    HPX_TEST(counters != nullptr);
+    if (counters == nullptr)
+        return hpx::local::finalize();
+
+    HPX_TEST(wakes_up_for_sizes_up_to(scheduler, task_size::small_, false));
+
+    std::uint64_t const by_creator =
+        total(*counters, policies::scheduler_counter::wake_by_creator);
+    create_sized(task_size::unknown);
+    HPX_TEST_LTE(by_creator + num_wake_tasks,
+        total(*counters, policies::scheduler_counter::wake_by_creator));
+
+    std::uint64_t const decisions = wake_decisions(*counters);
+    resume_small_threads();
+    HPX_TEST_LTE(decisions + 2 * num_waiting_tasks, wake_decisions(*counters));
 #endif
     return hpx::local::finalize();
 }
@@ -518,7 +660,7 @@ int test_wake_one_max_size_attach()
     // started
     HPX_TEST(wakes_up_for_sizes_up_to(
         *hpx::threads::get_self_id_data()->get_scheduler_base(),
-        hpx::threads::task_size::large));
+        hpx::threads::task_size::large, true));
 #endif
     return hpx::local::finalize();
 }
@@ -561,8 +703,11 @@ int main(int argc, char* argv[])
                 return std::make_unique<wake_size_tuner>();
             });
 
+        // the runtime's own threads are unsized: with them out of the rules,
+        // the decisions counted are those of the test's threads
         hpx::local::init_params init_args;
-        init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler_tuner=wake_size"};
+        init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler_tuner=wake_size",
+            "hpx.scheduler_policy.wake_one_unsized=0"};
         use_tuned_scheduler(init_args);
         HPX_TEST_EQ(hpx::local::init(
                         test_wake_one_max_size_runtime, argc, argv, init_args),
@@ -582,6 +727,24 @@ int main(int argc, char* argv[])
         use_tuned_scheduler(init_args);
         HPX_TEST_EQ(hpx::local::init(
                         test_wake_one_max_size_attach, argc, argv, init_args),
+            0);
+    }
+
+    {
+        hpx::local::init_params init_args;
+        init_args.cfg = {"hpx.os_threads=2"};
+        use_tuned_scheduler(init_args);
+        HPX_TEST_EQ(
+            hpx::local::init(test_wake_one_unsized, argc, argv, init_args), 0);
+    }
+
+    {
+        hpx::local::init_params init_args;
+        init_args.cfg = {
+            "hpx.os_threads=2", "hpx.scheduler_policy.wake_one_unsized=0"};
+        use_tuned_scheduler(init_args);
+        HPX_TEST_EQ(
+            hpx::local::init(test_wake_one_unsized_off, argc, argv, init_args),
             0);
     }
 

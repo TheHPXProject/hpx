@@ -438,8 +438,10 @@ namespace hpx::parallel::util {
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Iter call(
                 Iter first, std::size_t const count, F&& f)
             {
+                // the indices themselves are the values of the packs (an
+                // integral type is not an iterator)
                 constexpr bool datapar_compatible =
-                    iterator_datapar_compatible_v<Iter>;
+                    hpx::parallel::detail::is_vectorizable_value_type_v<I>;
 
                 std::size_t len = count;
                 if constexpr (datapar_compatible && N != 1)

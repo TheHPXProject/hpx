@@ -114,10 +114,40 @@ void test_reverse()
     test_reverse_async(par(task), IteratorTag());
 }
 
+template <typename ExPolicy, typename IteratorTag>
+void test_reverse_small_sizes(ExPolicy policy, IteratorTag)
+{
+    typedef std::vector<std::size_t>::iterator base_iterator;
+    typedef test::test_iterator<base_iterator, IteratorTag> iterator;
+
+    for (std::size_t size = 0; size <= 33; ++size)
+    {
+        std::vector<std::size_t> c(size);
+        std::iota(std::begin(c), std::end(c), std::size_t(1));
+        std::vector<std::size_t> d1 = c;
+
+        hpx::reverse(policy, iterator(std::begin(c)), iterator(std::end(c)));
+        std::reverse(std::begin(d1), std::end(d1));
+
+        HPX_TEST(c == d1);
+    }
+}
+
+template <typename IteratorTag>
+void test_reverse_small_sizes()
+{
+    using namespace hpx::execution;
+    test_reverse_small_sizes(seq, IteratorTag());
+    test_reverse_small_sizes(par, IteratorTag());
+}
+
 void reverse_test()
 {
     test_reverse<std::random_access_iterator_tag>();
     test_reverse<std::bidirectional_iterator_tag>();
+
+    test_reverse_small_sizes<std::random_access_iterator_tag>();
+    test_reverse_small_sizes<std::bidirectional_iterator_tag>();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
