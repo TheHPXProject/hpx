@@ -515,10 +515,51 @@ namespace hpx::parcelset {
             return true;
         }
 
+        // Complete the parcels still queued for loc with
+        // locality_was_disconnected: no connection to loc will be made
+        // anymore, so nothing else would send or complete them.
+        void fail_pending_parcels(locality const& loc)
+        {
+            std::vector<parcel> parcels;
+            std::vector<write_handler_type> handlers;
+
+            {
+                std::unique_lock const l(mtx_);
+
+                [[maybe_unused]] util::ignore_while_checking il(&l);
+
+                auto const it = pending_parcels_.find(loc);
+                if (it == pending_parcels_.end())
+                    return;
+
+                std::swap(parcels, hpx::get<0>(it->second));
+                std::swap(handlers, hpx::get<1>(it->second));
+                pending_parcels_.erase(it);
+
+                if (parcel_destinations_.erase(loc) != 0)
+                {
+                    HPX_ASSERT(0 !=
+                        num_parcel_destinations_.load(
+                            std::memory_order_relaxed));
+                    --num_parcel_destinations_;
+                }
+            }
+
+            HPX_ASSERT(handlers.size() == parcels.size());
+            for (std::size_t i = 0; i != parcels.size(); ++i)
+            {
+                handlers[i](std::error_code(make_system_error_code(
+                                hpx::error::locality_was_disconnected)),
+                    parcels[i]);
+            }
+        }
+
     public:
         // Cache specific functionality
         void remove_from_connection_cache_delayed(locality const& loc)
         {
+            fail_pending_parcels(loc);
+
             // Connections to this locality may still be checked out of the
             // cache by sends in flight. Try again later in that case (if no
             // thread can be created anymore, the entry goes away with the
@@ -985,7 +1026,10 @@ namespace hpx::parcelset {
             }
             else
             {
-                HPX_ASSERT(hpx::get<1>(it->second).empty());
+                // the entry may be gone (dequeue_parcel and
+                // fail_pending_parcels erase it)
+                HPX_ASSERT(it == pending_parcels_.end() ||
+                    hpx::get<1>(it->second).empty());
                 return false;
             }
 

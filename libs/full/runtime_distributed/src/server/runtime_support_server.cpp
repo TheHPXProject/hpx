@@ -890,15 +890,25 @@ namespace hpx::components::server {
                 agas_client.unbind_local(
                     appl.get_runtime_support_raw_gid(), ec);
 
+                // the locality removes itself: the caches drop its own
+                // endpoints
+#if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_NETWORKING)
+                parcelset::endpoints_type const& here_endpoints =
+                    get_runtime_distributed().endpoints();
+#else
+                parcelset::endpoints_type const here_endpoints;
+#endif
+
                 if (remove_from_remote_caches)
-                    remove_locality_from_connection_cache(agas::get_locality());
+                    remove_locality_from_connection_cache(
+                        agas::get_locality(), here_endpoints);
 
                 if (!force_disconnect)
                     agas_client.unregister_locality(here, ec);
 
                 if (remove_from_remote_caches)
                     remove_locality_from_console_connection_cache(
-                        agas::get_locality());
+                        agas::get_locality(), here_endpoints);
 
                 if (respond_to)
                 {
@@ -999,6 +1009,18 @@ namespace hpx::components::server {
                 locality.get_gid());
         });
 
+        // The connection caches are keyed by the endpoints of the locality
+        // that is removed (not by those of this locality, which may be any
+        // locality calling hpx::force_disconnect): resolve them while the
+        // locality is still registered. If that fails, the caches keep its
+        // entries, but it is still recorded as disconnected.
+        parcelset::endpoints_type endpoints;
+        {
+            error_code resolve_ec(throwmode::lightweight);
+            endpoints =
+                agas_client.resolve_locality(locality.get_gid(), resolve_ec);
+        }
+
 #if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_NETWORKING)
         // try to inform the locality that it has been disconnected (ignore any
         // errors)
@@ -1021,12 +1043,26 @@ namespace hpx::components::server {
         }
 #endif
 
-        remove_locality_from_connection_cache(locality.get_gid(), true, true);
+        remove_locality_from_connection_cache(
+            locality.get_gid(), endpoints, true, true);
+
+#if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_NETWORKING)
+        // The broadcast above reaches the other localities and the console is
+        // handled below: a worker calling this drops its own entries here.
+        if (!agas::is_console())
+        {
+            get_runtime_distributed()
+                .get_parcel_handler()
+                .remove_from_connection_cache(
+                    locality.get_gid(), endpoints, true);
+        }
+#endif
 
         bool const result =
             agas_client.unregister_locality(locality.get_gid(), ec);
 
-        remove_locality_from_console_connection_cache(locality.get_gid(), true);
+        remove_locality_from_console_connection_cache(
+            locality.get_gid(), endpoints, true);
 
         return result;
     }
@@ -1178,6 +1214,7 @@ namespace hpx::components::server {
 
     void runtime_support::remove_locality_from_connection_cache(
         [[maybe_unused]] hpx::naming::gid_type const& locality,
+        [[maybe_unused]] parcelset::endpoints_type const& endpoints,
         [[maybe_unused]] bool const skip_current,
         [[maybe_unused]] bool const forced)
     {
@@ -1207,8 +1244,8 @@ namespace hpx::components::server {
 
             indirect_packaged_task ipt;
             callbacks.emplace_back(ipt.get_future());
-            hpx::post_cb(action_type(), id, HPX_MOVE(ipt), locality,
-                rtd->endpoints(), forced);
+            hpx::post_cb(
+                action_type(), id, HPX_MOVE(ipt), locality, endpoints, forced);
         }
 
         wait_all_ignore_disconnected_localities(callbacks);
@@ -1220,6 +1257,7 @@ namespace hpx::components::server {
 
     void runtime_support::remove_locality_from_console_connection_cache(
         [[maybe_unused]] hpx::naming::gid_type const& locality,
+        [[maybe_unused]] parcelset::endpoints_type const& endpoints,
         [[maybe_unused]] bool const forced)
     {
         runtime_distributed* rtd = get_runtime_distributed_ptr();
@@ -1232,7 +1270,7 @@ namespace hpx::components::server {
         {
             // do it locally, if possible
             rtd->get_parcel_handler().remove_from_connection_cache(
-                locality, rtd->endpoints(), forced);
+                locality, endpoints, forced);
             return;
         }
 
@@ -1244,8 +1282,8 @@ namespace hpx::components::server {
 
         // handle console separately
         id_type const id = naming::get_id_from_locality_id(0);
-        hpx::post_cb(action_type(), id, HPX_MOVE(ipt), locality,
-            rtd->endpoints(), forced);
+        hpx::post_cb(
+            action_type(), id, HPX_MOVE(ipt), locality, endpoints, forced);
 
         callback.wait();
 #endif
