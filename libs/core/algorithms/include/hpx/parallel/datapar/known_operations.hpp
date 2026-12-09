@@ -146,7 +146,9 @@ namespace hpx::parallel::detail {
     // value: a comparison of T (see datapar_comparison_of) bound to its
     // first (hpx::bind_front) or its second argument (hpx::bind_back), with
     // a value of type T or, for a comparison that converts its arguments to
-    // T, a value that converts to T. pack_predicate gives the operation of
+    // T, an arithmetic value that converts to T (a class type might convert
+    // differently with the implicit conversion the comparison applies and
+    // the static_cast below). pack_predicate gives the operation of
     // the comparison bound to the value converted to T, which compares each
     // lane of a pack of T as the predicate compares an element: a kernel
     // can call it with packs instead of calling the predicate with elements.
@@ -155,6 +157,7 @@ namespace hpx::parallel::detail {
         !std::is_void_v<datapar_comparison_t<Op, T>> &&
         (std::is_same_v<V, T> ||
             (datapar_comparison_of<Op, T>::converts_value &&
+                std::is_arithmetic_v<V> &&
                 std::is_convertible_v<V const&, T>) );
 
     template <typename F, typename T>

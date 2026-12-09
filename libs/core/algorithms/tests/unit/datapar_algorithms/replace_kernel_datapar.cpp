@@ -26,6 +26,7 @@
 #include <deque>
 #include <functional>
 #include <limits>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -102,6 +103,10 @@ static_assert(!kernel<seq_policy, long double>);
 static_assert(!kernel<seq_policy, double, int>);
 static_assert(!kernel<seq_policy, float, double>);
 static_assert(!kernel<seq_policy, int, double>);
+// a floating point new value for integral elements: the kernel would convert
+// it before it knows whether an element matches
+static_assert(!kernel<seq_policy, int, int, double>);
+static_assert(!kernel<seq_policy, std::int64_t, std::int64_t, float>);
 static_assert(!kernel<seq_policy, int, int, to_int>);
 static_assert(!kernel<seq_policy, int, int, int, std::negate<>>);
 static_assert(!kernel<seq_policy, int, int, int, hpx::identity,
@@ -163,6 +168,22 @@ static_assert(!if_kernel<seq_policy, std::int8_t,
 static_assert(!if_kernel<seq_policy, int, bound_front_t<std::less<>, long>>);
 static_assert(
     !if_kernel<seq_policy, double, bound_front_t<std::less<>, float>>);
+// a value of a class type, even one that converts to the element type: its
+// implicit conversion (the comparison's) and its static_cast may differ
+struct converts_differently
+{
+    // NOLINTNEXTLINE(google-explicit-constructor)
+    operator short() const
+    {
+        return 1;
+    }
+    explicit operator int() const
+    {
+        return 2;
+    }
+};
+static_assert(!if_kernel<seq_policy, int,
+    bound_back_t<std::equal_to<int>, converts_differently>>);
 inline constexpr auto less_than_one = [](int x) { return x < 1; };
 static_assert(
     !if_kernel<seq_policy, int, std::decay_t<decltype(less_than_one)>>);
@@ -448,6 +469,84 @@ void test_value(Old old_value, New new_value)
     test_values(make_values<T>(size), old_value, new_value);
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// a new value that is an array (a string literal for std::string elements):
+// the parallel algorithms keep a copy of it
+void test_string_literal()
+{
+    std::vector<std::string> const init = {"a", "b", "a", "c", "a"};
+    std::vector<std::string> const expected = {"new", "b", "new", "c", "new"};
+    auto const is_a = [](std::string const& s) { return s == "a"; };
+
+    std::vector<std::string> v = init;
+    hpx::replace_if(hpx::execution::par, v.begin(), v.end(), is_a, "new");
+    HPX_TEST(v == expected);
+
+    std::vector<std::string> c(init.size());
+    hpx::replace_copy_if(
+        hpx::execution::par, init.begin(), init.end(), c.begin(), is_a, "new");
+    HPX_TEST(c == expected);
+
+    std::vector<std::string> t = init;
+    hpx::replace_if(hpx::execution::par(hpx::execution::task), t.begin(),
+        t.end(), is_a, "new")
+        .get();
+    HPX_TEST(t == expected);
+}
+
+// a predicate that takes its argument as a non-const lvalue only: the
+// vector kernel of replace_copy_if calls it with the loaded packs
+struct is_zero_mutable
+{
+    template <typename T>
+        requires(!std::is_const_v<T>)
+    auto operator()(T& x) const
+    {
+        return x == T(0);
+    }
+};
+
+void test_mutable_predicate()
+{
+    std::vector<int> init = make_values<int>(6 * lanes_of<int> + 3);
+    std::vector<int> expected = init;
+    replace_elementwise(expected, 0, expected.size(), 0, 9);
+
+    std::vector<int> c(init.size());
+    hpx::ranges::replace_copy_if(
+        hpx::execution::simd, init, c.begin(), is_zero_mutable(), 9);
+    HPX_TEST(c == expected);
+}
+
+// an output range that isn't contiguous: the elements are stored one by one
+void test_deque_output()
+{
+    std::vector<int> const init = make_values<int>(6 * lanes_of<int> + 3);
+    std::vector<int> expected = init;
+    replace_elementwise(expected, 0, expected.size(), 1, 7);
+
+    for (std::size_t offset = 0; offset != 2 * lanes_of<int>; ++offset)
+    {
+        std::deque<int> d(init.size() + offset, -1);
+        auto const dest = d.begin() + static_cast<std::ptrdiff_t>(offset);
+        auto const result = hpx::ranges::replace_copy_if(hpx::execution::simd,
+            init, dest, hpx::bind_back(std::equal_to<>(), 1), 7);
+        HPX_TEST(result.out == d.end());
+        HPX_TEST(std::equal(dest, d.end(), expected.begin(), expected.end()));
+    }
+}
+
+// an empty range copied to the end of the output
+void test_empty_copy()
+{
+    std::vector<int> const init;
+    std::vector<int> c(4, -1);
+    auto const result = hpx::ranges::replace_copy_if(hpx::execution::simd, init,
+        c.end(), hpx::bind_back(std::equal_to<>(), 1), 7);
+    HPX_TEST(result.out == c.end());
+    HPX_TEST((c == std::vector<int>(4, -1)));
+}
+
 int hpx_main()
 {
     // old values of the element type
@@ -467,6 +566,22 @@ int hpx_main()
     test_value<std::int8_t>(258, static_cast<std::int8_t>(9));
     test_value<std::uint8_t>(-1, static_cast<std::uint8_t>(9));
     test_value<std::int16_t>(std::int64_t(65537), static_cast<std::int16_t>(3));
+
+    // old values whose conversion to the element type is equal to elements
+    // that aren't equal to the old value: nothing is replaced (an element
+    // -1 isn't equal to 255 or 65535, they are compared in int)
+    {
+        std::vector<std::int8_t> init =
+            make_values<std::int8_t>(6 * lanes_of<std::int8_t> + 3);
+        for (std::size_t i = 0; i < init.size(); i += 4)
+        {
+            init[i] = -1;
+        }
+        test_values(
+            init, static_cast<std::uint8_t>(255), static_cast<std::int8_t>(9));
+        test_values(init, static_cast<std::uint16_t>(65535),
+            static_cast<std::int8_t>(9));
+    }
 
     // a new value of another arithmetic type, converted as by the assignment
     test_value<int>(2, static_cast<std::int16_t>(-3));
@@ -492,6 +607,11 @@ int hpx_main()
         static_cast<std::uint8_t>(1), static_cast<std::uint8_t>(9));
     test_bound<double>(1.0, -2.5);
     test_bound<float>(std::numeric_limits<float>::quiet_NaN(), 4.0f);
+
+    test_string_literal();
+    test_mutable_predicate();
+    test_deque_output();
+    test_empty_copy();
 
     HPX_TEST((takes_kernel == kernel<seq_policy, int>) );
 

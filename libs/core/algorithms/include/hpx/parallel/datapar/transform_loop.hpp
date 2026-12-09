@@ -138,7 +138,9 @@ namespace hpx::parallel::util {
 
                     // one-time check: aligned packs if dest is also aligned
                     // now, unaligned packs for ranges aligned differently
-                    if (is_pack_aligned<VOut>(dest))
+                    // (dest is looked at only if a whole pack is left: it
+                    // may be the end of the output otherwise)
+                    if (len >= size && is_pack_aligned<VOut>(dest))
                     {
                         for (/* */; len >= size; len -= size)
                         {

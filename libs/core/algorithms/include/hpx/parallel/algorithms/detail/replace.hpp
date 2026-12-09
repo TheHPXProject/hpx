@@ -222,6 +222,44 @@ namespace hpx::parallel::detail {
         }
     }
 
+    // A copy of a value the parallel replace algorithms keep until the parts
+    // are processed (with the task policies after the call returned): an
+    // array, for instance a string literal assigned to std::string elements,
+    // is copied element by element, as a lambda capture copies it.
+    HPX_CXX_CORE_EXPORT template <typename T>
+    struct replace_value
+    {
+        T value;
+
+        // NOLINTNEXTLINE(google-explicit-constructor)
+        constexpr replace_value(T const& v)
+          : value(v)
+        {
+        }
+
+        [[nodiscard]] constexpr T const& get() const noexcept
+        {
+            return value;
+        }
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename T, std::size_t N>
+    struct replace_value<T[N]>
+    {
+        T value[N];
+
+        // NOLINTNEXTLINE(google-explicit-constructor)
+        constexpr replace_value(T const (&v)[N])
+        {
+            std::copy(std::begin(v), std::end(v), std::begin(value));
+        }
+
+        [[nodiscard]] constexpr auto const& get() const noexcept
+        {
+            return value;
+        }
+    };
+
     // The loop bodies of the parallel replace, replace_if, replace_copy and
     // replace_copy_if: they process a part as the sequential algorithm does
     // for the policy (a datapar kernel or the element-wise loop). Types of
@@ -232,8 +270,8 @@ namespace hpx::parallel::detail {
         typename Proj>
     struct replace_iteration
     {
-        T1 old_value_;
-        T2 new_value_;
+        replace_value<T1> old_value_;
+        replace_value<T2> new_value_;
         Proj proj_;
 
         template <typename Iter>
@@ -242,7 +280,7 @@ namespace hpx::parallel::detail {
             replace_with_part(
                 part_begin, part_size, [this](auto begin, auto end) {
                     sequential_replace<ExPolicy>(
-                        begin, end, old_value_, new_value_, proj_);
+                        begin, end, old_value_.get(), new_value_.get(), proj_);
                 });
         }
     };
@@ -257,7 +295,7 @@ namespace hpx::parallel::detail {
         using projection_type = Proj;
 
         F f_;
-        T new_value_;
+        replace_value<T> new_value_;
         Proj proj_;
 
         template <typename Iter>
@@ -266,7 +304,7 @@ namespace hpx::parallel::detail {
             replace_with_part(
                 part_begin, part_size, [this](auto begin, auto end) {
                     sequential_replace_if<ExPolicy>(
-                        begin, end, f_, new_value_, proj_);
+                        begin, end, f_, new_value_.get(), proj_);
                 });
         }
     };
@@ -274,8 +312,8 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename T, typename Proj>
     struct replace_copy_iteration
     {
-        T old_value_;
-        T new_value_;
+        replace_value<T> old_value_;
+        replace_value<T> new_value_;
         Proj proj_;
 
         template <typename ZipIter>
@@ -284,8 +322,8 @@ namespace hpx::parallel::detail {
             auto iters = part_begin.get_iterator_tuple();
             replace_with_part(hpx::get<0>(iters), part_size,
                 [this, dest = hpx::get<1>(iters)](auto begin, auto end) {
-                    sequential_replace_copy<ExPolicy>(
-                        begin, end, dest, old_value_, new_value_, proj_);
+                    sequential_replace_copy<ExPolicy>(begin, end, dest,
+                        old_value_.get(), new_value_.get(), proj_);
                 });
         }
     };
@@ -300,7 +338,7 @@ namespace hpx::parallel::detail {
         using projection_type = Proj;
 
         F f_;
-        T new_value_;
+        replace_value<T> new_value_;
         Proj proj_;
 
         template <typename ZipIter>
@@ -310,7 +348,7 @@ namespace hpx::parallel::detail {
             replace_with_part(hpx::get<0>(iters), part_size,
                 [this, dest = hpx::get<1>(iters)](auto begin, auto end) {
                     sequential_replace_copy_if<ExPolicy>(
-                        begin, end, dest, f_, new_value_, proj_);
+                        begin, end, dest, f_, new_value_.get(), proj_);
                 });
         }
     };

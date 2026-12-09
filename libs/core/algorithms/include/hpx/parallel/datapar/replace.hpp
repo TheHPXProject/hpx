@@ -143,8 +143,10 @@ namespace hpx { namespace parallel { namespace detail {
     // operations (datapar_policy_takes_kernel_v), for contiguous ranges of
     // known size of value types it puts into packs
     // (datapar_kernel_value_type_v) that aren't volatile, an identity
-    // projection, a new value the assignment converts as a static_cast does,
-    // and a predicate known to compare the elements with a value as the
+    // projection, a new value the assignment converts as a static_cast does
+    // (not a floating point value for integral elements: the kernel converts
+    // it before it knows whether an element matches, and the conversion is
+    // undefined where the value doesn't fit), and a predicate known to compare the elements with a value as the
     // kernel compares the lanes:
     //  - the predicate of replace (compare_to), with an old value of the
     //    element type or, for integral elements, of an integral type
@@ -174,7 +176,9 @@ namespace hpx { namespace parallel { namespace detail {
                               std::iter_reference_t<InIter>>> &&
                 datapar_kernel_value_type_v<value_type> &&
                 datapar_identity_v<Proj> &&
-                (std::is_arithmetic_v<new_type> ||
+                ((std::is_arithmetic_v<new_type> &&
+                     !(std::is_floating_point_v<new_type> &&
+                         std::is_integral_v<value_type>) ) ||
                     std::is_same_v<new_type, value_type>) )
             {
                 // (nested, the packs are named only for value types the
@@ -210,10 +214,12 @@ namespace hpx { namespace parallel { namespace detail {
     // Whether the old value of a replace that datapar_replace_applies admits
     // compares with the elements of type T as its conversion to T does:
     // always for an old value of type T. An integral old value is compared
-    // with integral elements in their common type, into which the elements
-    // convert one to one; an element is equal to it exactly where it is
-    // equal to the old value converted to T, if converting that back gives
-    // the old value. Otherwise no element is equal to it.
+    // with integral elements in their common type (as == compares them),
+    // into which the elements convert one to one; an element is equal to it
+    // exactly where it is equal to the old value converted to T, if that
+    // compares equal to the old value in the common type (it doesn't for an
+    // old value of 255 and std::int8_t elements: -1 isn't 255 in int).
+    // Otherwise no element is equal to it.
     template <typename T, typename V>
     constexpr bool datapar_replace_old_value(V const& old_value) noexcept
     {
@@ -223,7 +229,9 @@ namespace hpx { namespace parallel { namespace detail {
         }
         else
         {
-            return static_cast<V>(static_cast<T>(old_value)) == old_value;
+            using common_type = std::common_type_t<T, V>;
+            return static_cast<common_type>(static_cast<T>(old_value)) ==
+                static_cast<common_type>(old_value);
         }
     }
 
@@ -379,7 +387,7 @@ namespace hpx { namespace parallel { namespace detail {
         {
             auto [in, out] = util::transform_loop_n_ind<ExPolicy>(first,
                 detail::distance(first, last), dest,
-                [&f, &new_value, &proj](auto const& v) {
+                [&f, &new_value, &proj](auto& v) {
                     using var_type = std::decay_t<decltype(v)>;
                     return traits::choose(HPX_INVOKE(f, HPX_INVOKE(proj, v)),
                         var_type(new_value), v);
@@ -462,8 +470,11 @@ namespace hpx { namespace parallel { namespace detail {
             }
         }
         else if constexpr (hpx::parallel::util::detail::
-                               iterator_datapar_compatible<InIter>::value)
+                               iterator_datapar_compatible<InIter>::value &&
+            hpx::traits::is_contiguous_iterator_v<OutIter>)
         {
+            // (the kernel stores whole packs to the output, which has to be
+            // contiguous)
             using value_type = std::iter_value_t<InIter>;
             if constexpr (datapar_replace_converts_old_value_v<
                               typename datapar_replace_old_value_type<
@@ -533,7 +544,8 @@ namespace hpx { namespace parallel { namespace detail {
         hpx::util::zip_iterator<InIter, OutIter>,
         replace_copy_if_iteration<P, F, T, Proj>> =
         (hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
-            util::detail::iterator_datapar_compatible_v<InIter>) ||
+            util::detail::iterator_datapar_compatible_v<InIter> &&
+            hpx::traits::is_contiguous_iterator_v<OutIter>) ||
         datapar_replace_copy_applies<ExPolicy, InIter, InIter, OutIter, F, T,
             Proj>();
 
