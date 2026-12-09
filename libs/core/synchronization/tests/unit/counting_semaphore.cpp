@@ -13,6 +13,7 @@
 #include <hpx/thread.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -28,6 +29,37 @@ void worker(hpx::counting_semaphore_var<>& sem)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A waiter that needs more credits than are available must not prevent a
+// waiter queued behind it from proceeding (see #8457).
+void test_mixed_wait_counts()
+{
+    hpx::counting_semaphore_var<> sem(0);
+
+    // the first waiter needs two credits and is queued first
+    auto first = hpx::async([&] { sem.wait(2); });
+    hpx::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    // the second waiter needs only one credit
+    auto second = hpx::async([&] { sem.wait(1); });
+    hpx::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    // one credit is enough for the second waiter, but not for the first one
+    sem.signal(1);
+    HPX_TEST(
+        second.wait_for(std::chrono::seconds(10)) == hpx::future_status::ready);
+    HPX_TEST(first.wait_for(std::chrono::milliseconds(100)) ==
+        hpx::future_status::timeout);
+
+    // two more credits release the first waiter
+    sem.signal(2);
+    HPX_TEST(
+        first.wait_for(std::chrono::seconds(10)) == hpx::future_status::ready);
+
+    first.get();
+    second.get();
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
     hpx::counting_semaphore_var<> sem;
@@ -39,6 +71,8 @@ int hpx_main()
     sem.wait(10);
 
     HPX_TEST_EQ(count, 10);
+
+    test_mixed_wait_counts();
 
     return hpx::local::finalize();
 }
