@@ -56,7 +56,8 @@ using simd_policy = hpx::execution::simd_policy;
 using par_simd_policy = hpx::execution::par_simd_policy;
 
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE)
+    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE) ||          \
+    defined(HPX_HAVE_DATAPAR_STD_SIMD)
 static_assert(compare_kernel<seq_policy, int>);
 static_assert(compare_kernel<par_policy, double>);
 static_assert(compare_kernel<par_unseq_policy, std::uint8_t>);
@@ -83,6 +84,7 @@ static_assert(!compare_kernel<seq_policy, int>);
 
 // the heap kernel needs a shuffle that doubles the parents
 // (vector_pack_interleave_is_fast), which EVE, SVE and the emulation have
+// (std::experimental::simd and std::simd build it lane by lane)
 #if defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE)
 static_assert(heap_kernel<seq_policy, int>);
 static_assert(heap_kernel<par_policy, double>);

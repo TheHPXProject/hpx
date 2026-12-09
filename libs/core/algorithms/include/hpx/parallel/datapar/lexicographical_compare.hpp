@@ -207,13 +207,17 @@ namespace hpx::parallel::detail {
     // datapar_lexicographical_compare_applies allows it. The other policies
     // run it with to_simd(policy) where datapar_order_applies2 accepts the
     // call, comparing with hpx::parallel::detail::less or greater instead of
-    // calling the comparator (see datapar/known_operations.hpp).
+    // calling the comparator (see datapar/known_operations.hpp), for ranges
+    // whose sizes the kernel gets without walking them (it measures both
+    // first, where the scalar loop may stop at the first element).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter1,
         typename Sent1, typename InIter2, typename Sent2, typename Pred,
         typename Proj1, typename Proj2>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
-            datapar_order_applies2<ExPolicy, InIter1, InIter2, Pred, Proj1,
-                Proj2>())
+            (datapar_order_applies2<ExPolicy, InIter1, InIter2, Pred, Proj1,
+                 Proj2>() &&
+                std::sized_sentinel_for<Sent1, InIter1> &&
+                std::sized_sentinel_for<Sent2, InIter2>) )
     HPX_HOST_DEVICE HPX_FORCEINLINE bool hpx_invoke(
         sequential_lexicographical_compare_t<ExPolicy>, InIter1 first1,
         Sent1 last1, InIter2 first2, Sent2 last2, Pred&& pred, Proj1&& proj1,

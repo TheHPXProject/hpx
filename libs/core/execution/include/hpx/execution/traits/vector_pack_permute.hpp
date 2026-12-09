@@ -17,11 +17,11 @@
 // vector_pack_interleave_low returns a[0], b[0], a[1], b[1], ... (the lanes of
 // the lower halves of a and b, alternately); vector_pack_interleave_is_fast is
 // true where the backend provides it (EVE, SVE, the emulation), false where it
-// is built with vector_pack_generate (std::experimental::simd).
+// is built with vector_pack_generate (std::experimental::simd, std::simd).
 // The backends std::experimental::simd (HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD),
 // the emulation (HPX_HAVE_DATAPAR_EMULATION) and EVE (HPX_HAVE_DATAPAR_EVE)
-// provide all of these; SVE (HPX_HAVE_DATAPAR_SVE) provides all but
-// vector_pack_generate.
+// provide all of these, as does std::simd (HPX_HAVE_DATAPAR_STD_SIMD); SVE
+// (HPX_HAVE_DATAPAR_SVE) provides all but vector_pack_generate.
 
 #pragma once
 

@@ -77,11 +77,13 @@ namespace hpx::parallel::detail {
         // The position of the first child in [it, it + count) that is ordered
         // before its parent, or count. The element at it has the index
         // base_idx + 1 in the range starting at first, so the parent of the
-        // element at it + i is first + (base_idx + i) / 2.
-        template <typename Iter, typename Comp>
+        // element at it + i is first + (base_idx + i) / 2. stopped(i) is
+        // asked before each pack and each element after the first at it + i:
+        // where it gives true, find returns count without looking further.
+        template <typename Iter, typename Comp, typename Stopped>
         HPX_HOST_DEVICE HPX_FORCEINLINE static std::size_t find(Iter first,
             std::size_t const base_idx, Iter it, std::size_t const count,
-            Comp& comp)
+            Comp& comp, Stopped&& stopped)
         {
             using value_type = std::iter_value_t<Iter>;
             using V = datapar_is_heap_pack_t<ExPolicy, value_type>;
@@ -102,6 +104,11 @@ namespace hpx::parallel::detail {
 
             for (/* */; count - pos >= size; pos += size)
             {
+                if (stopped(pos))
+                {
+                    return count;
+                }
+
                 // the parents of the pack's children: size / 2 elements,
                 // each twice (the parents of the following size / 2 children
                 // are loaded too, but not used)
@@ -124,6 +131,11 @@ namespace hpx::parallel::detail {
 
             for (/* */; pos != count; ++pos)
             {
+                if (stopped(pos))
+                {
+                    return count;
+                }
+
                 if (HPX_INVOKE(
                         comp, *(first + (base_idx + pos) / 2), *(it + pos)))
                 {
@@ -145,11 +157,14 @@ namespace hpx::parallel::detail {
             }
 
             Iter const second = first + 1;
-            return second + find(first, 0, second, count - 1, comp);
+            return second +
+                find(first, 0, second, count - 1, comp,
+                    [](std::size_t) { return false; });
         }
 
         // the part of the parallel algorithm: cancels tok at the first child
-        // that is ordered before its parent
+        // that is ordered before its parent, stops where an earlier one
+        // cancelled it
         template <typename Iter, typename Token, typename Comp>
         HPX_HOST_DEVICE HPX_FORCEINLINE static void call(Iter first,
             std::size_t base_idx, Iter it, std::size_t part_size, Token& tok,
@@ -158,7 +173,10 @@ namespace hpx::parallel::detail {
             if (tok.was_cancelled(base_idx))
                 return;
 
-            std::size_t const pos = find(first, base_idx, it, part_size, comp);
+            std::size_t const pos = find(
+                first, base_idx, it, part_size, comp, [&](std::size_t const i) {
+                    return tok.was_cancelled(base_idx + i);
+                });
             if (pos != part_size)
                 tok.cancel(base_idx + pos);
         }
