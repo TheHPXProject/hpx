@@ -17,6 +17,7 @@
 #include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/adapt_placement_mode.hpp>
@@ -201,7 +202,7 @@ namespace hpx::parallel::detail {
             FwdIter2 s_first, Sent2 s_last, Pred&& op, Proj1&& proj1,
             Proj2&& proj2)
         {
-            return sequential_search_t<std::decay_t<ExPolicy>>{}(first, last,
+            return sequential_search_t<policy_kind_t<ExPolicy>>{}(first, last,
                 s_first, s_last, HPX_FORWARD(Pred, op),
                 HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
         }
@@ -277,8 +278,8 @@ namespace hpx::parallel::detail {
                           proj2 = HPX_FORWARD(Proj2, proj2)](FwdIter it,
                           std::size_t part_size,
                           std::size_t base_idx) mutable -> void {
-                sequential_search_t<policy_type>{}(it, s_first, base_idx,
-                    part_size, static_cast<std::size_t>(diff),
+                sequential_search_t<policy_kind_t<policy_type>>{}(it, s_first,
+                    base_idx, part_size, static_cast<std::size_t>(diff),
                     static_cast<std::size_t>(count), tok, HPX_FORWARD(Pred, op),
                     HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
             };
@@ -333,7 +334,7 @@ namespace hpx::parallel::detail {
 
             auto value_proj = proj(value);
 
-            return sequential_search_n_t<std::decay_t<ExPolicy>>{}(first, last,
+            return sequential_search_n_t<policy_kind_t<ExPolicy>>{}(first, last,
                 n, count, value_proj, HPX_FORWARD(Pred, pred),
                 HPX_FORWARD(Proj, proj));
         }
@@ -449,15 +450,17 @@ namespace hpx::parallel::detail {
                           std::size_t base_idx) mutable -> void {
                 if constexpr (has_scheduler_executor)
                 {
-                    sequential_search_n_t<policy_type>{}(it, base_idx,
-                        part_size, static_cast<std::ptrdiff_t>(max_start),
-                        count, *value_proj, tok, pred, proj);
+                    sequential_search_n_t<policy_kind_t<policy_type>>{}(it,
+                        base_idx, part_size,
+                        static_cast<std::ptrdiff_t>(max_start), count,
+                        *value_proj, tok, pred, proj);
                 }
                 else
                 {
-                    sequential_search_n_t<policy_type>{}(it, base_idx,
-                        part_size, static_cast<std::ptrdiff_t>(max_start),
-                        count, value_proj, tok, pred, proj);
+                    sequential_search_n_t<policy_kind_t<policy_type>>{}(it,
+                        base_idx, part_size,
+                        static_cast<std::ptrdiff_t>(max_start), count,
+                        value_proj, tok, pred, proj);
                 }
             };
 
