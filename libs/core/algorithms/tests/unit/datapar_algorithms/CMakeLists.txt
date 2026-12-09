@@ -19,6 +19,7 @@ if(HPX_WITH_DATAPAR)
       copyn_datapar
       count_datapar
       countif_datapar
+      counting_iterator_packs_datapar
       equal_binary_datapar
       equal_datapar
       equal_mismatch_kernel_datapar
