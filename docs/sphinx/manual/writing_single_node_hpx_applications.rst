@@ -1101,6 +1101,15 @@ Parallel algorithms
    * * :hpx:func:`hpx::make_heap`
      * Constructs a max heap in the range [first, last).
      * :cppreference-algorithm:`make_heap`
+   * * :hpx:func:`hpx::pop_heap`
+     * Moves the heap root to the end and restores the remaining heap.
+     * :cppreference-algorithm:`pop_heap`
+   * * :hpx:func:`hpx::push_heap`
+     * Adds the last element of the range to the heap.
+     * :cppreference-algorithm:`push_heap`
+   * * :hpx:func:`hpx::sort_heap`
+     * Sorts the heap into ascending order.
+     * :cppreference-algorithm:`sort_heap`
 
 |
 

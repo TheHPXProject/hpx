@@ -21,7 +21,7 @@
 
 namespace hpx::ranges {
 
-    /// Moves the heap root to the end and restores the heap in the preceding elements.
+    /// Moves the heap root to the end, then restores the remaining heap.
     /// The range must satisfy the corresponding standard heap precondition.
     /// \param first The beginning of the range.
     /// \param last The sentinel at the end of the range.
