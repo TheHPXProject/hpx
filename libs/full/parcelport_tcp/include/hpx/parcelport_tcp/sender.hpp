@@ -104,6 +104,7 @@ namespace hpx::parcelset::policies::tcp {
             close_watch_pending_ = false;
             ++close_watch_generation_;
             std::error_code ec;
+            // NOLINTNEXTLINE(bugprone-unused-return-value)
             socket_.cancel(ec);
         }
 
@@ -341,7 +342,7 @@ namespace hpx::parcelset::policies::tcp {
             postprocess_handler(e, there_, shared_from_this());
 
             // Ack failed while still starting: bootstrap peer is
-            // gone — fail construction instead of waiting forever.
+            // gone - fail construction instead of waiting forever.
             if (e && e != ::asio::error::operation_aborted && early)
             {
                 hpx::report_error(std::make_exception_ptr(
@@ -367,6 +368,7 @@ namespace hpx::parcelset::policies::tcp {
                 close_watch_pending_ = false;
                 ++close_watch_generation_;
                 std::error_code ec;
+                // NOLINTNEXTLINE(bugprone-unused-return-value)
                 socket_.cancel(ec);
             }
         }

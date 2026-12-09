@@ -38,6 +38,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 namespace hpx::parcelset::policies::tcp {
 

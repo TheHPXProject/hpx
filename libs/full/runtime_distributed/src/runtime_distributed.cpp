@@ -416,6 +416,7 @@ namespace hpx {
                 {
                     pp->stop(true);
                 }
+                // NOLINTNEXTLINE(bugprone-empty-catch)
                 catch (...)
                 {
                 }
@@ -1033,7 +1034,7 @@ namespace hpx {
             // Startup failure (before running): release main from
             // big_boot_barrier::spin() so initialize_agas can rethrow
             // and fail construction. Do not block this I/O thread in
-            // notify_waiting_main() waiting for stopped() — stop()
+            // notify_waiting_main() waiting for stopped() - stop()
             // cannot run until we return (that was the H-B deadlock).
             if (constructor_can_consume_error)
             {
@@ -1041,6 +1042,7 @@ namespace hpx {
                 {
                     agas::abort_big_boot_barrier();
                 }
+                // NOLINTNEXTLINE(bugprone-empty-catch)
                 catch (...)
                 {
                 }

@@ -14,6 +14,7 @@
 #include <hpx/parcelset/startup_failure_injection.hpp>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdio>
 #include <string>
 
