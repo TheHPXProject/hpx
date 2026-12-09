@@ -511,21 +511,63 @@ int test_wake_one_max_size_runtime()
 // checked.
 constexpr std::size_t num_waiting_tasks = 50;
 
-// create small threads that wait for a future (each suspends), make it ready,
-// and wait until all of them ran: each is made pending again once
+// whether all of the given threads are suspended
+bool all_suspended(std::vector<hpx::threads::thread_id_type> const& ids)
+{
+    for (auto const& id : ids)
+    {
+        if (hpx::threads::get_thread_state(id).state() !=
+            hpx::threads::thread_schedule_state::suspended)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// wait until pred holds, at most 10 s; whether it held
+template <typename Pred>
+bool wait_for(Pred&& pred)
+{
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!pred())
+    {
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            return false;
+        }
+        hpx::this_thread::yield();
+    }
+    return true;
+}
+
+// create small threads that wait for a future, make it ready once all of them
+// are suspended, and wait until all of them ran: each is made pending again
+// once
 void resume_small_threads()
 {
+    // shared with the threads, which may outlive this function if a wait
+    // below fails
+    struct waiters
+    {
+        std::vector<hpx::threads::thread_id_type> ids =
+            std::vector<hpx::threads::thread_id_type>(num_waiting_tasks);
+        std::atomic<std::size_t> started{0};
+        std::atomic<std::size_t> done{0};
+    };
+    auto const w = std::make_shared<waiters>();
+
     hpx::promise<void> ready;
     hpx::shared_future<void> f = ready.get_future().share();
-    std::atomic<std::size_t> waiting{0};
-    std::atomic<std::size_t> done{0};
     for (std::size_t i = 0; i != num_waiting_tasks; ++i)
     {
         hpx::threads::thread_init_data data(
-            hpx::threads::make_thread_function_nullary([&, f] {
-                ++waiting;
+            hpx::threads::make_thread_function_nullary([w, f, i] {
+                w->ids[i] = hpx::threads::get_self_id();
+                ++w->started;
                 f.get();
-                ++done;
+                ++w->done;
             }),
             "resume_small_threads", hpx::threads::thread_priority::normal,
             hpx::threads::thread_schedule_hint(
@@ -533,18 +575,13 @@ void resume_small_threads()
         hpx::threads::register_work(data);
     }
 
-    // let all of them suspend before the future is made ready
-    while (waiting.load() != num_waiting_tasks)
-    {
-        hpx::this_thread::yield();
-    }
-    hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+    // a thread that isn't suspended yet when the future becomes ready isn't
+    // made pending again, and would be missing from the decisions counted
+    HPX_TEST(wait_for([&] { return w->started.load() == num_waiting_tasks; }) &&
+        wait_for([&] { return all_suspended(w->ids); }));
 
     ready.set_value();
-    while (done.load() != num_waiting_tasks)
-    {
-        hpx::this_thread::yield();
-    }
+    HPX_TEST(wait_for([&] { return w->done.load() == num_waiting_tasks; }));
 }
 
 int test_wake_one_unsized()
