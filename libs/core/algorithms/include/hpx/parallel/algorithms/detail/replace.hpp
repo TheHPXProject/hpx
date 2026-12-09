@@ -267,6 +267,35 @@ namespace hpx::parallel::detail {
         }
     };
 
+    // The predicate of replace and replace_copy for an old value of type T:
+    // compare_to, or for an array (for instance a string literal compared
+    // with std::string elements) one that keeps a copy of it (replace_value)
+    // and compares it with the elements, as a lambda capture does.
+    HPX_CXX_CORE_EXPORT template <typename T>
+    struct replace_compare_array
+    {
+        replace_value<T> value_;
+
+        template <typename U>
+        constexpr bool operator()(U const& u) const
+        {
+            return value_.get() == u;
+        }
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename T>
+    constexpr auto replace_predicate(T const& old_value)
+    {
+        if constexpr (std::is_array_v<T>)
+        {
+            return replace_compare_array<T>{old_value};
+        }
+        else
+        {
+            return compare_to<T>(old_value);
+        }
+    }
+
     // The loop bodies of the parallel replace, replace_if, replace_copy and
     // replace_copy_if: they process a part as the sequential algorithm does
     // for the policy (a datapar kernel or the element-wise loop). Types of

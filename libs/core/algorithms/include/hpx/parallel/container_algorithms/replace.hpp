@@ -1244,8 +1244,8 @@ namespace hpx::ranges {
                 std::input_iterator<Iter>, "Required at least input iterator.");
 
             return hpx::ranges::replace_if(first, sent,
-                hpx::parallel::detail::compare_to<T1>(old_value), new_value,
-                HPX_MOVE(proj));
+                hpx::parallel::detail::replace_predicate<T1>(old_value),
+                new_value, HPX_MOVE(proj));
         }
 
         template <typename Rng, typename Proj = hpx::identity,
@@ -1265,8 +1265,8 @@ namespace hpx::ranges {
                 "Required at least input iterator.");
 
             return hpx::ranges::replace_if(HPX_FORWARD(Rng, rng),
-                hpx::parallel::detail::compare_to<T1>(old_value), new_value,
-                HPX_MOVE(proj));
+                hpx::parallel::detail::replace_predicate<T1>(old_value),
+                new_value, HPX_MOVE(proj));
         }
 
         template <typename ExPolicy, typename Iter, typename Sent,
@@ -1291,7 +1291,7 @@ namespace hpx::ranges {
                 "Required at least forward iterator.");
 
             return hpx::ranges::replace_if(HPX_FORWARD(ExPolicy, policy), first,
-                sent, hpx::parallel::detail::compare_to<T1>(old_value),
+                sent, hpx::parallel::detail::replace_predicate<T1>(old_value),
                 new_value, HPX_MOVE(proj));
         }
 
@@ -1317,8 +1317,8 @@ namespace hpx::ranges {
 
             return hpx::ranges::replace_if(HPX_FORWARD(ExPolicy, policy),
                 HPX_FORWARD(Rng, rng),
-                hpx::parallel::detail::compare_to<T1>(old_value), new_value,
-                HPX_MOVE(proj));
+                hpx::parallel::detail::replace_predicate<T1>(old_value),
+                new_value, HPX_MOVE(proj));
         }
     } replace{};
 
@@ -1491,8 +1491,8 @@ namespace hpx::ranges {
                 "Required at least output iterator.");
 
             return hpx::ranges::replace_copy_if(first, sent, dest,
-                hpx::parallel::detail::compare_to<T1>(old_value), new_value,
-                HPX_MOVE(proj));
+                hpx::parallel::detail::replace_predicate<T1>(old_value),
+                new_value, HPX_MOVE(proj));
         }
 
         template <typename Rng, typename OutIter, typename Proj = hpx::identity,
@@ -1518,8 +1518,8 @@ namespace hpx::ranges {
                 "Required at least output iterator.");
 
             return hpx::ranges::replace_copy_if(HPX_FORWARD(Rng, rng), dest,
-                hpx::parallel::detail::compare_to<T1>(old_value), new_value,
-                HPX_MOVE(proj));
+                hpx::parallel::detail::replace_predicate<T1>(old_value),
+                new_value, HPX_MOVE(proj));
         }
 
         template <typename ExPolicy, typename FwdIter1, typename Sent,
@@ -1550,8 +1550,8 @@ namespace hpx::ranges {
 
             return hpx::ranges::replace_copy_if(HPX_FORWARD(ExPolicy, policy),
                 first, sent, dest,
-                hpx::parallel::detail::compare_to<T1>(old_value), new_value,
-                HPX_MOVE(proj));
+                hpx::parallel::detail::replace_predicate<T1>(old_value),
+                new_value, HPX_MOVE(proj));
         }
 
         template <typename ExPolicy, typename Rng, typename FwdIter,
@@ -1579,8 +1579,8 @@ namespace hpx::ranges {
 
             return hpx::ranges::replace_copy_if(HPX_FORWARD(ExPolicy, policy),
                 hpx::util::begin(rng), hpx::util::end(rng), dest,
-                hpx::parallel::detail::compare_to<T1>(old_value), new_value,
-                HPX_MOVE(proj));
+                hpx::parallel::detail::replace_predicate<T1>(old_value),
+                new_value, HPX_MOVE(proj));
         }
     } replace_copy{};
 }    // namespace hpx::ranges

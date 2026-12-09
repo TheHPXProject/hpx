@@ -498,6 +498,20 @@ void test_string_literal()
         t.end(), is_a, "new")
         .get();
     HPX_TEST(t == expected);
+
+    // an old value that is an array
+    std::vector<std::string> r = init;
+    hpx::ranges::replace(r, "a", std::string("new"));
+    HPX_TEST(r == expected);
+
+    std::vector<std::string> rp = init;
+    hpx::ranges::replace(hpx::execution::par, rp, "a", std::string("new"));
+    HPX_TEST(rp == expected);
+
+    std::vector<std::string> rc(init.size());
+    hpx::ranges::replace_copy(
+        hpx::execution::par, init, rc.begin(), "a", std::string("new"));
+    HPX_TEST(rc == expected);
 }
 
 // a predicate that takes its argument as a non-const lvalue only: the
