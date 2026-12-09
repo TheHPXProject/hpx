@@ -146,6 +146,20 @@ endif()
 # the datapar code, so HPX and the code using it must be compiled for the same
 # instruction set: the flags are public and reach the targets linking to HPX.
 # The values offered depend on the target: x86 and AArch64 each have their own.
+#
+# Only the backends with packs of the hardware's width need it: the native packs
+# of the emulation have a fixed width, and without a backend there are no packs.
+if(NOT "${HPX_WITH_DATAPAR_BACKEND}" MATCHES
+   "^(EVE|STD_EXPERIMENTAL_SIMD|SVE)$"
+)
+  if(HPX_WITH_DATAPAR_ARCH)
+    hpx_info(
+      "HPX_WITH_DATAPAR_ARCH=${HPX_WITH_DATAPAR_ARCH} is ignored with HPX_WITH_DATAPAR_BACKEND=${HPX_WITH_DATAPAR_BACKEND}"
+    )
+  endif()
+  return()
+endif()
+
 set(_datapar_target_arch "${__target_arch}")
 if(CMAKE_CROSSCOMPILING AND (NOT _datapar_target_arch OR _datapar_target_arch
                                                          STREQUAL "unknown")

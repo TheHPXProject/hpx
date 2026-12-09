@@ -221,9 +221,10 @@ used CMake options.
 .. option:: HPX_WITH_DATAPAR_ARCH
 
    Select the instruction set |hpx| and the code using it are compiled for, and with it the width
-   of the native vector packs (``simd`` and ``par_simd``) of the data-parallel backends, except
-   ``EMULATE``, whose native packs are always 32 bytes wide. Empty (the default) leaves the
-   compiler's default. The values depend on the target:
+   of the native vector packs (``simd`` and ``par_simd``) of the data-parallel backends ``EVE``,
+   ``STD_EXPERIMENTAL_SIMD`` and ``SVE``. It isn't offered with ``EMULATE``, whose native packs
+   are always 32 bytes wide, nor without a backend (``NONE``); a value given there is ignored.
+   Empty (the default) leaves the compiler's default. The values depend on the target:
 
    * x86 (64 and 32 bit): ``SSE2``, ``SSE4.2``, ``AVX``, ``AVX2``, ``AVX512`` and ``AUTO``. On
      32-bit x86, GCC and Clang also get ``-mfpmath=sse``, so that the scalar floating-point math
