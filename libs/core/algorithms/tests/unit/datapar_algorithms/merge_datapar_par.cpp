@@ -9,6 +9,9 @@
 
 #include "merge_datapar_tests.hpp"
 
+#include <cstddef>
+#include <cstdint>
+
 ///////////////////////////////////////////////////////////////////////////////
 // The chunks of the parallel merge handle a pack of output elements per step
 // where the kernel merges them, one otherwise (see merge_elements_per_step_t)
