@@ -799,8 +799,8 @@ namespace hpx::lcos::detail {
         {
             using traits = std::allocator_traits<other_allocator>;
 
-            // cast before destroying: the object is no longer an allocated_type afterwards
-            allocated_type* self = static_cast<allocated_type*>(this);
+            // cast before destroying: afterwards this isn't an allocated_type
+            auto* const self = static_cast<allocated_type*>(this);
 
             other_allocator alloc(alloc_);
             traits::destroy(alloc, self);
