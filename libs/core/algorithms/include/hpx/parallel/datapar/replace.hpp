@@ -146,8 +146,8 @@ namespace hpx { namespace parallel { namespace detail {
     // projection, a new value the assignment converts as a static_cast does
     // (not a floating point value for integral elements: the kernel converts
     // it before it knows whether an element matches, and the conversion is
-    // undefined where the value doesn't fit), and a predicate known to compare the elements with a value as the
-    // kernel compares the lanes:
+    // undefined where the value doesn't fit), and a predicate known to
+    // compare the elements with a value as the kernel compares the lanes:
     //  - the predicate of replace (compare_to), with an old value of the
     //    element type or, for integral elements, of an integral type
     //    (checked at run time, see datapar_replace_old_value), or

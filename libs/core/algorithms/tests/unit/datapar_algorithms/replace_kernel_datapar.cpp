@@ -595,7 +595,9 @@ int hpx_main()
 
     // old values whose conversion to the element type is equal to elements
     // that aren't equal to the old value: nothing is replaced (an element
-    // -1 isn't equal to 255 or 65535, they are compared in int)
+    // -1 isn't equal to 255 or 65535, they are compared in int; 255 as an int
+    // rather than an unsigned char, which clang-tidy doesn't let us compare
+    // with a signed char)
     {
         std::vector<std::int8_t> init =
             make_values<std::int8_t>(6 * lanes_of<std::int8_t> + 3);
@@ -603,8 +605,7 @@ int hpx_main()
         {
             init[i] = -1;
         }
-        test_values(
-            init, static_cast<std::uint8_t>(255), static_cast<std::int8_t>(9));
+        test_values(init, 255, static_cast<std::int8_t>(9));
         test_values(init, static_cast<std::uint16_t>(65535),
             static_cast<std::int8_t>(9));
     }
