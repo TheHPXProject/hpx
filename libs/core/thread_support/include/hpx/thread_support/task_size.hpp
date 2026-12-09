@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/timing.hpp>
+#include <hpx/thread_support/wrapped_function_traits.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
@@ -513,10 +514,12 @@ namespace hpx::traits {
     }    // namespace detail
 
     // A builtin operation called with builtin types is a nano task. Without
-    // arguments, the size stays unknown.
+    // arguments, the size stays unknown. (A wrapper of one has the size of
+    // the function it wraps, see below.)
     template <typename F, typename... Args>
-        requires((is_transparent_builtin_operation<F>::value ||
-                     is_typed_builtin_operation<F>::value) &&
+        requires(!wrapping_function<F> &&
+            (is_transparent_builtin_operation<F>::value ||
+                is_typed_builtin_operation<F>::value) &&
             sizeof...(Args) != 0)
     struct get_task_size_for<F, Args...>
     {
@@ -631,4 +634,93 @@ namespace hpx::traits {
     HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION(greater_equal);
 
 #undef HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION
+
+    ///////////////////////////////////////////////////////////////////////////
+    // A wrapper of a function (see wrapped_function_traits) has the size, the
+    // time and the bytes of the function it wraps, and performs the same
+    // builtin operation, if any.
+    template <typename F, threads::task_size Size>
+        requires(wrapping_function<F>)
+    struct get_task_size<F, Size>
+    {
+        static constexpr threads::task_size value =
+            get_task_size<wrapped_function_t<F>, Size>::value;
+
+        [[nodiscard]] static constexpr threads::task_size call(
+            F const& f) noexcept
+        {
+            return get_task_size<wrapped_function_t<F>, Size>::call(
+                unwrap_function(f));
+        }
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct get_task_time<F>
+    {
+        [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+            F const& f) noexcept
+        {
+            return get_task_time<wrapped_function_t<F>>::call(
+                unwrap_function(f));
+        }
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct get_task_bytes<F>
+    {
+        [[nodiscard]] static constexpr std::size_t call(F const& f) noexcept
+        {
+            return get_task_bytes<wrapped_function_t<F>>::call(
+                unwrap_function(f));
+        }
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct get_task_bytes_factor<F>
+    {
+        [[nodiscard]] static constexpr float call(F const& f) noexcept
+        {
+            return get_task_bytes_factor<wrapped_function_t<F>>::call(
+                unwrap_function(f));
+        }
+    };
+
+    template <typename F, typename... Args>
+        requires(wrapping_function<F>)
+    struct get_task_size_for<F, Args...>
+    {
+        static constexpr threads::task_size value =
+            get_task_size_for<wrapped_function_t<F>, Args...>::value;
+
+        [[nodiscard]] static constexpr threads::task_size call(
+            F const& f) noexcept
+        {
+            return get_task_size_for<wrapped_function_t<F>, Args...>::call(
+                unwrap_function(f));
+        }
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct is_transparent_builtin_operation<F>
+      : is_transparent_builtin_operation<wrapped_function_t<F>>
+    {
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct is_typed_builtin_operation<F>
+      : is_typed_builtin_operation<wrapped_function_t<F>>
+    {
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct is_memory_bound_builtin_operation<F>
+      : is_memory_bound_builtin_operation<wrapped_function_t<F>>
+    {
+    };
 }    // namespace hpx::traits
