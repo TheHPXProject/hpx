@@ -295,6 +295,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/rotate.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
@@ -1027,7 +1028,7 @@ namespace hpx::parallel {
                         hpx::util::unwrap_ref(params),
                         hpx::util::unwrap_ref(exec), idx,
                         partition_phase::start, chunk);
-                    sequential_merge_t<std::decay_t<ExPolicy>>{}(
+                    sequential_merge_t<policy_kind_t<ExPolicy>>{}(
                         std::next(first1, a0), std::next(first1, a1),
                         std::next(first2, b0), std::next(first2, b1),
                         std::next(dest, k0), comp, proj1, proj2);
@@ -1095,7 +1096,7 @@ namespace hpx::parallel {
                 Sent2 last2, Iter3 dest, Comp&& comp, Proj1&& proj1,
                 Proj2&& proj2)
             {
-                return sequential_merge_t<std::decay_t<ExPolicy>>{}(first1,
+                return sequential_merge_t<policy_kind_t<ExPolicy>>{}(first1,
                     last1, first2, last2, dest, HPX_FORWARD(Comp, comp),
                     HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
             }
