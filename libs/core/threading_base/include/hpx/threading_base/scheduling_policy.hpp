@@ -36,15 +36,16 @@
 // Each rule names the setting that controls it, with its default in
 // parentheses.
 //
-// Two sets of rules decide the same way at the defaults:
+// Two sets of rules decide the same way for the threads both apply them to:
 // fixed_scheduling_rules, used by the local priority queue scheduler, has the
 // defaults of the settings of rules 1 to 4 and 8 and of the pauses of rule 7
 // built in, and scheduling_policy, used by the local-priority-tuned-fifo
 // scheduler, reads them where it decides from tunable settings (see
 // scheduler_tuning_parameters), which a tuner may change while the scheduler
 // runs. Only that scheduler reads these settings from the configuration (see
-// scheduling_policy_init_parameters). A setting is either per worker, or
-// holds for the whole pool.
+// scheduling_policy_init_parameters), and only that one applies rules 1 to 4
+// to unsized threads (rule 1a) and to threads made pending again (rule 1b).
+// A setting is either per worker, or holds for the whole pool.
 //
 // New threads (wakes_one_for, wake_for_small)
 //
@@ -53,9 +54,20 @@
 //    with a priority other than normal or default wake up workers as before.
 //
 //    1. A new thread up to a given size wakes up at most one worker. Larger
-//       and unsized threads wake up workers as before, and rules 2 to 4 don't
-//       apply to them. The size unknown turns these rules off.
+//       threads wake up workers as before, and rules 2 to 4 don't apply to
+//       them. The size unknown turns these rules off.
 //       hpx.scheduler_policy.wake_one_max_size (small), pool
+//
+//    1a. Unsized threads are handled as those up to that size. Otherwise
+//       they wake up workers as before. Only the local-priority-tuned-fifo
+//       scheduler reads this setting; the local priority queue scheduler
+//       handles unsized threads as before.
+//       hpx.scheduler_policy.wake_one_unsized (1), pool
+//
+//    1b. A thread made pending again (resumed, see set_thread_state) is
+//       handled as a new one of its size, queued where schedule_thread puts
+//       it (the local-priority-tuned-fifo scheduler only; see
+//       scheduler_base::schedule_thread_and_wake). Rule 1a applies to it.
 //
 //    2. A thread queued for another worker wakes up only that one, and only
 //       if it sleeps: if it is awake, it will find the thread.
@@ -149,6 +161,9 @@ namespace hpx::threads::policies {
     {
         // rule 1 (hpx.scheduler_policy.wake_one_max_size)
         threads::task_size wake_one_max_size_ = threads::task_size::small_;
+
+        // rule 1a (hpx.scheduler_policy.wake_one_unsized)
+        bool wake_one_unsized_ = true;
 
         // rule 2 (hpx.scheduler_policy.wake_target_only)
         bool wake_target_only_ = true;
