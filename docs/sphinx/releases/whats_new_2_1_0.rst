@@ -102,6 +102,13 @@ Breaking changes
   ``HPX_HAVE_DATAPAR_VC``). Use ``EVE``, which supports MSVC now, or
   ``STD_EXPERIMENTAL_SIMD`` instead. ``hpx/serialization/datapar.hpp`` is
   still there, but empty: Vc's packs were the only ones it could serialize.
+- The data-parallel algorithms have a backend for the C++26 ``std::simd``
+  (``HPX_WITH_DATAPAR_BACKEND=STD_SIMD``, ``HPX_HAVE_DATAPAR_STD_SIMD``), so
+  far available with libstdc++ 16 and later on x86. It is the default backend
+  when |hpx| is built with C++26 (``HPX_WITH_CXX_STANDARD=26``) and the
+  standard library has ``<simd>``; such builds had no data-parallel support
+  before unless a backend was chosen. Set ``HPX_WITH_DATAPAR_BACKEND=NONE``
+  to keep that.
 
 Supervision Module
 ==================

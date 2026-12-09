@@ -17,6 +17,7 @@
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
+#include <bit>
 #include <cstddef>
 #include <functional>
 #include <iterator>
@@ -29,7 +30,8 @@
 // for the vectorpack policies, like the other datapar algorithms, so that it
 // is tested with MSVC (see datapar_policy_takes_kernel_v).
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_EVE)
+    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_EVE) ||    \
+    defined(HPX_HAVE_DATAPAR_STD_SIMD)
 #define HPX_DATAPAR_MERGE_KERNEL 1
 #endif
 
@@ -82,8 +84,20 @@ namespace hpx::parallel::detail {
                 datapar_order_v<Comp, T> != datapar_order::none &&
                 datapar_identity_v<Proj1> && datapar_identity_v<Proj2>)
             {
-                return traits::is_vector_pack_v<
-                    datapar_merge_pack_t<ExPolicy, T>>;
+                // the bitonic network pairs lane i with lane i ^ distance,
+                // so it needs a power of two lanes (checked for the policy
+                // first: EVE has no packs of other widths)
+                constexpr std::size_t lanes = hpx::execution::policy_traits<
+                    std::decay_t<ExPolicy>>::num_lanes;
+                if constexpr (lanes == 0 || std::has_single_bit(lanes))
+                {
+                    using V = datapar_merge_pack_t<ExPolicy, T>;
+                    if constexpr (traits::is_vector_pack_v<V>)
+                    {
+                        return std::has_single_bit(
+                            traits::vector_pack_size_v<V>);
+                    }
+                }
             }
         }
 #endif

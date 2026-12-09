@@ -255,8 +255,9 @@ namespace hpx::parallel {
                                         std::ranges::iter_swap(
                                             first + i, last2 - 1 - i);
                                     },
-                                    util::detail::element_access_size<4,
-                                        BidirIter>()),
+                                    // two elements, each read and written
+                                    util::detail::element_access_size<2,
+                                        BidirIter, BidirIter>()),
                                 hpx::identity_v),
                         [last2](auto) -> BidirIter { return last2; });
                 }
@@ -279,7 +280,8 @@ namespace hpx::parallel {
                                     using hpx::get;
                                     std::ranges::swap(get<0>(t), get<1>(t));
                                 },
-                                util::detail::element_access_size<4,
+                                // two elements, each read and written
+                                util::detail::element_access_size<2, BidirIter,
                                     BidirIter>()),
                             hpx::identity_v),
                         [last2](auto) -> BidirIter { return last2; });
