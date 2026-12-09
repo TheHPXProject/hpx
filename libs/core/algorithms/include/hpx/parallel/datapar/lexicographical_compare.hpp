@@ -43,25 +43,43 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct datapar_lexicographical_compare
     {
+        // The elements a part compares between two checks of the token (a
+        // multiple of the number of lanes of all packs).
+        static constexpr std::size_t block_size = 256;
+
         // the part of the parallel algorithm: cancels tok at the first
-        // position that decides
+        // position that decides, stops where an earlier part cancelled it
+        // (checked before each block of block_size elements)
         template <typename ZipIterator, typename Token, typename Pred,
             typename Proj1, typename Proj2>
         HPX_HOST_DEVICE HPX_FORCEINLINE static void call(std::size_t base_idx,
             ZipIterator it, std::size_t part_count, Token& tok, Pred&& pred,
             Proj1&& proj1, Proj2&& proj2)
         {
-            if (tok.was_cancelled(base_idx))
-                return;
+            auto decides = [&pred, &proj1, &proj2](auto const& t) {
+                auto const& a = hpx::invoke(proj1, hpx::get<0>(t));
+                auto const& b = hpx::invoke(proj2, hpx::get<1>(t));
+                return hpx::invoke(pred, a, b) || hpx::invoke(pred, b, a);
+            };
 
-            std::size_t const pos = util::const_loop_find_n<ExPolicy>(
-                it, part_count, [&pred, &proj1, &proj2](auto const& t) {
-                    auto const& a = hpx::invoke(proj1, hpx::get<0>(t));
-                    auto const& b = hpx::invoke(proj2, hpx::get<1>(t));
-                    return hpx::invoke(pred, a, b) || hpx::invoke(pred, b, a);
-                });
-            if (pos != part_count)
-                tok.cancel(base_idx + pos);
+            for (std::size_t done = 0; done != part_count; /* */)
+            {
+                if (tok.was_cancelled(base_idx + done))
+                    return;
+
+                std::size_t const count =
+                    (std::min) (block_size, part_count - done);
+                std::size_t const pos =
+                    util::const_loop_find_n<ExPolicy>(it, count, decides);
+                if (pos != count)
+                {
+                    tok.cancel(base_idx + done + pos);
+                    return;
+                }
+
+                std::advance(it, count);
+                done += count;
+            }
         }
 
         template <typename InIter1, typename Sent1, typename InIter2,
