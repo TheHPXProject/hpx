@@ -243,7 +243,7 @@ namespace hpx::parallel::detail {
         }
     };
 
-    HPX_CXX_CORE_EXPORT template <typename T, std::size_t N>
+    template <typename T, std::size_t N>
     struct replace_value<T[N]>
     {
         T value[N];
