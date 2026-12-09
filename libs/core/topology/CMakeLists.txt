@@ -63,6 +63,7 @@ add_hpx_module(
     hpx_datastructures
     hpx_errors
     hpx_format
+    hpx_hardware
     hpx_logging
     hpx_type_support
     hpx_util

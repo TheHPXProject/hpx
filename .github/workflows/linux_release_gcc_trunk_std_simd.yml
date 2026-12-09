@@ -1,0 +1,61 @@
+# Copyright (c) 2026 TheHPXProject
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+# The datapar backend STD_SIMD (C++26 std::simd), which only libstdc++ trunk
+# has so far (x86 only). With C++26 and <simd> it is the default backend, so
+# HPX_WITH_DATAPAR_BACKEND isn't set here.
+
+name: Linux CI (Release, GCC Trunk std::simd)
+
+on: [pull_request]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: stellargroup/gcc_trunk_build_env:3
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Configure
+      shell: bash
+      run: |
+        cmake \
+          . \
+          -Bbuild \
+          -GNinja \
+          -DHPX_WITH_MALLOC=system \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DHPX_WITH_CXX_STANDARD=26 \
+          -DCMAKE_C_COMPILER=gcc \
+          -DCMAKE_CXX_COMPILER=g++ \
+          -DHPX_INTERNAL_CACHE_LINE_SIZE_DETECT=64 \
+          -DHPX_WITH_FETCH_ASIO=ON \
+          -DHPX_WITH_NETWORKING=OFF \
+          -DHPX_WITH_DISTRIBUTED_RUNTIME=OFF \
+          -DHPX_WITH_EXAMPLES=OFF \
+          -DHPX_WITH_TESTS=ON \
+          -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=2 \
+          -DHPX_WITH_CHECK_MODULE_DEPENDENCIES=On \
+          -DHPX_WITH_DATAPAR_ARCH=AVX2
+        grep -q "^HPX_WITH_DATAPAR_BACKEND:STRING=STD_SIMD$" build/CMakeCache.txt
+    - name: Build
+      shell: bash
+      run: |
+          cmake --build build --target core
+          cmake --build build --target tests.unit.modules.algorithms.datapar_algorithms
+          cmake --build build --target tests.regressions.modules.algorithms.for_each_datapar
+          cmake --build build --target tests.regressions.modules.algorithms.counting_iterator_datapar
+    - name: Test
+      shell: bash
+      run: |
+          cd build
+          ctest \
+            --output-on-failure \
+            --tests-regex datapar

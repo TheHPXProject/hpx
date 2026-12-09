@@ -956,6 +956,10 @@ defaults compiled into |hpx|.
    copy_bytes_per_ns_l2 = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L2}
    copy_bytes_per_ns_l3 = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L3}
    copy_bytes_per_ns_memory = ${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_MEMORY}
+   in_place_bytes_per_ns_l1 = ${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_L1}
+   in_place_bytes_per_ns_l2 = ${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_L2}
+   in_place_bytes_per_ns_l3 = ${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_L3}
+   in_place_bytes_per_ns_memory = ${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_MEMORY}
    min_iteration_time_ps = ${HPX_TASK_SIZE_CHUNK_SIZE_MIN_ITERATION_TIME_PS}
    core_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CORE_COST_NS}
    start_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_START_COST_NS}
@@ -1000,6 +1004,23 @@ defaults compiled into |hpx|.
        doesn't fit the last cache. Empty by default: such data is copied at
        ``copy_bytes_per_ns``. Without this entry and the one of the last
        level, ``copy_bytes_per_ns`` is the rate for all data.
+   * * ``hpx.task_size_chunk_size.in_place_bytes_per_ns_l1``,
+       ``hpx.task_size_chunk_size.in_place_bytes_per_ns_l2``,
+       ``hpx.task_size_chunk_size.in_place_bytes_per_ns_l3``,
+       ``hpx.task_size_chunk_size.in_place_bytes_per_ns_memory``
+     * The value of each of these properties defines the number of bytes a
+       core changes in place in a nanosecond, from ``1`` up to ``4096``, each
+       byte read and written back (counted as for a copy, so that the rates
+       compare), if the data is in the cache of that level or, for
+       ``_memory``, doesn't fit the last cache. The run time of a loop that
+       writes the elements it reads (``replace``, ``reverse``,
+       ``swap_ranges``, ``transform`` into its input) takes this rate instead
+       of the copy rate: such a loop skips the read for ownership of a
+       separate output and runs faster than a copy where the data is in a
+       shared cache or in memory. The level is picked as for the copy rates,
+       by the bytes the loop touches, and only the rates of the last level
+       and of memory are used. Empty by default: such data is changed at the
+       copy rate of the same level.
    * * ``hpx.task_size_chunk_size.min_iteration_time_ps``
      * The value of this property defines the minimal run time, in
        picoseconds, up to ``1000000``, of an iteration that calls a builtin

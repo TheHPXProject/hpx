@@ -41,6 +41,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/mismatch.hpp
     hpx/parallel/algorithms/detail/parallel_stable_sort.hpp
     hpx/parallel/algorithms/detail/pivot.hpp
+    hpx/parallel/algorithms/detail/policy_kind.hpp
     hpx/parallel/algorithms/detail/reduce.hpp
     hpx/parallel/algorithms/detail/reduce_deterministic.hpp
     hpx/parallel/algorithms/detail/replace.hpp
@@ -249,6 +250,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/generate.hpp
       hpx/parallel/datapar/handle_local_exceptions.hpp
       hpx/parallel/datapar/is_heap.hpp
+      hpx/parallel/datapar/is_sorted.hpp
       hpx/parallel/datapar/iterator_helpers.hpp
       hpx/parallel/datapar/known_operations.hpp
       hpx/parallel/datapar/lexicographical_compare.hpp

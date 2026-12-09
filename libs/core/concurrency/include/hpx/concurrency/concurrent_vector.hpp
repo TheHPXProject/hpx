@@ -83,7 +83,8 @@ namespace hpx::concurrent {
             return *this;
         }
 
-        concurrent_vector& operator=(concurrent_vector&& other) noexcept
+        concurrent_vector& operator=(concurrent_vector&& other) noexcept(
+            std::is_nothrow_move_assignable_v<decltype(data_)>)
         {
             if (this != &other)
             {

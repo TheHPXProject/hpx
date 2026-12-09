@@ -7,6 +7,7 @@
 
 set(tests
     concurrent_data_structures
+    concurrent_move_assignment_noexcept
     contiguous_index_queue
     freelist
     lockfree_fifo

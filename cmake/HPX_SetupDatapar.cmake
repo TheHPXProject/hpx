@@ -14,13 +14,20 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
   )
 endif()
 
-set(DATAPAR_BACKEND "NONE")
+# C++26 std::simd is the default where the standard library has it (the C++
+# standard is checked as well: HPX_WITH_CXX26_SIMD stays in the cache when it is
+# lowered)
+if(HPX_WITH_CXX26_SIMD AND HPX_WITH_CXX_STANDARD GREATER_EQUAL 26)
+  set(DATAPAR_BACKEND "STD_SIMD")
+else()
+  set(DATAPAR_BACKEND "NONE")
+endif()
 hpx_option(
   HPX_WITH_DATAPAR_BACKEND
   STRING
-  "Define which vectorization library should be used. Options are: EVE, STD_EXPERIMENTAL_SIMD, SVE, EMULATE, NONE"
+  "Define which vectorization library should be used. Options are: EVE, STD_SIMD (C++26 std::simd), STD_EXPERIMENTAL_SIMD, SVE, EMULATE, NONE (default: STD_SIMD if the standard library has <simd> with C++26, NONE otherwise)"
   ${DATAPAR_BACKEND}
-  STRINGS "EVE;STD_EXPERIMENTAL_SIMD;SVE;EMULATE;NONE"
+  STRINGS "EVE;STD_SIMD;STD_EXPERIMENTAL_SIMD;SVE;EMULATE;NONE"
 )
 include(HPX_AddDefinitions)
 
@@ -46,8 +53,9 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
   )
 
   include(HPX_SetupEve)
-  if(HPX_WITH_FETCH_EVE)
-    # for the version registry (EVE_VERSION isn't maintained)
+  if(HPX_WITH_FETCH_EVE AND NOT FETCHCONTENT_SOURCE_DIR_EVE)
+    # for the version registry (EVE_VERSION isn't maintained); a local source
+    # (FETCHCONTENT_SOURCE_DIR_EVE) isn't the tag, its version isn't known
     hpx_add_config_define(HPX_DATAPAR_EVE_TAG "\"${HPX_WITH_Eve_TAG}\"")
   endif()
   hpx_option(
@@ -76,6 +84,30 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "STD_EXPERIMENTAL_SIMD")
   else()
     hpx_error(
       "Could not find std experimental/simd. Use CXX COMPILER GCC 11 OR CLANG 12 AND ABOVE "
+    )
+  endif()
+endif()
+
+# ##############################################################################
+# HPX STD_SIMD configuration (C++26 std::simd)
+# ##############################################################################
+if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "STD_SIMD")
+  if(HPX_WITH_CXX26_SIMD AND HPX_WITH_CXX_STANDARD GREATER_EQUAL 26)
+    hpx_option(
+      HPX_WITH_DATAPAR
+      BOOL
+      "Enable data parallel algorithm support using C++26 std::simd (default: ON)"
+      ON
+      ADVANCED
+    )
+    # STD_SIMD is the default backend, so HPX_WITH_DATAPAR=OFF turns it off
+    if(HPX_WITH_DATAPAR)
+      hpx_add_config_define(HPX_HAVE_DATAPAR_STD_SIMD)
+      hpx_add_config_define(HPX_HAVE_DATAPAR)
+    endif()
+  else()
+    hpx_error(
+      "HPX_WITH_DATAPAR_BACKEND=STD_SIMD needs C++26 std::simd (<simd>): set HPX_WITH_CXX_STANDARD to 26 and use a standard library that has it (libstdc++ 16 or later on x86)"
     )
   endif()
 endif()
@@ -145,6 +177,20 @@ endif()
 # the datapar code, so HPX and the code using it must be compiled for the same
 # instruction set: the flags are public and reach the targets linking to HPX.
 # The values offered depend on the target: x86 and AArch64 each have their own.
+#
+# Only the backends with packs of the hardware's width need it: the native packs
+# of the emulation have a fixed width, and without a backend there are no packs.
+if(NOT "${HPX_WITH_DATAPAR_BACKEND}" MATCHES
+   "^(EVE|STD_EXPERIMENTAL_SIMD|SVE)$"
+)
+  if(HPX_WITH_DATAPAR_ARCH)
+    hpx_info(
+      "HPX_WITH_DATAPAR_ARCH=${HPX_WITH_DATAPAR_ARCH} is ignored with HPX_WITH_DATAPAR_BACKEND=${HPX_WITH_DATAPAR_BACKEND}"
+    )
+  endif()
+  return()
+endif()
+
 set(_datapar_target_arch "${__target_arch}")
 if(CMAKE_CROSSCOMPILING AND (NOT _datapar_target_arch OR _datapar_target_arch
                                                          STREQUAL "unknown")
@@ -373,6 +419,90 @@ if(HPX_WITH_DATAPAR_ARCH)
     foreach(_flag ${_datapar_arch_flags})
       hpx_add_target_compile_option(${_flag} PUBLIC)
     endforeach()
+  endif()
+
+  # flags in CMAKE_CXX_FLAGS (for instance -march=haswell) may enable a wider
+  # instruction set than the one chosen, which the packs would then use while
+  # HPX records and exports the chosen one
+  if(_datapar_arch_x86 AND NOT _datapar_arch STREQUAL "native")
+    if(_datapar_arch STREQUAL "SSE2")
+      set(_datapar_arch_wider "defined(__SSE4_2__) || defined(__AVX__)")
+    elseif(_datapar_arch STREQUAL "SSE4.2")
+      set(_datapar_arch_wider "defined(__AVX__)")
+    elseif(_datapar_arch STREQUAL "AVX")
+      set(_datapar_arch_wider "defined(__AVX2__)")
+    elseif(_datapar_arch STREQUAL "AVX2")
+      set(_datapar_arch_wider "defined(__AVX512F__)")
+    else()
+      unset(_datapar_arch_wider)
+    endif()
+    if(_datapar_arch_wider)
+      include(CheckCXXSourceCompiles)
+      # each configuration the build may use: those of a multi-configuration
+      # generator (Visual Studio, Ninja Multi-Config), chosen at build time,
+      # else the build type
+      get_property(
+        _datapar_arch_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG
+      )
+      if(_datapar_arch_multi_config)
+        set(_datapar_arch_configurations ${CMAKE_CONFIGURATION_TYPES})
+      elseif(CMAKE_BUILD_TYPE)
+        set(_datapar_arch_configurations ${CMAKE_BUILD_TYPE})
+      else()
+        set(_datapar_arch_configurations "")
+      endif()
+      if(NOT _datapar_arch_configurations)
+        # (one check with CMAKE_CXX_FLAGS alone)
+        set(_datapar_arch_configurations "-")
+      endif()
+      set(_datapar_arch_try_configuration "${CMAKE_TRY_COMPILE_CONFIGURATION}")
+      foreach(_datapar_arch_configuration ${_datapar_arch_configurations})
+        # the flags of the configuration too (CMAKE_CXX_FLAGS_RELEASE, ...)
+        set(_datapar_arch_build_flags "${CMAKE_CXX_FLAGS}")
+        if(NOT _datapar_arch_configuration STREQUAL "-")
+          string(TOUPPER "${_datapar_arch_configuration}"
+                         _datapar_arch_build_type
+          )
+          string(APPEND _datapar_arch_build_flags
+                 " ${CMAKE_CXX_FLAGS_${_datapar_arch_build_type}}"
+          )
+        endif()
+        # the result is cached, one variable for each instruction set and set of
+        # flags
+        string(MD5 _datapar_arch_flags_hash
+                   "${_datapar_arch_build_flags} ${_datapar_arch_flags_string}"
+        )
+        string(SUBSTRING "${_datapar_arch_flags_hash}" 0 8
+                         _datapar_arch_flags_hash
+        )
+        string(MAKE_C_IDENTIFIER "${_datapar_arch}" _datapar_arch_id)
+        set(_datapar_arch_check
+            HPX_DATAPAR_ARCH_${_datapar_arch_id}_${_datapar_arch_flags_hash}_NOT_WIDER
+        )
+        # the check compiles with the flags of the configuration in place of
+        # those of its default one
+        if(NOT _datapar_arch_configuration STREQUAL "-")
+          set(CMAKE_TRY_COMPILE_CONFIGURATION "${_datapar_arch_configuration}")
+        endif()
+        set(CMAKE_REQUIRED_FLAGS "${_datapar_arch_flags_string}")
+        check_cxx_source_compiles(
+          "#if ${_datapar_arch_wider}
+#error wider instruction set
+#endif
+int main() { return 0; }"
+          ${_datapar_arch_check}
+        )
+        unset(CMAKE_REQUIRED_FLAGS)
+        set(CMAKE_TRY_COMPILE_CONFIGURATION
+            "${_datapar_arch_try_configuration}"
+        )
+        if(NOT ${_datapar_arch_check})
+          hpx_error(
+            "HPX_WITH_DATAPAR_ARCH=${_datapar_arch}: the compiler flags (${_datapar_arch_build_flags}) enable a wider instruction set, remove those flags or choose the instruction set they enable"
+          )
+        endif()
+      endforeach()
+    endif()
   endif()
 
   if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")

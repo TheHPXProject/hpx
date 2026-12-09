@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <type_traits>
@@ -45,7 +46,8 @@ using simd_policy = hpx::execution::simd_policy;
 using par_simd_policy = hpx::execution::par_simd_policy;
 
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE)
+    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE) ||          \
+    defined(HPX_HAVE_DATAPAR_STD_SIMD)
 static_assert(kernel<seq_policy, int>);
 static_assert(kernel<par_policy, double>);
 static_assert(kernel<par_unseq_policy, std::uint8_t>);
@@ -276,9 +278,52 @@ void test_algorithms_all(std::size_t const size)
     test_algorithms<par_simd_policy const&, T>(par_simd, size);
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// A sentinel that ends a range at its first zero and counts how often it is
+// compared: the scalar loops stop where the shorter range ends, the kernels
+// would measure both ranges first, so ranges with such sentinels keep the
+// scalar loops.
+struct zero_sentinel
+{
+    static inline std::size_t compares = 0;
+
+    friend bool operator==(int const* it, zero_sentinel) noexcept
+    {
+        ++compares;
+        return *it == 0;
+    }
+};
+
+static_assert(std::sentinel_for<zero_sentinel, int const*>);
+static_assert(!std::sized_sentinel_for<zero_sentinel, int const*>);
+
+// (ranges::equal takes such sentinels only without a policy, as seq)
+void test_unsized_sentinels()
+{
+    std::vector<int> const a(1, 1);
+    std::vector<int> b(100000, 1);
+    b.back() = 0;
+
+    int const* const first1 = a.data();
+    int const* const first2 = b.data();
+
+    zero_sentinel::compares = 0;
+    auto const result = hpx::ranges::mismatch(
+        hpx::execution::seq, first1, first1, first2, zero_sentinel{});
+    HPX_TEST(result.in1 == first1);
+    HPX_TEST(result.in2 == first2);
+    HPX_TEST_LTE(zero_sentinel::compares, static_cast<std::size_t>(1));
+
+    zero_sentinel::compares = 0;
+    HPX_TEST(!hpx::ranges::equal(first1, first1, first2, zero_sentinel{}));
+    HPX_TEST_LTE(zero_sentinel::compares, static_cast<std::size_t>(2));
+}
+
 int hpx_main()
 {
     using namespace hpx::execution;
+
+    test_unsized_sentinels();
 
     test_positions<sequenced_policy const&, int>(seq);
     test_positions<sequenced_policy const&, std::uint8_t>(seq);

@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <type_traits>
 #include <utility>
 
@@ -85,7 +86,7 @@ namespace hpx::parallel::detail {
         sequential_mismatch_t<ExPolicy>, std::size_t base_idx, ZipIterator it,
         std::size_t part_count, Token& tok, F&& f)
     {
-        if constexpr (datapar_zip_predicate_applies<ZipIterator, F>())
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, ZipIterator, F>())
         {
             return datapar_mismatch<datapar_kernel_policy_t<ExPolicy>>::call(
                 base_idx, it, part_count, tok,
@@ -104,13 +105,15 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Sent, typename Iter2, typename F>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
-            datapar_equality_applies<ExPolicy, Iter1, Iter2, F>())
+            (std::sized_sentinel_for<Sent, Iter1> &&
+                datapar_equality_applies<ExPolicy, Iter1, Iter2, F>()))
     HPX_HOST_DEVICE HPX_FORCEINLINE auto hpx_invoke(
         sequential_mismatch_t<ExPolicy>, Iter1 first1, Sent last1, Iter2 first2,
         F&& f)
     {
         using zip_iterator = hpx::util::zip_iterator<Iter1, Iter2>;
-        if constexpr (datapar_zip_predicate_applies<zip_iterator, F>())
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, zip_iterator,
+                          F>())
         {
             return datapar_mismatch<datapar_kernel_policy_t<ExPolicy>>::call(
                 first1, last1, first2,
@@ -197,8 +200,8 @@ namespace hpx::parallel::detail {
         ZipIterator it, std::size_t part_count, Token& tok, F&& f,
         Proj1&& proj1, Proj2&& proj2)
     {
-        if constexpr (datapar_zip_predicate_applies<ZipIterator, F, Proj1,
-                          Proj2>())
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, ZipIterator, F,
+                          Proj1, Proj2>())
         {
             return datapar_mismatch_binary<
                 datapar_kernel_policy_t<ExPolicy>>::call1(base_idx, it,
@@ -222,14 +225,17 @@ namespace hpx::parallel::detail {
         typename Sent1, typename Iter2, typename Sent2, typename F,
         typename Proj1, typename Proj2>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
-            datapar_equality_applies<ExPolicy, Iter1, Iter2, F, Proj1, Proj2>())
+            (std::sized_sentinel_for<Sent1, Iter1> &&
+                std::sized_sentinel_for<Sent2, Iter2> &&
+                datapar_equality_applies<ExPolicy, Iter1, Iter2, F, Proj1,
+                    Proj2>()))
     HPX_HOST_DEVICE HPX_FORCEINLINE util::in_in_result<Iter1, Iter2> hpx_invoke(
         sequential_mismatch_binary_t<ExPolicy>, Iter1 first1, Sent1 last1,
         Iter2 first2, Sent2 last2, F&& f, Proj1&& proj1, Proj2&& proj2)
     {
         using zip_iterator = hpx::util::zip_iterator<Iter1, Iter2>;
-        if constexpr (datapar_zip_predicate_applies<zip_iterator, F, Proj1,
-                          Proj2>())
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, zip_iterator, F,
+                          Proj1, Proj2>())
         {
             return datapar_mismatch_binary<
                 datapar_kernel_policy_t<ExPolicy>>::call2(first1, last1, first2,
