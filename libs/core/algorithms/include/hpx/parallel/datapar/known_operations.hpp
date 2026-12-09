@@ -533,9 +533,7 @@ namespace hpx::parallel::detail {
         if constexpr (hpx::traits::is_contiguous_iterator_v<Iter>)
         {
             using T = std::iter_value_t<Iter>;
-            if constexpr (!std::is_volatile_v<std::remove_reference_t<
-                              std::iter_reference_t<Iter>>> &&
-                datapar_kernel_value_type_v<T> &&
+            if constexpr (datapar_kernel_value_type_v<T> &&
                 datapar_order_v<Comp, T> != datapar_order::none &&
                 datapar_identity_v<Proj>)
             {
