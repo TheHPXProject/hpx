@@ -45,8 +45,6 @@ namespace hpx::parallel::detail {
         using value_type = std::iter_value_t<Iter>;
         if constexpr (!std::contiguous_iterator<Iter> ||
             !util::detail::iterator_datapar_compatible_v<Iter> ||
-            std::is_volatile_v<
-                std::remove_reference_t<std::iter_reference_t<Iter>>> ||
             !is_vectorizable_value_type_v<value_type> ||
             is_sorted_datapar_order<std::decay_t<PredProj>,
                 value_type>::value == datapar_order::none)

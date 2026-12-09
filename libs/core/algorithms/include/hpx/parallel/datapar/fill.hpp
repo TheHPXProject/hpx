@@ -49,9 +49,7 @@ namespace hpx::parallel::detail {
         {
             using value_type = std::iter_value_t<Iter>;
             using fill_type = std::remove_cvref_t<T>;
-            if constexpr (!std::is_volatile_v<std::remove_reference_t<
-                              std::iter_reference_t<Iter>>> &&
-                !std::is_volatile_v<std::remove_reference_t<T>> &&
+            if constexpr (!std::is_volatile_v<std::remove_reference_t<T>> &&
                 datapar_kernel_value_type_v<value_type> &&
                 (std::is_arithmetic_v<fill_type> ||
                     std::is_same_v<fill_type, value_type>) )
