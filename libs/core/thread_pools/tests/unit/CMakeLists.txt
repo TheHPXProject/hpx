@@ -29,3 +29,9 @@ foreach(test ${tests})
 
   add_hpx_unit_test("modules.thread_pools" ${test} ${${test}_PARAMETERS})
 endforeach()
+
+set_tests_properties(
+  tests.unit.modules.thread_pools.thread_pool_startup
+  PROPERTIES SKIP_REGULAR_EXPRESSION
+             "thread_pool_startup requires four available PUs"
+)

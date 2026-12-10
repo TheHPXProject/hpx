@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -101,12 +102,14 @@ namespace {
 int main()
 {
     auto const& topology = hpx::threads::create_topology();
-    if (hpx::threads::count(topology.get_cpubind_mask()) >= workers)
+    if (hpx::threads::count(topology.get_cpubind_mask()) < workers)
     {
-        test_startup(2);
-        test_startup(0);
-        test_startup(workers);
+        std::cout << "thread_pool_startup requires four available PUs\n";
+        return 0;
     }
 
+    test_startup(2);
+    test_startup(0);
+    test_startup(workers);
     return hpx::util::report_errors();
 }
