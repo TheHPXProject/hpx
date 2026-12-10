@@ -92,6 +92,8 @@ set(algorithms_headers
     hpx/parallel/algorithms/partial_sort.hpp
     hpx/parallel/algorithms/partial_sort_copy.hpp
     hpx/parallel/algorithms/partition.hpp
+    hpx/parallel/algorithms/pop_heap.hpp
+    hpx/parallel/algorithms/push_heap.hpp
     hpx/parallel/algorithms/reduce_by_key.hpp
     hpx/parallel/algorithms/reduce.hpp
     hpx/parallel/algorithms/reduce_deterministic.hpp
@@ -111,6 +113,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/starts_with.hpp
     hpx/parallel/algorithms/sort_by_key.hpp
     hpx/parallel/algorithms/sort.hpp
+    hpx/parallel/algorithms/sort_heap.hpp
     hpx/parallel/algorithms/swap_ranges.hpp
     hpx/parallel/algorithms/transform_exclusive_scan.hpp
     hpx/parallel/algorithms/transform.hpp
@@ -157,6 +160,8 @@ set(algorithms_headers
     hpx/parallel/container_algorithms/partial_sort.hpp
     hpx/parallel/container_algorithms/partial_sort_copy.hpp
     hpx/parallel/container_algorithms/partition.hpp
+    hpx/parallel/container_algorithms/pop_heap.hpp
+    hpx/parallel/container_algorithms/push_heap.hpp
     hpx/parallel/container_algorithms/reduce.hpp
     hpx/parallel/container_algorithms/remove_copy.hpp
     hpx/parallel/container_algorithms/remove.hpp
@@ -171,6 +176,7 @@ set(algorithms_headers
     hpx/parallel/container_algorithms/shift_left.hpp
     hpx/parallel/container_algorithms/shift_right.hpp
     hpx/parallel/container_algorithms/sort.hpp
+    hpx/parallel/container_algorithms/sort_heap.hpp
     hpx/parallel/container_algorithms/stable_sort.hpp
     hpx/parallel/container_algorithms/starts_with.hpp
     hpx/parallel/container_algorithms/swap_ranges.hpp
