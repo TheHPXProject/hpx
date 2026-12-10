@@ -7,7 +7,8 @@
 // Exercises the blockwise distribution engine directly with small block sizes
 // and bucket counts, so that the boundary cases (partial head/tail blocks,
 // blocks spilling into the next bucket, the overflow block, single-bucket
-// inputs) are hit far more often than through hpx::sort.
+// inputs) are hit far more often than through hpx::sort
+// and hpx::radix_sort.
 
 #include <hpx/algorithm.hpp>
 #include <hpx/init.hpp>

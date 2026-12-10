@@ -505,7 +505,9 @@ namespace {
 
     // every length up to beyond the vectorized networks (at most 128
     // elements, padded to whole packs), so that each padding and pack count
-    // is used, with the packs of the policy (fixed_size_simd<N> of N lanes)
+    // is used: through hpx::sort and, for integral keys, through
+    // hpx::radix_sort, whose leaves of up to 128 elements take the networks
+    // (with the packs of the policy: fixed_size_simd<N> of N lanes)
     template <typename T, typename Policy = hpx::execution::sequenced_policy>
     void test_small_sizes(
         std::mt19937_64& gen, char const* name, Policy policy = Policy())
@@ -547,6 +549,13 @@ namespace {
                 };
                 check_order(std::less<T>(), with_sort);
                 check_order(std::greater<T>(), with_sort);
+                if constexpr (std::is_integral_v<T>)
+                {
+                    // hpx::radix_sort sorts integral keys in ascending order
+                    check_order(std::less<T>(), [&](std::vector<T>& v, auto) {
+                        hpx::radix_sort(policy, v.begin(), v.end());
+                    });
+                }
             }
         }
     }
@@ -609,6 +618,14 @@ namespace {
                 };
                 check_order(std::less<T>(), with_sort);
                 check_order(std::greater<T>(), with_sort);
+                if constexpr (std::is_integral_v<T>)
+                {
+                    // hpx::radix_sort takes the 128-bit keys where the
+                    // standard library counts them as integral
+                    check_order(std::less<T>(), [&](std::vector<T>& v, auto) {
+                        return hpx::radix_sort(policy, v.begin(), v.end());
+                    });
+                }
             }
         }
     }
@@ -753,7 +770,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
         test_short_range_policy<fixed_size_simd_policy<16>>(
             gen, "fixed_size_simd<16> short ranges");
 
-        // the leaves of hpx::sort with the packs of the policy
+        // the leaves of hpx::sort and hpx::radix_sort with the packs of
+        // the policy
         test_small_sizes<std::int32_t>(gen, "int32 simd", simd);
         test_small_sizes<double>(gen, "double simd", simd);
         test_small_sizes<std::uint16_t>(gen, "uint16 par_simd", par_simd);
