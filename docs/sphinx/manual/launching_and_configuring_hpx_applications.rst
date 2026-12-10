@@ -1105,6 +1105,7 @@ defaults compiled into |hpx|.
    min_iteration_time_ps = ${HPX_TASK_SIZE_CHUNK_SIZE_MIN_ITERATION_TIME_PS}
    core_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CORE_COST_NS}
    start_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_START_COST_NS}
+   continuation_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CONTINUATION_COST_NS}
 
 .. _ini_hpx_task_size_chunk_size:
 
@@ -1182,6 +1183,22 @@ defaults compiled into |hpx|.
        costs it (waking the workers, starting the parallel region), in
        nanoseconds, up to ``1000000``. A loop whose run time on one core is
        shorter runs on the calling thread. Empty by default: no such limit.
+   * * ``hpx.task_size_chunk_size.continuation_cost_ns``
+     * The value of this property defines what a task that waits for another
+       one costs beyond its work, in nanoseconds, up to ``1000000``: the time
+       from the other task finishing to this one running on a worker that
+       is idle until then (waking the worker, scheduling the task). An
+       algorithm that runs a chain of such tasks (each started by the
+       previous one) compares the chain's length times this cost with the
+       time it saves by running the tasks on more than one core. It is
+       returned by ``get_chunking_costs`` as ``continuation_cost``. Empty or
+       ``0`` by default, which stands for the defaults compiled into |hpx|,
+       measured on Linux: ``3800`` for ``parallel_executor``, which wakes
+       another worker for a continuation, and ``350`` for the fork-join
+       executors, which run it on the thread that finished the task before
+       it, and for other executors; ``hpx_tune`` measures the value of a machine (see
+       :ref:`hpx_tune_chunk`). A ``0`` in the entries of an executor below
+       stands for the more general value as well.
    * * ``hpx.task_size_chunk_size.<executor>.min_chunk_time_us``
      * The value of this property defines the minimal run time of a chunk, in
        microseconds, for the loops of one executor, in place of
@@ -1197,23 +1214,28 @@ defaults compiled into |hpx|.
        microseconds, for the loops of one executor that runs on ``<pool size>``
        worker threads, in place of the entry above. Not set by default.
    * * ``hpx.task_size_chunk_size.<executor>.core_cost_ns``,
-       ``hpx.task_size_chunk_size.<executor>.start_cost_ns``
-     * The values of these properties define the cost of a core and the cost
-       of starting the cores, in nanoseconds, for the loops of one executor
-       (with the names of ``<executor>.min_chunk_time_us``), in place of
-       ``hpx.task_size_chunk_size.core_cost_ns`` and
-       ``hpx.task_size_chunk_size.start_cost_ns``. Both depend on the
+       ``hpx.task_size_chunk_size.<executor>.start_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.continuation_cost_ns``
+     * The values of these properties define the cost of a core, the cost
+       of starting the cores and the cost of a continuation, in
+       nanoseconds, for one executor (with the names of
+       ``<executor>.min_chunk_time_us``), in place of
+       ``hpx.task_size_chunk_size.core_cost_ns``,
+       ``hpx.task_size_chunk_size.start_cost_ns`` and
+       ``hpx.task_size_chunk_size.continuation_cost_ns``. They depend on the
        executor, the number of its worker threads and the operating system;
        ``hpx_tune`` measures them (see :ref:`hpx_tune_chunk`). Not set by
        default.
    * * ``hpx.task_size_chunk_size.<executor>.<pool size>.core_cost_ns``,
-       ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``
+       ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.<pool size>.continuation_cost_ns``
      * The values of these properties define the same costs for one executor
        that runs on ``<pool size>`` worker threads, in place of the entries
        above. Not set by default.
    * * ``hpx.task_size_chunk_size.<executor>.<composition>.min_chunk_time_us``,
        ``hpx.task_size_chunk_size.<executor>.<composition>.core_cost_ns``,
-       ``hpx.task_size_chunk_size.<executor>.<composition>.start_cost_ns``
+       ``hpx.task_size_chunk_size.<executor>.<composition>.start_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.<composition>.continuation_cost_ns``
      * The values of these properties define the same values for one
        executor whose worker threads run on cores of the given kinds, for
        processors with cores of more than one kind (for instance

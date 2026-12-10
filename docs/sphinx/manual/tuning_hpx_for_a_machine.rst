@@ -323,6 +323,16 @@ writes:
     of its run time on one core over this cost. It is written only if it is
     above zero.
 
+``hpx.task_size_chunk_size.<executor>.continuation_cost_ns``
+    What a task that waits for another one costs: the time from the other
+    task finishing to this one running, on a worker that is idle until then.
+    The area times chains of tasks with a trivial body, each a continuation
+    of the one before it on the executor (``future::then``), so that only
+    one task is ready at any time, and fits a chain's time as a
+    fixed cost plus a cost per task, the value written. Algorithms that run
+    such chains get it from ``get_chunking_costs`` (``continuation_cost``).
+    It is written for each executor, and only if it is above zero. Without it, an executor gets |hpx|'s default, measured on Linux.
+
 How the settings follow from the region times is described in
 :ref:`modules_tuning_chunk`. The settings are written into
 ``hpx.task_size_chunk_size`` (:ref:`ini_hpx_task_size_chunk_size`): into
@@ -353,6 +363,9 @@ the two the build of |hpx| does.
        worker threads.
    * * ``--chunk-regions``
      * The loops timed together for one sample, ``2000`` by default.
+   * * ``--chunk-chains``
+     * The chains of continuations timed together for one sample, ``50`` by
+       default.
    * * ``--chunk-runs``
      * The child processes that time the regions of each pool size, one after
        the other (``3`` by default); the median of their times is used.
@@ -365,8 +378,8 @@ the section the runtime takes for it, ``task_size_chunk_size`` has to chunk a
 loop by it and run it on the cores the executor's costs give it (one core for a
 loop shorter than the cost of starting the cores, the square root of the loop's
 time over the cost of a core with such a cost, else the cores that get chunks of
-the minimal run time), and the executor's costs of a core and of starting the
-cores have to be those of the file.
+the minimal run time), and the executor's costs of a core, of starting the
+cores and of a continuation have to be those of the file.
 
 .. _hpx_tune_memory:
 
