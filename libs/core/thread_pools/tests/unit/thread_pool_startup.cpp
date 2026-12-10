@@ -7,6 +7,7 @@
 #include <hpx/modules/schedulers.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/thread_pools.hpp>
+#include <hpx/modules/topology.hpp>
 
 #include <atomic>
 #include <cstddef>
@@ -14,6 +15,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <system_error>
 #include <utility>
 
@@ -65,9 +67,11 @@ namespace {
             scheduler->fail_at = fail_at;
 
         auto const max_count = (std::numeric_limits<std::int64_t>::max)();
-        thread_pool_init_parameters const pool_init("startup_test_pool", 0,
+        std::string const pool_name("startup_test_pool");
+        detail::network_background_callback_type const network_callback{};
+        thread_pool_init_parameters const pool_init(pool_name, 0,
             policies::scheduler_mode::default_, workers, 0, notifier, affinity,
-            {}, 0, max_count, max_count);
+            network_callback, 0, max_count, max_count);
         detail::scheduled_thread_pool<startup_test_scheduler> pool(
             std::move(scheduler), pool_init);
 
@@ -96,11 +100,12 @@ namespace {
 
 int main()
 {
-    if (hpx::threads::hardware_concurrency() >= 4)
+    auto const& topology = hpx::threads::create_topology();
+    if (hpx::threads::count(topology.get_cpubind_mask()) >= workers)
     {
         test_startup(2);
         test_startup(0);
-        test_startup(4);
+        test_startup(workers);
     }
 
     return hpx::util::report_errors();
