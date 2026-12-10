@@ -113,8 +113,8 @@ Breaking changes
   target's current one (see "Supervision Module" below). In particular,
   ``check_admission(target)`` with the default epoch ``0`` now returns
   ``dispatch_outcome::rejected_fenced`` for every target that has moved past
-  epoch 0, for instance any locality that called
-  ``hpx::supervision::init()``. ``hpx::supervision::dispatch_work()`` checks
+  epoch 0, for instance any locality once its ``hpx::supervision::init()``
+  has completed. ``hpx::supervision::dispatch_work()`` checks
   the epoch it is given against the current epoch of the target's locality
   (not against the epoch of a component it targets). Under an outdated epoch,
   such as a ``join_epoch`` from before the peer started a newer epoch, it now

@@ -976,8 +976,8 @@ namespace hpx::supervision {
     ///               join epoch last observed for it. The default of \c 0
     ///               only makes sense for a target that never left epoch 0:
     ///               once \a target has moved on to a newer epoch, as any
-    ///               locality that called \c hpx::supervision::init() has,
-    ///               epoch 0 is rejected as an outdated epoch.
+    ///               locality has once its \c hpx::supervision::init() has
+    ///               completed, epoch 0 is rejected as an outdated epoch.
     ///
     /// \returns      \c dispatch_outcome::rejected_fenced if \a target has
     ///               already latched a terminal event (\c completed or

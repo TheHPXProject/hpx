@@ -142,9 +142,10 @@ recorded state is rejected as an invalid transition. Put simply:
     // only step required - no prior registration call exists.
     hpx::supervision::publish_event(some_actor, hpx::supervision::event::started, 0);
 
-    // From this point on, `some_actor` has recorded state: query_state(),
-    // check_admission(), and dispatch_work() against it now reflect that
-    // state rather than "unknown."
+    // From this point on, `some_actor` has recorded state: query_state() and
+    // check_admission() against it now reflect that state rather than
+    // "unknown." dispatch_work() to it checks the state of the locality
+    // hosting it, which is `some_actor` itself only if it is a locality.
 
 Before a target's first ``started`` publication, it has no recorded state at
 all: :hpx:func:`query_state() <hpx::supervision::query_state>` reports it as ``unknown`` rather than as any specific
@@ -591,15 +592,15 @@ Fenced dispatch applies this rule to the *locality* hosting ``target``, not to
 that locality. The ``epoch`` passed to :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>` is therefore the
 epoch of the target's locality - for a peer, its ``join_epoch`` - even if
 ``target`` is a component that publishes lifecycle events, and so has an epoch,
-of its own; that epoch is not consulted. A locality that called
-:hpx:func:`init() <hpx::supervision::init>` is at epoch 1 or later, so dispatch to it under epoch ``0`` is
-fenced. A ``join_epoch`` is the epoch last observed for the peer; calling
-:hpx:func:`registry::join() <hpx::supervision::registry::join>` again for a peer that is already joined returns that
-same value rather than asking the peer. ``query_state(locality, locality)``
-asks the locality itself for its current epoch, and even that epoch can be
-superseded before the dispatch arrives, in which case the dispatch is fenced.
-This is why both checks take an explicit ``epoch`` argument rather than
-operating on "the" state of the target.
+of its own; that epoch is not consulted. A locality whose
+:hpx:func:`init() <hpx::supervision::init>` has completed is at epoch 1 or later, so dispatch to it under
+epoch ``0`` is fenced. A ``join_epoch`` is the epoch last observed for the
+peer; calling :hpx:func:`registry::join() <hpx::supervision::registry::join>` again for a peer that is already joined
+returns that same value rather than asking the peer.
+``query_state(locality, locality)`` asks the locality itself for its current
+epoch, and even that epoch can be superseded before the dispatch arrives, in
+which case the dispatch is fenced. This is why both checks take an explicit
+``epoch`` argument rather than operating on "the" state of the target.
 
 When to keep the epoch the same
 ----------------------------------
@@ -638,8 +639,10 @@ How fenced work is invoked
 is the entry point callers use. It performs two distinct steps, on two different localities:
 
 #. **Local, non-authoritative early-out (caller's locality).**
-   :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>` first calls ``check_admission(target, epoch)`` against
-   the caller's own locally cached shadow state. If this reports
+   :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>` first calls ``check_admission()`` for the locality
+   hosting ``target`` (``check_admission(get_locality_from_id(target),
+   epoch)``) against the caller's own locally cached shadow state of that
+   locality. If this reports
    ``dispatch_outcome::rejected_fenced``, :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>` returns an
    already-exceptional future carrying ``hpx::error::target_fenced``
    immediately - no parcel is ever sent, and the wrapped action is never
@@ -654,14 +657,15 @@ is the entry point callers use. It performs two distinct steps, on two different
    locality that hosts ``target`` and owns its authoritative supervision
    state. The action body that actually runs there is
    :hpx:func:`invoke_fenced_action() <hpx::supervision::invoke_fenced_action>`, which performs a *second*
-   ``check_admission(target, epoch)`` call. Because this call executes on
-   the same locality/thread that owns the target's supervision state, with
+   ``check_admission()`` call, for the locality it runs on
+   (``check_admission(find_here(), epoch)``). Because this call executes on
+   the same locality/thread that owns that locality's supervision state, with
    no suspension point before the wrapped action runs immediately afterward
    (via :hpx:func:`hpx::sync <hpx::sync>`, invoked directly/locally with no further parcel hop),
    this second check is authoritative. If it also reports
-   ``rejected_fenced`` - meaning the target latched a terminal event for
-   this epoch, or moved on to a newer one, without the caller's shadow state
-   reflecting it yet -
+   ``rejected_fenced`` - meaning the target's locality latched a terminal
+   event for this epoch, or moved on to a newer one, without the caller's
+   shadow state reflecting it yet -
    :hpx:func:`invoke_fenced_action() <hpx::supervision::invoke_fenced_action>` throws ``hpx::error::target_fenced`` instead of
    invoking the action.
 
@@ -690,14 +694,16 @@ handle a single error regardless of which side detected the fence:
     caller locality                          target locality
     ----------------                         ---------------
     dispatch_work(action, target, epoch, args...)
-      check_admission(target, epoch)   <-- reads local shadow (non-authoritative)
+      check_admission(locality of target, epoch)
+                                       <-- reads local shadow (non-authoritative)
         rejected -> exceptional future, done (no dispatch sent)
         admitted -> hpx::async(fenced_action, hpx::colocated(target), ...)
                                           |
                                           v
                                     invoke_fenced_action(action, target, epoch)
-                                      check_admission(target, epoch)  <-- authoritative,
-                                                                          same locality/thread
+                                      check_admission(find_here(), epoch)
+                                                    <-- authoritative,
+                                                        same locality/thread
                                         rejected -> throw target_fenced
                                         admitted -> hpx::sync(action, target, ...)
 
