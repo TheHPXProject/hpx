@@ -23,10 +23,12 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
 #include <iterator>
 #include <memory>
 #include <type_traits>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

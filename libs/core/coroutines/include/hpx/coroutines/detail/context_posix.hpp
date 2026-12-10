@@ -54,6 +54,8 @@
 #include <unistd.h>
 #endif
 
+#include <hpx/config.hpp>
+
 #if defined(__FreeBSD__) ||                                                    \
     (defined(_XOPEN_UNIX) && defined(_XOPEN_VERSION) &&                        \
         _XOPEN_VERSION >= 500) ||                                              \
@@ -66,8 +68,10 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <limits>
+#endif
 
 #include "pth/pth.h"
 
@@ -134,8 +138,10 @@ namespace hpx::threads::coroutines::detail ::posix::pth {
 
 #endif
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iomanip>
 #include <iostream>
+#endif
 
 namespace hpx::threads::coroutines::detail::posix::ucontext {
 
@@ -174,7 +180,9 @@ namespace hpx::threads::coroutines::detail::posix::ucontext {
 #include <hpx/coroutines/detail/posix_utility.hpp>
 #include <hpx/coroutines/detail/swap_context.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
+#endif
 #include <signal.h>    // SIGSTKSZ
 
 namespace hpx::threads::coroutines {
@@ -326,8 +334,12 @@ namespace hpx::threads::coroutines {
                     thread_local alt_stack segv_stack;
                     segv_stack.install();
 
+                    // The handler returns from faults it doesn't report, and
+                    // the faulting instruction runs again. With SA_RESETHAND it
+                    // then gets the default action and ends the process,
+                    // instead of entering the handler forever.
                     std::memset(&action, '\0', sizeof(action));
-                    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+                    action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
                     action.sa_sigaction =
                         &ucontext_context_impl::sigsegv_handler;
 
@@ -370,6 +382,11 @@ namespace hpx::threads::coroutines {
                     static_cast<size_t>(addr_delta) <
                         coroutine_stackoverflow_addr_epsilon)
                 {
+                    // As in context_linux_x86.hpp: the output below may block
+                    // on a lock held by the faulting thread, end the process
+                    // anyway
+                    start_signal_handler_watchdog();
+
                     // streamed as a char* the address would be printed as a
                     // C string, reading the memory that just faulted
                     std::cerr << "Stack overflow in coroutine at address "

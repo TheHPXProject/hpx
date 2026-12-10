@@ -222,6 +222,30 @@ The idle area tunes the settings of :ref:`thread_scheduler_idle_backoff`:
     written only where a pool has a slower state, in which most worker threads
     stay awake and poll slowly; otherwise the default (no cap) is kept.
 
+``hpx.scheduler_tuner.wake_cost``
+    For the ``adaptive-spin`` tuner of the ``local-priority-tuned-fifo``
+    scheduler only: the measured cost of a wake up, the price of a wake up in
+    the tuner's cost model (see :ref:`ini_hpx_scheduler_tuner`). The tuner
+    decides by the ratio of this price to ``spin_weight`` alone, the longest
+    spin that pays against one wake up, so the price written is kept so that
+    the ratio lies between 200 and 400 microseconds: with a shorter one a
+    worker that has stopped spinning keeps sleeping through idle periods a
+    spin would have ended, with a longer one idle worker threads keep
+    spinning where sleeping would save the time. The reason in the file
+    gives the measured cost. It goes into the section of that scheduler and
+    tuner, where it takes precedence over ``hpx.scheduler_tuner.wake_cost``.
+
+``hpx.scheduler_tuner.spin_weight``
+    For the ``adaptive-spin`` tuner only, as ``wake_cost``: the price of a
+    microsecond of spinning against one of a wake up. The area times a fixed
+    compute kernel on the first core with nothing else running, and with
+    threads spinning as idle worker threads spin on one neighbouring core and
+    on all other cores (where |hpx| places its worker threads, one per core);
+    the weight is the larger slowdown that a one-sided rank test tells from
+    the kernel's own variation (p below 0.05), at least ``0.1``. The kernel's
+    SMT sibling is measured too and reported, not counted. Measured only when
+    a configuration names ``adaptive-spin`` (a few seconds).
+
 How the settings follow from the measurements is described in
 :ref:`modules_tuning_rules`. The settings are written into
 ``hpx.idle_tuning`` (:ref:`ini_hpx_idle_tuning`), one section for each
@@ -237,7 +261,11 @@ processes on Windows).
    * * ``--configuration``, ``-c``
      * A scheduler and its tuner as ``<scheduler>[:<tuner>]``, named as
        :option:`--hpx:queuing` and ``hpx.scheduler_tuner`` name them; may be
-       given more than once. The default is ``local-priority-fifo``.
+       given more than once. The default is ``local-priority-fifo``. Only
+       ``local-priority-tuned-fifo`` has a tuner; without one it gets the
+       tuner the runtime gives it (``HPX_SCHEDULER_TUNER``, else
+       ``static``), so that its section is the one its pools read. A tuner
+       for another scheduler is an error.
    * * ``--pool-size``, ``-p``
      * A pool size in worker threads to measure the cap for; may be given
        more than once. The default is the number of cores of the machine, and
@@ -295,6 +323,16 @@ writes:
     of its run time on one core over this cost. It is written only if it is
     above zero.
 
+``hpx.task_size_chunk_size.<executor>.continuation_cost_ns``
+    What a task that waits for another one costs: the time from the other
+    task finishing to this one running, on a worker that is idle until then.
+    The area times chains of tasks with a trivial body, each a continuation
+    of the one before it on the executor (``future::then``), so that only
+    one task is ready at any time, and fits a chain's time as a
+    fixed cost plus a cost per task, the value written. Algorithms that run
+    such chains get it from ``get_chunking_costs`` (``continuation_cost``).
+    It is written for each executor, and only if it is above zero. Without it, an executor gets |hpx|'s default, measured on Linux.
+
 How the settings follow from the region times is described in
 :ref:`modules_tuning_chunk`. The settings are written into
 ``hpx.task_size_chunk_size`` (:ref:`ini_hpx_task_size_chunk_size`): into
@@ -325,6 +363,9 @@ the two the build of |hpx| does.
        worker threads.
    * * ``--chunk-regions``
      * The loops timed together for one sample, ``2000`` by default.
+   * * ``--chunk-chains``
+     * The chains of continuations timed together for one sample, ``50`` by
+       default.
    * * ``--chunk-runs``
      * The child processes that time the regions of each pool size, one after
        the other (``3`` by default); the median of their times is used.
@@ -337,8 +378,8 @@ the section the runtime takes for it, ``task_size_chunk_size`` has to chunk a
 loop by it and run it on the cores the executor's costs give it (one core for a
 loop shorter than the cost of starting the cores, the square root of the loop's
 time over the cost of a core with such a cost, else the cores that get chunks of
-the minimal run time), and the executor's costs of a core and of starting the
-cores have to be those of the file.
+the minimal run time), and the executor's costs of a core, of starting the
+cores and of a continuation have to be those of the file.
 
 .. _hpx_tune_memory:
 

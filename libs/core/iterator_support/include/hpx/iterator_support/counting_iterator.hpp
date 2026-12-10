@@ -20,8 +20,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <type_traits>
+#endif
 
 namespace hpx::util {
 

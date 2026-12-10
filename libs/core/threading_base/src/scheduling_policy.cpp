@@ -52,6 +52,14 @@ namespace hpx::threads::policies {
             static_cast<float>(init.idle_backoff_steal_check_interval_));
         pauses_per_round_ = parameters.add("hpx.idle_backoff_spin_round_pauses",
             1u, 1024u, per_worker, policy_init.idle_backoff_spin_round_pauses_);
+        // fast idle mode: the rounds of the scheduling loop before a step
+        // last about as long as the step times this, or with 0 as many as
+        // before every step (see scheduler_base::idle_round_limit)
+        rounds_scale_ = parameters.add("hpx.idle_backoff_rounds_scale", 0.0f,
+            8.0f, per_worker, policy_init.idle_backoff_rounds_scale_);
+        // and at most this long (0: no cap)
+        cap_time_ = parameters.add("hpx.fast_idle_cap_time", 0.0f, max_time,
+            pool_wide, policy_init.fast_idle_cap_time_);
         free_pass_after_wake_ =
             parameters.add("hpx.scheduler_policy.free_pass_after_wake", 0u, 1u,
                 pool_wide, as_switch(policy_init.free_pass_after_wake_));
@@ -70,6 +78,11 @@ namespace hpx::threads::policies {
         wake_target_only_ =
             parameters.add("hpx.scheduler_policy.wake_target_only", 0u, 1u,
                 pool_wide, as_switch(policy_init.wake_target_only_));
+        wake_target_only_max_size_ =
+            parameters.add("hpx.scheduler_policy.wake_target_only_max_size",
+                as_number(threads::task_size::unknown),
+                as_number(threads::task_size::large), pool_wide,
+                as_number(policy_init.wake_target_only_max_size_));
         wake_if_nobody_spins_ =
             parameters.add("hpx.scheduler_policy.wake_if_nobody_spins", 0u, 1u,
                 pool_wide, as_switch(policy_init.wake_if_nobody_spins_));

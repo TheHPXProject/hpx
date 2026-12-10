@@ -17,13 +17,15 @@
 #include <hpx/plugin/macros.hpp>
 #include <hpx/plugin/virtual_constructor.hpp>
 
-#include <algorithm>
 #include <cctype>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <sstream>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

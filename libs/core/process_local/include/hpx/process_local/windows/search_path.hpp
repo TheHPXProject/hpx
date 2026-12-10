@@ -16,7 +16,9 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/modules/errors.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 namespace hpx::process::windows {
 

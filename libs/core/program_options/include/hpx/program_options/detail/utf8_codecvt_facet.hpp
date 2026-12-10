@@ -77,9 +77,13 @@
 
 #include <hpx/program_options/config.hpp>
 
+#include <hpx/config.hpp>
 #include <cstddef>    // for std::size_t
 #include <cwchar>     // for mbstate_t
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <locale>
+#endif
 
 //----------------------------------------------------------------------------//
 //                                                                            //

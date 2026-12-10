@@ -15,7 +15,6 @@
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/is_partitioned.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
-#include <hpx/parallel/datapar/known_operations.hpp>
 
 #include <concepts>
 #include <cstddef>
@@ -27,7 +26,6 @@ namespace hpx::parallel::detail {
 
     template <typename Pred, typename Proj, typename Vector>
     concept is_partitioned_pack_predicate =
-        datapar_unary_pack_predicate<Pred, Proj, Vector> &&
         requires(Pred& pred, Proj& proj, Vector const& v) {
             requires(!std::is_convertible_v<
                 std::decay_t<decltype(HPX_INVOKE(pred, HPX_INVOKE(proj, v)))>,
@@ -42,8 +40,6 @@ namespace hpx::parallel::detail {
     {
         if constexpr (!util::detail::iterator_datapar_compatible_v<Iter> ||
             !util::detail::iterator_datapar_loadable_v<Iter> ||
-            std::is_volatile_v<
-                std::remove_reference_t<std::iter_reference_t<Iter>>> ||
             !(std::same_as<Iter, Sent> || std::sized_sentinel_for<Sent, Iter>) )
         {
             return false;

@@ -9,7 +9,11 @@
 #include <hpx/program_options/config.hpp>
 #include <hpx/modules/iterator_support.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
+#endif
 
 namespace hpx::program_options {
 

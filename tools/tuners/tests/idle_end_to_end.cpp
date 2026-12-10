@@ -12,16 +12,20 @@
 // fail. The check compares with the file, not with the machine, so the test
 // holds on any machine. Each step prints its result, and the end lists the
 // steps that failed.
+
 //
 // HPX_TUNE_EXECUTABLE and HPX_TUNE_TEST_DIRECTORY are set by CMake.
 
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -53,6 +57,24 @@ namespace {
         std::ifstream in(name);
         return std::string(std::istreambuf_iterator<char>(in),
             std::istreambuf_iterator<char>());
+    }
+
+    // the number of the member name in the first object member section of
+    // the JSON text hpx_tune writes, NaN if there is none
+    double json_number(std::string const& text, std::string const& section,
+        std::string const& name)
+    {
+        std::size_t pos = text.find('"' + section + "\": ");
+        if (pos != std::string::npos)
+        {
+            std::string const member = '"' + name + "\": ";
+            pos = text.find(member, pos);
+            if (pos != std::string::npos)
+            {
+                return std::strtod(text.c_str() + pos + member.size(), nullptr);
+            }
+        }
+        return std::numeric_limits<double>::quiet_NaN();
     }
 
     void write_file(std::string const& name, std::string const& text)
@@ -168,6 +190,108 @@ int main()
         read_file(cap_report)
                 .find("fast_idle_cap_time 4321, the row of 1 "
                       "workers says") != std::string::npos);
+
+    // 7: the tuned scheduler with the adaptive tuner: the tool writes the
+    // row of that scheduler and tuner with the tuner's settings (the wake
+    // cost), and the check finds the tuner started from them
+    std::string const adaptive = directory + "/idle_e2e_adaptive.ini";
+    std::string const adaptive_report = directory + "/idle_e2e_adaptive.json";
+    steps.add("7: adaptive-spin, written",
+        run_tool("--idle --repeats 3 --idle-runs 2 --configuration "
+                 "local-priority-tuned-fifo:adaptive-spin --output " +
+            in_quotes(adaptive) + " --report " + in_quotes(adaptive_report)) ==
+            0);
+    std::string const adaptive_text = read_file(adaptive);
+    steps.add("7: adaptive-spin, the row of the scheduler and tuner",
+        adaptive_text.find(
+            "[hpx.idle_tuning.local-priority-tuned-fifo.adaptive-spin]") !=
+            std::string::npos);
+    // the wake cost is written where waking a sleeping thread took longer
+    // than waking a spinning one (not so on every host, such as a CI runner
+    // with a timer of 15.6 ms); the report has both times
+    std::string const adaptive_report_text = read_file(adaptive_report);
+    double const asleep =
+        json_number(adaptive_report_text, "asleep_us", "median");
+    double const spinning =
+        json_number(adaptive_report_text, "spinning_us", "median");
+    steps.add("7: adaptive-spin, the wake up times in the report",
+        !std::isnan(asleep) && !std::isnan(spinning));
+    steps.add("7: adaptive-spin, the wake cost in it where measured",
+        (adaptive_text.find("\nwake_cost = ") != std::string::npos) ==
+            (asleep > spinning));
+    // the spin weight is written where the slowdown spinning neighbours
+    // cause was measured (not on a host of one core, nor where the tool
+    // can't bind the threads to their cores); the report has the slowdowns,
+    // -1 where they weren't measured
+    double const neighbour =
+        json_number(adaptive_report_text, "spin_cost", "neighbour");
+    double const all_others =
+        json_number(adaptive_report_text, "spin_cost", "all_others");
+    steps.add("7: adaptive-spin, the spin cost in the report",
+        !std::isnan(neighbour) && !std::isnan(all_others));
+    bool const spin_measured = (std::max) (neighbour, all_others) >= 0.0;
+    steps.add("7: adaptive-spin, the spin weight in it where measured",
+        (adaptive_text.find("\nspin_weight = ") != std::string::npos) ==
+            spin_measured);
+    steps.add("7: adaptive-spin, checked", run_check(adaptive) == 0);
+
+    // 8: written by hand, the tuner's settings for any size and for one
+    // worker: the starting scale of the rounds and the wake cost, setting
+    // by setting
+    std::string const tuner_rows = directory + "/idle_e2e_tuner_rows.ini";
+    write_file(tuner_rows,
+        "[hpx.idle_tuning.local-priority-tuned-fifo.adaptive-spin]\n"
+        "wake_cost = 42.5\n"
+        "idle_backoff_rounds_scale = 2\n"
+        "\n"
+        "[hpx.idle_tuning.local-priority-tuned-fifo.adaptive-spin.1]\n"
+        "wake_cost = 17.25\n");
+    steps.add(
+        "8: the tuner's settings by hand, checked", run_check(tuner_rows) == 0);
+
+    // 9: the children's tuner given another wake cost than the row says
+    // (the row wins over hpx.scheduler_tuner.wake_cost, so the child's
+    // entry has to be the row's): the check has to fail, on that value. The
+    // row of one worker is the one every host's check reads (its first pool
+    // has one worker; a second pool, for the row for any size, needs three
+    // cores or more)
+    std::string const tuner_report =
+        directory + "/idle_e2e_tuner_must_fail.json";
+    steps.add("9: another wake cost than the file says, the check fails",
+        run_check(tuner_rows,
+            " --check-ini=hpx.idle_tuning.local-priority-tuned-fifo."
+            "adaptive-spin.1.wake_cost=99 --report " +
+                in_quotes(tuner_report)) != 0);
+    steps.add("9: the failure names the wake cost",
+        read_file(tuner_report)
+                .find("wake_cost 99, the row of 1 workers "
+                      "says 17.25") != std::string::npos);
+
+    // 10: the tuned scheduler without a tuner gets the runtime's default
+    // tuner (static), the row its pools read, never "none"
+    std::string const default_tuner = directory + "/idle_e2e_default_tuner.ini";
+    steps.add("10: the tuned scheduler without a tuner, written",
+        run_tool("--idle --repeats 3 --idle-runs 0 --configuration "
+                 "local-priority-tuned-fifo --output " +
+            in_quotes(default_tuner)) == 0);
+    std::string const default_text = read_file(default_tuner);
+    // the runtime's default tuner: ${HPX_SCHEDULER_TUNER:static}, the
+    // environment being the children's too
+    char const* const env_tuner = std::getenv("HPX_SCHEDULER_TUNER");
+    std::string const expected_tuner =
+        env_tuner != nullptr && *env_tuner != '\0' ? env_tuner : "static";
+    steps.add("10: the row of the runtime's default tuner",
+        default_text.find("[hpx.idle_tuning.local-priority-tuned-fifo." +
+            expected_tuner + "]") != std::string::npos &&
+            default_text.find("local-priority-tuned-fifo.none") ==
+                std::string::npos);
+
+    // 11: a tuner for a scheduler that has none: an error, no file
+    std::string const no_tuner = directory + "/idle_e2e_no_tuner.ini";
+    steps.add("11: a tuner for another scheduler, refused",
+        run_tool("--idle --repeats 3 --idle-runs 0 --configuration "
+                 "local-priority-fifo:static --output " +
+            in_quotes(no_tuner)) != 0);
 
     steps.summarize();
     return hpx::util::report_errors();

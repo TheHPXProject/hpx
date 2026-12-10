@@ -9,6 +9,7 @@
 #include <hpx/config.hpp>
 #include <hpx/execution/traits/is_execution_policy.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/loop.hpp>
 
@@ -138,7 +139,7 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE constexpr Iter sequential_is_heap_until(
         Iter first, Sent last, Comp&& comp, Proj&& proj = Proj())
     {
-        return sequential_is_heap_until_t<ExPolicy>{}(
+        return sequential_is_heap_until_t<policy_kind_t<ExPolicy>>{}(
             first, last, HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj));
     }
 
@@ -149,8 +150,9 @@ namespace hpx::parallel::detail {
         Iter first, std::size_t base_idx, Iter it, std::size_t part_size,
         Token& tok, Comp&& comp, Proj&& proj = Proj())
     {
-        sequential_is_heap_until_t<ExPolicy>{}(first, base_idx, it, part_size,
-            tok, HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj));
+        sequential_is_heap_until_t<policy_kind_t<ExPolicy>>{}(first, base_idx,
+            it, part_size, tok, HPX_FORWARD(Comp, comp),
+            HPX_FORWARD(Proj, proj));
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
@@ -183,7 +185,7 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE constexpr bool sequential_is_heap(
         Iter first, Sent last, Comp&& comp, Proj&& proj = Proj())
     {
-        return sequential_is_heap_t<ExPolicy>{}(
+        return sequential_is_heap_t<policy_kind_t<ExPolicy>>{}(
             first, last, HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj));
     }
 
@@ -194,8 +196,8 @@ namespace hpx::parallel::detail {
         Iter first, std::size_t base_idx, Iter it, std::size_t part_size,
         Token& tok, Comp&& comp, Proj&& proj = Proj())
     {
-        sequential_is_heap_t<ExPolicy>{}(first, base_idx, it, part_size, tok,
-            HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj));
+        sequential_is_heap_t<policy_kind_t<ExPolicy>>{}(first, base_idx, it,
+            part_size, tok, HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj));
     }
 
 }    // namespace hpx::parallel::detail

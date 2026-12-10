@@ -49,8 +49,33 @@ void test_quantiles()
     HPX_TEST_EQ(hpx::tuning::summarize({1, 2, 3, 4}).median, 2.5);
 }
 
+// the one-sided rank test: clearly larger values give a small p, the same
+// values or smaller ones a large p, an empty series 1
+void test_rank_test()
+{
+    std::vector<double> a, b;
+    for (int i = 0; i != 21; ++i)
+    {
+        a.push_back(10.0 + 0.1 * i);
+        b.push_back(10.5 + 0.1 * i);
+    }
+    double const larger = hpx::tuning::rank_test_larger_p(a, b);
+    HPX_TEST_LT(larger, 0.05);
+    HPX_TEST_LT(0.95, hpx::tuning::rank_test_larger_p(b, a));
+    HPX_TEST_LT(0.4, hpx::tuning::rank_test_larger_p(a, a));
+    HPX_TEST_EQ(hpx::tuning::rank_test_larger_p({}, b), 1.0);
+    HPX_TEST_EQ(hpx::tuning::rank_test_larger_p({1.0, 1.0}, {1.0, 1.0}), 1.0);
+
+    // completely separated: U = n1 n2, p about 1.6e-8 for 21 against 21
+    std::vector<double> c(b);
+    for (double& v : c)
+        v += 100.0;
+    HPX_TEST_LT(hpx::tuning::rank_test_larger_p(a, c), 1e-6);
+}
+
 int main()
 {
+    test_rank_test();
     test_empty();
     test_single();
     test_quantiles();

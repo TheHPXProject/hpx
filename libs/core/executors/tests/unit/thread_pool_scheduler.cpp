@@ -15,6 +15,7 @@
 #include <hpx/functional.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/execution_base.hpp>
+#include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/tag_invoke.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/mutex.hpp>
@@ -588,22 +589,10 @@ void test_bulk_starts_on()
 
         tt::sync_wait(std::move(bulk_sender));
 
-        // Verify results
-        int incremented_count = 0;
+        // f is called once for each element
         for (int i = 0; i < n; ++i)
         {
-            if (v[i] == 1)
-            {
-                ++incremented_count;
-            }
-        }
-        if (n > 0)
-        {
-            HPX_TEST(incremented_count > 0);
-        }
-        else
-        {
-            HPX_TEST_EQ(incremented_count, 0);
+            HPX_TEST_EQ(v[i], 1);
         }
     }
 }
@@ -1708,22 +1697,10 @@ void test_bulk()
                 HPX_TEST_NEQ(parent_id, hpx::this_thread::get_id());
             }));
 
-        // In chunked mode, only chunk begin indices are processed
-        // So we check that at least some elements were incremented
-        int incremented_count = 0;
+        // f is called once for each element
         for (int i = 0; i < n; ++i)
         {
-            if (v[i] == 1)
-            {
-                incremented_count++;
-            }
-        }
-        // With chunked execution, we expect fewer calls than total elements
-        if (n > 0)
-        {
-            HPX_TEST(
-                incremented_count > 0);    // At least one element processed
-            HPX_TEST(incremented_count <= n);    // Not more than total elements
+            HPX_TEST_EQ(v[i], 1);
         }
     }
 
@@ -1740,22 +1717,11 @@ void test_bulk()
                     hpx::this_thread::get_id());
             }))));
 
-        // In chunked mode, only chunk begin indices are processed
-        // So we check that at least some elements were set correctly
-        int correct_count = 0;
+        // f is called once for each element
+        HPX_TEST_EQ(v_out.size(), static_cast<std::size_t>(n));
         for (int i = 0; i < n; ++i)
         {
-            if (v_out[i] == i)
-            {
-                correct_count++;
-            }
-        }
-        // With chunked execution, we expect fewer calls than total elements
-        if (n > 0)
-        {
-            HPX_TEST(correct_count >
-                0);    // At least one element processed correctly
-            HPX_TEST(correct_count <= n);    // Not more than total elements
+            HPX_TEST_EQ(v_out[i], i);
         }
     }
 
@@ -1806,6 +1772,91 @@ void test_bulk()
                 }
             }
         }
+    }
+}
+
+// bulk with a range shape calls f with the shape's elements, not with their
+// positions in the shape
+void test_bulk_range_shape()
+{
+    constexpr int max_value = 32;
+
+    // check that f was called exactly once for each of the expected values
+    auto expect_values = [](std::vector<std::atomic<int>> const& hits,
+                             std::vector<int> const& expected) {
+        std::vector<int> want(max_value, 0);
+        for (int e : expected)
+        {
+            ++want[e];
+        }
+        for (int i = 0; i != max_value; ++i)
+        {
+            HPX_TEST_EQ(hits[i].load(), want[i]);
+        }
+    };
+    auto record = [](std::vector<std::atomic<int>>& hits, int i) {
+        HPX_TEST(i >= 0 && i < max_value);
+        if (i >= 0 && i < max_value)
+        {
+            ++hits[i];
+        }
+    };
+
+    // a counting shape that doesn't start at 0
+    {
+        std::vector<std::atomic<int>> hits(max_value);
+        tt::sync_wait(ex::schedule(ex::thread_pool_scheduler{}) |
+            ex::bulk(hpx::util::counting_shape(10, 20),
+                [&](int i) { record(hits, i); }));
+        expect_values(hits, {10, 11, 12, 13, 14, 15, 16, 17, 18, 19});
+    }
+
+    // a range of values that aren't consecutive
+    {
+        std::vector<std::atomic<int>> hits(max_value);
+        std::vector<int> const shape{3, 5, 7, 11};
+        tt::sync_wait(ex::schedule(ex::thread_pool_scheduler{}) |
+            ex::bulk(shape, [&](int i) { record(hits, i); }));
+        expect_values(hits, {3, 5, 7, 11});
+    }
+
+    // a function object that can only be called as an lvalue, as the
+    // workers call it
+    {
+        struct lvalue_only_recorder
+        {
+            std::vector<std::atomic<int>>* hits;
+
+            void operator()(int i) &
+            {
+                HPX_TEST(i >= 0 && i < max_value);
+                if (i >= 0 && i < max_value)
+                {
+                    ++(*hits)[i];
+                }
+            }
+        };
+
+        std::vector<std::atomic<int>> hits(max_value);
+        std::vector<int> const shape{3, 5, 7, 11};
+        tt::sync_wait(ex::schedule(ex::thread_pool_scheduler{}) |
+            ex::bulk(shape, lvalue_only_recorder{&hits}));
+        expect_values(hits, {3, 5, 7, 11});
+    }
+
+    // the values sent by the predecessor are passed on after the element
+    {
+        std::vector<std::atomic<int>> hits(max_value);
+        std::vector<int> const shape{2, 4, 8, 16};
+        auto result = tt::sync_wait(
+            ex::starts_on(ex::thread_pool_scheduler{}, ex::just(100)) |
+            ex::bulk(shape, [&](int i, int offset) {
+                HPX_TEST_EQ(offset, 100);
+                record(hits, i);
+            }));
+        HPX_TEST(result.has_value());
+        HPX_TEST_EQ(hpx::get<0>(*result), 100);
+        expect_values(hits, {2, 4, 8, 16});
     }
 }
 // NOLINTEND(bugprone-unchecked-optional-access)
@@ -2346,6 +2397,7 @@ int hpx_main()
     test_transfer_arguments();
     test_keep_future_sender();
     test_bulk();
+    test_bulk_range_shape();
     test_bulk_starts_on();
     test_transfer_just_one_arg();
     test_transfer_just_two_args();
