@@ -27,11 +27,16 @@
 //  only one worker. The steps wait in real time, so each case runs only
 //  --warmup untimed steps before the timed ones, instead of the default of
 //  the performance tests (40 with nanobench), which took most of the time.
+//  With --cpu-time, each case also prints to std::cerr the wall time and the
+//  process CPU time (user + system) of its timed steps, and their ratio, the
+//  average number of busy cores; std::cout stays unchanged.
 
 #include <hpx/config.hpp>
 #include <hpx/algorithm.hpp>
 #include <hpx/chrono.hpp>
 #include <hpx/execution.hpp>
+#include <hpx/format.hpp>
+#include <hpx/functional.hpp>
 #include <hpx/init.hpp>
 #include <hpx/latch.hpp>
 #include <hpx/modules/testing.hpp>
@@ -43,6 +48,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <string>
+
+#if defined(HPX_WINDOWS)
+#include <windows.h>
+#elif __has_include(<sys/resource.h>)
+#include <sys/resource.h>
+#endif
 
 using hpx::program_options::options_description;
 using hpx::program_options::value;
@@ -145,6 +157,78 @@ namespace {
         }
     }
 
+    // The CPU time (user + system) of all threads of the process in seconds,
+    // or a negative value where it is not available.
+    double process_cpu_time()
+    {
+#if defined(HPX_WINDOWS)
+        FILETIME creation, exited, kernel, user;
+        if (!GetProcessTimes(
+                GetCurrentProcess(), &creation, &exited, &kernel, &user))
+        {
+            return -1.0;
+        }
+        // FILETIME counts 100 ns intervals
+        auto const seconds = [](FILETIME const& t) {
+            return static_cast<double>(
+                       (static_cast<std::uint64_t>(t.dwHighDateTime) << 32) |
+                       t.dwLowDateTime) *
+                1e-7;
+        };
+        return seconds(kernel) + seconds(user);
+#elif __has_include(<sys/resource.h>)
+        rusage usage{};
+        if (getrusage(RUSAGE_SELF, &usage) != 0)
+            return -1.0;
+        auto const seconds = [](timeval const& t) {
+            return static_cast<double>(t.tv_sec) +
+                static_cast<double>(t.tv_usec) * 1e-6;
+        };
+        return seconds(usage.ru_utime) + seconds(usage.ru_stime);
+#else
+        return -1.0;
+#endif
+    }
+
+    // Run a case through perftests_report. With cpu_time, also measure the
+    // wall and process CPU time of its timed steps (the calls after the
+    // first warmup ones) and print them to std::cerr.
+    void report(std::string const& name, std::string const& exec,
+        std::size_t const steps, std::size_t const warmup, bool const cpu_time,
+        hpx::function<void()> step)
+    {
+        if (!cpu_time || process_cpu_time() < 0)
+        {
+            hpx::util::perftests_report(
+                name, exec, steps, warmup, HPX_MOVE(step));
+            return;
+        }
+
+        std::size_t calls = 0;
+        std::uint64_t wall_ns = 0;
+        double cpu_s = 0.0;
+        hpx::util::perftests_report(name, exec, steps, warmup, [&] {
+            if (calls++ < warmup)
+            {
+                step();
+                return;
+            }
+            double const cpu_start = process_cpu_time();
+            auto const start = now_ns();
+            step();
+            wall_ns += now_ns() - start;
+            cpu_s += process_cpu_time() - cpu_start;
+        });
+
+        if (wall_ns != 0)
+        {
+            double const wall_s = static_cast<double>(wall_ns) * 1e-9;
+            hpx::util::format_to(std::cerr,
+                "{}: wall {:.3f} s, cpu {:.3f} s, busy cores {:.2f}\n", name,
+                wall_s, cpu_s, cpu_s / wall_s);
+        }
+    }
+
     void loop(std::size_t const rounds, std::uint64_t const gap_us)
     {
         std::size_t const n = 4 * hpx::get_num_worker_threads();
@@ -162,6 +246,7 @@ int hpx_main(variables_map& vm)
 {
     std::size_t const steps = vm["test_count"].as<std::size_t>();
     std::size_t const warmup = vm["warmup"].as<std::size_t>();
+    bool const cpu_time = vm.count("cpu-time") != 0;
 
     hpx::util::perftests_init(vm, "scheduler_latency_report");
 
@@ -170,16 +255,14 @@ int hpx_main(variables_map& vm)
 
     if (scheduler_steals())
     {
-        hpx::util::perftests_report("scheduler latency - sparse", "post", steps,
-            warmup,
+        report("scheduler latency - sparse", "post", steps, warmup, cpu_time,
             [gap = vm["sparse-gap"].as<std::uint64_t>()] { sparse(200, gap); });
 
-        hpx::util::perftests_report("scheduler latency - burst", "post", steps,
-            warmup,
+        report("scheduler latency - burst", "post", steps, warmup, cpu_time,
             [gap = vm["burst-gap"].as<std::uint64_t>()] { burst(10, gap); });
 
-        hpx::util::perftests_report("scheduler latency - batch",
-            "parallel_executor", steps, warmup,
+        report("scheduler latency - batch", "parallel_executor", steps, warmup,
+            cpu_time,
             [gap = vm["batch-gap"].as<std::uint64_t>()] { batch(100, gap); });
     }
     else
@@ -188,8 +271,8 @@ int hpx_main(variables_map& vm)
                      "skipping the sparse, burst and batch cases\n";
     }
 
-    hpx::util::perftests_report("scheduler latency - loop", "par", steps,
-        warmup, [gap = vm["loop-gap"].as<std::uint64_t>()] { loop(100, gap); });
+    report("scheduler latency - loop", "par", steps, warmup, cpu_time,
+        [gap = vm["loop-gap"].as<std::uint64_t>()] { loop(100, gap); });
 
     hpx::util::perftests_print_times();
 
@@ -220,7 +303,11 @@ int main(int argc, char* argv[])
 
         ("warmup", value<std::size_t>()->default_value(2),
          "number of untimed steps of each case before the timed ones (a "
-         "step takes 0.1 to 0.3 s)");
+         "step takes 0.1 to 0.3 s)")
+
+        ("cpu-time",
+         "also print the wall and process CPU time of the timed steps of "
+         "each case, and the average number of busy cores, to std::cerr");
     // clang-format on
 
     hpx::util::perftests_cfg(cmdline);
