@@ -128,9 +128,20 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE") AND NOT TARGET SVE::sve)
       )
     endif()
     unset(_hpx_sve_blend_adjacent)
+    # exclusive_scan passes its operation on since b902f5c (before, it always
+    # added the lanes); there is no new name to look for, so look for the call
+    file(STRINGS "${_hpx_sve_header}" _hpx_sve_exclusive_scan_op
+         REGEX "svinsr[(]x[.]vec, init[)][)], op[)]"
+    )
+    if(NOT _hpx_sve_exclusive_scan_op)
+      hpx_error(
+        "The SVE library at ${_hpx_sve_header} has an exclusive_scan that ignores its operation, update it to TheHPXProject/sve b902f5c or newer (or set HPX_WITH_FETCH_SVE=ON)"
+      )
+    endif()
+    unset(_hpx_sve_exclusive_scan_op)
   else()
     hpx_warn(
-      "sve/sve.hpp not found in the include directories of the SVE target, the SVE library can't be checked for swap_adjacent and blend_adjacent (TheHPXProject/sve ef0711c75c or newer)"
+      "sve/sve.hpp not found in the include directories of the SVE target, the SVE library can't be checked for swap_adjacent, blend_adjacent and the exclusive_scan fix (TheHPXProject/sve b902f5c or newer)"
     )
   endif()
   unset(_hpx_sve_header CACHE)

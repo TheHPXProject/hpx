@@ -68,6 +68,7 @@ set(execution_headers
     hpx/execution/traits/detail/eve/vector_pack_mask_bits.hpp
     hpx/execution/traits/detail/eve/vector_pack_permute.hpp
     hpx/execution/traits/detail/eve/vector_pack_reduce.hpp
+    hpx/execution/traits/detail/eve/vector_pack_scan.hpp
     hpx/execution/traits/detail/eve/vector_pack_simd.hpp
     hpx/execution/traits/detail/eve/vector_pack_type.hpp
     hpx/execution/traits/detail/simd/vector_pack_alignment_size.hpp
@@ -81,6 +82,7 @@ set(execution_headers
     hpx/execution/traits/detail/simd/vector_pack_mask_bits.hpp
     hpx/execution/traits/detail/simd/vector_pack_permute.hpp
     hpx/execution/traits/detail/simd/vector_pack_reduce.hpp
+    hpx/execution/traits/detail/simd/vector_pack_scan.hpp
     hpx/execution/traits/detail/simd/vector_pack_simd.hpp
     hpx/execution/traits/detail/simd/vector_pack_type.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_alignment_size.hpp
@@ -94,8 +96,10 @@ set(execution_headers
     hpx/execution/traits/detail/std_simd/vector_pack_mask_bits.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_permute.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_reduce.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_scan.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_simd.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_type.hpp
+    hpx/execution/traits/detail/vector_pack_scan_shifts.hpp
     hpx/execution/traits/executor_traits.hpp
     hpx/execution/traits/future_then_result_exec.hpp
     hpx/execution/traits/is_execution_policy.hpp
@@ -113,6 +117,7 @@ set(execution_headers
     hpx/execution/traits/vector_pack_mask_bits.hpp
     hpx/execution/traits/vector_pack_permute.hpp
     hpx/execution/traits/vector_pack_reduce.hpp
+    hpx/execution/traits/vector_pack_scan.hpp
     hpx/execution/traits/vector_pack_type.hpp
     hpx/synchronization/async_rw_mutex.hpp
 )
