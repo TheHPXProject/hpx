@@ -260,8 +260,10 @@ worker threads of a program with short gaps between its tasks awake. With the
 (0 by default: no scale) can tie the iterations to the steps instead: they
 then last about as long as the step itself (2\ :sup:`n` microseconds, at most
 ``hpx.max_idle_backoff_time``) times the scale, and at most as many as without
-it, so that an idle worker sleeps within about a millisecond. Its tuner may
-change the scale for each worker thread (see :ref:`ini_hpx_scheduler_tuner`).
+it, so that an idle worker sleeps within about a millisecond. The
+``adaptive-spin`` tuner changes the scale for each worker thread if
+``hpx.scheduler_tuner.tune_rounds_scale`` is ``1`` (see
+:ref:`ini_hpx_scheduler_tuner`).
 The other schedulers use no scale. Each worker thread measures how many
 iterations it runs per microsecond over each run of them between two steps
 (one clock read before and one after each step, none in between) and turns
