@@ -31,7 +31,13 @@ void worker(hpx::counting_semaphore_var<>& sem)
 ///////////////////////////////////////////////////////////////////////////////
 // A waiter that needs more credits than are available must not prevent a
 // waiter queued behind it from proceeding (see #8457).
-void test_mixed_wait_counts()
+//
+// The sleep_for calls make it very likely that the wait(2) waiter is queued
+// before the second waiter, but they don't guarantee it. If the order ends up
+// reversed, the test still passes without exercising the problem. There is no
+// good way to observe the queue order from the outside.
+template <typename SecondWaiter>
+void test_mixed_wait_counts(SecondWaiter second_waiter)
 {
     hpx::counting_semaphore_var<> sem(0);
 
@@ -40,7 +46,7 @@ void test_mixed_wait_counts()
     hpx::this_thread::sleep_for(std::chrono::milliseconds(100));
 
     // the second waiter needs only one credit
-    auto second = hpx::async([&] { sem.wait(1); });
+    auto second = hpx::async([&] { return second_waiter(sem); });
     hpx::this_thread::sleep_for(std::chrono::milliseconds(100));
 
     // one credit is enough for the second waiter, but not for the first one
@@ -56,7 +62,7 @@ void test_mixed_wait_counts()
         first.wait_for(std::chrono::seconds(10)) == hpx::future_status::ready);
 
     first.get();
-    second.get();
+    HPX_TEST(second.get());
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -72,7 +78,15 @@ int hpx_main()
 
     HPX_TEST_EQ(count, 10);
 
-    test_mixed_wait_counts();
+    test_mixed_wait_counts([](hpx::counting_semaphore_var<>& sem) {
+        sem.wait(1);
+        return true;
+    });
+
+    // same with a timed waiter, this goes through wait_until()
+    test_mixed_wait_counts([](hpx::counting_semaphore_var<>& sem) {
+        return sem.try_acquire_for(std::chrono::seconds(20));
+    });
 
     return hpx::local::finalize();
 }
