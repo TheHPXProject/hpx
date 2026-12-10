@@ -15,6 +15,7 @@
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution.hpp>
+#include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/parallel/util/detail/chunk_size.hpp>
@@ -28,6 +29,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <list>
 #include <memory>
@@ -42,20 +44,30 @@ namespace hpx::parallel::util {
     ///////////////////////////////////////////////////////////////////////////
     namespace detail {
 
-        // The task that runs a chunk of count iterations of f, which has the
-        // size of one iteration, has the size of count calls of it. A function
-        // without a size gives a task without one.
-        HPX_CXX_CORE_EXPORT template <typename F>
-        [[nodiscard]] auto sized_chunk(F const& f, std::size_t const count)
+        // A job that runs a chunk of count iterations of f1 (step 1) or f3
+        // (step 3), which have the size of one iteration, has the size of
+        // count calls of f1, or of f3 if f1 has no size. Functions without a
+        // size give a job without one.
+        HPX_CXX_CORE_EXPORT template <typename Job, typename F1, typename F3>
+        [[nodiscard]] auto sized_job(
+            Job const& job, F1 const& f1, F3 const& f3, std::size_t const count)
         {
-            return hpx::threads::detail::with_task_size(f,
-                hpx::threads::bulk_task_size(
-                    hpx::traits::get_task_size<F>::call(f), count));
+            hpx::threads::task_size size = hpx::threads::bulk_task_size(
+                hpx::traits::get_task_size<F1>::call(f1), count);
+            if (size == hpx::threads::task_size::unknown)
+            {
+                size = hpx::threads::bulk_task_size(
+                    hpx::traits::get_task_size<F3>::call(f3), count);
+            }
+            return hpx::threads::detail::with_task_size(job, size);
         }
 
         ///////////////////////////////////////////////////////////////////////
-        // The static partitioner simply spawns one chunk of iterations for
-        // each available core.
+        // The static partitioner runs the three steps of the scan as one
+        // graph of dependent jobs (see bulk_sync_execute_dependent): step 1
+        // runs f1 on each chunk, step 2 combines the results of step 1 in
+        // order with f2, and step 3 runs f3 on each chunk with the combined
+        // results of the chunks before it.
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename R,
             typename Result1, typename Result2>
         struct scan_static_partitioner
@@ -86,18 +98,15 @@ namespace hpx::parallel::util {
                 scoped_executor_parameters scoped_params(
                     policy.parameters(), policy.executor());
 
-                std::vector<hpx::shared_future<Result1>> workitems;
-                std::vector<hpx::future<Result2>> finalitems;
-                std::vector<Result1> f2results;
+                // init, the result of f1 of the timed chunk (if any), and the
+                // results of f1 of the chunks; step 2 replaces each with the
+                // combined results up to it
+                std::vector<Result1> results;
                 std::list<std::exception_ptr> errors;
                 try
                 {
-                    // pre-initialize first intermediate result
-                    workitems.push_back(
-                        make_ready_future(HPX_FORWARD(T, init)));
-
                     HPX_ASSERT(count > 0);
-                    FwdIter first_ = first;
+                    FwdIter const first_ = first;
                     std::size_t const count_ = count;
 
                     // estimate a chunk size based on number of cores used
@@ -105,156 +114,154 @@ namespace hpx::parallel::util {
                         experimental::extract_has_variable_chunk_size<
                             parameters_type>::type;
 
+                    // the executor parameters may run a first chunk to time
+                    // the iterations, timed holds its result of f1
+                    std::vector<hpx::future<Result1>> timed;
                     std::size_t cores = 1;
                     auto shape = detail::get_bulk_iteration_shape(
-                        has_variable_chunk_size(), policy, workitems, f1, first,
+                        has_variable_chunk_size(), policy, timed, f1, first,
                         count, cores, 1);
 
-                    // schedule every chunk on a separate thread
-                    std::size_t size = hpx::util::size(shape);
+                    std::vector<hpx::tuple<FwdIter, std::size_t>> const chunks(
+                        std::begin(shape), std::end(shape));
+                    auto const size = static_cast<std::uint32_t>(chunks.size());
+                    std::uint32_t const timed_chunks = timed.empty() ? 0 : 1;
+                    HPX_ASSERT(timed_chunks == 0 || count_ > count);
 
-                    // Run a loop of a single chunk (and no test chunk) on the
+                    // Run a loop of a single chunk (and no timed chunk) on the
                     // calling thread, as the other partitioners do: the steps
                     // run one after the other anyway, and the elements stay in
-                    // the caches of the core that called the algorithm. The
-                    // chunk results are combined here, as by the loop over
-                    // the chunks. A step 1 that also takes a start value
-                    // scans the chunk from the initial value, so that step 3,
-                    // a second pass over the chunk, isn't needed.
+                    // the caches of the core that called the algorithm. A
+                    // step 1 that also takes a start value scans the chunk
+                    // from the initial value, so that step 3, a second pass
+                    // over the chunk, isn't needed.
                     if constexpr (may_run_on_one_core_v<std::decay_t<ExPolicy_>,
                                       void>)
                     {
-                        if (size == 1 && workitems.size() == 1)
+                        if (size == 1 && timed_chunks == 0)
                         {
-                            auto const& elem = *std::begin(shape);
+                            auto const& elem = chunks[0];
 
-                            f2results.reserve(2);
-                            f2results.push_back(workitems[0].get());
+                            results.reserve(2);
+                            results.push_back(HPX_FORWARD(T, init));
 
                             if constexpr (std::is_void_v<Result2> &&
                                 hpx::is_invocable_v<F1&,
                                     decltype(hpx::get<0>(elem)), std::size_t,
                                     Result1 const&>)
                             {
-                                f2results.push_back(execution::sync_execute(
+                                results.push_back(execution::sync_execute(
                                     policy.executor(), f1, hpx::get<0>(elem),
-                                    hpx::get<1>(elem), f2results[0]));
-                                finalitems.push_back(make_ready_future());
+                                    hpx::get<1>(elem), results[0]));
                             }
                             else
                             {
                                 Result1 const part = execution::sync_execute(
                                     policy.executor(), f1, hpx::get<0>(elem),
                                     hpx::get<1>(elem));
-                                f2results.push_back(
-                                    HPX_INVOKE(f2, f2results[0], part));
+                                results.push_back(static_cast<Result1>(
+                                    HPX_INVOKE(f2, results[0], part)));
 
-                                if constexpr (std::is_void_v<Result2>)
-                                {
-                                    execution::sync_execute(policy.executor(),
-                                        f3, hpx::get<0>(elem),
-                                        hpx::get<1>(elem), f2results[0]);
-                                    finalitems.push_back(make_ready_future());
-                                }
-                                else
-                                {
-                                    finalitems.push_back(make_ready_future(
-                                        execution::sync_execute(
-                                            policy.executor(), f3,
-                                            hpx::get<0>(elem),
-                                            hpx::get<1>(elem), f2results[0])));
-                                }
+                                // as in the graph, the results of f3 are not
+                                // passed on
+                                (void) execution::sync_execute(
+                                    policy.executor(), f3, hpx::get<0>(elem),
+                                    hpx::get<1>(elem), results[0]);
                             }
 
                             scoped_params.mark_end_of_scheduling();
-                            return reduce(HPX_MOVE(f2results),
-                                HPX_MOVE(finalitems), HPX_MOVE(errors),
+                            return reduce(HPX_MOVE(results), HPX_MOVE(errors),
                                 HPX_FORWARD(F4, f4));
                         }
                     }
 
-                    // If the size of count was enough to warrant testing for a
-                    // chunk, pre-initialize second intermediate result and
-                    // start f3.
-                    if (workitems.size() == 2)
+                    results.reserve(size + timed_chunks + 1);
+                    results.push_back(HPX_FORWARD(T, init));
+                    if (timed_chunks != 0)
                     {
-                        HPX_ASSERT(count_ > count);
-
-                        workitems.reserve(size + 2);
-                        finalitems.reserve(size + 1);
-
-                        finalitems.push_back(execution::async_execute(
-                            policy.executor(), sized_chunk(f3, count_ - count),
-                            first_, count_ - count, workitems[0].get()));
-
-                        // fold the result of the test chunk into the initial
-                        // value, the chunks of the shape start after it
-                        workitems[0] = make_ready_future(HPX_INVOKE(
-                            f2, workitems[0].get(), workitems[1].get()));
-                        workitems.pop_back();
+                        results.push_back(timed.front().get());
                     }
-                    else
+                    results.resize(size + timed_chunks + 1);
+
+                    // Step 1 also runs f3 of the timed chunk, which starts
+                    // from init, the result of no chunk before it. If the
+                    // timed chunk covered all elements, there is no step 3 (a
+                    // node needs at least one job).
+                    hpx::execution::experimental::dependency_graph graph;
+                    graph.reserve(3, 2);
+                    auto const step1 = graph.add_node(size + timed_chunks, {});
+                    auto const step2 = graph.add_node(1, {step1});
+                    if (size != 0)
                     {
-                        workitems.reserve(size + 1);
-                        finalitems.reserve(size);
+                        graph.add_node(size, {step2});
                     }
+                    graph.finish();
 
-                    // Schedule first step of scan algorithm, step 2 is
-                    // performed when all f1 tasks are done
-                    for (auto const& elem : shape)
-                    {
-                        auto curr = execution::async_execute(policy.executor(),
-                            sized_chunk(f1, hpx::get<1>(elem)),
-                            hpx::get<0>(elem), hpx::get<1>(elem))
-                                        .share();
+                    // Each job runs its own copy of f1 or f3, as a task per
+                    // chunk did.
+                    auto run_job = [&](std::uint32_t const job) {
+                        if (job < size)
+                        {
+                            auto f = f1;
+                            results[timed_chunks + 1 + job] =
+                                HPX_INVOKE(f, hpx::get<0>(chunks[job]),
+                                    hpx::get<1>(chunks[job]));
+                        }
+                        else if (job < size + timed_chunks)
+                        {
+                            auto f = f3;
+                            HPX_INVOKE(f, first_, count_ - count, results[0]);
+                        }
+                        else if (job == size + timed_chunks)
+                        {
+                            for (std::size_t i = 1; i != results.size(); ++i)
+                            {
+                                results[i] = static_cast<Result1>(
+                                    HPX_INVOKE(f2, results[i - 1], results[i]));
+                            }
+                        }
+                        else
+                        {
+                            std::size_t const chunk =
+                                job - size - timed_chunks - 1;
+                            auto f = f3;
+                            HPX_INVOKE(f, hpx::get<0>(chunks[chunk]),
+                                hpx::get<1>(chunks[chunk]),
+                                results[timed_chunks + chunk]);
+                        }
+                    };
 
-                        workitems.push_back(HPX_MOVE(curr));
-                    }
-
-                    // Wait for all f1 tasks to finish
-                    if (hpx::wait_all_nothrow(workitems))
-                    {
-                        handle_local_exceptions::call(workitems, errors);
-                    }
-
-                    // perform f2 sequentially in one go
-                    f2results.resize(workitems.size());
-                    auto result = workitems[0].get();
-                    f2results[0] = result;
-                    for (std::size_t i = 1; i < workitems.size(); i++)
-                    {
-                        result = HPX_INVOKE(f2, result, workitems[i].get());
-                        f2results[i] = result;
-                    }
-
-                    // start all f3 tasks
-                    std::size_t i = 0;
-                    for (auto const& elem : shape)
-                    {
-                        finalitems.push_back(
-                            execution::async_execute(policy.executor(),
-                                sized_chunk(f3, hpx::get<1>(elem)),
-                                hpx::get<0>(elem), hpx::get<1>(elem),
-                                f2results[i]));
-                        i++;
-                    }
+                    // A job runs a chunk with f1 or f3, or step 2: the
+                    // threads that run the jobs get the size of a chunk of f1
+                    // or f3 (the chunks have the same size, but for the last).
+                    std::size_t const chunk_count =
+                        size != 0 ? hpx::get<1>(chunks[0]) : count_ - count;
+                    execution::bulk_sync_execute_dependent(policy.executor(),
+                        detail::sized_job(run_job, f1, f3, chunk_count), graph);
 
                     scoped_params.mark_end_of_scheduling();
+                }
+                catch (hpx::exception_list const& e)
+                {
+                    // the exceptions of the jobs
+                    for (std::exception_ptr const& error : e)
+                    {
+                        handle_local_exceptions::call(error, errors);
+                    }
                 }
                 catch (...)
                 {
                     handle_local_exceptions::call(
                         std::current_exception(), errors);
                 }
-                return reduce(HPX_MOVE(f2results), HPX_MOVE(finalitems),
-                    HPX_MOVE(errors), HPX_FORWARD(F4, f4));
+                return reduce(
+                    HPX_MOVE(results), HPX_MOVE(errors), HPX_FORWARD(F4, f4));
 #endif
             }
 
         private:
             template <typename F>
-            static R reduce([[maybe_unused]] std::vector<Result1>&& workitems,
-                [[maybe_unused]] std::vector<hpx::future<Result2>>&& finalitems,
+            static R reduce([[maybe_unused]] std::vector<Result1>&& results,
                 [[maybe_unused]] std::list<std::exception_ptr>&& errors,
                 [[maybe_unused]] F&& f)
             {
@@ -262,17 +269,15 @@ namespace hpx::parallel::util {
                 HPX_ASSERT(false);
                 return R();
 #else
-                // wait for all tasks to finish
-                if (hpx::wait_all_nothrow(finalitems) || !errors.empty())
-                {
-                    // always rethrow if 'errors' is not empty or 'finalitems'
-                    // have an exceptional future
-                    handle_local_exceptions::call(finalitems, errors);
-                }
+                // rethrow the exceptions of the jobs
+                handle_local_exceptions::call(errors);
 
                 try
                 {
-                    return f(HPX_MOVE(workitems), HPX_MOVE(finalitems));
+                    // the steps run as one operation, there are no futures
+                    // of step 3
+                    return f(
+                        HPX_MOVE(results), std::vector<hpx::future<Result2>>());
                 }
                 catch (...)
                 {
@@ -434,8 +439,8 @@ namespace hpx::parallel::util {
                             for (auto& partial_result : *partial_results)
                             {
                                 HPX_ASSERT(partial_result.has_value());
-                                result =
-                                    HPX_INVOKE(f2, result, *partial_result);
+                                result = static_cast<Result1>(
+                                    HPX_INVOKE(f2, result, *partial_result));
                                 scan_results.push_back(result);
                             }
                         }
