@@ -18,6 +18,7 @@ set(tests
     task_size_hint
     thread_description_address
     thread_exit_callbacks
+    thread_pool_statistics
     thread_data_is_background
     timed_function
     with_annotations
