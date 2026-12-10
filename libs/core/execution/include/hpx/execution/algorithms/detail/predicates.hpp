@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2022 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -482,6 +482,53 @@ struct hpx::traits::comparator_order<hpx::parallel::detail::greater, T>
 template <typename T>
 struct hpx::traits::is_equality_predicate<hpx::parallel::detail::equal_to, T>
   : std::true_type
+{
+};
+
+// not_equal_to, less_equal and greater_equal compare any two values with !=,
+// <= and >=.
+#define HPX_TRAITS_DETAIL_COMPARISON(op)                                       \
+    template <typename T>                                                      \
+    struct hpx::traits::comparison_of<::hpx::parallel::detail::op, T>          \
+      : std::integral_constant<hpx::traits::comparison_kind,                   \
+            hpx::traits::comparison_kind::op>                                  \
+    {                                                                          \
+    } /**/
+
+HPX_TRAITS_DETAIL_COMPARISON(not_equal_to);
+HPX_TRAITS_DETAIL_COMPARISON(less_equal);
+HPX_TRAITS_DETAIL_COMPARISON(greater_equal);
+
+#undef HPX_TRAITS_DETAIL_COMPARISON
+
+// plus, minus, multiplies and divides apply their operation to any two
+// values, min_of<T> and max_of<T> to values of type T.
+#define HPX_TRAITS_DETAIL_BINARY_OPERATION(op)                                 \
+    template <typename T>                                                      \
+    struct hpx::traits::binary_operation_of<::hpx::parallel::detail::op, T>    \
+      : std::integral_constant<hpx::traits::binary_operation,                  \
+            hpx::traits::binary_operation::op>                                 \
+    {                                                                          \
+    } /**/
+
+HPX_TRAITS_DETAIL_BINARY_OPERATION(plus);
+HPX_TRAITS_DETAIL_BINARY_OPERATION(minus);
+HPX_TRAITS_DETAIL_BINARY_OPERATION(multiplies);
+HPX_TRAITS_DETAIL_BINARY_OPERATION(divides);
+
+#undef HPX_TRAITS_DETAIL_BINARY_OPERATION
+
+template <typename T>
+struct hpx::traits::binary_operation_of<hpx::parallel::detail::min_of<T>, T>
+  : std::integral_constant<hpx::traits::binary_operation,
+        hpx::traits::binary_operation::minimum>
+{
+};
+
+template <typename T>
+struct hpx::traits::binary_operation_of<hpx::parallel::detail::max_of<T>, T>
+  : std::integral_constant<hpx::traits::binary_operation,
+        hpx::traits::binary_operation::maximum>
 {
 };
 
