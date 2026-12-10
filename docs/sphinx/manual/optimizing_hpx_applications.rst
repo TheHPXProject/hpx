@@ -2165,12 +2165,18 @@ system and application performance.
        the application using the option :option:`--hpx:threads`. If no pool-name
        is specified the counter refers to the 'default' pool.
    * * Description
-     * Returns the average idle rate for the given worker thread(s) on the given
-       :term:`locality`. The idle rate is defined as the ratio of the time spent
-       on scheduling and management tasks and the overall time spent executing
-       work since the application started. This counter is available only if the
-       configuration time constant ``HPX_WITH_THREAD_IDLE_RATES`` is set to ``ON``
-       (default: ``OFF``).
+     * Returns the idle rate for the given worker thread(s) on the given
+       :term:`locality`, in units of 0.01 percent. The idle rate is one minus
+       the ratio of the time spent executing threads and the time spent in the
+       scheduling loop, since the counter was last reset. For the worker
+       threads of a pool, their times are added up before the ratio is taken.
+       A worker thread's times only change when one of its threads returns.
+       If no time passed since the last reset, the counter is 10000 when none
+       of the worker threads is running a thread, and keeps its last value
+       otherwise (10000 before any value). For ``locality#*/total``, the values
+       of all thread pools are added up. This counter is available only if the
+       configuration time constant ``HPX_WITH_THREAD_IDLE_RATES`` is set to
+       ``ON`` (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/creation-idle-rate``
    :widths: 20 80
