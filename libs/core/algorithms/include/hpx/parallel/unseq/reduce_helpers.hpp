@@ -214,7 +214,7 @@ namespace hpx::parallel::util::detail {
             }
             else
             {
-                alignas(HPX_LANE_SIZE)
+                alignas((std::max) (std::size_t(HPX_LANE_SIZE), alignof(T)))
                     std::uint8_t block[block_size * sizeof(T)] = {};
                 T* tblock = reinterpret_cast<T*>(block);
 
@@ -409,7 +409,7 @@ namespace hpx::parallel::util::detail {
             Convert conv)
         {
             constexpr std::size_t block_size =
-                (std::max) (HPX_LANE_SIZE / (sizeof(T) * 8),
+                (std::max) (HPX_LANE_SIZE / sizeof(T),
                     static_cast<std::size_t>(1));
 
             // To small, just run sequential
@@ -423,7 +423,8 @@ namespace hpx::parallel::util::detail {
             }
             else
             {
-                alignas(HPX_LANE_SIZE) std::uint8_t block[HPX_LANE_SIZE] = {};
+                alignas((std::max) (std::size_t(HPX_LANE_SIZE), alignof(T)))
+                    std::uint8_t block[block_size * sizeof(T)] = {};
                 T* tblock = reinterpret_cast<T*>(block);
 
                 // Initialize block[i] = r(f(2*i), f(2*i + 1))
