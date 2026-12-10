@@ -489,6 +489,18 @@ namespace hpx::threads::detail {
 
                         state_val = state.state();
 
+#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
+                        // A queue may still contain another entry for this
+                        // thread. Count only the entry that executed it.
+                        if ((state_val == thread_schedule_state::deleted ||
+                                state_val ==
+                                    thread_schedule_state::terminated) &&
+                            !thrdptr->runs_as_child())
+                        {
+                            ++counters.executed_threads_;
+                        }
+#endif
+
                         // any exception thrown from the thread will reset its
                         // state at this point
 
@@ -605,15 +617,6 @@ namespace hpx::threads::detail {
                 if (HPX_LIKELY(state_val == thread_schedule_state::deleted ||
                         state_val == thread_schedule_state::terminated))
                 {
-                    // A thread still marked as a child here was run directly
-                    // by its parent while it sat in the queue. Only its queue
-                    // entry is left, so it is released without being counted.
-#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
-                    if (!thrdptr->runs_as_child())
-                    {
-                        ++counters.executed_threads_;
-                    }
-#endif
                     thrd = thread_id_type();
                 }
             }
