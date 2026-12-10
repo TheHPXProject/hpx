@@ -51,7 +51,10 @@ namespace hpx::parallel::detail {
     template <typename T, std::size_t Lanes>
     struct datapar_sort_int_traits<T, Lanes,
         std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool> &&
-            (sizeof(T) == 2 || sizeof(T) == 4 || sizeof(T) == 8)>>
+            (sizeof(T) == 2 || sizeof(T) == 4 || sizeof(T) == 8) &&
+            // the networks need a power of two lanes, and some backends (EVE)
+            // have no packs of other sizes: don't name them
+            (Lanes == 0 || std::has_single_bit(Lanes))>>
     {
         using pack_type = traits::vector_pack_type_t<T, Lanes>;
         static constexpr std::size_t width =

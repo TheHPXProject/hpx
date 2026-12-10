@@ -52,26 +52,34 @@ namespace {
 
     // uniform:   keys uniform over the full range
     // narrow:    1000 distinct keys
-    // sorted:    ascending keys
-    // reversed:  descending keys
-    // nearly:    ascending keys with 1% of the elements swapped
-    template <typename T>
-    std::vector<T> make_input(
-        std::string const& distribution, std::size_t n, std::mt19937_64& gen)
+    // sorted:    uniform keys in the order of the comparison
+    // reversed:  uniform keys in the reverse order of the comparison
+    // nearly:    sorted, with 1% of the elements swapped
+    std::vector<std::string> const known_distributions = {
+        "uniform", "narrow", "sorted", "reversed", "nearly"};
+
+    template <typename T, typename Comp>
+    std::vector<T> make_input(std::string const& distribution, std::size_t n,
+        std::mt19937_64& gen, Comp const& comp)
     {
         std::vector<T> v;
         v.reserve(n);
         for (std::size_t i = 0; i != n; ++i)
         {
-            std::uint64_t key = gen() >> 1;
+            std::uint64_t key = gen();
             if (distribution == "narrow")
                 key %= 1000;
-            else if (distribution == "sorted" || distribution == "nearly")
-                key = i;
-            else if (distribution == "reversed")
-                key = n - i;
             v.push_back(make_value<T>(key));
         }
+        // ordered by the comparison itself (numeric order of the keys isn't
+        // the order of their strings or of slow_less)
+        if (distribution == "sorted" || distribution == "reversed" ||
+            distribution == "nearly")
+        {
+            std::sort(v.begin(), v.end(), comp);
+        }
+        if (distribution == "reversed")
+            std::reverse(v.begin(), v.end());
         if (distribution == "nearly" && n > 1)
         {
             for (std::size_t i = 0; i != n / 100; ++i)
@@ -122,14 +130,17 @@ namespace {
             elapsed / calls);
     }
 
-    template <typename T, typename Comp>
+    // par_policy is the policy of the parallel sort
+    template <typename T, typename Comp,
+        typename ParPolicy = hpx::execution::parallel_policy>
     void bench_type(std::string const& type_name, Comp comp, std::size_t n,
         int test_count, std::vector<std::string> const& distributions,
-        std::mt19937_64& gen)
+        std::mt19937_64& gen, ParPolicy const& par_policy = ParPolicy())
     {
         for (auto const& distribution : distributions)
         {
-            std::vector<T> const input = make_input<T>(distribution, n, gen);
+            std::vector<T> const input =
+                make_input<T>(distribution, n, gen, comp);
             std::vector<T> data = input;
             std::string const name = type_name + " " + distribution;
 
@@ -147,7 +158,7 @@ namespace {
             });
             hpx::util::perftests_report(name + " sort", "par", test_count, [&] {
                 data = input;
-                hpx::sort(hpx::execution::par, data.begin(), data.end(), comp);
+                hpx::sort(par_policy, data.begin(), data.end(), comp);
             });
         }
     }
@@ -168,9 +179,20 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     std::vector<std::string> distributions;
     if (distribution == "all")
-        distributions = {"uniform", "narrow", "sorted", "reversed", "nearly"};
-    else
+    {
+        distributions = known_distributions;
+    }
+    else if (std::find(known_distributions.begin(), known_distributions.end(),
+                 distribution) != known_distributions.end())
+    {
         distributions = {distribution};
+    }
+    else
+    {
+        std::cerr << "unknown distribution: " << distribution << "\n";
+        hpx::local::finalize();
+        return -1;
+    }
 
     hpx::util::perftests_init(vm, "benchmark_sort");
 
@@ -197,16 +219,20 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     // an expensive comparison, without and with its run time (see
     // hpx::timed_task): only with the run time can the sort choose its cores
-    // from the work of the comparisons
+    // from the work of the comparisons, and only with parameters that use
+    // the run time (the default parameters of par do only with
+    // HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS)
     if (vm.count("slow_comparison"))
     {
         auto const slow_time = measure_slow_less();
         std::cout << "slow comparison: " << slow_time.count() << " ns\n";
-        bench_type<std::uint64_t>(
-            "uint64 slow", slow_less{}, n, test_count, distributions, gen);
+        auto const timed_par = hpx::execution::par.with(
+            hpx::execution::experimental::task_size_chunk_size());
+        bench_type<std::uint64_t>("uint64 slow", slow_less{}, n, test_count,
+            distributions, gen, timed_par);
         bench_type<std::uint64_t>("uint64 slow timed",
             hpx::timed_task(slow_less{}, slow_time), n, test_count,
-            distributions, gen);
+            distributions, gen, timed_par);
     }
 
     hpx::util::perftests_print_times();

@@ -22,6 +22,7 @@
 #include <hpx/runtime.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -47,11 +48,15 @@ static_assert(
             policy_kind_no_unseq_t<hpx::execution::sequenced_policy>>{}(
         std::type_identity<std::int32_t>{},
         std::type_identity<std::less<>>{}) != 0);
+// double keys, sorted as 64-bit integers, take the networks where their packs
+// have at least four lanes (not with two lanes, as with SSE2)
 static_assert(
-    hpx::parallel::detail::sort_short_range_size_t<hpx::parallel::detail::
-            policy_kind_no_unseq_t<hpx::execution::parallel_policy>>{}(
-        std::type_identity<double>{},
-        std::type_identity<std::greater<double>>{}) != 0);
+    (hpx::parallel::detail::sort_short_range_size_t<hpx::parallel::detail::
+             policy_kind_no_unseq_t<hpx::execution::parallel_policy>>{}(
+         std::type_identity<double>{},
+         std::type_identity<std::greater<double>>{}) != 0) ==
+    (hpx::parallel::traits::vector_pack_size_v<
+         hpx::parallel::traits::vector_pack_type_t<std::uint64_t>> >= 4));
 static_assert(
     hpx::parallel::detail::sort_short_range_size_t<hpx::parallel::detail::
             policy_kind_no_unseq_t<hpx::execution::simd_policy>>{}(
@@ -207,8 +212,32 @@ namespace {
         std::vector<T> expected = input;
         std::sort(expected.begin(), expected.end(), comp);
         // equal under comp, and the same multiset of values
-        return std::equal(expected.begin(), expected.end(), result.begin(),
-            [&](T const& a, T const& b) { return !comp(a, b) && !comp(b, a); });
+        if (!std::equal(expected.begin(), expected.end(), result.begin(),
+                [&](T const& a, T const& b) {
+                    return !comp(a, b) && !comp(b, a);
+                }))
+        {
+            return false;
+        }
+        if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>)
+        {
+            // comp can't tell -0.0 from 0.0: the same multiset of bit
+            // patterns keeps the sign of each zero
+            using bits_type = std::conditional_t<sizeof(T) == 4, std::uint32_t,
+                std::uint64_t>;
+            auto const sorted_bits = [](std::vector<T> const& values) {
+                std::vector<bits_type> bits(values.size());
+                std::transform(values.begin(), values.end(), bits.begin(),
+                    [](T value) { return std::bit_cast<bits_type>(value); });
+                std::sort(bits.begin(), bits.end());
+                return bits;
+            };
+            return sorted_bits(input) == sorted_bits(result);
+        }
+        else
+        {
+            return true;
+        }
     }
 
     template <typename T, typename Policy, typename Comp>
@@ -298,6 +327,10 @@ namespace {
             for (std::size_t i = 0; i != n; ++i)
                 v[i] = record{static_cast<std::uint32_t>(gen() % 1000),
                     static_cast<std::uint32_t>(i)};
+            // the key of each payload: the records move as a whole
+            std::vector<std::uint32_t> key_of(n);
+            for (std::size_t i = 0; i != n; ++i)
+                key_of[i] = v[i].key;
             run(policy, [&] {
                 return hpx::ranges::sort(
                     policy, v, std::greater<>(), &record::key);
@@ -311,6 +344,8 @@ namespace {
             std::sort(payloads.begin(), payloads.end());
             for (std::size_t i = 0; i != n; ++i)
                 ok = ok && payloads[i] == i;
+            for (record const& r : v)
+                ok = ok && r.payload < n && r.key == key_of[r.payload];
             HPX_TEST(ok);
         }
     }
@@ -351,11 +386,12 @@ namespace {
         {
             std::vector<move_only_record> v;
             v.reserve(n);
+            std::vector<std::uint32_t> key_of(n);
             for (std::size_t i = 0; i != n; ++i)
             {
-                v.push_back(
-                    move_only_record{static_cast<std::uint32_t>(gen() % 1000),
-                        std::make_unique<std::size_t>(i)});
+                key_of[i] = static_cast<std::uint32_t>(gen() % 1000);
+                v.push_back(move_only_record{
+                    key_of[i], std::make_unique<std::size_t>(i)});
             }
             run(policy, [&] {
                 return hpx::ranges::sort(
@@ -371,12 +407,72 @@ namespace {
             {
                 ok = ok && v[i].payload;
                 payloads[i] = v[i].payload ? *v[i].payload : n;
+                // the key stays with its payload
+                ok = ok && payloads[i] < n && v[i].key == key_of[payloads[i]];
             }
             std::sort(payloads.begin(), payloads.end());
             for (std::size_t i = 0; i != n; ++i)
                 ok = ok && payloads[i] == i;
             HPX_TEST_MSG(ok, "move-only projection");
         }
+    }
+
+    // A projection that takes a non-const reference, which the ranges
+    // algorithms accept: the sample and radix sorts compare copies through
+    // T const&, so these take the other sorts.
+    template <typename Policy>
+    void test_non_const_projection(Policy policy, std::mt19937_64& gen)
+    {
+        for (std::size_t n : {std::size_t(100), std::size_t(100000)})
+        {
+            std::vector<record> v(n);
+            for (std::size_t i = 0; i != n; ++i)
+                v[i] = record{static_cast<std::uint32_t>(gen() % 1000),
+                    static_cast<std::uint32_t>(i)};
+            run(policy, [&] {
+                return hpx::ranges::sort(policy, v, std::less<>(),
+                    [](record& r) -> std::uint32_t { return r.key; });
+            });
+            HPX_TEST_MSG(std::is_sorted(v.begin(), v.end(),
+                             [](record const& a, record const& b) {
+                                 return a.key < b.key;
+                             }),
+                "non-const projection");
+        }
+    }
+
+    // elements whose default constructor may throw: the sample and radix
+    // sorts default-construct their buffers, so these take the other sorts
+    struct throwing_default
+    {
+        // NOLINTNEXTLINE(modernize-use-equals-default)
+        throwing_default() noexcept(false) {}
+        explicit throwing_default(std::uint32_t k) noexcept
+          : key(k)
+        {
+        }
+
+        std::uint32_t key = 0;
+    };
+
+    static_assert(!std::is_nothrow_default_constructible_v<throwing_default>);
+
+    template <typename Policy>
+    void test_throwing_default(Policy policy, std::mt19937_64& gen)
+    {
+        std::size_t const n = 100000;
+        std::vector<throwing_default> v;
+        v.reserve(n);
+        for (std::size_t i = 0; i != n; ++i)
+            v.emplace_back(static_cast<std::uint32_t>(gen() % 100000));
+        auto const by_key = [](throwing_default const& a,
+                                throwing_default const& b) {
+            return a.key < b.key;
+        };
+        run(policy,
+            [&] { return hpx::sort(policy, v.begin(), v.end(), by_key); });
+        HPX_TEST_MSG(std::is_sorted(v.begin(), v.end(), by_key),
+            "throwing default constructor");
     }
 
     // values at the ends of the order of floating point keys
@@ -587,6 +683,8 @@ namespace {
         test_projection(policy, gen);
         test_move_only(policy);
         test_move_only_projection(policy, gen);
+        test_non_const_projection(policy, gen);
+        test_throwing_default(policy, gen);
     }
 
     // Parameters that don't use a run time return all cores when asked with

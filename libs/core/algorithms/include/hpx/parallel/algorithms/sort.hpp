@@ -236,8 +236,9 @@ namespace hpx::parallel {
             pivot9(first, last, comp);
 
             // the pivot stays at first until the partition is done, so it is
-            // referred to instead of copied (which allows move-only types)
-            auto const& val = *first;
+            // referred to instead of copied (which allows move-only types),
+            // and not as const: a projection may take a non-const reference
+            auto&& val = *first;
             RandomIt c_first = first + 1, c_last = last - 1;
 
             while (c_first < last && comp(*c_first, val))
@@ -374,10 +375,32 @@ namespace hpx::parallel {
                 noexcept(*std::declval<RandomIt&>()) &&
                 !std::is_volatile_v<
                     std::remove_reference_t<std::iter_reference_t<RandomIt>>> &&
-                std::is_default_constructible_v<std::iter_value_t<RandomIt>> &&
+                std::is_nothrow_default_constructible_v<
+                    std::iter_value_t<RandomIt>> &&
                 std::is_nothrow_move_constructible_v<
                     std::iter_value_t<RandomIt>> &&
                 std::is_nothrow_move_assignable_v<std::iter_value_t<RandomIt>>;
+
+            // These sorts also compare through T const& (the pivot, the
+            // samples and the splitters are copies): a comparator or
+            // projection that takes non-const references, which the ranges
+            // algorithms accept, uses the other sorts.
+            template <typename T, typename Comp, typename Proj>
+            inline constexpr bool sort_accepts_const_v = []() constexpr {
+                if constexpr (sort_is_identity_v<Proj>)
+                {
+                    return std::is_invocable_v<Comp&, T const&, T const&>;
+                }
+                else if constexpr (std::is_invocable_v<Proj&, T const&>)
+                {
+                    using key_t = std::invoke_result_t<Proj&, T const&>;
+                    return std::is_invocable_v<Comp&, key_t, key_t>;
+                }
+                else
+                {
+                    return false;
+                }
+            }();
 
             // The parallel sample sort also copies samples and splitters.
             template <typename RandomIt>
@@ -1318,7 +1341,10 @@ namespace hpx::parallel {
                         util::compare_projected<Comp&, Proj&>(comp, proj));
                     return last_iter;
                 }
-                if constexpr (sort_detail::can_use_fast_sort_v<RandomIt>)
+                if constexpr (sort_detail::can_use_fast_sort_v<RandomIt> &&
+                    sort_detail::sort_accepts_const_v<
+                        std::iter_value_t<RandomIt>, std::decay_t<Comp>,
+                        std::decay_t<Proj>>)
                     sort_detail::with_projected_comp(
                         [&](auto& c) {
                             sort_detail::sort_sequential_fast<
@@ -1343,7 +1369,10 @@ namespace hpx::parallel {
                 try
                 {
                     if constexpr (!sort_detail::can_use_parallel_fast_sort_v<
-                                      RandomIt>)
+                                      RandomIt> ||
+                        !sort_detail::sort_accepts_const_v<
+                            std::iter_value_t<RandomIt>, std::decay_t<Comp>,
+                            std::decay_t<Proj>>)
                     {
                         // the quicksort sorts with comparisons only (Kind
                         // void: no short ranges sorted otherwise). Its tasks
