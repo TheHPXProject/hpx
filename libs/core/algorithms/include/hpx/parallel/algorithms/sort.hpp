@@ -1346,9 +1346,14 @@ namespace hpx::parallel {
                                       RandomIt>)
                     {
                         // the quicksort sorts with comparisons only (Kind
-                        // void: no short ranges sorted otherwise)
-                        util::compare_projected<Comp&, Proj&> projected_comp(
-                            comp, proj);
+                        // void: no short ranges sorted otherwise). Its tasks
+                        // hold copies of the comparator and the projection:
+                        // with a task policy they run after this returns,
+                        // when the caller's arguments are gone.
+                        util::compare_projected<std::decay_t<Comp>,
+                            std::decay_t<Proj>>
+                            projected_comp(HPX_FORWARD(Comp, comp),
+                                HPX_FORWARD(Proj, proj));
                         hpx::chrono::steady_duration const element_time =
                             sort_detail::sort_tuning::element_sort_time<void,
                                 false, std::iter_value_t<RandomIt>>(
