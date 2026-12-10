@@ -427,7 +427,9 @@ namespace hpx::execution::experimental {
     /// mask always share its worker threads. Copies of a default constructed
     /// executor made before the HPX runtime runs (or on a thread that is not
     /// an HPX thread) share nothing with the original until it is used; each
-    /// of them creates its own worker threads on first use. The worker
+    /// of them creates its own worker threads on first use. Several threads
+    /// may copy the same executor at the same time: all copies share the
+    /// same worker threads. The worker
     /// threads exit when the last copy that shares them is destroyed, or when
     /// the runtime starts to shut down (in hpx::finalize, see
     /// hpx::register_pre_shutdown_function), whichever
@@ -485,14 +487,17 @@ namespace hpx::execution::experimental {
         // Create the shared data and the worker threads, if needed.
         shared_data& data() const
         {
-            if (!shared_data_.get())
+            // Other threads may copy this executor at the same time: the
+            // first data published is used by all of them.
+            shared_data* data_ptr = shared_data_.get();
+            if (!data_ptr)
             {
-                shared_data_.assign(std::make_shared<shared_data>(
+                data_ptr = shared_data_.publish(std::make_shared<shared_data>(
                     worker_priority(), worker_stacksize(), schedule_,
                     spin_duration_, nullptr));
             }
 
-            shared_data& data = *shared_data_.get();
+            shared_data& data = *data_ptr;
             if (!data.started() && data.start(annotation()))
             {
                 // The worker threads would keep the runtime from stopping if

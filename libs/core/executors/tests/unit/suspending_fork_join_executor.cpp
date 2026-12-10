@@ -13,6 +13,7 @@
 #include <hpx/execution.hpp>
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
+#include <hpx/latch.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/thread.hpp>
@@ -697,6 +698,43 @@ void test_lazy_initialization()
     global_exec = suspending_fork_join_executor{};
 }
 
+// Threads that copy an executor at the same time, before its first use, all
+// create its worker threads (the first one publishes them, see data()). All
+// copies work afterwards.
+void test_concurrent_copies()
+{
+    std::cerr << "test_concurrent_copies\n";
+
+    for (int round = 0; round != 10; ++round)
+    {
+        suspending_fork_join_executor const exec{};
+
+        constexpr std::size_t num_copies = 16;
+        hpx::latch start(num_copies + 1);
+        std::vector<hpx::future<suspending_fork_join_executor>> copies;
+        copies.reserve(num_copies);
+        for (std::size_t i = 0; i != num_copies; ++i)
+        {
+            copies.push_back(hpx::async([&] {
+                start.arrive_and_wait();
+                return suspending_fork_join_executor(exec);
+            }));
+        }
+        start.arrive_and_wait();
+
+        count1 = 0;
+        constexpr std::size_t n = 107;
+        std::vector<int> v(n);
+        for (auto& f : copies)
+        {
+            hpx::parallel::execution::bulk_sync_execute(
+                f.get(), &bulk_test, v, 42);
+        }
+        hpx::parallel::execution::bulk_sync_execute(exec, &bulk_test, v, 42);
+        HPX_TEST_EQ(count1.load(), (num_copies + 1) * n);
+    }
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 hpx::threads::mask_type mask_of_workers(
     std::size_t const first, std::size_t const last, std::size_t const skip)
@@ -987,6 +1025,7 @@ int hpx_main()
     static_check_executor();
 
     test_lazy_initialization();
+    test_concurrent_copies();
 
     // P2300 get_scheduler bridge test
     test_get_scheduler();
