@@ -5,8 +5,9 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 /// \file known_operations.hpp
-/// Comparators and projections whose effect on packs the datapar algorithms
-/// know, and the policies that take their vector kernels.
+/// Comparators, projections and the operations of the scans whose effect on
+/// packs the datapar algorithms know, and the policies that take their vector
+/// kernels.
 
 #pragma once
 
@@ -589,6 +590,109 @@ namespace hpx::parallel::detail {
         && !std::is_same_v<std::remove_cv_t<T>, char>
 #endif
         ;
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The operations the scan kernel knows for elements of type T: the
+    // operation it calls with packs (pack_operation) and its neutral value
+    // (identity()). Addition (std::plus<T>, std::plus<>, detail::plus) and,
+    // for integers, the bitwise and, or and xor (std::bit_and<T>,
+    // std::bit_and<>, ...). Only the operation for T itself: std::plus<long>
+    // on int elements computes in long, which a pack of int doesn't.
+    HPX_CXX_CORE_EXPORT template <typename Op, typename T>
+    struct datapar_scan_operation : std::false_type
+    {
+    };
+
+    template <typename T>
+    struct datapar_scan_addition : std::true_type
+    {
+        using pack_operation = std::plus<>;
+
+        // -0.0 for floating point: -0.0 + x is x for every x, +0.0 + -0.0
+        // is +0.0
+        static constexpr T identity() noexcept
+        {
+            if constexpr (std::is_floating_point_v<T>)
+            {
+                return -T(0);
+            }
+            else
+            {
+                return T(0);
+            }
+        }
+    };
+
+    template <typename T>
+    struct datapar_scan_operation<std::plus<T>, T> : datapar_scan_addition<T>
+    {
+    };
+
+    template <typename T>
+    struct datapar_scan_operation<std::plus<>, T> : datapar_scan_addition<T>
+    {
+    };
+
+    template <typename T>
+    struct datapar_scan_operation<hpx::parallel::detail::plus, T>
+      : datapar_scan_addition<T>
+    {
+    };
+
+    // (AllOnes: the identity has all bits set, as for the bitwise and)
+    template <typename PackOp, typename T, bool AllOnes>
+    struct datapar_scan_bitwise : std::bool_constant<std::is_integral_v<T>>
+    {
+        using pack_operation = PackOp;
+
+        static constexpr T identity() noexcept
+        {
+            if constexpr (AllOnes && std::is_integral_v<T>)
+            {
+                return static_cast<T>(~T(0));
+            }
+            else
+            {
+                return T(0);
+            }
+        }
+    };
+
+    template <typename T>
+    struct datapar_scan_operation<std::bit_and<T>, T>
+      : datapar_scan_bitwise<std::bit_and<>, T, true>
+    {
+    };
+
+    template <typename T>
+    struct datapar_scan_operation<std::bit_and<>, T>
+      : datapar_scan_bitwise<std::bit_and<>, T, true>
+    {
+    };
+
+    template <typename T>
+    struct datapar_scan_operation<std::bit_or<T>, T>
+      : datapar_scan_bitwise<std::bit_or<>, T, false>
+    {
+    };
+
+    template <typename T>
+    struct datapar_scan_operation<std::bit_or<>, T>
+      : datapar_scan_bitwise<std::bit_or<>, T, false>
+    {
+    };
+
+    template <typename T>
+    struct datapar_scan_operation<std::bit_xor<T>, T>
+      : datapar_scan_bitwise<std::bit_xor<>, T, false>
+    {
+    };
+
+    template <typename T>
+    struct datapar_scan_operation<std::bit_xor<>, T>
+      : datapar_scan_bitwise<std::bit_xor<>, T, false>
+    {
+    };
 
     ///////////////////////////////////////////////////////////////////////////
     // Whether comparing ranges of Iter1 and Iter2 with Pred (after Proj1 and
