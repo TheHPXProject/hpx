@@ -710,6 +710,7 @@ defaults here, they are set with a ``!`` after the key, for instance
    wake_cost = ${HPX_SCHEDULER_TUNER_WAKE_COST}
    spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:0.25}
    max_age = ${HPX_SCHEDULER_TUNER_MAX_AGE:0}
+   tune_rounds_scale = ${HPX_SCHEDULER_TUNER_TUNE_ROUNDS_SCALE:0}
 
 .. _ini_hpx_scheduler_tuner:
 
@@ -762,11 +763,23 @@ defaults here, they are set with a ``!`` after the key, for instance
        later, for a worker thread that has 16 new idle periods within that
        time; a longer time lets more worker threads get there, but doesn't
        guarantee it. The default is ``0``: halved at every update.
+   * * ``hpx.scheduler_tuner.tune_rounds_scale``
+     * ``adaptive-spin``: if ``1``, the tuner also chooses
+       ``hpx.idle_backoff_rounds_scale`` for each worker thread in fast idle
+       mode, starting at ``1`` where it is ``0``. On a mostly idle pool that
+       saves more CPU time (on a 32-core machine 91% of ``static``'s against
+       61% without it), but the shorter scheduling loop iterations send the
+       idle worker threads through the backoff steps, where they steal more
+       and may sleep at once, which made a fine-grained distributed program
+       11% slower at 64 worker threads per locality. The default is ``0``:
+       the tuner leaves the scale as configured and chooses the spin time
+       only.
 
 The ``adaptive-spin`` tuner chooses, for each worker thread, how many of its
 backoff steps (of 1, 2, 4, ... microseconds) it spins through before it
-sleeps and, in fast idle mode, how many empty scheduling loop iterations it
-runs before each step (``hpx.idle_backoff_rounds_scale``). Every period it adds
+sleeps and, in fast idle mode with ``hpx.scheduler_tuner.tune_rounds_scale``,
+how many empty scheduling loop iterations it runs before each step
+(``hpx.idle_backoff_rounds_scale``). Every period it adds
 the new counts of ``spin_found_work_<step>``, ``woken_up_<step>``,
 ``sentinel_found_work_<step>`` and ``rounds_found_work_<step>`` (see below),
 the idle periods that ended in each step or in the iterations before it, to

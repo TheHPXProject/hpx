@@ -339,6 +339,7 @@ namespace hpx::util {
             "spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT)) "}",
             "max_age = ${HPX_SCHEDULER_TUNER_MAX_AGE:0}",
+            "tune_rounds_scale = ${HPX_SCHEDULER_TUNER_TUNE_ROUNDS_SCALE:0}",
 
             // the startup check of the fingerprint of tuned settings (see
             // hpx_tune), registered so that --hpx:ini can turn it off
