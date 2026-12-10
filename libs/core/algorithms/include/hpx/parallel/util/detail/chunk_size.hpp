@@ -371,9 +371,10 @@ namespace hpx::parallel::util::detail {
                     (test_chunk_size + stride - 1) / stride * stride);
             }
 
-            add_ready_future(workitems, f1, it_or_r, test_chunk_size);
-
+            // the test chunk must not run past the end of the sequence
             test_chunk_size = (std::min) (count, test_chunk_size);
+
+            add_ready_future(workitems, f1, it_or_r, test_chunk_size);
 
             count -= test_chunk_size;
             it_or_r = next_or_subrange(it_or_r, test_chunk_size, count);
@@ -387,6 +388,14 @@ namespace hpx::parallel::util::detail {
                 policy.executor(),
                 hpx::threads::detail::with_task_size_of(test_function, f1),
                 count);
+
+        // the test chunk may have covered all elements
+        if (count == 0)
+        {
+            cores = 1;
+            auto it = chunk_size_iterator(it_or_r, 1);
+            return hpx::util::iterator_range(it, it);
+        }
 
         cores = hpx::execution::experimental::processing_units_count(
             policy.parameters(), policy.executor(), iteration_duration, count);
@@ -738,11 +747,13 @@ namespace hpx::parallel::util::detail {
                     (test_chunk_size + stride - 1) / stride * stride);
             }
 
+            // the test chunk must not run past the end of the sequence
+            test_chunk_size = (std::min) (count, test_chunk_size);
+
             add_ready_future_idx(
                 workitems, f1, begin, base_idx, test_chunk_size);
 
-            // modifies 'test_chunk_size'
-            begin = parallel::detail::next(begin, count, test_chunk_size);
+            begin = parallel::detail::next(begin, test_chunk_size);
 
             base_idx += test_chunk_size;
             count -= test_chunk_size;
@@ -756,6 +767,14 @@ namespace hpx::parallel::util::detail {
                 policy.executor(),
                 hpx::threads::detail::with_task_size_of(test_function, f1),
                 count);
+
+        // the test chunk may have covered all elements
+        if (count == 0)
+        {
+            cores = 1;
+            auto it = iterator(begin, 1);
+            return hpx::util::iterator_range(it, it);
+        }
 
         cores = hpx::execution::experimental::processing_units_count(
             policy.parameters(), policy.executor(), iteration_duration, count);
