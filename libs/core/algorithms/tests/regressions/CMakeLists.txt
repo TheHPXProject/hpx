@@ -33,6 +33,7 @@ set(tests
     reduce_with_auto_chunk_size
     reverse_rotate_copy_result
     rotate_7861
+    scan_auto_chunk_size_8483
     scan_different_inits
     scan_non_commutative
     scan_shortlength
