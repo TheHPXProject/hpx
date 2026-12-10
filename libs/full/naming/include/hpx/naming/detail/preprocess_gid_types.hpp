@@ -276,9 +276,11 @@ namespace hpx::serialization::detail {
         void reserve_moved_gid()
         {
             std::lock_guard<mutex_type> l(mtx_);
-            if (track_taken_gids_)
+            if (track_taken_gids_ &&
+                taken_gids_.size() == taken_gids_.capacity())
             {
-                taken_gids_.reserve(taken_gids_.size() + 1);
+                std::size_t const capacity = taken_gids_.capacity();
+                taken_gids_.reserve(capacity == 0 ? 1 : capacity * 2);
             }
         }
 

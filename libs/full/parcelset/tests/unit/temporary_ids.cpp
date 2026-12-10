@@ -568,6 +568,57 @@ namespace {
         HPX_TEST_EQ(servers_alive.load(), alive_before);
     }
 
+    // A move-credit id stays valid after a save but no longer owns credits.
+    // A later failed save must not try to return that empty credit again.
+    void test_failed_real_pass_skips_empty_moved_credit()
+    {
+        using hpx::serialization::detail::preprocess_gid_types;
+
+        std::size_t const alive_before = servers_alive;
+        {
+            hpx::id_type held = hpx::new_<server>(hpx::find_here()).get();
+            hpx::id_type moved(split_credit(held),
+                hpx::id_type::management_type::managed_move_credit);
+            preprocess_gid_types::split_gids_type transferred;
+
+            {
+                std::vector<char> data;
+                hpx::serialization::output_archive archive(
+                    data, archive_flags());
+                auto& credits = archive.get_extra_data<preprocess_gid_types>();
+                credits.track_taken_gids();
+                archive << moved;
+                transferred = credits.move_taken_gids();
+            }
+            HPX_TEST_EQ(transferred.size(), std::size_t(1));
+
+            std::vector<char> data;
+            bool caught = false;
+            try
+            {
+                hpx::serialization::output_archive archive(
+                    data, archive_flags());
+                auto& credits = archive.get_extra_data<preprocess_gid_types>();
+                credits.track_taken_gids();
+                archive << moved;
+                HPX_TEST(!credits.has_taken_gids());
+                archive << failing{};
+            }
+            catch (std::runtime_error const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+            preprocess_gid_types::return_credits(transferred);
+        }
+
+        for (int i = 0; i != 500 && servers_alive != alive_before; ++i)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        HPX_TEST_EQ(servers_alive.load(), alive_before);
+    }
+
     void test_failed_write_returns_encoded_credit()
     {
         std::size_t const alive_before = servers_alive;
@@ -681,6 +732,7 @@ int hpx_main(hpx::program_options::variables_map&)
     test_failing_batch();
     test_failed_real_pass_returns_taken_credit();
     test_failed_real_pass_returns_moved_credit();
+    test_failed_real_pass_skips_empty_moved_credit();
     test_failed_write_returns_encoded_credit();
     test_dropped_parcel();
 
