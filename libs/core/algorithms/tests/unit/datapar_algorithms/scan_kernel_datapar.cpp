@@ -59,6 +59,27 @@ struct twice
     }
 };
 
+// a conversion that takes elements only (its results go into the lanes of a
+// pack, one by one)
+struct add_three
+{
+    template <typename T>
+        requires(std::is_arithmetic_v<T>)
+    T operator()(T x) const
+    {
+        return T(x + 3);
+    }
+};
+
+// a conversion to a wider type, called with each element
+struct widen
+{
+    std::int64_t operator()(int x) const
+    {
+        return std::int64_t(x) * 1000000;
+    }
+};
+
 // an operation the kernel doesn't know
 struct my_plus
 {
@@ -134,6 +155,21 @@ static_assert(kernel<seq_policy, int, my_add>);
 static_assert(update_kernel<par_policy, int, wrapped<std::plus<>>>);
 static_assert(update_kernel<par_policy, int, my_add>);
 
+// conversions with integer results with the other policies too, called with
+// each element (never with packs), from ranges of other types as well
+static_assert(kernel<seq_policy, int, std::plus<>, twice>);
+static_assert(kernel<par_policy, std::uint8_t, std::bit_xor<>, add_three>);
+static_assert(
+    detail::datapar_scan_conversion<par_policy, std::vector<int>::iterator,
+        std::vector<int>::iterator, int, std::plus<>, twice>() ==
+    detail::datapar_scan_conversion_kind::elements);
+static_assert(detail::datapar_scan_applies<par_policy,
+    std::vector<int>::iterator, std::vector<std::int64_t>::iterator,
+    std::int64_t, std::plus<>, widen>());
+static_assert(detail::datapar_scan_applies<seq_policy,
+    std::deque<int>::iterator, std::vector<std::int64_t>::iterator,
+    std::int64_t, std::plus<>, widen>());
+
 // step 3 combines each element once: floating point too
 static_assert(update_kernel<par_policy, int>);
 static_assert(update_kernel<par_policy, double>);
@@ -145,11 +181,23 @@ inline constexpr bool takes_kernel = false;
 // rounding) and conversions only with the vectorpack policies
 static_assert(!kernel<seq_policy, double>);
 static_assert(!kernel<par_policy, float>);
-static_assert(!kernel<seq_policy, int, std::plus<>, twice>);
+static_assert(!kernel<seq_policy, double, std::plus<>, twice>);
 static_assert(kernel<simd_policy, double>);
 static_assert(kernel<par_simd_policy, float>);
 static_assert(kernel<simd_policy, int, std::plus<>, twice>);
 static_assert(kernel<par_simd_policy, double, std::plus<>, twice>);
+static_assert(
+    detail::datapar_scan_conversion<simd_policy, std::vector<int>::iterator,
+        std::vector<int>::iterator, int, std::plus<>, twice>() ==
+    detail::datapar_scan_conversion_kind::packs);
+
+// conversions that don't take packs are called with each element by the
+// vectorpack policies, floating point included
+static_assert(kernel<simd_policy, float, std::plus<>, add_three>);
+static_assert(detail::datapar_scan_conversion<par_simd_policy,
+                  std::vector<double>::iterator, std::vector<double>::iterator,
+                  double, std::plus<>, add_three>() ==
+    detail::datapar_scan_conversion_kind::elements);
 static_assert(update_kernel<simd_policy, double>);
 
 // not for operations the kernel doesn't know or computes in another type,
@@ -170,6 +218,10 @@ static_assert(!kernel<simd_policy, int, std::plus<>, hpx::identity, int,
     std::deque<int>::iterator>);
 static_assert(
     !kernel<simd_policy, int, std::plus<>, hpx::identity, int, int volatile*>);
+static_assert(!kernel<par_policy, float, std::plus<>, add_three>);
+static_assert(
+    !detail::datapar_scan_applies<simd_policy, std::vector<int>::iterator,
+        std::vector<int>::iterator, int, std::plus<>, widen>());
 static_assert(!update_kernel<simd_policy, int, my_plus>);
 static_assert(!update_kernel<simd_policy, std::int64_t, std::plus<>, int>);
 static_assert(!update_kernel<simd_policy, int, std::plus<>, int,
@@ -322,12 +374,41 @@ void test_large(ExPolicy&& policy, Op op, Conv conv)
     }
 }
 
+// the transform scans of a range of int into int64_t with widen, called
+// with each element, against the std:: scans
+template <typename ExPolicy>
+void test_widening(ExPolicy&& policy)
+{
+    std::size_t const lanes = lanes_of<std::int64_t>;
+    for (std::size_t count : {std::size_t(0), std::size_t(1), lanes - 1, lanes,
+             3 * lanes + 1, std::size_t(1000), std::size_t(100003)})
+    {
+        std::vector<int> const values = make_values<int>(count);
+        std::int64_t const init = 7;
+
+        std::vector<std::int64_t> expected(count), d(count);
+        std::transform_inclusive_scan(values.begin(), values.end(),
+            expected.begin(), std::plus<>{}, widen{}, init);
+        HPX_TEST(
+            hpx::transform_inclusive_scan(policy, values.begin(), values.end(),
+                d.begin(), std::plus<>{}, widen{}, init) == d.end());
+        HPX_TEST(d == expected);
+
+        std::transform_exclusive_scan(values.begin(), values.end(),
+            expected.begin(), init, std::plus<>{}, widen{});
+        HPX_TEST(
+            hpx::transform_exclusive_scan(policy, values.begin(), values.end(),
+                d.begin(), init, std::plus<>{}, widen{}) == d.end());
+        HPX_TEST(d == expected);
+    }
+}
+
 template <typename T, typename Op, typename Conv = hpx::identity>
 void test_type(Op op, Conv conv = Conv{})
 {
     using namespace hpx::execution;
 
-    if constexpr (std::is_integral_v<T> && std::is_same_v<Conv, hpx::identity>)
+    if constexpr (std::is_integral_v<T>)
     {
         test_positions<sequenced_policy const&, T>(seq, op, conv);
         test_positions<parallel_policy const&, T>(par, op, conv);
@@ -360,6 +441,17 @@ int hpx_main()
     test_type<double>(std::plus<double>{});
     test_type<int>(std::plus<>{}, twice{});
     test_type<double>(std::plus<>{}, twice{});
+
+    // conversions that take elements only: with each policy for integers,
+    // with the vectorpack policies for floating point; and from a range of
+    // another type
+    test_type<std::uint8_t>(std::bit_xor<std::uint8_t>{}, add_three{});
+    test_type<int>(std::plus<>{}, add_three{});
+    test_type<std::int64_t>(std::plus<>{}, add_three{});
+    test_type<float>(std::plus<>{}, add_three{});
+    test_widening(hpx::execution::seq);
+    test_widening(hpx::execution::par);
+    test_widening(hpx::execution::par_simd);
 
     // wrapped operations and operations that declare what they compute,
     // as the operations themselves

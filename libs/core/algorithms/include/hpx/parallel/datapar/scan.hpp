@@ -16,6 +16,7 @@
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <iterator>
 #include <type_traits>
@@ -32,10 +33,16 @@ namespace hpx::parallel::detail {
     //
     // Whole packs of N lanes, then the remaining elements one by one as packs
     // of one lane (as the datapar loops call the functions). conv is applied
-    // to each pack (or element) before it is combined. op is called with
-    // packs: it must be associative and commutative (the lanes are combined
-    // in another order than the scalar loop's), identity its neutral value.
-    // The elements, the packs conv returns and init have the same type T.
+    // to each pack (or element) before it is combined. With ByElement, conv
+    // is called with each element instead (for conversions that don't take
+    // packs): a block of elements at a time is converted into dest, and the
+    // block is then scanned in place. (Lanes written one at a time and loaded
+    // right away as a pack would wait for the stores to reach the cache; a
+    // block written before it is loaded doesn't.) op is called with packs: it
+    // must be associative and commutative (the lanes are combined in another
+    // order than the scalar loop's), identity its neutral value. The elements
+    // (unless ByElement), the values conv returns and init have the same type
+    // T.
     // Inverse is the operation that undoes op exactly (void if there is
     // none).
     //
@@ -45,14 +52,40 @@ namespace hpx::parallel::detail {
     // the next is a single op. A pack is loaded before it is stored, so dest
     // may be first (in place).
     HPX_CXX_CORE_EXPORT template <bool Inclusive, typename T, std::size_t N,
-        typename Inverse = void>
+        typename Inverse = void, bool ByElement = false>
     struct datapar_scan_n
     {
         using V = traits::vector_pack_type_t<T, N>;
         using V1 = traits::vector_pack_type_t<T, 1>;
 
         template <typename InIter, typename OutIter, typename Op, typename Conv>
-        HPX_HOST_DEVICE HPX_FORCEINLINE static T call(InIter first,
+        HPX_HOST_DEVICE HPX_FORCEINLINE static T call_elements(InIter first,
+            std::size_t count, OutIter dest, T init, Op& op, Conv& conv,
+            T const& identity)
+        {
+            constexpr std::size_t size = traits::vector_pack_size_v<V>;
+            // blocks of 64 packs (2 KB with 32-byte packs)
+            constexpr std::size_t block_size = 64 * size;
+            while (count != 0)
+            {
+                std::size_t const n = (std::min) (count, block_size);
+                OutIter out = dest;
+                for (std::size_t i = 0; i != n; ++i)
+                {
+                    *out = HPX_INVOKE(conv, *first);
+                    ++first;
+                    ++out;
+                }
+                init = datapar_scan_n<Inclusive, T, N, Inverse>::call(
+                    dest, n, dest, init, op, hpx::identity_v, identity);
+                std::advance(dest, n);
+                count -= n;
+            }
+            return init;
+        }
+
+        template <typename InIter, typename OutIter, typename Op, typename Conv>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static T call_packs(InIter first,
             std::size_t count, OutIter dest, T init, Op& op, Conv& conv,
             T const& identity)
         {
@@ -143,29 +176,57 @@ namespace hpx::parallel::detail {
             }
             return static_cast<T>(traits::get(acc, 0));
         }
+
+        template <typename InIter, typename OutIter, typename Op, typename Conv>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static T call(InIter first,
+            std::size_t count, OutIter dest, T init, Op& op, Conv& conv,
+            T const& identity)
+        {
+            if constexpr (ByElement)
+            {
+                return call_elements(
+                    first, count, dest, init, op, conv, identity);
+            }
+            else
+            {
+                return call_packs(first, count, dest, init, op, conv, identity);
+            }
+        }
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    // Whether a scan with ExPolicy of a range of InIter into a range of
-    // OutIter, starting with a value of type T, combining with Op the
-    // elements converted by Conv, runs the datapar kernel:
+    // How the datapar kernel of the scans applies the conversion of a scan,
+    // if it runs (see datapar_scan_conversion).
+    HPX_CXX_CORE_EXPORT enum class datapar_scan_conversion_kind {
+        none,       // the kernel doesn't run
+        packs,      // conv is called with packs (or is the identity)
+        elements    // conv is called with each element
+    };
+
+    // How a scan with ExPolicy of a range of InIter into a range of OutIter,
+    // starting with a value of type T, combining with Op the elements
+    // converted by Conv, runs the datapar kernel, if it does:
     //
-    //  - contiguous, datapar compatible (not volatile) ranges whose
-    //    elements have the type T, a type the backend puts into packs;
+    //  - a contiguous, datapar compatible (not volatile) range of elements of
+    //    type T for the results, a type the backend puts into packs;
     //  - an operation the kernel knows for T (datapar_scan_operation);
     //  - the vectorpack policies: for every such T, floating point included
     //    (the kernel combines the elements in another order, which changes
-    //    the rounding), with an identity conversion or one that takes and
-    //    returns packs of T (as the other datapar algorithms call the
-    //    user's functions);
+    //    the rounding). An identity conversion, or one that takes and returns
+    //    packs of T (as the other datapar algorithms call the user's
+    //    functions), gets packs loaded from a contiguous range of elements of
+    //    type T; another conversion that returns T is called with each
+    //    element of any range, and its results are scanned as packs;
     //  - the other policies, where the backend has fast pack operations
-    //    (datapar_policy_takes_kernel_v): only for integers (their
-    //    operations give the same bits in any order: they wrap modulo 2^n)
-    //    and an identity conversion, so the result can't differ from the
-    //    scalar loop's.
+    //    (datapar_policy_takes_kernel_v): only for integers (their operations
+    //    give the same bits in any order: they wrap modulo 2^n), so the
+    //    result can't differ from the scalar loop's. The identity conversion
+    //    gets packs, as above; any other conversion that returns T is called
+    //    with each element, as in the scalar loop (user code is never called
+    //    with packs).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
         typename OutIter, typename T, typename Op, typename Conv>
-    constexpr bool datapar_scan_applies() noexcept
+    constexpr datapar_scan_conversion_kind datapar_scan_conversion() noexcept
     {
         using policy_type = std::decay_t<ExPolicy>;
         constexpr bool is_vectorpack =
@@ -173,40 +234,68 @@ namespace hpx::parallel::detail {
 
         if constexpr ((is_vectorpack ||
                           datapar_policy_takes_kernel_v<policy_type>) &&
-            hpx::traits::is_contiguous_iterator_v<InIter> &&
             hpx::traits::is_contiguous_iterator_v<OutIter> &&
             !std::is_volatile_v<T>)
         {
             using in_type = std::remove_cv_t<std::iter_value_t<InIter>>;
             using out_type = std::remove_cv_t<std::iter_value_t<OutIter>>;
-            if constexpr (std::is_same_v<in_type, T> &&
-                std::is_same_v<out_type, T> && datapar_kernel_value_type_v<T> &&
+            constexpr bool loads_packs = std::is_same_v<in_type, T> &&
+                hpx::traits::is_contiguous_iterator_v<InIter> &&
+                util::detail::iterator_datapar_compatible_v<InIter>;
+
+            if constexpr (std::is_same_v<out_type, T> &&
+                datapar_kernel_value_type_v<T> &&
                 datapar_scan_operation<std::decay_t<Op>, T>::value &&
-                util::detail::iterator_datapar_compatible_v<InIter> &&
-                util::detail::iterator_datapar_compatible_v<OutIter>)
+                util::detail::iterator_datapar_compatible_v<OutIter> &&
+                (is_vectorpack || std::is_integral_v<T>) )
             {
                 // (nested, the packs are named only for value types the
                 // backend puts into packs)
                 if constexpr (traits::is_vector_pack_v<
                                   traits::vector_pack_type_t<T, 0>>)
                 {
+                    using V = traits::vector_pack_type_t<T,
+                        hpx::execution::policy_traits<policy_type>::num_lanes>;
+                    using V1 = traits::vector_pack_type_t<T, 1>;
+
                     if constexpr (datapar_identity_v<Conv>)
                     {
-                        return is_vectorpack || std::is_integral_v<T>;
+                        if constexpr (loads_packs)
+                        {
+                            return datapar_scan_conversion_kind::packs;
+                        }
                     }
-                    else if constexpr (is_vectorpack)
+                    else if constexpr (is_vectorpack && loads_packs &&
+                        std::is_invocable_r_v<V, Conv&, V> &&
+                        std::is_invocable_r_v<V1, Conv&, V1>)
                     {
-                        using V = traits::vector_pack_type_t<T,
-                            hpx::execution::policy_traits<
-                                policy_type>::num_lanes>;
-                        using V1 = traits::vector_pack_type_t<T, 1>;
-                        return std::is_invocable_r_v<V, Conv&, V> &&
-                            std::is_invocable_r_v<V1, Conv&, V1>;
+                        return datapar_scan_conversion_kind::packs;
+                    }
+                    else if constexpr (std::is_invocable_v<Conv&,
+                                           std::iter_reference_t<InIter>>)
+                    {
+                        if constexpr (
+                            std::is_same_v<
+                                std::remove_cvref_t<std::invoke_result_t<Conv&,
+                                    std::iter_reference_t<InIter>>>,
+                                T>)
+                        {
+                            return datapar_scan_conversion_kind::elements;
+                        }
                     }
                 }
             }
         }
-        return false;
+        return datapar_scan_conversion_kind::none;
+    }
+
+    // Whether a scan runs the datapar kernel (see datapar_scan_conversion).
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
+        typename OutIter, typename T, typename Op, typename Conv>
+    constexpr bool datapar_scan_applies() noexcept
+    {
+        return datapar_scan_conversion<ExPolicy, InIter, OutIter, T, Op,
+                   Conv>() != datapar_scan_conversion_kind::none;
     }
 
     // The scans that datapar_scan_applies accepts run the kernel with the
@@ -222,10 +311,14 @@ namespace hpx::parallel::detail {
         constexpr std::size_t num_lanes = hpx::execution::policy_traits<
             datapar_kernel_policy_t<ExPolicy>>::num_lanes;
 
+        constexpr bool by_element =
+            datapar_scan_conversion<ExPolicy, InIter, OutIter, T, Op,
+                std::decay_t<Conv>>() == datapar_scan_conversion_kind::elements;
+
         typename operation::pack_operation pack_op{};
         return datapar_scan_n<Inclusive, T, num_lanes,
-            typename operation::inverse_operation>::call(first, count, dest,
-            init, pack_op, conv, operation::identity());
+            typename operation::inverse_operation, by_element>::call(first,
+            count, dest, init, pack_op, conv, operation::identity());
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
