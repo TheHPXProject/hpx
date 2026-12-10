@@ -79,6 +79,9 @@ namespace hpx::threads {
             hpx::util::get_entry_as<int>(rtcfg_,
                 "hpx.scheduler_policy.wake_target_only",
                 policy_init.wake_target_only_) != 0;
+        policy_init.wake_target_only_max_size_ = get_task_size_entry(rtcfg_,
+            "hpx.scheduler_policy.wake_target_only_max_size",
+            policy_init.wake_target_only_max_size_);
         policy_init.wake_if_nobody_spins_ =
             hpx::util::get_entry_as<int>(rtcfg_,
                 "hpx.scheduler_policy.wake_if_nobody_spins",

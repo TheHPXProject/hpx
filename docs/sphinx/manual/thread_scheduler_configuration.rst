@@ -339,13 +339,20 @@ task is usually done before a sleeping worker thread has woken up, so:
   one sleeping worker thread, since its creator may wait for it without
   yielding.
 
-The ``local-priority-tuned-fifo`` scheduler applies the same rules to unsized
-tasks (``hpx.scheduler_policy.wake_one_unsized``, on by default) and to threads
-made pending again, for instance when the future a thread waited for becomes
-ready, by their size. With the other schedulers, an unsized task and a thread
-made pending again restart the backoff of all idle worker threads and wake up
-the sleeping ones as described above. With many idle worker threads that
-restart is costly: it keeps them looking for work instead of backing off.
+The ``local-priority-tuned-fifo`` scheduler applies the same rules by default
+to medium and large tasks (``hpx.scheduler_policy.wake_one_max_size``), to
+unsized tasks (``hpx.scheduler_policy.wake_one_unsized``) and to threads made
+pending again, for instance when the future a thread waited for becomes
+ready, by their size. A medium or large task of normal priority placed on
+another worker thread that is awake wakes up one other sleeping worker thread,
+which may steal it, since the worker thread it was placed on may be busy for a
+while (``hpx.scheduler_policy.wake_target_only_max_size``). As for the smaller
+tasks, a task with a priority other than normal wakes up the sleeping worker
+threads as described above. With the other
+schedulers, a medium, large or unsized task and a thread made pending again
+restart the backoff of all idle worker threads and wake up the sleeping ones as
+described above. With many idle worker threads that restart is costly: it
+keeps them looking for work instead of backing off.
 
 A worker thread that goes to sleep and new work created at the same time can
 miss each other; the worker thread then sleeps until its backoff period ends

@@ -304,9 +304,11 @@ namespace hpx::util {
             // policy (see hpx::threads::policies::scheduling_policy)
             "[hpx.scheduler_policy]",
             "wake_one_max_size = "
-            "${HPX_SCHEDULER_POLICY_WAKE_ONE_MAX_SIZE:small}",
+            "${HPX_SCHEDULER_POLICY_WAKE_ONE_MAX_SIZE:large}",
             "wake_one_unsized = ${HPX_SCHEDULER_POLICY_WAKE_ONE_UNSIZED:1}",
             "wake_target_only = ${HPX_SCHEDULER_POLICY_WAKE_TARGET_ONLY:1}",
+            "wake_target_only_max_size = "
+            "${HPX_SCHEDULER_POLICY_WAKE_TARGET_ONLY_MAX_SIZE:small}",
             "wake_if_nobody_spins = "
             "${HPX_SCHEDULER_POLICY_WAKE_IF_NOBODY_SPINS:1}",
             "wake_one_unless_placed_by_caller = "
