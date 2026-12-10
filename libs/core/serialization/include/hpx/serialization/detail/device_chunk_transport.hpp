@@ -48,12 +48,18 @@ namespace hpx::serialization::detail {
             device_chunk_transport const&) = delete;
         virtual ~device_chunk_transport() = default;
 
-        // Sending side: starts sending 'size' bytes of device memory at 'p'
-        // to the destination of the archive and returns their descriptor.
+        // Sending side: describes 'size' bytes of device memory at 'p' for
+        // the destination of the archive. A transport may queue the send
+        // until start_sends() is called after serialization succeeds.
         // The memory stays valid until the transport has sent the data (the
         // parcel layer keeps the sent objects alive through the transport).
         [[nodiscard]] virtual device_chunk_descriptor send(
             void const* p, std::size_t size) = 0;
+
+        // Commit any deferred sends after the archive and its message header
+        // have been completed. Other transports send in send() and need no
+        // separate step.
+        virtual void start_sends() {}
 
         // Sending side: the archive has a chunk of host memory the transport
         // would move if it were ready to for the destination
