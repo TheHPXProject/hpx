@@ -1,4 +1,4 @@
-//  Copyright (c) 2021-2024 Hartmut Kaiser
+//  Copyright (c) 2021-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -180,6 +180,32 @@ namespace hpx::execution::experimental {
             return parallel::execution::bulk_then_execute(exec_,
                 hpx::annotated_function(HPX_FORWARD(F, f), annotation_), shape,
                 HPX_FORWARD(Future, predecessor), HPX_FORWARD(Ts, ts)...);
+        }
+
+        // Dependent bulk interface (only if the wrapped executor has it,
+        // otherwise the customization points fall back to bulk_sync_execute)
+        template <typename F, typename Graph, typename... Ts>
+            requires(hpx::parallel::execution::detail::
+                    has_bulk_sync_execute_dependent_member<
+                        std::decay_t<BaseExecutor> const&, F, Graph, Ts...>)
+        void bulk_sync_execute_dependent(
+            F&& f, Graph const& graph, Ts&&... ts) const
+        {
+            hpx::parallel::execution::bulk_sync_execute_dependent(exec_,
+                hpx::annotated_function(HPX_FORWARD(F, f), annotation_), graph,
+                HPX_FORWARD(Ts, ts)...);
+        }
+
+        template <typename F, typename Graph, typename... Ts>
+            requires(hpx::parallel::execution::detail::
+                    has_bulk_async_execute_dependent_member<
+                        std::decay_t<BaseExecutor> const&, F, Graph, Ts...>)
+        decltype(auto) bulk_async_execute_dependent(
+            F&& f, Graph const& graph, Ts&&... ts) const
+        {
+            return hpx::parallel::execution::bulk_async_execute_dependent(exec_,
+                hpx::annotated_function(HPX_FORWARD(F, f), annotation_), graph,
+                HPX_FORWARD(Ts, ts)...);
         }
 
     private:
