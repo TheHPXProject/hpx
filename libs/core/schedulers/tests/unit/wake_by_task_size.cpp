@@ -187,9 +187,16 @@ void test_resumed_while_busy(std::size_t const num_tasks)
 template <typename Annotate>
 void run_on_busy_worker(std::size_t const num_tasks, Annotate&& annotate)
 {
+    // the calling worker and the target stay busy, so a third worker has to
+    // run the tasks
+    std::size_t const num_workers = hpx::get_os_thread_count();
+    if (num_workers < 3)
+    {
+        return;
+    }
+
     let_workers_sleep();
 
-    std::size_t const num_workers = hpx::get_os_thread_count();
     std::size_t const target = (hpx::get_worker_thread_num() + 1) % num_workers;
 
     struct state
