@@ -36,16 +36,20 @@
 // Each rule names the setting that controls it, with its default in
 // parentheses.
 //
-// Two sets of rules decide the same way for the threads both apply them to:
-// fixed_scheduling_rules, used by the local priority queue scheduler, has the
-// defaults of the settings of rules 1 to 4 and 8 and of the pauses of rule 7
-// built in, and scheduling_policy, used by the local-priority-tuned-fifo
+// Two sets of rules: fixed_scheduling_rules, used by the local priority queue
+// scheduler, has the settings of rules 1 to 4 and 8 and the pauses of rule 7
+// built in (rule 1 for nano and small threads, rule 2 always waking only the
+// target), and scheduling_policy, used by the local-priority-tuned-fifo
 // scheduler, reads them where it decides from tunable settings (see
 // scheduler_tuning_parameters), which a tuner may change while the scheduler
 // runs. Only that scheduler reads these settings from the configuration (see
-// scheduling_policy_init_parameters), and only that one applies rules 1 to 4
-// to unsized threads (rule 1a) and to threads made pending again (rule 1b).
-// A setting is either per worker, or holds for the whole pool.
+// scheduling_policy_init_parameters); its defaults apply rules 1 to 4 to
+// threads of every size, to unsized threads (rule 1a) and to threads made
+// pending again (rule 1b), and let rule 2 wake another worker for threads
+// larger than small. With hpx.scheduler_policy.wake_one_max_size=small,
+// wake_one_unsized=0 and wake_target_only_max_size=large it decides as the
+// local priority queue scheduler does for new threads. A setting is either
+// per worker, or holds for the whole pool.
 //
 // New threads (wakes_one_for, wake_for_small)
 //
@@ -56,7 +60,8 @@
 //    1. A new thread up to a given size wakes up at most one worker. Larger
 //       threads wake up workers as before, and rules 2 to 4 don't apply to
 //       them. The size unknown turns these rules off.
-//       hpx.scheduler_policy.wake_one_max_size (small), pool
+//       hpx.scheduler_policy.wake_one_max_size (large; small in the local
+//       priority queue scheduler), pool
 //
 //    1a. Unsized threads are handled as those up to that size. Otherwise
 //       they wake up workers as before. Only the local-priority-tuned-fifo
@@ -70,8 +75,13 @@
 //       scheduler_base::schedule_thread_and_wake). Rule 1a applies to it.
 //
 //    2. A thread queued for another worker wakes up only that one, and only
-//       if it sleeps: if it is awake, it will find the thread.
+//       if it sleeps: if it is awake, it will find the thread. A thread
+//       larger than a given size wakes up one other sleeping worker instead
+//       if the target is awake: the target may be busy for a while, and the
+//       thread is worth stealing (the local-priority-tuned-fifo scheduler
+//       only).
 //       hpx.scheduler_policy.wake_target_only (1), pool
+//       hpx.scheduler_policy.wake_target_only_max_size (small), pool
 //
 //    A worker runs the threads it queued for itself once it is done with its
 //    current one, which may take long. So it wakes up one sleeping worker if
@@ -136,7 +146,11 @@ namespace hpx::threads::policies {
         one = 2,
 
         /// as for threads of other sizes (scheduler_base::do_some_work)
-        all = 3
+        all = 3,
+
+        /// wake up the worker the thread was queued for if that one sleeps,
+        /// otherwise one other sleeping worker
+        target_or_one = 4
     };
 
     /// What an idle worker does for one backoff period (see
@@ -168,13 +182,17 @@ namespace hpx::threads::policies {
     HPX_CXX_CORE_EXPORT struct scheduling_policy_init_parameters
     {
         // rule 1 (hpx.scheduler_policy.wake_one_max_size)
-        threads::task_size wake_one_max_size_ = threads::task_size::small_;
+        threads::task_size wake_one_max_size_ = threads::task_size::large;
 
         // rule 1a (hpx.scheduler_policy.wake_one_unsized)
         bool wake_one_unsized_ = true;
 
         // rule 2 (hpx.scheduler_policy.wake_target_only)
         bool wake_target_only_ = true;
+
+        // rule 2 (hpx.scheduler_policy.wake_target_only_max_size)
+        threads::task_size wake_target_only_max_size_ =
+            threads::task_size::small_;
 
         // rule 3 (hpx.scheduler_policy.wake_if_nobody_spins)
         bool wake_if_nobody_spins_ = true;
@@ -221,7 +239,7 @@ namespace hpx::threads::policies {
         [[nodiscard]] wake_action wake_for_small(
             thread_queue_init_parameters const&, std::size_t const target,
             std::size_t const caller, thread_priority const priority,
-            bool const placed_by_caller,
+            threads::task_size, bool const placed_by_caller,
             HasSpinningWorker&& has_spinning_worker) const
         {
             if (priority != thread_priority::normal &&
@@ -295,7 +313,8 @@ namespace hpx::threads::policies {
         [[nodiscard]] wake_action wake_for_small(
             scheduler_tuning_parameters const& parameters,
             std::size_t const target, std::size_t const caller,
-            thread_priority const priority, bool const placed_by_caller,
+            thread_priority const priority, threads::task_size const size,
+            bool const placed_by_caller,
             HasSpinningWorker&& has_spinning_worker) const
         {
             // threads with a priority wake up workers as before
@@ -307,12 +326,24 @@ namespace hpx::threads::policies {
 
             // rule 2: a thread queued for another worker wakes up only that
             // one, if it sleeps; it has nothing else to do
-            // (hpx.scheduler_policy.wake_target_only)
+            // (hpx.scheduler_policy.wake_target_only). A thread larger than
+            // hpx.scheduler_policy.wake_target_only_max_size wakes up one
+            // other sleeping worker if the target is awake: the target may be
+            // busy for a while, and the thread is worth stealing.
             if (target != caller)
             {
-                return parameters.get<std::uint32_t>(wake_target_only_) != 0 ?
-                    wake_action::target_if_sleeping :
-                    wake_action::all;
+                if (parameters.get<std::uint32_t>(wake_target_only_) == 0)
+                {
+                    return wake_action::all;
+                }
+
+                HPX_ASSERT(wake_target_only_max_size_ !=
+                    scheduler_tuning_parameters::npos);
+                return static_cast<std::uint32_t>(size) >
+                        parameters.get<std::uint32_t>(
+                            wake_target_only_max_size_) ?
+                    wake_action::target_or_one :
+                    wake_action::target_if_sleeping;
             }
 
             // The calling worker runs the threads it queued for itself once
@@ -475,6 +506,8 @@ namespace hpx::threads::policies {
     private:
         std::size_t wake_one_max_size_ = scheduler_tuning_parameters::npos;
         std::size_t wake_target_only_ = scheduler_tuning_parameters::npos;
+        std::size_t wake_target_only_max_size_ =
+            scheduler_tuning_parameters::npos;
         std::size_t wake_if_nobody_spins_ = scheduler_tuning_parameters::npos;
         std::size_t wake_one_unless_placed_by_caller_ =
             scheduler_tuning_parameters::npos;
@@ -597,6 +630,9 @@ namespace hpx::threads::policies {
                 counters_.add(worker, scheduler_counter::wake_none);
                 break;
             case wake_action::target_if_sleeping:
+                [[fallthrough]];
+            case wake_action::target_or_one:
+                // both are rule 2's decision
                 counters_.add(
                     worker, scheduler_counter::wake_target_if_sleeping);
                 break;
@@ -918,11 +954,11 @@ namespace hpx::threads::policies {
         [[nodiscard]] wake_action wake_for_small(
             thread_queue_init_parameters const&, std::size_t const target,
             std::size_t const caller, thread_priority const priority,
-            bool const placed_by_caller,
+            threads::task_size const size, bool const placed_by_caller,
             HasSpinningWorker&& has_spinning_worker) const
         {
             return policy_.wake_for_small(parameters_, target, caller, priority,
-                placed_by_caller,
+                size, placed_by_caller,
                 HPX_FORWARD(HasSpinningWorker, has_spinning_worker));
         }
 

@@ -30,11 +30,13 @@
 #include <hpx/iostream/operations.hpp>
 #include <hpx/iostream/pipeline.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <ios>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::iostream {
 

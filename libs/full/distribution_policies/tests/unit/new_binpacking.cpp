@@ -10,10 +10,15 @@
 #include <hpx/include/actions.hpp>
 #include <hpx/include/components.hpp>
 #include <hpx/include/runtime.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -164,27 +169,136 @@ void test_binpacking_single()
     }
 }
 
-void test_binpacking_async_lifetime()
+void test_binpacking_empty_counter()
 {
     auto const localities = hpx::find_all_localities();
     if (localities.size() < 2)
         return;
 
-    // Each temporary policy is destroyed before we wait for its result.
-    auto single = hpx::new_<test_server>(hpx::binpacked(localities));
-    HPX_TEST(bool(single.get()));
+    try
+    {
+        hpx::new_<test_server>(hpx::binpacked(localities, "")).get();
+        HPX_TEST(false);
+    }
+    catch (hpx::exception const& e)
+    {
+        HPX_TEST(e.get_error() == hpx::error::bad_parameter);
+    }
+}
 
-    auto bulk = hpx::new_<test_server[]>(hpx::binpacked(localities), 2);
-    HPX_TEST_EQ(bulk.get().size(), std::size_t{2});
+struct lifetime_test_policy : hpx::binpacking_distribution_policy
+{
+    using base_type = hpx::binpacking_distribution_policy;
+    using weak_localities = std::weak_ptr<std::vector<hpx::id_type> const>;
+
+    lifetime_test_policy(
+        std::vector<hpx::id_type> const& localities, weak_localities& owner)
+      : base_type(localities, hpx::components::default_binpacking_counter_name)
+    {
+        owner = localities_;
+    }
+
+    using base_type::bulk_create_from_counters;
+    using base_type::create_from_counters;
+};
+
+void test_binpacking_async_lifetime()
+{
+    auto localities = hpx::find_all_localities();
+    if (localities.size() < 2)
+        return;
+    localities.resize(2);
+
+    lifetime_test_policy::weak_localities owner;
+    hpx::promise<std::vector<std::uint64_t>> single_counts;
+    auto single =
+        lifetime_test_policy(localities, owner)
+            .create_from_counters<test_server>(single_counts.get_future());
+
+    // The temporary is gone, but its locality list must survive the wait.
+    HPX_TEST(!owner.expired());
+    HPX_TEST(!single.is_ready());
+    single_counts.set_value(std::vector<std::uint64_t>{1, 0});
+    HPX_TEST_EQ(hpx::async<call_action>(single.get()).get(), localities[1]);
+
+    hpx::promise<std::vector<std::uint64_t>> bulk_counts;
+    auto bulk = lifetime_test_policy(localities, owner)
+                    .bulk_create_from_counters<false, test_server>(
+                        bulk_counts.get_future(), 2);
+
+    HPX_TEST(!owner.expired());
+    HPX_TEST(!bulk.is_ready());
+    bulk_counts.set_value(std::vector<std::uint64_t>{0, 0});
+    auto const created = bulk.get();
+    HPX_TEST_EQ(created.size(), localities.size());
+    for (auto const& [locality, ids] : created)
+    {
+        HPX_TEST_EQ(ids.size(), std::size_t{1});
+        for (auto const& id : ids)
+        {
+            HPX_TEST_EQ(hpx::async<call_action>(id).get(), locality);
+        }
+    }
+
+    using result_type =
+        hpx::binpacking_distribution_policy::bulk_locality_result;
+    std::array<hpx::promise<std::vector<hpx::id_type>>, 2> pending;
+    hpx::future<std::vector<result_type>> collected;
+    {
+        auto shared =
+            std::make_shared<std::vector<hpx::id_type> const>(localities);
+        owner = shared;
+        hpx::components::detail::create_bulk_helper<false, test_server> helper(
+            std::move(shared));
+        collected = helper.call(
+            hpx::make_ready_future(std::vector<std::uint64_t>{0, 0}), 2,
+            [&](hpx::id_type const& locality, std::size_t count) {
+                HPX_TEST_EQ(count, std::size_t{1});
+                return pending[locality == localities[0] ? 0 : 1].get_future();
+            });
+    }
+
+    // The helper is gone and neither locality's result has been delivered.
+    HPX_TEST(!owner.expired());
+    HPX_TEST(!collected.is_ready());
+    pending[0].set_value(std::vector<hpx::id_type>{localities[0]});
+    pending[1].set_value(std::vector<hpx::id_type>{localities[1]});
+    std::vector<result_type> const expected{
+        {localities[0], {localities[0]}}, {localities[1], {localities[1]}}};
+    HPX_TEST(collected.get() == expected);
+}
+
+void test_binpacking_serialization()
+{
+    auto const localities = hpx::find_all_localities();
+    std::vector<char> buffer;
+    {
+        hpx::serialization::output_archive out(buffer);
+        out << hpx::binpacked(localities, "/test/counter");
+        out << hpx::binpacked;
+    }
+
+    hpx::serialization::input_archive in(buffer);
+    hpx::binpacking_distribution_policy restored;
+    in >> restored;
+    HPX_TEST_EQ(restored.get_num_localities(), localities.size());
+    HPX_TEST_EQ(restored.get_counter_name(), "/test/counter");
+    in >> restored;
+    HPX_TEST_EQ(restored.get_num_localities(), std::size_t{0});
+    HPX_TEST_EQ(restored.get_counter_name(),
+        hpx::components::default_binpacking_counter_name);
 }
 
 int main()
 {
+    test_binpacking_empty_counter();
+
     std::vector<hpx::id_type> ids = test_binpacking_multiple();
     (void) ids;
 
     test_binpacking_single();
     test_binpacking_async_lifetime();
+    test_binpacking_serialization();
 
     return hpx::util::report_errors();
 }

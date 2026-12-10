@@ -14,6 +14,7 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/merge.hpp>
+#include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
@@ -93,12 +94,9 @@ namespace hpx::parallel::detail {
             hpx::traits::is_contiguous_iterator_v<Iter1> &&
             hpx::traits::is_contiguous_iterator_v<Iter2> &&
             hpx::traits::is_contiguous_iterator_v<OutIter> &&
-            !std::is_volatile_v<
-                std::remove_reference_t<std::iter_reference_t<Iter1>>> &&
-            !std::is_volatile_v<
-                std::remove_reference_t<std::iter_reference_t<Iter2>>> &&
-            !std::is_volatile_v<
-                std::remove_reference_t<std::iter_reference_t<OutIter>>>)
+            util::detail::iterator_datapar_compatible_v<Iter1> &&
+            util::detail::iterator_datapar_compatible_v<Iter2> &&
+            util::detail::iterator_datapar_compatible_v<OutIter>)
         {
             using T = std::iter_value_t<Iter1>;
             if constexpr (std::is_same_v<T, std::iter_value_t<Iter2>> &&

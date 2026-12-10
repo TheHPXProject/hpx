@@ -375,9 +375,10 @@ The |hpx| configuration section
        ``hpx.fast_idle_cap_time``), so that it keeps looking for work for
        some milliseconds before it sleeps, depending on the machine and the
        size of the pool; a scale makes it sleep sooner. Values are limited
-       to ``0`` to ``8``; the ``adaptive-spin`` tuner starts at ``1`` where
-       the value is ``0`` and chooses among ``0.125`` to ``8`` for each
-       worker thread (its performance counter,
+       to ``0`` to ``8``. With ``hpx.scheduler_tuner.tune_rounds_scale=1``
+       the ``adaptive-spin`` tuner starts at ``1`` where the value is ``0``
+       and chooses among ``0.125`` to ``8`` for each worker thread; without
+       it the tuner leaves the value as configured (its performance counter,
        ``/scheduler/tuning/setting/idle-backoff-rounds-scale``, rounds the
        value to an integer). The other schedulers use ``0``. It has no effect
        in normal mode. This setting is applicable only if
@@ -640,16 +641,21 @@ These settings are used by the ``local-priority-tuned-fifo`` scheduler only (see
 ``hpx.idle_backoff_spin_round_pauses``, ``hpx.idle_backoff_rounds_scale`` and
 ``hpx.fast_idle_cap_time`` they are the tunable settings of its
 rules, which its tuner (``hpx.scheduler_tuner``) may change while it runs. At
-their defaults the scheduler decides like the local priority scheduler (see
-:ref:`thread_scheduler_wake_up`). Their current values are performance counters
+their defaults the scheduler applies its wake rules to threads of every size,
+also to unsized ones and to threads made pending again (see
+:ref:`thread_scheduler_wake_up`); with ``wake_one_max_size = small``,
+``wake_one_unsized = 0`` and ``wake_target_only_max_size = large`` it decides
+like the local priority scheduler for new threads. Their current values are
+performance counters
 (see :ref:`scheduler_tuning_setting_performance_counters`).
 
 .. code-block:: ini
 
    [hpx.scheduler_policy]
-   wake_one_max_size = ${HPX_SCHEDULER_POLICY_WAKE_ONE_MAX_SIZE:small}
+   wake_one_max_size = ${HPX_SCHEDULER_POLICY_WAKE_ONE_MAX_SIZE:large}
    wake_one_unsized = ${HPX_SCHEDULER_POLICY_WAKE_ONE_UNSIZED:1}
    wake_target_only = ${HPX_SCHEDULER_POLICY_WAKE_TARGET_ONLY:1}
+   wake_target_only_max_size = ${HPX_SCHEDULER_POLICY_WAKE_TARGET_ONLY_MAX_SIZE:small}
    wake_if_nobody_spins = ${HPX_SCHEDULER_POLICY_WAKE_IF_NOBODY_SPINS:1}
    wake_one_unless_placed_by_caller = ${HPX_SCHEDULER_POLICY_WAKE_ONE_UNLESS_PLACED_BY_CALLER:1}
    free_pass_after_wake = ${HPX_SCHEDULER_POLICY_FREE_PASS_AFTER_WAKE:1}
@@ -664,6 +670,7 @@ their defaults the scheduler decides like the local priority scheduler (see
      * New threads up to this size (``nano``, ``small``, ``medium`` or
        ``large``, see :ref:`task_sizes`) wake up at most one sleeping worker
        thread; larger threads wake up the sleeping worker threads as before.
+       The default, ``large``, applies the rules to threads of every size.
        ``unknown`` turns this off, also for unsized threads. The tuner may
        change it (in its ``attach`` or ``update``) while the scheduler runs; a
        thread created at the same time may still be handled with the previous
@@ -675,10 +682,20 @@ their defaults the scheduler decides like the local priority scheduler (see
      * If ``1`` (the default), unsized threads are handled as those up to
        ``hpx.scheduler_policy.wake_one_max_size``; if ``0``, they wake up the
        sleeping worker threads as before. Read when the scheduler is created;
-       a tuner can't change it.
+       a tuner can't change it. With ``hpx.scheduler_tuner=adaptive-spin``
+       keep it at ``1``: that tuner lets idle worker threads sleep at once,
+       and with ``0`` every unsized thread restarts the backoff of all of
+       them, which made a fine-grained distributed program about 45% slower
+       at 64 worker threads per locality.
    * * ``hpx.scheduler_policy.wake_target_only``
      * If ``1``, such a thread placed on another worker thread wakes up only
        that worker thread, and only if it sleeps.
+   * * ``hpx.scheduler_policy.wake_target_only_max_size``
+     * If ``wake_target_only`` is ``1``, it holds for such threads up to this
+       size (names as for ``wake_one_max_size``, default ``small``). A larger
+       one placed on another worker thread that is awake wakes up one other
+       sleeping worker thread instead, which may steal it: the worker thread
+       it was placed on may be busy for a while. ``large`` turns this off.
    * * ``hpx.scheduler_policy.wake_if_nobody_spins``
      * If ``1``, a worker thread that places such a thread on itself wakes up
        a sleeping worker thread when no idle worker thread spins.
@@ -710,6 +727,7 @@ defaults here, they are set with a ``!`` after the key, for instance
    wake_cost = ${HPX_SCHEDULER_TUNER_WAKE_COST}
    spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:0.25}
    max_age = ${HPX_SCHEDULER_TUNER_MAX_AGE:0}
+   tune_rounds_scale = ${HPX_SCHEDULER_TUNER_TUNE_ROUNDS_SCALE:0}
 
 .. _ini_hpx_scheduler_tuner:
 
@@ -762,21 +780,36 @@ defaults here, they are set with a ``!`` after the key, for instance
        later, for a worker thread that has 16 new idle periods within that
        time; a longer time lets more worker threads get there, but doesn't
        guarantee it. The default is ``0``: halved at every update.
+   * * ``hpx.scheduler_tuner.tune_rounds_scale``
+     * ``adaptive-spin``: if ``1``, the tuner also chooses
+       ``hpx.idle_backoff_rounds_scale`` for each worker thread in fast idle
+       mode, starting at ``1`` where it is ``0``. On a mostly idle pool that
+       saves more CPU time (on a 32-core machine 91% of ``static``'s against
+       61% without it), but the shorter scheduling loop iterations send the
+       idle worker threads through the backoff steps, where they steal more
+       and may sleep at once, which made a fine-grained distributed program
+       11% slower at 64 worker threads per locality. The default is ``0``:
+       the tuner leaves the scale as configured and chooses the spin time
+       only.
 
 The ``adaptive-spin`` tuner chooses, for each worker thread, how many of its
 backoff steps (of 1, 2, 4, ... microseconds) it spins through before it
-sleeps and, in fast idle mode, how many empty scheduling loop iterations it
-runs before each step (``hpx.idle_backoff_rounds_scale``). Every period it adds
+sleeps and, in fast idle mode with ``hpx.scheduler_tuner.tune_rounds_scale``,
+how many empty scheduling loop iterations it runs before each step
+(``hpx.idle_backoff_rounds_scale``). Every period it adds
 the new counts of ``spin_found_work_<step>``, ``woken_up_<step>``,
 ``sentinel_found_work_<step>`` and ``rounds_found_work_<step>`` (see below),
 the idle periods that ended in each step or in the iterations before it, to
 its halved earlier ones, and picks the setting with the lowest expected cost.
 It walks the time line of an idle worker thread up to where each period ended:
-the time it is awake (in the iterations before a step and in the steps it
-spins through) costs ``spin_weight`` per microsecond, and every step it sleeps
-in costs ``wake_cost``, whether a notification or the end of the step ends
-the sleep. Of settings that cost the same, it picks the one with the fewest
-iterations, as these read the queues of every other worker thread. It changes
+the time it is awake in the steps it spins through costs ``spin_weight`` per
+microsecond, and every step it sleeps in costs ``wake_cost``, whether a
+notification or the end of the step ends the sleep. The iterations before a
+step are part of that time only with
+``hpx.scheduler_tuner.tune_rounds_scale=1`` in fast idle mode; then, of
+settings that cost the same, it picks the one with the fewest iterations, as
+these read the queues of every other worker thread. Otherwise they are left
+out, as in normal mode. It changes
 the settings of a worker thread only after it has seen at least 16 idle
 periods of it, and only to a setting that is cheaper by more than a
 twentieth, so that noise doesn't make it flip. It spins for at most 10 steps
@@ -1105,6 +1138,7 @@ defaults compiled into |hpx|.
    min_iteration_time_ps = ${HPX_TASK_SIZE_CHUNK_SIZE_MIN_ITERATION_TIME_PS}
    core_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CORE_COST_NS}
    start_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_START_COST_NS}
+   continuation_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CONTINUATION_COST_NS}
 
 .. _ini_hpx_task_size_chunk_size:
 
@@ -1182,6 +1216,22 @@ defaults compiled into |hpx|.
        costs it (waking the workers, starting the parallel region), in
        nanoseconds, up to ``1000000``. A loop whose run time on one core is
        shorter runs on the calling thread. Empty by default: no such limit.
+   * * ``hpx.task_size_chunk_size.continuation_cost_ns``
+     * The value of this property defines what a task that waits for another
+       one costs beyond its work, in nanoseconds, up to ``1000000``: the time
+       from the other task finishing to this one running on a worker that
+       is idle until then (waking the worker, scheduling the task). An
+       algorithm that runs a chain of such tasks (each started by the
+       previous one) compares the chain's length times this cost with the
+       time it saves by running the tasks on more than one core. It is
+       returned by ``get_chunking_costs`` as ``continuation_cost``. Empty or
+       ``0`` by default, which stands for the defaults compiled into |hpx|,
+       measured on Linux: ``3800`` for ``parallel_executor``, which wakes
+       another worker for a continuation, and ``350`` for the fork-join
+       executors, which run it on the thread that finished the task before
+       it, and for other executors; ``hpx_tune`` measures the value of a machine (see
+       :ref:`hpx_tune_chunk`). A ``0`` in the entries of an executor below
+       stands for the more general value as well.
    * * ``hpx.task_size_chunk_size.<executor>.min_chunk_time_us``
      * The value of this property defines the minimal run time of a chunk, in
        microseconds, for the loops of one executor, in place of
@@ -1197,23 +1247,28 @@ defaults compiled into |hpx|.
        microseconds, for the loops of one executor that runs on ``<pool size>``
        worker threads, in place of the entry above. Not set by default.
    * * ``hpx.task_size_chunk_size.<executor>.core_cost_ns``,
-       ``hpx.task_size_chunk_size.<executor>.start_cost_ns``
-     * The values of these properties define the cost of a core and the cost
-       of starting the cores, in nanoseconds, for the loops of one executor
-       (with the names of ``<executor>.min_chunk_time_us``), in place of
-       ``hpx.task_size_chunk_size.core_cost_ns`` and
-       ``hpx.task_size_chunk_size.start_cost_ns``. Both depend on the
+       ``hpx.task_size_chunk_size.<executor>.start_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.continuation_cost_ns``
+     * The values of these properties define the cost of a core, the cost
+       of starting the cores and the cost of a continuation, in
+       nanoseconds, for one executor (with the names of
+       ``<executor>.min_chunk_time_us``), in place of
+       ``hpx.task_size_chunk_size.core_cost_ns``,
+       ``hpx.task_size_chunk_size.start_cost_ns`` and
+       ``hpx.task_size_chunk_size.continuation_cost_ns``. They depend on the
        executor, the number of its worker threads and the operating system;
        ``hpx_tune`` measures them (see :ref:`hpx_tune_chunk`). Not set by
        default.
    * * ``hpx.task_size_chunk_size.<executor>.<pool size>.core_cost_ns``,
-       ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``
+       ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.<pool size>.continuation_cost_ns``
      * The values of these properties define the same costs for one executor
        that runs on ``<pool size>`` worker threads, in place of the entries
        above. Not set by default.
    * * ``hpx.task_size_chunk_size.<executor>.<composition>.min_chunk_time_us``,
        ``hpx.task_size_chunk_size.<executor>.<composition>.core_cost_ns``,
-       ``hpx.task_size_chunk_size.<executor>.<composition>.start_cost_ns``
+       ``hpx.task_size_chunk_size.<executor>.<composition>.start_cost_ns``,
+       ``hpx.task_size_chunk_size.<executor>.<composition>.continuation_cost_ns``
      * The values of these properties define the same values for one
        executor whose worker threads run on cores of the given kinds, for
        processors with cores of more than one kind (for instance

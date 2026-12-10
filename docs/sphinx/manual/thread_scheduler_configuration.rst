@@ -260,8 +260,10 @@ worker threads of a program with short gaps between its tasks awake. With the
 (0 by default: no scale) can tie the iterations to the steps instead: they
 then last about as long as the step itself (2\ :sup:`n` microseconds, at most
 ``hpx.max_idle_backoff_time``) times the scale, and at most as many as without
-it, so that an idle worker sleeps within about a millisecond. Its tuner may
-change the scale for each worker thread (see :ref:`ini_hpx_scheduler_tuner`).
+it, so that an idle worker sleeps within about a millisecond. The
+``adaptive-spin`` tuner changes the scale for each worker thread if
+``hpx.scheduler_tuner.tune_rounds_scale`` is ``1`` (see
+:ref:`ini_hpx_scheduler_tuner`).
 The other schedulers use no scale. Each worker thread measures how many
 iterations it runs per microsecond over each run of them between two steps
 (one clock read before and one after each step, none in between) and turns
@@ -339,13 +341,20 @@ task is usually done before a sleeping worker thread has woken up, so:
   one sleeping worker thread, since its creator may wait for it without
   yielding.
 
-The ``local-priority-tuned-fifo`` scheduler applies the same rules to unsized
-tasks (``hpx.scheduler_policy.wake_one_unsized``, on by default) and to threads
-made pending again, for instance when the future a thread waited for becomes
-ready, by their size. With the other schedulers, an unsized task and a thread
-made pending again restart the backoff of all idle worker threads and wake up
-the sleeping ones as described above. With many idle worker threads that
-restart is costly: it keeps them looking for work instead of backing off.
+The ``local-priority-tuned-fifo`` scheduler applies the same rules by default
+to medium and large tasks (``hpx.scheduler_policy.wake_one_max_size``), to
+unsized tasks (``hpx.scheduler_policy.wake_one_unsized``) and to threads made
+pending again, for instance when the future a thread waited for becomes
+ready, by their size. A medium or large task of normal priority placed on
+another worker thread that is awake wakes up one other sleeping worker thread,
+which may steal it, since the worker thread it was placed on may be busy for a
+while (``hpx.scheduler_policy.wake_target_only_max_size``). As for the smaller
+tasks, a task with a priority other than normal wakes up the sleeping worker
+threads as described above. With the other
+schedulers, a medium, large or unsized task and a thread made pending again
+restart the backoff of all idle worker threads and wake up the sleeping ones as
+described above. With many idle worker threads that restart is costly: it
+keeps them looking for work instead of backing off.
 
 A worker thread that goes to sleep and new work created at the same time can
 miss each other; the worker thread then sleeps until its backoff period ends

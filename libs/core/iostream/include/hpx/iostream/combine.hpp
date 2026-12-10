@@ -18,9 +18,11 @@
 #include <hpx/iostream/operations.hpp>
 #include <hpx/iostream/traits.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ios>
 #include <locale>
 #include <type_traits>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

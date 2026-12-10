@@ -304,9 +304,11 @@ namespace hpx::util {
             // policy (see hpx::threads::policies::scheduling_policy)
             "[hpx.scheduler_policy]",
             "wake_one_max_size = "
-            "${HPX_SCHEDULER_POLICY_WAKE_ONE_MAX_SIZE:small}",
+            "${HPX_SCHEDULER_POLICY_WAKE_ONE_MAX_SIZE:large}",
             "wake_one_unsized = ${HPX_SCHEDULER_POLICY_WAKE_ONE_UNSIZED:1}",
             "wake_target_only = ${HPX_SCHEDULER_POLICY_WAKE_TARGET_ONLY:1}",
+            "wake_target_only_max_size = "
+            "${HPX_SCHEDULER_POLICY_WAKE_TARGET_ONLY_MAX_SIZE:small}",
             "wake_if_nobody_spins = "
             "${HPX_SCHEDULER_POLICY_WAKE_IF_NOBODY_SPINS:1}",
             "wake_one_unless_placed_by_caller = "
@@ -339,6 +341,7 @@ namespace hpx::util {
             "spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT)) "}",
             "max_age = ${HPX_SCHEDULER_TUNER_MAX_AGE:0}",
+            "tune_rounds_scale = ${HPX_SCHEDULER_TUNER_TUNE_ROUNDS_SCALE:0}",
 
             // the startup check of the fingerprint of tuned settings (see
             // hpx_tune), registered so that --hpx:ini can turn it off
@@ -411,6 +414,8 @@ namespace hpx::util {
             "${HPX_TASK_SIZE_CHUNK_SIZE_MIN_ITERATION_TIME_PS}",
             "core_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CORE_COST_NS}",
             "start_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_START_COST_NS}",
+            "continuation_cost_ns = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_CONTINUATION_COST_NS}",
 
             "[hpx.commandline]",
             // enable aliasing

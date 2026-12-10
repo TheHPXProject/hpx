@@ -18,7 +18,9 @@
 #include <hpx/iostream/categories.hpp>
 #include <hpx/iostream/positioning.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ios>
+#endif
 
 namespace hpx::iostream {
 

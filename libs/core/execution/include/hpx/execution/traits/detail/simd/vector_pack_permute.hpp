@@ -133,6 +133,36 @@ namespace hpx::parallel::traits {
         return hpx::datapar::experimental::blend_adjacent<Group>(lhs, rhs);
 #endif
     }
+
+    ///////////////////////////////////////////////////////////////////////
+    // the lanes of the lower halves of lhs and rhs, alternately: the
+    // emulation and SVE provide it (lower_half), std::experimental::simd
+    // builds it with vector_pack_generate
+#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
+    HPX_CXX_CORE_EXPORT inline constexpr bool vector_pack_interleave_is_fast =
+        false;
+#else
+    HPX_CXX_CORE_EXPORT inline constexpr bool vector_pack_interleave_is_fast =
+        true;
+#endif
+
+    HPX_CXX_CORE_EXPORT template <typename Vector>
+        requires(is_vector_pack_v<Vector>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_interleave_low(
+        Vector const& lhs, Vector const& rhs) noexcept
+    {
+#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
+        using value_type = typename Vector::value_type;
+        return vector_pack_generate<Vector>([&](auto i) -> value_type {
+            if constexpr (i % 2 == 0)
+                return lhs[i / 2];
+            else
+                return rhs[i / 2];
+        });
+#else
+        return hpx::datapar::experimental::lower_half(lhs, rhs);
+#endif
+    }
 }    // namespace hpx::parallel::traits
 
 #endif

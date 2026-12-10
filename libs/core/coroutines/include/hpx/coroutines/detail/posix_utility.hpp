@@ -48,14 +48,18 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdlib>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <stdexcept>
+#endif
 
 #if defined(_POSIX_MAPPED_FILES) && _POSIX_MAPPED_FILES > 0
 #include <errno.h>
 #include <sys/mman.h>
 #include <sys/param.h>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <stdexcept>
+#endif
 #endif
 
 /**

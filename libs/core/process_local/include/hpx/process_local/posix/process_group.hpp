@@ -11,7 +11,9 @@
 #if !defined(HPX_WINDOWS)
 #include <hpx/process_local/posix/initializers/initializer_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
+#endif
 
 #include <sys/types.h>
 

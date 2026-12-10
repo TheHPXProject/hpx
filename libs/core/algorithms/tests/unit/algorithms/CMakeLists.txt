@@ -72,6 +72,7 @@ set(tests
     for_loop_strided
     generate
     generaten
+    heap_operations
     is_heap
     is_heap_until
     iota

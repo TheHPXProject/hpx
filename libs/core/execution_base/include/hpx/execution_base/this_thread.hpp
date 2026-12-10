@@ -20,9 +20,12 @@
 #include <hpx/execution_base/detail/spinlock_deadlock_detection.hpp>
 #endif
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
+#endif
 
 namespace hpx::execution_base {
 

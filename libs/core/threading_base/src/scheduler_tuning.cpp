@@ -165,6 +165,19 @@ namespace hpx::threads::policies {
             return number;
         }
 
+        // 0 or 1
+        bool read_switch(std::string const& value, char const* entry)
+        {
+            if (value == "0")
+                return false;
+            if (value == "1")
+                return true;
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "adaptive_spin_tuner",
+                "invalid hpx.scheduler_tuner.{}: {} (expected 0 or 1)", entry,
+                value);
+        }
+
         // a whole number of milliseconds of at least 0
         std::chrono::milliseconds read_max_age(std::string const& value)
         {
@@ -192,6 +205,8 @@ namespace hpx::threads::policies {
         //                adaptive_spin_tuner::default_spin_weight)
         //   max_age      ms a worker collects new idle periods at most before
         //                its counts are halved (0: halved at every update)
+        //   tune_rounds_scale  1 to choose hpx.idle_backoff_rounds_scale too
+        //                (0: leave it as configured)
         std::unique_ptr<scheduler_tuner> make_adaptive_spin_tuner(
             scheduler_tuner_context const& context)
         {
@@ -201,7 +216,9 @@ namespace hpx::threads::policies {
                     context.get_entry("wake_cost", ""), "wake_cost", 0.0f),
                 read_non_negative(context.get_entry("spin_weight", ""),
                     "spin_weight", adaptive_spin_tuner::default_spin_weight),
-                read_max_age(context.get_entry("max_age", "0")));
+                read_max_age(context.get_entry("max_age", "0")),
+                read_switch(context.get_entry("tune_rounds_scale", "0"),
+                    "tune_rounds_scale"));
         }
 
         // The "null" tuner: an update every period that changes nothing
