@@ -14,6 +14,7 @@
 
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/assert.hpp>
+#include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/format.hpp>
@@ -281,7 +282,14 @@ namespace hpx::parcelset {
 
         bool run(bool blocking = true) override
         {
-            io_service_pool_.run(false);    // start pool
+            // start the pool and wait for all of its threads to have started
+            // (and to have called the thread start callbacks)
+            auto const p =
+                std::make_shared<util::barrier>(io_service_pool_.size() + 1);
+            if (io_service_pool_.run(false, p))
+            {
+                p->wait();
+            }
 
             bool const success = connection_handler().do_run();
 
