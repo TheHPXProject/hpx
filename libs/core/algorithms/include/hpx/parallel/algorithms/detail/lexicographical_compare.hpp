@@ -9,6 +9,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/loop.hpp>
 
@@ -72,9 +73,10 @@ namespace hpx::parallel::detail {
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_lexicographical_compare_t<ExPolicy>
+    inline constexpr sequential_lexicographical_compare_t<
+        policy_kind_t<ExPolicy>>
         sequential_lexicographical_compare =
-            sequential_lexicographical_compare_t<ExPolicy>{};
+            sequential_lexicographical_compare_t<policy_kind_t<ExPolicy>>{};
 #else
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter1,
         typename Sent1, typename InIter2, typename Sent2, typename Pred,
@@ -83,9 +85,9 @@ namespace hpx::parallel::detail {
         InIter1 first1, Sent1 last1, InIter2 first2, Sent2 last2, Pred&& pred,
         Proj1&& proj1, Proj2&& proj2)
     {
-        return sequential_lexicographical_compare_t<ExPolicy>{}(first1, last1,
-            first2, last2, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj1, proj1),
-            HPX_FORWARD(Proj2, proj2));
+        return sequential_lexicographical_compare_t<policy_kind_t<ExPolicy>>{}(
+            first1, last1, first2, last2, HPX_FORWARD(Pred, pred),
+            HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIterator,
@@ -94,9 +96,9 @@ namespace hpx::parallel::detail {
         std::size_t base_idx, ZipIterator it, std::size_t part_count,
         Token& tok, Pred&& pred, Proj1&& proj1, Proj2&& proj2)
     {
-        return sequential_lexicographical_compare_t<ExPolicy>{}(base_idx, it,
-            part_count, tok, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj1, proj1),
-            HPX_FORWARD(Proj2, proj2));
+        return sequential_lexicographical_compare_t<policy_kind_t<ExPolicy>>{}(
+            base_idx, it, part_count, tok, HPX_FORWARD(Pred, pred),
+            HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
     }
 #endif
 

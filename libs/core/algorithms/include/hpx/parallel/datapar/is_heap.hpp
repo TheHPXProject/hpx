@@ -1,4 +1,5 @@
 //  Copyright (c) 2026 Mohammad Izaan
+//  Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -13,7 +14,6 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/functional.hpp>
-#include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/is_heap.hpp>
@@ -22,367 +22,187 @@
 #include <hpx/parallel/util/cancellation_token.hpp>
 
 #include <cstddef>
-#include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
 
 namespace hpx::parallel::detail {
 
-    template <bool Known, typename Comp, typename Proj, typename Vector>
-    struct is_heap_datapar_compatible_impl : std::false_type
-    {
-    };
+    // the backends with a fast vector_pack_interleave_low (all but
+    // std::experimental::simd)
+    inline constexpr bool datapar_is_heap_backend =
+        traits::vector_pack_interleave_is_fast;
 
-    // The function object a wrapper (see hpx::traits::wrapped_function_traits)
-    // calls, through all wrappers. The kernel compares the packs with it
-    // instead of the wrapper: asking whether the wrapper takes packs
-    // instantiates its call operator, which fails to compile (instead of
-    // failing the requirement) when its return type is deduced, and a
-    // wrapper may take single elements only. (The kernel runs only for
-    // comparators known to compare with < or >, see is_heap_datapar_compatible
-    // below, whose wrappers compare as the function they wrap.)
-    template <typename F>
-    struct is_heap_innermost_function
-    {
-        using type = F;
+    ///////////////////////////////////////////////////////////////////////////
+    // The packs the kernel of is_heap and is_heap_until compares for ExPolicy
+    // (the policy itself for the vectorpack policies, to_simd(policy) for the
+    // others).
+    template <typename ExPolicy, typename T>
+    using datapar_is_heap_pack_t = traits::vector_pack_type_t<T,
+        hpx::execution::policy_traits<
+            datapar_kernel_policy_t<ExPolicy>>::num_lanes>;
 
-        // (the kernels use the result only within the call they pass f to)
-        static constexpr F const& get(F const& f) noexcept
+    // Whether the kernel runs for a call with ExPolicy on a range of Iter
+    // ordered by Comp (after Proj): comparators known to order the value
+    // type with < or > and identity projections (datapar_order_range),
+    // compared with hpx::parallel::detail::less or greater, on random access
+    // ranges, with packs of an even number of lanes (two children share a
+    // parent), where the backend doubles the parents with a shuffle
+    // (vector_pack_interleave_is_fast: without one, the kernel is slower
+    // than the scalar loop). The vectorpack policies take it wherever this
+    // holds, the others where the backend has fast pack operations
+    // (datapar_policy_takes_kernel_v).
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Comp, typename Proj>
+    constexpr bool datapar_is_heap_applies() noexcept
+    {
+        if constexpr (datapar_is_heap_backend &&
+            datapar_order_range<Iter, Comp, Proj>() &&
+            std::random_access_iterator<Iter>)
         {
-            // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
-            return f;
+            constexpr std::size_t size = traits::vector_pack_size_v<
+                datapar_is_heap_pack_t<ExPolicy, std::iter_value_t<Iter>>>;
+            if constexpr (size > 1 && size % 2 == 0)
+            {
+                return datapar_policy_takes_kernel_v<ExPolicy>;
+            }
         }
-    };
-
-    template <typename F>
-        requires(hpx::traits::wrapping_function<F>)
-    struct is_heap_innermost_function<F>
-    {
-        using inner =
-            is_heap_innermost_function<hpx::traits::wrapped_function_t<F>>;
-        using type = typename inner::type;
-
-        static constexpr type const& get(F const& f) noexcept
-        {
-            return inner::get(hpx::traits::unwrap_function(f));
-        }
-    };
-
-    template <typename Comp, typename Proj, typename Vector>
-    struct is_heap_datapar_compatible_impl<true, Comp, Proj, Vector>
-    {
-        static constexpr bool value = requires(
-            typename is_heap_innermost_function<std::decay_t<Comp>>::type const&
-                comp,
-            std::decay_t<Proj>& proj, Vector& v) {
-            requires(!std::is_convertible_v<
-                std::decay_t<decltype(HPX_INVOKE(
-                    comp, HPX_INVOKE(proj, v), HPX_INVOKE(proj, v)))>,
-                bool>);
-            hpx::parallel::traits::find_first_of(
-                HPX_INVOKE(comp, HPX_INVOKE(proj, v), HPX_INVOKE(proj, v)));
-        };
-    };
-
-    template <typename Comp, typename Proj, typename T>
-    inline constexpr bool is_heap_datapar_compatible_types_v =
-        datapar_order_v<Comp, T> != datapar_order::none &&
-        datapar_identity_v<Proj>;
-
-    template <typename Comp, typename Proj, typename T, typename Vector>
-    inline constexpr bool is_heap_datapar_compatible_impl_v =
-        is_heap_datapar_compatible_impl<
-            is_heap_datapar_compatible_types_v<Comp, Proj, T>, Comp, Proj,
-            Vector>::value;
-
-    HPX_CXX_CORE_EXPORT template <typename Comp, typename Proj, typename T,
-        typename Vector>
-    inline constexpr bool is_heap_datapar_compatible_v =
-        is_heap_datapar_compatible_impl_v<Comp, Proj, T, Vector>;
+        return false;
+    }
 
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct datapar_is_heap_until
     {
-        template <typename Iter, typename Sent, typename Comp, typename Proj>
-        static Iter call(Iter first, Sent last, Comp&& comp, Proj&& proj)
+        // The position of the first child in [it, it + count) that is ordered
+        // before its parent, or count. The element at it has the index
+        // base_idx + 1 in the range starting at first, so the parent of the
+        // element at it + i is first + (base_idx + i) / 2. stopped(i) is
+        // asked before each pack and each element after the first at it + i:
+        // where it gives true, find returns count without looking further.
+        template <typename Iter, typename Comp, typename Stopped>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static std::size_t find(Iter first,
+            std::size_t const base_idx, Iter it, std::size_t const count,
+            Comp& comp, Stopped&& stopped)
         {
-            using policy_t = std::decay_t<ExPolicy>;
-            constexpr std::size_t lanes =
-                hpx::execution::policy_traits<policy_t>::num_lanes;
-            using value_type = typename std::iterator_traits<Iter>::value_type;
+            using value_type = std::iter_value_t<Iter>;
+            using V = datapar_is_heap_pack_t<ExPolicy, value_type>;
+            constexpr std::size_t size = traits::vector_pack_size_v<V>;
 
-            constexpr bool can_vectorize_values =
-                is_vectorizable_value_type_v<value_type>;
+            std::size_t pos = 0;
 
-            if constexpr (!can_vectorize_values)
+            // the lanes of a pack start at an even index, so that the pairs
+            // of lanes holding the children of one parent are aligned
+            if ((base_idx & 1) != 0 && count != 0)
             {
-                using base_policy_type =
-                    decltype(hpx::execution::experimental::to_non_simd(
-                        std::declval<ExPolicy>()));
-                return sequential_is_heap_until<base_policy_type>(first, last,
-                    HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj));
-            }
-            else
-            {
-                using vector_type =
-                    traits::vector_pack_type_t<value_type, lanes>;
-                constexpr std::size_t num_lanes =
-                    traits::vector_pack_size_v<vector_type>;
-
-                constexpr bool can_vectorize = (num_lanes > 1) &&
-                    (num_lanes % 2 == 0) &&
-                    is_heap_datapar_compatible_v<Comp, Proj, value_type,
-                        vector_type>;
-
-                if constexpr (!can_vectorize)
+                if (HPX_INVOKE(comp, *(first + base_idx / 2), *it))
                 {
-                    using base_policy_type =
-                        decltype(hpx::execution::experimental::to_non_simd(
-                            std::declval<ExPolicy>()));
-                    return sequential_is_heap_until<base_policy_type>(first,
-                        last, HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj));
+                    return 0;
                 }
-                else
+                ++pos;
+            }
+
+            for (/* */; count - pos >= size; pos += size)
+            {
+                if (stopped(pos))
                 {
-                    constexpr bool has_subtraction_distance =
-                        (std::is_same_v<Iter, Sent> &&
-                            std::random_access_iterator<Iter>) ||
-                        std::sized_sentinel_for<Sent, Iter>;
+                    return count;
+                }
 
-                    if constexpr (!has_subtraction_distance)
-                    {
-                        using base_policy_type =
-                            decltype(hpx::execution::experimental::to_non_simd(
-                                std::declval<ExPolicy>()));
-                        return sequential_is_heap_until<base_policy_type>(first,
-                            last, HPX_FORWARD(Comp, comp),
-                            HPX_FORWARD(Proj, proj));
-                    }
-                    else
-                    {
-                        auto count = detail::distance(first, last);
-                        if (count <= 1)
-                        {
-                            std::advance(first, count);
-                            return first;
-                        }
+                // the parents of the pack's children: size / 2 elements,
+                // each twice (the parents of the following size / 2 children
+                // are loaded too, but not used)
+                Iter parent = first + (base_idx + pos) / 2;
+                Iter child = it + pos;
+                V const parents =
+                    traits::vector_pack_load<V, value_type>::unaligned(parent);
+                V const doubled =
+                    traits::vector_pack_interleave_low(parents, parents);
+                V const children =
+                    traits::vector_pack_load<V, value_type>::unaligned(child);
 
-                        Iter second = first + 1;
-                        --count;
-                        std::size_t base_idx = 0;
-                        Iter it = second;
-
-                        while (count >= static_cast<decltype(count)>(num_lanes))
-                        {
-                            // the parent of each lane (two lanes share one)
-                            Iter const parent_first = first + (base_idx / 2);
-                            auto const parent_vec =
-                                util::detail::make_vector_pack<vector_type,
-                                    value_type>([&](std::size_t e) {
-                                    return *(parent_first + e / 2);
-                                });
-
-                            auto child_vec =
-                                traits::vector_pack_load<vector_type,
-                                    value_type>::unaligned(it);
-
-                            auto mask =
-                                HPX_INVOKE(is_heap_innermost_function<
-                                               std::decay_t<Comp>>::get(comp),
-                                    parent_vec, child_vec);
-                            int const offset = traits::find_first_of(mask);
-
-                            if (offset != -1)
-                            {
-                                std::advance(it, offset);
-                                return it;
-                            }
-
-                            std::advance(it, num_lanes);
-                            base_idx += num_lanes;
-                            count -= num_lanes;
-                        }
-
-                        while (count != 0)
-                        {
-                            if (HPX_INVOKE(comp, *(first + base_idx / 2), *it))
-                            {
-                                return it;
-                            }
-
-                            ++it;
-                            ++base_idx;
-                            --count;
-                        }
-
-                        return it;
-                    }
+                auto const found = HPX_INVOKE(comp, doubled, children);
+                if (traits::any_of(found))
+                {
+                    return pos +
+                        static_cast<std::size_t>(traits::find_first_of(found));
                 }
             }
+
+            for (/* */; pos != count; ++pos)
+            {
+                if (stopped(pos))
+                {
+                    return count;
+                }
+
+                if (HPX_INVOKE(
+                        comp, *(first + (base_idx + pos) / 2), *(it + pos)))
+                {
+                    return pos;
+                }
+            }
+            return count;
         }
 
-        template <typename Iter, typename Token, typename Comp, typename Proj>
-        static void call(Iter first, std::size_t base_idx, Iter it,
-            std::size_t part_size, Token& tok, Comp&& comp, Proj&& proj)
+        template <typename Iter, typename Sent, typename Comp>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static Iter call(
+            Iter first, Sent last, Comp&& comp)
         {
-            using policy_t = std::decay_t<ExPolicy>;
-            constexpr std::size_t lanes =
-                hpx::execution::policy_traits<policy_t>::num_lanes;
-            using value_type = typename std::iterator_traits<Iter>::value_type;
-
-            constexpr bool can_vectorize_values =
-                is_vectorizable_value_type_v<value_type>;
-
-            if constexpr (!can_vectorize_values)
+            auto const count = static_cast<std::size_t>(
+                hpx::parallel::detail::distance(first, last));
+            if (count <= 1)
             {
-                using base_policy_type =
-                    decltype(hpx::execution::experimental::to_non_simd(
-                        std::declval<ExPolicy>()));
-                sequential_is_heap_until<base_policy_type>(first, base_idx, it,
-                    part_size, tok, HPX_FORWARD(Comp, comp),
-                    HPX_FORWARD(Proj, proj));
+                return first + count;
             }
-            else
-            {
-                using vector_type =
-                    traits::vector_pack_type_t<value_type, lanes>;
-                constexpr std::size_t num_lanes =
-                    traits::vector_pack_size_v<vector_type>;
 
-                constexpr bool can_vectorize = (num_lanes > 1) &&
-                    (num_lanes % 2 == 0) &&
-                    is_heap_datapar_compatible_v<Comp, Proj, value_type,
-                        vector_type>;
+            Iter const second = first + 1;
+            return second +
+                find(first, 0, second, count - 1, comp,
+                    [](std::size_t) { return false; });
+        }
 
-                if constexpr (!can_vectorize)
-                {
-                    using base_policy_type =
-                        decltype(hpx::execution::experimental::to_non_simd(
-                            std::declval<ExPolicy>()));
-                    sequential_is_heap_until<base_policy_type>(first, base_idx,
-                        it, part_size, tok, HPX_FORWARD(Comp, comp),
-                        HPX_FORWARD(Proj, proj));
-                }
-                else
-                {
-                    if ((base_idx & 1) != 0 && part_size != 0)
-                    {
-                        if (tok.was_cancelled(base_idx))
-                        {
-                            return;
-                        }
+        // the part of the parallel algorithm: cancels tok at the first child
+        // that is ordered before its parent, stops where an earlier one
+        // cancelled it
+        template <typename Iter, typename Token, typename Comp>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static void call(Iter first,
+            std::size_t base_idx, Iter it, std::size_t part_size, Token& tok,
+            Comp&& comp)
+        {
+            if (tok.was_cancelled(base_idx))
+                return;
 
-                        if (HPX_INVOKE(comp, *(first + base_idx / 2), *it))
-                        {
-                            tok.cancel(base_idx);
-                            return;
-                        }
-
-                        ++it;
-                        ++base_idx;
-                        --part_size;
-                    }
-
-                    while (part_size >= num_lanes)
-                    {
-                        if (tok.was_cancelled(base_idx))
-                        {
-                            return;
-                        }
-
-                        // the parent of each lane (two lanes share one)
-                        Iter const parent_first = first + (base_idx / 2);
-                        auto const parent_vec =
-                            util::detail::make_vector_pack<vector_type,
-                                value_type>([&](std::size_t e) {
-                                return *(parent_first + e / 2);
-                            });
-
-                        auto child_vec = traits::vector_pack_load<vector_type,
-                            value_type>::unaligned(it);
-
-                        auto mask = HPX_INVOKE(
-                            is_heap_innermost_function<std::decay_t<Comp>>::get(
-                                comp),
-                            parent_vec, child_vec);
-                        int const offset = traits::find_first_of(mask);
-
-                        if (offset != -1)
-                        {
-                            tok.cancel(
-                                base_idx + static_cast<std::size_t>(offset));
-                            return;
-                        }
-
-                        std::advance(it, num_lanes);
-                        base_idx += num_lanes;
-                        part_size -= num_lanes;
-                    }
-
-                    while (part_size != 0)
-                    {
-                        if (tok.was_cancelled(base_idx))
-                        {
-                            return;
-                        }
-
-                        if (HPX_INVOKE(comp, *(first + base_idx / 2), *it))
-                        {
-                            tok.cancel(base_idx);
-                            return;
-                        }
-
-                        ++it;
-                        ++base_idx;
-                        --part_size;
-                    }
-                }
-            }
+            std::size_t const pos = find(
+                first, base_idx, it, part_size, comp, [&](std::size_t const i) {
+                    return tok.was_cancelled(base_idx + i);
+                });
+            if (pos != part_size)
+                tok.cancel(base_idx + pos);
         }
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    struct datapar_is_heap
-    {
-        template <typename Iter, typename Sent, typename Comp, typename Proj>
-        static bool call(Iter first, Sent last, Comp&& comp, Proj&& proj)
-        {
-            return datapar_is_heap_until<ExPolicy>::call(first, last,
-                       HPX_FORWARD(Comp, comp),
-                       HPX_FORWARD(Proj, proj)) == last;
-        }
-
-        template <typename Iter, typename Token, typename Comp, typename Proj>
-        static void call(Iter first, std::size_t base_idx, Iter it,
-            std::size_t part_size, Token& tok, Comp&& comp, Proj&& proj)
-        {
-            datapar_is_heap_until<ExPolicy>::call(first, base_idx, it,
-                part_size, tok, HPX_FORWARD(Comp, comp),
-                HPX_FORWARD(Proj, proj));
-        }
-    };
-
-    ///////////////////////////////////////////////////////////////////////////
+    // The vectorpack policies run the kernel where datapar_is_heap_applies
+    // allows it, the other policies with to_simd(policy) where it accepts the
+    // call; both compare with hpx::parallel::detail::less or greater instead
+    // of calling the comparator (see datapar/known_operations.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Sent, typename Comp, typename Proj = hpx::identity>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
-    constexpr Iter hpx_invoke(sequential_is_heap_until_t<ExPolicy>, Iter first,
-        Sent last, Comp&& comp, Proj&& proj = Proj())
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            (datapar_is_heap_applies<ExPolicy, Iter, Comp, Proj>() &&
+                std::sized_sentinel_for<Sent, Iter>) )
+    HPX_HOST_DEVICE HPX_FORCEINLINE Iter hpx_invoke(
+        sequential_is_heap_until_t<ExPolicy>, Iter first, Sent last,
+        Comp&& comp, Proj&& proj = Proj())
     {
-        constexpr bool is_contiguous =
-            std::contiguous_iterator<std::decay_t<Iter>> ||
-            hpx::traits::is_contiguous_iterator_v<std::decay_t<Iter>>;
-
-        constexpr bool is_datapar_compatible =
-            hpx::parallel::util::detail::iterator_datapar_compatible_v<Iter>;
-
-        if constexpr (is_contiguous && is_datapar_compatible)
+        if constexpr (datapar_is_heap_applies<ExPolicy, Iter, Comp, Proj>() &&
+            std::sized_sentinel_for<Sent, Iter>)
         {
-            return datapar_is_heap_until<ExPolicy>::call(
-                first, last, HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj));
+            return datapar_is_heap_until<
+                datapar_kernel_policy_t<ExPolicy>>::call(first, last,
+                datapar_order_comparator_of<std::iter_value_t<Iter>>(
+                    HPX_FORWARD(Comp, comp)));
         }
         else
         {
@@ -394,26 +214,21 @@ namespace hpx::parallel::detail {
         }
     }
 
-    ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Token, typename Comp, typename Proj = hpx::identity>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
-    constexpr void hpx_invoke(sequential_is_heap_until_t<ExPolicy>, Iter first,
-        std::size_t base_idx, Iter it, std::size_t part_size, Token& tok,
-        Comp&& comp, Proj&& proj = Proj())
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_is_heap_applies<ExPolicy, Iter, Comp, Proj>())
+    HPX_HOST_DEVICE HPX_FORCEINLINE void hpx_invoke(
+        sequential_is_heap_until_t<ExPolicy>, Iter first, std::size_t base_idx,
+        Iter it, std::size_t part_size, Token& tok, Comp&& comp,
+        Proj&& proj = Proj())
     {
-        constexpr bool is_contiguous =
-            std::contiguous_iterator<std::decay_t<Iter>> ||
-            hpx::traits::is_contiguous_iterator_v<std::decay_t<Iter>>;
-
-        constexpr bool is_datapar_compatible =
-            hpx::parallel::util::detail::iterator_datapar_compatible_v<Iter>;
-
-        if constexpr (is_contiguous && is_datapar_compatible)
+        if constexpr (datapar_is_heap_applies<ExPolicy, Iter, Comp, Proj>())
         {
-            datapar_is_heap_until<ExPolicy>::call(first, base_idx, it,
-                part_size, tok, HPX_FORWARD(Comp, comp),
-                HPX_FORWARD(Proj, proj));
+            datapar_is_heap_until<datapar_kernel_policy_t<ExPolicy>>::call(
+                first, base_idx, it, part_size, tok,
+                datapar_order_comparator_of<std::iter_value_t<Iter>>(
+                    HPX_FORWARD(Comp, comp)));
         }
         else
         {
@@ -429,21 +244,20 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Sent, typename Comp, typename Proj = hpx::identity>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
-    constexpr bool hpx_invoke(sequential_is_heap_t<ExPolicy>, Iter first,
-        Sent last, Comp&& comp, Proj&& proj = Proj())
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            (datapar_is_heap_applies<ExPolicy, Iter, Comp, Proj>() &&
+                std::sized_sentinel_for<Sent, Iter>) )
+    HPX_HOST_DEVICE HPX_FORCEINLINE bool hpx_invoke(
+        sequential_is_heap_t<ExPolicy>, Iter first, Sent last, Comp&& comp,
+        Proj&& proj = Proj())
     {
-        constexpr bool is_contiguous =
-            std::contiguous_iterator<std::decay_t<Iter>> ||
-            hpx::traits::is_contiguous_iterator_v<std::decay_t<Iter>>;
-
-        constexpr bool is_datapar_compatible =
-            hpx::parallel::util::detail::iterator_datapar_compatible_v<Iter>;
-
-        if constexpr (is_contiguous && is_datapar_compatible)
+        if constexpr (datapar_is_heap_applies<ExPolicy, Iter, Comp, Proj>() &&
+            std::sized_sentinel_for<Sent, Iter>)
         {
-            return datapar_is_heap<ExPolicy>::call(
-                first, last, HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj));
+            return datapar_is_heap_until<
+                       datapar_kernel_policy_t<ExPolicy>>::call(first, last,
+                       datapar_order_comparator_of<std::iter_value_t<Iter>>(
+                           HPX_FORWARD(Comp, comp))) == last;
         }
         else
         {
@@ -455,25 +269,21 @@ namespace hpx::parallel::detail {
         }
     }
 
-    ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Token, typename Comp, typename Proj = hpx::identity>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
-    constexpr void hpx_invoke(sequential_is_heap_t<ExPolicy>, Iter first,
-        std::size_t base_idx, Iter it, std::size_t part_size, Token& tok,
-        Comp&& comp, Proj&& proj = Proj())
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_is_heap_applies<ExPolicy, Iter, Comp, Proj>())
+    HPX_HOST_DEVICE HPX_FORCEINLINE void hpx_invoke(
+        sequential_is_heap_t<ExPolicy>, Iter first, std::size_t base_idx,
+        Iter it, std::size_t part_size, Token& tok, Comp&& comp,
+        Proj&& proj = Proj())
     {
-        constexpr bool is_contiguous =
-            std::contiguous_iterator<std::decay_t<Iter>> ||
-            hpx::traits::is_contiguous_iterator_v<std::decay_t<Iter>>;
-
-        constexpr bool is_datapar_compatible =
-            hpx::parallel::util::detail::iterator_datapar_compatible_v<Iter>;
-
-        if constexpr (is_contiguous && is_datapar_compatible)
+        if constexpr (datapar_is_heap_applies<ExPolicy, Iter, Comp, Proj>())
         {
-            datapar_is_heap<ExPolicy>::call(first, base_idx, it, part_size, tok,
-                HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj));
+            datapar_is_heap_until<datapar_kernel_policy_t<ExPolicy>>::call(
+                first, base_idx, it, part_size, tok,
+                datapar_order_comparator_of<std::iter_value_t<Iter>>(
+                    HPX_FORWARD(Comp, comp)));
         }
         else
         {
@@ -484,7 +294,6 @@ namespace hpx::parallel::detail {
                 tok, HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj));
         }
     }
-
 }    // namespace hpx::parallel::detail
 
 #endif
