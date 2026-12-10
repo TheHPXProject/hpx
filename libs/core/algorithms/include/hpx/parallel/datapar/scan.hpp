@@ -92,8 +92,10 @@ namespace hpx::parallel::detail {
                             }
                         }();
 
+                        // (the stores take the pack by reference)
+                        V result(HPX_INVOKE(op, carry, p));
                         traits::vector_pack_store<V, T>::unaligned(
-                            V(HPX_INVOKE(op, carry, p)), dest);
+                            result, dest);
                         carry = V(HPX_INVOKE(op, carry, total));
 
                         std::advance(first, size);
@@ -277,11 +279,11 @@ namespace hpx::parallel::detail {
                     V const v(val);
                     for (/* */; count >= size; count -= size)
                     {
+                        V result(HPX_INVOKE(op, v,
+                            V(traits::vector_pack_load<V, T>::unaligned(
+                                dest))));
                         traits::vector_pack_store<V, T>::unaligned(
-                            V(HPX_INVOKE(op, v,
-                                V(traits::vector_pack_load<V, T>::unaligned(
-                                    dest)))),
-                            dest);
+                            result, dest);
                         std::advance(dest, size);
                     }
                 }
@@ -290,10 +292,9 @@ namespace hpx::parallel::detail {
             V1 const v1(val);
             for (/* */; count != 0; --count)
             {
-                traits::vector_pack_store<V1, T>::unaligned(
-                    V1(HPX_INVOKE(op, v1,
-                        V1(traits::vector_pack_load<V1, T>::unaligned(dest)))),
-                    dest);
+                V1 result(HPX_INVOKE(op, v1,
+                    V1(traits::vector_pack_load<V1, T>::unaligned(dest))));
+                traits::vector_pack_store<V1, T>::unaligned(result, dest);
                 ++dest;
             }
         }
