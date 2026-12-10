@@ -10,6 +10,7 @@
 #include <hpx/include/actions.hpp>
 #include <hpx/include/components.hpp>
 #include <hpx/include/runtime.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
@@ -220,8 +221,27 @@ void test_binpacking_with_count(std::vector<hpx::id_type> const& localities)
     HPX_TEST_EQ(index, count);
 }
 
+void test_binpacking_empty_counter()
+{
+    auto const localities = hpx::find_all_localities();
+    if (localities.size() < 2)
+        return;
+
+    try
+    {
+        hpx::new_<test_server>(hpx::binpacked(localities, "")).get();
+        HPX_TEST(false);
+    }
+    catch (hpx::exception const& e)
+    {
+        HPX_TEST(e.get_error() == hpx::error::bad_parameter);
+    }
+}
+
 int main()
 {
+    test_binpacking_empty_counter();
+
     auto const localities = hpx::find_all_localities();
     test_binpacking_with_count<false>({localities.front()});
     if (localities.size() > 1)

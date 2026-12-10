@@ -25,7 +25,9 @@
 #endif
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <limits>
+#endif
 
 namespace hpx::threads::coroutines::detail {
 

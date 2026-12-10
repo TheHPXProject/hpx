@@ -53,8 +53,12 @@ namespace hpx::threads::policies {
     /// empty rounds of the scheduling loop before each step are part of the
     /// cost too: they last about as long as the step times a scale
     /// (hpx.idle_backoff_rounds_scale), and periods that end in them are
-    /// counted as well (rounds_found_work), so the tuner chooses the scale
-    /// together with the spin. It changes the spin time of a worker only once
+    /// counted as well (rounds_found_work), so the tuner can choose the scale
+    /// together with the spin (hpx.scheduler_tuner.tune_rounds_scale, off by
+    /// default: a scale saves idle CPU time on mostly idle pools, but its
+    /// shorter rounds send idle workers through the backoff steps, where they
+    /// steal more and sleep, which costs busy fine-grained programs with many
+    /// workers). It changes the spin time of a worker only once
     /// it has seen enough periods (min_periods) and only if the new number of
     /// steps is cheaper by more than a twentieth.
     ///
@@ -80,7 +84,8 @@ namespace hpx::threads::policies {
     /// periods end after few steps, so the tuner keeps spinning. In fast idle
     /// mode the rounds before step i last about as long as the step times
     /// hpx.idle_backoff_rounds_scale (see
-    /// scheduler_base::idle_round_limit), and the tuner chooses the scale.
+    /// scheduler_base::idle_round_limit), and the tuner chooses the scale if
+    /// it is to (tune_rounds_scale).
     /// The thresholds of stealing derived from hpx.max_idle_loop_count go by
     /// the backoff there: a worker passes them once it takes its first step
     /// (see scheduler_base::idle_loop_progress), sooner with a smaller scale.
@@ -132,9 +137,15 @@ namespace hpx::threads::policies {
         /// default_spin_weight, see adaptive_spin_tuner.cpp). max_age is
         /// the longest time a worker collects new idle periods before its
         /// counts are halved (0: they are halved at every update).
+        /// tune_rounds_scale lets the tuner choose
+        /// hpx.idle_backoff_rounds_scale in fast idle mode as well; without
+        /// it (the default) the tuner leaves the scale as configured (0:
+        /// the count of rounds before every step of the schedulers without
+        /// a tuner) and chooses the spin only.
         adaptive_spin_tuner(std::chrono::milliseconds period,
             float wake_cost = 0.0f, float spin_weight = default_spin_weight,
-            std::chrono::milliseconds max_age = std::chrono::milliseconds(0));
+            std::chrono::milliseconds max_age = std::chrono::milliseconds(0),
+            bool tune_rounds_scale = false);
 
         void attach(scheduler_tuning_parameters& parameters) override;
 
@@ -254,6 +265,8 @@ namespace hpx::threads::policies {
         // the updates a worker collects new idle periods for at most (0:
         // the counts are halved at every update)
         std::uint32_t const max_age_updates_;
+        // whether the tuner chooses hpx.idle_backoff_rounds_scale too
+        bool const tune_rounds_scale_;
         std::size_t spin_time_ = scheduler_tuning_parameters::npos;
         std::size_t max_time_ = scheduler_tuning_parameters::npos;
         std::size_t rounds_scale_ = scheduler_tuning_parameters::npos;

@@ -102,6 +102,20 @@ int test_configured_values()
     HPX_TEST_NEQ(pauses, params::npos);
     HPX_TEST_EQ(parameters.get<std::uint32_t>(0, pauses), 64u);
 
+    // rule 2 wakes only the target for threads up to small by default, and
+    // the setting is clamped to the sizes
+    std::size_t const target_only =
+        parameters.find("hpx.scheduler_policy.wake_target_only_max_size");
+    HPX_TEST_NEQ(target_only, params::npos);
+    HPX_TEST(!parameters.info(target_only).per_worker);
+    HPX_TEST_EQ(parameters.get<std::uint32_t>(target_only),
+        static_cast<std::uint32_t>(hpx::threads::task_size::small_));
+    parameters.set_all(target_only, 9u);
+    HPX_TEST_EQ(parameters.get<std::uint32_t>(target_only),
+        static_cast<std::uint32_t>(hpx::threads::task_size::large));
+    parameters.set_all(target_only,
+        static_cast<std::uint32_t>(hpx::threads::task_size::small_));
+
     // the default tuner keeps the configured values
     std::size_t const interval =
         parameters.find("hpx.idle_backoff_steal_check_interval");
@@ -596,7 +610,7 @@ int test_wake_one_unsized()
     if (counters == nullptr)
         return hpx::local::finalize();
 
-    HPX_TEST(wakes_up_for_sizes_up_to(scheduler, task_size::small_, true));
+    HPX_TEST(wakes_up_for_sizes_up_to(scheduler, task_size::large, true));
 
     // unsized threads are decided by the rules
     std::uint64_t decisions = wake_decisions(*counters);
@@ -625,7 +639,7 @@ int test_wake_one_unsized_off()
     if (counters == nullptr)
         return hpx::local::finalize();
 
-    HPX_TEST(wakes_up_for_sizes_up_to(scheduler, task_size::small_, false));
+    HPX_TEST(wakes_up_for_sizes_up_to(scheduler, task_size::large, false));
 
     std::uint64_t const by_creator =
         total(*counters, policies::scheduler_counter::wake_by_creator);

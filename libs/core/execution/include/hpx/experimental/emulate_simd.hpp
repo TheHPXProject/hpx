@@ -749,11 +749,18 @@ namespace hpx::datapar::experimental {
     //{
     //}
 
-    //template <typename T_, typename Abi_>
-    //inline simd<T_, Abi_> lower_half(
-    //    simd<T_, Abi_> const& x, simd<T_, Abi_> const& y)
-    //{
-    //}
+    // the lanes of the lower halves of x and y, alternately: x[0], y[0],
+    // x[1], y[1], ...
+    HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
+    simd<T, Abi> lower_half(simd<T, Abi> const& x, simd<T, Abi> const& y)
+    {
+        simd<T, Abi> result;
+        for (std::size_t i = 0; i != simd<T, Abi>::size(); ++i)
+        {
+            result.vec[i] = (i % 2 == 0) ? x.vec[i / 2] : y.vec[i / 2];
+        }
+        return result;
+    }
 
     //template <typename T_, typename Abi_>
     //inline simd<T_, Abi_> upper_half(

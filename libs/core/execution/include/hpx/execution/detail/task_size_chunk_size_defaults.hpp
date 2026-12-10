@@ -122,14 +122,37 @@ namespace hpx::execution::experimental::detail {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_start_cost(
         std::chrono::nanoseconds cost) noexcept;
 
+    // What a task that waits for another one costs beyond its work: the
+    // time from the other task finishing to this one running, on a worker
+    // that is idle until then
+    // (hpx.task_size_chunk_size.continuation_cost_ns). A value of zero
+    // stands for the default compiled into the library, which is returned
+    // then (that of the fork-join executors, see
+    // get_default_continuation_cost).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::chrono::nanoseconds
+    get_continuation_cost() noexcept;
+
+    // The cost of a continuation of an executor without a value of its own
+    // ("parallel", "fork_join", "suspending_fork_join", as in the
+    // configuration): the configured global value, else the default
+    // compiled into the library for the executor's kind. A parallel_executor
+    // wakes another worker for a continuation, the fork-join executors run
+    // it on the finishing thread; other executors get the fork-join
+    // executors' default.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::chrono::nanoseconds
+    get_default_continuation_cost(std::string_view executor) noexcept;
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_continuation_cost(
+        std::chrono::nanoseconds cost) noexcept;
+
     // Restore the defaults compiled into the library, without any memory
     // rates and minimal run times for single executors.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void
     reset_task_size_chunk_size_defaults() noexcept;
 
     // The values configured for one executor with
-    // hpx.task_size_chunk_size.<executor>.min_chunk_time_us, .core_cost_ns
-    // and .start_cost_ns (pool_size 0, for every number of worker threads),
+    // hpx.task_size_chunk_size.<executor>.min_chunk_time_us, .core_cost_ns,
+    // .start_cost_ns and .continuation_cost_ns (pool_size 0, for every
+    // number of worker threads),
     // for one number of its worker threads with
     // hpx.task_size_chunk_size.<executor>.<pool_size>, or for pools of one
     // composition with hpx.task_size_chunk_size.<executor>.<composition>
@@ -146,6 +169,9 @@ namespace hpx::execution::experimental::detail {
         // the number of worker threads per kind of core, by kind, if the
         // values are for pools of that composition, else empty
         std::vector<std::size_t> composition = {};
+
+        std::chrono::nanoseconds continuation_cost =
+            std::chrono::nanoseconds(-1);
     };
 
     // The composition of a pool: the number of its worker threads on cores
@@ -179,13 +205,17 @@ namespace hpx::execution::experimental::detail {
     has_executor_compositions() noexcept;
 
     // What running a loop on more than one core costs on an executor: the
-    // minimal run time of a chunk, what each core costs and what starting
-    // the cores costs, zero if not known. They are asked for together.
+    // minimal run time of a chunk, what each core costs, what starting the
+    // cores costs, zero if not known, and what a task that waits for
+    // another one costs (see get_continuation_cost). They are asked for
+    // together.
     HPX_CXX_CORE_EXPORT struct chunking_costs
     {
         std::chrono::nanoseconds min_chunk_time;
         std::chrono::nanoseconds core_cost;
         std::chrono::nanoseconds start_cost;
+        std::chrono::nanoseconds continuation_cost =
+            std::chrono::nanoseconds(0);
     };
 
     // The costs without the values of an executor: the global ones.

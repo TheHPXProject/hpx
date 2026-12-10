@@ -479,6 +479,52 @@ void test_longest_spin()
     HPX_TEST_EQ(capped, tuner::spin_time_of_steps(0));
 }
 
+// Without hpx.scheduler_tuner.tune_rounds_scale the tuner leaves the rounds
+// scale as configured; with it, a worker without a scale starts at 1. The
+// entry takes 0 or 1 only.
+void test_tune_rounds_scale()
+{
+    auto const scale_after_attach = [](std::string const& tune,
+                                        float const configured) {
+        policies::scheduler_tuner_context context;
+        context.lookup = [tune](std::string_view key,
+                             std::string_view default_value) {
+            if (key == "tune_rounds_scale")
+                return tune;
+            return std::string(default_value);
+        };
+        auto t = policies::create_scheduler_tuner("adaptive-spin", context);
+
+        policies::scheduler_tuning_parameters parameters(2);
+        parameters.add("hpx.min_idle_backoff_time", 0.0f, 100000.0f, true,
+            configured_spin_time_default);
+        std::size_t const scale = parameters.add(
+            "hpx.idle_backoff_rounds_scale", 0.0f, 64.0f, true, configured);
+        t->attach(parameters);
+        return parameters.get<float>(1, scale);
+    };
+
+    HPX_TEST_EQ(scale_after_attach("0", 0.0f), 0.0f);
+    HPX_TEST_EQ(scale_after_attach("0", 4.0f), 4.0f);
+    HPX_TEST_EQ(scale_after_attach("1", 0.0f), 1.0f);
+    HPX_TEST_EQ(scale_after_attach("1", 4.0f), 4.0f);
+
+    for (char const* const invalid : {"2", "yes", "-1", ""})
+    {
+        bool caught = false;
+        try
+        {
+            [[maybe_unused]] auto const s = scale_after_attach(invalid, 0.0f);
+        }
+        catch (hpx::exception const& e)
+        {
+            caught = true;
+            HPX_TEST_EQ(e.get_error(), hpx::error::bad_parameter);
+        }
+        HPX_TEST(caught);
+    }
+}
+
 // hpx.scheduler_tuner.record makes the factory create a recording
 // adaptive-spin tuner
 void test_record()
@@ -643,6 +689,7 @@ int main(int argc, char* argv[])
     test_max_age();
     test_drop_after_change();
     test_longest_spin();
+    test_tune_rounds_scale();
     test_record();
     test_tuner_in_scheduler();
 

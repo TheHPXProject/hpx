@@ -10,12 +10,16 @@
 #include <hpx/program_options/detail/cmdline.hpp>
 #include <hpx/program_options/option.hpp>
 
+#include <hpx/config.hpp>
 #include <cstdint>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <iosfwd>
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

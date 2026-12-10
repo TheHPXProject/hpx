@@ -14,9 +14,11 @@
 #include <hpx/process_local/posix/initializers/initializer_base.hpp>
 #include <hpx/process_local/posix/search_path.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::process::posix::initializers {
 

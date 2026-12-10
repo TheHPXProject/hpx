@@ -96,6 +96,39 @@ namespace hpx::parallel::traits {
                 eve::pattern<static_cast<std::ptrdiff_t>(I % 2)...>);
         }(std::make_index_sequence<vector_pack_size_v<Vector> / Group>{});
     }
+
+    ///////////////////////////////////////////////////////////////////////
+    // the lanes of the lower halves of lhs and rhs, alternately: a few
+    // shuffles
+    HPX_CXX_CORE_EXPORT inline constexpr bool vector_pack_interleave_is_fast =
+        true;
+
+    HPX_CXX_CORE_EXPORT template <typename T, eve::width_type Width>
+    HPX_HOST_DEVICE HPX_FORCEINLINE eve::wide<T, Width>
+    vector_pack_interleave_low(
+        eve::wide<T, Width> const& lhs, eve::wide<T, Width> const& rhs) noexcept
+    {
+        if constexpr (std::is_integral_v<T> &&
+            (sizeof(T) == 4 || sizeof(T) == 8))
+        {
+            // EVE interleaves 32 and 64 bit integers lane by lane with AVX2
+            // (vpextrd/vpinsrd), floating point values with shuffles: the
+            // lanes are moved as float or double, unchanged
+            using F = std::conditional_t<sizeof(T) == 4, float, double>;
+            using float_pack = eve::wide<F, Width>;
+            auto [low, high] =
+                eve::interleave(eve::bit_cast(lhs, eve::as<float_pack>{}),
+                    eve::bit_cast(rhs, eve::as<float_pack>{}));
+            (void) high;
+            return eve::bit_cast(low, eve::as<eve::wide<T, Width>>{});
+        }
+        else
+        {
+            auto [low, high] = eve::interleave(lhs, rhs);
+            (void) high;
+            return low;
+        }
+    }
 }    // namespace hpx::parallel::traits
 
 #endif

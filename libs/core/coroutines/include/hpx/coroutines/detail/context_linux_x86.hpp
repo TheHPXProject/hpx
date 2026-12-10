@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(__linux) || defined(linux) || defined(__linux__)
 
 #include <hpx/config.hpp>
@@ -30,12 +32,14 @@
 #include <hpx/modules/debugging.hpp>
 #endif
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <stdexcept>
 #include <string>
+#endif
 #include <sys/param.h>
 
 #if defined(HPX_HAVE_STACKOVERFLOW_DETECTION)
@@ -54,8 +58,10 @@
 
 #endif
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iomanip>
 #include <iostream>
+#endif
 
 #if defined(HPX_HAVE_VALGRIND)
 #if defined(__GNUG__) && !defined(__INTEL_COMPILER)

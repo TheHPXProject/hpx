@@ -41,12 +41,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <system_error>
+#endif
 
 #if defined(HPX_HAVE_COROUTINE_COUNTERS)
 #include <hpx/modules/util.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
+#endif
 #endif
 #if defined(HPX_HAVE_ADDRESS_SANITIZER)
 #include <processthreadsapi.h>

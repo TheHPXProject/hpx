@@ -18,11 +18,13 @@
 #include <hpx/iostream/detail/streambuf/chainbuf.hpp>
 #include <hpx/modules/iterator_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <streambuf>
 #include <string>
 #include <type_traits>
+#endif
 
 namespace hpx::iostream {
 

@@ -20,11 +20,13 @@
 #include <hpx/iostream/operations.hpp>
 #include <hpx/iostream/traits.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <ios>
 #include <memory>
 #include <string>
 #include <type_traits>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

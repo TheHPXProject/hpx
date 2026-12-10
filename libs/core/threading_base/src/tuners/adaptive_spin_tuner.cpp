@@ -284,11 +284,13 @@ namespace hpx::threads::policies {
 
     adaptive_spin_tuner::adaptive_spin_tuner(
         std::chrono::milliseconds const period, float const wake_cost,
-        float const spin_weight, std::chrono::milliseconds const max_age)
+        float const spin_weight, std::chrono::milliseconds const max_age,
+        bool const tune_rounds_scale)
       : period_(period)
       , wake_cost_(wake_cost)
       , spin_weight_(spin_weight)
       , max_age_updates_(updates_within(max_age, period))
+      , tune_rounds_scale_(tune_rounds_scale)
     {
         HPX_ASSERT(period.count() > 0 && wake_cost >= 0.0f &&
             spin_weight >= 0.0f && max_age.count() >= 0);
@@ -319,9 +321,17 @@ namespace hpx::threads::policies {
         // Both are optional: without hpx.max_idle_backoff_time the model
         // takes a longest step of 1000 us, without
         // hpx.idle_backoff_rounds_scale it never tunes the rounds (see
-        // decide_spin).
+        // decide_spin). Unless it is to tune them
+        // (hpx.scheduler_tuner.tune_rounds_scale), it leaves the scale as
+        // configured and the rounds out of the model, as in normal mode: a
+        // scale saves idle CPU time on mostly idle pools, but its shorter
+        // rounds send the idle workers through the backoff steps, where they
+        // steal more and may sleep at once, which costs busy fine-grained
+        // programs with many workers.
         max_time_ = parameters.find("hpx.max_idle_backoff_time");
-        rounds_scale_ = parameters.find("hpx.idle_backoff_rounds_scale");
+        rounds_scale_ = tune_rounds_scale_ ?
+            parameters.find("hpx.idle_backoff_rounds_scale") :
+            scheduler_tuning_parameters::npos;
         // The model prices the rounds before a step as the scale times the
         // step's period (section 1), so a worker without a scale (0, the
         // default: the old count of rounds before every step) starts at 1.

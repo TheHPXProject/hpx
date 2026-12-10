@@ -8,6 +8,11 @@
 // current values of the per-worker settings, also for a period an idle worker
 // sleeps through (or spins through as the sentinel). Without a spin a worker
 // sleeps for the maximum period at once.
+//
+// Rule 2 for new threads: a thread queued for another worker wakes up only
+// that one if it sleeps, unless it is larger than
+// hpx.scheduler_policy.wake_target_only_max_size; then a target that is awake
+// makes the scheduler wake up one other sleeping worker (target_or_one).
 
 #include <hpx/config.hpp>
 #include <hpx/modules/testing.hpp>
@@ -23,6 +28,7 @@ using hpx::threads::policies::scheduling_policy;
 using hpx::threads::policies::scheduling_policy_init_parameters;
 using hpx::threads::policies::thread_queue_init_parameters;
 using hpx::threads::policies::tuned_scheduling_rules;
+using hpx::threads::policies::wake_action;
 
 namespace {
 
@@ -232,6 +238,68 @@ namespace {
             t.rules.idle_step_for(0, sleep_count, rate).steal_check_rounds,
             std::uint64_t(1));
     }
+    // rule 2 by size: decided by the rules alone, so that a test of the
+    // scheduler doesn't have to catch the workers asleep
+    void test_wake_target_by_size()
+    {
+        using hpx::threads::task_size;
+        using hpx::threads::thread_priority;
+
+        rules_for_test t;
+        auto& parameters = t.rules.parameters();
+        std::size_t const max_size =
+            parameters.find("hpx.scheduler_policy.wake_target_only_max_size");
+        std::size_t const target_only =
+            parameters.find("hpx.scheduler_policy.wake_target_only");
+        HPX_TEST(max_size != parameters.npos);
+        HPX_TEST(target_only != parameters.npos);
+
+        // queued by worker 0 for worker 1
+        auto const decide = [&](task_size const size,
+                                thread_priority const priority =
+                                    thread_priority::normal) {
+            return t.rules.wake_for_small(thread_queue_init_parameters(), 1, 0,
+                priority, size, true, [] { return false; });
+        };
+
+        // the defaults: up to small only the target, larger ones another
+        // worker if the target is awake
+        for (task_size const size :
+            {task_size::unknown, task_size::nano, task_size::small_})
+        {
+            HPX_TEST(decide(size) == wake_action::target_if_sleeping);
+        }
+        for (task_size const size : {task_size::medium, task_size::large})
+        {
+            HPX_TEST(decide(size) == wake_action::target_or_one);
+        }
+
+        // a priority other than normal wakes up workers as before
+        HPX_TEST(decide(task_size::large, thread_priority::high) ==
+            wake_action::all);
+
+        // large: rule 2 for all sizes, as before
+        parameters.set_all(
+            max_size, static_cast<std::uint32_t>(task_size::large));
+        HPX_TEST(decide(task_size::large) == wake_action::target_if_sleeping);
+
+        // medium: only large threads wake up another worker
+        parameters.set_all(
+            max_size, static_cast<std::uint32_t>(task_size::medium));
+        HPX_TEST(decide(task_size::medium) == wake_action::target_if_sleeping);
+        HPX_TEST(decide(task_size::large) == wake_action::target_or_one);
+
+        // without rule 2 every thread wakes up workers as before
+        parameters.set_all(target_only, 0u);
+        HPX_TEST(decide(task_size::small_) == wake_action::all);
+        HPX_TEST(decide(task_size::large) == wake_action::all);
+
+        // a thread queued for the calling worker isn't decided by rule 2
+        parameters.set_all(target_only, 1u);
+        HPX_TEST(t.rules.wake_for_small(thread_queue_init_parameters(), 0, 0,
+                     thread_priority::normal, task_size::large, true,
+                     [] { return true; }) == wake_action::none);
+    }
 }    // namespace
 #endif
 
@@ -245,6 +313,7 @@ int main()
     test_at_least_one_round();
     test_no_spin_sleeps_at_once();
     test_step_of_idle_time();
+    test_wake_target_by_size();
 #endif
 
     return hpx::util::report_errors();
