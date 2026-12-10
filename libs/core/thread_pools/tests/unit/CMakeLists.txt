@@ -9,7 +9,7 @@ set(tests bound_thread_yield create_background_thread fast_idle_cap
 )
 
 set(bound_thread_yield_PARAMETERS THREADS_PER_LOCALITY 4)
-set(thread_pool_startup_TIMEOUT 30)
+set(thread_pool_startup_PARAMETERS TIMEOUT 30)
 
 # needs a second worker to create a background thread for
 set(create_background_thread_PARAMETERS THREADS_PER_LOCALITY 2)
