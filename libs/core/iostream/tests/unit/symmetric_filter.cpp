@@ -161,13 +161,13 @@ using wcopy_filter = symmetric_filter<wcopy_filter_impl>;
 void wide_symmetric_filter()
 {
     {
-        warray_source src(wide_data(), wide_data() + data_length());
+        array_source<wchar_t> src(wide_data(), wide_data() + data_length());
         std::wstring dest;
         io::copy(src, io::compose(wcopy_filter(16), io::back_inserter(dest)));
         HPX_TEST(dest == wide_data());
     }
     {
-        warray_source src(wide_data(), wide_data() + data_length());
+        array_source<wchar_t> src(wide_data(), wide_data() + data_length());
         std::wstring dest;
         io::copy(io::compose(wcopy_filter(16), src), io::back_inserter(dest));
         HPX_TEST(dest == wide_data());
