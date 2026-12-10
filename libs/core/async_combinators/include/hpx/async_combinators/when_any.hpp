@@ -293,19 +293,26 @@ namespace hpx::lcos::detail {
         template <typename Sequence_>
         HPX_FORCEINLINE void apply(Sequence_& sequence) const
         {
-            std::for_each(sequence.begin(), sequence.end(), *this);
+            // don't use std::for_each, it works on a copy of *this, which
+            // would lose the count of the futures visited so far
+            for (auto& future : sequence)
+            {
+                (*this)(future);
+            }
         }
 
         detail::when_any<Sequence>& when_;
         mutable std::size_t idx_;
     };
 
+    // returns the number of futures in the sequence
     template <typename Sequence>
-    HPX_FORCEINLINE void set_on_completed_callback(
+    HPX_FORCEINLINE std::size_t set_on_completed_callback(
         detail::when_any<Sequence>& when)
     {
         set_when_any_callback_impl<Sequence> callback(when);
         callback.apply(when.lazy_values_.futures);
+        return callback.idx_;
     }
 
     ///////////////////////////////////////////////////////////////////////
@@ -353,7 +360,14 @@ namespace hpx::lcos::detail {
         when_any_result<Sequence> operator()()
         {
             // set callback functions to executed when future is ready
-            set_on_completed_callback(*this);
+            std::size_t const count = set_on_completed_callback(*this);
+
+            // there is nothing to wait for if all given ranges are empty
+            // (index stays when_any_result<>::index_error())
+            if (count == 0)
+            {
+                return HPX_MOVE(lazy_values_);
+            }
 
             // if one of the requested futures is already set, our
             // callback above has already been called often enough, otherwise
