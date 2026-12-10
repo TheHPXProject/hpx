@@ -594,7 +594,9 @@ epoch of the target's locality - for a peer, its ``join_epoch`` - even if
 ``target`` is a component that publishes lifecycle events, and so has an epoch,
 of its own; that epoch is not consulted. A locality whose
 :hpx:func:`init() <hpx::supervision::init>` has completed is at epoch 1 or later, so dispatch to it under
-epoch ``0`` is fenced. A ``join_epoch`` is the epoch last observed for the
+epoch ``0`` is fenced, as long as its state stays recorded (after
+:hpx:func:`remove_target() <hpx::supervision::remove_target>` erased it, epoch ``0`` is admitted again until the
+next ``started`` event). A ``join_epoch`` is the epoch last observed for the
 peer; calling :hpx:func:`registry::join() <hpx::supervision::registry::join>` again for a peer that is already joined
 returns that same value rather than asking the peer.
 ``query_state(locality, locality)`` asks the locality itself for its current
@@ -640,9 +642,11 @@ is the entry point callers use. It performs two distinct steps, on two different
 
 #. **Local, non-authoritative early-out (caller's locality).**
    :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>` first calls ``check_admission()`` for the locality
-   hosting ``target`` (``check_admission(get_locality_from_id(target),
-   epoch)``) against the caller's own locally cached shadow state of that
-   locality. If this reports
+   encoded in the GID of ``target``
+   (``check_admission(get_locality_from_id(target), epoch)``) against the
+   caller's own locally cached shadow state of that locality. For a component
+   that was migrated, this is the locality that created it, not necessarily
+   the one hosting it now. If this reports
    ``dispatch_outcome::rejected_fenced``, :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>` returns an
    already-exceptional future carrying ``hpx::error::target_fenced``
    immediately - no parcel is ever sent, and the wrapped action is never
@@ -902,9 +906,11 @@ Waiting on a dispatch outcome with a timeout
     {
         if (e.get_error() == hpx::error::target_fenced)
         {
-            // Authoritative rejection: the target latched a terminal event
-            // for this epoch, or moved on to a newer one, before the action
-            // could run.
+            // Fenced, the action did not run: either the caller's own
+            // admission check rejected it (based on its local view, which
+            // can be stale), or the target's authoritative re-check found
+            // that the target's locality latched a terminal event for this
+            // epoch or moved on to a newer one.
         }
         else
         {
