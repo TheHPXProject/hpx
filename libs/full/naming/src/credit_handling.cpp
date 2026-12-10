@@ -670,7 +670,8 @@ namespace hpx::naming {
                 }
                 // all credits will be moved to the returned gid
                 new_gid = move_gid(const_cast<id_type_impl&>(id_impl));
-                if (split_gids != nullptr)
+                if (split_gids != nullptr &&
+                    naming::detail::has_credits(new_gid))
                 {
                     split_gids->record_moved_gid(new_gid);
                 }
