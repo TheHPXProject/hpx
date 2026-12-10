@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -863,6 +864,117 @@ void test_nested_use()
     HPX_TEST_EQ(count1.load(), n);
 }
 
+// A region on the slots [first, first + count) of exec whose index 0 waits
+// until release is set (at most 10 seconds), started from a new thread.
+// Returns once index 0 runs.
+hpx::future<void> hold_slots(suspending_fork_join_executor const& exec,
+    std::size_t const first, std::size_t const count,
+    std::atomic<bool>& release)
+{
+    auto const e = hpx::execution::experimental::with_first_core(
+        hpx::execution::experimental::with_processing_units_count(exec, count),
+        first);
+
+    auto started = std::make_shared<std::atomic<bool>>(false);
+    hpx::future<void> f = hpx::async([e, started, &release] {
+        hpx::parallel::execution::bulk_sync_execute(
+            e,
+            [&](int const i) {
+                if (i != 0)
+                    return;
+                *started = true;
+                auto const end =
+                    std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                while (
+                    !release.load() && std::chrono::steady_clock::now() < end)
+                {
+                    hpx::this_thread::yield();
+                }
+            },
+            std::vector<int>(16));
+    });
+    while (!started->load())
+    {
+        hpx::this_thread::yield();
+    }
+    return f;
+}
+
+// Regions on different slots run at the same time. (A region on one core
+// runs on the calling thread, it takes no slots.)
+void test_concurrent_regions(
+    suspending_fork_join_executor::loop_schedule const schedule)
+{
+    std::cerr << "test_concurrent_regions: " << schedule << "\n";
+
+    std::size_t const num_threads = hpx::get_num_worker_threads();
+    if (num_threads < 4)
+        return;
+
+    suspending_fork_join_executor const exec(
+        hpx::threads::thread_priority::bound,
+        hpx::threads::thread_stacksize::small_, schedule);
+
+    std::atomic<bool> release{false};
+    hpx::future<void> held = hold_slots(exec, 0, 2, release);
+
+    // the other slots run a region meanwhile
+    auto const others = hpx::execution::experimental::with_first_core(
+        hpx::execution::experimental::with_processing_units_count(
+            exec, num_threads - 2),
+        2);
+    for (int r = 0; r != 10; ++r)
+    {
+        count1 = 0;
+        hpx::parallel::execution::bulk_sync_execute(
+            others, &bulk_test, std::vector<int>(107), 42);
+        HPX_TEST_EQ(count1.load(), std::size_t(107));
+    }
+    HPX_TEST(!release.load());
+
+    release = true;
+    held.get();
+}
+
+// A region on slots that run another region throws.
+void test_overlapping_regions()
+{
+    std::cerr << "test_overlapping_regions\n";
+
+    std::size_t const num_threads = hpx::get_num_worker_threads();
+    if (num_threads < 3)
+        return;
+
+    suspending_fork_join_executor const exec;
+
+    std::atomic<bool> release{false};
+    hpx::future<void> held = hold_slots(exec, 1, 2, release);
+
+    bool caught = false;
+    try
+    {
+        auto const e = hpx::execution::experimental::with_first_core(
+            hpx::execution::experimental::with_processing_units_count(exec, 2),
+            0);
+        hpx::parallel::execution::bulk_sync_execute(
+            e, [](int) {}, std::vector<int>(16));
+    }
+    catch (hpx::exception const& e)
+    {
+        caught = e.get_error() == hpx::error::bad_request;
+    }
+    HPX_TEST(caught);
+
+    release = true;
+    held.get();
+
+    // the slots were released again
+    count1 = 0;
+    std::vector<int> v(107);
+    hpx::parallel::execution::bulk_sync_execute(exec, &bulk_test, v, 42);
+    HPX_TEST_EQ(count1.load(), v.size());
+}
+
 void test_nostack_rejected()
 {
     std::cerr << "test_nostack_rejected\n";
@@ -1004,9 +1116,11 @@ int hpx_main()
         test_caller_not_in_mask(schedule);
         test_caller_on_higher_worker(schedule);
         test_external_caller(schedule);
+        test_concurrent_regions(schedule);
     }
 
     test_nested_use();
+    test_overlapping_regions();
     test_nostack_rejected();
     test_idle_cores_run_other_work();
     test_late_worker();

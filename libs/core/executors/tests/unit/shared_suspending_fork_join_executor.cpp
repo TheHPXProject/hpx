@@ -18,12 +18,14 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/numeric.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <memory>
 #include <numeric>
 #include <stdexcept>
 #include <thread>
@@ -177,6 +179,102 @@ void test_concurrent()
     {
         HPX_TEST_EQ(f.get(), num_regions * size);
     }
+}
+
+// Hold num_cores slots of exec with a region whose index 0 waits until
+// release is set (at most 10 seconds), started from a new thread. Returns once
+// index 0 runs.
+hpx::future<void> hold_slots(shared_suspending_fork_join_executor const& exec,
+    std::size_t const num_cores, std::atomic<bool>& release)
+{
+    auto const e = hpx::execution::experimental::with_processing_units_count(
+        exec, num_cores);
+
+    auto started = std::make_shared<std::atomic<bool>>(false);
+    hpx::future<void> f = hpx::async([e, num_cores, started, &release] {
+        std::vector<std::size_t> indices(num_cores);
+        hpx::parallel::execution::bulk_sync_execute(
+            e,
+            [&](std::size_t const i) {
+                if (i != 0)
+                    return;
+                *started = true;
+                auto const end =
+                    std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                while (
+                    !release.load() && std::chrono::steady_clock::now() < end)
+                {
+                    hpx::this_thread::yield();
+                }
+            },
+            indices);
+    });
+    while (!started->load())
+    {
+        hpx::this_thread::yield();
+    }
+    return f;
+}
+
+// the number of shares of a region of exec on the executor's worker threads
+// (these are background threads, the tasks of the fallback are not)
+std::size_t shares_on_workers(
+    shared_suspending_fork_join_executor const& exec, std::size_t const size)
+{
+    std::vector<std::atomic<int>> on_worker(size);
+    std::vector<std::size_t> indices(size);
+    std::iota(indices.begin(), indices.end(), std::size_t(0));
+    hpx::parallel::execution::bulk_sync_execute(
+        exec,
+        [&](std::size_t const i) {
+            on_worker[i] = hpx::threads::get_self_id_data()->is_background();
+        },
+        indices);
+    return static_cast<std::size_t>(std::count_if(on_worker.begin(),
+        on_worker.end(), [](auto const& b) { return b.load() != 0; }));
+}
+
+// A region runs on the free slots while another region runs, if there are
+// enough of them, and through the parallel_executor otherwise. (A region on
+// one core runs on the calling thread, it takes no slots.)
+void test_free_slots()
+{
+    std::size_t const num_threads = hpx::get_num_worker_threads();
+    if (num_threads < 4)
+        return;
+
+    // one index per slot, static scheduling: each slot runs one index
+    shared_suspending_fork_join_executor const exec(
+        hpx::threads::thread_priority::default_,
+        hpx::threads::thread_stacksize::small_,
+        shared_suspending_fork_join_executor::loop_schedule::static_);
+    std::size_t const n = num_threads - 2;
+    auto const others =
+        hpx::execution::experimental::with_processing_units_count(exec, n);
+
+    // on the executor, the calling thread runs at most one of the shares
+    HPX_TEST_LTE(n - 1, shares_on_workers(others, n));
+
+    {
+        // two slots are held: the others are enough
+        std::atomic<bool> release{false};
+        hpx::future<void> held = hold_slots(exec, 2, release);
+        HPX_TEST_LTE(n - 1, shares_on_workers(others, n));
+        release = true;
+        held.get();
+    }
+
+    {
+        // three slots are held: too few are left
+        std::atomic<bool> release{false};
+        hpx::future<void> held = hold_slots(exec, 3, release);
+        HPX_TEST_EQ(shares_on_workers(others, n), std::size_t(0));
+        release = true;
+        held.get();
+    }
+
+    // all slots are free again
+    HPX_TEST_LTE(n - 1, shares_on_workers(others, n));
 }
 
 // exceptions reach the caller, from the worker threads and from the fallback
@@ -527,6 +625,7 @@ int hpx_main()
         shared_suspending_fork_join_executor::loop_schedule::static_));
     test_nested();
     test_concurrent();
+    test_free_slots();
     test_exceptions();
     test_algorithms();
     test_external_thread();
