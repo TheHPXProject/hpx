@@ -10,6 +10,7 @@ set(tests
     concurrent_data_structures
     concurrent_move_assignment_noexcept
     contiguous_index_queue
+    extensible_index_queue
     freelist
     lockfree_fifo
     non_contiguous_index_queue
@@ -23,6 +24,7 @@ set(tests
 
 set(atomic_index_range_PARAMETERS THREADS_PER_LOCALITY 4)
 set(contiguous_index_queue_PARAMETERS THREADS_PER_LOCALITY 4)
+set(extensible_index_queue_PARAMETERS THREADS_PER_LOCALITY 4)
 set(non_contiguous_index_queue_PARAMETERS THREADS_PER_LOCALITY 4)
 set(freelist_PARAMETERS THREADS_PER_LOCALITY 4)
 set(queue_stress_PARAMETERS THREADS_PER_LOCALITY 4)
