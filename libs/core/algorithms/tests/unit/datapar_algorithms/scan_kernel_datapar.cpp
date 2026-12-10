@@ -69,6 +69,46 @@ struct my_plus
     }
 };
 
+// a wrapper of a function object (see hpx::traits::wrapped_function_traits),
+// as other libraries wrap the operations they are given: the kernel knows
+// the operation it wraps
+template <typename F>
+struct wrapped
+{
+    using wrapped_function_type = F;
+
+    F const& wrapped_function() const noexcept
+    {
+        return f;
+    }
+
+    template <typename T>
+    T operator()(T const& a, T const& b) const
+    {
+        return f(a, b);
+    }
+
+    F f;
+};
+
+// an operation that declares itself as addition (see
+// hpx::traits::binary_operation_of)
+struct my_add
+{
+    template <typename T>
+    T operator()(T const& a, T const& b) const
+    {
+        return a + b;
+    }
+};
+
+template <typename T>
+struct hpx::traits::binary_operation_of<my_add, T>
+  : std::integral_constant<hpx::traits::binary_operation,
+        hpx::traits::binary_operation::plus>
+{
+};
+
 #if defined(HPX_HAVE_DATAPAR_EMULATION)
 inline constexpr bool takes_kernel = false;
 
@@ -88,6 +128,11 @@ static_assert(kernel<seq_policy, int, std::plus<int>>);
 static_assert(kernel<seq_policy, int, std::bit_xor<>>);
 static_assert(kernel<seq_policy, std::uint16_t, std::bit_and<std::uint16_t>>);
 static_assert(kernel<seq_policy, int, std::bit_or<>, hpx::identity, int, int*>);
+static_assert(kernel<seq_policy, int, wrapped<std::plus<int>>>);
+static_assert(kernel<par_policy, std::uint8_t, wrapped<std::bit_xor<>>>);
+static_assert(kernel<seq_policy, int, my_add>);
+static_assert(update_kernel<par_policy, int, wrapped<std::plus<>>>);
+static_assert(update_kernel<par_policy, int, my_add>);
 
 // step 3 combines each element once: floating point too
 static_assert(update_kernel<par_policy, int>);
@@ -112,6 +157,8 @@ static_assert(update_kernel<simd_policy, double>);
 // type, for value types the backends don't put into packs, for ranges that
 // aren't contiguous, for volatile elements
 static_assert(!kernel<simd_policy, int, my_plus>);
+static_assert(!kernel<simd_policy, int, wrapped<my_plus>>);
+static_assert(!kernel<simd_policy, int, wrapped<std::plus<long long>>>);
 static_assert(!kernel<simd_policy, int, std::plus<long long>>);
 static_assert(!kernel<simd_policy, int, std::multiplies<>>);
 static_assert(!kernel<simd_policy, float, std::bit_xor<>>);
@@ -313,6 +360,13 @@ int hpx_main()
     test_type<double>(std::plus<double>{});
     test_type<int>(std::plus<>{}, twice{});
     test_type<double>(std::plus<>{}, twice{});
+
+    // wrapped operations and operations that declare what they compute,
+    // as the operations themselves
+    test_type<int>(wrapped<std::plus<int>>{});
+    test_type<std::uint8_t>(wrapped<std::bit_xor<>>{});
+    test_type<std::int64_t>(my_add{});
+    test_type<double>(wrapped<std::plus<>>{});
 
     // operations the kernel doesn't know keep the scalar loop
     test_type<int>(my_plus{});

@@ -595,18 +595,20 @@ namespace hpx::parallel::detail {
     // The operations the scan kernel knows for elements of type T: the
     // operation it calls with packs (pack_operation), its neutral value
     // (identity()) and the operation that undoes it exactly
-    // (inverse_operation, void if there is none). Addition (std::plus<T>,
-    // std::plus<>, detail::plus) and, for integers, the bitwise and, or and
-    // xor (std::bit_and<T>, std::bit_and<>, ...). Only the operation for T
-    // itself: std::plus<long> on int elements computes in long, which a
-    // pack of int doesn't.
-    HPX_CXX_CORE_EXPORT template <typename Op, typename T>
-    struct datapar_scan_operation : std::false_type
+    // (inverse_operation, void if there is none). Addition and, for
+    // integers, the bitwise and, or and xor, as hpx::traits::
+    // binary_operation_of recognizes them for T: std::plus<T>, std::plus<>,
+    // detail::plus, std::bit_and<T>, ..., and wrappers of them. Only the
+    // operation for T itself: std::plus<long> on int elements computes in
+    // long, which a pack of int doesn't.
+    template <hpx::traits::binary_operation Operation, typename T>
+    struct datapar_scan_operation_of : std::false_type
     {
     };
 
     template <typename T>
-    struct datapar_scan_addition : std::true_type
+    struct datapar_scan_operation_of<hpx::traits::binary_operation::plus, T>
+      : std::true_type
     {
         using pack_operation = std::plus<>;
 
@@ -629,22 +631,6 @@ namespace hpx::parallel::detail {
                 return T(0);
             }
         }
-    };
-
-    template <typename T>
-    struct datapar_scan_operation<std::plus<T>, T> : datapar_scan_addition<T>
-    {
-    };
-
-    template <typename T>
-    struct datapar_scan_operation<std::plus<>, T> : datapar_scan_addition<T>
-    {
-    };
-
-    template <typename T>
-    struct datapar_scan_operation<hpx::parallel::detail::plus, T>
-      : datapar_scan_addition<T>
-    {
     };
 
     // (AllOnes: the identity has all bits set, as for the bitwise and;
@@ -670,38 +656,26 @@ namespace hpx::parallel::detail {
     };
 
     template <typename T>
-    struct datapar_scan_operation<std::bit_and<T>, T>
+    struct datapar_scan_operation_of<hpx::traits::binary_operation::bit_and, T>
       : datapar_scan_bitwise<std::bit_and<>, T, true>
     {
     };
 
     template <typename T>
-    struct datapar_scan_operation<std::bit_and<>, T>
-      : datapar_scan_bitwise<std::bit_and<>, T, true>
-    {
-    };
-
-    template <typename T>
-    struct datapar_scan_operation<std::bit_or<T>, T>
+    struct datapar_scan_operation_of<hpx::traits::binary_operation::bit_or, T>
       : datapar_scan_bitwise<std::bit_or<>, T, false>
     {
     };
 
     template <typename T>
-    struct datapar_scan_operation<std::bit_or<>, T>
-      : datapar_scan_bitwise<std::bit_or<>, T, false>
-    {
-    };
-
-    template <typename T>
-    struct datapar_scan_operation<std::bit_xor<T>, T>
+    struct datapar_scan_operation_of<hpx::traits::binary_operation::bit_xor, T>
       : datapar_scan_bitwise<std::bit_xor<>, T, false, std::bit_xor<>>
     {
     };
 
-    template <typename T>
-    struct datapar_scan_operation<std::bit_xor<>, T>
-      : datapar_scan_bitwise<std::bit_xor<>, T, false, std::bit_xor<>>
+    HPX_CXX_CORE_EXPORT template <typename Op, typename T>
+    struct datapar_scan_operation
+      : datapar_scan_operation_of<hpx::traits::binary_operation_of_v<Op, T>, T>
     {
     };
 
