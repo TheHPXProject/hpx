@@ -317,9 +317,14 @@ namespace hpx::parallel::detail {
             {
             }
             if (f - 1 == first)
-                while (f < l && !HPX_INVOKE(comp, *--l, pivot))
+            {
+                while (f < l)
                 {
+                    --l;
+                    if (HPX_INVOKE(comp, *l, pivot))
+                        break;
                 }
+            }
             else
                 while (!HPX_INVOKE(comp, *--l, pivot))
                 {
@@ -495,8 +500,10 @@ namespace hpx::parallel::detail {
             }
             for (;;)
             {
-                while (++f < l && !HPX_INVOKE(comp, pivot, *f))
+                ++f;
+                while (f < l && !HPX_INVOKE(comp, pivot, *f))
                 {
+                    ++f;
                 }
                 if (f >= l)
                     break;
