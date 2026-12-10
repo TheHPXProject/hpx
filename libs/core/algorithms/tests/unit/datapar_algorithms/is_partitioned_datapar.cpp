@@ -123,12 +123,22 @@ void test_scalar_fallbacks()
     std::deque<int> noncontiguous(values.begin(), values.end());
     HPX_TEST(hpx::is_partitioned(hpx::execution::simd, noncontiguous.begin(),
         noncontiguous.end(), scalar_pred));
+    HPX_TEST(hpx::is_partitioned(hpx::execution::par_simd,
+        noncontiguous.begin(), noncontiguous.end(), scalar_pred));
+    HPX_TEST(hpx::is_partitioned(hpx::execution::unseq, noncontiguous.begin(),
+        noncontiguous.end(), scalar_pred));
+    HPX_TEST(hpx::is_partitioned(hpx::execution::par_unseq,
+        noncontiguous.begin(), noncontiguous.end(), scalar_pred));
 
     int volatile* first = values.data();
     HPX_TEST(hpx::is_partitioned(
         hpx::execution::simd, first, first + values.size(), scalar_pred));
+    HPX_TEST(hpx::is_partitioned(
+        hpx::execution::par_simd, first, first + values.size(), scalar_pred));
     std::atomic<std::size_t> pack_calls(0);
     HPX_TEST(hpx::is_partitioned(hpx::execution::simd, first,
+        first + values.size(), pack_predicate{&pack_calls}));
+    HPX_TEST(hpx::is_partitioned(hpx::execution::par_simd, first,
         first + values.size(), pack_predicate{&pack_calls}));
     HPX_TEST_EQ(pack_calls.load(), std::size_t(0));
 

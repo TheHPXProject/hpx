@@ -15,6 +15,7 @@
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/is_partitioned.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
+#include <hpx/parallel/datapar/known_operations.hpp>
 
 #include <concepts>
 #include <cstddef>
@@ -25,19 +26,8 @@
 namespace hpx::parallel::detail {
 
     template <typename Pred, typename Proj, typename Vector>
-    inline constexpr bool is_partitioned_pack_invocable_v = false;
-
-    template <typename Pred, typename Proj, typename Vector>
-        requires(std::is_invocable_v<Proj&, Vector const&>)
-    inline constexpr bool is_partitioned_pack_invocable_v<Pred, Proj, Vector> =
-        std::is_invocable_v<Pred&, std::invoke_result_t<Proj&, Vector const&>>;
-
-    template <typename Pred, typename Proj, typename Vector>
-    inline constexpr bool is_partitioned_pack_predicate_v = false;
-
-    template <typename Pred, typename Proj, typename Vector>
-        requires(is_partitioned_pack_invocable_v<Pred, Proj, Vector>)
-    inline constexpr bool is_partitioned_pack_predicate_v<Pred, Proj, Vector> =
+    concept is_partitioned_pack_predicate =
+        datapar_unary_pack_predicate<Pred, Proj, Vector> &&
         requires(Pred& pred, Proj& proj, Vector const& v) {
             requires(!std::is_convertible_v<
                 std::decay_t<decltype(HPX_INVOKE(pred, HPX_INVOKE(proj, v)))>,
@@ -66,7 +56,7 @@ namespace hpx::parallel::detail {
                     std::decay_t<ExPolicy>>::num_lanes>;
 
             return traits::vector_pack_size_v<vector_type> > 1 &&
-                is_partitioned_pack_predicate_v<Pred, Proj, vector_type>;
+                is_partitioned_pack_predicate<Pred, Proj, vector_type>;
         }
     }
 
@@ -155,7 +145,10 @@ namespace hpx::parallel::detail {
         }
         else
         {
-            return sequential_is_partitioned_t<ExPolicy>::invoke_default(
+            using base_policy_type =
+                decltype(hpx::execution::experimental::to_non_simd(
+                    std::declval<ExPolicy>()));
+            return sequential_is_partitioned_t<base_policy_type>{}(
                 first, last, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
         }
     }
@@ -184,7 +177,10 @@ namespace hpx::parallel::detail {
         }
         else
         {
-            return is_partitioned_part_t<ExPolicy>::invoke_default(
+            using base_policy_type =
+                decltype(hpx::execution::experimental::to_non_simd(
+                    std::declval<ExPolicy>()));
+            return is_partitioned_part_t<base_policy_type>{}(
                 part_begin, part_count, tok, pred_projected);
         }
     }

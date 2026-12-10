@@ -67,6 +67,17 @@ namespace hpx::parallel::detail {
         std::is_same_v<std::decay_t<Proj>, std::identity>;
 
     ///////////////////////////////////////////////////////////////////////////
+    // Whether Pred, called with the result of Proj for a pack of type V,
+    // gives a mask (not a plain bool).
+    template <typename Pred, typename Proj, typename V>
+    concept datapar_unary_pack_predicate = requires(
+        Pred& pred, Proj& proj, V const& v) {
+        requires(!std::is_arithmetic_v<
+            std::decay_t<decltype(HPX_INVOKE(pred, HPX_INVOKE(proj, v)))>>);
+        hpx::parallel::traits::all_of(HPX_INVOKE(pred, HPX_INVOKE(proj, v)));
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
     // Whether Pred, called with the results of Proj1 and Proj2 for packs of
     // types V1 and V2, gives a mask (not a plain bool).
     template <typename Pred, typename Proj1, typename Proj2, typename V1,

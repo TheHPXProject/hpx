@@ -159,13 +159,11 @@ namespace hpx::parallel {
             static constexpr bool invoke_default(
                 InIter first, InSent last, Pred&& pred, Proj&& proj)
             {
-                first = detail::sequential_find_if_not<
-                    hpx::execution::sequenced_policy>(
+                first = detail::sequential_find_if_not<ExPolicy>(
                     first, last, std::ref(pred), std::ref(proj));
                 if (first != last)
                 {
-                    return detail::sequential_find_if<
-                               hpx::execution::sequenced_policy>(++first, last,
+                    return detail::sequential_find_if<ExPolicy>(++first, last,
                                std::ref(pred), std::ref(proj)) == last;
                 }
                 return true;
@@ -191,8 +189,7 @@ namespace hpx::parallel {
                                       partition_status::is_not_partitioned;
 
                 bool is_mixed = false;
-                util::const_loop_n<hpx::execution::sequenced_policy>(
-                    ++part_begin, --part_count, tok,
+                util::const_loop_n<ExPolicy>(++part_begin, --part_count, tok,
                     [&fst_bool, &is_mixed, &pred_projected, &tok](
                         Iter const& a) mutable {
                         if (fst_bool != HPX_INVOKE(pred_projected, *a))
