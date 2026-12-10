@@ -427,12 +427,13 @@ namespace hpx::execution::experimental {
     /// mask always share its worker threads. Copies of a default constructed
     /// executor made before the HPX runtime runs (or on a thread that is not
     /// an HPX thread) share nothing with the original until it is used; each
-    /// of them creates its own worker threads on first use. Several threads
-    /// may copy the same executor at the same time: all copies share the
-    /// same worker threads. The worker threads exit when the last copy that
-    /// shares them is destroyed, or when the runtime starts to shut down (in
-    /// hpx::finalize, see hpx::register_pre_shutdown_function), whichever
-    /// comes first: suspended threads would keep the runtime from stopping.
+    /// of them creates its own worker threads on first use. Several HPX
+    /// threads may copy the same executor at the same time: those copies
+    /// share the same worker threads. The worker threads exit when the last
+    /// copy that shares them is destroyed, or when the runtime starts to shut
+    /// down (in hpx::finalize, see hpx::register_pre_shutdown_function),
+    /// whichever comes first: suspended threads would keep the runtime from
+    /// stopping.
     /// Using the executor after its worker threads exited throws
     /// invalid_status.
     ///
