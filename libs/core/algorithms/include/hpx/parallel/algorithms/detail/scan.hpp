@@ -188,8 +188,10 @@ namespace hpx::parallel::detail {
     // part (the scan of the part, which returns its carry) and
     // sequential_scan_update_n for step 3 (the carry of the parts before it
     // combined with each element). The dispatch points are templates on the
-    // kind of the policy (see policy_kind_t); the unsequenced policies keep
-    // their unseq loops in sequential_scan_update_n.
+    // kind of the policy: the scans on policy_kind_no_unseq_t (they run no
+    // unseq loops, the unsequenced policies share the instantiations of the
+    // others), sequential_scan_update_n on policy_kind_t (the unsequenced
+    // policies keep their unseq loops).
 
     // inclusive_scan of count elements: returns init combined with them
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
@@ -430,73 +432,88 @@ namespace hpx::parallel::detail {
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_inclusive_scan_t<policy_kind_t<ExPolicy>>
+    inline constexpr sequential_inclusive_scan_t<
+        policy_kind_no_unseq_t<ExPolicy>>
         sequential_inclusive_scan =
-            sequential_inclusive_scan_t<policy_kind_t<ExPolicy>>{};
+            sequential_inclusive_scan_t<policy_kind_no_unseq_t<ExPolicy>>{};
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_inclusive_scan_n_t<policy_kind_t<ExPolicy>>
+    inline constexpr sequential_inclusive_scan_n_t<
+        policy_kind_no_unseq_t<ExPolicy>>
         sequential_inclusive_scan_n =
-            sequential_inclusive_scan_n_t<policy_kind_t<ExPolicy>>{};
+            sequential_inclusive_scan_n_t<policy_kind_no_unseq_t<ExPolicy>>{};
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_exclusive_scan_t<policy_kind_t<ExPolicy>>
+    inline constexpr sequential_exclusive_scan_t<
+        policy_kind_no_unseq_t<ExPolicy>>
         sequential_exclusive_scan =
-            sequential_exclusive_scan_t<policy_kind_t<ExPolicy>>{};
+            sequential_exclusive_scan_t<policy_kind_no_unseq_t<ExPolicy>>{};
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_exclusive_scan_n_t<policy_kind_t<ExPolicy>>
+    inline constexpr sequential_exclusive_scan_n_t<
+        policy_kind_no_unseq_t<ExPolicy>>
         sequential_exclusive_scan_n =
-            sequential_exclusive_scan_n_t<policy_kind_t<ExPolicy>>{};
+            sequential_exclusive_scan_n_t<policy_kind_no_unseq_t<ExPolicy>>{};
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     inline constexpr sequential_transform_inclusive_scan_t<
-        policy_kind_t<ExPolicy>>
+        policy_kind_no_unseq_t<ExPolicy>>
         sequential_transform_inclusive_scan =
-            sequential_transform_inclusive_scan_t<policy_kind_t<ExPolicy>>{};
+            sequential_transform_inclusive_scan_t<
+                policy_kind_no_unseq_t<ExPolicy>>{};
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     inline constexpr sequential_transform_inclusive_scan_n_t<
-        policy_kind_t<ExPolicy>>
+        policy_kind_no_unseq_t<ExPolicy>>
         sequential_transform_inclusive_scan_n =
-            sequential_transform_inclusive_scan_n_t<policy_kind_t<ExPolicy>>{};
+            sequential_transform_inclusive_scan_n_t<
+                policy_kind_no_unseq_t<ExPolicy>>{};
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     inline constexpr sequential_transform_exclusive_scan_t<
-        policy_kind_t<ExPolicy>>
+        policy_kind_no_unseq_t<ExPolicy>>
         sequential_transform_exclusive_scan =
-            sequential_transform_exclusive_scan_t<policy_kind_t<ExPolicy>>{};
+            sequential_transform_exclusive_scan_t<
+                policy_kind_no_unseq_t<ExPolicy>>{};
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     inline constexpr sequential_transform_exclusive_scan_n_t<
-        policy_kind_t<ExPolicy>>
+        policy_kind_no_unseq_t<ExPolicy>>
         sequential_transform_exclusive_scan_n =
-            sequential_transform_exclusive_scan_n_t<policy_kind_t<ExPolicy>>{};
+            sequential_transform_exclusive_scan_n_t<
+                policy_kind_no_unseq_t<ExPolicy>>{};
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     inline constexpr sequential_scan_update_n_t<policy_kind_t<ExPolicy>>
         sequential_scan_update_n =
             sequential_scan_update_n_t<policy_kind_t<ExPolicy>>{};
 #else
-#define HPX_SEQUENTIAL_SCAN_FUNCTION(name)                                     \
+#define HPX_SEQUENTIAL_SCAN_FUNCTION(name, kind)                               \
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename... Args>         \
     HPX_HOST_DEVICE HPX_FORCEINLINE constexpr decltype(auto) name(             \
         Args&&... args)                                                        \
     {                                                                          \
-        return name##_t<policy_kind_t<ExPolicy>>{}(                            \
-            HPX_FORWARD(Args, args)...);                                       \
+        return name##_t<kind<ExPolicy>>{}(HPX_FORWARD(Args, args)...);         \
     }                                                                          \
     /**/
 
-    HPX_SEQUENTIAL_SCAN_FUNCTION(sequential_inclusive_scan)
-    HPX_SEQUENTIAL_SCAN_FUNCTION(sequential_inclusive_scan_n)
-    HPX_SEQUENTIAL_SCAN_FUNCTION(sequential_exclusive_scan)
-    HPX_SEQUENTIAL_SCAN_FUNCTION(sequential_exclusive_scan_n)
-    HPX_SEQUENTIAL_SCAN_FUNCTION(sequential_transform_inclusive_scan)
-    HPX_SEQUENTIAL_SCAN_FUNCTION(sequential_transform_inclusive_scan_n)
-    HPX_SEQUENTIAL_SCAN_FUNCTION(sequential_transform_exclusive_scan)
-    HPX_SEQUENTIAL_SCAN_FUNCTION(sequential_transform_exclusive_scan_n)
-    HPX_SEQUENTIAL_SCAN_FUNCTION(sequential_scan_update_n)
+    HPX_SEQUENTIAL_SCAN_FUNCTION(
+        sequential_inclusive_scan, policy_kind_no_unseq_t)
+    HPX_SEQUENTIAL_SCAN_FUNCTION(
+        sequential_inclusive_scan_n, policy_kind_no_unseq_t)
+    HPX_SEQUENTIAL_SCAN_FUNCTION(
+        sequential_exclusive_scan, policy_kind_no_unseq_t)
+    HPX_SEQUENTIAL_SCAN_FUNCTION(
+        sequential_exclusive_scan_n, policy_kind_no_unseq_t)
+    HPX_SEQUENTIAL_SCAN_FUNCTION(
+        sequential_transform_inclusive_scan, policy_kind_no_unseq_t)
+    HPX_SEQUENTIAL_SCAN_FUNCTION(
+        sequential_transform_inclusive_scan_n, policy_kind_no_unseq_t)
+    HPX_SEQUENTIAL_SCAN_FUNCTION(
+        sequential_transform_exclusive_scan, policy_kind_no_unseq_t)
+    HPX_SEQUENTIAL_SCAN_FUNCTION(
+        sequential_transform_exclusive_scan_n, policy_kind_no_unseq_t)
+    HPX_SEQUENTIAL_SCAN_FUNCTION(sequential_scan_update_n, policy_kind_t)
 
 #undef HPX_SEQUENTIAL_SCAN_FUNCTION
 #endif
