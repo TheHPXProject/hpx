@@ -114,12 +114,17 @@ Breaking changes
   ``check_admission(target)`` with the default epoch ``0`` now returns
   ``dispatch_outcome::rejected_fenced`` for every target that has moved past
   epoch 0, for instance any locality that called
-  ``hpx::supervision::init()``. ``hpx::supervision::dispatch_work()`` under an
-  outdated epoch, such as a ``join_epoch`` from before the peer started a newer
-  epoch, now fails with ``hpx::error::target_fenced`` instead of running the
-  action. Pass the target's current epoch instead, for instance the
-  ``join_epoch`` returned by the latest ``registry::join()`` or
-  ``query_state(target).epoch``.
+  ``hpx::supervision::init()``. ``hpx::supervision::dispatch_work()`` checks
+  the epoch it is given against the current epoch of the target's locality
+  (not against the epoch of a component it targets). Under an outdated epoch,
+  such as a ``join_epoch`` from before the peer started a newer epoch, it now
+  fails with ``hpx::error::target_fenced`` instead of running the action. Pass
+  the current epoch of the target's locality instead. Note that a
+  ``join_epoch`` is the epoch last observed for a peer: ``registry::join()``
+  for a peer that is already joined returns that same value without asking
+  the peer, while ``query_state(locality, locality)`` asks the locality for
+  its current state. The locality can still move on to a newer epoch before
+  the dispatch arrives, in which case the dispatch is fenced.
 
 Supervision Module
 ==================
@@ -138,10 +143,11 @@ Supervision Module
   ``dispatch_outcome::rejected_fenced`` for an epoch older than the target's
   current one, whether or not that epoch latched a terminal event, instead of
   admitting it. ``hpx::supervision::dispatch_work()`` and
-  ``hpx::supervision::invoke_fenced_action()`` therefore fail with
-  ``hpx::error::target_fenced`` for such an epoch, on the caller's and on the
-  target's locality alike. This matches the rest of the module:
-  ``publish_event()`` already rejected such an epoch as stale, and
-  ``await_terminal()`` waiters for it failed with ``hpx::error::stale_state``.
-  An epoch newer than the current one, and a target that is unknown locally,
-  are still admitted (:hpx-issue:`7834`, :hpx-pr:`8439`).
+  ``hpx::supervision::invoke_fenced_action()``, which check the epoch against
+  the target's locality, therefore fail with ``hpx::error::target_fenced`` for
+  such an epoch, on the caller's and on the target's locality alike. This
+  matches the rest of the module: ``publish_event()`` already rejected such an
+  epoch as stale, and ``await_terminal()`` waiters for it failed with
+  ``hpx::error::stale_state``. An epoch newer than the current one, and a
+  target that is unknown locally, are still admitted (:hpx-issue:`7834`,
+  :hpx-pr:`8439`).

@@ -188,11 +188,11 @@ Checking dispatch admission
     be called on the locality ``target`` lives on.
 
     Pass the epoch the dispatch belongs to, normally ``target``'s current one
-    (for instance the join epoch of a peer, or ``query_state(target).epoch``).
-    The default of ``0`` only makes sense for a target that never left epoch
-    0: once ``target`` has moved on to a newer epoch, as any locality that
-    called ``hpx::supervision::init()`` has, epoch 0 is rejected as an
-    outdated epoch.
+    as reported by ``query_state(target)``, or, for a peer locality, the join
+    epoch last observed for it. The default of ``0`` only makes sense for a
+    target that never left epoch 0: once ``target`` has moved on to a newer
+    epoch, as any locality that called ``hpx::supervision::init()`` has,
+    epoch 0 is rejected as an outdated epoch.
 
     This admission fence is scoped to a single locality's latch state: it
     reflects only terminal events published to the supervision manager

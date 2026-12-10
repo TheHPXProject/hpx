@@ -971,12 +971,13 @@ namespace hpx::supervision {
     /// \param target [in] The actor (or component) to check. Must be local
     ///               to the calling locality.
     /// \param epoch  [in] The epoch dispatch would occur under, normally
-    ///               \a target's current epoch (for instance the join epoch
-    ///               of a peer, or \c query_state(target).epoch). The default
-    ///               of \c 0 only makes sense for a target that never left
-    ///               epoch 0: once \a target has moved on to a newer epoch,
-    ///               as any locality that called \c hpx::supervision::init()
-    ///               has, epoch 0 is rejected as an outdated epoch.
+    ///               \a target's current epoch as reported by
+    ///               \c query_state(target), or, for a peer locality, the
+    ///               join epoch last observed for it. The default of \c 0
+    ///               only makes sense for a target that never left epoch 0:
+    ///               once \a target has moved on to a newer epoch, as any
+    ///               locality that called \c hpx::supervision::init() has,
+    ///               epoch 0 is rejected as an outdated epoch.
     ///
     /// \returns      \c dispatch_outcome::rejected_fenced if \a target has
     ///               already latched a terminal event (\c completed or

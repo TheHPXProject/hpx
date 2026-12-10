@@ -121,8 +121,10 @@ In practice, two kinds of ids show up as targets in this component:
 - The ids of individual localities/components that fenced work is dispatched
   against via :hpx:func:`hpx::supervision::dispatch_work`
   (``dispatch_work(target, epoch, ...)``) - these need not be peers'
-  localities at all; any component id that has had lifecycle events published
-  for it can be fenced.
+  localities at all; any component id can be dispatched to. Its dispatch is
+  fenced by the lifecycle state of the locality hosting it, not by lifecycle
+  events published for the component itself (see "Epochs and when to change
+  them" below).
 
 Unlike joining a peer registry, there is no explicit "register this target"
 call for the underlying supervision manager. A target is introduced
@@ -581,13 +583,23 @@ not just whether the target is terminal in some absolute sense. A lower epoch
 than the current one is rejected, since the generation of the target it refers
 to is gone; the current epoch is rejected once the target is terminal; and a
 higher epoch is admitted. Since ``check_admission()``'s ``epoch`` defaults to
-``0``, leaving it out is only correct for a target that never left epoch 0;
-for a locality that called :hpx:func:`init() <hpx::supervision::init>`, or a
-peer joined at a later epoch, pass its current epoch (for instance the peer's
-``join_epoch``). This is why
-both :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>`'s local check and :hpx:func:`invoke_fenced_action() <hpx::supervision::invoke_fenced_action>`'s
-remote re-check take an explicit ``epoch`` argument rather than operating on
-"the" state of the target.
+``0``, leaving it out is only correct for a target that never left epoch 0.
+
+Fenced dispatch applies this rule to the *locality* hosting ``target``, not to
+``target`` itself: both :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>`'s local check and
+:hpx:func:`invoke_fenced_action() <hpx::supervision::invoke_fenced_action>`'s remote re-check call ``check_admission()`` for
+that locality. The ``epoch`` passed to :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>` is therefore the
+epoch of the target's locality - for a peer, its ``join_epoch`` - even if
+``target`` is a component that publishes lifecycle events, and so has an epoch,
+of its own; that epoch is not consulted. A locality that called
+:hpx:func:`init() <hpx::supervision::init>` is at epoch 1 or later, so dispatch to it under epoch ``0`` is
+fenced. A ``join_epoch`` is the epoch last observed for the peer; calling
+:hpx:func:`registry::join() <hpx::supervision::registry::join>` again for a peer that is already joined returns that
+same value rather than asking the peer. ``query_state(locality, locality)``
+asks the locality itself for its current epoch, and even that epoch can be
+superseded before the dispatch arrives, in which case the dispatch is fenced.
+This is why both checks take an explicit ``epoch`` argument rather than
+operating on "the" state of the target.
 
 When to keep the epoch the same
 ----------------------------------
