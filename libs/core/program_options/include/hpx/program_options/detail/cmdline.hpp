@@ -13,10 +13,14 @@
 #include <hpx/program_options/options_description.hpp>
 #include <hpx/program_options/positional_options.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

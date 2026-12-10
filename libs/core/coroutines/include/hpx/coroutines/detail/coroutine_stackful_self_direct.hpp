@@ -15,8 +15,10 @@
 #include <hpx/coroutines/thread_id_type.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <limits>
 #include <utility>
+#endif
 
 namespace hpx::threads::coroutines::detail {
 

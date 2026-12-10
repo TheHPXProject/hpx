@@ -54,6 +54,8 @@
 #include <unistd.h>
 #endif
 
+#include <hpx/config.hpp>
+
 #if defined(__FreeBSD__) ||                                                    \
     (defined(_XOPEN_UNIX) && defined(_XOPEN_VERSION) &&                        \
         _XOPEN_VERSION >= 500) ||                                              \
@@ -66,8 +68,10 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <limits>
+#endif
 
 #include "pth/pth.h"
 
@@ -134,8 +138,10 @@ namespace hpx::threads::coroutines::detail ::posix::pth {
 
 #endif
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iomanip>
 #include <iostream>
+#endif
 
 namespace hpx::threads::coroutines::detail::posix::ucontext {
 
@@ -174,7 +180,9 @@ namespace hpx::threads::coroutines::detail::posix::ucontext {
 #include <hpx/coroutines/detail/posix_utility.hpp>
 #include <hpx/coroutines/detail/swap_context.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
+#endif
 #include <signal.h>    // SIGSTKSZ
 
 namespace hpx::threads::coroutines {

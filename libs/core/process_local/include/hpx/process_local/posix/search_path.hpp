@@ -15,8 +15,10 @@
 
 #if !defined(HPX_WINDOWS)
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx::process::posix {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string search_path(

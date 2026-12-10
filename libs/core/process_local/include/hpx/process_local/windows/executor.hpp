@@ -16,9 +16,11 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/process_local/windows/child.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <memory>
 #include <vector>
+#endif
 
 namespace hpx::process::windows {
 

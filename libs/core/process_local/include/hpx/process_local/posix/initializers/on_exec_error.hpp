@@ -16,7 +16,9 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/process_local/posix/initializers/initializer_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 namespace hpx::process::posix::initializers {
 

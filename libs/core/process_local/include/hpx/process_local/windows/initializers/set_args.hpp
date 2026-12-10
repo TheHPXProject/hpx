@@ -18,11 +18,13 @@
 
 #include <hpx/process_local/windows/initializers/initializer_base.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <sstream>
 #include <string>
 #include <utility>
+#endif
 
 namespace hpx::process::windows::initializers {
 
