@@ -224,7 +224,7 @@ void test_partial_sort_range_async_projection(ExPolicy p)
     std::size_t const middle = size / 2;
     auto const middle_offset = static_cast<std::ptrdiff_t>(middle);
 
-    auto check = [&](std::vector<record> const& B) {
+    auto check_prefix = [&](std::vector<record> const& B) {
         std::vector<record> expected = A;
         std::partial_sort(expected.begin(), expected.begin() + middle_offset,
             expected.end(),
@@ -252,14 +252,14 @@ void test_partial_sort_range_async_projection(ExPolicy p)
         auto result = hpx::ranges::partial_sort(p, B.begin(),
             B.begin() + middle_offset, B.end(), std::less<>(), &record::key);
         result.get();
-        check(B);
+        check_prefix(B);
     }
     {
         std::vector<record> B = A;
         auto result = hpx::ranges::partial_sort(
             p, B, B.begin() + middle_offset, std::less<>(), &record::key);
         result.get();
-        check(B);
+        check_prefix(B);
     }
 }
 
