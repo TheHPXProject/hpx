@@ -277,21 +277,23 @@ namespace hpx::execution::experimental::detail {
         alive_.store(num_threads_, std::memory_order_relaxed);
         for (std::size_t slot = 0; slot != num_threads_; ++slot)
         {
-            std::size_t const worker = slot_workers[slot];
-            threads::thread_init_data data(
-                threads::make_thread_function_nullary(
-                    [this, slot]() noexcept { worker_main(slot); }),
-                threads::thread_description(hpx::util::format("{}: thread ({})",
-                    annotation ? annotation : "suspending_fork_join_executor",
-                    rp.get_pu_num(offset + worker))),
-                priority_,
-                threads::thread_schedule_hint(
-                    static_cast<std::int16_t>(worker)),
-                stacksize_, threads::thread_schedule_state::pending, false,
-                pool_->get_scheduler());
-
             try
             {
+                std::size_t const worker = slot_workers[slot];
+                threads::thread_init_data data(
+                    threads::make_thread_function_nullary(
+                        [this, slot]() noexcept { worker_main(slot); }),
+                    threads::thread_description(
+                        hpx::util::format("{}: thread ({})",
+                            annotation ? annotation :
+                                         "suspending_fork_join_executor",
+                            rp.get_pu_num(offset + worker))),
+                    priority_,
+                    threads::thread_schedule_hint(
+                        static_cast<std::int16_t>(worker)),
+                    stacksize_, threads::thread_schedule_state::pending, false,
+                    pool_->get_scheduler());
+
                 threads::register_work(data, pool_);
             }
             catch (...)
