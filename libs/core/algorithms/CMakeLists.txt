@@ -42,6 +42,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/minmax.hpp
     hpx/parallel/algorithms/detail/mismatch.hpp
     hpx/parallel/algorithms/detail/parallel_stable_sort.hpp
+    hpx/parallel/algorithms/detail/pdq_block_sort.hpp
     hpx/parallel/algorithms/detail/radix_sort_engine.hpp
     hpx/parallel/algorithms/detail/pivot.hpp
     hpx/parallel/algorithms/detail/policy_kind.hpp
@@ -245,6 +246,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar.hpp
       hpx/parallel/datapar/adjacent_difference.hpp
       hpx/parallel/datapar/adjacent_find.hpp
+      hpx/parallel/datapar/bitonic.hpp
       hpx/parallel/datapar/copy_if.hpp
       hpx/parallel/datapar/elements_per_call.hpp
       hpx/parallel/datapar/equal.hpp
@@ -264,6 +266,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/reduce.hpp
       hpx/parallel/datapar/replace.hpp
       hpx/parallel/datapar/search.hpp
+      hpx/parallel/datapar/sort.hpp
       hpx/parallel/datapar/transfer.hpp
       hpx/parallel/datapar/transform_loop.hpp
       hpx/parallel/datapar/unique.hpp

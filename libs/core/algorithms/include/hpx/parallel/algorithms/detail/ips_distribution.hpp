@@ -1,404 +1,231 @@
 //  Copyright (c) 2026 Arivoli Ramamoorthy
+//  Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// Blockwise in-place distribution engine shared by IPS^2Ra (radix sort) and
-// IPS^4o (samplesort), after Axtmann, Witt, Ferizovic and Sanders,
-// "Engineering In-place (Shared-memory) Sorting Algorithms", ACM TOPC 2022.
-//
-// Given a range of n elements and a classifier mapping each element to one of
-// K buckets, ips_distribute reorders the range so that bucket k occupies
-// [bucket_start[k], bucket_start[k + 1]), using O(K * B) auxiliary memory
-// where B is the block size. The phases are:
-//
-//   1. Local classification: elements are moved into per-bucket buffers of B
-//      elements; every full buffer is flushed back to the front of the range
-//      as a homogeneous block. Afterwards [0, W) holds full blocks and the
-//      buffers hold fewer than B elements per bucket.
-//   2. Prefix sums: bucket sizes become bucket boundaries. Each bucket is
-//      assigned the block-aligned region [align_up(start), align_up(end)).
-//   3. Block permutation: every block is swapped into the aligned region of
-//      its bucket. Per bucket, a write pointer w marks the end of correctly
-//      placed blocks and a read pointer r marks the last unprocessed block.
-//   4. Cleanup: aligned regions do not coincide with exact bucket boundaries,
-//      so the partial head and tail of every bucket are filled from the
-//      bucket buffer and from blocks that spilled into the next bucket.
-//
-// ips_distribute is the sequential version. ips_distribute_parallel runs the
-// same phases on p workers: each worker classifies its own stripe, empty
-// blocks are compacted out of every bucket region, blocks are permuted using
-// atomic per-bucket read/write pointers, and the cleanup is split into two
-// passes over the buckets so that it needs no ordering between them.
+/// \file parallel/algorithms/detail/ips_distribution.hpp
+/// Flat-slab in-place blockwise distribution engine shared by IPS^2Ra (radix
+/// sort) and IPS^4o (samplesort), after Axtmann, Witt, Ferizovic & Sanders,
+/// "Engineering In-place (Shared-memory) Sorting Algorithms", ACM TOPC 2022.
 
 #pragma once
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/modules/concurrency.hpp>
+#include <hpx/modules/execution.hpp>
+#include <hpx/modules/execution_base.hpp>
+#include <hpx/modules/executors.hpp>
+#include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <algorithm>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <chrono>
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <thread>
+#include <new>
+#include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parallel::detail {
 
-    // Default block size: 2 KiB worth of elements, as in the reference
-    // implementation, but at least one element.
-    HPX_CXX_CORE_EXPORT template <typename T>
+    template <typename T>
     inline constexpr std::size_t ips_default_block_size =
         sizeof(T) >= 2048 ? 1 : 2048 / sizeof(T);
 
-    // Auxiliary state for one (sequential) distribution. It is allocated once
-    // and reused across recursion levels; every buffer is empty between calls
-    // to ips_distribute.
-    //
-    // Buffers are vectors with reserved capacity rather than raw arrays so that
-    // the element type only needs to be move constructible and move
-    // assignable.
-    HPX_CXX_CORE_EXPORT template <typename T>
-    struct ips_distribution_buffers
+    inline constexpr std::size_t ips_max_buckets = 256;
+
+    [[nodiscard]] constexpr std::size_t ips_stripe_offset(
+        std::size_t total, std::size_t parts, std::size_t idx) noexcept
     {
-        ips_distribution_buffers(std::size_t num_buckets, std::size_t block)
-          : block_size(block)
-          , buckets(num_buckets)
-          , bucket_start(num_buckets + 1)
-          , write(num_buckets)
-          , read(num_buckets)
+        return (total / parts) * idx + (std::min) (idx, total % parts);
+    }
+
+    template <typename T>
+    struct ips_aligned_array_deleter
+    {
+        void operator()(T* p) const noexcept
         {
-            HPX_ASSERT(block_size != 0);
-            for (auto& b : buckets)
-                b.reserve(block_size);
-            swap[0].reserve(block_size);
-            swap[1].reserve(block_size);
-            overflow.reserve(block_size);
+            if (p)
+            {
+                constexpr std::size_t align =
+                    (alignof(T) > 64) ? alignof(T) : 64;
+                ::operator delete[](p, std::align_val_t{align});
+            }
         }
-
-        std::size_t num_buckets() const noexcept
-        {
-            return buckets.size();
-        }
-
-        std::size_t block_size;
-
-        // Partial blocks produced by local classification, one per bucket.
-        std::vector<std::vector<T>> buckets;
-
-        // Carry buffers for block permutation.
-        std::vector<T> swap[2];
-
-        // Receives the single block whose aligned slot extends past the end of
-        // the range, if any.
-        std::vector<T> overflow;
-
-        // Output: bucket boundaries relative to the start of the range.
-        std::vector<std::size_t> bucket_start;
-
-        // Block permutation pointers, relative to the start of the range.
-        // read[k] < write[k] means bucket k has no unprocessed blocks left.
-        std::vector<std::size_t> write;
-        std::vector<std::ptrdiff_t> read;
     };
 
-    namespace ips {
+    template <typename T>
+    using ips_aligned_unique_ptr =
+        std::unique_ptr<T[], ips_aligned_array_deleter<T>>;
 
-        template <typename T, typename RandomIt>
-        void load_block(std::vector<T>& buf, RandomIt src, std::size_t block)
-        {
-            buf.clear();
-            std::move(src, src + static_cast<std::ptrdiff_t>(block),
-                std::back_inserter(buf));
-        }
-
-        template <typename T, typename RandomIt>
-        void store_block(std::vector<T>& buf, RandomIt dest)
-        {
-            std::move(buf.begin(), buf.end(), dest);
-            buf.clear();
-        }
-
-        constexpr std::size_t align_up(std::size_t v, std::size_t b) noexcept
-        {
-            return (v + b - 1) / b * b;
-        }
-
-        ///////////////////////////////////////////////////////////////////////
-        // Phase 1: local classification. Returns W, the end of the full-block
-        // prefix. Bucket sizes are accumulated into buf.bucket_start[0..K).
-        template <typename RandomIt, typename T, typename Classifier>
-        std::size_t classify_locally(RandomIt first, std::size_t n,
-            Classifier& classify, ips_distribution_buffers<T>& buf)
-        {
-            std::size_t const block = buf.block_size;
-            std::fill(buf.bucket_start.begin(), buf.bucket_start.end(), 0);
-
-            std::size_t written = 0;
-            for (std::size_t i = 0; i != n; ++i)
-            {
-                auto it = first + static_cast<std::ptrdiff_t>(i);
-                std::size_t const b = classify(*it);
-                HPX_ASSERT(b < buf.num_buckets());
-
-                ++buf.bucket_start[b];
-                auto& bucket = buf.buckets[b];
-                bucket.push_back(HPX_MOVE(*it));
-
-                // We have read i + 1 elements and written `written`, and the
-                // buffers hold the difference, so written + block <= i + 1:
-                // the flush only overwrites slots that were already consumed.
-                if (bucket.size() == block)
-                {
-                    store_block(
-                        bucket, first + static_cast<std::ptrdiff_t>(written));
-                    written += block;
-                }
-            }
-            return written;
-        }
-
-        ///////////////////////////////////////////////////////////////////////
-        // Phase 2: exclusive prefix sum over the bucket sizes, and initial
-        // read/write pointers for block permutation.
-        template <typename T>
-        void compute_boundaries(
-            std::size_t full_end, ips_distribution_buffers<T>& buf)
-        {
-            std::size_t const block = buf.block_size;
-            std::size_t const k = buf.num_buckets();
-
-            std::size_t sum = 0;
-            for (std::size_t b = 0; b != k; ++b)
-            {
-                std::size_t const cnt = buf.bucket_start[b];
-                buf.bucket_start[b] = sum;
-                sum += cnt;
-            }
-            buf.bucket_start[k] = sum;
-
-            for (std::size_t b = 0; b != k; ++b)
-            {
-                std::size_t const astart = align_up(buf.bucket_start[b], block);
-                std::size_t const aend =
-                    align_up(buf.bucket_start[b + 1], block);
-
-                // The last full block inside this bucket's aligned region, if
-                // any; blocks only exist in [0, full_end).
-                buf.write[b] = astart;
-                buf.read[b] =
-                    static_cast<std::ptrdiff_t>((std::min) (aend, full_end)) -
-                    static_cast<std::ptrdiff_t>(block);
-            }
-        }
-
-        ///////////////////////////////////////////////////////////////////////
-        // Phase 3: block permutation.
-        //
-        // Pick up the last unprocessed block of a bucket and carry it to the
-        // write pointer of its destination bucket. If that slot holds a block
-        // that already belongs there, skip it; if it holds an unprocessed block
-        // of another bucket, swap and continue carrying the evicted block; if
-        // the slot is free, drop the block and pick up the next one.
-        template <typename RandomIt, typename T, typename Classifier>
-        void permute_blocks(RandomIt first, std::size_t n, Classifier& classify,
-            ips_distribution_buffers<T>& buf)
-        {
-            std::size_t const block = buf.block_size;
-            std::size_t const k = buf.num_buckets();
-            auto at = [first](std::size_t pos) {
-                return first + static_cast<std::ptrdiff_t>(pos);
-            };
-
-            for (std::size_t src = 0; src != k; ++src)
-            {
-                while (buf.read[src] >=
-                    static_cast<std::ptrdiff_t>(buf.write[src]))
-                {
-                    std::size_t const r =
-                        static_cast<std::size_t>(buf.read[src]);
-                    buf.read[src] -= static_cast<std::ptrdiff_t>(block);
-
-                    int cur = 0;
-                    load_block(buf.swap[cur], at(r), block);
-                    std::size_t dest = classify(buf.swap[cur].front());
-
-                    for (;;)
-                    {
-                        std::size_t const w = buf.write[dest];
-                        buf.write[dest] += block;
-
-                        if (static_cast<std::ptrdiff_t>(w) > buf.read[dest])
-                        {
-                            // Free slot. Only the slot straddling the end of
-                            // the range can extend past n, and at most one
-                            // block is ever written there.
-                            if (w + block > n)
-                            {
-                                HPX_ASSERT(buf.overflow.empty());
-                                buf.overflow.swap(buf.swap[cur]);
-                            }
-                            else
-                            {
-                                store_block(buf.swap[cur], at(w));
-                            }
-                            break;
-                        }
-
-                        std::size_t const evicted = classify(*at(w));
-                        if (evicted == dest)
-                            continue;    // already in place
-
-                        load_block(buf.swap[1 - cur], at(w), block);
-                        store_block(buf.swap[cur], at(w));
-                        cur = 1 - cur;
-                        dest = evicted;
-                    }
-                }
-            }
-        }
-
-        ///////////////////////////////////////////////////////////////////////
-        // Phase 4: cleanup.
-        //
-        // After permutation, the blocks of bucket b cover [astart, w) where
-        // astart = align_up(start). Relative to the exact range [start, end):
-        //  - the head [start, astart) is free (it lies in the aligned region of
-        //    bucket b - 1, whose spill-over has already been moved out because
-        //    buckets are processed in order),
-        //  - the tail [w, end) is free if w < end,
-        //  - otherwise the last block spilled w - end elements into the head of
-        //    bucket b + 1 (or into the overflow buffer if w > n).
-        // The free slots are filled from the spilled elements and from the
-        // bucket buffer; the counts always match.
-        template <typename RandomIt, typename T>
-        void cleanup(
-            RandomIt first, std::size_t n, ips_distribution_buffers<T>& buf)
-        {
-            std::size_t const block = buf.block_size;
-            std::size_t const k = buf.num_buckets();
-            auto at = [first](std::size_t pos) {
-                return first + static_cast<std::ptrdiff_t>(pos);
-            };
-
-            for (std::size_t b = 0; b != k; ++b)
-            {
-                std::size_t const start = buf.bucket_start[b];
-                std::size_t const end = buf.bucket_start[b + 1];
-                std::size_t const astart = align_up(start, block);
-                std::size_t const w = buf.write[b];
-                bool const has_blocks = w > astart;
-
-                // The overflow block belongs at [w - block, w); put the part
-                // that fits into the range there. Those slots are past the
-                // full-block prefix and hence free.
-                std::size_t overflow_pos = 0;
-                if (has_blocks && w > n)
-                {
-                    HPX_ASSERT(buf.overflow.size() == block);
-                    overflow_pos = n - (w - block);
-                    std::move(buf.overflow.begin(),
-                        buf.overflow.begin() +
-                            static_cast<std::ptrdiff_t>(overflow_pos),
-                        at(w - block));
-                }
-
-                // Free slots in [start, end), in order: the head, then the
-                // tail after the blocks.
-                std::size_t fill = start;
-                std::size_t const head_end = has_blocks ? astart : end;
-                auto put = [&](T&& v) {
-                    // Named outside HPX_ASSERT as well: contract assertions do
-                    // not capture variables implicitly.
-                    HPX_UNUSED(end);
-                    if (fill == head_end && has_blocks)
-                        fill = w;
-                    HPX_ASSERT(fill < end);
-                    *at(fill++) = HPX_MOVE(v);
-                };
-
-                if (has_blocks && w > end)
-                {
-                    for (std::size_t i = end; i < (std::min) (w, n); ++i)
-                        put(HPX_MOVE(*at(i)));
-                    if (w > n)
-                    {
-                        for (std::size_t i = overflow_pos; i != block; ++i)
-                            put(HPX_MOVE(buf.overflow[i]));
-                        buf.overflow.clear();
-                    }
-                }
-
-                for (auto& v : buf.buckets[b])
-                    put(HPX_MOVE(v));
-                buf.buckets[b].clear();
-
-                // Either the free slots end at the bucket end, or the blocks
-                // reach past it and only the head needed filling.
-                HPX_ASSERT(fill == ((has_blocks && w >= end) ? astart : end));
-            }
-        }
-    }    // namespace ips
-
-    ///////////////////////////////////////////////////////////////////////////
-    // Distribute [first, first + n) into buf.num_buckets() buckets according to
-    // `classify`, which maps an element to a bucket index. On return,
-    // buf.bucket_start[k] is the offset of bucket k and buf.bucket_start[K]
-    // equals n. The order within a bucket is unspecified.
-    //
-    // Exception safety: if `classify` throws, elements held in the buffers are
-    // lost. Classifiers used by the sorting algorithms are non-throwing.
-    HPX_CXX_CORE_EXPORT template <typename RandomIt, typename T,
-        typename Classifier>
-    void ips_distribute(RandomIt first, std::size_t n, Classifier&& classify,
-        ips_distribution_buffers<T>& buf)
+    template <typename T>
+    [[nodiscard]] inline ips_aligned_unique_ptr<T> ips_alloc_aligned_raw(
+        std::size_t count)
     {
-        std::size_t const full_end =
-            ips::classify_locally(first, n, classify, buf);
+        static_assert(std::is_trivially_copyable_v<T> &&
+            std::is_trivially_destructible_v<T>);
+        constexpr std::size_t align = (alignof(T) > 64) ? alignof(T) : 64;
+        std::size_t const bytes =
+            (std::max) (count, std::size_t(1)) * sizeof(T);
+        return ips_aligned_unique_ptr<T>(
+            static_cast<T*>(::operator new[](bytes, std::align_val_t{align})));
+    }
 
-        // Bucket sizes are in bucket_start[0..K) at this point. If one bucket
-        // received everything, the blocks are already in place.
-        std::size_t single = buf.num_buckets();
-        for (std::size_t b = 0; b != buf.num_buckets(); ++b)
+    template <typename DstIt, typename SrcIt>
+    inline void ips_move_elems(DstIt dst, SrcIt src, std::size_t cnt)
+    {
+        if (cnt == 0)
+            return;
+        using T = std::iter_value_t<DstIt>;
+        if constexpr (std::contiguous_iterator<DstIt> &&
+            std::contiguous_iterator<SrcIt> &&
+            std::is_trivially_copyable_v<T> &&
+            !std::is_volatile_v<
+                std::remove_reference_t<std::iter_reference_t<DstIt>>> &&
+            !std::is_volatile_v<
+                std::remove_reference_t<std::iter_reference_t<SrcIt>>>)
         {
-            if (buf.bucket_start[b] == n)
-            {
-                single = b;
-                break;
-            }
+            std::memcpy(
+                std::to_address(dst), std::to_address(src), cnt * sizeof(T));
         }
-
-        ips::compute_boundaries(full_end, buf);
-
-        if (single != buf.num_buckets())
-            buf.write[single] = full_end;
         else
-            ips::permute_blocks(first, n, classify, buf);
+        {
+            std::move(src, src + static_cast<std::ptrdiff_t>(cnt), dst);
+        }
+    }
 
-        ips::cleanup(first, n, buf);
+    template <typename T>
+    inline constexpr std::size_t ips_min_block_elems = (sizeof(T) >= 32) ? 1 :
+        (sizeof(T) >= 16)                                                ? 2 :
+        (sizeof(T) >= 8)                                                 ? 4 :
+        (sizeof(T) >= 4)                                                 ? 8 :
+        (sizeof(T) >= 2)                                                 ? 16 :
+                                                                           32;
+
+    template <typename T>
+    inline constexpr std::size_t ips_max_par_block_elems =
+        (sizeof(T) >= 2048) ? 1 :
+        (sizeof(T) >= 1024) ? 2 :
+        (sizeof(T) >= 512)  ? 4 :
+        (sizeof(T) >= 256)  ? 8 :
+        (sizeof(T) >= 128)  ? 16 :
+        (sizeof(T) >= 64)   ? 32 :
+        (sizeof(T) >= 32)   ? 64 :
+        (sizeof(T) >= 16)   ? 128 :
+        (sizeof(T) >= 8)    ? 256 :
+        (sizeof(T) >= 4)    ? 512 :
+                              1024;
+
+    template <typename T>
+    [[nodiscard]] inline std::size_t ips_choose_block_size(
+        std::size_t n, std::size_t p, std::size_t K, std::size_t max_B) noexcept
+    {
+        std::size_t B = (std::min) (ips_min_block_elems<T>, max_B);
+        while ((B << 1) <= max_B && (p * K * (B << 1)) <= (n >> 2))
+            B <<= 1;
+        while ((n / B) + 2 >= (std::uint64_t(1) << 31) && (B << 1) <= max_B)
+            B <<= 1;
+        return B;
+    }
+
+    // Whether the executor parameters of a policy choose the cores of a loop
+    // from its run time (task_size_chunk_size, and default_parameters with
+    // HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS). Others don't use a run time:
+    // asked with one, they return all cores of the executor.
+    template <typename ExPolicy>
+    inline constexpr bool ips_parameters_use_time_v =
+        hpx::execution::experimental::extract_uses_task_size_v<std::decay_t<
+            decltype(std::declval<ExPolicy const&>().parameters())>>;
+
+    // The number of cores to sort n elements on. With the run time of
+    // sorting one element on one core (see sort_tuning::element_sort_time)
+    // and parameters that use it (ips_parameters_use_time_v), the parameters
+    // choose them from the run time of the whole sort (see
+    // task_size_chunk_size::processing_units_count). Otherwise sorts of up to
+    // seq_threshold elements run on one core and larger ones get a core for
+    // each min_per_core elements.
+    template <typename ExPolicy>
+    [[nodiscard]] inline std::size_t ips_choose_sort_cores(
+        ExPolicy const& policy, std::size_t n, std::size_t min_per_core,
+        std::size_t seq_threshold,
+        hpx::chrono::steady_duration const& element_time =
+            hpx::chrono::null_duration)
+    {
+        if (ips_parameters_use_time_v<ExPolicy> && element_time)
+        {
+            std::size_t const cores =
+                hpx::execution::experimental::processing_units_count(
+                    policy.parameters(), policy.executor(), element_time, n);
+            return (std::max) (cores, std::size_t(1));
+        }
+        if (n <= seq_threshold)
+            return 1;
+        std::size_t const max_cores =
+            hpx::execution::experimental::processing_units_count(
+                policy.parameters(), policy.executor(),
+                hpx::chrono::null_duration, n);
+        if (max_cores <= 1)
+            return 1;
+        // An executor whose smallest worthwhile chunk takes longer than this
+        // (its configured or measured min_chunk_time) has expensive tasks:
+        // give each core twice as many elements then.
+        constexpr std::chrono::nanoseconds expensive_chunk_time(5000);
+        auto const costs =
+            hpx::execution::experimental::get_chunking_costs(policy.executor());
+        std::size_t const eff_per_core =
+            (costs.min_chunk_time > expensive_chunk_time) ? (min_per_core * 2) :
+                                                            min_per_core;
+        std::size_t const desired = n / eff_per_core;
+        return (desired <= 1) ? 1 : (std::min) (max_cores, desired);
+    }
+
+    template <typename ExPolicy, typename F>
+    inline void ips_flat_parallel_for(ExPolicy const& policy,
+        std::size_t num_cores, std::size_t count, F&& fn)
+    {
+        if (num_cores <= 1 || count <= 1)
+        {
+            for (std::size_t i = 0; i < count; ++i)
+                fn(i);
+            return;
+        }
+        auto const& base_exec = policy.executor();
+        using exec_t = std::decay_t<decltype(base_exec)>;
+        if constexpr (hpx::execution::experimental::has_query_v<exec_t const&,
+                          hpx::execution::experimental::
+                              with_processing_units_count_t,
+                          std::size_t>)
+        {
+            auto exec =
+                hpx::execution::experimental::with_processing_units_count(
+                    base_exec, num_cores);
+            execution::bulk_sync_execute(
+                exec, HPX_FORWARD(F, fn), hpx::util::counting_shape(count));
+        }
+        else
+        {
+            execution::bulk_sync_execute(base_exec, HPX_FORWARD(F, fn),
+                hpx::util::counting_shape(count));
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    // Parallel distribution.
-
-    // Read and write pointer of one bucket during parallel block permutation.
-    // Both live in one atomic word so that they can be read and updated
-    // together: the upper 32 bits hold the write block index, the lower 32
-    // bits hold the read block index plus one (so that "no block left" is
-    // representable). Block indices are relative to the start of the range.
-    //
-    // `reading` counts threads that may be copying a block out of this
-    // bucket. A thread that is about to write into a slot that was just read
-    // waits for it to drop to zero, so it cannot overwrite a block that is
-    // still being copied.
-    HPX_CXX_CORE_EXPORT struct ips_bucket_pointers
+    // Lock-free packed bucket pointers (upper 32b write, lower 32b read-end).
+    // seq_cst Dekker ordering between `reading` and `wr` ensures race-free
+    // wait_for_readers on weakly-ordered architectures (ARM64/POWER/x86).
+    struct ips_bucket_pointers
     {
         static constexpr std::uint64_t read_mask = 0xffff'ffffull;
 
@@ -410,12 +237,10 @@ namespace hpx::parallel::detail {
             reading.store(0, std::memory_order_relaxed);
         }
 
-        // Claim the last unprocessed block. On success, `block` is its index
-        // and the caller must call done_reading() once it has copied it.
         bool try_claim_read(std::uint64_t& block) noexcept
         {
-            reading.fetch_add(1, std::memory_order_acq_rel);
-            std::uint64_t v = wr.load(std::memory_order_acquire);
+            reading.fetch_add(1, std::memory_order_seq_cst);
+            std::uint64_t v = wr.load(std::memory_order_seq_cst);
             for (;;)
             {
                 std::uint64_t const end_blk = v & read_mask;
@@ -438,24 +263,25 @@ namespace hpx::parallel::detail {
             reading.fetch_sub(1, std::memory_order_release);
         }
 
-        // Claim the slot at the write pointer. Returns its block index and
-        // whether it is free (already read, or never held a full block). If
-        // it is not free it holds an unprocessed block that now belongs to the
-        // caller.
         std::pair<std::uint64_t, bool> claim_write() noexcept
         {
             std::uint64_t const v =
-                wr.fetch_add(std::uint64_t(1) << 32, std::memory_order_acq_rel);
+                wr.fetch_add(std::uint64_t(1) << 32, std::memory_order_seq_cst);
             std::uint64_t const w = v >> 32;
             return {w, w >= (v & read_mask)};
         }
 
         void wait_for_readers() const noexcept
         {
-            for (int k = 0; reading.load(std::memory_order_acquire) != 0; ++k)
+            for (int k = 0; reading.load(std::memory_order_seq_cst) != 0; ++k)
             {
                 if (k >= 64)
-                    std::this_thread::yield();
+                {
+                    hpx::execution_base::this_thread::yield(
+                        "hpx::parallel::detail::ips_bucket_pointers::wait_for_"
+                        "readers");
+                    k = 0;
+                }
             }
         }
 
@@ -463,7 +289,6 @@ namespace hpx::parallel::detail {
         {
             return wr.load(std::memory_order_relaxed) >> 32;
         }
-
         std::uint64_t read_end() const noexcept
         {
             return wr.load(std::memory_order_relaxed) & read_mask;
@@ -473,340 +298,611 @@ namespace hpx::parallel::detail {
         std::atomic<std::uint32_t> reading{0};
     };
 
-    // Auxiliary state for one parallel distribution with a fixed number of
-    // workers: per-worker classification buffers, plus shared bucket
-    // pointers and cleanup storage. Memory is O(p * K * B).
-    HPX_CXX_CORE_EXPORT template <typename T>
-    struct ips_parallel_distribution_buffers
+    // Per-worker bookkeeping. Padded to whole cache lines (no alignas, see
+    // AGENTS.md); the array of these is allocated cache-line aligned.
+    struct ips_worker_meta_data
     {
-        ips_parallel_distribution_buffers(
-            std::size_t num_threads, std::size_t num_buckets, std::size_t block)
-          : block_size(block)
-          , spill(num_buckets)
-          , bucket_start(num_buckets + 1)
-          , write(num_buckets)
-          , stripe_begin(num_threads + 1)
-          , stripe_full_end(num_threads)
-          , pointers(new hpx::util::cache_aligned_data<
-                ips_bucket_pointers>[num_buckets])
-        {
-            HPX_ASSERT(num_threads != 0);
-            workers.reserve(num_threads);
-            for (std::size_t i = 0; i != num_threads; ++i)
-                workers.emplace_back(num_buckets, block);
-            for (auto& s : spill)
-                s.reserve(block);
-            overflow.reserve(block);
-        }
+        std::size_t counts[ips_max_buckets];
+        std::uint16_t buf_len[ips_max_buckets];
+        std::size_t stripe_begin_blk;
+        std::size_t stripe_end_blk;
+        std::size_t stripe_full_end_blk;
+    };
+    using ips_worker_meta =
+        hpx::util::cache_aligned_data_derived<ips_worker_meta_data>;
 
-        std::size_t num_threads() const noexcept
-        {
-            return workers.size();
-        }
+    // Single reusable O(p * K * B) flat workspace slab (4 KiB page-aligned for
+    // large slabs to isolate NUMA first-touch; 64 B aligned for small slabs).
+    template <typename T>
+    struct ips_parallel_workspace
+    {
+        static constexpr bool is_trivial = std::is_trivially_copyable_v<T> &&
+            std::is_trivially_destructible_v<T>;
 
-        std::size_t num_buckets() const noexcept
-        {
-            return spill.size();
-        }
+        std::size_t p_alloc = 0, K_alloc = 0, B_alloc = 0;
+        std::size_t worker_stride = 0, spill_offset = 0, overflow_offset = 0;
 
-        ips_bucket_pointers& bucket_pointers(std::size_t b) noexcept
-        {
-            return pointers[b].data_;
-        }
-
-        std::size_t block_size;
-
-        // Per-worker classification buffers, carry buffers and bucket counts
-        // (in bucket_start[0..K)).
-        std::vector<ips_distribution_buffers<T>> workers;
-
-        // Elements of bucket b that the permutation placed into the head of
-        // bucket b + 1, collected during the first cleanup pass.
-        std::vector<std::vector<T>> spill;
-
-        std::vector<T> overflow;
-
-        // Output: bucket boundaries relative to the start of the range.
-        std::vector<std::size_t> bucket_start;
-
-        // Final write pointer of every bucket, in elements.
-        std::vector<std::size_t> write;
-
-        // Worker i classifies [stripe_begin[i], stripe_begin[i + 1]) and
-        // leaves full blocks in [stripe_begin[i], stripe_full_end[i]).
-        std::vector<std::size_t> stripe_begin;
-        std::vector<std::size_t> stripe_full_end;
-
+        ips_aligned_unique_ptr<T> raw_slab;
+        std::vector<T> obj_slab;
+        ips_aligned_unique_ptr<ips_worker_meta> meta;
         std::unique_ptr<hpx::util::cache_aligned_data<ips_bucket_pointers>[]>
-            pointers;
+            bucket_ptrs;
+
+        std::size_t bucket_start[ips_max_buckets + 1]{};
+        std::size_t bucket_write[ips_max_buckets]{};
+        std::size_t spill_len[ips_max_buckets]{};
+
+        ips_parallel_workspace(
+            std::size_t max_workers, std::size_t max_K, std::size_t max_B)
+          : p_alloc(max_workers)
+          , K_alloc(max_K)
+          , B_alloc(max_B)
+        {
+            HPX_ASSERT(p_alloc > 0 && K_alloc > 0 && B_alloc > 0);
+            std::size_t const per_worker_raw = (K_alloc + 2) * B_alloc;
+            std::size_t const align_bytes =
+                (p_alloc * per_worker_raw * sizeof(T) >=
+                    (std::size_t(2) << 20)) ?
+                4096 :
+                64;
+            std::size_t const align_elems =
+                (sizeof(T) >= align_bytes) ? 1 : (align_bytes / sizeof(T));
+
+            worker_stride = ((per_worker_raw + align_elems - 1) / align_elems) *
+                align_elems;
+            spill_offset = p_alloc * worker_stride;
+            std::size_t const spill_raw = K_alloc * B_alloc;
+            overflow_offset = spill_offset +
+                ((spill_raw + align_elems - 1) / align_elems) * align_elems;
+            std::size_t const total_elems = overflow_offset + B_alloc;
+
+            if constexpr (is_trivial)
+                raw_slab = ips_alloc_aligned_raw<T>(total_elems);
+            else
+                obj_slab.resize(total_elems);
+
+            meta = ips_alloc_aligned_raw<ips_worker_meta>(p_alloc);
+            bucket_ptrs.reset(new hpx::util::cache_aligned_data<
+                ips_bucket_pointers>[K_alloc]);
+        }
+
+        [[nodiscard]] T* slab_data() noexcept
+        {
+            if constexpr (is_trivial)
+                return raw_slab.get();
+            else
+                return obj_slab.data();
+        }
+        [[nodiscard]] T* worker_buckets(std::size_t t) noexcept
+        {
+            return slab_data() + t * worker_stride;
+        }
+        [[nodiscard]] T* worker_swap0(std::size_t t) noexcept
+        {
+            return slab_data() + t * worker_stride + K_alloc * B_alloc;
+        }
+        [[nodiscard]] T* worker_swap1(std::size_t t) noexcept
+        {
+            return slab_data() + t * worker_stride + (K_alloc + 1) * B_alloc;
+        }
+        [[nodiscard]] T* spill_base() noexcept
+        {
+            return slab_data() + spill_offset;
+        }
+        [[nodiscard]] T* overflow_buf() noexcept
+        {
+            return slab_data() + overflow_offset;
+        }
+        [[nodiscard]] ips_bucket_pointers& bucket_ptr(std::size_t b) noexcept
+        {
+            return bucket_ptrs[b].data_;
+        }
     };
 
     namespace ips {
 
-        // Gather the spilled elements of bucket b (see cleanup()) into
-        // spill[b]. Touches only slots at or past the end of bucket b that
-        // its own blocks occupy, so buckets can be processed concurrently.
-        template <typename RandomIt, typename T>
-        void collect_spill(RandomIt first, std::size_t n, std::size_t b,
-            ips_parallel_distribution_buffers<T>& buf)
+        struct read_claim_guard
         {
-            std::size_t const block = buf.block_size;
-            std::size_t const end = buf.bucket_start[b + 1];
-            std::size_t const astart = align_up(buf.bucket_start[b], block);
-            std::size_t const w = buf.write[b];
-            if (w <= astart || w <= end)
-                return;
-
-            auto at = [first](std::size_t pos) {
-                return first + static_cast<std::ptrdiff_t>(pos);
-            };
-            auto& spill = buf.spill[b];
-
-            if (w <= n)
+            ips_bucket_pointers& ptrs;
+            ~read_claim_guard() noexcept
             {
-                std::move(at(end), at(w), std::back_inserter(spill));
-                return;
+                ptrs.done_reading();
             }
-
-            // The last block went to the overflow buffer. Its part below n
-            // belongs at [w - block, n); [w - block, end) of that is part of
-            // this bucket, the rest spills.
-            HPX_ASSERT(buf.overflow.size() == block);
-            std::size_t const own = end - (w - block);
-            HPX_ASSERT(own <= n - (w - block));
-            std::move(buf.overflow.begin(),
-                buf.overflow.begin() + static_cast<std::ptrdiff_t>(own),
-                at(w - block));
-            std::move(buf.overflow.begin() + static_cast<std::ptrdiff_t>(own),
-                buf.overflow.end(), std::back_inserter(spill));
-            buf.overflow.clear();
-        }
-
-        // Fill the free slots of bucket b from spill[b] and from every
-        // worker's buffer for b. Touches only [start, end) of bucket b.
-        template <typename RandomIt, typename T>
-        void fill_bucket(RandomIt first, std::size_t b,
-            ips_parallel_distribution_buffers<T>& buf)
-        {
-            std::size_t const block = buf.block_size;
-            std::size_t const start = buf.bucket_start[b];
-            std::size_t const end = buf.bucket_start[b + 1];
-            std::size_t const astart = align_up(start, block);
-            std::size_t const w = buf.write[b];
-            bool const has_blocks = w > astart;
-
-            std::size_t fill = start;
-            std::size_t const head_end = has_blocks ? astart : end;
-            auto put = [&](T&& v) {
-                // Named outside HPX_ASSERT as well: contract assertions do
-                // not capture variables implicitly.
-                HPX_UNUSED(end);
-                if (fill == head_end && has_blocks)
-                    fill = w;
-                HPX_ASSERT(fill < end);
-                *(first + static_cast<std::ptrdiff_t>(fill++)) = HPX_MOVE(v);
-            };
-
-            for (auto& v : buf.spill[b])
-                put(HPX_MOVE(v));
-            buf.spill[b].clear();
-
-            for (auto& worker : buf.workers)
-            {
-                for (auto& v : worker.buckets[b])
-                    put(HPX_MOVE(v));
-                worker.buckets[b].clear();
-            }
-
-            HPX_ASSERT(fill == ((has_blocks && w >= end) ? astart : end));
-        }
-    }    // namespace ips
-
-    ///////////////////////////////////////////////////////////////////////////
-    // Parallel counterpart of ips_distribute, using buf.num_threads() workers.
-    //
-    // `run(count, f)` must invoke f(0), ..., f(count - 1), possibly
-    // concurrently, and return once all of them have finished; every phase is
-    // one such call. `classify` is invoked concurrently and must be
-    // thread-safe.
-    HPX_CXX_CORE_EXPORT template <typename RandomIt, typename T,
-        typename Classifier, typename Run>
-    void ips_distribute_parallel(RandomIt first, std::size_t n,
-        Classifier&& classify, ips_parallel_distribution_buffers<T>& buf,
-        Run&& run)
-    {
-        std::size_t const p = buf.num_threads();
-        std::size_t const k = buf.num_buckets();
-        std::size_t const block = buf.block_size;
-        auto at = [first](std::size_t pos) {
-            return first + static_cast<std::ptrdiff_t>(pos);
         };
 
-        // Block indices, plus one, must fit the 32 bits of the packed bucket
-        // pointers.
-        HPX_ASSERT(n / block + 1 < ips_bucket_pointers::read_mask);
-
-        // Stripes consist of whole blocks so that the full blocks each worker
-        // writes are block aligned. The last stripe takes the remainder.
-        std::size_t const num_blocks = n / block;
-        for (std::size_t i = 0; i != p; ++i)
+        template <bool Pow2>
+        struct block_ops
         {
-            std::size_t const blocks =
-                num_blocks / p * i + (std::min) (i, num_blocks % p);
-            buf.stripe_begin[i] = blocks * block;
-        }
-        buf.stripe_begin[p] = n;
-
-        // Phase 1: stripe-local classification.
-        run(p, [&](std::size_t i) {
-            std::size_t const begin = buf.stripe_begin[i];
-            buf.stripe_full_end[i] = begin +
-                ips::classify_locally(at(begin),
-                    buf.stripe_begin[i + 1] - begin, classify, buf.workers[i]);
-        });
-
-        // Phase 2: global bucket boundaries.
-        std::size_t single = k;
-        std::size_t sum = 0;
-        for (std::size_t b = 0; b != k; ++b)
-        {
-            std::size_t cnt = 0;
-            for (auto const& worker : buf.workers)
-                cnt += worker.bucket_start[b];
-            if (cnt == n)
-                single = b;
-            buf.bucket_start[b] = sum;
-            sum += cnt;
-        }
-        buf.bucket_start[k] = sum;
-        HPX_ASSERT(sum == n);
-
-        // Phase 3: within every bucket's aligned region, move full blocks to
-        // the front so that [write, read] holds exactly the unprocessed
-        // blocks. Regions are disjoint, so buckets are independent.
-        auto is_full = [&](std::size_t blk) {
-            std::size_t const pos = blk * block;
-            if (pos >= n)
-                return false;
-            auto const it = std::upper_bound(
-                buf.stripe_begin.begin(), buf.stripe_begin.end() - 1, pos);
-            std::size_t const s =
-                static_cast<std::size_t>(it - buf.stripe_begin.begin()) - 1;
-            return pos < buf.stripe_full_end[s];
+            std::size_t B;
+            HPX_FORCEINLINE std::size_t mul(std::size_t x) const noexcept
+            {
+                return x * B;
+            }
+            HPX_FORCEINLINE std::size_t div(std::size_t x) const noexcept
+            {
+                return x / B;
+            }
+            HPX_FORCEINLINE std::size_t align_up_blk(
+                std::size_t x) const noexcept
+            {
+                return (x + B - 1) / B;
+            }
         };
 
-        run(p, [&](std::size_t i) {
-            for (std::size_t b = i; b < k; b += p)
-            {
-                std::size_t const first_blk =
-                    ips::align_up(buf.bucket_start[b], block) / block;
-                std::size_t const end_blk =
-                    ips::align_up(buf.bucket_start[b + 1], block) / block;
-
-                std::size_t lo = first_blk;
-                std::size_t hi = end_blk;
-                std::size_t full = 0;
-                for (std::size_t blk = first_blk; blk != end_blk; ++blk)
-                    full += is_full(blk) ? 1 : 0;
-
-                for (;;)
-                {
-                    while (lo < hi && is_full(lo))
-                        ++lo;
-                    while (lo < hi && !is_full(hi - 1))
-                        --hi;
-                    if (lo >= hi)
-                        break;
-                    // lo is empty and hi - 1 is full; once moved, hi - 1 is
-                    // outside [lo, hi) and is never looked at again.
-                    std::move(
-                        at((hi - 1) * block), at(hi * block), at(lo * block));
-                    ++lo;
-                    --hi;
-                }
-
-                buf.bucket_pointers(b).set(first_blk, first_blk + full);
-            }
-        });
-
-        // Phase 4: block permutation. Worker i starts at bucket i * K / p and
-        // then visits every other bucket, so contention is spread out.
-        if (single == k)
+        template <>
+        struct block_ops<true>
         {
-            run(p, [&](std::size_t i) {
-                auto& swap = buf.workers[i].swap;
-                std::size_t const start_bucket = i * k / p;
+            std::size_t shift, mask;
+            explicit block_ops(std::size_t B) noexcept
+              : shift(static_cast<std::size_t>(std::countr_zero(B)))
+              , mask(B - 1)
+            {
+            }
+            HPX_FORCEINLINE std::size_t mul(std::size_t x) const noexcept
+            {
+                return x << shift;
+            }
+            HPX_FORCEINLINE std::size_t div(std::size_t x) const noexcept
+            {
+                return x >> shift;
+            }
+            HPX_FORCEINLINE std::size_t align_up_blk(
+                std::size_t x) const noexcept
+            {
+                return (x + mask) >> shift;
+            }
+        };
 
-                for (std::size_t step = 0; step != k; ++step)
+        template <typename Classifier>
+        struct fn_classifier
+        {
+            Classifier& fn;
+            std::size_t K;
+            [[nodiscard]] std::size_t num_buckets() const noexcept
+            {
+                return K;
+            }
+            template <typename T>
+            [[nodiscard]] std::size_t classify_one(T const& x) const
+            {
+                return fn(x);
+            }
+            template <typename RandomIt>
+            void classify_batch(
+                RandomIt src, std::size_t count, std::uint8_t* out) const
+            {
+                for (std::size_t i = 0; i < count; ++i)
+                    out[i] = static_cast<std::uint8_t>(
+                        fn(src[static_cast<std::ptrdiff_t>(i)]));
+            }
+        };
+
+        // Core 5-phase flat-slab in-place distribution engine.
+        template <bool Pow2Block, typename Run, typename RandomIt,
+            typename Classifier>
+        void distribute_inplace_core(Run&& run, RandomIt ptr, std::size_t n,
+            std::size_t p, std::size_t B, Classifier const& classifier,
+            ips_parallel_workspace<std::iter_value_t<RandomIt>>& ws)
+        {
+            using T = std::iter_value_t<RandomIt>;
+            std::size_t const K = classifier.num_buckets();
+            HPX_ASSERT(K > 0 && K <= ws.K_alloc && K <= ips_max_buckets);
+            HPX_ASSERT(B > 0 && B <= ws.B_alloc && B <= 65535);
+            HPX_ASSERT(!Pow2Block || std::has_single_bit(B));
+            HPX_ASSERT(p > 0 && p <= ws.p_alloc);
+
+            if (n == 0)
+            {
+                std::fill_n(ws.bucket_start, K + 1, std::size_t(0));
+                return;
+            }
+
+            block_ops<Pow2Block> const ops(B);
+            std::size_t const num_blocks = ops.div(n);
+            HPX_ASSERT(num_blocks + 1 < ips_bucket_pointers::read_mask);
+
+            ips_worker_meta* meta = ws.meta.get();
+            for (std::size_t t = 0; t < p; ++t)
+            {
+                meta[t].stripe_begin_blk = ips_stripe_offset(num_blocks, p, t);
+                meta[t].stripe_end_blk =
+                    ips_stripe_offset(num_blocks, p, t + 1);
+            }
+
+            // Phase 1: Stripe-local 64-element batch classification & full-block flushes.
+            run(p, [&](std::size_t t) {
+                ips_worker_meta& m = meta[t];
+                std::memset(m.counts, 0, K * sizeof(std::size_t));
+                std::memset(m.buf_len, 0, K * sizeof(std::uint16_t));
+
+                T* my_bufs = ws.worker_buckets(t);
+                std::size_t const begin_elem = ops.mul(m.stripe_begin_blk);
+                std::size_t const end_elem =
+                    (t + 1 == p) ? n : ops.mul(m.stripe_end_blk);
+                std::size_t write_pos = begin_elem;
+
+                constexpr std::size_t batch_cap = 64;
+                std::uint8_t bucket_ids[batch_cap];
+
+                for (std::size_t pos = begin_elem; pos < end_elem;
+                    pos += batch_cap)
                 {
-                    std::size_t const src = (start_bucket + step) % k;
-                    std::uint64_t r = 0;
-                    while (buf.bucket_pointers(src).try_claim_read(r))
+                    std::size_t const cnt =
+                        (std::min) (batch_cap, end_elem - pos);
+                    RandomIt const batch_src =
+                        ptr + static_cast<std::ptrdiff_t>(pos);
+                    classifier.classify_batch(batch_src, cnt, bucket_ids);
+
+                    for (std::size_t j = 0; j < cnt; ++j)
                     {
-                        int cur = 0;
-                        ips::load_block(swap[cur], at(r * block), block);
-                        buf.bucket_pointers(src).done_reading();
-                        std::size_t dest = classify(swap[cur].front());
+                        std::size_t const b = bucket_ids[j];
+                        ++m.counts[b];
+                        std::uint16_t len = m.buf_len[b];
+                        T* dst = my_bufs + ops.mul(b);
+                        dst[len++] =
+                            HPX_MOVE(batch_src[static_cast<std::ptrdiff_t>(j)]);
+                        if (len == B) [[unlikely]]
+                        {
+                            ips_move_elems(
+                                ptr + static_cast<std::ptrdiff_t>(write_pos),
+                                dst, B);
+                            write_pos += B;
+                            len = 0;
+                        }
+                        m.buf_len[b] = len;
+                    }
+                }
+                m.stripe_full_end_blk = ops.div(write_pos);
+            });
+
+            // Phase 2: Global bucket boundaries.
+            std::size_t single = K, sum = 0;
+            for (std::size_t b = 0; b < K; ++b)
+            {
+                std::size_t cnt = 0;
+                for (std::size_t t = 0; t < p; ++t)
+                    cnt += meta[t].counts[b];
+                if (cnt == n)
+                    single = b;
+                ws.bucket_start[b] = sum;
+                sum += cnt;
+            }
+            ws.bucket_start[K] = sum;
+
+            // Phase 3: O(stripes + empty_blocks) parallel interval compaction.
+            std::size_t const p_bkt = (std::min) (p, K);
+            run(p_bkt, [&](std::size_t t) {
+                for (std::size_t b = t; b < K; b += p_bkt)
+                {
+                    std::size_t const first_blk =
+                        ops.align_up_blk(ws.bucket_start[b]);
+                    std::size_t const end_blk =
+                        ops.align_up_blk(ws.bucket_start[b + 1]);
+                    if (first_blk >= end_blk)
+                    {
+                        ws.bucket_ptr(b).set(first_blk, first_blk);
+                        continue;
+                    }
+
+                    std::size_t lo_s = 0, hi_s = p;
+                    while (lo_s < hi_s)
+                    {
+                        std::size_t const mid_s = lo_s + ((hi_s - lo_s) >> 1);
+                        if (meta[mid_s].stripe_end_blk <= first_blk)
+                            lo_s = mid_s + 1;
+                        else
+                            hi_s = mid_s;
+                    }
+                    std::size_t const s0 = lo_s;
+
+                    std::size_t full = 0;
+                    for (std::size_t s = s0;
+                        s < p && meta[s].stripe_begin_blk < end_blk; ++s)
+                    {
+                        std::size_t const a =
+                            (std::max) (first_blk, meta[s].stripe_begin_blk);
+                        std::size_t const c =
+                            (std::min) (end_blk, meta[s].stripe_full_end_blk);
+                        if (a < c)
+                            full += (c - a);
+                    }
+
+                    std::size_t const mid_blk = first_blk + full;
+                    if (full > 0 && mid_blk < end_blk)
+                    {
+                        std::size_t sl = s0, l_pos = 0, l_end = 0;
+                        std::size_t sr = s0, r_pos = 0, r_end = 0;
+                        while (sr < p && meta[sr].stripe_end_blk <= mid_blk)
+                            ++sr;
 
                         for (;;)
                         {
-                            auto& ptrs = buf.bucket_pointers(dest);
-                            auto const [w, is_free] = ptrs.claim_write();
-                            std::size_t const pos = w * block;
-
-                            if (is_free)
+                            while (l_pos == l_end && sl < p &&
+                                meta[sl].stripe_begin_blk < mid_blk)
                             {
-                                ptrs.wait_for_readers();
-                                if (pos + block > n)
+                                std::size_t const a = (std::max) (first_blk,
+                                    meta[sl].stripe_full_end_blk);
+                                std::size_t const c = (std::min) (mid_blk,
+                                    meta[sl].stripe_end_blk);
+                                ++sl;
+                                if (a < c)
                                 {
-                                    HPX_ASSERT(buf.overflow.empty());
-                                    buf.overflow.swap(swap[cur]);
+                                    l_pos = a;
+                                    l_end = c;
                                 }
-                                else
-                                {
-                                    ips::store_block(swap[cur], at(pos));
-                                }
-                                break;
                             }
+                            if (l_pos == l_end)
+                                break;
 
-                            std::size_t const evicted = classify(*at(pos));
-                            if (evicted == dest)
-                                continue;    // already in place
+                            while (r_pos == r_end && sr < p)
+                            {
+                                std::size_t const a = (std::max) (mid_blk,
+                                    meta[sr].stripe_begin_blk);
+                                std::size_t const c = (std::min) (end_blk,
+                                    meta[sr].stripe_full_end_blk);
+                                ++sr;
+                                if (a < c)
+                                {
+                                    r_pos = a;
+                                    r_end = c;
+                                }
+                            }
+                            if (r_pos == r_end)
+                                break;
 
-                            ips::load_block(swap[1 - cur], at(pos), block);
-                            ips::store_block(swap[cur], at(pos));
-                            cur = 1 - cur;
-                            dest = evicted;
+                            std::size_t const move_blks =
+                                (std::min) (l_end - l_pos, r_end - r_pos);
+                            ips_move_elems(ptr +
+                                    static_cast<std::ptrdiff_t>(ops.mul(l_pos)),
+                                ptr +
+                                    static_cast<std::ptrdiff_t>(ops.mul(r_pos)),
+                                ops.mul(move_blks));
+                            l_pos += move_blks;
+                            r_pos += move_blks;
                         }
+                    }
+                    ws.bucket_ptr(b).set(first_blk, mid_blk);
+                }
+            });
+
+            // Phase 4: Lock-free parallel block permutation.
+            if (single == K)
+            {
+                run(p, [&](std::size_t t) {
+                    T* swap_buf[2] = {ws.worker_swap0(t), ws.worker_swap1(t)};
+                    std::size_t const start_bucket = (t * K) / p;
+
+                    for (std::size_t step = 0; step < K; ++step)
+                    {
+                        std::size_t src = start_bucket + step;
+                        if (src >= K)
+                            src -= K;
+
+                        std::uint64_t r = 0;
+                        while (ws.bucket_ptr(src).try_claim_read(r))
+                        {
+                            int cur = 0;
+                            {
+                                read_claim_guard guard{ws.bucket_ptr(src)};
+                                ips_move_elems(swap_buf[cur],
+                                    ptr +
+                                        static_cast<std::ptrdiff_t>(ops.mul(
+                                            static_cast<std::size_t>(r))),
+                                    B);
+                            }
+                            std::size_t dest =
+                                classifier.classify_one(swap_buf[cur][0]);
+
+                            for (;;)
+                            {
+                                auto& dptr = ws.bucket_ptr(dest);
+                                auto const [w, is_free] = dptr.claim_write();
+                                std::size_t const pos =
+                                    ops.mul(static_cast<std::size_t>(w));
+
+                                if (is_free)
+                                {
+                                    dptr.wait_for_readers();
+                                    if (pos + B > n)
+                                        ips_move_elems(ws.overflow_buf(),
+                                            swap_buf[cur], B);
+                                    else
+                                        ips_move_elems(ptr +
+                                                static_cast<std::ptrdiff_t>(
+                                                    pos),
+                                            swap_buf[cur], B);
+                                    break;
+                                }
+
+                                std::size_t const evicted =
+                                    classifier.classify_one(
+                                        ptr[static_cast<std::ptrdiff_t>(pos)]);
+                                if (evicted == dest)
+                                    continue;
+
+                                ips_move_elems(swap_buf[1 - cur],
+                                    ptr + static_cast<std::ptrdiff_t>(pos), B);
+                                ips_move_elems(
+                                    ptr + static_cast<std::ptrdiff_t>(pos),
+                                    swap_buf[cur], B);
+                                cur = 1 - cur;
+                                dest = evicted;
+                            }
+                        }
+                    }
+                });
+                for (std::size_t b = 0; b < K; ++b)
+                    ws.bucket_write[b] = ops.mul(static_cast<std::size_t>(
+                        ws.bucket_ptr(b).write_block()));
+            }
+            else
+            {
+                for (std::size_t b = 0; b < K; ++b)
+                    ws.bucket_write[b] = ops.mul(static_cast<std::size_t>(
+                        (b == single) ? ws.bucket_ptr(b).read_end() :
+                                        ws.bucket_ptr(b).write_block()));
+            }
+
+            // Phase 5a: Parallel spill collection.
+            T* spill_all = ws.spill_base();
+            run(p_bkt, [&](std::size_t t) {
+                for (std::size_t b = t; b < K; b += p_bkt)
+                {
+                    std::size_t const start = ws.bucket_start[b];
+                    std::size_t const end = ws.bucket_start[b + 1];
+                    std::size_t const astart = ops.mul(ops.align_up_blk(start));
+                    std::size_t const w = ws.bucket_write[b];
+                    ws.spill_len[b] = 0;
+                    if (w <= astart || w <= end)
+                        continue;
+
+                    T* sp = spill_all + ops.mul(b);
+                    if (w <= n)
+                    {
+                        std::size_t const cnt = w - end;
+                        ips_move_elems(
+                            sp, ptr + static_cast<std::ptrdiff_t>(end), cnt);
+                        ws.spill_len[b] = cnt;
+                    }
+                    else
+                    {
+                        std::size_t const own = end - (w - B);
+                        if (own > 0)
+                            ips_move_elems(
+                                ptr + static_cast<std::ptrdiff_t>(w - B),
+                                ws.overflow_buf(), own);
+                        std::size_t const sp_cnt = B - own;
+                        ips_move_elems(sp, ws.overflow_buf() + own, sp_cnt);
+                        ws.spill_len[b] = sp_cnt;
                     }
                 }
             });
 
-            for (std::size_t b = 0; b != k; ++b)
-                buf.write[b] = buf.bucket_pointers(b).write_block() * block;
+            // Phase 5b: Parallel bucket head/tail fill.
+            run(p_bkt, [&](std::size_t t) {
+                for (std::size_t b = t; b < K; b += p_bkt)
+                {
+                    std::size_t const start = ws.bucket_start[b];
+                    std::size_t const end = ws.bucket_start[b + 1];
+                    if (start == end)
+                        continue;
+
+                    std::size_t const astart = ops.mul(ops.align_up_blk(start));
+                    std::size_t const w = ws.bucket_write[b];
+                    bool const has_blocks = (w > astart);
+                    std::size_t fill_pos = start;
+                    std::size_t const head_end = has_blocks ? astart : end;
+
+                    auto write_chunk = [&](T* src, std::size_t cnt) {
+                        while (cnt > 0)
+                        {
+                            if (fill_pos == head_end && has_blocks)
+                                fill_pos = w;
+                            std::size_t const seg_end =
+                                (fill_pos < head_end) ? head_end : end;
+                            std::size_t const take =
+                                (std::min) (cnt, seg_end - fill_pos);
+                            ips_move_elems(
+                                ptr + static_cast<std::ptrdiff_t>(fill_pos),
+                                src, take);
+                            fill_pos += take;
+                            src += take;
+                            cnt -= take;
+                        }
+                    };
+
+                    if (ws.spill_len[b] > 0)
+                        write_chunk(spill_all + ops.mul(b), ws.spill_len[b]);
+                    for (std::size_t worker = 0; worker < p; ++worker)
+                    {
+                        std::size_t const cnt = meta[worker].buf_len[b];
+                        if (cnt > 0)
+                            write_chunk(
+                                ws.worker_buckets(worker) + ops.mul(b), cnt);
+                    }
+                }
+            });
+        }
+    }    // namespace ips
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Primary flat-slab parallel in-place distribution entry point.
+    template <typename ExPolicy, typename RandomIt, typename Classifier>
+    void ips_distribute_inplace_parallel(ExPolicy const& policy, RandomIt ptr,
+        std::size_t n, std::size_t p, std::size_t B,
+        Classifier const& classifier,
+        ips_parallel_workspace<std::iter_value_t<RandomIt>>& ws)
+    {
+        auto run = [&policy](std::size_t count, auto&& fn) {
+            ips_flat_parallel_for(
+                policy, count, count, HPX_FORWARD(decltype(fn), fn));
+        };
+        ips::distribute_inplace_core<true>(run, ptr, n, p, B, classifier, ws);
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Distribution with a classification function object instead of a
+    // classifier, sequentially (ips_distribute) or with a caller-provided
+    // runner for the parallel phases (ips_distribute_parallel); the block size
+    // can be any value >= 1. bucket_start holds the bucket boundaries after
+    // the call.
+    HPX_CXX_CORE_EXPORT template <typename T>
+    struct ips_distribution_buffers
+    {
+        ips_distribution_buffers(std::size_t num_buckets, std::size_t block,
+            std::size_t num_threads = 1)
+          : block_size(block)
+          , threads(num_threads)
+          , buckets(num_buckets)
+          , ws(num_threads, num_buckets, block)
+          , bucket_start(num_buckets + 1)
+        {
+        }
+
+        std::size_t num_buckets() const noexcept
+        {
+            return buckets;
+        }
+
+        std::size_t block_size;
+        std::size_t threads;
+        std::size_t buckets;
+        ips_parallel_workspace<T> ws;
+        std::vector<std::size_t> bucket_start;
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename RandomIt, typename T,
+        typename Classifier, typename Run>
+    void ips_distribute_parallel(RandomIt first, std::size_t n,
+        Classifier&& classify, ips_distribution_buffers<T>& buf, Run&& run)
+    {
+        ips::fn_classifier<std::remove_reference_t<Classifier>> cls{
+            classify, buf.num_buckets()};
+        if (std::has_single_bit(buf.block_size))
+        {
+            ips::distribute_inplace_core<true>(
+                run, first, n, buf.threads, buf.block_size, cls, buf.ws);
         }
         else
         {
-            // Everything is in one bucket and compaction already put its
-            // blocks in place.
-            for (std::size_t b = 0; b != k; ++b)
-            {
-                auto const& ptrs = buf.bucket_pointers(b);
-                buf.write[b] =
-                    (b == single ? ptrs.read_end() : ptrs.write_block()) *
-                    block;
-            }
+            ips::distribute_inplace_core<false>(
+                run, first, n, buf.threads, buf.block_size, cls, buf.ws);
         }
+        std::copy_n(buf.ws.bucket_start, buf.num_buckets() + 1,
+            buf.bucket_start.begin());
+    }
 
-        // Phase 5: cleanup, as two passes so that buckets are independent
-        // within each pass.
-        run(p, [&](std::size_t i) {
-            for (std::size_t b = i; b < k; b += p)
-                ips::collect_spill(first, n, b, buf);
-        });
-        run(p, [&](std::size_t i) {
-            for (std::size_t b = i; b < k; b += p)
-                ips::fill_bucket(first, b, buf);
-        });
+    HPX_CXX_CORE_EXPORT template <typename RandomIt, typename T,
+        typename Classifier>
+    void ips_distribute(RandomIt first, std::size_t n, Classifier&& classify,
+        ips_distribution_buffers<T>& buf)
+    {
+        HPX_ASSERT(buf.threads == 1);
+        auto seq_run = [](std::size_t count, auto&& fn) {
+            for (std::size_t i = 0; i != count; ++i)
+                fn(i);
+        };
+        ips_distribute_parallel(
+            first, n, HPX_FORWARD(Classifier, classify), buf, seq_run);
     }
 }    // namespace hpx::parallel::detail

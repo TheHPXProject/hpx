@@ -7,7 +7,7 @@
 // Exercises the blockwise distribution engine directly with small block sizes
 // and bucket counts, so that the boundary cases (partial head/tail blocks,
 // blocks spilling into the next bucket, the overflow block, single-bucket
-// inputs) are hit far more often than through hpx::radix_sort.
+// inputs) are hit far more often than through hpx::sort.
 
 #include <hpx/algorithm.hpp>
 #include <hpx/init.hpp>
@@ -26,7 +26,6 @@
 using hpx::parallel::detail::ips_distribute;
 using hpx::parallel::detail::ips_distribute_parallel;
 using hpx::parallel::detail::ips_distribution_buffers;
-using hpx::parallel::detail::ips_parallel_distribution_buffers;
 
 namespace {
 
@@ -99,31 +98,17 @@ namespace {
 
         auto classify = [](item const& x) { return x.bucket; };
         std::vector<std::size_t> bucket_start;
-        bool empty = true;
         if (threads == 0)
         {
             ips_distribution_buffers<item> buf(k, block);
             ips_distribute(v.begin(), n, classify, buf);
             bucket_start = buf.bucket_start;
-
-            empty = buf.overflow.empty();
-            for (auto const& bucket : buf.buckets)
-                empty = empty && bucket.empty();
         }
         else
         {
-            ips_parallel_distribution_buffers<item> buf(threads, k, block);
+            ips_distribution_buffers<item> buf(k, block, threads);
             ips_distribute_parallel(v.begin(), n, classify, buf, hpx_run);
             bucket_start = buf.bucket_start;
-
-            empty = buf.overflow.empty();
-            for (auto const& s : buf.spill)
-                empty = empty && s.empty();
-            for (auto const& worker : buf.workers)
-            {
-                for (auto const& bucket : worker.buckets)
-                    empty = empty && bucket.empty();
-            }
         }
 
         // Boundaries match the bucket sizes.
@@ -156,9 +141,6 @@ namespace {
         for (std::size_t i = 0; i != n; ++i)
             is_permutation = is_permutation && ids[i] == i;
         HPX_TEST_MSG(is_permutation, "elements lost or duplicated");
-
-        // The buffers are left empty for reuse.
-        HPX_TEST(empty);
     }
 
     void test_small_parameters(std::mt19937_64& gen)

@@ -25,6 +25,7 @@ set(benchmarks
     benchmark_reverse
     benchmark_rotate
     benchmark_scan_algorithms
+    benchmark_sort
     benchmark_unique
     benchmark_unique_copy
     foreach_report

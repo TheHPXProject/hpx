@@ -127,6 +127,7 @@ set(tests
     shift_right
     sort
     sort_by_key
+    sort_paths
     sort_exceptions
     stable_partition
     stable_sort
