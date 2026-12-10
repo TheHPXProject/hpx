@@ -186,6 +186,12 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE Iter hpx_invoke(
         sequential_fill_t<ExPolicy>, Iter first, Sent last, T const& value)
     {
+        // (the value is converted, as by assignment, only where it is stored)
+        if (first == last)
+        {
+            return first;
+        }
+
         // memset where it can store the value (see fill_memset)
         if (fill_memset(first, last, value))
         {
@@ -194,12 +200,6 @@ namespace hpx::parallel::detail {
 
         if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
         {
-            // (the value is converted, as by assignment, only where it is
-            // stored)
-            if (first == last)
-            {
-                return first;
-            }
             return datapar_fill::call<ExPolicy>(first, last, value);
         }
         else
@@ -221,6 +221,11 @@ namespace hpx::parallel::detail {
         sequential_fill_n_t<ExPolicy>, Iter first, std::size_t count,
         T const& value)
     {
+        if (count == 0)
+        {
+            return first;
+        }
+
         // memset where it can store the value (see fill_n_memset)
         if (fill_n_memset(first, count, value))
         {
@@ -230,10 +235,6 @@ namespace hpx::parallel::detail {
 
         if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
         {
-            if (count == 0)
-            {
-                return first;
-            }
             return datapar_fill_n::call<ExPolicy>(first, count, value);
         }
         else
