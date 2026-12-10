@@ -173,29 +173,56 @@ namespace hpx::execution::experimental::detail {
 
     bool suspending_fork_join_shared_data::start(char const* annotation)
     {
-        std::lock_guard<std::mutex> l(start_mtx_);
-        if (started_.load(std::memory_order_relaxed))
+        std::exception_ptr error;
         {
-            return false;
+            std::lock_guard<std::mutex> l(start_mtx_);
+            if (started_.load(std::memory_order_relaxed))
+            {
+                return false;
+            }
+
+            if (stacksize_ == threads::thread_stacksize::nostack)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "suspending_fork_join_shared_data::start",
+                    "the worker threads of a suspending_fork_join_executor "
+                    "suspend, they can't be stackless");
+            }
+
+            pool_ = threads::detail::get_self_or_default_pool();
+            spin_rounds_ = spin_rounds_for(spin_duration_);
+            if (!has_pu_mask_)
+            {
+                pu_mask_ = full_pu_mask(pool_);
+            }
+
+            try
+            {
+                init_threads(annotation);
+            }
+            catch (...)
+            {
+                // Nothing was created: a later call may try again.
+                if (!slots_)
+                {
+                    throw;
+                }
+
+                // Some worker threads were created: they use the slots, so
+                // the data is never started again (which would replace them).
+                error = std::current_exception();
+            }
+            started_.store(true, std::memory_order_release);
         }
 
-        if (stacksize_ == threads::thread_stacksize::nostack)
+        // Stop the worker threads that were created, without holding the
+        // lock: they have to run to exit. Using the data afterwards throws
+        // invalid_status.
+        if (error)
         {
-            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                "suspending_fork_join_shared_data::start",
-                "the worker threads of a suspending_fork_join_executor "
-                "suspend, they can't be stackless");
+            stop_workers();
+            std::rethrow_exception(HPX_MOVE(error));
         }
-
-        pool_ = threads::detail::get_self_or_default_pool();
-        spin_rounds_ = spin_rounds_for(spin_duration_);
-        if (!has_pu_mask_)
-        {
-            pu_mask_ = full_pu_mask(pool_);
-        }
-
-        init_threads(annotation);
-        started_.store(true, std::memory_order_release);
         return true;
     }
 
@@ -263,7 +290,26 @@ namespace hpx::execution::experimental::detail {
                 stacksize_, threads::thread_schedule_state::pending, false,
                 pool_->get_scheduler());
 
-            threads::register_work(data, pool_);
+            try
+            {
+                threads::register_work(data, pool_);
+            }
+            catch (...)
+            {
+                // The slots from this one on have no worker thread: no
+                // region may claim them, and stop_workers doesn't wait for
+                // them.
+                for (std::size_t empty = slot; empty != num_threads_; ++empty)
+                {
+                    slots_[empty].data_.word.store(
+                        stop_word, std::memory_order_relaxed);
+                }
+                free_slots_.fetch_sub(
+                    num_threads_ - slot, std::memory_order_relaxed);
+                alive_.fetch_sub(
+                    num_threads_ - slot, std::memory_order_release);
+                throw;
+            }
         }
     }
 
@@ -319,9 +365,12 @@ namespace hpx::execution::experimental::detail {
             std::atomic<std::uintptr_t>& word = slots_[slot].data_.word;
             hpx::util::yield_while(
                 [&] {
+                    // a slot without a worker thread has the stop word
+                    // already (see init_threads)
                     std::uintptr_t expected = free_word;
-                    return !word.compare_exchange_strong(
-                        expected, stop_word, std::memory_order_seq_cst);
+                    return !word.compare_exchange_strong(expected, stop_word,
+                               std::memory_order_seq_cst) &&
+                        expected != stop_word;
                 },
                 "suspending_fork_join_executor::stop_workers");
         }
