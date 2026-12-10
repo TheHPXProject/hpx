@@ -581,3 +581,44 @@ void test_unique_sender(LnPolicy ln_policy, ExPolicy&& ex_policy, IteratorTag)
         HPX_TEST(equality);
     }
 }
+
+///////////////////////////////////////////////////////////////////////////////
+// Large inputs with few distinct values: a parallel unique drops most of the
+// elements, and its last step moves the kept elements of the parts as a graph
+// of jobs that wait for each other (or one after the other if that's faster).
+// The result must be the one of std::unique.
+template <typename T, typename ExPolicy, typename Make>
+void test_unique_large_one(
+    ExPolicy policy, std::size_t size, int range, Make make, unsigned int seed)
+{
+    std::mt19937 gen(seed);
+    std::uniform_int_distribution<int> dist(0, range - 1);
+    std::vector<T> c(size);
+    std::generate(c.begin(), c.end(), [&] { return make(dist(gen)); });
+    std::vector<T> d = c;
+
+    auto const result = hpx::unique(policy, c.begin(), c.end());
+    auto const expected = std::unique(d.begin(), d.end());
+
+    HPX_TEST_EQ(result - c.begin(), expected - d.begin());
+    HPX_TEST(std::equal(c.begin(), result, d.begin()));
+}
+
+inline void test_unique_large()
+{
+    using namespace hpx::execution;
+
+    unsigned int const seed = static_cast<unsigned int>(std::rand());
+    auto const make_int = [](int v) { return v; };
+    // (longer than the small string buffer)
+    auto const make_string = [](int v) {
+        return std::to_string(v) + " is a value of a test of unique";
+    };
+    for (int const range : {2, 6, 1000})
+    {
+        test_unique_large_one<int>(par, 1000000, range, make_int, seed);
+        test_unique_large_one<int>(par_unseq, 1000000, range, make_int, seed);
+        test_unique_large_one<std::string>(
+            par, 200000, range, make_string, seed);
+    }
+}
