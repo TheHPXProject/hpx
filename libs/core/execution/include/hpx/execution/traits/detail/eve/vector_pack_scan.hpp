@@ -39,12 +39,15 @@ namespace hpx::parallel::traits {
         return eve::scan(eve::slide_right(fill, v, eve::index<1>), op, fill);
     }
 
+    // eve::broadcast_lane copies one lane of a pack into all of its lanes
+    // (a single shuffle)
     HPX_CXX_CORE_EXPORT template <typename Vector>
         requires(is_vector_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_broadcast_last(
         Vector v) noexcept
     {
-        return eve::broadcast(v, eve::index<vector_pack_size_v<Vector> - 1>);
+        return eve::broadcast_lane(
+            v, eve::index<vector_pack_size_v<Vector> - 1>);
     }
 }    // namespace hpx::parallel::traits
 
