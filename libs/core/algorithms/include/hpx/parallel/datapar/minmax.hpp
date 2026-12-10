@@ -83,9 +83,7 @@ namespace hpx::parallel::detail {
         if constexpr (lanes != 1 && hpx::traits::is_contiguous_iterator_v<Iter>)
         {
             using T = std::iter_value_t<Iter>;
-            if constexpr (!std::is_volatile_v<std::remove_reference_t<
-                              std::iter_reference_t<Iter>>> &&
-                is_vectorizable_value_type_v<T>)
+            if constexpr (util::detail::iterator_datapar_compatible_v<Iter>)
             {
                 using V = traits::vector_pack_type_t<T, lanes>;
                 using S = traits::vector_pack_type_t<T, 1>;

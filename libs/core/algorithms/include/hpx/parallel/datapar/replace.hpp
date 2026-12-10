@@ -172,8 +172,7 @@ namespace hpx { namespace parallel { namespace detail {
             using old_type =
                 typename datapar_replace_old_value_type<std::decay_t<F>>::type;
             using new_type = std::remove_cvref_t<T>;
-            if constexpr (!std::is_volatile_v<std::remove_reference_t<
-                              std::iter_reference_t<InIter>>> &&
+            if constexpr (util::detail::iterator_datapar_compatible_v<InIter> &&
                 datapar_kernel_value_type_v<value_type> &&
                 datapar_identity_v<Proj> &&
                 ((std::is_arithmetic_v<new_type> &&
@@ -412,9 +411,7 @@ namespace hpx { namespace parallel { namespace detail {
             hpx::traits::is_contiguous_iterator_v<OutIter>)
         {
             if constexpr (std::is_same_v<std::iter_value_t<InIter>,
-                              std::iter_value_t<OutIter>> &&
-                !std::is_volatile_v<
-                    std::remove_reference_t<std::iter_reference_t<OutIter>>>)
+                              std::iter_value_t<OutIter>>)
             {
                 return util::detail::iterator_datapar_compatible_v<
                     hpx::util::zip_iterator<InIter, OutIter>>;

@@ -454,11 +454,7 @@ namespace hpx::parallel::detail {
             hpx::traits::is_contiguous_iterator_v<Iter2>)
         {
             using T = std::iter_value_t<Iter1>;
-            if constexpr (!std::is_volatile_v<std::remove_reference_t<
-                              std::iter_reference_t<Iter1>>> &&
-                !std::is_volatile_v<
-                    std::remove_reference_t<std::iter_reference_t<Iter2>>> &&
-                std::is_same_v<T, std::iter_value_t<Iter2>> &&
+            if constexpr (std::is_same_v<T, std::iter_value_t<Iter2>> &&
                 datapar_kernel_value_type_v<T> && datapar_equality_v<Pred, T> &&
                 datapar_identity_v<Proj1> && datapar_identity_v<Proj2>)
             {
