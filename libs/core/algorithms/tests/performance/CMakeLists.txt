@@ -98,6 +98,12 @@ set(benchmark_merge_PARAMETERS
     ARGS --vector_size=$<IF:$<CONFIG:Debug>,268435,16777216> --test_count=10
 )
 
+# As a test, the sort benchmark sorts fewer and, in the Debug configuration,
+# shorter vectors: with its defaults it sorts 1200 vectors of 10^6 elements
+set(benchmark_sort_PARAMETERS
+    ARGS --vector_size=$<IF:$<CONFIG:Debug>,50000,1000000> --test_count=2
+)
+
 set(benchmark_inplace_merge_perftest_PARAMETERS THREADS_PER_LOCALITY 4
                                                 --test_count=100
 )

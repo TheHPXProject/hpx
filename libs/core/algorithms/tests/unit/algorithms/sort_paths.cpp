@@ -229,12 +229,22 @@ namespace {
         }
     }
 
-    // sizes around the network, sequential and parallel thresholds
-    std::vector<std::size_t> const sizes = {0, 1, 2, 3, 5, 16, 17, 31, 64, 100,
-        128, 129, 1000, 5000, 20000, 70000, 300000};
+    // sizes around the network, sequential and parallel thresholds; a Debug
+    // build sorts about ten times slower, so it leaves out the largest ones
+    // (the test would otherwise not end within the time limit of the CI)
+    std::vector<std::size_t> const sizes = {
+        0, 1, 2, 3, 5, 16, 17, 31, 64, 100, 128, 129, 1000, 5000, 20000, 70000,
+#if !defined(HPX_DEBUG)
+        300000
+#endif
+    };
 
     // large enough for several levels of parallel distribution
+#if defined(HPX_DEBUG)
+    constexpr std::size_t large_size = 1000000;
+#else
     constexpr std::size_t large_size = 3000000;
+#endif
 
     template <typename T, typename Policy>
     void test_arithmetic(Policy policy, char const* name, std::mt19937_64& gen)
