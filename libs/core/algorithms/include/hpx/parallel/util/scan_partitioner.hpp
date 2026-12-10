@@ -113,6 +113,66 @@ namespace hpx::parallel::util {
                     // schedule every chunk on a separate thread
                     std::size_t size = hpx::util::size(shape);
 
+                    // Run a loop of a single chunk (and no test chunk) on the
+                    // calling thread, as the other partitioners do: the steps
+                    // run one after the other anyway, and the elements stay in
+                    // the caches of the core that called the algorithm. The
+                    // chunk results are combined here, as by the loop over
+                    // the chunks. A step 1 that also takes a start value
+                    // scans the chunk from the initial value, so that step 3,
+                    // a second pass over the chunk, isn't needed.
+                    if constexpr (may_run_on_one_core_v<std::decay_t<ExPolicy_>,
+                                      void>)
+                    {
+                        if (size == 1 && workitems.size() == 1)
+                        {
+                            auto const& elem = *std::begin(shape);
+
+                            f2results.reserve(2);
+                            f2results.push_back(workitems[0].get());
+
+                            if constexpr (std::is_void_v<Result2> &&
+                                hpx::is_invocable_v<F1&,
+                                    decltype(hpx::get<0>(elem)), std::size_t,
+                                    Result1 const&>)
+                            {
+                                f2results.push_back(execution::sync_execute(
+                                    policy.executor(), f1, hpx::get<0>(elem),
+                                    hpx::get<1>(elem), f2results[0]));
+                                finalitems.push_back(make_ready_future());
+                            }
+                            else
+                            {
+                                Result1 const part = execution::sync_execute(
+                                    policy.executor(), f1, hpx::get<0>(elem),
+                                    hpx::get<1>(elem));
+                                f2results.push_back(
+                                    HPX_INVOKE(f2, f2results[0], part));
+
+                                if constexpr (std::is_void_v<Result2>)
+                                {
+                                    execution::sync_execute(policy.executor(),
+                                        f3, hpx::get<0>(elem),
+                                        hpx::get<1>(elem), f2results[0]);
+                                    finalitems.push_back(make_ready_future());
+                                }
+                                else
+                                {
+                                    finalitems.push_back(make_ready_future(
+                                        execution::sync_execute(
+                                            policy.executor(), f3,
+                                            hpx::get<0>(elem),
+                                            hpx::get<1>(elem), f2results[0])));
+                                }
+                            }
+
+                            scoped_params.mark_end_of_scheduling();
+                            return reduce(HPX_MOVE(f2results),
+                                HPX_MOVE(finalitems), HPX_MOVE(errors),
+                                HPX_FORWARD(F4, f4));
+                        }
+                    }
+
                     // If the size of count was enough to warrant testing for a
                     // chunk, pre-initialize second intermediate result and
                     // start f3.
