@@ -22,6 +22,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <ios>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -84,18 +85,38 @@ namespace hpx::util::logging {
             return *this;
         }
 
+        // Adding to a message never throws: a log statement must not make
+        // the operation it reports fail, often after that operation has
+        // already changed some state (a scheduler logs a new thread after
+        // it was queued). If formatting fails (out of memory, a bad format
+        // string), the rest of the text is dropped.
         template <typename T>
-        message& operator<<(T&& v)
+        message& operator<<(T&& v) noexcept
         {
-            m_str << HPX_FORWARD(T, v);
+            try
+            {
+                m_str << HPX_FORWARD(T, v);
+            }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
+            catch (...)
+            {
+            }
             m_full_msg_computed = false;
             return *this;
         }
 
         template <typename... Args>
-        message& format(std::string_view format_str, Args const&... args)
+        message& format(
+            std::string_view format_str, Args const&... args) noexcept
         {
-            util::format_to(m_str, format_str, args...);
+            try
+            {
+                util::format_to(m_str, format_str, args...);
+            }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
+            catch (...)
+            {
+            }
             m_full_msg_computed = false;
             return *this;
         }
@@ -113,9 +134,17 @@ namespace hpx::util::logging {
             return m_full_msg;
         }
 
+        // Whether no text was added, without copying the text (which could
+        // fail): the put position of the stream is the length of the text
+        // written to it.
         bool empty() const noexcept
         {
-            return full_string().empty();
+            if (m_full_msg_computed)
+            {
+                return m_full_msg.empty();
+            }
+            return static_cast<std::streamoff>(m_str.rdbuf()->pubseekoff(
+                       0, std::ios_base::cur, std::ios_base::out)) <= 0;
         }
 
         friend std::ostream& operator<<(std::ostream& os, message const& value)
