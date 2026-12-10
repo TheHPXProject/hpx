@@ -128,7 +128,7 @@ namespace hpx::lcos::local::detail {
         // each of them check whether there are enough credits for it.
         if (multi_credit_waiters_ != 0)
         {
-            if (value_ > 0)
+            if (value_ >= 0)
                 cond_.notify_all(HPX_MOVE(l));
             return;
         }
