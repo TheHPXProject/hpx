@@ -21,7 +21,26 @@
 ///////////////////////////////////////////////////////////////////////////////
 struct test_server : hpx::components::component_base<test_server>
 {
-    explicit test_server(std::size_t index = 0)
+    hpx::id_type call() const
+    {
+        return hpx::find_here();
+    }
+
+    HPX_DEFINE_COMPONENT_ACTION(test_server, call)
+};
+
+typedef hpx::components::component<test_server> server_type;
+HPX_REGISTER_COMPONENT(server_type, test_server)
+
+typedef test_server::call_action call_action;
+HPX_REGISTER_ACTION(call_action)
+
+// Keep each indexed case's instance counts independent of the other tests.
+template <bool MultipleLocalities>
+struct indexed_server
+  : hpx::components::component_base<indexed_server<MultipleLocalities>>
+{
+    explicit indexed_server(std::size_t index)
       : index_(index)
     {
     }
@@ -31,26 +50,24 @@ struct test_server : hpx::components::component_base<test_server>
         return index_;
     }
 
-    hpx::id_type call() const
-    {
-        return hpx::find_here();
-    }
-
-    HPX_DEFINE_COMPONENT_ACTION(test_server, call)
-    HPX_DEFINE_COMPONENT_ACTION(test_server, get_index)
+    HPX_DEFINE_COMPONENT_ACTION(indexed_server, get_index)
 
 private:
     std::size_t index_;
 };
 
-typedef hpx::components::component<test_server> server_type;
-HPX_REGISTER_COMPONENT(server_type, test_server)
+using single_indexed_server = hpx::components::component<indexed_server<false>>;
+HPX_REGISTER_COMPONENT(single_indexed_server)
 
-typedef test_server::call_action call_action;
-HPX_REGISTER_ACTION(call_action)
+using multiple_indexed_server =
+    hpx::components::component<indexed_server<true>>;
+HPX_REGISTER_COMPONENT(multiple_indexed_server)
 
-using get_index_action = test_server::get_index_action;
-HPX_REGISTER_ACTION(get_index_action)
+using single_get_index_action = indexed_server<false>::get_index_action;
+HPX_REGISTER_ACTION(single_get_index_action)
+
+using multiple_get_index_action = indexed_server<true>::get_index_action;
+HPX_REGISTER_ACTION(multiple_get_index_action)
 
 struct test_client : hpx::components::client_base<test_client, test_server>
 {
@@ -181,11 +198,14 @@ void test_binpacking_single()
     }
 }
 
+template <bool MultipleLocalities>
 void test_binpacking_with_count(std::vector<hpx::id_type> const& localities)
 {
     auto const policy = hpx::binpacked(localities);
     std::size_t const count = 2 * localities.size();
-    auto const results = policy.bulk_create<true, test_server>(count).get();
+    using server = indexed_server<MultipleLocalities>;
+    using get_index_action = typename server::get_index_action;
+    auto const results = policy.bulk_create<true, server>(count).get();
 
     std::size_t index = 0;
     for (auto const& [locality, ids] : results)
@@ -203,9 +223,9 @@ void test_binpacking_with_count(std::vector<hpx::id_type> const& localities)
 int main()
 {
     auto const localities = hpx::find_all_localities();
-    test_binpacking_with_count({localities.front()});
+    test_binpacking_with_count<false>({localities.front()});
     if (localities.size() > 1)
-        test_binpacking_with_count(localities);
+        test_binpacking_with_count<true>(localities);
 
     std::vector<hpx::id_type> ids = test_binpacking_multiple();
     (void) ids;
