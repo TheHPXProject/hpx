@@ -375,9 +375,10 @@ The |hpx| configuration section
        ``hpx.fast_idle_cap_time``), so that it keeps looking for work for
        some milliseconds before it sleeps, depending on the machine and the
        size of the pool; a scale makes it sleep sooner. Values are limited
-       to ``0`` to ``8``; the ``adaptive-spin`` tuner starts at ``1`` where
-       the value is ``0`` and chooses among ``0.125`` to ``8`` for each
-       worker thread (its performance counter,
+       to ``0`` to ``8``. With ``hpx.scheduler_tuner.tune_rounds_scale=1``
+       the ``adaptive-spin`` tuner starts at ``1`` where the value is ``0``
+       and chooses among ``0.125`` to ``8`` for each worker thread; without
+       it the tuner leaves the value as configured (its performance counter,
        ``/scheduler/tuning/setting/idle-backoff-rounds-scale``, rounds the
        value to an integer). The other schedulers use ``0``. It has no effect
        in normal mode. This setting is applicable only if
