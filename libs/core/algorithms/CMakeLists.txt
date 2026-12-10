@@ -279,6 +279,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/predicates.hpp
       hpx/parallel/datapar/reduce.hpp
       hpx/parallel/datapar/replace.hpp
+      hpx/parallel/datapar/scan.hpp
       hpx/parallel/datapar/search.hpp
       hpx/parallel/datapar/sort.hpp
       hpx/parallel/datapar/transfer.hpp
