@@ -786,11 +786,14 @@ the new counts of ``spin_found_work_<step>``, ``woken_up_<step>``,
 the idle periods that ended in each step or in the iterations before it, to
 its halved earlier ones, and picks the setting with the lowest expected cost.
 It walks the time line of an idle worker thread up to where each period ended:
-the time it is awake (in the iterations before a step and in the steps it
-spins through) costs ``spin_weight`` per microsecond, and every step it sleeps
-in costs ``wake_cost``, whether a notification or the end of the step ends
-the sleep. Of settings that cost the same, it picks the one with the fewest
-iterations, as these read the queues of every other worker thread. It changes
+the time it is awake in the steps it spins through costs ``spin_weight`` per
+microsecond, and every step it sleeps in costs ``wake_cost``, whether a
+notification or the end of the step ends the sleep. The iterations before a
+step are part of that time only with
+``hpx.scheduler_tuner.tune_rounds_scale=1`` in fast idle mode; then, of
+settings that cost the same, it picks the one with the fewest iterations, as
+these read the queues of every other worker thread. Otherwise they are left
+out, as in normal mode. It changes
 the settings of a worker thread only after it has seen at least 16 idle
 periods of it, and only to a setting that is cheaper by more than a
 twentieth, so that noise doesn't make it flip. It spins for at most 10 steps
