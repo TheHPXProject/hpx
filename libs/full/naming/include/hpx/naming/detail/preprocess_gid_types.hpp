@@ -64,8 +64,12 @@ namespace hpx::serialization::detail {
 
         ~preprocess_gid_types()
         {
+            split_gids_type taken_gids;
             std::unique_lock<mutex_type> l(mtx_);
             reset_locked(l);
+            taken_gids = std::exchange(taken_gids_, split_gids_type());
+            l.unlock();
+            return_credits(taken_gids);
         }
 
         preprocess_gid_types(preprocess_gid_types&& rhs) noexcept = delete;
@@ -204,6 +208,12 @@ namespace hpx::serialization::detail {
                     if (naming::detail::get_stripped_gid(entry.second) ==
                         stripped)
                     {
+                        if (track_taken_gids_)
+                        {
+                            // Keep the credit until the encoded message is
+                            // sent. A failed save returns it on destruction.
+                            taken_gids_.push_back(entry);
+                        }
                         // the credit of the entry, all other bits of the
                         // id (e.g. whether it may be cached)
                         naming::gid_type result =
@@ -213,6 +223,10 @@ namespace hpx::serialization::detail {
                             (id.get_msb() &
                                 ~(naming::gid_type::credit_bits_mask |
                                     naming::gid_type::is_locked_mask)));
+                        if (track_taken_gids_)
+                        {
+                            taken_gids_.back().second = result;
+                        }
                         return result;
                     }
                     other_id = true;
@@ -247,6 +261,48 @@ namespace hpx::serialization::detail {
             std::lock_guard<mutex_type> l(mtx_);
             index_.clear();
             return std::exchange(split_gids_, split_gids_type());
+        }
+
+        // The parcel encoder retains the credits written into its message
+        // until the parcelport reports a successful write.
+        void track_taken_gids() noexcept
+        {
+            std::lock_guard<mutex_type> l(mtx_);
+            track_taken_gids_ = true;
+        }
+
+        // A move-credit id is not in split_gids_. Reserve before moving its
+        // credit out of the id so recording it cannot fail afterward.
+        void reserve_moved_gid()
+        {
+            std::lock_guard<mutex_type> l(mtx_);
+            if (track_taken_gids_)
+            {
+                taken_gids_.reserve(taken_gids_.size() + 1);
+            }
+        }
+
+        void record_moved_gid(naming::gid_type const& gid) noexcept
+        {
+            std::lock_guard<mutex_type> l(mtx_);
+            if (track_taken_gids_)
+            {
+                HPX_ASSERT(taken_gids_.size() < taken_gids_.capacity());
+                taken_gids_.emplace_back(
+                    naming::detail::get_stripped_gid(gid), gid);
+            }
+        }
+
+        [[nodiscard]] bool has_taken_gids() const noexcept
+        {
+            std::lock_guard<mutex_type> l(mtx_);
+            return !taken_gids_.empty();
+        }
+
+        split_gids_type move_taken_gids() noexcept
+        {
+            std::lock_guard<mutex_type> l(mtx_);
+            return std::exchange(taken_gids_, split_gids_type());
         }
 
         // The real pass: the split gids of the parcel that is serialized next.
@@ -302,6 +358,8 @@ namespace hpx::serialization::detail {
 
         mutable mutex_type mtx_ = mutex_type("preprocess_gid_types");
         split_gids_type split_gids_;
+        split_gids_type taken_gids_;
+        bool track_taken_gids_ = false;
         std::map<naming::gid_type, entries> index_;    // by gid
         std::exception_ptr split_error_;
         std::size_t round_ = 0;    // the current preprocessing round
