@@ -21,12 +21,26 @@
 ///////////////////////////////////////////////////////////////////////////////
 struct test_server : hpx::components::component_base<test_server>
 {
+    explicit test_server(std::size_t index = 0)
+      : index_(index)
+    {
+    }
+
+    std::size_t get_index() const
+    {
+        return index_;
+    }
+
     hpx::id_type call() const
     {
         return hpx::find_here();
     }
 
     HPX_DEFINE_COMPONENT_ACTION(test_server, call)
+    HPX_DEFINE_COMPONENT_ACTION(test_server, get_index)
+
+private:
+    std::size_t index_;
 };
 
 typedef hpx::components::component<test_server> server_type;
@@ -34,6 +48,9 @@ HPX_REGISTER_COMPONENT(server_type, test_server)
 
 typedef test_server::call_action call_action;
 HPX_REGISTER_ACTION(call_action)
+
+using get_index_action = test_server::get_index_action;
+HPX_REGISTER_ACTION(get_index_action)
 
 struct test_client : hpx::components::client_base<test_client, test_server>
 {
@@ -164,8 +181,32 @@ void test_binpacking_single()
     }
 }
 
+void test_binpacking_with_count(std::vector<hpx::id_type> const& localities)
+{
+    auto const policy = hpx::binpacked(localities);
+    std::size_t const count = 2 * localities.size();
+    auto const results = policy.bulk_create<true, test_server>(count).get();
+
+    std::size_t index = 0;
+    for (auto const& [locality, ids] : results)
+    {
+        HPX_TEST_EQ(ids.size(), std::size_t{2});
+        for (auto const& id : ids)
+        {
+            HPX_TEST_EQ(hpx::async<get_index_action>(id).get(), index);
+            ++index;
+        }
+    }
+    HPX_TEST_EQ(index, count);
+}
+
 int main()
 {
+    auto const localities = hpx::find_all_localities();
+    test_binpacking_with_count({localities.front()});
+    if (localities.size() > 1)
+        test_binpacking_with_count(localities);
+
     std::vector<hpx::id_type> ids = test_binpacking_multiple();
     (void) ids;
 
