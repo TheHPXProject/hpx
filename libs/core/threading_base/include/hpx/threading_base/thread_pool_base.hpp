@@ -433,6 +433,16 @@ namespace hpx::threads {
 
         virtual void get_idle_core_mask(mask_type&) const {}
 
+        /// Whether the given worker thread of this pool is running an HPX
+        /// thread right now. Read it before the worker's times: once it is
+        /// false, the exec time of the thread phase that ended is in them.
+        /// The idle rate uses it when no time moved (see idle_rate_tracker).
+        [[nodiscard]] virtual bool is_worker_active(
+            std::size_t /*num_thread*/) const noexcept
+        {
+            return false;
+        }
+
         virtual std::int64_t get_background_thread_count() const
         {
             return 0;
