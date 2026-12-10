@@ -1,5 +1,5 @@
 //  Copyright (c) 2020 Mikael Simberg
-//  Copyright (c) 2022-2023 Hartmut Kaiser
+//  Copyright (c) 2022-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -9,10 +9,9 @@
 
 #include <hpx/assert.hpp>
 #include <hpx/concurrency/cache_line_data.hpp>
-#include <hpx/concurrency/detail/contiguous_index_queue.hpp>
+#include <hpx/concurrency/detail/atomic_index_range.hpp>
 #include <hpx/modules/datastructures.hpp>
 
-#include <atomic>
 #include <cstdint>
 #include <type_traits>
 #include <utility>
@@ -29,45 +28,11 @@ namespace hpx::concurrency::detail {
     /// will be popped from the left, if there are items left.
     ///
     /// The range of integers is non-contiguous in the sense that the returned
-    /// integers are apart by a given step.
+    /// integers are apart by a given step. The queue is an atomic_index_range
+    /// padded to a cache line, and the step.
     HPX_CXX_CORE_EXPORT template <typename T = std::uint32_t>
     class non_contiguous_index_queue
     {
-        static_assert(sizeof(T) <= 4,    //-V112
-            "non_contiguous_index_queue assumes at most 32 bit indices to fit "
-            "two indices in an at most 64 bit struct");
-        static_assert(std::is_integral_v<T>,
-            "non_contiguous_index_queue only works with integral indices");
-
-        struct range
-        {
-            T first = 0;
-            T last = 0;
-
-            range() = default;
-
-            constexpr range(T first, T last) noexcept
-              : first(first)
-              , last(last)
-            {
-            }
-
-            constexpr range increment_first(T step) const noexcept
-            {
-                return range{first + step, last};
-            }
-
-            constexpr range decrement_last(T step) const noexcept
-            {
-                return range{first, last - step};
-            }
-
-            constexpr bool empty() const noexcept
-            {
-                return first >= last;
-            }
-        };
-
     public:
         /// \brief Reset the queue with the given range.
         ///
@@ -81,12 +46,9 @@ namespace hpx::concurrency::detail {
         /// \param newstep  Steps size to use when advancing through the range.
         constexpr void reset(T first, T last, T newstep = 1) noexcept
         {
-            initial_range = range{first, last};
+            initial_range = {first, last};
             step = newstep;
-            current_range.data_ = range{first, last};
-
-            // range shouldn't be empty
-            HPX_ASSERT(first <= last);
+            current_range.data_.reset(first, last);
 
             // range must be cleanly divisible by step
             HPX_ASSERT((last - first) % step == 0);
@@ -120,13 +82,11 @@ namespace hpx::concurrency::detail {
         /// are not accessing elements from the queue being copied. It is the
         /// caller's responsibility to ensure that it is safe to copy the queue.
         non_contiguous_index_queue(
-            non_contiguous_index_queue<T> const& other) noexcept
+            non_contiguous_index_queue const& other) noexcept
           : initial_range{other.initial_range}
           , step{other.step}
-          , current_range{}
+          , current_range{other.current_range.data_}
         {
-            current_range.data_ =
-                other.current_range.data_.load(std::memory_order_relaxed);
         }
 
         /// \brief Copy-assign a queue.
@@ -139,8 +99,7 @@ namespace hpx::concurrency::detail {
         {
             initial_range = other.initial_range;
             step = other.step;
-            current_range.data_ =
-                other.current_range.data_.load(std::memory_order_relaxed);
+            current_range.data_ = other.current_range.data_;
             return *this;
         }
 
@@ -150,29 +109,7 @@ namespace hpx::concurrency::detail {
         /// items are left hpx::nullopt is returned.
         hpx::optional<T> pop_left() noexcept
         {
-            range desired_range{0, 0};
-            T index = 0;
-
-            range expected_range =
-                current_range.data_.load(std::memory_order_relaxed);
-
-            do
-            {
-                if (expected_range.empty())
-                {
-                    return hpx::optional<T>(hpx::nullopt);
-                }
-
-                // reduce pipeline pressure
-                HPX_SMT_PAUSE;
-
-                index = expected_range.first;
-                desired_range = expected_range.increment_first(step);
-
-            } while (!current_range.data_.compare_exchange_weak(
-                expected_range, desired_range));
-
-            return hpx::optional<T>(HPX_MOVE(index));
+            return current_range.data_.pop_left(step);
         }
 
         /// \brief Attempt to pop an item from the right of the queue.
@@ -181,26 +118,7 @@ namespace hpx::concurrency::detail {
         /// items are left hpx::nullopt is returned.
         hpx::optional<T> pop_right() noexcept
         {
-            range desired_range{0, 0};
-            range expected_range =
-                current_range.data_.load(std::memory_order_relaxed);
-
-            do
-            {
-                if (expected_range.empty())
-                {
-                    return hpx::optional<T>(hpx::nullopt);
-                }
-
-                // reduce pipeline pressure
-                HPX_SMT_PAUSE;
-
-                desired_range = expected_range.decrement_last(step);
-
-            } while (!current_range.data_.compare_exchange_weak(
-                expected_range, desired_range));
-
-            return hpx::optional<T>(HPX_MOVE(desired_range.last));
+            return current_range.data_.pop_right(step);
         }
 
         /// \brief Attempt to pop an item from the given end of the queue.
@@ -210,30 +128,23 @@ namespace hpx::concurrency::detail {
         template <queue_end Which>
         hpx::optional<T> pop() noexcept
         {
-            if constexpr (Which == queue_end::left)
-            {
-                return pop_left();
-            }
-            else
-            {
-                return pop_right();
-            }
+            return current_range.data_.template pop<Which>(step);
         }
 
         constexpr bool empty() const noexcept
         {
-            return current_range.data_.load(std::memory_order_relaxed).empty();
+            return current_range.data_.empty();
         }
 
         hpx::tuple<T, T, T> get_current_range() const noexcept
         {
-            auto r = current_range.data_.load(std::memory_order_relaxed);
-            return {r.first, r.last, step};
+            auto const [first, last] = current_range.data_.get_current_range();
+            return {first, last, step};
         }
 
     private:
-        range initial_range;
+        std::pair<T, T> initial_range;
         T step = 1;
-        hpx::util::cache_line_data<std::atomic<range>> current_range;
+        hpx::util::cache_line_data<atomic_index_range<T>> current_range;
     };
 }    // namespace hpx::concurrency::detail
