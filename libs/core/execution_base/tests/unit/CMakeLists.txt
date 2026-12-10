@@ -1,5 +1,5 @@
 # Copyright (c) 2019 Thomas Heller
-# Copyright (c) 2020-2022 Hartmut Kaiser
+# Copyright (c) 2020-2026 Hartmut Kaiser
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -12,6 +12,7 @@ set(tests
     basic_sender
     basic_schedule
     completion_signatures
+    dependency_graph
     execution_context
     get_env
     execute_may_block_caller

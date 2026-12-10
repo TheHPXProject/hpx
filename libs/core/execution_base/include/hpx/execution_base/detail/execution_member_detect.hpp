@@ -72,6 +72,22 @@ namespace hpx::parallel::execution::detail {
                 HPX_FORWARD(Future, pred), HPX_FORWARD(Ts, ts)...);
     };
 
+    template <typename Executor, typename F, typename Graph, typename... Ts>
+    concept has_bulk_sync_execute_dependent_member =
+        requires(Executor&& exec, F&& f, Graph const& graph, Ts&&... ts) {
+            HPX_FORWARD(Executor, exec)
+                .bulk_sync_execute_dependent(
+                    HPX_FORWARD(F, f), graph, HPX_FORWARD(Ts, ts)...);
+        };
+
+    template <typename Executor, typename F, typename Graph, typename... Ts>
+    concept has_bulk_async_execute_dependent_member =
+        requires(Executor&& exec, F&& f, Graph const& graph, Ts&&... ts) {
+            HPX_FORWARD(Executor, exec)
+                .bulk_async_execute_dependent(
+                    HPX_FORWARD(F, f), graph, HPX_FORWARD(Ts, ts)...);
+        };
+
     template <typename Executor>
     concept has_to_non_par_member =
         requires(Executor const& exec) { exec.to_non_par(); };
