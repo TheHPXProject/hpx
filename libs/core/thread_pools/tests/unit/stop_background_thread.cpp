@@ -75,7 +75,7 @@ namespace {
         std::int64_t exec_time = 0;
         std::int64_t idle_loop_count = 0;
         std::int64_t busy_loop_count = 0;
-        bool is_active = false;
+        std::atomic<bool> is_active(false);
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
         std::int64_t background_work_duration = 0;

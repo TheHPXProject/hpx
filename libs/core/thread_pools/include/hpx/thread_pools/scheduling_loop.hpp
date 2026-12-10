@@ -409,11 +409,17 @@ namespace hpx::threads::detail {
                             // thread returns new required state store the
                             // returned state in the thread
                             {
-                                counters.is_active_ = true;
+                                counters.is_active_.store(
+                                    true, std::memory_order_relaxed);
+
+                                // runs after exec_time_collector below; the
+                                // release store lets a reader that sees the
+                                // flag clear see the exec time too
                                 auto utilization =
                                     hpx::experimental::scope_exit(
                                         [&is_active = counters.is_active_] {
-                                            is_active = false;
+                                            is_active.store(false,
+                                                std::memory_order_release);
                                         });
 
                                 hpx::tracing::region rctx(trace_ctx,

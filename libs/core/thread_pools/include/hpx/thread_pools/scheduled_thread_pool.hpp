@@ -116,6 +116,9 @@ namespace hpx::threads::detail {
 
         void get_idle_core_mask(mask_type&) const override;
 
+        [[nodiscard]] bool is_worker_active(
+            std::size_t num_thread) const noexcept override;
+
         [[nodiscard]] double get_fast_idle_cap_time() const noexcept override
         {
             return fast_idle_cap_time_;
@@ -321,6 +324,29 @@ namespace hpx::threads::detail {
         void init_perf_counter_data(std::size_t pool_threads);
 
     private:
+        // Whether a worker runs a thread now. It is cleared with a release
+        // store after the thread's exec time is added (see scheduling_loop),
+        // so a reader that sees it clear also sees that time.
+        struct active_flag
+        {
+            active_flag() = default;
+
+            // only for counter_data_.resize(), before the workers start
+            active_flag(active_flag const& rhs) noexcept
+              : value(rhs.value.load(std::memory_order_relaxed))
+            {
+            }
+
+            active_flag& operator=(active_flag const& rhs) noexcept
+            {
+                value.store(rhs.value.load(std::memory_order_relaxed),
+                    std::memory_order_relaxed);
+                return *this;
+            }
+
+            std::atomic<bool> value{false};
+        };
+
         // store data for the various thread-specific counters together to
         // reduce false sharing; each worker writes its own element in the
         // scheduling loop, so the elements are aligned to the destructive
@@ -365,6 +391,10 @@ namespace hpx::threads::detail {
             std::int64_t reset_idle_rate_time_;
             std::int64_t reset_idle_rate_time_total_;
 
+            // the worker's idle rate; while no time moves it keeps its last
+            // value if the worker runs a thread
+            threads::idle_rate_tracker idle_rate_;
+
 #if defined(HPX_HAVE_THREAD_CREATION_AND_CLEANUP_RATES)
             std::int64_t reset_creation_idle_rate_time_;
             std::int64_t reset_creation_idle_rate_time_total_;
@@ -407,11 +437,18 @@ namespace hpx::threads::detail {
             std::int64_t fast_idle_rounds_;
             std::int64_t fast_idle_run_time_;
 
-            // scheduler utilization data
-            bool tasks_active_;
+            // whether the worker runs a thread, for the scheduler
+            // utilization, the idle cores and the idle rate
+            active_flag tasks_active_;
         };
 
         std::vector<scheduling_counter_data> counter_data_;
+
+#if defined(HPX_HAVE_THREAD_IDLE_RATES)
+        // the pool's idle rate (see avg_idle_rate_all); while no time moves
+        // it keeps its last value if a worker runs a thread
+        threads::idle_rate_tracker idle_rate_all_;
+#endif
 
         // support detail::manage_executor interface
         std::atomic<long> thread_count_;

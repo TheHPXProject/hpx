@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -21,7 +22,7 @@ namespace hpx::threads::detail {
         scheduling_counters(std::int64_t& executed_threads,
             std::int64_t& executed_thread_phases, std::int64_t& tfunc_time,
             std::int64_t& exec_time, std::int64_t& idle_loop_count,
-            std::int64_t& busy_loop_count, bool& is_active,
+            std::int64_t& busy_loop_count, std::atomic<bool>& is_active,
             std::int64_t& background_work_duration,
             std::int64_t& background_send_duration,
             std::int64_t& background_receive_duration) noexcept
@@ -47,7 +48,7 @@ namespace hpx::threads::detail {
         std::int64_t& background_work_duration_;
         std::int64_t& background_send_duration_;
         std::int64_t& background_receive_duration_;
-        bool& is_active_;
+        std::atomic<bool>& is_active_;
     };
 #else
     HPX_CXX_CORE_EXPORT struct scheduling_counters
@@ -55,7 +56,8 @@ namespace hpx::threads::detail {
         scheduling_counters(std::int64_t& executed_threads,
             std::int64_t& executed_thread_phases, std::int64_t& tfunc_time,
             std::int64_t& exec_time, std::int64_t& idle_loop_count,
-            std::int64_t& busy_loop_count, bool& is_active) noexcept
+            std::int64_t& busy_loop_count,
+            std::atomic<bool>& is_active) noexcept
           : executed_threads_(executed_threads)
           , executed_thread_phases_(executed_thread_phases)
           , tfunc_time_(tfunc_time)
@@ -72,7 +74,7 @@ namespace hpx::threads::detail {
         std::int64_t& exec_time_;
         std::int64_t& idle_loop_count_;
         std::int64_t& busy_loop_count_;
-        bool& is_active_;
+        std::atomic<bool>& is_active_;
     };
 #endif    // HPX_HAVE_BACKGROUND_THREAD_COUNTERS
 }    // namespace hpx::threads::detail
