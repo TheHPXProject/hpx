@@ -45,8 +45,6 @@ namespace hpx::parcelset {
     ///        serialization::detail::device_chunk_descriptor const& d,
     ///        void const* p, std::size_t size,
     ///        hpx::move_only_function<void(std::exception_ptr)> sent)
-    ///    (or taking 'd' by non-const reference to set d.extra, which the
-    ///    receiver gets with the descriptor, e.g. the sending GPU)
     ///    starts sending the data, calls 'sent' once the memory may be
     ///    reused (the message's objects are kept alive until then), with
     ///    the error if the data couldn't be sent: the parcel has left
@@ -64,6 +62,12 @@ namespace hpx::parcelset {
     ///
     /// and optionally (this base implements them doing nothing)
     ///
+    ///  - void prepare_send_impl(
+    ///        serialization::detail::device_chunk_descriptor& d,
+    ///        void const* p, std::size_t size)
+    ///    fills descriptor metadata needed by the receiver before the
+    ///    message is encoded; required if send_impl needs to set d.extra
+    ///    (e.g. the sending GPU). No data transfer starts here.
     ///  - static constexpr bool moves_host_memory_impl()
     ///    whether the conduit also moves host memory (false)
     ///  - bool host_chunks_ready_impl(std::uint32_t locality_id)
@@ -83,7 +87,7 @@ namespace hpx::parcelset {
     ///    adds the defaults of its configuration entries
     ///
     /// The descriptor of a chunk holds the sending locality, a tag unique
-    /// for it, and what the conduit's send_impl sets in 'extra' (0 if it
+    /// for it, and what the conduit's prepare_send_impl sets in 'extra' (0 if it
     /// sets nothing). Conduits are registered with HPX_REGISTER_DEVICE_CONDUIT
     /// (compiled into HPX) or a static hpx::plugins::device_conduit_factory<>
     /// object (e.g. in the application).
@@ -239,10 +243,55 @@ namespace hpx::parcelset {
                 void const* p, std::size_t const size) override
             {
                 device_conduit_impl& b = base(conduit_);
-                // send_impl may set d.extra
                 serialization::detail::device_chunk_descriptor d{
                     hpx::get_locality_id(),
                     b.next_tag_.fetch_add(1, std::memory_order_relaxed)};
+
+                if constexpr (requires {
+                                  conduit_.prepare_send_impl(d, p, size);
+                              })
+                {
+                    conduit_.prepare_send_impl(d, p, size);
+                }
+                pending_sends_.push_back({d, p, size});
+                return d;
+            }
+
+            void start_sends() override
+            {
+                auto pending = HPX_MOVE(pending_sends_);
+                for (auto const& chunk : pending)
+                {
+                    start_send(chunk);
+                }
+            }
+
+            void host_chunk_waiting() override
+            {
+                conduit_.prepare_host_chunks_impl(locality_id_);
+            }
+
+            void recv(serialization::detail::device_chunk_descriptor const&,
+                void*, std::size_t,
+                std::function<void(std::exception_ptr)>) override
+            {
+                HPX_ASSERT_MSG(false, "a sending transport doesn't receive");
+            }
+
+        private:
+            struct pending_send
+            {
+                serialization::detail::device_chunk_descriptor descriptor;
+                void const* address;
+                std::size_t size;
+            };
+
+            void start_send(pending_send const& chunk)
+            {
+                device_conduit_impl& b = base(conduit_);
+                auto d = chunk.descriptor;
+                void const* p = chunk.address;
+                std::size_t const size = chunk.size;
 
                 // the message's objects stay alive until the data is sent;
                 // the transfer is counted until it finishes, once: through
@@ -326,25 +375,12 @@ namespace hpx::parcelset {
                     }
                     throw;
                 }
-                return d;
             }
 
-            void host_chunk_waiting() override
-            {
-                conduit_.prepare_host_chunks_impl(locality_id_);
-            }
-
-            void recv(serialization::detail::device_chunk_descriptor const&,
-                void*, std::size_t,
-                std::function<void(std::exception_ptr)>) override
-            {
-                HPX_ASSERT_MSG(false, "a sending transport doesn't receive");
-            }
-
-        private:
             Derived& conduit_;
             std::uint32_t locality_id_;
             std::shared_ptr<void> keep_alive_;
+            std::vector<pending_send> pending_sends_;
         };
 
         // the transport of one received message
