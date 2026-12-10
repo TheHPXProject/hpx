@@ -272,6 +272,34 @@ namespace hpx::execution::experimental::detail {
         stop_workers();
     }
 
+    namespace {
+
+        // Wait while pred() returns true, for something the calling thread
+        // must not leave before (another thread uses memory it owns). The
+        // thread that has to make progress may have a lower priority than
+        // this thread and run on the same core: yield_while suspends this
+        // thread after a few rounds, which lets it run. If this thread is
+        // aborted while it is suspended (at shutdown), it still has to wait,
+        // by yielding only. An error other than an aborted suspension (a
+        // detected deadlock) can't be passed on.
+        template <typename Pred>
+        void wait_to_completion(Pred const& pred, char const* name) noexcept
+        {
+            try
+            {
+                hpx::util::yield_while(pred, name);
+            }
+            catch (hpx::exception const& e)
+            {
+                if (e.get_error() != hpx::error::yield_aborted)
+                {
+                    std::terminate();
+                }
+                hpx::util::yield_while<true>(pred, name);
+            }
+        }
+    }    // namespace
+
     void suspending_fork_join_shared_data::stop_workers() noexcept
     {
         if (stopped_.exchange(true, std::memory_order_acq_rel))
@@ -308,30 +336,10 @@ namespace hpx::execution::experimental::detail {
 
         // A worker thread leaves its last notification before it exits, so
         // the members it uses have to stay alive until it did. Its exit is
-        // only a short time after it saw the stop request. A worker thread
-        // that didn't run yet may have a lower priority than this thread and
-        // run on the same core: yield_while suspends this thread after a few
-        // rounds, which lets it run. If this thread is aborted while it is
-        // suspended (at shutdown), it still has to wait, by yielding only.
-        auto const workers_alive = [&] {
-            return alive_.load(std::memory_order_acquire) != 0;
-        };
-        try
-        {
-            hpx::util::yield_while(
-                workers_alive, "suspending_fork_join_executor::stop_workers");
-        }
-        catch (hpx::exception const& e)
-        {
-            // stop_workers is noexcept: an error other than an aborted
-            // suspension (a detected deadlock) can't be passed on
-            if (e.get_error() != hpx::error::yield_aborted)
-            {
-                std::terminate();
-            }
-            hpx::util::yield_while<true>(
-                workers_alive, "suspending_fork_join_executor::stop_workers");
-        }
+        // only a short time after it saw the stop request.
+        wait_to_completion(
+            [&] { return alive_.load(std::memory_order_acquire) != 0; },
+            "suspending_fork_join_executor::stop_workers");
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -670,8 +678,13 @@ namespace hpx::execution::experimental::detail {
         auto const this_slot = static_cast<std::uint32_t>(slot);
         slot_state& s = slots_[this_slot].data_;
 
+        // A word seen by a failed attempt to join a region is handled
+        // without waiting for it to change.
         std::uintptr_t seen = free_word;
-        while (wait_for_word(this_slot, seen) && seen != stop_word)
+        bool unhandled = false;
+        while ((std::exchange(unhandled, false) ||
+                   wait_for_word(this_slot, seen)) &&
+            seen != stop_word)
         {
             // wait for a region to be offered to this slot
             if (seen == free_word || seen == reserved_word ||
@@ -687,6 +700,7 @@ namespace hpx::execution::experimental::detail {
                     offered, seen | joined_bit, std::memory_order_acq_rel))
             {
                 seen = offered;
+                unhandled = true;
                 continue;
             }
 
@@ -750,10 +764,11 @@ namespace hpx::execution::experimental::detail {
 
         // claim the slots of the region
         std::uint32_t const caller = caller_slot();
+        std::size_t const start = first % num_threads_;
         for (std::size_t share = 0; share != n; ++share)
         {
             auto const slot =
-                static_cast<std::uint32_t>((first + share) % num_threads_);
+                static_cast<std::uint32_t>((start + share) % num_threads_);
             if (!claim(slot))
             {
                 for (std::uint32_t const claimed : r.slots)
@@ -816,10 +831,11 @@ namespace hpx::execution::experimental::detail {
             r.caller_share = 0;
             r.slots.push_back(caller);
         }
+        std::size_t const start = first % num_threads_;
         for (std::size_t i = 0; i != num_threads_ && r.slots.size() != n; ++i)
         {
             auto const slot =
-                static_cast<std::uint32_t>((first + i) % num_threads_);
+                static_cast<std::uint32_t>((start + i) % num_threads_);
             if (slot != caller && claim(slot))
             {
                 r.slots.push_back(slot);
@@ -915,7 +931,7 @@ namespace hpx::execution::experimental::detail {
                 {
                     HPX_ASSERT(expected == (word | joined_bit) ||
                         expected == reserved_word);
-                    hpx::util::yield_while(
+                    wait_to_completion(
                         [&] {
                             return w.load(std::memory_order_acquire) !=
                                 reserved_word;
