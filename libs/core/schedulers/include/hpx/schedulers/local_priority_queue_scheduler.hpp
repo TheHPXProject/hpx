@@ -1118,7 +1118,9 @@ namespace hpx::threads::policies {
                 }
                 else if constexpr (Rules::counts)
                 {
-                    rules_.on_woke_sleeper(caller);
+                    // the target slept: reported as for target_if_sleeping
+                    rules_.on_woke_target_sleeper(caller,
+                        this->has_spinning_worker(), this->has_sentinel());
                 }
                 break;
             }

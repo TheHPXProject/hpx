@@ -196,19 +196,29 @@ void run_on_busy_worker(std::size_t const num_tasks, Annotate&& annotate)
     {
         std::atomic<std::size_t> ran{0};
         std::atomic<bool> busy{false};
+        std::atomic<bool> ran_while_busy{false};
         std::atomic<bool> done{false};
     };
     auto s = std::make_shared<state>();
 
-    post_to(target, hpx::threads::large_task([s, num_tasks] {
+    // the blocker is bound to the target, so that no other worker takes it
+    // and the target stays busy; the tasks below stay stealable. Whether all
+    // of them ran is recorded before the target is let go, as it could run
+    // the rest itself afterwards.
+    hpx::execution::parallel_executor bound(
+        hpx::threads::thread_priority::bound,
+        hpx::threads::thread_stacksize::default_,
+        hpx::threads::thread_schedule_hint(static_cast<std::int16_t>(target)));
+    hpx::post(bound, [s, num_tasks] {
         s->busy = true;
         auto const deadline = std::chrono::steady_clock::now() + timeout;
         while (s->ran.load() != num_tasks &&
             std::chrono::steady_clock::now() < deadline)
         {
         }
+        s->ran_while_busy = s->ran.load() == num_tasks;
         s->done = true;
-    }));
+    });
     while (!s->busy.load())
     {
     }
@@ -221,7 +231,7 @@ void run_on_busy_worker(std::size_t const num_tasks, Annotate&& annotate)
     while (!s->done.load())
     {
     }
-    HPX_TEST_EQ(s->ran.load(), num_tasks);
+    HPX_TEST(s->ran_while_busy.load());
 }
 
 void test_placed_on_busy_worker(std::size_t const num_tasks)
