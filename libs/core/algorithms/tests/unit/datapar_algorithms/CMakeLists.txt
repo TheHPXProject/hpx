@@ -12,6 +12,7 @@ if(HPX_WITH_DATAPAR)
       adjacentfind_datapar
       adjacentdifference_datapar
       adjacent_find_first_of_kernel_datapar
+      adjacentdifference_kernel_datapar
       datapar_zip_iterator_guard
       all_of_datapar
       any_of_datapar

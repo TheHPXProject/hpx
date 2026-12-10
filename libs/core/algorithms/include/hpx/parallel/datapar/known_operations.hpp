@@ -147,6 +147,16 @@ namespace hpx::parallel::detail {
         datapar_equality_of<std::decay_t<Pred>, T>::value;
 
     ///////////////////////////////////////////////////////////////////////////
+    // Operations known to subtract values of type T (see
+    // hpx::traits::binary_operation_of), so that a kernel can subtract packs
+    // of T lane-wise (with hpx::parallel::detail::minus) instead of calling
+    // them.
+    template <typename Op, typename T>
+    inline constexpr bool datapar_minus_v =
+        hpx::traits::binary_operation_of_v<Op, T> ==
+        hpx::traits::binary_operation::minus;
+
+    ///////////////////////////////////////////////////////////////////////////
     // Projections known to leave the values unchanged (see
     // hpx::traits::is_identity_projection).
     template <typename Proj>

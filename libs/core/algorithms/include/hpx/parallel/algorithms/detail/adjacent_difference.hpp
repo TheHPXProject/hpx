@@ -8,10 +8,13 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/loop.hpp>
 
+#include <cstddef>
 #include <type_traits>
 #include <utility>
 
@@ -56,13 +59,28 @@ namespace hpx::parallel::detail {
             }
             return dest;
         }
+
+        // A part of the parallel adjacent_difference: part_size iterations
+        // of a zip_iterator of the current element, the element before it
+        // and the destination.
+        template <typename ZipIter, typename Op>
+        static constexpr void invoke_default(
+            ZipIter part_begin, std::size_t part_size, Op&& op)
+        {
+            // VS2015RC bails out when op is captured by ref
+            util::loop_n<std::decay_t<ExPolicy>>(part_begin, part_size,
+                [op = HPX_FORWARD(Op, op)](auto&& it) mutable {
+                    using hpx::get;
+                    get<2>(*it) = HPX_INVOKE(op, get<0>(*it), get<1>(*it));
+                });
+        }
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_adjacent_difference_t<ExPolicy>
+    inline constexpr sequential_adjacent_difference_t<policy_kind_t<ExPolicy>>
         sequential_adjacent_difference =
-            sequential_adjacent_difference_t<ExPolicy>{};
+            sequential_adjacent_difference_t<policy_kind_t<ExPolicy>>{};
 #else
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
         typename Sent, typename OutIter, typename Op>
@@ -70,7 +88,7 @@ namespace hpx::parallel::detail {
     sequential_adjacent_difference(
         InIter first, Sent last, OutIter dest, Op&& op)
     {
-        return sequential_adjacent_difference_t<ExPolicy>{}(
+        return sequential_adjacent_difference_t<policy_kind_t<ExPolicy>>{}(
             first, last, dest, HPX_FORWARD(Op, op));
     }
 
@@ -80,8 +98,18 @@ namespace hpx::parallel::detail {
     sequential_adjacent_difference(
         InIter first, Sent last, OutIter dest, Op&& op, Value&& previous)
     {
-        return sequential_adjacent_difference_t<ExPolicy>{}(first, last, dest,
-            HPX_FORWARD(Op, op), HPX_FORWARD(Value, previous));
+        return sequential_adjacent_difference_t<policy_kind_t<ExPolicy>>{}(
+            first, last, dest, HPX_FORWARD(Op, op),
+            HPX_FORWARD(Value, previous));
+    }
+
+    template <typename ExPolicy, typename ZipIter, typename Op>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void
+    sequential_adjacent_difference(
+        ZipIter part_begin, std::size_t part_size, Op&& op)
+    {
+        sequential_adjacent_difference_t<policy_kind_t<ExPolicy>>{}(
+            part_begin, part_size, HPX_FORWARD(Op, op));
     }
 #endif
 
