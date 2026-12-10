@@ -425,7 +425,7 @@ namespace {
                     }
                 }
 
-                auto check = [&](auto comp, auto&& sort) {
+                auto check_order = [&](auto comp, auto&& sort) {
                     std::vector<T> v = input;
                     sort(v, comp);
                     bool const ok = check_result(input, v, comp);
@@ -439,8 +439,8 @@ namespace {
                 auto with_sort = [&](std::vector<T>& v, auto comp) {
                     hpx::sort(policy, v.begin(), v.end(), comp);
                 };
-                check(std::less<T>(), with_sort);
-                check(std::greater<T>(), with_sort);
+                check_order(std::less<T>(), with_sort);
+                check_order(std::greater<T>(), with_sort);
             }
         }
     }
@@ -487,7 +487,7 @@ namespace {
                 for (auto& x : input)
                     x = make_wide_key<T>(gen, width, around_64);
 
-                auto check = [&](auto comp, auto&& sort) {
+                auto check_order = [&](auto comp, auto&& sort) {
                     std::vector<T> v = input;
                     run(policy, [&] { return sort(v, comp); });
                     bool const ok = check_result(input, v, comp);
@@ -501,8 +501,8 @@ namespace {
                 auto with_sort = [&](std::vector<T>& v, auto comp) {
                     return hpx::sort(policy, v.begin(), v.end(), comp);
                 };
-                check(std::less<T>(), with_sort);
-                check(std::greater<T>(), with_sort);
+                check_order(std::less<T>(), with_sort);
+                check_order(std::greater<T>(), with_sort);
             }
         }
     }
@@ -520,7 +520,7 @@ namespace {
         using hpx::parallel::detail::sort_short_range_t;
         using kind = hpx::parallel::detail::policy_kind_no_unseq_t<Policy>;
 
-        auto check = [&](auto comp) {
+        auto check_order = [&](auto comp) {
             constexpr std::size_t size = sort_short_range_size_t<kind>{}(
                 std::type_identity<T>{}, std::type_identity<decltype(comp)>{});
             for (std::size_t n = 0; n <= 2 * size + 3; ++n)
@@ -544,8 +544,8 @@ namespace {
                 }
             }
         };
-        check(std::less<T>());
-        check(std::greater<T>());
+        check_order(std::less<T>());
+        check_order(std::greater<T>());
     }
 
     template <typename Policy>

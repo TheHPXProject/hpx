@@ -144,7 +144,7 @@ namespace hpx::parallel::detail {
     // from its run time (task_size_chunk_size, and default_parameters with
     // HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS). Others don't use a run time:
     // asked with one, they return all cores of the executor.
-    template <typename ExPolicy>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     inline constexpr bool ips_parameters_use_time_v =
         hpx::execution::experimental::extract_uses_task_size_v<std::decay_t<
             decltype(std::declval<ExPolicy const&>().parameters())>>;
@@ -156,7 +156,7 @@ namespace hpx::parallel::detail {
     // task_size_chunk_size::processing_units_count). Otherwise sorts of up to
     // seq_threshold elements run on one core and larger ones get a core for
     // each min_per_core elements.
-    template <typename ExPolicy>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     [[nodiscard]] inline std::size_t ips_choose_sort_cores(
         ExPolicy const& policy, std::size_t n, std::size_t min_per_core,
         std::size_t seq_threshold,
