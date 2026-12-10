@@ -24,8 +24,9 @@ namespace hpx::util {
     /// mutable member; the other members are for use at run time only.
     ///
     /// publish may be called by several threads at the same time, and at the
-    /// same time as get, shared, and copying or moving from the object. The
-    /// other members must not be used concurrently with any member.
+    /// same time as get, shared, and copying from the object. The other
+    /// members (moving from the object included) must not be used
+    /// concurrently with any member.
     HPX_CXX_CORE_EXPORT template <typename T>
     class lazy_shared_ptr
     {
@@ -47,11 +48,11 @@ namespace hpx::util {
             {
                 ::new (address()) std::shared_ptr<T>(HPX_MOVE(*rhs.ptr()));
                 state_ = engaged_state;
+                rhs.reset();
             }
         }
 
-        lazy_shared_ptr& operator=(
-            lazy_shared_ptr const& rhs) noexcept
+        lazy_shared_ptr& operator=(lazy_shared_ptr const& rhs) noexcept
         {
             if (this != &rhs)
             {
@@ -74,6 +75,7 @@ namespace hpx::util {
                 {
                     ::new (address()) std::shared_ptr<T>(HPX_MOVE(*rhs.ptr()));
                     state_ = engaged_state;
+                    rhs.reset();
                 }
             }
             return *this;
