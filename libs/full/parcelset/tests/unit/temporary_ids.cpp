@@ -497,6 +497,98 @@ namespace {
         HPX_TEST_EQ(servers_alive.load(), alive_before);
     }
 
+    // A real serialization pass may fail after writing a managed id. The
+    // credit already taken from the preprocessing data must then be returned.
+    void test_failed_real_pass_returns_taken_credit()
+    {
+        using hpx::serialization::detail::preprocess_gid_types;
+
+        std::size_t const alive_before = servers_alive;
+        {
+            hpx::id_type held = hpx::new_<server>(hpx::find_here()).get();
+            preprocess_gid_types::split_gids_type split_gids;
+            split_gids.emplace_back(stripped(held), split_credit(held));
+
+            std::vector<char> data;
+            bool caught = false;
+            try
+            {
+                hpx::serialization::output_archive archive(
+                    data, archive_flags());
+                auto& credits = archive.get_extra_data<preprocess_gid_types>();
+                credits.track_taken_gids();
+                credits.set_split_gids(HPX_MOVE(split_gids));
+                archive << held << failing{};
+            }
+            catch (std::runtime_error const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+        }
+
+        for (int i = 0; i != 500 && servers_alive != alive_before; ++i)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        HPX_TEST_EQ(servers_alive.load(), alive_before);
+    }
+
+    void test_failed_real_pass_returns_moved_credit()
+    {
+        using hpx::serialization::detail::preprocess_gid_types;
+
+        std::size_t const alive_before = servers_alive;
+        {
+            hpx::id_type held = hpx::new_<server>(hpx::find_here()).get();
+            hpx::id_type moved(split_credit(held),
+                hpx::id_type::management_type::managed_move_credit);
+
+            std::vector<char> data;
+            bool caught = false;
+            try
+            {
+                hpx::serialization::output_archive archive(
+                    data, archive_flags());
+                archive.get_extra_data<preprocess_gid_types>()
+                    .track_taken_gids();
+                archive << moved << failing{};
+            }
+            catch (std::runtime_error const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+        }
+
+        for (int i = 0; i != 500 && servers_alive != alive_before; ++i)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        HPX_TEST_EQ(servers_alive.load(), alive_before);
+    }
+
+    void test_failed_write_returns_encoded_credit()
+    {
+        std::size_t const alive_before = servers_alive;
+        {
+            hpx::id_type held = hpx::new_<server>(hpx::find_here()).get();
+            auto credits =
+                std::make_shared<hpx::parcelset::detail::message_credits>();
+            credits->gids_.emplace_back(stripped(held), split_credit(held));
+
+            hpx::parcelset::detail::call_for_each callback(
+                {}, {}, nullptr, HPX_MOVE(credits));
+            callback(std::make_error_code(std::errc::connection_reset));
+        }
+
+        for (int i = 0; i != 500 && servers_alive != alive_before; ++i)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        HPX_TEST_EQ(servers_alive.load(), alive_before);
+    }
+
     // A parcel that is dropped after its preprocessing (as a parcelport does
     // that can't connect to the destination) returns the credit split for
     // the id it carries, so the component goes away with its last id.
@@ -587,6 +679,9 @@ int hpx_main(hpx::program_options::variables_map&)
 
     // the credits of the parcels of a failing batch
     test_failing_batch();
+    test_failed_real_pass_returns_taken_credit();
+    test_failed_real_pass_returns_moved_credit();
+    test_failed_write_returns_encoded_credit();
     test_dropped_parcel();
 
     // every credit came back: the components go away with their last id

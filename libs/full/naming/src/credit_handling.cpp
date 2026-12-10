@@ -660,8 +660,20 @@ namespace hpx::naming {
             }
             else if (hpx::id_type::management_type::managed_move_credit == type)
             {
+                // Reserve before removing the credit from the id so a failed
+                // archive can return it with the other consumed credits.
+                preprocess_gid_types* split_gids =
+                    ar.try_get_extra_data<preprocess_gid_types>();
+                if (split_gids != nullptr)
+                {
+                    split_gids->reserve_moved_gid();
+                }
                 // all credits will be moved to the returned gid
                 new_gid = move_gid(const_cast<id_type_impl&>(id_impl));
+                if (split_gids != nullptr)
+                {
+                    split_gids->record_moved_gid(new_gid);
+                }
                 type = hpx::id_type::management_type::managed;
             }
             else
