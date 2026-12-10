@@ -580,7 +580,11 @@ epoch)`` compares the *epoch you pass in* against the target's current epoch,
 not just whether the target is terminal in some absolute sense. A lower epoch
 than the current one is rejected, since the generation of the target it refers
 to is gone; the current epoch is rejected once the target is terminal; and a
-higher epoch is admitted. This is why
+higher epoch is admitted. Since ``check_admission()``'s ``epoch`` defaults to
+``0``, leaving it out is only correct for a target that never left epoch 0;
+for a locality that called :hpx:func:`init() <hpx::supervision::init>`, or a
+peer joined at a later epoch, pass its current epoch (for instance the peer's
+``join_epoch``). This is why
 both :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>`'s local check and :hpx:func:`invoke_fenced_action() <hpx::supervision::invoke_fenced_action>`'s
 remote re-check take an explicit ``epoch`` argument rather than operating on
 "the" state of the target.

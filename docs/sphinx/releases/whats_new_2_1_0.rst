@@ -109,6 +109,17 @@ Breaking changes
   standard library has ``<simd>``; such builds had no data-parallel support
   before unless a backend was chosen. Set ``HPX_WITH_DATAPAR_BACKEND=NONE``
   to keep that.
+- ``hpx::supervision::check_admission()`` now rejects an epoch older than the
+  target's current one (see "Supervision Module" below). In particular,
+  ``check_admission(target)`` with the default epoch ``0`` now returns
+  ``dispatch_outcome::rejected_fenced`` for every target that has moved past
+  epoch 0, for instance any locality that called
+  ``hpx::supervision::init()``. ``hpx::supervision::dispatch_work()`` under an
+  outdated epoch, such as a ``join_epoch`` from before the peer started a newer
+  epoch, now fails with ``hpx::error::target_fenced`` instead of running the
+  action. Pass the target's current epoch instead, for instance the
+  ``join_epoch`` returned by the latest ``registry::join()`` or
+  ``query_state(target).epoch``.
 
 Supervision Module
 ==================
@@ -123,3 +134,14 @@ Supervision Module
   its local state before the registry was notified of it, as for a registry
   that joined its own locality, as long as that happened before the removal's
   final check of the local state (:hpx-issue:`8030`).
+- ``hpx::supervision::check_admission()`` returns
+  ``dispatch_outcome::rejected_fenced`` for an epoch older than the target's
+  current one, whether or not that epoch latched a terminal event, instead of
+  admitting it. ``hpx::supervision::dispatch_work()`` and
+  ``hpx::supervision::invoke_fenced_action()`` therefore fail with
+  ``hpx::error::target_fenced`` for such an epoch, on the caller's and on the
+  target's locality alike. This matches the rest of the module:
+  ``publish_event()`` already rejected such an epoch as stale, and
+  ``await_terminal()`` waiters for it failed with ``hpx::error::stale_state``.
+  An epoch newer than the current one, and a target that is unknown locally,
+  are still admitted (:hpx-issue:`7834`, :hpx-pr:`8439`).

@@ -944,12 +944,11 @@ namespace hpx::supervision {
         /// The target has already latched a terminal event (\c completed or
         /// \c failed) for the queried epoch, or has moved on to a newer epoch,
         /// as observed by the *local* supervision manager; dispatch was
-        /// refused. This is final relative to
-        /// this locality's latch state - not a stale read - so callers on the
-        /// locality that owns \a target should not retry against this
-        /// target/epoch. It says nothing about localities other than the one
-        /// hosting \a target's supervision manager (see \c check_admission's
-        /// note on locality scope).
+        /// refused. This is final relative to this locality's latch state -
+        /// not a stale read - so callers on the locality that owns \a target
+        /// should not retry against this target/epoch. It says nothing about
+        /// localities other than the one hosting \a target's supervision
+        /// manager (see \c check_admission's note on locality scope).
         rejected_fenced,
         // queued is intentionally not implemented in v1. Admitting it would
         // require a pending-dispatch buffer together with a re-delivery
@@ -960,14 +959,24 @@ namespace hpx::supervision {
     /// \brief Check whether \a target currently admits new dispatch under
     ///        \a epoch.
     ///
-    /// Queries the local supervision manager's terminal-latch state for
-    /// \a target within \a epoch, i.e. the same state maintained by
-    /// \a publish_event() and consulted by \a await_terminal(). Does not
-    /// publish, mutate state, or notify observers.
+    /// Queries the local supervision manager's lifecycle state for \a target,
+    /// i.e. the same state maintained by \a publish_event() and consulted by
+    /// \a await_terminal(), and compares \a epoch against \a target's current
+    /// epoch. Dispatch is refused under an epoch \a target has moved on from,
+    /// whether or not that epoch latched a terminal event, and under the
+    /// current epoch once \a target latched a terminal event in it. This
+    /// matches \a publish_event(), which rejects a publication for an older
+    /// epoch as stale. Does not publish, mutate state, or notify observers.
     ///
     /// \param target [in] The actor (or component) to check. Must be local
     ///               to the calling locality.
-    /// \param epoch  [in] The epoch dispatch would occur under.
+    /// \param epoch  [in] The epoch dispatch would occur under, normally
+    ///               \a target's current epoch (for instance the join epoch
+    ///               of a peer, or \c query_state(target).epoch). The default
+    ///               of \c 0 only makes sense for a target that never left
+    ///               epoch 0: once \a target has moved on to a newer epoch,
+    ///               as any locality that called \c hpx::supervision::init()
+    ///               has, epoch 0 is rejected as an outdated epoch.
     ///
     /// \returns      \c dispatch_outcome::rejected_fenced if \a target has
     ///               already latched a terminal event (\c completed or
