@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -74,7 +75,7 @@ namespace hpx::components {
                     best_locality, HPX_FORWARD(Ts, vs)...);
             }
 
-            std::vector<hpx::id_type> const& localities_;
+            std::vector<hpx::id_type> localities_;
         };
 
         template <bool WithCount, typename Component>
@@ -85,7 +86,8 @@ namespace hpx::components {
 
             explicit create_bulk_helper(
                 std::vector<hpx::id_type> const& localities)
-              : localities_(localities)
+              : localities_(std::make_shared<std::vector<hpx::id_type> const>(
+                    localities))
             {
             }
 
@@ -98,7 +100,7 @@ namespace hpx::components {
                     detail::get_items_count(count, values.get());
 
                 std::vector<hpx::future<std::vector<hpx::id_type>>> objs;
-                objs.reserve(localities_.size());
+                objs.reserve(localities_->size());
 
                 [[maybe_unused]] std::size_t first = 0;
                 for (std::size_t i = 0; i != to_create.size(); ++i)
@@ -108,39 +110,38 @@ namespace hpx::components {
                         std::size_t const local_count = to_create[i];
                         objs.emplace_back(
                             bulk_create_async<WithCount, Component>(
-                                localities_[i], local_count, vs...));
+                                (*localities_)[i], local_count, vs...));
                         first += local_count;
                     }
                     else
                     {
                         objs.emplace_back(
                             bulk_create_async<WithCount, Component>(
-                                localities_[i], to_create[i], vs...));
+                                (*localities_)[i], to_create[i], vs...));
                     }
                 }
 
                 // consolidate all results
                 return hpx::dataflow(
                     hpx::launch::sync,
-                    [=, this](
+                    [localities = localities_](
                         std::vector<hpx::future<std::vector<hpx::id_type>>>&&
                             v) mutable -> std::vector<bulk_locality_result> {
-                        HPX_ASSERT(localities_.size() == v.size());
+                        HPX_ASSERT(localities->size() == v.size());
 
                         std::vector<bulk_locality_result> result;
                         result.reserve(v.size());
 
                         for (std::size_t i = 0; i != v.size(); ++i)
                         {
-                            result.emplace_back(
-                                HPX_MOVE(localities_[i]), v[i].get());
+                            result.emplace_back((*localities)[i], v[i].get());
                         }
                         return result;
                     },
                     HPX_MOVE(objs));
             }
 
-            std::vector<hpx::id_type> const& localities_;
+            std::shared_ptr<std::vector<hpx::id_type> const> localities_;
         };
         /// \endcond
     }    // namespace detail

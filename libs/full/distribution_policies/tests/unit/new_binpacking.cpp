@@ -164,12 +164,27 @@ void test_binpacking_single()
     }
 }
 
+void test_binpacking_async_lifetime()
+{
+    auto const localities = hpx::find_all_localities();
+    if (localities.size() < 2)
+        return;
+
+    // Each temporary policy is destroyed before we wait for its result.
+    auto single = hpx::new_<test_server>(hpx::binpacked(localities));
+    HPX_TEST(bool(single.get()));
+
+    auto bulk = hpx::new_<test_server[]>(hpx::binpacked(localities), 2);
+    HPX_TEST_EQ(bulk.get().size(), std::size_t{2});
+}
+
 int main()
 {
     std::vector<hpx::id_type> ids = test_binpacking_multiple();
     (void) ids;
 
     test_binpacking_single();
+    test_binpacking_async_lifetime();
 
     return hpx::util::report_errors();
 }
