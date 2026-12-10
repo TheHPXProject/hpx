@@ -36,13 +36,16 @@ namespace hpx::parallel::detail {
     // packs: it must be associative and commutative (the lanes are combined
     // in another order than the scalar loop's), identity its neutral value.
     // The elements, the packs conv returns and init have the same type T.
+    // Inverse is the operation that undoes op exactly (void if there is
+    // none).
     //
     // Per pack, the prefix of its lanes p and their combination total don't
     // depend on the carry; the carry goes into the stored values with one op
     // and into the next carry with another, so the chain from one pack to
     // the next is a single op. A pack is loaded before it is stored, so dest
     // may be first (in place).
-    HPX_CXX_CORE_EXPORT template <bool Inclusive, typename T, std::size_t N>
+    HPX_CXX_CORE_EXPORT template <bool Inclusive, typename T, std::size_t N,
+        typename Inverse = void>
     struct datapar_scan_n
     {
         using V = traits::vector_pack_type_t<T, N>;
@@ -65,11 +68,16 @@ namespace hpx::parallel::detail {
                             V(traits::vector_pack_load<V, T>::unaligned(
                                 first))));
 
-                        // the prefix of the lanes and their combination
-                        // (exclusive: the prefix of the last lane combined
-                        // with the last lane)
-                        V const p = [&] {
-                            if constexpr (Inclusive)
+                        // the prefix of the lanes and their combination.
+                        // Exclusive: the inclusive prefix with each lane
+                        // taken out again where the operation has an exact
+                        // inverse, else the prefix of the lanes shifted up
+                        // by one (one shift more, and the combination needs
+                        // the last lane again).
+                        constexpr bool from_inclusive =
+                            Inclusive || !std::is_void_v<Inverse>;
+                        V const q = [&] {
+                            if constexpr (from_inclusive)
                             {
                                 return traits::vector_pack_inclusive_scan(
                                     v, op, identity);
@@ -80,15 +88,25 @@ namespace hpx::parallel::detail {
                                     v, op, identity);
                             }
                         }();
-                        V const total = [&] {
-                            if constexpr (Inclusive)
+                        V const p = [&] {
+                            if constexpr (Inclusive || !from_inclusive)
                             {
-                                return traits::vector_pack_broadcast_last(p);
+                                return q;
+                            }
+                            else
+                            {
+                                return V(HPX_INVOKE(Inverse{}, q, v));
+                            }
+                        }();
+                        V const total = [&] {
+                            if constexpr (from_inclusive)
+                            {
+                                return traits::vector_pack_broadcast_last(q);
                             }
                             else
                             {
                                 return traits::vector_pack_broadcast_last(
-                                    V(HPX_INVOKE(op, p, v)));
+                                    V(HPX_INVOKE(op, q, v)));
                             }
                         }();
 
@@ -205,8 +223,9 @@ namespace hpx::parallel::detail {
             datapar_kernel_policy_t<ExPolicy>>::num_lanes;
 
         typename operation::pack_operation pack_op{};
-        return datapar_scan_n<Inclusive, T, num_lanes>::call(
-            first, count, dest, init, pack_op, conv, operation::identity());
+        return datapar_scan_n<Inclusive, T, num_lanes,
+            typename operation::inverse_operation>::call(first, count, dest,
+            init, pack_op, conv, operation::identity());
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,

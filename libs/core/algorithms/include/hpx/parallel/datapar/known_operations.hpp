@@ -593,11 +593,13 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // The operations the scan kernel knows for elements of type T: the
-    // operation it calls with packs (pack_operation) and its neutral value
-    // (identity()). Addition (std::plus<T>, std::plus<>, detail::plus) and,
-    // for integers, the bitwise and, or and xor (std::bit_and<T>,
-    // std::bit_and<>, ...). Only the operation for T itself: std::plus<long>
-    // on int elements computes in long, which a pack of int doesn't.
+    // operation it calls with packs (pack_operation), its neutral value
+    // (identity()) and the operation that undoes it exactly
+    // (inverse_operation, void if there is none). Addition (std::plus<T>,
+    // std::plus<>, detail::plus) and, for integers, the bitwise and, or and
+    // xor (std::bit_and<T>, std::bit_and<>, ...). Only the operation for T
+    // itself: std::plus<long> on int elements computes in long, which a
+    // pack of int doesn't.
     HPX_CXX_CORE_EXPORT template <typename Op, typename T>
     struct datapar_scan_operation : std::false_type
     {
@@ -607,6 +609,12 @@ namespace hpx::parallel::detail {
     struct datapar_scan_addition : std::true_type
     {
         using pack_operation = std::plus<>;
+
+        // the operation that takes an element out of a combination again
+        // (void where there is none the kernel may use: floating point
+        // subtraction rounds)
+        using inverse_operation =
+            std::conditional_t<std::is_integral_v<T>, std::minus<>, void>;
 
         // -0.0 for floating point: -0.0 + x is x for every x, +0.0 + -0.0
         // is +0.0
@@ -639,11 +647,14 @@ namespace hpx::parallel::detail {
     {
     };
 
-    // (AllOnes: the identity has all bits set, as for the bitwise and)
-    template <typename PackOp, typename T, bool AllOnes>
+    // (AllOnes: the identity has all bits set, as for the bitwise and;
+    // Inverse: as for addition, xor is its own inverse)
+    template <typename PackOp, typename T, bool AllOnes,
+        typename Inverse = void>
     struct datapar_scan_bitwise : std::bool_constant<std::is_integral_v<T>>
     {
         using pack_operation = PackOp;
+        using inverse_operation = Inverse;
 
         static constexpr T identity() noexcept
         {
@@ -684,13 +695,13 @@ namespace hpx::parallel::detail {
 
     template <typename T>
     struct datapar_scan_operation<std::bit_xor<T>, T>
-      : datapar_scan_bitwise<std::bit_xor<>, T, false>
+      : datapar_scan_bitwise<std::bit_xor<>, T, false, std::bit_xor<>>
     {
     };
 
     template <typename T>
     struct datapar_scan_operation<std::bit_xor<>, T>
-      : datapar_scan_bitwise<std::bit_xor<>, T, false>
+      : datapar_scan_bitwise<std::bit_xor<>, T, false, std::bit_xor<>>
     {
     };
 
