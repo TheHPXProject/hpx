@@ -945,24 +945,28 @@ namespace hpx::parcelset::device_conduits {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    void nccl_conduit::send_impl(std::uint32_t const locality_id,
+    void nccl_conduit::prepare_send_impl(
         serialization::detail::device_chunk_descriptor& d, void const* p,
-        std::size_t const size,
-        hpx::move_only_function<void(std::exception_ptr)> sent)
+        std::size_t) const
     {
         int const device = device_of(p);
         if (device < 0)
         {
-            // thrown, so that the parcel fails while it is serialized: its
-            // descriptor is never written, and the receiver never waits for
-            // a chunk this side can't send (with node faults tolerated the
-            // error passed to 'sent' would only be logged)
+            // The receiver must not see a descriptor for an invalid source.
             std::rethrow_exception(make_error(conduit_send,
                 "the NCCL device conduit moves device memory only"));
         }
 
         // the receiver uses the channel from this GPU
         d.extra = static_cast<std::uint64_t>(device);
+    }
+
+    void nccl_conduit::send_impl(std::uint32_t const locality_id,
+        serialization::detail::device_chunk_descriptor const& d, void const* p,
+        std::size_t const size,
+        hpx::move_only_function<void(std::exception_ptr)> sent)
+    {
+        int const device = static_cast<int>(d.extra);
 
         std::shared_ptr<outbox> const box = get_outbox(locality_id);
         std::exception_ptr error;

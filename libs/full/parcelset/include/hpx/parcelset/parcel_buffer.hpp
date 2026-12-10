@@ -25,6 +25,7 @@ namespace hpx::parcelset {
 
         // the device conduit's sends of a message (see call_for_each.hpp)
         struct conduit_sends;
+        struct message_credits;
     }    // namespace detail
 
     HPX_CXX_EXPORT template <typename BufferType = std::vector<char>,
@@ -78,6 +79,7 @@ namespace hpx::parcelset {
             data_size_ = 0;
             header_size_ = 0;
             conduit_sends_.reset();
+            message_credits_.reset();
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
             data_point_ = parcelset::data_point();
 #endif
@@ -101,6 +103,9 @@ namespace hpx::parcelset {
         // the device conduit's sends, if it sends some of the message's
         // chunks: the write handlers wait for them (see encode_parcels)
         std::shared_ptr<detail::conduit_sends> conduit_sends_;
+
+        // Credits serialized into this message, retained through its write.
+        std::shared_ptr<detail::message_credits> message_credits_;
 
         /// Counters and their data containers.
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)

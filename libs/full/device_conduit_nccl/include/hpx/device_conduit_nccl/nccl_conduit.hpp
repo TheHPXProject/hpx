@@ -108,10 +108,15 @@ namespace hpx::parcelset::device_conduits {
             return true;
         }
 
-        // sets d.extra to the GPU of the data
-        void send_impl(std::uint32_t locality_id,
+        // Validate the source and put its GPU in the descriptor before the
+        // message is encoded. Sending starts only after encoding succeeds.
+        void prepare_send_impl(
             serialization::detail::device_chunk_descriptor& d, void const* p,
-            std::size_t size,
+            std::size_t size) const;
+
+        void send_impl(std::uint32_t locality_id,
+            serialization::detail::device_chunk_descriptor const& d,
+            void const* p, std::size_t size,
             hpx::move_only_function<void(std::exception_ptr)> sent);
 
         void recv_impl(serialization::detail::device_chunk_descriptor const& d,
