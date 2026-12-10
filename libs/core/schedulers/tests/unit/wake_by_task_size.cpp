@@ -179,6 +179,61 @@ void test_resumed_while_busy(std::size_t const num_tasks)
     HPX_TEST_EQ(ran->load(), num_tasks);
 }
 
+// Tasks placed on another worker that stays busy without yielding until all
+// of them ran, while the calling worker doesn't yield either: the others have
+// to run them. The tuned scheduler wakes up one other sleeping worker for
+// medium and large ones (hpx.scheduler_policy.wake_target_only_max_size), the
+// local priority queue scheduler all of them.
+template <typename Annotate>
+void run_on_busy_worker(std::size_t const num_tasks, Annotate&& annotate)
+{
+    let_workers_sleep();
+
+    std::size_t const num_workers = hpx::get_os_thread_count();
+    std::size_t const target = (hpx::get_worker_thread_num() + 1) % num_workers;
+
+    struct state
+    {
+        std::atomic<std::size_t> ran{0};
+        std::atomic<bool> busy{false};
+        std::atomic<bool> done{false};
+    };
+    auto s = std::make_shared<state>();
+
+    post_to(target, hpx::threads::large_task([s, num_tasks] {
+        s->busy = true;
+        auto const deadline = std::chrono::steady_clock::now() + timeout;
+        while (s->ran.load() != num_tasks &&
+            std::chrono::steady_clock::now() < deadline)
+        {
+        }
+        s->done = true;
+    }));
+    while (!s->busy.load())
+    {
+    }
+
+    for (std::size_t i = 0; i != num_tasks; ++i)
+    {
+        post_to(target, annotate([s] { ++s->ran; }));
+    }
+
+    while (!s->done.load())
+    {
+    }
+    HPX_TEST_EQ(s->ran.load(), num_tasks);
+}
+
+void test_placed_on_busy_worker(std::size_t const num_tasks)
+{
+    run_on_busy_worker(num_tasks, [](auto&& f) {
+        return hpx::threads::medium_task(std::forward<decltype(f)>(f));
+    });
+    run_on_busy_worker(num_tasks, [](auto&& f) {
+        return hpx::threads::large_task(std::forward<decltype(f)>(f));
+    });
+}
+
 int test()
 {
     for (std::size_t const num_tasks : {few_tasks, many_tasks})
@@ -188,6 +243,7 @@ int test()
         test_round_robin_while_busy(num_tasks);
         test_unsized_while_busy(num_tasks);
         test_resumed_while_busy(num_tasks);
+        test_placed_on_busy_worker(num_tasks);
     }
     return 0;
 }

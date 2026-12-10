@@ -78,6 +78,11 @@ namespace hpx::threads::policies {
         wake_target_only_ =
             parameters.add("hpx.scheduler_policy.wake_target_only", 0u, 1u,
                 pool_wide, as_switch(policy_init.wake_target_only_));
+        wake_target_only_max_size_ =
+            parameters.add("hpx.scheduler_policy.wake_target_only_max_size",
+                as_number(threads::task_size::unknown),
+                as_number(threads::task_size::large), pool_wide,
+                as_number(policy_init.wake_target_only_max_size_));
         wake_if_nobody_spins_ =
             parameters.add("hpx.scheduler_policy.wake_if_nobody_spins", 0u, 1u,
                 pool_wide, as_switch(policy_init.wake_if_nobody_spins_));

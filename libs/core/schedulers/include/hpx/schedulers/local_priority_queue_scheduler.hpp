@@ -99,8 +99,17 @@
 //    pops last, so that the other pending threads run first (the FIFO queues
 //    do that for every thread anyway).
 //
-//    After queuing a new or resumed thread, do_some_work wakes up the workers
-//    that are backing off (see 6).
+//    After queuing a new thread the scheduler wakes up workers for it (see
+//    6). A nano or small thread of normal or default priority wakes up at
+//    most one worker, as the rules of scheduling_policy decide (see
+//    wake_up_for_small and scheduler_base::wakes_up_for). Any other new
+//    thread, and a thread that was resumed, goes through do_some_work, which
+//    restarts the backoff of every worker that is backing off and notifies
+//    those that sleep. The local-priority-tuned-fifo variant applies the rules
+//    by default to new threads of every size, to unsized ones and to resumed
+//    threads by their size, and wakes up another worker for a thread larger
+//    than small queued for a worker that is awake (rules 1, 1a, 1b and 2 of
+//    scheduling_policy).
 //
 // 3. Where a worker looks for a thread to run (get_next_thread)
 //
@@ -176,8 +185,9 @@
 //    (idle_loop_count). After max_idle_loop_count (200000) of them it calls
 //    idle_callback, which, if idle backoff is enabled, sleeps for an
 //    exponentially growing period of up to max_idle_backoff_time (1000 us).
-//    do_some_work wakes up the workers that are backing off when new work is
-//    queued. A worker woken up by such a notification gets a free pass: it
+//    New work wakes up workers that are backing off as 2 describes: by the
+//    rules for small threads, or through do_some_work for all of them. A
+//    worker woken up by such a notification gets a free pass: it
 //    may steal once without the early minima of 3 and 4, as the work it was
 //    woken up for may be on a short queue. In fast idle mode, iterations that
 //    find nothing to steal count more, so that an idle worker backs off
@@ -969,7 +979,7 @@ namespace hpx::threads::policies {
                 {
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
                     wake_up_for_small(
-                        num_thread, caller, priority, placed_by_caller);
+                        num_thread, caller, priority, size, placed_by_caller);
 #endif
                 }
                 else
@@ -985,7 +995,7 @@ namespace hpx::threads::policies {
                 if (this->wakes_up_for(size))
                 {
                     wake_up_for_small(num_thread, calling_worker(), priority,
-                        placed_by_caller);
+                        size, placed_by_caller);
                 }
 #endif
             }
@@ -1024,10 +1034,10 @@ namespace hpx::threads::policies {
         // return values are ignored as before.
         void wake_up_for_small(std::size_t const num_thread,
             std::size_t const caller, thread_priority const priority,
-            bool const placed_by_caller)
+            threads::task_size const size, bool const placed_by_caller)
         {
             wake_action const action = rules_.wake_for_small(thread_queue_init_,
-                num_thread, caller, priority, placed_by_caller,
+                num_thread, caller, priority, size, placed_by_caller,
                 [&] { return this->has_spinning_worker(); });
             if constexpr (Rules::counts)
             {
@@ -1087,6 +1097,29 @@ namespace hpx::threads::policies {
             case wake_action::all:
                 // as for threads of other sizes
                 this->do_some_work(num_thread);
+                break;
+
+            case wake_action::target_or_one:
+                // the target may be busy for a while, so a sleeping worker
+                // may steal the thread if the target is awake
+                if (!this->wake_if_sleeping(num_thread))
+                {
+                    if constexpr (Rules::counts)
+                    {
+                        if (this->wake_one((num_thread + 1) % num_queues_))
+                        {
+                            rules_.on_woke_sleeper(caller);
+                        }
+                    }
+                    else
+                    {
+                        this->wake_one((num_thread + 1) % num_queues_);
+                    }
+                }
+                else if constexpr (Rules::counts)
+                {
+                    rules_.on_woke_sleeper(caller);
+                }
                 break;
             }
         }
@@ -1459,8 +1492,9 @@ namespace hpx::threads::policies {
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
             if constexpr (Rules::counts)
             {
-                if (this->wakes_up_for(
-                        get_thread_id_data(thrd)->get_task_size()))
+                threads::task_size const size =
+                    get_thread_id_data(thrd)->get_task_size();
+                if (this->wakes_up_for(size))
                 {
                     // the caller chose the worker (as opposed to round-robin
                     // placement), as in create_thread
@@ -1470,7 +1504,7 @@ namespace hpx::threads::policies {
                     std::size_t const target = schedule_thread_impl(
                         HPX_MOVE(thrd), schedulehint, allow_fallback, priority);
                     wake_up_for_small(
-                        target, caller, priority, placed_by_caller);
+                        target, caller, priority, size, placed_by_caller);
                     return;
                 }
             }

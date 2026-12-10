@@ -640,16 +640,21 @@ These settings are used by the ``local-priority-tuned-fifo`` scheduler only (see
 ``hpx.idle_backoff_spin_round_pauses``, ``hpx.idle_backoff_rounds_scale`` and
 ``hpx.fast_idle_cap_time`` they are the tunable settings of its
 rules, which its tuner (``hpx.scheduler_tuner``) may change while it runs. At
-their defaults the scheduler decides like the local priority scheduler (see
-:ref:`thread_scheduler_wake_up`). Their current values are performance counters
+their defaults the scheduler applies its wake rules to threads of every size,
+also to unsized ones and to threads made pending again (see
+:ref:`thread_scheduler_wake_up`); with ``wake_one_max_size = small``,
+``wake_one_unsized = 0`` and ``wake_target_only_max_size = large`` it decides
+like the local priority scheduler for new threads. Their current values are
+performance counters
 (see :ref:`scheduler_tuning_setting_performance_counters`).
 
 .. code-block:: ini
 
    [hpx.scheduler_policy]
-   wake_one_max_size = ${HPX_SCHEDULER_POLICY_WAKE_ONE_MAX_SIZE:small}
+   wake_one_max_size = ${HPX_SCHEDULER_POLICY_WAKE_ONE_MAX_SIZE:large}
    wake_one_unsized = ${HPX_SCHEDULER_POLICY_WAKE_ONE_UNSIZED:1}
    wake_target_only = ${HPX_SCHEDULER_POLICY_WAKE_TARGET_ONLY:1}
+   wake_target_only_max_size = ${HPX_SCHEDULER_POLICY_WAKE_TARGET_ONLY_MAX_SIZE:small}
    wake_if_nobody_spins = ${HPX_SCHEDULER_POLICY_WAKE_IF_NOBODY_SPINS:1}
    wake_one_unless_placed_by_caller = ${HPX_SCHEDULER_POLICY_WAKE_ONE_UNLESS_PLACED_BY_CALLER:1}
    free_pass_after_wake = ${HPX_SCHEDULER_POLICY_FREE_PASS_AFTER_WAKE:1}
@@ -664,6 +669,7 @@ their defaults the scheduler decides like the local priority scheduler (see
      * New threads up to this size (``nano``, ``small``, ``medium`` or
        ``large``, see :ref:`task_sizes`) wake up at most one sleeping worker
        thread; larger threads wake up the sleeping worker threads as before.
+       The default, ``large``, applies the rules to threads of every size.
        ``unknown`` turns this off, also for unsized threads. The tuner may
        change it (in its ``attach`` or ``update``) while the scheduler runs; a
        thread created at the same time may still be handled with the previous
@@ -675,10 +681,20 @@ their defaults the scheduler decides like the local priority scheduler (see
      * If ``1`` (the default), unsized threads are handled as those up to
        ``hpx.scheduler_policy.wake_one_max_size``; if ``0``, they wake up the
        sleeping worker threads as before. Read when the scheduler is created;
-       a tuner can't change it.
+       a tuner can't change it. With ``hpx.scheduler_tuner=adaptive-spin``
+       keep it at ``1``: that tuner lets idle worker threads sleep at once,
+       and with ``0`` every unsized thread restarts the backoff of all of
+       them, which made a fine-grained distributed program about 45% slower
+       at 64 worker threads per locality.
    * * ``hpx.scheduler_policy.wake_target_only``
      * If ``1``, such a thread placed on another worker thread wakes up only
        that worker thread, and only if it sleeps.
+   * * ``hpx.scheduler_policy.wake_target_only_max_size``
+     * If ``wake_target_only`` is ``1``, it holds for such threads up to this
+       size (names as for ``wake_one_max_size``, default ``small``). A larger
+       one placed on another worker thread that is awake wakes up one other
+       sleeping worker thread instead, which may steal it: the worker thread
+       it was placed on may be busy for a while. ``large`` turns this off.
    * * ``hpx.scheduler_policy.wake_if_nobody_spins``
      * If ``1``, a worker thread that places such a thread on itself wakes up
        a sleeping worker thread when no idle worker thread spins.
