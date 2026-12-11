@@ -379,7 +379,8 @@ Defined in ``hpx/supervision_dispatch/macros.hpp`` (also included by
 ``hpx/supervision_dispatch.hpp``). Each macro accepts either one argument
 (``action``) when ``action`` is a plain identifier, or two arguments
 (``action, actionname``) when ``action`` is namespace-qualified or a template
-specialization.
+specialization. Template specializations containing commas (e.g. ``act<A, B>``)
+must be aliased to a comma-free type alias first.
 
 .. c:macro:: HPX_REGISTER_FENCED_ACTION_DECLARATION(...)
 

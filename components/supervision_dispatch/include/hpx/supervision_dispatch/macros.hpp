@@ -34,6 +34,8 @@
 /// when \p action is a plain identifier, or two arguments
 /// (\c HPX_REGISTER_FENCED_ACTION_DECLARATION(action, actionname)) when
 /// \p action is a template specialization or namespace-qualified type.
+/// Template specializations containing commas (e.g. \c act<A, B>) must be
+/// aliased to a comma-free type alias first.
 #define HPX_REGISTER_FENCED_ACTION_DECLARATION(...)                            \
     HPX_PP_EXPAND(HPX_PP_CAT(HPX_REGISTER_FENCED_ACTION_DECLARATION_,          \
         HPX_PP_NARGS(__VA_ARGS__))(__VA_ARGS__))                               \
@@ -61,7 +63,9 @@
 /// Supports one argument (\c HPX_REGISTER_FENCED_ACTION(action)) when
 /// \p action is a plain identifier, or two arguments
 /// (\c HPX_REGISTER_FENCED_ACTION(action, actionname)) when \p action is a
-/// template specialization or namespace-qualified type.
+/// template specialization or namespace-qualified type. Template
+/// specializations containing commas (e.g. \c act<A, B>) must be aliased to
+/// a comma-free type alias first.
 #define HPX_REGISTER_FENCED_ACTION(...)                                        \
     HPX_PP_EXPAND(HPX_PP_CAT(                                                  \
         HPX_REGISTER_FENCED_ACTION_, HPX_PP_NARGS(__VA_ARGS__))(__VA_ARGS__))  \
