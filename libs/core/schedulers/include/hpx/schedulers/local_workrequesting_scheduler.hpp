@@ -342,6 +342,22 @@ namespace hpx::threads::policies {
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
+    /// The rules of the local workrequesting scheduler: fixed, without a tuner
+    /// (see fixed_scheduling_rules).
+    HPX_CXX_CORE_EXPORT struct fixed_workrequesting_rules
+      : fixed_scheduling_rules
+    {
+        /// the rules scheduler_base::idle_callback_with_rules is instantiated
+        /// for
+        using idle_rules = fixed_scheduling_rules;
+
+        /// the scheduler wakes up workers with do_some_work only
+        static constexpr bool tunes_wake = false;
+
+        using fixed_scheduling_rules::fixed_scheduling_rules;
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
     // The local_workrequesting_scheduler maintains several queues of work
     // items (threads) per OS thread, where this OS thread pulls its next work
     // from.
@@ -349,8 +365,9 @@ namespace hpx::threads::policies {
         typename PendingQueuing = lockfree_fifo,
         typename StagedQueuing = concurrentqueue_fifo,
         typename TerminatedQueuing =
-            default_local_workrequesting_scheduler_terminated_queue>
-    class local_workrequesting_scheduler final : public scheduler_base
+            default_local_workrequesting_scheduler_terminated_queue,
+        typename Rules = fixed_workrequesting_rules>
+    class local_workrequesting_scheduler : public scheduler_base
     {
     public:
         using has_periodic_maintenance = std::false_type;
@@ -498,6 +515,7 @@ namespace hpx::threads::policies {
           , numa_sensitive_(init.numa_sensitive_)
           , num_queues_(init.num_queues_)
           , num_high_priority_queues_(init.num_high_priority_queues_)
+          , rules_(init.num_queues_)
         {
             HPX_ASSERT(init.num_queues_ != 0);
             HPX_ASSERT(num_high_priority_queues_ != 0);
@@ -531,6 +549,40 @@ namespace hpx::threads::policies {
         static constexpr std::string_view get_scheduler_name() noexcept
         {
             return "local_workrequesting_scheduler";
+        }
+
+        // the idle callback of the workers, with rules 6 to 8 as Rules has
+        // them (see scheduler_base::idle_callback_with_rules, which is
+        // instantiated for their base class only)
+        bool idle_callback(std::size_t const num_thread)
+        {
+            using idle_rules = typename Rules::idle_rules;
+            return this->idle_callback_with_rules(
+                num_thread, static_cast<idle_rules const&>(rules_));
+        }
+
+        // The scheduling loop got work for the worker after rounds empty
+        // rounds: in fast idle mode, an idle period that ended in the rounds
+        // before a backoff step, counted for a tuner by the step, as the
+        // local priority queue scheduler does (see
+        // local_priority_queue_scheduler::on_found_work). Without a tuner
+        // (fixed rules) this is empty.
+        void on_found_work([[maybe_unused]] std::size_t const num_thread,
+            [[maybe_unused]] std::int64_t const rounds) const noexcept
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            if constexpr (Rules::counts)
+            {
+                if (rounds != 0 &&
+                    this->has_scheduler_mode(
+                        policies::scheduler_mode::fast_idle_mode, num_thread) &&
+                    !this->fast_idle_mode_entered(num_thread))
+                {
+                    rules_.on_rounds_found_work(
+                        num_thread, this->idle_backoff_count(num_thread));
+                }
+            }
+#endif
         }
 
 #ifdef HPX_HAVE_THREAD_CREATION_AND_CLEANUP_RATES
@@ -852,6 +904,13 @@ namespace hpx::threads::policies {
         void create_thread(thread_init_data& data, thread_id_ref_type* id,
             error_code& ec) override
         {
+            // what the caller asked for, the hint is changed below
+            [[maybe_unused]] threads::task_size const size =
+                data.schedulehint.task_size();
+            [[maybe_unused]] thread_priority const priority = data.priority;
+            [[maybe_unused]] bool const placed_by_caller =
+                data.schedulehint.mode() == thread_schedule_hint_mode::thread;
+
             std::size_t num_thread =
                 select_worker(data.schedulehint, data.priority);
 
@@ -917,6 +976,165 @@ namespace hpx::threads::policies {
                     "unknown thread priority value (thread_priority::unknown)");
             }
             }
+
+            if constexpr (Rules::counts || Rules::tunes_wake)
+            {
+                // a creation that failed (reported in ec if the caller passed
+                // one) left no thread to count or wake up for
+                if (&ec != &throws && ec)
+                {
+                    return;
+                }
+
+                std::size_t const caller = calling_worker();
+
+                if constexpr (Rules::counts)
+                {
+                    rules_.on_created(caller, size);
+                }
+
+                if (!this->wakes_up_for(size))
+                {
+                    // create_thread and create_work call do_some_work for it
+                    // right after this returns (see wakes_up_for)
+                    if constexpr (Rules::counts)
+                    {
+                        rules_.on_wake_by_creator(caller);
+                    }
+                }
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+                else if constexpr (Rules::tunes_wake)
+                {
+                    wake_up_for_small(
+                        num_thread, caller, priority, size, placed_by_caller);
+                }
+#endif
+            }
+        }
+
+        // the number of the calling worker if it belongs to this scheduler's
+        // pool, -1 otherwise (used to wake up workers and, with a tuner, to
+        // count new threads)
+        std::size_t calling_worker() const noexcept
+        {
+            auto const nums = threads::detail::get_thread_nums_tss();
+            return nums.thread_pool_num ==
+                    this->get_parent_pool()->get_pool_index() ?
+                nums.local_thread_num :
+                static_cast<std::size_t>(-1);
+        }
+
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+        // Wake up a worker for a new thread queued for worker num_thread, as
+        // the rules decide (see
+        // scheduling_policy::wake_for_small). An idle worker that spins doesn't
+        // take the thread as it would from a queue: it has to get it as the
+        // answer to its steal request, which may wait at a worker that sleeps.
+        // So spinning workers are not taken into account.
+        void wake_up_for_small(std::size_t const num_thread,
+            std::size_t const caller, thread_priority const priority,
+            threads::task_size const size, bool const placed_by_caller)
+        {
+            wake_action const action =
+                rules_.wake_for_small(thread_queue_init_, num_thread, caller,
+                    priority, size, placed_by_caller, [] { return false; });
+            if constexpr (Rules::counts)
+            {
+                rules_.on_wake_decision(caller, action);
+            }
+
+            switch (action)
+            {
+            case wake_action::none:
+                break;
+
+            case wake_action::target_if_sleeping:
+                if (this->wake_if_sleeping(num_thread))
+                {
+                    if constexpr (Rules::counts)
+                    {
+                        rules_.on_woke_target_sleeper(caller,
+                            this->has_spinning_worker(), this->has_sentinel());
+                    }
+                }
+                break;
+
+            case wake_action::one:
+                if (this->wake_one((num_thread + 1) % num_queues_))
+                {
+                    if constexpr (Rules::counts)
+                    {
+                        rules_.on_woke_sleeper(caller);
+                    }
+                }
+                break;
+
+            case wake_action::all:
+                // as for threads of other sizes
+                this->do_some_work(num_thread);
+                break;
+
+            case wake_action::target_or_one:
+                // the target may be busy for a while, so a sleeping worker
+                // may request the thread if the target is awake
+                if (!this->wake_if_sleeping(num_thread))
+                {
+                    if (this->wake_one((num_thread + 1) % num_queues_))
+                    {
+                        if constexpr (Rules::counts)
+                        {
+                            rules_.on_woke_sleeper(caller);
+                        }
+                    }
+                }
+                else if constexpr (Rules::counts)
+                {
+                    // the target slept: reported as for target_if_sleeping
+                    rules_.on_woke_target_sleeper(caller,
+                        this->has_spinning_worker(), this->has_sentinel());
+                }
+                break;
+            }
+        }
+#endif
+
+        // Send a steal request to the given worker (or return it to its
+        // thief). A request sent to a sleeping worker would wait there, and
+        // its thief can't send another one, so that worker is woken up, but
+        // only if there is work: otherwise the requests of the last awake
+        // workers, which get all of them back and send them again, would keep
+        // the others from sleeping.
+        void post_steal_request(std::size_t const victim, steal_request&& req)
+        {
+            data_[victim].data_.requests_->set(HPX_MOVE(req));
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            if constexpr (Rules::tunes_wake)
+            {
+                if (this->is_sleeping(victim) &&
+                    get_queue_length(static_cast<std::size_t>(-1)) != 0)
+                {
+                    this->wake_if_sleeping(victim);
+                }
+            }
+#endif
+        }
+
+        // The size of a thread, kept by thread_data from the hint it was
+        // created with.
+        static threads::task_size size_of(
+            thread_id_ref_type const& thrd) noexcept
+        {
+            return get_thread_id_data(thrd)->get_task_size();
+        }
+
+        // a thread is handed to a worker to run
+        void count_run([[maybe_unused]] std::size_t const num_thread,
+            [[maybe_unused]] thread_id_ref_type const& thrd) const noexcept
+        {
+            if constexpr (Rules::counts)
+            {
+                rules_.on_run(num_thread, size_of(thrd));
+            }
         }
 
         // Retrieve the next viable steal request from our channel
@@ -956,7 +1174,11 @@ namespace hpx::threads::policies {
                         count(d.remote_victims_) - 1);
 
                     std::size_t victim = next_victim(d, req);
-                    data_[victim].data_.requests_->set(HPX_MOVE(req));
+                    if constexpr (Rules::counts)
+                    {
+                        rules_.on_request_forwarded(d.num_thread_);
+                    }
+                    post_steal_request(victim, HPX_MOVE(req));
 #if defined(HPX_HAVE_WORKREQUESTING_STEAL_STATISTICS)
                     ++d.steal_requests_sent_;
 #endif
@@ -979,6 +1201,19 @@ namespace hpx::threads::policies {
 #if defined(HPX_HAVE_WORKREQUESTING_STEAL_STATISTICS)
                     ++d.steal_requests_discarded_;
 #endif
+                    if constexpr (Rules::counts)
+                    {
+                        if (d.queue_->get_pending_queue_length(
+                                std::memory_order_relaxed) != 0)
+                        {
+                            rules_.on_request_withdrawn(d.num_thread_);
+                        }
+                        else
+                        {
+                            rules_.on_request_failed(d.num_thread_);
+                        }
+                    }
+
                     // we have work now, drop this steal request
                     --d.requested_;
 
@@ -996,7 +1231,11 @@ namespace hpx::threads::policies {
                         static_cast<std::uint16_t>(count(req.victims_) - 1);
 
                     std::size_t victim = next_victim(d, req);
-                    data_[victim].data_.requests_->set(HPX_MOVE(req));
+                    if constexpr (Rules::counts)
+                    {
+                        rules_.on_request_forwarded(d.num_thread_);
+                    }
+                    post_steal_request(victim, HPX_MOVE(req));
 #if defined(HPX_HAVE_WORKREQUESTING_STEAL_STATISTICS)
                     ++d.steal_requests_sent_;
 #endif
@@ -1012,7 +1251,11 @@ namespace hpx::threads::policies {
             HPX_ASSERT(req.attempt_ == count(req.victims_) - 1);
 
             std::size_t victim = next_victim(d, req);
-            data_[victim].data_.requests_->set(HPX_MOVE(req));
+            if constexpr (Rules::counts)
+            {
+                rules_.on_request_forwarded(d.num_thread_);
+            }
+            post_steal_request(victim, HPX_MOVE(req));
 #if defined(HPX_HAVE_WORKREQUESTING_STEAL_STATISTICS)
             ++d.steal_requests_sent_;
 #endif
@@ -1161,6 +1404,12 @@ namespace hpx::threads::policies {
                     hpx::tracing::work_stolen_range(
                         req.num_thread_, d.num_thread_, thrds.tasks_);
 
+                    if constexpr (Rules::counts)
+                    {
+                        rules_.on_request_answered(d.num_thread_,
+                            static_cast<std::uint32_t>(thrds.tasks_.size()));
+                    }
+
                     // send these tasks to the core that has sent the steal
                     // request
                     req.channel_->set(HPX_MOVE(thrds));
@@ -1171,7 +1420,16 @@ namespace hpx::threads::policies {
 
                     // wake the thread up so that it can pick up the stolen
                     // tasks
-                    do_some_work(req.num_thread_);
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+                    if constexpr (Rules::tunes_wake)
+                    {
+                        this->wake_if_sleeping(req.num_thread_);
+                    }
+                    else
+#endif
+                    {
+                        do_some_work(req.num_thread_);
+                    }
 
                     return true;
                 }
@@ -1352,6 +1610,7 @@ namespace hpx::threads::policies {
                 }
 
                 ++d.num_recent_tasks_executed_;
+                count_run(num_thread, thrd);
                 return true;
             }
 
@@ -1367,6 +1626,7 @@ namespace hpx::threads::policies {
                 get_thread(&low_priority_queue_, thrd))
             {
                 ++d.num_recent_tasks_executed_;
+                count_run(num_thread, thrd);
                 return true;
             }
 
@@ -1378,6 +1638,51 @@ namespace hpx::threads::policies {
             threads::thread_schedule_hint schedulehint,
             bool allow_fallback = false,
             thread_priority priority = thread_priority::default_) override
+        {
+            schedule_thread_impl(
+                HPX_MOVE(thrd), schedulehint, allow_fallback, priority);
+        }
+
+        // A thread made pending again (set_thread_state) goes through the
+        // rules for new threads if its size is one they handle (rules 1, 1a
+        // and 1b of scheduling_policy, see scheduler_base::wakes_up_for), with
+        // the worker it was queued for as the target; otherwise workers are
+        // woken up through do_some_work. Only the tuned variant
+        // (local-workrequesting-tuned-fifo) does this.
+        void schedule_thread_and_wake(thread_id_ref_type thrd,
+            threads::thread_schedule_hint const schedulehint,
+            bool allow_fallback = false,
+            thread_priority priority = thread_priority::default_) override
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            if constexpr (Rules::tunes_wake)
+            {
+                threads::task_size const size =
+                    get_thread_id_data(thrd)->get_task_size();
+                if (this->wakes_up_for(size))
+                {
+                    // the caller chose the worker (as opposed to round-robin
+                    // placement), as in create_thread
+                    bool const placed_by_caller = schedulehint.mode() ==
+                        thread_schedule_hint_mode::thread;
+                    std::size_t const caller = calling_worker();
+                    std::size_t const target = schedule_thread_impl(
+                        HPX_MOVE(thrd), schedulehint, allow_fallback, priority);
+                    wake_up_for_small(
+                        target, caller, priority, size, placed_by_caller);
+                    return;
+                }
+            }
+#endif
+            scheduler_base::schedule_thread_and_wake(
+                HPX_MOVE(thrd), schedulehint, allow_fallback, priority);
+        }
+
+    private:
+        // queue the thread, return the worker it was queued for
+        std::size_t schedule_thread_impl(thread_id_ref_type thrd,
+            threads::thread_schedule_hint const schedulehint,
+            bool allow_fallback, thread_priority const priority)
         {
             std::size_t num_thread = select_worker(schedulehint, priority);
             if (schedulehint.mode() != thread_schedule_hint_mode::thread &&
@@ -1439,8 +1744,10 @@ namespace hpx::threads::policies {
                     "unknown thread priority value (thread_priority::unknown)");
             }
             }
+            return num_thread;
         }
 
+    public:
         void schedule_thread_last(thread_id_ref_type thrd,
             threads::thread_schedule_hint schedulehint,
             bool allow_fallback = false,
@@ -2060,7 +2367,11 @@ namespace hpx::threads::policies {
                 std::size_t victim = next_victim(d, req);
 
                 ++d.requested_;
-                data_[victim].data_.requests_->set(HPX_MOVE(req));
+                if constexpr (Rules::counts)
+                {
+                    rules_.on_request_sent(d.num_thread_);
+                }
+                post_steal_request(victim, HPX_MOVE(req));
 #if defined(HPX_HAVE_WORKREQUESTING_STEAL_STATISTICS)
                 ++d.steal_requests_sent_;
 #endif
@@ -2146,7 +2457,7 @@ namespace hpx::threads::policies {
         // Try receiving tasks that are sent by another core as a response to
         // one of our steal requests. This returns true if new tasks were
         // received.
-        static bool try_receiving_tasks(scheduler_data& d, std::size_t& added,
+        bool try_receiving_tasks(scheduler_data& d, std::size_t& added,
             thread_id_ref_type* next_thrd)
         {
             task_data thrds{};
@@ -2156,6 +2467,16 @@ namespace hpx::threads::policies {
                 // should have been at most one
                 --d.requested_;
                 HPX_ASSERT(d.requested_ == 0);
+
+                if constexpr (Rules::counts)
+                {
+                    rules_.on_tasks_received(d.num_thread_,
+                        static_cast<std::uint32_t>(thrds.tasks_.size()));
+                    for (auto const& thrd : thrds.tasks_)
+                    {
+                        rules_.on_stolen(d.num_thread_, size_of(thrd));
+                    }
+                }
 
                 // if at least one thrd was received
                 if (!thrds.tasks_.empty())
@@ -2189,6 +2510,7 @@ namespace hpx::threads::policies {
                         // immediately
                         ++d.num_recent_tasks_executed_;
                         *next_thrd = HPX_MOVE(thrds.tasks_.front());
+                        count_run(d.num_thread_, *next_thrd);
                     }
                     else
                     {
@@ -2572,6 +2894,10 @@ namespace hpx::threads::policies {
         numa_sensitive_mode const numa_sensitive_;
         std::size_t const num_queues_;
         std::size_t const num_high_priority_queues_;
+
+        // The rules for idle backoff and worker wakeups (see idle_callback).
+        // fixed_workrequesting_rules is empty and takes no space.
+        HPX_NO_UNIQUE_ADDRESS Rules rules_;
     };
 }    // namespace hpx::threads::policies
 
