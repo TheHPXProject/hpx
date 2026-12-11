@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     /// The function \a wait_each is an operator allowing to join on the results
@@ -125,9 +127,11 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx {

@@ -15,11 +15,12 @@
 #include <hpx/schedulers/lockfree_queue_backends.hpp>
 #include <hpx/schedulers/macros.hpp>
 
-#include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <atomic>
 #include <exception>
 #include <functional>
 #include <list>
@@ -30,6 +31,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx {
 

@@ -23,10 +23,11 @@
 #include <hpx/schedulers/queue_holder_thread.hpp>
 #include <hpx/schedulers/thread_queue_mc.hpp>
 
-#include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
+#include <atomic>
 #include <exception>
 #include <map>
 #include <memory>
@@ -35,6 +36,7 @@
 #include <string_view>
 #include <type_traits>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 #if defined(__linux) || defined(linux) || defined(__linux__)

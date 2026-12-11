@@ -11,10 +11,12 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <concepts>
 #include <mutex>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::concurrent::detail {
 

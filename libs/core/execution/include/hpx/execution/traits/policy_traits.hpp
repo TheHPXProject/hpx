@@ -12,9 +12,11 @@
 
 #include <hpx/config.hpp>
 
-#include <concepts>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <type_traits>
+#endif
 
 namespace hpx::execution {
 

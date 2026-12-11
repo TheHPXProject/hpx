@@ -19,10 +19,12 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::execution::experimental {
 

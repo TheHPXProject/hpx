@@ -14,12 +14,14 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/serialization.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
 #include <map>
 #include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 // suppress warnings about dependent classes not being exported from the dll
 #if defined(HPX_MSVC_WARNING_PRAGMA)

@@ -9,13 +9,15 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/topology.hpp>
 
-#include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::execution::experimental::detail {

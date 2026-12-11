@@ -15,12 +15,14 @@
 #include <hpx/concurrency/detail/tagged_ptr.hpp>
 #include <hpx/modules/datastructures.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <limits>
 #include <memory>
 #include <type_traits>
+#endif
 
 namespace hpx::lockfree {
 

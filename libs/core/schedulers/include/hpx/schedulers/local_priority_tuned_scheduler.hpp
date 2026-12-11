@@ -22,15 +22,17 @@
 #include <hpx/schedulers/local_priority_queue_scheduler.hpp>
 #include <hpx/schedulers/lockfree_queue_backends.hpp>
 
-#include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
+#include <chrono>
 #include <exception>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <string_view>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

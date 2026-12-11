@@ -12,9 +12,11 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::execution::experimental {
 

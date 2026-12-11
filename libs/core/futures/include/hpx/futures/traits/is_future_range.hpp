@@ -11,8 +11,12 @@
 #include <hpx/futures/traits/is_future.hpp>
 #include <hpx/modules/iterator_support.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <type_traits>
+#endif
 
 namespace hpx::traits {
 

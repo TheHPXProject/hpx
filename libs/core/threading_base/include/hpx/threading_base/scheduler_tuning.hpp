@@ -17,17 +17,19 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/threading_base/scheduler_tuning_counters.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <concepts>
-#include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

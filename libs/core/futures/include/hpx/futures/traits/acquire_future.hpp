@@ -14,12 +14,14 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/util.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
-#include <cstddef>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::traits {
 

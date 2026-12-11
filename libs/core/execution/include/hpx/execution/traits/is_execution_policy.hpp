@@ -13,7 +13,9 @@
 #include <hpx/execution/traits/policy_traits.hpp>
 #include <hpx/modules/execution_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 namespace hpx::detail {
 

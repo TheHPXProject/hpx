@@ -12,14 +12,15 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <functional>
 #include <mutex>
-
-#include <concepts>
-#include <cstddef>
 #include <type_traits>
 #include <unordered_set>
 #include <utility>
+#endif
 
 namespace hpx::concurrent {
 

@@ -14,8 +14,10 @@
 // packs. std::simd's mask is basic_mask<sizeof(T), Abi> (the element size,
 // not the element type), so simd_mask<T, Abi> is an alias onto it.
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <simd>
 #include <type_traits>
+#endif
 
 namespace hpx::datapar::experimental {
 

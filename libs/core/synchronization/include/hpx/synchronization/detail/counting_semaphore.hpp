@@ -11,10 +11,12 @@
 #include <hpx/synchronization/detail/condition_variable.hpp>
 #include <hpx/synchronization/spinlock.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <mutex>
+#endif
 
 #if defined(HPX_MSVC_WARNING_PRAGMA)
 #pragma warning(push)

@@ -18,10 +18,12 @@
 #include <hpx/concurrency/detail/freelist_stack.hpp>
 #include <hpx/concurrency/detail/tagged_ptr.hpp>
 
-#include <atomic>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <type_traits>
+#endif
 
 namespace hpx::lockfree {
     /**

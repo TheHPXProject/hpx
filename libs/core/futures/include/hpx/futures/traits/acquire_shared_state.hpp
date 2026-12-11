@@ -16,13 +16,15 @@
 #include <hpx/modules/memory.hpp>
 #include <hpx/modules/util.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
-#include <cstddef>
 #include <iterator>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::traits {
 

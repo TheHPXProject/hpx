@@ -18,8 +18,10 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/synchronization/event.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #include <utility>
+#endif
 
 namespace hpx {
 

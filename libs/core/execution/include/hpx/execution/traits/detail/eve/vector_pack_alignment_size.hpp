@@ -13,7 +13,9 @@
 #include <hpx/execution/traits/detail/eve/vector_pack_simd.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 #include <eve/eve.hpp>
 #include <eve/memory/aligned_ptr.hpp>

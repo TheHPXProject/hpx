@@ -14,8 +14,10 @@
 #include <hpx/threading_base/sized_function.hpp>
 #include <hpx/threading_base/stack_sized_function.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::threads {
 

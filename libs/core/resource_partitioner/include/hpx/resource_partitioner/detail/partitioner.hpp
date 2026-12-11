@@ -17,12 +17,14 @@
 #include <hpx/modules/topology.hpp>
 #include <hpx/resource_partitioner/partitioner.hpp>
 
-#include <atomic>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <iosfwd>
 #include <memory>
 #include <string>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

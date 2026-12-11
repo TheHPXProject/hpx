@@ -10,7 +10,9 @@
 #include <hpx/modules/debugging.hpp>
 #include <hpx/threading_base/thread_data.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
+#endif
 
 // ------------------------------------------------------------
 /// \cond NODETAIL

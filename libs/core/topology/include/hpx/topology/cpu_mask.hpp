@@ -16,14 +16,18 @@
 #include <climits>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 // clang-format off
 #if defined(HPX_HAVE_MORE_THAN_64_THREADS) ||                                  \
     (defined(HPX_HAVE_MAX_CPU_COUNT) && HPX_HAVE_MAX_CPU_COUNT > 64)
 
 #  if defined(HPX_HAVE_MAX_CPU_COUNT)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #    include <bitset>
+#endif
 #  else
 #    include <hpx/modules/datastructures.hpp>
 #  endif

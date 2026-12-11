@@ -12,10 +12,12 @@
 #include <hpx/io_service/io_service_pool_fwd.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <iosfwd>
 #include <memory>
 #include <mutex>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

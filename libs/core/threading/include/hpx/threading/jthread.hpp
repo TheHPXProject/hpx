@@ -15,9 +15,11 @@
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/threading/thread.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <concepts>
 #include <type_traits>
 #include <utility>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx {

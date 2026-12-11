@@ -8,7 +8,11 @@
 
 #include <hpx/pack_traversal/detail/pack_traversal_async_impl.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 namespace hpx::util {
 

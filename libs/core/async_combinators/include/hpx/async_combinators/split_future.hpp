@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     /// The function \a split_future is an operator allowing to split a given
@@ -76,13 +78,15 @@ namespace hpx {
 #include <hpx/modules/memory.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <array>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
 #include <exception>
 #include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx {

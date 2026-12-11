@@ -17,8 +17,10 @@
 #include <hpx/modules/plugin.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <string>
+#endif
 
 ////////////////////////////////////////////////////////////////////////////////
 // from hpx/runtime_configuration/component_command_line_base.hpp

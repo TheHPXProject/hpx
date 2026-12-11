@@ -19,8 +19,10 @@
 #include <hpx/threading_base/thread_helpers.hpp>
 #endif
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <type_traits>
+#endif
 
 namespace hpx {
 
