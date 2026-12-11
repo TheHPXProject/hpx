@@ -9,7 +9,11 @@
 //    spawn:     the tasks are placed by the default executor;
 //    spawnself: the tasks are placed on the worker that creates them;
 //    steal:     the tasks are placed on worker 0 and run for --delay ns each,
-//               so that the other workers have to steal them.
+//               so that the other workers have to steal them;
+//    tree:      the tasks form a binary tree: each task creates its (up to
+//               two) children by the default executor, so that every worker
+//               that runs a task creates tasks as well (many producers
+//               instead of one).
 //  The results depend on the placement of the scheduler's per-worker data in
 //  memory, so run this with many executions and on many cores. The steal
 //  case is skipped with a scheduler that does not steal and with only one
@@ -20,6 +24,7 @@
 #include <hpx/execution.hpp>
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
+#include <hpx/latch.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/thread.hpp>
@@ -68,6 +73,37 @@ namespace {
             [&] { return hpx::async(exec, f); });
         hpx::wait_all(futures);
     }
+
+    // Task i of a tree of the given number of tasks: it creates tasks 2i + 1
+    // and 2i + 2 (if they are part of the tree), then counts itself done.
+    template <typename Executor>
+    void tree_node(Executor const& exec, std::size_t const i,
+        std::size_t const tasks, hpx::latch& done)
+    {
+        for (std::size_t child = 2 * i + 1; child <= 2 * i + 2; ++child)
+        {
+            if (child < tasks)
+            {
+                hpx::post(exec, [&exec, child, tasks, &done] {
+                    tree_node(exec, child, tasks, done);
+                });
+            }
+        }
+        done.count_down(1);
+    }
+
+    template <typename Executor>
+    void tree_and_wait(Executor const& exec, std::size_t const tasks)
+    {
+        if (tasks == 0)
+        {
+            return;
+        }
+
+        hpx::latch done(static_cast<std::ptrdiff_t>(tasks));
+        hpx::post(exec, [&] { tree_node(exec, 0, tasks, done); });
+        done.wait();
+    }
 }    // namespace
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -108,6 +144,10 @@ int hpx_main(variables_map& vm)
         std::cerr << "the scheduler does not steal or runs only one worker, "
                      "skipping the steal case\n";
     }
+
+    hpx::util::perftests_report("scheduler throughput - tree",
+        "parallel_executor", steps,
+        [&] { tree_and_wait(exec_default, tasks); });
 
     hpx::util::perftests_print_times();
 
