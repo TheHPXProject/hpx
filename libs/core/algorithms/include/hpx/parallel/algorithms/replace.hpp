@@ -477,15 +477,22 @@ namespace hpx {
 #include <hpx/modules/concepts.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/iterator_support.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/replace.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
+#include <hpx/parallel/util/foreach_partitioner.hpp>
+#include <hpx/parallel/util/result_types.hpp>
+#include <hpx/parallel/util/zip_iterator.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
 #include <type_traits>
 #include <utility>
@@ -497,6 +504,9 @@ namespace hpx::parallel {
     namespace detail {
         /// \cond NOINTERNAL
 
+        // The parallel algorithms below split the range into parts and
+        // process each as the sequential algorithm does for the policy (see
+        // the iterations in detail/replace.hpp).
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct replace : public algorithm<replace<Iter>, Iter>
         {
@@ -507,13 +517,12 @@ namespace hpx::parallel {
 
             template <typename ExPolicy, typename InIter, typename T1,
                 typename T2, typename Proj>
-            static constexpr InIter sequential(ExPolicy&& policy, InIter first,
+            static constexpr InIter sequential(ExPolicy&&, InIter first,
                 InIter last, T1 const& old_value, T2 const& new_value,
                 Proj&& proj)
             {
                 return sequential_replace<ExPolicy>(
-                    HPX_FORWARD(ExPolicy, policy), first, last, old_value,
-                    new_value, HPX_FORWARD(Proj, proj));
+                    first, last, old_value, new_value, HPX_FORWARD(Proj, proj));
             }
 
             template <typename ExPolicy, typename FwdIter, typename T1,
@@ -522,9 +531,26 @@ namespace hpx::parallel {
             parallel(ExPolicy&& policy, FwdIter first, FwdIter last,
                 T1 const& old_value, T2 const& new_value, Proj&& proj)
             {
-                return sequential_replace<ExPolicy>(
-                    HPX_FORWARD(ExPolicy, policy), first, last, old_value,
-                    new_value, HPX_FORWARD(Proj, proj));
+                std::size_t const count = detail::distance(first, last);
+                if constexpr (!hpx::execution_policy_has_scheduler_executor_v<
+                                  ExPolicy>)
+                {
+                    if (count == 0)
+                    {
+                        return util::detail::algorithm_result<ExPolicy,
+                            FwdIter>::get(HPX_MOVE(last));
+                    }
+                }
+
+                auto const size = replace_task_size<FwdIter, Proj, T1>(first);
+                return util::foreach_partitioner<ExPolicy>::call(
+                    HPX_FORWARD(ExPolicy, policy), first, count,
+                    hpx::threads::detail::with_task_size(
+                        replace_iteration<std::decay_t<ExPolicy>, T1, T2,
+                            std::decay_t<Proj>>{
+                            old_value, new_value, HPX_FORWARD(Proj, proj)},
+                        size),
+                    hpx::identity_v);
             }
         };
         /// \endcond
@@ -545,11 +571,10 @@ namespace hpx::parallel {
 
             template <typename ExPolicy, typename InIter, typename Sent,
                 typename F, typename T, typename Proj>
-            static constexpr InIter sequential(ExPolicy&& policy, InIter first,
+            static constexpr InIter sequential(ExPolicy&&, InIter first,
                 Sent last, F&& f, T const& new_value, Proj&& proj)
             {
-                return sequential_replace_if<ExPolicy>(
-                    HPX_FORWARD(ExPolicy, policy), first, last,
+                return sequential_replace_if<ExPolicy>(first, last,
                     HPX_FORWARD(F, f), new_value, HPX_FORWARD(Proj, proj));
             }
 
@@ -559,9 +584,29 @@ namespace hpx::parallel {
                 FwdIter first, Sent last, F&& f, T const& new_value,
                 Proj&& proj)
             {
-                return sequential_replace_if<ExPolicy>(
-                    HPX_FORWARD(ExPolicy, policy), first, last,
-                    HPX_FORWARD(F, f), new_value, HPX_FORWARD(Proj, proj));
+                std::size_t const count = detail::distance(first, last);
+                if constexpr (!hpx::execution_policy_has_scheduler_executor_v<
+                                  ExPolicy>)
+                {
+                    if (count == 0)
+                    {
+                        return util::detail::algorithm_result<ExPolicy,
+                            FwdIter>::get(HPX_MOVE(first));
+                    }
+                }
+
+                using iteration_type =
+                    replace_if_iteration<std::decay_t<ExPolicy>,
+                        std::decay_t<F>, T, std::decay_t<Proj>>;
+                iteration_type f1{
+                    HPX_FORWARD(F, f), new_value, HPX_FORWARD(Proj, proj)};
+
+                auto const size = replace_if_task_size<std::decay_t<ExPolicy>,
+                    FwdIter, iteration_type>::call(f1, first);
+                return util::foreach_partitioner<ExPolicy>::call(
+                    HPX_FORWARD(ExPolicy, policy), first, count,
+                    hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
+                    hpx::identity_v);
             }
         };
         /// \endcond
@@ -583,12 +628,11 @@ namespace hpx::parallel {
             template <typename ExPolicy, typename InIter, typename Sent,
                 typename OutIter, typename T, typename Proj>
             static constexpr util::in_out_result<InIter, OutIter> sequential(
-                ExPolicy&& policy, InIter first, Sent sent, OutIter dest,
+                ExPolicy&&, InIter first, Sent sent, OutIter dest,
                 T const& old_value, T const& new_value, Proj&& proj)
             {
-                return sequential_replace_copy<ExPolicy>(
-                    HPX_FORWARD(ExPolicy, policy), first, sent, dest, old_value,
-                    new_value, HPX_FORWARD(Proj, proj));
+                return sequential_replace_copy<ExPolicy>(first, sent, dest,
+                    old_value, new_value, HPX_FORWARD(Proj, proj));
             }
 
             template <typename ExPolicy, typename FwdIter1, typename Sent,
@@ -599,9 +643,33 @@ namespace hpx::parallel {
                 FwdIter2 dest, T const& old_value, T const& new_value,
                 Proj&& proj)
             {
-                return sequential_replace_copy<ExPolicy>(
-                    HPX_FORWARD(ExPolicy, policy), first, sent, dest, old_value,
-                    new_value, HPX_FORWARD(Proj, proj));
+                std::size_t const count = detail::distance(first, sent);
+                if constexpr (!hpx::execution_policy_has_scheduler_executor_v<
+                                  ExPolicy>)
+                {
+                    if (count == 0)
+                    {
+                        return util::detail::algorithm_result<ExPolicy,
+                            util::in_out_result<FwdIter1, FwdIter2>>::
+                            get(util::in_out_result<FwdIter1, FwdIter2>{
+                                HPX_MOVE(first), HPX_MOVE(dest)});
+                    }
+                }
+
+                using zip_iterator =
+                    hpx::util::zip_iterator<FwdIter1, FwdIter2>;
+
+                auto const size = replace_task_size<FwdIter1, Proj, T>(first);
+                return util::detail::get_in_out_result(
+                    util::foreach_partitioner<ExPolicy>::call(
+                        HPX_FORWARD(ExPolicy, policy),
+                        zip_iterator(first, dest), count,
+                        hpx::threads::detail::with_task_size(
+                            replace_copy_iteration<std::decay_t<ExPolicy>, T,
+                                std::decay_t<Proj>>{
+                                old_value, new_value, HPX_FORWARD(Proj, proj)},
+                            size),
+                        hpx::identity_v));
             }
         };
         /// \endcond
@@ -624,11 +692,10 @@ namespace hpx::parallel {
             template <typename ExPolicy, typename InIter, typename Sent,
                 typename OutIter, typename F, typename T, typename Proj>
             static constexpr util::in_out_result<InIter, OutIter> sequential(
-                ExPolicy&& policy, InIter first, Sent sent, OutIter dest, F&& f,
+                ExPolicy&&, InIter first, Sent sent, OutIter dest, F&& f,
                 T const& new_value, Proj&& proj)
             {
-                return sequential_replace_copy_if<ExPolicy>(
-                    HPX_FORWARD(ExPolicy, policy), first, sent, dest,
+                return sequential_replace_copy_if<ExPolicy>(first, sent, dest,
                     HPX_FORWARD(F, f), new_value, HPX_FORWARD(Proj, proj));
             }
 
@@ -638,9 +705,36 @@ namespace hpx::parallel {
                 FwdIter1 first, Sent sent, FwdIter2 dest, F&& f,
                 T const& new_value, Proj&& proj)
             {
-                return sequential_replace_copy_if<ExPolicy>(
-                    HPX_FORWARD(ExPolicy, policy), first, sent, dest,
-                    HPX_FORWARD(F, f), new_value, HPX_FORWARD(Proj, proj));
+                std::size_t const count = detail::distance(first, sent);
+                if constexpr (!hpx::execution_policy_has_scheduler_executor_v<
+                                  ExPolicy>)
+                {
+                    if (count == 0)
+                    {
+                        return util::detail::algorithm_result<ExPolicy,
+                            util::in_out_result<FwdIter1, FwdIter2>>::
+                            get(util::in_out_result<FwdIter1, FwdIter2>{
+                                HPX_MOVE(first), HPX_MOVE(dest)});
+                    }
+                }
+
+                using zip_iterator =
+                    hpx::util::zip_iterator<FwdIter1, FwdIter2>;
+                using iteration_type =
+                    replace_copy_if_iteration<std::decay_t<ExPolicy>,
+                        std::decay_t<F>, T, std::decay_t<Proj>>;
+                iteration_type f1{
+                    HPX_FORWARD(F, f), new_value, HPX_FORWARD(Proj, proj)};
+
+                auto const size = replace_if_task_size<std::decay_t<ExPolicy>,
+                    zip_iterator, iteration_type>::call(f1, first);
+                return util::detail::get_in_out_result(
+                    util::foreach_partitioner<ExPolicy>::call(
+                        HPX_FORWARD(ExPolicy, policy),
+                        zip_iterator(first, dest), count,
+                        hpx::threads::detail::with_task_size(
+                            HPX_MOVE(f1), size),
+                        hpx::identity_v));
             }
         };
         /// \endcond

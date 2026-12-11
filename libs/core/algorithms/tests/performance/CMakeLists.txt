@@ -19,11 +19,14 @@ set(benchmarks
     benchmark_partial_sort_parallel
     benchmark_partition
     benchmark_partition_copy
+    benchmark_radix_sort
     benchmark_reduce_deterministic
     benchmark_remove
     benchmark_remove_if
     benchmark_reverse
+    benchmark_rotate
     benchmark_scan_algorithms
+    benchmark_sort
     benchmark_unique
     benchmark_unique_copy
     foreach_report
@@ -34,8 +37,14 @@ set(benchmarks
 )
 
 if(HPX_WITH_DATAPAR)
-  list(APPEND benchmarks benchmark_copy_if benchmark_search benchmark_search_n
-       benchmark_lexicographical_compare
+  list(
+    APPEND
+    benchmarks
+    benchmark_copy_if
+    benchmark_search
+    benchmark_search_n
+    benchmark_lexicographical_compare
+    benchmark_is_sorted
   )
 endif()
 
@@ -88,6 +97,12 @@ set(benchmark_merge_perftest_PARAMETERS THREADS_PER_LOCALITY 4
 # test runs, as multi-configuration generators have no CMAKE_BUILD_TYPE)
 set(benchmark_merge_PARAMETERS
     ARGS --vector_size=$<IF:$<CONFIG:Debug>,268435,16777216> --test_count=10
+)
+
+# As a test, the sort benchmark sorts fewer and, in the Debug configuration,
+# shorter vectors: with its defaults it sorts 1200 vectors of 10^6 elements
+set(benchmark_sort_PARAMETERS
+    ARGS --vector_size=$<IF:$<CONFIG:Debug>,50000,1000000> --test_count=2
 )
 
 set(benchmark_inplace_merge_perftest_PARAMETERS THREADS_PER_LOCALITY 4

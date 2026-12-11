@@ -131,7 +131,11 @@ namespace hpx::threads::detail {
                     current_priority :
                     priority;
 
-                scheduler->schedule_thread(thrd, schedulehint, false, p);
+                // the scheduler may wake up workers for it by its size (see
+                // scheduler_base::schedule_thread_and_wake)
+                scheduler->schedule_thread_and_wake(
+                    thrd, schedulehint, false, p);
+                return;
             }
 
             scheduler->do_some_work(schedulehint.mode() ==

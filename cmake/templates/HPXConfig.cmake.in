@@ -271,11 +271,6 @@ include(HPX_SetupApex)
 
 set(HPX_WITH_MALLOC_DEFAULT @HPX_WITH_MALLOC@)
 
-if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC") AND NOT Vc_DIR)
-  set(Vc_DIR "@Vc_DIR@")
-endif()
-include(HPX_SetupVc)
-
 if(NOT HPX_CMAKE_LOGLEVEL)
   set(HPX_CMAKE_LOGLEVEL "WARN")
 endif()

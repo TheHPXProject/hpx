@@ -4,6 +4,7 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/performance_counters.hpp>
 
 #include <hpx/distribution_policies/binpacking_distribution_policy.hpp>
@@ -43,7 +44,7 @@ namespace hpx::components::detail {
         std::vector<std::size_t> to_create(num_localities, 0);
 
         bool even_fill = true;
-        while (even_fill)
+        while (even_fill && count != 0)
         {
             even_fill = false;
             for (std::size_t i = 0; i != num_localities; ++i)
@@ -93,6 +94,12 @@ namespace hpx::components::detail {
         std::vector<hpx::id_type> const& localities)
     {
         using namespace hpx::performance_counters;
+
+        if (counter_name.empty())
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "get_counter_values",
+                "The binpacking performance counter name must not be empty");
+        }
 
         // create performance counters on all localities
         std::vector<performance_counter> counters;

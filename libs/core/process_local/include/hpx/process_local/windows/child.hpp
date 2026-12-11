@@ -15,7 +15,9 @@
 
 #if defined(HPX_WINDOWS)
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 namespace hpx::process::windows {
 

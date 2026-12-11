@@ -13,6 +13,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/topology.hpp>
 #include <hpx/tuning/statistics.hpp>
 
 #include <cstddef>
@@ -67,6 +68,46 @@ namespace hpx::tuning {
 
     /// Measure wake_cost with two threads of the operating system.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT wake_cost measure_wake_cost(
+        microbenchmark_options const& options = {});
+
+    /// How much idle workers that spin slow down a busy one: the time of a
+    /// fixed compute kernel on the first processing unit of core 0 (where
+    /// HPX puts its first worker thread) with nothing else running, and with
+    /// threads spinning as an idle worker spins (rounds of
+    /// scheduling_policy::calibration_pauses_per_round pauses and a relaxed
+    /// load) on the first processing unit of other cores, as HPX places its
+    /// worker threads (one per core): one neighbouring core, and all other
+    /// cores. On the kernel's SMT sibling as well, for information (HPX
+    /// leaves the siblings free by default). A slowdown is the ratio of the
+    /// medians less 1, at least 0; -1 where it wasn't measured (a machine of
+    /// one core, a core without a sibling). Its p is that of the one-sided
+    /// rank test that the kernel is slower with the spinning threads than
+    /// alone (rank_test_larger_p), 1 where it wasn't measured: the kernel's
+    /// time varies between repeats (the clock of the core, the operating
+    /// system), often by more than spinning neighbours take.
+    HPX_CXX_CORE_EXPORT struct spin_cost
+    {
+        summary alone_ms;
+        summary neighbour_ms;
+        summary all_others_ms;
+        summary sibling_ms;
+        double neighbour = -1.0;
+        double all_others = -1.0;
+        double sibling = -1.0;
+        double neighbour_p = 1.0;
+        double all_others_p = 1.0;
+        double sibling_p = 1.0;
+        /// the cores spinning in all_others
+        std::size_t spinning_cores = 0;
+    };
+
+    /// Measure spin_cost with threads of the operating system bound to the
+    /// processing units of the given topology. The placements alternate
+    /// within each repeat. A placement whose threads couldn't be bound as it
+    /// says isn't measured (its slowdown stays -1); nothing is if the
+    /// kernel's own thread couldn't be.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT spin_cost measure_spin_cost(
+        threads::topology const& topo,
         microbenchmark_options const& options = {});
 
     /// The timer a timed wait waits for, in microseconds, as it is now; 0 if

@@ -103,6 +103,28 @@ void test_values(policies::scheduler_tuning_counters const& counters)
         std::ranges::replace(name, '_', '-');
         HPX_TEST_LTE(0, query("total", name));
     }
+
+    // every step counter is available under its name, as one value per
+    // step of the idle backoff, which are those of the workers
+    for (std::size_t i = 0;
+        i != policies::scheduler_tuning_counters::step_counters; ++i)
+    {
+        auto const c = static_cast<policies::scheduler_step_counter>(i);
+        std::string name = policies::get_scheduler_step_counter_name(c);
+        std::ranges::replace(name, '_', '-');
+
+        hpx::performance_counters::performance_counter const counter(
+            counter_name("pool#default/worker-thread#0", name));
+        auto const values =
+            counter.get_counter_values_array(hpx::launch::sync).values_;
+        HPX_TEST_EQ(values.size(), policies::scheduler_tuning_counters::steps);
+        for (std::size_t step = 0; step != values.size(); ++step)
+        {
+            // the worker may count more steps between the two reads
+            HPX_TEST_LTE(values[step],
+                static_cast<std::int64_t>(counters.get_step(0, c, step)));
+        }
+    }
 }
 
 void test_pool_without_tuner()

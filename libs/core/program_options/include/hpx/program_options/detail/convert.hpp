@@ -8,11 +8,15 @@
 
 #include <hpx/program_options/config.hpp>
 
+#include <hpx/config.hpp>
 #include <cstddef>
 #include <cwchar>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <locale>
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx::program_options::detail {
 

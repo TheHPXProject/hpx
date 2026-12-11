@@ -26,13 +26,20 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE") AND NOT TARGET SVE::sve)
       )
     endif()
 
-    if("${HPX_WITH_SVE_LENGTH}" STREQUAL "")
+    set(_sve_length "${HPX_WITH_SVE_LENGTH}")
+    if("${_sve_length}" STREQUAL "" AND "${HPX_WITH_DATAPAR_ARCH}" MATCHES
+                                        "^SVE([0-9]+)$"
+    )
+      set(_sve_length ${CMAKE_MATCH_1})
+    endif()
+    if("${_sve_length}" STREQUAL "")
       hpx_error(
-        "When using HPX_WITH_FETCH_SVE, set HPX_WITH_SVE_LENGTH to appropriate length based on the architecture."
+        "When using HPX_WITH_FETCH_SVE, set HPX_WITH_SVE_LENGTH (or HPX_WITH_DATAPAR_ARCH=SVE<bits>) to appropriate length based on the architecture."
       )
     endif()
 
-    set(Sve_LENGTH "${HPX_WITH_SVE_LENGTH}")
+    # the variable the SVE library reads
+    set(SVE_LENGTH "${_sve_length}")
 
     include(FetchContent)
     fetchcontent_declare(
@@ -81,4 +88,50 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE") AND NOT TARGET SVE::sve)
       hpx_error("Sve_ROOT not set")
     endif()
   endif()
+
+  # the datapar algorithms use swap_adjacent and blend_adjacent, which SVE has
+  # since ef0711c75c; with an older SVE only the code using them would fail to
+  # compile. Look at the headers of the SVE target that was selected, a separate
+  # search could find another installation.
+  if(TARGET SVE::sve)
+    set(_hpx_sve_target SVE::sve)
+  else()
+    set(_hpx_sve_target sve)
+  endif()
+  get_target_property(
+    _hpx_sve_include_dirs ${_hpx_sve_target} INTERFACE_INCLUDE_DIRECTORIES
+  )
+  if(NOT _hpx_sve_include_dirs)
+    set(_hpx_sve_include_dirs)
+  endif()
+  # keep the build interface directories of a fetched target
+  list(FILTER _hpx_sve_include_dirs EXCLUDE REGEX "^\\$<INSTALL_INTERFACE:")
+  list(TRANSFORM _hpx_sve_include_dirs REPLACE "^\\$<BUILD_INTERFACE:(.*)>$"
+                                               "\\1"
+  )
+  # a failed check stops before the unset below, don't reuse its result
+  unset(_hpx_sve_header CACHE)
+  find_file(
+    _hpx_sve_header sve/sve.hpp
+    HINTS ${_hpx_sve_include_dirs}
+    NO_DEFAULT_PATH
+  )
+  unset(_hpx_sve_include_dirs)
+  unset(_hpx_sve_target)
+  if(_hpx_sve_header)
+    file(STRINGS "${_hpx_sve_header}" _hpx_sve_blend_adjacent
+         REGEX "blend_adjacent"
+    )
+    if(NOT _hpx_sve_blend_adjacent)
+      hpx_error(
+        "The SVE library at ${_hpx_sve_header} doesn't provide swap_adjacent and blend_adjacent, update it to TheHPXProject/sve ef0711c75c or newer (or set HPX_WITH_FETCH_SVE=ON)"
+      )
+    endif()
+    unset(_hpx_sve_blend_adjacent)
+  else()
+    hpx_warn(
+      "sve/sve.hpp not found in the include directories of the SVE target, the SVE library can't be checked for swap_adjacent and blend_adjacent (TheHPXProject/sve ef0711c75c or newer)"
+    )
+  endif()
+  unset(_hpx_sve_header CACHE)
 endif()

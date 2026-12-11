@@ -56,19 +56,28 @@ namespace hpx::execution::experimental::detail {
 
     // The rate at which a core copies the data of a loop whose whole
     // footprint is at most max_footprint: the size of a shared cache, or the
-    // largest std::size_t for data in memory.
+    // largest std::size_t for data in memory; and the rate at which it
+    // changes such data in place (reads and writes the same elements), in
+    // bytes changed per nanosecond, so that, as for a copy, the bytes an
+    // iteration reads and writes take half a nanosecond each at a rate of 1.
+    // An in-place rate of 0 is that of a copy: a loop that writes the
+    // elements it reads skips the read for ownership of a separate output,
+    // which makes it faster than a copy where the data is in memory or in a
+    // shared cache.
     HPX_CXX_CORE_EXPORT struct memory_rate
     {
         std::size_t max_footprint;
         std::size_t bytes_per_ns;
+        std::size_t in_place_bytes_per_ns = 0;
     };
 
     // The rates by footprint, by ascending max_footprint (at most eight are
     // kept); empty, copy_bytes_per_ns is the rate for every footprint. The
     // runtime sets them at startup from the last cache level of the topology
-    // that more than one core shares, with that level's entry
-    // (hpx.task_size_chunk_size.copy_bytes_per_ns_l<level>, l3 on most
-    // machines), and from _memory. A rate of 0 is taken as 1.
+    // that more than one core shares, with that level's entries
+    // (hpx.task_size_chunk_size.copy_bytes_per_ns_l<level> and
+    // in_place_bytes_per_ns_l<level>, l3 on most machines), and from
+    // _memory. A rate of 0 is taken as 1.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_memory_rates(
         std::vector<memory_rate> const& rates) noexcept;
 
@@ -77,6 +86,13 @@ namespace hpx::execution::experimental::detail {
     // nanosecond: that of the first of the memory rates the footprint fits,
     // else copy_bytes_per_ns.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::size_t get_copy_bytes_per_ns(
+        std::size_t footprint) noexcept;
+
+    // The rate at which a core changes the data of a loop of the given
+    // footprint in place (the bytes all its iterations touch), in bytes per
+    // nanosecond: the in-place rate of the first of the memory rates the
+    // footprint fits (its copy rate if it has none), else copy_bytes_per_ns.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::size_t get_in_place_bytes_per_ns(
         std::size_t footprint) noexcept;
 
     // The minimal time of an iteration that calls a function on the elements
@@ -106,14 +122,37 @@ namespace hpx::execution::experimental::detail {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_start_cost(
         std::chrono::nanoseconds cost) noexcept;
 
+    // What a task that waits for another one costs beyond its work: the
+    // time from the other task finishing to this one running, on a worker
+    // that is idle until then
+    // (hpx.task_size_chunk_size.continuation_cost_ns). A value of zero
+    // stands for the default compiled into the library, which is returned
+    // then (that of the fork-join executors, see
+    // get_default_continuation_cost).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::chrono::nanoseconds
+    get_continuation_cost() noexcept;
+
+    // The cost of a continuation of an executor without a value of its own
+    // ("parallel", "fork_join", "suspending_fork_join", as in the
+    // configuration): the configured global value, else the default
+    // compiled into the library for the executor's kind. A parallel_executor
+    // wakes another worker for a continuation, the fork-join executors run
+    // it on the finishing thread; other executors get the fork-join
+    // executors' default.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::chrono::nanoseconds
+    get_default_continuation_cost(std::string_view executor) noexcept;
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_continuation_cost(
+        std::chrono::nanoseconds cost) noexcept;
+
     // Restore the defaults compiled into the library, without any memory
     // rates and minimal run times for single executors.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void
     reset_task_size_chunk_size_defaults() noexcept;
 
     // The values configured for one executor with
-    // hpx.task_size_chunk_size.<executor>.min_chunk_time_us, .core_cost_ns
-    // and .start_cost_ns (pool_size 0, for every number of worker threads),
+    // hpx.task_size_chunk_size.<executor>.min_chunk_time_us, .core_cost_ns,
+    // .start_cost_ns and .continuation_cost_ns (pool_size 0, for every
+    // number of worker threads),
     // for one number of its worker threads with
     // hpx.task_size_chunk_size.<executor>.<pool_size>, or for pools of one
     // composition with hpx.task_size_chunk_size.<executor>.<composition>
@@ -130,6 +169,9 @@ namespace hpx::execution::experimental::detail {
         // the number of worker threads per kind of core, by kind, if the
         // values are for pools of that composition, else empty
         std::vector<std::size_t> composition = {};
+
+        std::chrono::nanoseconds continuation_cost =
+            std::chrono::nanoseconds(-1);
     };
 
     // The composition of a pool: the number of its worker threads on cores
@@ -163,13 +205,17 @@ namespace hpx::execution::experimental::detail {
     has_executor_compositions() noexcept;
 
     // What running a loop on more than one core costs on an executor: the
-    // minimal run time of a chunk, what each core costs and what starting
-    // the cores costs, zero if not known. They are asked for together.
+    // minimal run time of a chunk, what each core costs, what starting the
+    // cores costs, zero if not known, and what a task that waits for
+    // another one costs (see get_continuation_cost). They are asked for
+    // together.
     HPX_CXX_CORE_EXPORT struct chunking_costs
     {
         std::chrono::nanoseconds min_chunk_time;
         std::chrono::nanoseconds core_cost;
         std::chrono::nanoseconds start_cost;
+        std::chrono::nanoseconds continuation_cost =
+            std::chrono::nanoseconds(0);
     };
 
     // The costs without the values of an executor: the global ones.

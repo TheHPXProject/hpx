@@ -12,7 +12,9 @@
 #include <hpx/tracing/macros.hpp>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 #if defined(DOXYGEN)
 /// \defgroup tracing Tracing API

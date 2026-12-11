@@ -15,10 +15,14 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/program_options/errors.hpp>
 
+#include <hpx/config.hpp>
 #include <cstddef>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <type_traits>
 #include <vector>
+#endif
 
 namespace hpx::program_options {
 

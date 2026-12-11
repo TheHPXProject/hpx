@@ -16,7 +16,11 @@
 #include <hpx/iostream/traits.hpp>
 #include <hpx/iostream/write.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ios>
+#endif
 
 namespace hpx::iostream {
 

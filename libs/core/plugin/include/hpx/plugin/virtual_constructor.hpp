@@ -11,9 +11,13 @@
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <memory>
 #include <string>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::util::plugin {
