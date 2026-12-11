@@ -1,4 +1,4 @@
-# Copyright (c) 2020-2021 Hartmut Kaiser
+# Copyright (c) 2020-2026 Hartmut Kaiser
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -7,6 +7,7 @@
 set(tests
     chunk_size_iterator
     chunk_size_idx_iterator
+    known_operation_traits
     partitioner_bool_result
     policy_kind
     test_insertion_sort
