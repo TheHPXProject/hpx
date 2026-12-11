@@ -28,7 +28,7 @@
 
 struct int_identity
 {
-    int const& operator()(int const& v) const noexcept
+    int operator()(int v) const noexcept
     {
         return v;
     }
