@@ -12,8 +12,10 @@
 #include <hpx/modules/concepts.hpp>
 #include <hpx/modules/naming_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::traits {
 

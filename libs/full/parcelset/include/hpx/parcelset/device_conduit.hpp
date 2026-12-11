@@ -19,10 +19,11 @@
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/serialization.hpp>
 
-#include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
+#include <chrono>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -30,6 +31,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset {
 

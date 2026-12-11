@@ -45,14 +45,16 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/modules/util.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <exception>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

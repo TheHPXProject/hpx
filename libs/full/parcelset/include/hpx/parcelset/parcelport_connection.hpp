@@ -16,9 +16,11 @@
 #include <hpx/parcelset/parcel_buffer.hpp>
 #include <hpx/parcelset/parcelset_fwd.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset {
 

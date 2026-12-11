@@ -34,10 +34,11 @@
 #include <hpx/parcelset/device_conduit.hpp>
 #include <hpx/parcelset/encode_parcels.hpp>
 
-#include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
+#include <chrono>
 #include <exception>
 #include <limits>
 #include <memory>
@@ -47,6 +48,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

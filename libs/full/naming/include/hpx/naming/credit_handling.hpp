@@ -14,7 +14,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <mutex>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::naming {

@@ -18,6 +18,8 @@
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/components_base.hpp>
 
+#include <hpx/config.hpp>
+
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/assert.hpp>
 #include <hpx/modules/async_base.hpp>
@@ -28,12 +30,14 @@
 
 #include <hpx/modules/parcelset_base.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::actions {
 
