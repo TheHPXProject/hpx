@@ -14,9 +14,11 @@
 #include <hpx/modules/timing.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <mutex>
 #include <string>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

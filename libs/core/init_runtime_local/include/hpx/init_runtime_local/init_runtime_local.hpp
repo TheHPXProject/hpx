@@ -24,11 +24,13 @@
 #include <csignal>
 #include <cstddef>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <iostream>
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 #if defined(__FreeBSD__)
 HPX_CXX_CORE_EXPORT extern HPX_CORE_EXPORT char** freebsd_environ;
@@ -36,7 +38,9 @@ HPX_CXX_CORE_EXPORT extern char** environ;
 #endif
 
 #if defined(HPX_WINDOWS) && defined(HPX_HAVE_APEX)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 namespace apex {
 
