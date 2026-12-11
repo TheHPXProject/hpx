@@ -16,6 +16,7 @@
 
 #include <functional>
 #include <type_traits>
+#include <utility>
 
 namespace traits = hpx::traits;
 using traits::binary_operation;
@@ -192,6 +193,15 @@ static_assert(traits::is_identity_projection_v<wrapper<std::identity> const&>);
 static_assert(traits::is_identity_projection_v<wrapper<my_identity>>);
 static_assert(traits::is_identity_projection_v<wrapper<wrapper<my_identity>>>);
 static_assert(!traits::is_identity_projection_v<wrapper<std::negate<>>>);
+
+// identity_projection_for gives hpx::identity in place of a known identity
+static_assert(
+    std::is_same_v<std::remove_cvref_t<decltype(traits::identity_projection_for(
+                       std::declval<wrapper<my_identity>>()))>,
+        hpx::identity>);
+static_assert(std::is_same_v<decltype(traits::identity_projection_for(
+                                 std::declval<std::negate<>&>())),
+    std::negate<>&>);
 
 int main()
 {

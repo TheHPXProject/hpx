@@ -546,7 +546,7 @@ namespace hpx::parallel::detail {
                 hpx::parallel::detail::distance(first, last));
             return datapar_min_max_element<
                 datapar_min_max_element_lanes_v<ExPolicy>>::smallest(first,
-                count, f, datapar_projection(proj));
+                count, f, hpx::traits::identity_projection_for(proj));
         }
         else
         {
@@ -574,7 +574,7 @@ namespace hpx::parallel::detail {
         {
             return datapar_min_max_element<
                 datapar_min_max_element_lanes_v<ExPolicy>>::smallest(it, count,
-                f, datapar_projection(proj));
+                f, hpx::traits::identity_projection_for(proj));
         }
         else
         {
@@ -603,7 +603,7 @@ namespace hpx::parallel::detail {
                 hpx::parallel::detail::distance(first, last));
             return datapar_min_max_element<
                 datapar_min_max_element_lanes_v<ExPolicy>>::largest(first,
-                count, f, datapar_projection(proj));
+                count, f, hpx::traits::identity_projection_for(proj));
         }
         else
         {
@@ -631,7 +631,7 @@ namespace hpx::parallel::detail {
         {
             return datapar_min_max_element<
                 datapar_min_max_element_lanes_v<ExPolicy>>::largest(it, count,
-                f, datapar_projection(proj));
+                f, hpx::traits::identity_projection_for(proj));
         }
         else
         {
@@ -663,7 +663,7 @@ namespace hpx::parallel::detail {
             if (auto result =
                     datapar_min_max_element<datapar_min_max_element_lanes_v<
                         ExPolicy>>::smallest_and_largest(first, count, f,
-                        datapar_projection(proj)))
+                        hpx::traits::identity_projection_for(proj)))
             {
                 return *result;
             }
@@ -695,7 +695,7 @@ namespace hpx::parallel::detail {
             if (auto result =
                     datapar_min_max_element<datapar_min_max_element_lanes_v<
                         ExPolicy>>::smallest_and_largest(it, count, f,
-                        datapar_projection(proj)))
+                        hpx::traits::identity_projection_for(proj)))
             {
                 return *result;
             }
