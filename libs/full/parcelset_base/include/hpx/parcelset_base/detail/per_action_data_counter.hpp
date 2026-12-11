@@ -18,8 +18,10 @@
 #include <hpx/parcelset_base/detail/gatherer.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <unordered_map>
+#endif
 
 namespace hpx::parcelset::detail {
 

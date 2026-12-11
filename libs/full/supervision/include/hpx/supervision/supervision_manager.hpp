@@ -16,10 +16,12 @@
 #include <hpx/supervision/server/supervision_manager.hpp>
 #include <hpx/supervision/supervision_fwd.hpp>
 
-#include <chrono>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <memory>
 #include <optional>
+#endif
 
 namespace hpx::supervision {
 
