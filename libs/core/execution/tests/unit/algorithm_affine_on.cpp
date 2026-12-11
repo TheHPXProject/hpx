@@ -22,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -520,14 +521,13 @@ struct reports_inline_sender
     }
 };
 
-// Run affine_on<Env>(s, sch), and return the thread its completion arrived
-// on
-template <typename Env = ex::empty_env, typename Sender, typename Scheduler>
+// Run affine_on(s, sch), and return the thread its completion arrived on
+template <typename Sender, typename Scheduler>
 std::thread::id completion_thread(Sender s, Scheduler const& sch)
 {
     std::thread::id consumer;
     auto record = [&] { consumer = std::this_thread::get_id(); };
-    auto r = tt::sync_wait(ex::detail::affine_on<Env>(std::move(s), sch) |
+    auto r = tt::sync_wait(ex::detail::affine_on(std::move(s), sch) |
         ex::then([&](auto&&...) {
             record();
             return 0;
@@ -652,8 +652,8 @@ void test_value_only_inline_sender_is_elided()
 }
 
 // A sender that completes inline with a value, and reports inline_scheduler
-// for it. In an environment with a scheduler (get_scheduler) it also declares
-// an error completion, for which it reports no scheduler: connected to a
+// for it. In an environment with a scheduler (get_scheduler) it completes
+// with an error instead, for which it reports no scheduler: connected to a
 // receiver with such an environment it may complete elsewhere, so the
 // transition is left out only in the empty environment.
 template <typename Env>
@@ -671,7 +671,15 @@ struct env_error_inline_sender
 
         void start() & noexcept
         {
-            ex::set_value(std::move(receiver), 5);
+            if constexpr (has_scheduler_v<ex::env_of_t<Receiver>>)
+            {
+                ex::set_error(std::move(receiver),
+                    std::make_exception_ptr(std::runtime_error("error")));
+            }
+            else
+            {
+                ex::set_value(std::move(receiver), 5);
+            }
         }
     };
 
@@ -722,6 +730,75 @@ struct scheduler_env
     }
 };
 
+// How and on which thread a sender completed
+struct completion_record
+{
+    std::mutex mtx;
+    std::condition_variable cv;
+    bool done = false;
+    bool error = false;
+    std::thread::id thread;
+
+    void set(bool const is_error)
+    {
+        std::lock_guard<std::mutex> l(mtx);
+        error = is_error;
+        thread = std::this_thread::get_id();
+        done = true;
+        // notified under the lock: the waiter may destroy the record as soon
+        // as it can lock the mutex
+        cv.notify_one();
+    }
+};
+
+// A receiver with the environment Env that records its completion
+template <typename Env>
+struct recording_receiver
+{
+    using receiver_concept = ex::receiver_t;
+
+    completion_record* record;
+    Env env;
+
+    Env get_env() const noexcept
+    {
+        return env;
+    }
+
+    template <typename... Ts>
+    void set_value(Ts&&...) && noexcept
+    {
+        record->set(false);
+    }
+
+    void set_error(std::exception_ptr) && noexcept
+    {
+        record->set(true);
+    }
+
+    void set_stopped() && noexcept
+    {
+        HPX_TEST(false);
+        record->set(false);
+    }
+};
+
+// Connect affine_on<Env>(env_error_inline_sender{}, sch) to a receiver with
+// the environment env, the one the transition was decided for, start it, and
+// wait for its completion
+template <typename Env, typename Scheduler>
+void complete_in_env(
+    completion_record& record, Env const& env, Scheduler const& sch)
+{
+    auto op =
+        ex::connect(ex::detail::affine_on<Env>(env_error_inline_sender{}, sch),
+            recording_receiver<Env>{&record, env});
+    ex::start(op);
+
+    std::unique_lock<std::mutex> l(record.mtx);
+    record.cv.wait(l, [&] { return record.done; });
+}
+
 void test_completions_in_the_receivers_environment()
 {
     dedicated_thread_context ctx;
@@ -748,9 +825,21 @@ void test_completions_in_the_receivers_environment()
     static_assert(ex::detail::elides_affine_on_v<value_only_inline_sender,
         scheduler_type, scheduler_env>);
 
-    HPX_TEST(completion_thread<scheduler_env>(env_error_inline_sender{}, sch) ==
-        ctx.get_id());
-    HPX_TEST(completion_thread(env_error_inline_sender{}, sch) != ctx.get_id());
+    // in an environment with a scheduler its error completion runs on sch
+    {
+        completion_record record;
+        complete_in_env(record, scheduler_env{sch}, sch);
+        HPX_TEST(record.error);
+        HPX_TEST(record.thread == ctx.get_id());
+    }
+
+    // in the empty environment its value completion runs inline
+    {
+        completion_record record;
+        complete_in_env(record, ex::empty_env{}, sch);
+        HPX_TEST(!record.error);
+        HPX_TEST(record.thread == std::this_thread::get_id());
+    }
 }
 
 int hpx_main()
