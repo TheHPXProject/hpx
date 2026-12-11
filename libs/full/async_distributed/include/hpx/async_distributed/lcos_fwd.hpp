@@ -14,7 +14,9 @@
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/futures.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <vector>
+#endif
 
 namespace hpx {
 

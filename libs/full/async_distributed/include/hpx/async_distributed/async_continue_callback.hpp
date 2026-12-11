@@ -8,14 +8,17 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
 #include <hpx/async_distributed/async_callback_fwd.hpp>
 #include <hpx/async_distributed/async_continue.hpp>
 #include <hpx/async_distributed/detail/post_callback.hpp>
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/futures.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx {
 
