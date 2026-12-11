@@ -9,8 +9,10 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <type_traits>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // from hpx/actions_base/detail/invocation_count_registry.hpp
