@@ -31,6 +31,7 @@
 #include <exception>
 #include <functional>
 #include <iosfwd>
+#include <latch>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -304,6 +305,20 @@ namespace hpx::threads::detail {
     }
 
     template <typename Scheduler>
+    struct scheduled_thread_pool<Scheduler>::startup_state
+    {
+        explicit startup_state(std::size_t workers)
+          : ready(static_cast<std::ptrdiff_t>(workers))
+        {
+        }
+
+        std::latch ready;
+        std::latch release{1};
+        // Written by the caller before releasing the workers.
+        bool cancelled = false;
+    };
+
+    template <typename Scheduler>
     bool hpx::threads::detail::scheduled_thread_pool<Scheduler>::run(
         std::unique_lock<std::mutex>& l, std::size_t pool_threads)
     {
@@ -334,7 +349,7 @@ namespace hpx::threads::detail {
 
         // run threads and wait for initialization to complete
         std::size_t thread_num = 0;
-        auto const startup = std::make_shared<util::barrier>(pool_threads + 1);
+        auto const startup = std::make_shared<startup_state>(pool_threads);
         try
         {
             topology const& topo = create_topology();
@@ -364,21 +379,29 @@ namespace hpx::threads::detail {
             }
 
             // wait for all threads to have started up
-            startup->wait();
+            startup->ready.wait();
 
             HPX_ASSERT(
                 pool_threads == static_cast<std::size_t>(thread_count_.load()));
+            startup->release.count_down();
         }
         catch (std::exception const& e)
         {
             LTM_(always).format(
                 "run: {} failed with: {}", id_.name(), e.what());
 
-            // trigger the barrier
-            while (thread_num-- != 0)
-                startup->wait();
-
-            stop_locked(l);
+            // Release only the workers that were launched. They exit
+            // without entering the scheduling loop.
+            startup->ready.count_down(
+                static_cast<std::ptrdiff_t>(pool_threads - thread_num));
+            startup->ready.wait();
+            startup->cancelled = true;
+            startup->release.count_down();
+            for (std::size_t i = 0; i != thread_num; ++i)
+            {
+                unlock_guard<std::unique_lock<std::mutex>> ul(l);
+                remove_processing_unit_internal(i);
+            }
             threads_.clear();
 
             return false;
@@ -476,7 +499,7 @@ namespace hpx::threads::detail {
     template <typename Scheduler>
     void hpx::threads::detail::scheduled_thread_pool<Scheduler>::thread_func(
         std::size_t thread_num, std::size_t global_thread_num,
-        std::shared_ptr<util::barrier> const& startup)
+        std::shared_ptr<startup_state> const& startup)
     {
         topology const& topo = create_topology();
 
@@ -532,8 +555,14 @@ namespace hpx::threads::detail {
             state.exchange(hpx::state::running);
         HPX_ASSERT(oldstate <= hpx::state::running);
 
-        // wait for all threads to start up before starting HPX work
-        startup->wait();
+        startup->ready.count_down();
+        startup->release.wait();
+        if (startup->cancelled)
+        {
+            --thread_count_;
+            state.store(hpx::state::stopped);
+            return;
+        }
 
         LTM_(info).format(
             "thread_func: {} starting OS thread: {}", id_.name(), thread_num);
@@ -2038,7 +2067,7 @@ namespace hpx::threads::detail {
     template <typename Scheduler>
     void scheduled_thread_pool<Scheduler>::add_processing_unit_internal(
         std::size_t virt_core, std::size_t thread_num,
-        std::shared_ptr<util::barrier> startup, error_code& ec)
+        std::shared_ptr<startup_state> startup, error_code& ec)
     {
         std::unique_lock<typename Scheduler::pu_mutex_type> l(
             sched_->Scheduler::get_pu_mutex(virt_core));
