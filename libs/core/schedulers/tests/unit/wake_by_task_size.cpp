@@ -16,8 +16,9 @@
 // can run them. It does so for the local priority queue scheduler and for its
 // tuned variant, which decides the same way for sized tasks with the default
 // settings, and also applies the rules to unsized tasks and to tasks made
-// pending again; those are tested too. The ctest variant sets
-// hpx.min_idle_backoff_time to 0: idle workers never spin.
+// pending again; those are tested too. The first part also runs for the tuned
+// work-requesting scheduler. The ctest variant sets hpx.min_idle_backoff_time
+// to 0: idle workers never spin.
 
 #include <hpx/execution.hpp>
 #include <hpx/future.hpp>
@@ -251,11 +252,13 @@ void test_placed_on_busy_worker(std::size_t const num_tasks)
     });
 }
 
-int test()
+int test(bool const while_busy)
 {
     for (std::size_t const num_tasks : {few_tasks, many_tasks})
     {
         test_placed_on_other_workers(num_tasks);
+        if (!while_busy)
+            continue;
         test_placed_on_self_while_busy(num_tasks);
         test_round_robin_while_busy(num_tasks);
         test_unsized_while_busy(num_tasks);
@@ -265,6 +268,10 @@ int test()
     return 0;
 }
 
+// a busy worker of a work-requesting scheduler doesn't answer the steal
+// requests of the others, they can't run its tasks
+bool run_tests_while_busy = true;
+
 int hpx_main(hpx::program_options::variables_map&)
 {
     // run the test from a worker other than the first one
@@ -272,7 +279,7 @@ int hpx_main(hpx::program_options::variables_map&)
         hpx::launch::task_policy(hpx::threads::thread_priority::default_,
             hpx::threads::thread_stacksize::default_,
             hpx::threads::thread_schedule_hint(1));
-    hpx::async(policy1, [] { return test(); }).get();
+    hpx::async(policy1, [] { return test(run_tests_while_busy); }).get();
 
     return hpx::local::finalize();
 }
@@ -303,5 +310,10 @@ int main(int argc, char* argv[])
     {
         test_scheduler(argc, argv, scheduler);
     }
+#if defined(HPX_HAVE_WORK_REQUESTING_SCHEDULERS)
+    run_tests_while_busy = false;
+    test_scheduler(argc, argv,
+        hpx::resource::scheduling_policy::local_workrequesting_tuned_fifo);
+#endif
     return hpx::util::report_errors();
 }
