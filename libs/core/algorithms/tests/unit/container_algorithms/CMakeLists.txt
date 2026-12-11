@@ -88,6 +88,7 @@ set(tests
     partition_range
     partition_copy_range
     p3179_query_range
+    radix_sort_range
     reduce_range
     remove_range
     remove_if_range

@@ -7,7 +7,7 @@
 /// \file parallel/datapar/sort.hpp
 /// Vectorized sort of short contiguous ranges of arithmetic keys with bitonic
 /// networks (Batcher, AFIPS 1968), the customization of sort_short_range_t
-/// for the leaves of hpx::sort.
+/// for the leaves of hpx::sort and hpx::radix_sort.
 
 #pragma once
 

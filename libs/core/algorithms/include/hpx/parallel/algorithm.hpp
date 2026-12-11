@@ -39,6 +39,7 @@
 #include <hpx/parallel/algorithms/partition.hpp>
 #include <hpx/parallel/algorithms/pop_heap.hpp>
 #include <hpx/parallel/algorithms/push_heap.hpp>
+#include <hpx/parallel/algorithms/radix_sort.hpp>
 #include <hpx/parallel/algorithms/remove.hpp>
 #include <hpx/parallel/algorithms/remove_copy.hpp>
 #include <hpx/parallel/algorithms/replace.hpp>
