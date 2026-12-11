@@ -256,7 +256,8 @@ namespace hpx::parallel::detail {
                 last2,
                 datapar_lexicographical_compare_predicate_of<zip_iterator,
                     Proj1, Proj2, lanes>(HPX_FORWARD(Pred, pred)),
-                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
+                datapar_projection(HPX_FORWARD(Proj1, proj1)),
+                datapar_projection(HPX_FORWARD(Proj2, proj2)));
         }
         else
         {
@@ -291,7 +292,8 @@ namespace hpx::parallel::detail {
                 part_count, tok,
                 datapar_lexicographical_compare_predicate_of<ZipIterator, Proj1,
                     Proj2, lanes>(HPX_FORWARD(Pred, pred)),
-                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
+                datapar_projection(HPX_FORWARD(Proj1, proj1)),
+                datapar_projection(HPX_FORWARD(Proj2, proj2)));
         }
         else
         {

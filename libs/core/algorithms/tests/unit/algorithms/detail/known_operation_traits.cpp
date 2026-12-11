@@ -187,6 +187,11 @@ static_assert(traits::binary_operation_of_v<wrapper<std::minus<>>, int> ==
     binary_operation::minus);
 static_assert(traits::binary_operation_of_v<wrapper<my_add>, int> ==
     binary_operation::plus);
+static_assert(traits::is_identity_projection_v<wrapper<hpx::identity>>);
+static_assert(traits::is_identity_projection_v<wrapper<std::identity> const&>);
+static_assert(traits::is_identity_projection_v<wrapper<my_identity>>);
+static_assert(traits::is_identity_projection_v<wrapper<wrapper<my_identity>>>);
+static_assert(!traits::is_identity_projection_v<wrapper<std::negate<>>>);
 
 int main()
 {

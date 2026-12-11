@@ -48,6 +48,13 @@ namespace hpx::traits {
     /// std::plus<U> does) may change the result, it counts only for its own
     /// type. Wrappers of function objects (see wrapped_function_traits) apply
     /// the operation of the function object they wrap.
+    ///
+    /// The result is the result of the operation converted to \a T, which is
+    /// how the algorithms use it (they store it as \a T, and packs of \a T
+    /// compute in \a T): for unsigned char, std::minus<unsigned char> gives
+    /// 0 - 1 as 255, where a - b gives the int -1; both are 255 as unsigned
+    /// char. A function object whose result differs from the operation's
+    /// result after that conversion must not be specialized.
     HPX_CXX_CORE_EXPORT template <typename Op, typename T,
         typename Enable = void>
     struct binary_operation_of
