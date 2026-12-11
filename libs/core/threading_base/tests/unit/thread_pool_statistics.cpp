@@ -12,6 +12,7 @@
 #include <hpx/modules/threading_base.hpp>
 
 #include <cstdint>
+#include <thread>
 
 using hpx::threads::idle_rate_tracker;
 using hpx::threads::total_delta;
@@ -89,6 +90,34 @@ void test_ratio_of_sums()
     HPX_TEST_EQ(pool.update(10 + 750, 100 + 1000), std::int64_t(3090));
 }
 
+void test_copy_and_concurrent_updates()
+{
+    // a copy has the last value (the pool's counter data is copied when it
+    // is resized)
+    idle_rate_tracker r;
+    HPX_TEST_EQ(r.update(400, 1000), std::int64_t(6000));
+    idle_rate_tracker copy(r);
+    HPX_TEST_EQ(copy.value(), std::int64_t(6000));
+    idle_rate_tracker assigned;
+    assigned = r;
+    HPX_TEST_EQ(assigned.value(), std::int64_t(6000));
+
+    // Two readers update the same tracker at the same time: each gets its own
+    // rate, and the last value is one of the two.
+    auto const reader = [&r](std::int64_t exec, std::int64_t expected) {
+        for (int i = 0; i != 100000; ++i)
+        {
+            HPX_TEST_EQ(r.update(exec, 1000), expected);
+            HPX_TEST_EQ(r.update(0, 0) % 2500, std::int64_t(0));
+        }
+    };
+    std::thread t1(reader, 250, std::int64_t(7500));
+    std::thread t2(reader, 500, std::int64_t(5000));
+    t1.join();
+    t2.join();
+    HPX_TEST(r.value() == 7500 || r.value() == 5000);
+}
+
 int main()
 {
     test_total_delta();
@@ -96,6 +125,7 @@ int main()
     test_idle_worker_is_fully_idle();
     test_no_data_keeps_last_value();
     test_ratio_of_sums();
+    test_copy_and_concurrent_updates();
 
     return hpx::util::report_errors();
 }

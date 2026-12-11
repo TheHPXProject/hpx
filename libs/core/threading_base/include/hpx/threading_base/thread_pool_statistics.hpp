@@ -9,6 +9,7 @@
 #include <hpx/config.hpp>
 #include <hpx/threading_base/thread_pool_base.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -47,14 +48,24 @@ namespace hpx::threads {
 
         constexpr idle_rate_tracker() noexcept = default;
 
+        idle_rate_tracker(idle_rate_tracker const& rhs) noexcept
+          : value_(rhs.value())
+        {
+        }
+
+        idle_rate_tracker& operator=(idle_rate_tracker const& rhs) noexcept
+        {
+            value_.store(rhs.value(), std::memory_order_relaxed);
+            return *this;
+        }
+
         /// Returns the idle rate of an interval in which \a exec and
         /// \a tfunc time passed (in the same unit). The two times are read
         /// separately while the workers update them, so exec can be a little
         /// larger than tfunc; the ratio is clamped to [0, 1].
         ///
         /// If no tfunc time passed, it returns the last value.
-        constexpr std::int64_t update(
-            std::int64_t exec, std::int64_t tfunc) noexcept
+        std::int64_t update(std::int64_t exec, std::int64_t tfunc) noexcept
         {
             if (tfunc > 0)
             {
@@ -66,19 +77,25 @@ namespace hpx::threads {
                     if (busy > 1.0)
                         busy = 1.0;
                 }
-                value_ = static_cast<std::int64_t>(10000. * (1. - busy));
+                auto const rate =
+                    static_cast<std::int64_t>(10000. * (1. - busy));
+                value_.store(rate, std::memory_order_relaxed);
+                return rate;
             }
-            return value_;
+            return value_.load(std::memory_order_relaxed);
         }
 
         /// The last value returned by update().
-        [[nodiscard]] constexpr std::int64_t value() const noexcept
+        [[nodiscard]] std::int64_t value() const noexcept
         {
-            return value_;
+            return value_.load(std::memory_order_relaxed);
         }
 
     private:
-        std::int64_t value_ = initial_value;
+        // Two reads of an idle-rate counter can update it at the same time.
+        // Relaxed is enough: each read returns its own value, and the last
+        // value is that of one of them; nothing else is ordered by it.
+        std::atomic<std::int64_t> value_{initial_value};
     };
 
     /// \brief The statistics of one worker (or of a pool) over an interval.
