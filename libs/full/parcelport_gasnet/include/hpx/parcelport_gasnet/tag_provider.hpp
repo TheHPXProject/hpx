@@ -12,9 +12,11 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/synchronization.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <deque>
 #include <limits>
 #include <mutex>
+#endif
 
 namespace hpx::parcelset::policies::gasnet {
 

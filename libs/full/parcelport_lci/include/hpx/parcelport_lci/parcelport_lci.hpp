@@ -21,12 +21,14 @@
 #include <hpx/parcelport_lci/receiver_base.hpp>
 #include <hpx/parcelport_lci/sender_base.hpp>
 
-#include <atomic>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <string>
 #include <type_traits>
 #include <vector>
+#endif
 
 namespace hpx::parcelset {
     namespace policies::lci {

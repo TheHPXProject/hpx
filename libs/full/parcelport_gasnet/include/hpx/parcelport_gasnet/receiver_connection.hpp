@@ -21,10 +21,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <gasnet.h>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
 #include <vector>
-
-#include <gasnet.h>
+#endif
 
 namespace hpx::parcelset::policies::gasnet {
 

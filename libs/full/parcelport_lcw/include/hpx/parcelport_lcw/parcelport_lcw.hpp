@@ -22,12 +22,14 @@
 #include <hpx/parcelport_lcw/receiver_base.hpp>
 #include <hpx/parcelport_lcw/sender_base.hpp>
 
-#include <atomic>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <string>
 #include <type_traits>
 #include <vector>
+#endif
 
 namespace hpx::parcelset {
     namespace policies::lcw {

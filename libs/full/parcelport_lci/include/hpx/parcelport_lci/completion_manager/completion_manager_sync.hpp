@@ -13,7 +13,9 @@
 
 #include <hpx/assert.hpp>
 #include <hpx/parcelport_lci/completion_manager_base.hpp>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <deque>
+#endif
 
 namespace hpx::parcelset::policies::lci {
     struct completion_manager_sync : public completion_manager_base
