@@ -272,7 +272,8 @@ namespace hpx { namespace parallel { namespace detail {
                 return datapar_replace_if::call<kernel_policy>(first, end,
                     compare_to<value_type>(static_cast<value_type>(f.value_)),
                     static_cast<value_type>(new_value),
-                    datapar_projection(HPX_FORWARD(Proj, proj)));
+                    hpx::traits::identity_projection_for(
+                        HPX_FORWARD(Proj, proj)));
             }
             else
             {
@@ -282,7 +283,8 @@ namespace hpx { namespace parallel { namespace detail {
                     datapar_bound_comparison<std::decay_t<F>,
                         value_type>::pack_predicate(HPX_FORWARD(F, f)),
                     static_cast<value_type>(new_value),
-                    datapar_projection(HPX_FORWARD(Proj, proj)));
+                    hpx::traits::identity_projection_for(
+                        HPX_FORWARD(Proj, proj)));
             }
         }
         else if constexpr (hpx::parallel::util::detail::
@@ -301,7 +303,9 @@ namespace hpx { namespace parallel { namespace detail {
                 }
                 return datapar_replace_if::call<ExPolicy>(first, last,
                     compare_to<value_type>(static_cast<value_type>(f.value_)),
-                    new_value, datapar_projection(HPX_FORWARD(Proj, proj)));
+                    new_value,
+                    hpx::traits::identity_projection_for(
+                        HPX_FORWARD(Proj, proj)));
             }
             else if constexpr (datapar_bound_comparison_v<F, value_type> &&
                 datapar_identity_v<Proj>)
@@ -311,7 +315,9 @@ namespace hpx { namespace parallel { namespace detail {
                 return datapar_replace_if::call<ExPolicy>(first, last,
                     datapar_bound_comparison<std::decay_t<F>,
                         value_type>::pack_predicate(HPX_FORWARD(F, f)),
-                    new_value, datapar_projection(HPX_FORWARD(Proj, proj)));
+                    new_value,
+                    hpx::traits::identity_projection_for(
+                        HPX_FORWARD(Proj, proj)));
             }
             else
             {
@@ -452,7 +458,8 @@ namespace hpx { namespace parallel { namespace detail {
 
                 return datapar_replace_copy_if::call<kernel_policy>(first, last,
                     dest, compare_to<value_type>(old_value), replacement,
-                    datapar_projection(HPX_FORWARD(Proj, proj)));
+                    hpx::traits::identity_projection_for(
+                        HPX_FORWARD(Proj, proj)));
             }
             else
             {
@@ -463,7 +470,8 @@ namespace hpx { namespace parallel { namespace detail {
                     datapar_bound_comparison<std::decay_t<F>,
                         value_type>::pack_predicate(HPX_FORWARD(F, f)),
                     static_cast<value_type>(new_value),
-                    datapar_projection(HPX_FORWARD(Proj, proj)));
+                    hpx::traits::identity_projection_for(
+                        HPX_FORWARD(Proj, proj)));
             }
         }
         else if constexpr (hpx::parallel::util::detail::
@@ -489,7 +497,8 @@ namespace hpx { namespace parallel { namespace detail {
 
                 return datapar_replace_copy_if::call<ExPolicy>(first, last,
                     dest, compare_to<value_type>(old_value), replacement,
-                    datapar_projection(HPX_FORWARD(Proj, proj)));
+                    hpx::traits::identity_projection_for(
+                        HPX_FORWARD(Proj, proj)));
             }
             else if constexpr (datapar_bound_comparison_v<F, value_type> &&
                 datapar_identity_v<Proj>)
@@ -500,7 +509,9 @@ namespace hpx { namespace parallel { namespace detail {
                     dest,
                     datapar_bound_comparison<std::decay_t<F>,
                         value_type>::pack_predicate(HPX_FORWARD(F, f)),
-                    new_value, datapar_projection(HPX_FORWARD(Proj, proj)));
+                    new_value,
+                    hpx::traits::identity_projection_for(
+                        HPX_FORWARD(Proj, proj)));
             }
             else
             {

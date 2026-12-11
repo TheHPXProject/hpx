@@ -186,8 +186,9 @@ namespace hpx::parallel::detail {
                 first, last, s_first, s_last,
                 datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
                     HPX_FORWARD(Pred, op)),
-                datapar_projection(HPX_FORWARD(Proj1, proj1)),
-                datapar_projection(HPX_FORWARD(Proj2, proj2)));
+                hpx::traits::identity_projection_for(HPX_FORWARD(Proj1, proj1)),
+                hpx::traits::identity_projection_for(
+                    HPX_FORWARD(Proj2, proj2)));
         }
         else
         {
@@ -219,8 +220,9 @@ namespace hpx::parallel::detail {
                 base_idx, part_size, diff, tok,
                 datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
                     HPX_FORWARD(Pred, op)),
-                datapar_projection(HPX_FORWARD(Proj1, proj1)),
-                datapar_projection(HPX_FORWARD(Proj2, proj2)));
+                hpx::traits::identity_projection_for(HPX_FORWARD(Proj1, proj1)),
+                hpx::traits::identity_projection_for(
+                    HPX_FORWARD(Proj2, proj2)));
         }
         else
         {
