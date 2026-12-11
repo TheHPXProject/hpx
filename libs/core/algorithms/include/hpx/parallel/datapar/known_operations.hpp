@@ -153,6 +153,28 @@ namespace hpx::parallel::detail {
     inline constexpr bool datapar_identity_v =
         hpx::traits::is_identity_projection_v<Proj>;
 
+    // The projection a kernel taken for an identity projection is called
+    // with: hpx::identity instead of a projection known to be one, which may
+    // accept only single elements (is_identity_projection promises that the
+    // algorithms use the elements without calling it), the projection itself
+    // otherwise.
+    template <typename Proj>
+    constexpr decltype(auto) datapar_projection(Proj&& proj) noexcept
+    {
+        if constexpr (datapar_identity_v<Proj>)
+        {
+            return hpx::identity{};
+        }
+        else
+        {
+            return HPX_FORWARD(Proj, proj);
+        }
+    }
+
+    template <typename Proj>
+    using datapar_projection_t =
+        decltype(datapar_projection(std::declval<Proj>()));
+
     ///////////////////////////////////////////////////////////////////////////
     // Unary predicates known to compare their argument of type T with a
     // value: a comparison of T (see datapar_comparison_of) bound to its

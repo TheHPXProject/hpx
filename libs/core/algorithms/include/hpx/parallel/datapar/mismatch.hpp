@@ -208,7 +208,8 @@ namespace hpx::parallel::detail {
                 part_count, tok,
                 datapar_zip_predicate_of<ZipIterator, Proj1, Proj2>(
                     HPX_FORWARD(F, f)),
-                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
+                datapar_projection(HPX_FORWARD(Proj1, proj1)),
+                datapar_projection(HPX_FORWARD(Proj2, proj2)));
         }
         else
         {
@@ -242,7 +243,8 @@ namespace hpx::parallel::detail {
                 last2,
                 datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
                     HPX_FORWARD(F, f)),
-                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
+                datapar_projection(HPX_FORWARD(Proj1, proj1)),
+                datapar_projection(HPX_FORWARD(Proj2, proj2)));
         }
         else
         {
