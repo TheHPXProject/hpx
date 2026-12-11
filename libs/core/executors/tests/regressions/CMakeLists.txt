@@ -22,7 +22,6 @@ set(tests
 # index queue spawning wrap around the worker threads.
 set(bulk_execution_8403_PARAMETERS THREADS_PER_LOCALITY 2)
 
-
 # parts must be larger than the hierarchical threshold (7) for the tasks that
 # capture the launch policy to be posted: the 16 elements of the test give parts
 # of 8 on 2 workers, but only parts of 4 on the default 4 workers
