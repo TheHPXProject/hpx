@@ -5,11 +5,15 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/algorithm.hpp>
+#include <hpx/functional.hpp>
 #include <hpx/init.hpp>
+#include <hpx/numeric.hpp>
 
 #include <climits>
 #include <cstddef>
+#include <functional>
 #include <iostream>
+#include <list>
 #include <random>
 #include <string>
 #include <utility>
@@ -204,6 +208,127 @@ void test_reduce_non_const_op()
     }
 }
 
+// the sequential versions add blocks of elements first for a plain +, all
+// other element, init and function types must give the same result as before
+struct reduce_const_only_op
+{
+    int operator()(int const& lhs, int const& rhs) const
+    {
+        return lhs + rhs;
+    }
+    int operator()(int&, int&) const = delete;
+};
+
+struct convert_const_only
+{
+    int operator()(int const& x) const
+    {
+        return 2 * x;
+    }
+    int operator()(int&) const = delete;
+};
+
+struct value_holder
+{
+    int value;
+};
+
+// gives another value for a non-const element
+struct convert_by_reference_kind
+{
+    int operator()(int& x) const
+    {
+        return 2 * x;
+    }
+    int operator()(int const& x) const
+    {
+        return x;
+    }
+};
+
+struct reduce_short_result_op
+{
+    short operator()(int lhs, int rhs) const
+    {
+        return static_cast<short>(lhs + rhs);
+    }
+    int operator()(int&, short) const = delete;
+};
+
+// not associative, so the result depends on the order of the elements
+struct reduce_average_op
+{
+    int operator()(int lhs, int rhs) const
+    {
+        return (lhs + rhs + 1) / 2;
+    }
+};
+
+void test_reduce_seq_blocks()
+{
+    using hpx::execution::seq;
+
+    std::vector<int> c{1, 2, 3, 4, 5, 6, 7, 8, 9};
+
+    // a function which takes only const arguments
+    HPX_TEST_EQ(
+        hpx::reduce(seq, c.begin(), c.end(), 0, reduce_const_only_op{}), 45);
+    HPX_TEST_EQ(hpx::transform_reduce(seq, c.begin(), c.end(), 0,
+                    reduce_const_only_op{}, [](int x) { return x; }),
+        45);
+    HPX_TEST_EQ(hpx::transform_reduce(seq, c.begin(), c.end(), c.begin(), 0,
+                    reduce_const_only_op{}, [](int a, int b) { return a * b; }),
+        285);
+
+    // a conversion which takes only const arguments
+    std::list<int> l{1, 2, 3, 4, 5};
+    HPX_TEST_EQ(hpx::transform_reduce(seq, l.begin(), l.end(), 0, std::plus<>(),
+                    convert_const_only{}),
+        30);
+    HPX_TEST_EQ(hpx::transform_reduce(seq, c.begin(), c.end(), 0, std::plus<>(),
+                    convert_const_only{}),
+        90);
+
+    // hpx::reference_wrapper elements with a pointer to member
+    std::vector<value_holder> values{{1}, {2}, {3}, {4}, {5}};
+    std::vector<hpx::reference_wrapper<value_holder>> refs(
+        values.begin(), values.end());
+    HPX_TEST_EQ(hpx::transform_reduce(seq, refs.begin(), refs.end(), 0,
+                    std::plus<>(), &value_holder::value),
+        15);
+
+    // an init type wider than the elements must not overflow
+    std::vector<int> big(8, INT_MAX);
+    HPX_TEST_EQ(hpx::reduce(seq, big.begin(), big.end(), 0LL), 8LL * INT_MAX);
+    HPX_TEST_EQ(hpx::transform_reduce(seq, big.begin(), big.end(), 0LL,
+                    std::plus<>(), [](int x) { return x; }),
+        8LL * INT_MAX);
+    HPX_TEST_EQ(hpx::transform_reduce(seq, big.begin(), big.end(), big.begin(),
+                    0LL, std::plus<>(), [](int, int y) { return y; }),
+        8LL * INT_MAX);
+
+    // elements which are converted to a narrower init type one by one
+    std::vector<double> d(8, 1.5);
+    HPX_TEST_EQ(
+        hpx::reduce(seq, d.begin(), d.begin() + 4, 16, std::multiplies<>()),
+        81);
+    HPX_TEST_EQ(hpx::reduce(seq, d.begin(), d.end(), 0, std::plus<>()), 8);
+
+    // the conversion gets const elements, as before
+    HPX_TEST_EQ(hpx::transform_reduce(seq, c.begin(), c.end(), 0, std::plus<>(),
+                    convert_by_reference_kind{}),
+        45);
+
+    // a function which returns another type than init
+    HPX_TEST_EQ(
+        hpx::reduce(seq, c.begin(), c.end(), 0, reduce_short_result_op{}), 45);
+
+    // functions other than + keep the order of the elements
+    HPX_TEST_EQ(hpx::reduce(seq, c.begin(), c.end(), 0, std::minus<>()), -45);
+    HPX_TEST_EQ(
+        hpx::reduce(seq, c.begin(), c.end(), 0, reduce_average_op{}), 9);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
@@ -220,6 +345,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_reduce_minmax_not_convertible_to_T();
     test_reduce_init_wider_than_value_type();
     test_reduce_non_const_op();
+    test_reduce_seq_blocks();
 
     reduce_exception_test();
     reduce_bad_alloc_test();
