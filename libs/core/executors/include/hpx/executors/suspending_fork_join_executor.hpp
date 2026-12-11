@@ -603,9 +603,11 @@ namespace hpx::execution::experimental {
     /// Otherwise it suspends until the region has finished. Regions on
     /// different PUs may run at the same time, scheduled from different
     /// threads; scheduling a region on PUs that run another region (or the
-    /// one it is scheduled from) throws bad_request. A region on a single PU
-    /// runs on the calling thread and claims no PU, so it never throws for
-    /// that.
+    /// one it is scheduled from) throws bad_request. A region of a single
+    /// index or on a single PU runs on the calling thread and claims no PU
+    /// if the calling thread runs on one of the executor's PUs, so it never
+    /// throws for that; from any other thread it claims a PU, and throws if
+    /// that PU runs another region.
     /// shared_suspending_fork_join_executor runs a region on any free PUs
     /// instead, as many as it asks for, and through a parallel_executor if
     /// fewer are free.
