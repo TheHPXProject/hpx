@@ -22,7 +22,6 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <ios>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -134,17 +133,16 @@ namespace hpx::util::logging {
             return m_full_msg;
         }
 
-        // Whether no text was added, without copying the text (which could
-        // fail): the put position of the stream is the length of the text
-        // written to it.
+        // Whether the message has no text, without copying the text (which
+        // could fail): view() covers all of the buffer's text, also text the
+        // stream was constructed with.
         bool empty() const noexcept
         {
             if (m_full_msg_computed)
             {
                 return m_full_msg.empty();
             }
-            return static_cast<std::streamoff>(m_str.rdbuf()->pubseekoff(
-                       0, std::ios_base::cur, std::ios_base::out)) <= 0;
+            return m_str.view().empty();
         }
 
         friend std::ostream& operator<<(std::ostream& os, message const& value)
