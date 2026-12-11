@@ -27,6 +27,7 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -60,7 +61,7 @@ namespace hpx::execution::experimental {
                 hpx::concurrency::detail::contiguous_index_queue<std::uint32_t>;
 
             struct region;
-            using region_function_type = std::size_t(void*,
+            using region_function_type = void(void*,
                 suspending_fork_join_shared_data&, region&,
                 std::size_t) noexcept;
 
@@ -86,11 +87,6 @@ namespace hpx::execution::experimental {
                 std::size_t caller_share = static_cast<std::size_t>(-1);
                 bool dynamic = false;
 
-                // what is left of the region: remaining with static
-                // scheduling, the ticket of its leader slot with dynamic
-                // scheduling (see slot_state::ticket)
-                std::atomic<std::uint64_t>* counter = nullptr;
-
                 // The fields above are only read while the region runs, by
                 // all of its threads, and the one below is changed by all of
                 // them: it gets a cache line of its own, so that the reads
@@ -98,41 +94,31 @@ namespace hpx::execution::experimental {
                 // stack: it is padded, not aligned to cache lines.)
                 char remaining_padding[threads::get_cache_line_size()];
 
-                // What is left of a region: this word with static
-                // scheduling, the ticket of the leader slot with dynamic
-                // scheduling (see slot_state::ticket, which holds the readers
-                // and an epoch as well). Its count (count_mask): with static
-                // scheduling the child subtrees of the calling thread in the
-                // offer tree that have not finished yet (see finish_subtree),
-                // with dynamic scheduling the indices that were not taken yet
-                // or are still running, and the worker threads that take part
-                // and are not done with the region yet. The region is done
-                // once the count is 0. Its caller_parked_bit: set by the
+                // What is left of a region. Its count (count_mask): the
+                // child subtrees of the calling thread in the offer tree that
+                // have not finished yet (see finish_subtree); the region is
+                // done once it is 0. Its caller_parked_bit: set by the
                 // calling thread before it suspends on caller_cv. The thread
                 // that brings the count to 0 sees in the same atomic change
                 // whether it has to wake the calling thread, and doesn't
-                // touch the region otherwise. Its readers (readers_mask,
-                // dynamic scheduling only): the worker threads that read the
-                // region to offer it on (see worker_main). They don't keep
-                // the region from being done, but the calling thread doesn't
-                // leave it before they are gone, and none starts reading once
-                // the count is 0.
+                // touch the region otherwise.
                 std::atomic<std::uint64_t> remaining = 0;
 
                 static constexpr std::uint64_t count_mask =
                     (std::uint64_t(1) << 34) - 1;
-                static constexpr unsigned readers_shift = 34;
-                static constexpr std::uint64_t readers_mask =
-                    (std::uint64_t(1) << 20) - 1;
-                static constexpr std::uint64_t reader_one = std::uint64_t(1)
-                    << readers_shift;
-                static constexpr unsigned epoch_shift = 54;
-                static constexpr std::uint64_t epoch_mask =
-                    (std::uint64_t(1) << 9) - 1;
                 static constexpr std::uint64_t caller_parked_bit =
                     std::uint64_t(1) << 63;
 
                 char remaining_end_padding[threads::get_cache_line_size()];
+
+                // With dynamic scheduling: filled once the calling thread
+                // filled all queues of the region, drained once a share took
+                // the items of all queues after that (see take_chunks), so
+                // that all items were taken. Then the worker threads that
+                // have not taken their offer yet are left out (see
+                // revoke_children).
+                std::atomic<bool> filled = false;
+                std::atomic<bool> drained = false;
 
                 hpx::spinlock exception_mtx;
                 std::exception_ptr exception;
@@ -250,11 +236,9 @@ namespace hpx::execution::experimental {
                 std::size_t size, std::size_t first, std::size_t count);
 
             // Run the share with the given index of a region, calling
-            // body(first, last) for ranges of its indices. Returns what it
-            // did of the region (see region::remaining): the number of
-            // indices it took with dynamic scheduling, otherwise 1.
+            // body(first, last) for ranges of its indices.
             template <typename Body>
-            std::size_t run_share(
+            void run_share(
                 region& r, std::size_t const index, Body const& body) noexcept
             {
                 if (r.dynamic)
@@ -263,11 +247,8 @@ namespace hpx::execution::experimental {
                     // left in a queue (but at least one), one atomic
                     // operation per chunk. The chunks shrink as a queue
                     // drains, so the other shares can still take a part of an
-                    // unevenly loaded queue. Each chunk is counted before it
-                    // runs: after an exception the share goes on taking (and
-                    // counting) chunks without running them, so that the
-                    // region still ends.
-                    std::size_t done = 0;
+                    // unevenly loaded queue. After an exception the share goes
+                    // on taking chunks without running them.
                     hpx::detail::try_catch_exception_ptr(
                         [&] {
                             // Each share works on its own copy of the body
@@ -277,7 +258,7 @@ namespace hpx::execution::experimental {
                             // can't be called by several threads at the same
                             // time.
                             Body share_body(body);
-                            take_chunks(r, index, done,
+                            take_chunks(r, index,
                                 [&](std::size_t const first,
                                     std::size_t const last) {
                                     share_body(first, last);
@@ -285,10 +266,10 @@ namespace hpx::execution::experimental {
                         },
                         [&](std::exception_ptr&& ep) {
                             r.store_exception(HPX_MOVE(ep));
-                            take_chunks(r, index, done,
+                            take_chunks(r, index,
                                 [](std::size_t, std::size_t) noexcept {});
                         });
-                    return done;
+                    return;
                 }
 
                 hpx::detail::try_catch_exception_ptr(
@@ -302,40 +283,54 @@ namespace hpx::execution::experimental {
                     [&](std::exception_ptr&& ep) {
                         r.store_exception(HPX_MOVE(ep));
                     });
-                return 1;
             }
 
             // Take the chunks of the share with the given index, the own
-            // items first, then those of the other shares of the region, add
-            // their sizes to done, and call f(first, last) for each.
+            // items first, then those of the other shares of the region, and
+            // call f(first, last) for each.
             template <typename F>
-            void take_chunks(
-                region& r, std::size_t const index, std::size_t& done, F&& f)
+            void take_chunks(region& r, std::size_t const index, F&& f)
             {
                 std::size_t const n = r.shares();
                 auto const divisor = static_cast<std::uint32_t>(n);
                 hpx::optional<std::pair<std::uint32_t, std::uint32_t>> chunk;
+                bool const all_filled =
+                    r.filled.load(std::memory_order_acquire);
 
                 // process the own items first
                 queue_type& local_queue = queues_[r.slot(index)].data_;
                 while ((chunk = local_queue.pop_left_chunk(divisor)))
                 {
-                    done += chunk->second - chunk->first;
                     f(static_cast<std::size_t>(chunk->first),
                         static_cast<std::size_t>(chunk->second));
                 }
 
-                // then steal from the other shares
+                // then steal from the other shares, until another thread has
+                // found all queues empty (no items are added after that)
                 for (std::size_t offset = 1; offset != n; ++offset)
                 {
+                    if (r.drained.load(std::memory_order_relaxed))
+                    {
+                        return;
+                    }
+
                     queue_type& queue =
                         queues_[r.slot((index + offset) % n)].data_;
                     while ((chunk = queue.pop_right_chunk(divisor)))
                     {
-                        done += chunk->second - chunk->first;
                         f(static_cast<std::size_t>(chunk->first),
                             static_cast<std::size_t>(chunk->second));
                     }
+                }
+
+                // all queues were filled before they were looked at, and
+                // found empty: all items were taken
+                if (all_filled)
+                {
+                    r.drained.store(true, std::memory_order_release);
+                    offer_word const word =
+                        reinterpret_cast<offer_word>(&r) | dynamic_tag;
+                    drained_mark(word).store(word, std::memory_order_release);
                 }
             }
 
@@ -385,24 +380,16 @@ namespace hpx::execution::experimental {
             std::vector<hpx::util::cache_aligned_data<queue_type>> queues_;
 
             // The word offering a region to a slot: the address of the
-            // region, its offer word with dynamic scheduling (see
-            // dynamic_word) or one of the words below. It has 64 bits on
-            // every platform, as the offer word holds 40 bits of the epoch.
-            using offer_word = std::uint64_t;
+            // region or one of the words below.
+            using offer_word = std::uintptr_t;
 
             // The state of a slot (one per PU) and where its worker thread
             // suspends while it waits for a region. A region owns the slots
             // it claimed in free_masks_. The word of a slot is free_word
             // before its first region and stop_word once the worker thread
-            // is asked to exit. With static scheduling it is the address of
-            // the region once that is offered to the worker thread, and
-            // reserved_word once the worker thread is done with it. With
-            // dynamic scheduling it is the offer word of the region (see
-            // dynamic_word): the leader slot of the region and its epoch.
-            // That word stays until the next region is offered, and a
-            // worker thread that sees it after the region ended finds the
-            // epoch of the leader slot changed or its count at 0 (see
-            // slot_state::ticket), and doesn't touch the region. Each slot
+            // is asked to exit. It is the address of the region once that is
+            // offered to the worker thread, and reserved_word once the worker
+            // thread is done with it. Each slot
             // has its own place to suspend, so that the suspended worker
             // threads are woken in a tree (see offer_workers) instead of all
             // by the calling thread.
@@ -411,44 +398,21 @@ namespace hpx::execution::experimental {
                 std::atomic<offer_word> word = 0;
 
                 // The index of the share of the slot in its region, written
-                // before the region is offered (with dynamic scheduling, a
-                // worker thread may read it after the region ended, while
-                // the next region writes it: it checks it against the region
-                // once it is counted in it, see worker_main)
+                // before the region is offered.
                 std::atomic<std::uint32_t> share = 0;
 
                 hpx::spinlock mtx;
                 hpx::lcos::local::detail::condition_variable cv;
                 std::atomic<bool> parked = false;
 
-                // With static scheduling, the shares of the subtree of the
-                // slot in the offer tree (see offer_workers) that have not
-                // finished yet: its own and one for each child subtree.
-                // Written before the region is offered. It has a cache line
-                // of its own: the worker threads of the child slots change
-                // it while the worker thread of the slot may spin on word.
+                // The shares of the subtree of the slot in the offer tree
+                // (see offer_workers) that have not finished yet: its own and
+                // one for each child subtree. Written before the region is
+                // offered. It has a cache line of its own: the worker threads
+                // of the child slots change it while the worker thread of the
+                // slot may spin on word.
                 char pending_padding[threads::get_cache_line_size()];
                 std::atomic<std::uint32_t> pending = 0;
-
-                // With dynamic scheduling, what is left of the region that
-                // this slot leads (the slot of its first worker thread, see
-                // region::remaining for the fields), and its epoch, which
-                // counts the regions the slot led. The worker threads count
-                // themselves in it (see enter_dynamic_region) only if the
-                // epoch is the one of the offer they saw and the count is
-                // not 0 yet, and only then read current, the region. It is
-                // in the executor: a worker thread that comes too late
-                // doesn't touch the region, which the calling thread may
-                // have left already. Its own cache line, as all worker
-                // threads of the region change it.
-                char ticket_padding[threads::get_cache_line_size()];
-                std::atomic<std::uint64_t> ticket = 0;
-                std::atomic<region*> current = nullptr;
-
-                // The full epoch of the region this slot leads (the ticket
-                // holds its low bits): a worker thread checks it against the
-                // offer word before it reads the region (see worker_main).
-                std::atomic<std::uint64_t> epoch = 0;
             };
             std::unique_ptr<hpx::util::cache_aligned_data<slot_state>[]> slots_;
 
@@ -472,25 +436,36 @@ namespace hpx::execution::experimental {
             static constexpr offer_word reserved_word = 2;
             static constexpr offer_word stop_word = 4;
 
-            // The offer word of a region with dynamic scheduling: the tag
-            // bit (an address of a region has it clear), the leader slot
-            // in 20 bits, and the low 40 bits of the epoch of the region.
+            // The offer of a region with dynamic scheduling has dynamic_tag
+            // set: the worker thread takes it by setting taken_bit, and the
+            // thread that offered it can revoke it before that (see
+            // revoke_children). (A region's address has these bits clear.)
+            static constexpr offer_word taken_bit = 1;
             static constexpr offer_word dynamic_tag = 8;
-            static constexpr unsigned leader_shift = 4;
-            static constexpr offer_word leader_mask = (1u << 20) - 1;
-            static constexpr unsigned word_epoch_shift = 24;
-            static constexpr std::uint64_t word_epoch_mask =
-                (std::uint64_t(1) << 40) - 1;
-            static_assert(sizeof(std::uintptr_t) <= sizeof(offer_word),
-                "the offer word of a region holds its address");
-            static offer_word dynamic_word(
-                std::uint32_t const leader, std::uint64_t const epoch) noexcept
+
+            // Marks of the dynamic regions whose items were all taken (see
+            // take_chunks), by the address of the region: a worker thread
+            // that suspended declines the offer of such a region without
+            // touching it (see worker_main). A mark is written once per
+            // region, and read by the worker threads woken late for it,
+            // unlike the queues, which the threads that take the items
+            // write. Regions whose addresses share a mark only lose the
+            // hint. The calling thread clears the mark of a region before it
+            // offers it, so that a mark left by an earlier region at the
+            // same address is not taken for its own.
+            static constexpr std::size_t drained_marks = 8;
+            std::array<hpx::util::cache_aligned_data<std::atomic<offer_word>>,
+                drained_marks>
+                drained_marks_ = {};
+
+            std::atomic<offer_word>& drained_mark(
+                offer_word const word) noexcept
             {
-                return (static_cast<offer_word>(epoch & word_epoch_mask)
-                           << word_epoch_shift) |
-                    (static_cast<offer_word>(leader) << leader_shift) |
-                    dynamic_tag;
+                return drained_marks_[((word >> 4) ^ (word >> 13)) %
+                    drained_marks]
+                    .data_;
             }
+
             static constexpr std::uint32_t no_slot =
                 static_cast<std::uint32_t>(-1);
 
@@ -539,13 +514,14 @@ namespace hpx::execution::experimental {
 
             void wake(std::uint32_t slot) noexcept;
             void offer_workers(region const& r, std::size_t first) noexcept;
-            void offer_dynamic(region& r) noexcept;
-            void offer_dynamic_to(
-                region const& r, std::size_t first, offer_word word) noexcept;
-            bool wait_for_word(std::uint32_t slot, offer_word& seen) noexcept;
-            void finish_share(region& r, std::uint64_t amount) noexcept;
+            bool wait_for_word(std::uint32_t slot, offer_word& seen,
+                bool declined, bool& suspended) noexcept;
+            void finish_share(region& r) noexcept;
             void finish_subtree(region& r, std::size_t place) noexcept;
             bool items_left(region const& r, std::size_t share) const noexcept;
+            void fill_queue(region const& r, std::size_t share) noexcept;
+            std::size_t revoke_children(
+                region const& r, std::size_t first) noexcept;
             void wait_for_workers(region& r) noexcept;
 
             void init_threads(char const* annotation);
@@ -639,10 +615,10 @@ namespace hpx::execution::experimental {
         using shared_data = detail::suspending_fork_join_shared_data;
 
         template <typename Body>
-        static std::size_t call_region(void* body, shared_data& data,
+        static void call_region(void* body, shared_data& data,
             shared_data::region& r, std::size_t const index) noexcept
         {
-            return data.run_share(r, index, *static_cast<Body const*>(body));
+            data.run_share(r, index, *static_cast<Body const*>(body));
         }
 
         template <std::size_t... Is, typename F, typename A, typename Tuple>

@@ -263,17 +263,6 @@ namespace hpx::execution::experimental::detail {
                 pu_mask_, num_threads_);
         }
 
-        // the leader slot of a region is stored in 20 bits of an offer word
-        // (see dynamic_word)
-        if (num_threads_ > leader_mask)
-        {
-            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                "suspending_fork_join_shared_data::init_threads",
-                "a suspending_fork_join_executor supports at most {} PUs, "
-                "PUs in the mask: {}",
-                leader_mask, num_threads_);
-        }
-
         // The worker threads of the pool whose PUs are in the mask, by
         // their slots; the calling thread of a region runs the share of its
         // slot in place of its worker thread.
@@ -815,8 +804,13 @@ namespace hpx::execution::experimental::detail {
     void suspending_fork_join_shared_data::offer_workers(
         region const& r, std::size_t const first) noexcept
     {
+        // A dynamic offer can be declined and revoked (see worker_main),
+        // except those of the calling thread if it doesn't take part: it
+        // takes no items, so it doesn't know when they are all taken.
+        bool const revocable = r.dynamic &&
+            (first != 0 || r.caller_share != static_cast<std::size_t>(-1));
         auto const word =
-            static_cast<offer_word>(reinterpret_cast<std::uintptr_t>(&r));
+            reinterpret_cast<offer_word>(&r) | (revocable ? dynamic_tag : 0);
         std::size_t const workers = r.workers();
         std::size_t const last = (std::min) (first + wake_tree_width, workers);
         for (std::size_t place = first; place < last; ++place)
@@ -841,68 +835,19 @@ namespace hpx::execution::experimental::detail {
 
         std::atomic_thread_fence(std::memory_order_seq_cst);
 
+        // Once all items were taken (the region's drained mark), a revocable
+        // offer is not worth a wake: the waking thread pays several
+        // microseconds for the wakes, before its own share, and the region
+        // waits for them. The offer is revoked after the share of this
+        // thread (see worker_main and run_claimed_region).
         for (std::size_t place = first; place < last; ++place)
         {
+            if (revocable &&
+                drained_mark(word).load(std::memory_order_acquire) == word)
+            {
+                break;
+            }
             wake(worker_slot(r, place));
-        }
-    }
-
-    // With dynamic scheduling the region is offered in the same tree as
-    // with static scheduling (see offer_workers), but the offer word names
-    // the leader slot and the epoch of the region (see dynamic_word), so
-    // that a worker thread that sees it after the region ended doesn't touch
-    // the region (see worker_main). A worker thread offers the region to its
-    // children only while it is counted in it (see enter_dynamic_region), and
-    // the calling thread waits for those that are: the slots of the children
-    // belong to the region until then.
-    void suspending_fork_join_shared_data::offer_dynamic(region& r) noexcept
-    {
-        std::size_t const workers = r.workers();
-        HPX_ASSERT(workers != 0);
-
-        // The ticket is a release store: a worker thread that is counted
-        // in the region through it (see enter_dynamic_region), or that sees
-        // it running (see worker_main), reads the region after that, also
-        // one that saw an offer word of an earlier region of the leader slot
-        // whose epoch came around again.
-        std::uint32_t const leader = worker_slot(r, 0);
-        slot_state& ls = slots_[leader].data_;
-        std::uint64_t const epoch =
-            ls.epoch.load(std::memory_order_relaxed) + 1;
-        ls.epoch.store(epoch, std::memory_order_relaxed);
-        ls.current.store(&r, std::memory_order_relaxed);
-        ls.ticket.store(
-            ((epoch & region::epoch_mask) << region::epoch_shift) | r.size,
-            std::memory_order_release);
-        r.counter = &ls.ticket;
-
-        offer_word const word = dynamic_word(leader, epoch);
-        offer_dynamic_to(r, 0, word);
-
-        std::atomic_thread_fence(std::memory_order_seq_cst);
-        std::size_t const last = (std::min) (wake_tree_width, workers);
-        for (std::size_t place = 0; place != last; ++place)
-        {
-            wake(worker_slot(r, place));
-        }
-    }
-
-    // Offer a region with dynamic scheduling to the worker threads at the
-    // places first to first + wake_tree_width - 1: their shares, then the
-    // offer word.
-    void suspending_fork_join_shared_data::offer_dynamic_to(region const& r,
-        std::size_t const first, offer_word const word) noexcept
-    {
-        std::size_t const last =
-            (std::min) (first + wake_tree_width, r.workers());
-        for (std::size_t place = first; place < last; ++place)
-        {
-            std::size_t const share =
-                r.caller_share <= place ? place + 1 : place;
-            slot_state& s = slots_[r.slot(share)].data_;
-            s.share.store(
-                static_cast<std::uint32_t>(share), std::memory_order_relaxed);
-            s.word.store(word, std::memory_order_release);
         }
     }
 
@@ -943,11 +888,23 @@ namespace hpx::execution::experimental::detail {
     }    // namespace
 
     // Wait until the word of a slot differs from seen, and store the new one
-    // in seen. Returns false if the runtime aborted the waiting thread.
+    // in seen; suspended tells whether the thread suspended until then.
+    // Returns false if the runtime aborted the waiting thread. If
+    // the thread declined the offer it saw (see worker_main), it also stops
+    // waiting once the region's drained mark is cleared: the next region of
+    // the slot may be offered with the same word (it may use the same
+    // address), but its calling thread clears the mark first.
     bool suspending_fork_join_shared_data::wait_for_word(
-        std::uint32_t const slot, offer_word& seen) noexcept
+        std::uint32_t const slot, offer_word& seen, bool const declined,
+        bool& suspended) noexcept
     {
         slot_state& s = slots_[slot].data_;
+        suspended = false;
+        auto const changed = [&](offer_word const word) noexcept {
+            return word != seen ||
+                (declined &&
+                    drained_mark(seen).load(std::memory_order_acquire) != seen);
+        };
 
         // spin first, giving way to other work
         if (spin_rounds_ != 0)
@@ -957,7 +914,7 @@ namespace hpx::execution::experimental::detail {
             {
                 if (offer_word const word =
                         s.word.load(std::memory_order_acquire);
-                    word != seen)
+                    changed(word))
                 {
                     seen = word;
                     return true;
@@ -971,6 +928,7 @@ namespace hpx::execution::experimental::detail {
         }
 
         // then suspend
+        suspended = true;
         bind_while_suspended bind;
 
         std::unique_lock<hpx::spinlock> l(s.mtx);
@@ -978,7 +936,7 @@ namespace hpx::execution::experimental::detail {
 
         bool aborted = false;
         offer_word word = 0;
-        while ((word = s.word.load(std::memory_order_seq_cst)) == seen)
+        while (!changed(word = s.word.load(std::memory_order_seq_cst)))
         {
             hpx::error_code ec(hpx::throwmode::lightweight);
             if (s.cv.wait(l, "suspending_fork_join_executor::wait_for_word",
@@ -996,77 +954,20 @@ namespace hpx::execution::experimental::detail {
         return !aborted;
     }
 
-    namespace {
-
-        // Count a worker thread in the region with dynamic scheduling that
-        // the given ticket belongs to (see slot_state::ticket), if it is the
-        // one of the given epoch and not done yet (its count is not 0): as
-        // taking part (one is 1) or as a reader (one is region::reader_one).
-        bool enter_dynamic_region(std::atomic<std::uint64_t>& ticket,
-            std::uint64_t const epoch, std::uint64_t const one = 1) noexcept
-        {
-            using region = suspending_fork_join_shared_data::region;
-            std::uint64_t state = ticket.load(std::memory_order_acquire);
-            while (((state >> region::epoch_shift) & region::epoch_mask) ==
-                    epoch &&
-                (state & region::count_mask) != 0)
-            {
-                if (ticket.compare_exchange_weak(
-                        state, state + one, std::memory_order_acq_rel))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        // A reader of a region (see enter_dynamic_region) is done reading
-        // it. If take_part, it then takes part, if the region is not done
-        // yet, in the same atomic change; returns whether it does.
-        bool leave_reading(
-            std::atomic<std::uint64_t>& ticket, bool const take_part) noexcept
-        {
-            using region = suspending_fork_join_shared_data::region;
-            if (!take_part)
-            {
-                ticket.fetch_sub(region::reader_one, std::memory_order_release);
-                return false;
-            }
-            std::uint64_t state = ticket.load(std::memory_order_relaxed);
-            while (true)
-            {
-                bool const runs = (state & region::count_mask) != 0;
-                if (ticket.compare_exchange_weak(state,
-                        state - region::reader_one + (runs ? 1 : 0),
-                        std::memory_order_acq_rel))
-                {
-                    return runs;
-                }
-            }
-        }
-    }    // namespace
-
-    // A share of a region has finished. amount is what it did of it in the
-    // count of region::counter, and, for a worker thread with dynamic
-    // scheduling, itself (one in the count, see enter_dynamic_region). This
-    // is the last time a thread touches the region, unless it finishes the
-    // region and the calling thread suspended: then it wakes the calling
+    // A child subtree of the calling thread in the offer tree has finished
+    // (see finish_subtree). This is the last time a thread touches the
+    // region, unless it finishes the region and the calling thread
+    // suspended: then it wakes the calling
     // thread and tells it when it is done with the region
     // (caller_released). The parked bit and the count are in one word, so
     // either the calling thread sees the count at 0, or this sees it
     // parked.
-    void suspending_fork_join_shared_data::finish_share(
-        region& r, std::uint64_t const amount) noexcept
+    void suspending_fork_join_shared_data::finish_share(region& r) noexcept
     {
-        if (amount == 0)
-        {
-            return;
-        }
-
         std::uint64_t const before =
-            r.counter->fetch_sub(amount, std::memory_order_acq_rel);
-        HPX_ASSERT((before & region::count_mask) >= amount);
-        if ((before & region::count_mask) == amount &&
+            r.remaining.fetch_sub(1, std::memory_order_acq_rel);
+        HPX_ASSERT((before & region::count_mask) >= 1);
+        if ((before & region::count_mask) == 1 &&
             (before & region::caller_parked_bit) != 0)
         {
             {
@@ -1078,7 +979,7 @@ namespace hpx::execution::experimental::detail {
         }
     }
 
-    // With static scheduling a region finishes in the offer tree: a share
+    // A region finishes in the offer tree: a share
     // that has finished counts down the pending shares of its slot's subtree
     // (see slot_state::pending), and the thread that finishes a subtree
     // counts it down in the subtree of the parent slot, up to the calling
@@ -1103,7 +1004,7 @@ namespace hpx::execution::experimental::detail {
             if (place < wake_tree_width)
             {
                 // a child subtree of the calling thread
-                finish_share(r, 1);
+                finish_share(r);
                 return;
             }
             place = place / wake_tree_width - 1;
@@ -1111,21 +1012,55 @@ namespace hpx::execution::experimental::detail {
     }
 
     // Whether the queue of the given share still holds items. A worker
-    // thread that is offered a region with dynamic scheduling only offers it
-    // on and takes part if so: once another share took the items of this
-    // queue, that share goes on to take those of the other queues as well
-    // (see take_chunks), and this thread could only look at all queues,
-    // make the region end later (the calling thread waits for it), and
-    // leave their cache lines with it, which the next region resets. Only
-    // the own queue is read: the queues of the children are on other cache
-    // lines, and each read of one written by another core costs as much as
-    // the check saves. A share that finds its queue empty after it takes
-    // part still steals from the others, so this only decides whether more
-    // threads join, and as long as items are left, some thread takes them.
+    // thread with dynamic scheduling takes part in its region only if so:
+    // a thread that took the items of a queue takes those of all other
+    // queues as well (see take_chunks), so they are taken in any case, and
+    // this thread would only look at all queues and take their cache lines
+    // from the threads that drain them. It doesn't offer the region to its
+    // children then either, and finishes its subtree at once.
     bool suspending_fork_join_shared_data::items_left(
         region const& r, std::size_t const share) const noexcept
     {
         return !queues_[r.slot(share)].data_.empty();
+    }
+
+    // Fill the queue of the given share of a region with dynamic scheduling
+    // with the share's indices.
+    void suspending_fork_join_shared_data::fill_queue(
+        region const& r, std::size_t const share) noexcept
+    {
+        std::size_t const n = r.shares();
+        std::size_t const size = r.size;
+        queues_[r.slot(share)].data_.reset(
+            static_cast<std::uint32_t>((share * size) / n),
+            static_cast<std::uint32_t>(((share + 1) * size) / n));
+    }
+
+    // Revoke the dynamic offers of a region to the worker threads at the
+    // places first to first + wake_tree_width - 1 that didn't take them yet
+    // (see worker_main). Returns their number: their subtrees never start.
+    std::size_t suspending_fork_join_shared_data::revoke_children(
+        region const& r, std::size_t const first) noexcept
+    {
+        auto const word = reinterpret_cast<offer_word>(&r) | dynamic_tag;
+        std::size_t const last =
+            (std::min) (first + wake_tree_width, r.workers());
+        std::size_t revoked = 0;
+        for (std::size_t place = first; place < last; ++place)
+        {
+            // an offer that was taken can't be revoked: don't take the
+            // cache line of the slot for a change that fails
+            std::atomic<offer_word>& slot_word =
+                slots_[worker_slot(r, place)].data_.word;
+            offer_word expected = word;
+            if (slot_word.load(std::memory_order_relaxed) == word &&
+                slot_word.compare_exchange_strong(
+                    expected, reserved_word, std::memory_order_acq_rel))
+            {
+                ++revoked;
+            }
+        }
+        return revoked;
     }
 
     void suspending_fork_join_shared_data::wait_for_workers(region& r) noexcept
@@ -1136,7 +1071,7 @@ namespace hpx::execution::experimental::detail {
             give_way const other_work;
             for (std::uint64_t k = 0; k != spin_rounds_; ++k)
             {
-                if ((r.counter->load(std::memory_order_acquire) &
+                if ((r.remaining.load(std::memory_order_acquire) &
                         region::count_mask) == 0)
                 {
                     return;
@@ -1154,7 +1089,7 @@ namespace hpx::execution::experimental::detail {
 
         {
             std::unique_lock<hpx::spinlock> l(r.caller_mtx);
-            if ((r.counter->fetch_or(
+            if ((r.remaining.fetch_or(
                      region::caller_parked_bit, std::memory_order_acq_rel) &
                     region::count_mask) == 0)
             {
@@ -1214,8 +1149,11 @@ namespace hpx::execution::experimental::detail {
         // without waiting for it to change.
         offer_word seen = free_word;
         bool unhandled = false;
+        bool declined = false;
+        bool suspended = false;
         while ((std::exchange(unhandled, false) ||
-                   wait_for_word(this_slot, seen)) &&
+                   wait_for_word(this_slot, seen,
+                       std::exchange(declined, false), suspended)) &&
             seen != stop_word)
         {
             // wait for a region to be offered to this slot
@@ -1224,146 +1162,85 @@ namespace hpx::execution::experimental::detail {
                 continue;
             }
 
-            if ((seen & dynamic_tag) == 0)
+            // A dynamic offer can be revoked (see revoke_children) until this
+            // thread takes it; then the region is not touched. If all items
+            // of the region were taken (its drained mark, in executor
+            // memory), a thread that suspended declines the offer: it doesn't
+            // touch the region, which doesn't wait for it to run after its
+            // wake-up, and the thread that offered it revokes it. A thread
+            // that spun takes the offer and leaves at once (below): that is
+            // quicker than a revocation, which takes the cache line of its
+            // slot from it.
+            if ((seen & dynamic_tag) != 0)
             {
-                // With static scheduling all worker threads take part, and
-                // the region ends only after they did (see finish_subtree):
-                // pass the offer and the wake-up on, run the share, and
-                // leave the slot before the subtree of the slot finishes, as
-                // the calling thread may offer the slot the next region then.
-                region& r = *reinterpret_cast<region*>(
-                    static_cast<std::uintptr_t>(seen));
-                std::size_t const share =
-                    s.share.load(std::memory_order_relaxed);
-                std::size_t const place = worker_place(r, share);
-                offer_workers(r, wake_tree_width * (place + 1));
-                r.function(r.body, *this, r, share);
-                s.word.store(reserved_word, std::memory_order_release);
-                seen = reserved_word;
-                finish_subtree(r, place);
-                continue;
-            }
-
-            // With dynamic scheduling the region may have ended already
-            // (the word stays until the next region is offered), and the
-            // calling thread waits only for the worker threads that are
-            // counted in it. So this thread reads the region only while it is
-            // counted in it as a reader (see region::remaining): it offers
-            // the region on, if its own queue still holds items (see
-            // items_left), and then stops reading. The
-            // readers don't keep the region from being done, so the calling
-            // thread doesn't suspend for them, it only waits for them to stop
-            // reading, which takes a few writes. The children are woken after
-            // that, as waking a suspended thread takes about a microsecond:
-            // the region can end meanwhile (they then find it done and don't
-            // offer it on in turn). This thread then takes part, if the
-            // region still runs; a thread without children does so in the
-            // same atomic change that ends its reading.
-            slot_state& ls = slots_[static_cast<std::size_t>(
-                                        (seen >> leader_shift) & leader_mask)]
-                                 .data_;
-            std::uint64_t const word_epoch =
-                static_cast<std::uint64_t>(seen >> word_epoch_shift) &
-                word_epoch_mask;
-            std::uint64_t const epoch = word_epoch & region::epoch_mask;
-
-            // Counted in the region of the ticket, no later region of the
-            // leader slot starts before this thread is done: the region and
-            // the epoch of the leader slot are those of the ticket. The
-            // ticket holds the low bits of the epoch only, so the epoch could
-            // have come around while this thread slept: the region is the one
-            // of the offer if all of its bits match (unless it came around
-            // after 2^40 regions of the leader slot), and the share is checked
-            // against the region as well.
-            auto const counted_share = [&](region const& r) noexcept {
-                std::size_t const share =
-                    s.share.load(std::memory_order_relaxed);
-                if ((ls.epoch.load(std::memory_order_relaxed) &
-                        word_epoch_mask) != word_epoch ||
-                    share >= r.shares() || share == r.caller_share ||
-                    r.slot(share) != this_slot)
+                if (suspended &&
+                    drained_mark(seen).load(std::memory_order_acquire) == seen)
                 {
-                    return static_cast<std::size_t>(-1);
-                }
-                return share;
-            };
-
-            if (!enter_dynamic_region(ls.ticket, epoch, region::reader_one))
-            {
-                continue;
-            }
-            std::uint32_t children[wake_tree_width] = {};
-            std::size_t num_children = 0;
-            bool take_part = false;
-            {
-                region const& r = *ls.current.load(std::memory_order_relaxed);
-                std::size_t const share = counted_share(r);
-                if (share != static_cast<std::size_t>(-1))
-                {
-                    std::size_t const place = worker_place(r, share);
-                    if (items_left(r, share))
-                    {
-                        take_part = true;
-                        std::size_t const first = wake_tree_width * (place + 1);
-                        std::size_t const last =
-                            (std::min) (first + wake_tree_width, r.workers());
-                        if (first < last)
-                        {
-                            offer_dynamic_to(r, first, seen);
-                            for (std::size_t child = first; child < last;
-                                ++child)
-                            {
-                                children[num_children++] =
-                                    worker_slot(r, child);
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (num_children == 0)
-            {
-                if (!leave_reading(ls.ticket, take_part))
-                {
+                    declined = true;
                     continue;
                 }
+                if (!s.word.compare_exchange_strong(
+                        seen, seen | taken_bit, std::memory_order_acq_rel))
+                {
+                    unhandled = true;
+                    continue;
+                }
+            }
+
+            // All worker threads of a region that take their offer take part
+            // in it, and the region ends only after they did (see
+            // finish_subtree): pass the offer and the wake-up on, run the
+            // share (with dynamic scheduling only if its queue still holds
+            // items, see items_left), and leave the slot before the subtree
+            // of the slot finishes, as the calling thread may offer the slot
+            // the next region then. With dynamic scheduling, once all items
+            // were taken the children are left out: they are not offered the
+            // region, or their offers are revoked if they didn't take them
+            // yet, and their subtrees count as finished.
+            region& r = *reinterpret_cast<region*>(
+                static_cast<std::uintptr_t>(seen & ~dynamic_tag));
+            std::size_t const share = s.share.load(std::memory_order_relaxed);
+            std::size_t const place = worker_place(r, share);
+            std::size_t const first = wake_tree_width * (place + 1);
+            std::size_t left_out = 0;
+            if (r.dynamic &&
+                (r.drained.load(std::memory_order_acquire) ||
+                    !items_left(r, share)))
+            {
+                // No work is left for this subtree: the queues were filled
+                // before the region was offered, so the thread that took the
+                // items of this share takes those of all others too (see
+                // take_chunks). The children are neither offered the region
+                // nor woken.
+                std::size_t const workers = r.workers();
+                left_out = first < workers ?
+                    (std::min) (wake_tree_width, workers - first) :
+                    0;
             }
             else
             {
-                leave_reading(ls.ticket, false);
-
-                // The fence orders the suspension of a child that didn't see
-                // its offer before the load of its parked (see wake).
-                std::atomic_thread_fence(std::memory_order_seq_cst);
-                for (std::size_t i = 0; i != num_children; ++i)
+                offer_workers(r, first);
+                if (r.dynamic)
                 {
-                    wake(children[i]);
-                }
-
-                // Waking the children takes a few microseconds: if the own
-                // queue of this thread is empty by then, the thread that took
-                // its items takes those of the other shares as well (see
-                // items_left), and this one would only look at all queues
-                // and make the region end later. The queue is in the
-                // executor, so this thread can read it while it is not
-                // counted in the region.
-                if (queues_[this_slot].data_.empty() ||
-                    !enter_dynamic_region(ls.ticket, epoch))
-                {
-                    continue;
+                    // Taking the items ends with all queues empty (see
+                    // take_chunks), so the offers the children declined or
+                    // didn't see yet can be revoked.
+                    r.function(r.body, *this, r, share);
+                    HPX_ASSERT(r.drained.load(std::memory_order_acquire));
+                    left_out = revoke_children(r, first);
                 }
             }
-
-            region& r = *ls.current.load(std::memory_order_relaxed);
-            std::size_t const share = counted_share(r);
-            if (share == static_cast<std::size_t>(-1))
+            if (!r.dynamic)
             {
-                finish_share(r, 1);
-                continue;
+                r.function(r.body, *this, r, share);
             }
-            std::uint64_t const amount =
-                r.function(r.body, *this, r, share) + 1;
-            finish_share(r, amount);
+            s.word.store(reserved_word, std::memory_order_release);
+            seen = reserved_word;
+            for (std::size_t i = 0; i != left_out; ++i)
+            {
+                finish_subtree(r, place);
+            }
+            finish_subtree(r, place);
         }
 
         // nothing may touch this object after this
@@ -1466,74 +1343,67 @@ namespace hpx::execution::experimental::detail {
         std::size_t const size = r.size;
 
         // the queues hold 32 bit indices: larger regions are split
-        // statically (the count of region::remaining has room for these and
-        // the worker threads)
+        // statically
         r.dynamic = !queues_.empty() && n > 1 &&
             size <= (std::numeric_limits<std::uint32_t>::max)();
+
+        // With dynamic scheduling the calling thread fills the queues, one
+        // per share. The queue of a share was last changed by the threads
+        // that took its items in the previous region, so filling them waits
+        // for one remote cache line after the other. It fills them all before
+        // it offers the region: a spinning worker thread that took its offer
+        // would poll its queue (see worker_main), and each write of the
+        // calling thread would have to take the cache line back from it.
+        bool const caller_takes_part =
+            r.caller_share != static_cast<std::size_t>(-1);
         if (r.dynamic)
         {
             for (std::size_t share = 0; share != n; ++share)
             {
-                queues_[r.slot(share)].data_.reset(
-                    static_cast<std::uint32_t>((share * size) / n),
-                    static_cast<std::uint32_t>(((share + 1) * size) / n));
+                fill_queue(r, share);
             }
+            r.filled.store(true, std::memory_order_release);
+            drained_mark(reinterpret_cast<offer_word>(&r) | dynamic_tag)
+                .store(0, std::memory_order_relaxed);
         }
 
         // Offer the region to the first worker threads of its slots, which
-        // offer it to the others (see offer_dynamic and offer_workers). With
-        // static scheduling it is done once the child subtrees of the
-        // calling thread in the offer tree are (see finish_subtree): all
-        // worker threads take part.
+        // offer it to the others (see offer_workers). It is done once the
+        // child subtrees of the calling thread in the offer tree are (see
+        // finish_subtree): all worker threads take part.
         std::size_t const workers = r.workers();
-        if (r.dynamic)
+        r.remaining.store(
+            (std::min) (workers, wake_tree_width), std::memory_order_relaxed);
+        HPX_ASSERT(
+            (reinterpret_cast<std::uintptr_t>(&r) &
+                (taken_bit | reserved_word | stop_word | dynamic_tag)) == 0);
+        offer_workers(r, 0);
+
+        if (caller_takes_part)
         {
-            offer_dynamic(r);
-        }
-        else
-        {
-            r.remaining.store((std::min) (workers, wake_tree_width),
-                std::memory_order_relaxed);
-            r.counter = &r.remaining;
-            HPX_ASSERT((reinterpret_cast<std::uintptr_t>(&r) &
-                           (reserved_word | stop_word | dynamic_tag)) == 0);
-            offer_workers(r, 0);
+            r.function(r.body, *this, r, r.caller_share);
         }
 
-        if (r.caller_share != static_cast<std::size_t>(-1))
+        // the worker threads that didn't take their offer yet are left out
+        // once all items were taken
+        if (r.dynamic && workers != 0 &&
+            r.drained.load(std::memory_order_acquire))
         {
-            std::size_t const done =
-                r.function(r.body, *this, r, r.caller_share);
-            if (r.dynamic && workers != 0)
+            for (std::size_t i = revoke_children(r, 0); i != 0; --i)
             {
-                finish_share(r, done);
+                finish_share(r);
             }
         }
 
         if (workers != 0)
         {
             wait_for_workers(r);
-
-            // With dynamic scheduling worker threads may still read the
-            // region to offer it on (see region::remaining): none starts
-            // once the count is 0, and those that do stop after a few writes.
-            if (r.dynamic)
-            {
-                while (((r.counter->load(std::memory_order_acquire) >>
-                            region::readers_shift) &
-                           region::readers_mask) != 0)
-                {
-                    HPX_SMT_PAUSE;
-                }
-            }
         }
 
-        // Once the region is done, no worker thread uses it anymore: with
-        // static scheduling all of them took part and finished, and with
-        // dynamic scheduling only those that were counted in it read it
-        // (see worker_main). The slots are freed only now, as the shares
-        // take items from the queues of the other slots until the region
-        // is done.
+        // Once the region is done, no worker thread uses it anymore: all of
+        // them took part and finished. The slots are freed only now, as the
+        // shares take items from the queues of the other slots until the
+        // region is done.
         release(r);
 
         if (r.exception)
