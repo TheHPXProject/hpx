@@ -192,7 +192,9 @@ namespace hpx::actions {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    /// Continuation for converting a remote action result to its local type.
+    /// Continuation that forwards a remote action result. Custom callbacks
+    /// receive the \c RemoteResult value without conversion; conversion to
+    /// the local \c Result type is handled downstream when applicable.
     HPX_CXX_EXPORT template <typename Result, typename RemoteResult>
     struct typed_continuation : typed_continuation<RemoteResult>
     {
