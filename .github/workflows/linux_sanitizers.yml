@@ -61,3 +61,44 @@ jobs:
             ctest --output-on-failure \
               --tests-regex tests.unit.modules.coroutines.coroutine_stack_recycling
           done
+
+  # HPX annotates its coroutine context switches as ThreadSanitizer fibers,
+  # see #8499. Only the coroutine unit tests run clean so far: tests that
+  # start the runtime still get reports from the scheduler.
+  tsan:
+    runs-on: ubuntu-latest
+    container: stellargroup/build_env:17
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Configure
+      shell: bash
+      run: |
+          cmake \
+              . \
+              -Bbuild \
+              -GNinja \
+              -DCMAKE_BUILD_TYPE=Debug \
+              -DHPX_WITH_MALLOC=system \
+              -DHPX_WITH_FETCH_ASIO=ON \
+              -DHPX_WITH_DISTRIBUTED_RUNTIME=OFF \
+              -DHPX_WITH_NETWORKING=OFF \
+              -DHPX_WITH_TESTS=ON \
+              -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=2 \
+              -DHPX_WITH_SANITIZERS=On \
+              -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
+              -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread" \
+              -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=thread" \
+              -DHPX_WITH_STACKOVERFLOW_DETECTION=Off
+    - name: Build
+      shell: bash
+      run: |
+          cmake --build build --target tests.unit.modules.coroutines
+    - name: Test
+      shell: bash
+      run: |
+          export TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1
+          cd build
+          ctest \
+            --output-on-failure \
+            --tests-regex tests.unit.modules.coroutines

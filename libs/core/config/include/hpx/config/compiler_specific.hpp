@@ -194,6 +194,14 @@
 #  elif defined(__SANITIZE_ADDRESS__)   // MSVC defines this
 #    define HPX_HAVE_ADDRESS_SANITIZER
 #  endif
+#  if defined(__has_feature)
+#    if __has_feature(thread_sanitizer)
+#      define HPX_HAVE_THREAD_SANITIZER
+#    endif
+#  endif
+#  if defined(__SANITIZE_THREAD__) && !defined(HPX_HAVE_THREAD_SANITIZER)
+#    define HPX_HAVE_THREAD_SANITIZER    // GCC defines this
+#  endif
 #endif
 // clang-format on
 
