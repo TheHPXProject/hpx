@@ -748,7 +748,7 @@ namespace hpx::execution::experimental {
                             HPX_FORWARD(Sender, s), [](auto&& ref) noexcept {
                                 return std::addressof(ref);
                             });
-                        auto cont_sender = detail::affine_on(
+                        auto cont_sender = detail::affine_on<env_type>(
                             HPX_MOVE(ptr_sender), *scheduler_);
                         return detail::reference_unwrapping_awaiter<
                             decltype(cont_sender), val_t,
@@ -759,12 +759,17 @@ namespace hpx::execution::experimental {
                 else
                 {
                     // the task resumes on its scheduler (P3552R3
-                    // [task.promise]), see detail::affine_on. Where the
-                    // transition is left out, the sender is awaited as it
-                    // is, without the copy detail::affine_on makes of an
-                    // lvalue.
+                    // [task.promise]), see detail::affine_on. The sender is
+                    // connected to a receiver with the environment of this
+                    // promise (env_type), which decides its completions.
+                    // Where the transition is left out, the sender is
+                    // awaited as it is, without the copy detail::affine_on
+                    // makes of an lvalue. As task<T>'s start() resumes the
+                    // coroutine on the thread that starts it, a first
+                    // co_await that is left out doesn't move the task onto
+                    // its scheduler.
                     if constexpr (detail::elides_affine_on_v<Sender,
-                                      scheduler_type>)
+                                      scheduler_type, env_type>)
                     {
                         return this->hpx::execution::experimental::
                             template with_awaitable_senders<task_promise<T,
@@ -776,7 +781,7 @@ namespace hpx::execution::experimental {
                         return this->hpx::execution::experimental::
                             template with_awaitable_senders<
                                 task_promise<T, TaskEnv>>::
-                                await_transform(detail::affine_on(
+                                await_transform(detail::affine_on<env_type>(
                                     HPX_FORWARD(Sender, s), *scheduler_));
                     }
                 }

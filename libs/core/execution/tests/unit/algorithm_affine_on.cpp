@@ -5,10 +5,10 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // The scheduler affinity of task<T>, affine_on of P3552R3: the internal
-// helper detail::affine_on(sndr, sch) completes sndr's value, error, and
+// helper detail::affine_on<Env>(sndr, sch) completes sndr's value, error, and
 // stopped completions on sch, and leaves out the transition where it is
-// known to be unnecessary (sch is inline_scheduler, or sndr completes
-// inline).
+// known to be unnecessary (sch is inline_scheduler, or sndr completes inline
+// in the environment Env of its receiver).
 
 #include <hpx/init.hpp>
 #include <hpx/modules/execution.hpp>
@@ -520,13 +520,14 @@ struct reports_inline_sender
     }
 };
 
-// Run affine_on(s, sch), and return the thread its completion arrived on
-template <typename Sender, typename Scheduler>
+// Run affine_on<Env>(s, sch), and return the thread its completion arrived
+// on
+template <typename Env = ex::empty_env, typename Sender, typename Scheduler>
 std::thread::id completion_thread(Sender s, Scheduler const& sch)
 {
     std::thread::id consumer;
     auto record = [&] { consumer = std::this_thread::get_id(); };
-    auto r = tt::sync_wait(ex::detail::affine_on(std::move(s), sch) |
+    auto r = tt::sync_wait(ex::detail::affine_on<Env>(std::move(s), sch) |
         ex::then([&](auto&&...) {
             record();
             return 0;
@@ -650,6 +651,108 @@ void test_value_only_inline_sender_is_elided()
         completion_thread(value_only_inline_sender{}, sch) != ctx.get_id());
 }
 
+// A sender that completes inline with a value, and reports inline_scheduler
+// for it. In an environment with a scheduler (get_scheduler) it also declares
+// an error completion, for which it reports no scheduler: connected to a
+// receiver with such an environment it may complete elsewhere, so the
+// transition is left out only in the empty environment.
+template <typename Env>
+inline constexpr bool has_scheduler_v =
+    requires(Env const& env) { ex::get_scheduler(env); };
+
+struct env_error_inline_sender
+{
+    using sender_concept = ex::sender_t;
+
+    template <typename Receiver>
+    struct operation_state
+    {
+        Receiver receiver;
+
+        void start() & noexcept
+        {
+            ex::set_value(std::move(receiver), 5);
+        }
+    };
+
+    template <typename Receiver>
+    operation_state<std::decay_t<Receiver>> connect(Receiver&& r) const
+    {
+        return {std::forward<Receiver>(r)};
+    }
+
+    template <typename Self, typename... Env>
+    static consteval auto get_completion_signatures() noexcept
+    {
+        if constexpr ((has_scheduler_v<Env> || ...))
+        {
+            return ex::completion_signatures<ex::set_value_t(int),
+                ex::set_error_t(std::exception_ptr)>{};
+        }
+        else
+        {
+            return ex::completion_signatures<ex::set_value_t(int)>{};
+        }
+    }
+
+    struct env
+    {
+        ex::inline_scheduler query(
+            ex::get_completion_scheduler_t<ex::set_value_t>) const noexcept
+        {
+            return {};
+        }
+    };
+
+    env get_env() const noexcept
+    {
+        return {};
+    }
+};
+
+// the environment of a receiver that has a scheduler
+struct scheduler_env
+{
+    dedicated_thread_context::scheduler sch;
+
+    dedicated_thread_context::scheduler query(
+        ex::get_scheduler_t) const noexcept
+    {
+        return sch;
+    }
+};
+
+void test_completions_in_the_receivers_environment()
+{
+    dedicated_thread_context ctx;
+    auto const sch = ctx.get_scheduler();
+    using scheduler_type = dedicated_thread_context::scheduler;
+
+    // in the empty environment its only completion runs inline
+    static_assert(ex::detail::elides_affine_on_v<env_error_inline_sender,
+        scheduler_type>);
+    static_assert(std::is_same_v<decltype(ex::detail::affine_on(
+                                     env_error_inline_sender{}, sch)),
+        env_error_inline_sender>);
+
+    // with a scheduler in the environment it declares an error completion
+    // without one: not left out
+    static_assert(!ex::detail::elides_affine_on_v<env_error_inline_sender,
+        scheduler_type, scheduler_env>);
+    static_assert(!std::is_same_v<decltype(ex::detail::affine_on<scheduler_env>(
+                                      env_error_inline_sender{}, sch)),
+        env_error_inline_sender>);
+
+    // a sender whose completions in that environment are all inline is
+    // still left out
+    static_assert(ex::detail::elides_affine_on_v<value_only_inline_sender,
+        scheduler_type, scheduler_env>);
+
+    HPX_TEST(completion_thread<scheduler_env>(env_error_inline_sender{}, sch) ==
+        ctx.get_id());
+    HPX_TEST(completion_thread(env_error_inline_sender{}, sch) != ctx.get_id());
+}
+
 int hpx_main()
 {
     test_completions_run_on_scheduler();
@@ -660,6 +763,7 @@ int hpx_main()
     test_partially_inline_sender_is_transitioned();
     test_inline_sender_is_elided();
     test_value_only_inline_sender_is_elided();
+    test_completions_in_the_receivers_environment();
 
     return hpx::local::finalize();
 }

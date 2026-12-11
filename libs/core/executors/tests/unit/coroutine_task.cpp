@@ -1457,6 +1457,143 @@ void test_await_lvalue_inline_sender()
     HPX_TEST_EQ(hpx::get<0>(res.value()), 42);
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// 16. Completions in the task's environment
+//
+// The sender completes inline with a value, which it reports to run on
+// inline_scheduler, but in an environment with a scheduler (get_scheduler),
+// such as the task's, it also declares an error completion without one. The
+// transition to the task's scheduler is left out only where the sender is
+// known to complete inline in the environment it is connected in, so here
+// the task is moved back onto its scheduler.
+template <typename Env>
+inline constexpr bool has_scheduler_v =
+    requires(Env const& env) { ex::get_scheduler(env); };
+
+struct env_error_inline_sender
+{
+    using sender_concept = ex::sender_t;
+
+    template <typename Receiver>
+    struct operation_state
+    {
+        Receiver receiver;
+
+        void start() & noexcept
+        {
+            ex::set_value(std::move(receiver), 5);
+        }
+    };
+
+    template <typename Receiver>
+    operation_state<std::decay_t<Receiver>> connect(Receiver&& r) const
+    {
+        return {std::forward<Receiver>(r)};
+    }
+
+    template <typename Self, typename... Env>
+    static consteval auto get_completion_signatures() noexcept
+    {
+        if constexpr ((has_scheduler_v<Env> || ...))
+        {
+            return ex::completion_signatures<ex::set_value_t(int),
+                ex::set_error_t(std::exception_ptr)>{};
+        }
+        else
+        {
+            return ex::completion_signatures<ex::set_value_t(int)>{};
+        }
+    }
+
+    struct env
+    {
+        ex::inline_scheduler query(
+            ex::get_completion_scheduler_t<ex::set_value_t>) const noexcept
+        {
+            return {};
+        }
+    };
+
+    env get_env() const noexcept
+    {
+        return {};
+    }
+};
+
+ex::task<int> task_awaiting_env_error_sender(ex::task_scheduler orig_sch)
+{
+    co_await ex::change_coroutine_scheduler(orig_sch);
+
+    g_active_execution_resource = 4;
+    int const value = co_await env_error_inline_sender{};
+    HPX_TEST_EQ(g_active_execution_resource, 1);
+    co_return value;
+}
+
+void test_await_sender_with_completions_from_env()
+{
+    // left out in the empty environment only
+    static_assert(ex::detail::elides_affine_on_v<env_error_inline_sender,
+        ex::task_scheduler>);
+
+    g_active_execution_resource = 0;
+    auto t = task_awaiting_env_error_sender(
+        ex::task_scheduler(test_resource_scheduler<1>{}));
+    auto res = tt::sync_wait(HPX_MOVE(t));
+    HPX_TEST(res.has_value());
+    HPX_TEST_EQ(hpx::get<0>(res.value()), 5);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// 17. The first co_await of a task
+//
+// task<T>'s start() resumes the coroutine on the thread that starts it, not
+// on the task's scheduler. A first co_await whose transition is left out
+// (the sender completes inline) doesn't move the task onto its scheduler
+// either; the first co_await that isn't left out does.
+struct resource_scheduler_env
+{
+    ex::task_scheduler query(ex::get_scheduler_t) const noexcept
+    {
+        return ex::task_scheduler(test_resource_scheduler<1>{});
+    }
+};
+
+struct resource_scheduler_receiver : int_receiver
+{
+    resource_scheduler_env get_env() const noexcept
+    {
+        return {};
+    }
+};
+
+ex::task<int> task_awaiting_inline_sender_first()
+{
+    // started by the operation state's start(), not on the scheduler
+    HPX_TEST_EQ(g_active_execution_resource, 0);
+
+    int const first = co_await ex::just(20);
+    HPX_TEST_EQ(g_active_execution_resource, 0);
+
+    int const second = co_await (ex::just(1) | ex::then([](int v) {
+        g_active_execution_resource = 3;
+        return v;
+    }));
+    HPX_TEST_EQ(g_active_execution_resource, 1);
+
+    co_return first + second;
+}
+
+void test_first_await_elision()
+{
+    g_active_execution_resource = 0;
+    int received = 0;
+    auto op = ex::connect(task_awaiting_inline_sender_first(),
+        resource_scheduler_receiver{{&received}});
+    ex::start(op);
+    HPX_TEST_EQ(received, 21);
+}
+
 int hpx_main()
 {
     test_basic_task();
@@ -1481,6 +1618,8 @@ int hpx_main()
     test_inline_scheduler_no_hop();
     test_affinity_without_completion_scheduler();
     test_await_lvalue_inline_sender();
+    test_await_sender_with_completions_from_env();
+    test_first_await_elision();
 
     return hpx::local::finalize();
 }
