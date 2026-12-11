@@ -938,17 +938,17 @@ namespace hpx::supervision {
     /// resolved, \c dispatch_outcome answers a *consumer-side* question:
     /// is it safe to schedule/route work to this target right now?
     HPX_CXX_EXPORT enum class dispatch_outcome : std::uint8_t {
-        /// The target has not latched a terminal event for the queried
-        /// epoch; dispatch may proceed.
+        /// The target has neither latched a terminal event for the queried
+        /// epoch nor moved on to a newer one; dispatch may proceed.
         admitted,
         /// The target has already latched a terminal event (\c completed or
-        /// \c failed) for the queried epoch, as observed by the *local*
-        /// supervision manager; dispatch was refused. This is final relative to
-        /// this locality's latch state - not a stale read - so callers on the
-        /// locality that owns \a target should not retry against this
-        /// target/epoch. It says nothing about localities other than the one
-        /// hosting \a target's supervision manager (see \c check_admission's
-        /// note on locality scope).
+        /// \c failed) for the queried epoch, or has moved on to a newer epoch,
+        /// as observed by the *local* supervision manager; dispatch was
+        /// refused. This is final relative to this locality's latch state -
+        /// not a stale read - so callers on the locality that owns \a target
+        /// should not retry against this target/epoch. It says nothing about
+        /// localities other than the one hosting \a target's supervision
+        /// manager (see \c check_admission's note on locality scope).
         rejected_fenced,
         // queued is intentionally not implemented in v1. Admitting it would
         // require a pending-dispatch buffer together with a re-delivery
@@ -959,20 +959,33 @@ namespace hpx::supervision {
     /// \brief Check whether \a target currently admits new dispatch under
     ///        \a epoch.
     ///
-    /// Queries the local supervision manager's terminal-latch state for
-    /// \a target within \a epoch, i.e. the same state maintained by
-    /// \a publish_event() and consulted by \a await_terminal(). Does not
-    /// publish, mutate state, or notify observers.
+    /// Queries the local supervision manager's lifecycle state for \a target,
+    /// i.e. the same state maintained by \a publish_event() and consulted by
+    /// \a await_terminal(), and compares \a epoch against \a target's current
+    /// epoch. Dispatch is refused under an epoch \a target has moved on from,
+    /// whether or not that epoch latched a terminal event, and under the
+    /// current epoch once \a target latched a terminal event in it. This
+    /// matches \a publish_event(), which rejects a publication for an older
+    /// epoch as stale. Does not publish, mutate state, or notify observers.
     ///
     /// \param target [in] The actor (or component) to check. Must be local
     ///               to the calling locality.
-    /// \param epoch  [in] The epoch dispatch would occur under.
+    /// \param epoch  [in] The epoch dispatch would occur under, normally
+    ///               \a target's current epoch as reported by
+    ///               \c query_state(target), or, for a peer locality, the
+    ///               join epoch last observed for it. The default of \c 0
+    ///               only makes sense for a target that never left epoch 0:
+    ///               once \a target has moved on to a newer epoch, as any
+    ///               locality has once its \c hpx::supervision::init() has
+    ///               completed, epoch 0 is rejected as an outdated epoch.
     ///
     /// \returns      \c dispatch_outcome::rejected_fenced if \a target has
     ///               already latched a terminal event (\c completed or
-    ///               \c failed) under \a epoch, \c dispatch_outcome::admitted
-    ///               otherwise (including when \a target is unknown locally or
-    ///               invalid).
+    ///               \c failed) under \a epoch, or if \a epoch is older than
+    ///               \a target's current epoch, \c dispatch_outcome::admitted
+    ///               otherwise (including when \a epoch is newer than
+    ///               \a target's current epoch, or when \a target is unknown
+    ///               locally or invalid).
     ///
     /// \note         This is a pure local read of already-resident latch
     ///               state, not a query that can fail the way a remote
