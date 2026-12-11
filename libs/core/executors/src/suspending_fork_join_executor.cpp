@@ -218,7 +218,10 @@ namespace hpx::execution::experimental::detail {
 
                 // Some worker threads were created: they use the slots, so
                 // the data is never started again (which would replace them).
+                // No region may start on them: stopped_ is set before
+                // started_ is published, and the threads are stopped below.
                 error = std::current_exception();
+                stopped_.store(true, std::memory_order_relaxed);
             }
             started_.store(true, std::memory_order_release);
         }
@@ -228,7 +231,7 @@ namespace hpx::execution::experimental::detail {
         // invalid_status.
         if (error)
         {
-            stop_workers();
+            drain_workers();
             std::rethrow_exception(HPX_MOVE(error));
         }
         return true;
@@ -261,6 +264,20 @@ namespace hpx::execution::experimental::detail {
                 "the PU mask has to name PUs of the pool only, PU mask: {}, "
                 "PUs of the pool in the mask: {}",
                 pu_mask_, num_threads_);
+        }
+
+        // each worker thread is bound to the worker of its slot through a
+        // schedule hint, which holds a signed 16 bit worker index
+        if (slot_workers.back() >
+            static_cast<std::size_t>(
+                (std::numeric_limits<std::int16_t>::max)()))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "suspending_fork_join_shared_data::init_threads",
+                "the worker threads of a suspending_fork_join_executor are "
+                "bound through schedule hints, which can't name the pool's "
+                "worker {}",
+                slot_workers.back());
         }
 
         // The worker threads of the pool whose PUs are in the mask, by
@@ -374,11 +391,16 @@ namespace hpx::execution::experimental::detail {
 
     void suspending_fork_join_shared_data::stop_workers() noexcept
     {
-        if (stopped_.exchange(true, std::memory_order_acq_rel))
+        if (!stopped_.exchange(true, std::memory_order_acq_rel))
         {
-            return;
+            drain_workers();
         }
+    }
 
+    // Let the running regions finish and stop the worker threads, once
+    // stopped_ was set (by the caller).
+    void suspending_fork_join_shared_data::drain_workers() noexcept
+    {
         if (!slots_)
         {
             return;
@@ -614,35 +636,56 @@ namespace hpx::execution::experimental::detail {
         // region::slot), no list is kept; the bits of each word too, so
         // nothing is allocated
         HPX_ASSERT(start < num_threads_ && count <= num_threads_);
-        for (std::size_t w = 0; w != num_masks_; ++w)
-        {
-            std::uint64_t const bits = range_bits(w, start, count);
-            if (bits == 0)
-            {
-                continue;
-            }
 
-            std::atomic<std::uint64_t>& mask = free_masks_[w].data_;
-            std::uint64_t current = mask.load(std::memory_order_relaxed);
-            do
+        // Claims the words one after the other: a slot that another claim
+        // holds only until it gives its words back (it failed on a later
+        // word) looks taken for a moment, so a failed claim is tried again a
+        // few times before the slots count as used by a running region.
+        auto const claim_words = [&]() noexcept {
+            for (std::size_t w = 0; w != num_masks_; ++w)
             {
-                if ((current & bits) != bits)
+                std::uint64_t const bits = range_bits(w, start, count);
+                if (bits == 0)
                 {
-                    // give back what was claimed already
-                    for (std::size_t claimed = 0; claimed != w; ++claimed)
-                    {
-                        std::uint64_t const back =
-                            range_bits(claimed, start, count);
-                        if (back != 0)
-                        {
-                            free_masks_[claimed].data_.fetch_or(
-                                back, std::memory_order_release);
-                        }
-                    }
-                    return false;
+                    continue;
                 }
-            } while (!mask.compare_exchange_weak(current, current & ~bits,
-                std::memory_order_acq_rel, std::memory_order_relaxed));
+
+                std::atomic<std::uint64_t>& mask = free_masks_[w].data_;
+                std::uint64_t current = mask.load(std::memory_order_relaxed);
+                do
+                {
+                    if ((current & bits) != bits)
+                    {
+                        // give back what was claimed already
+                        for (std::size_t claimed = 0; claimed != w; ++claimed)
+                        {
+                            std::uint64_t const back =
+                                range_bits(claimed, start, count);
+                            if (back != 0)
+                            {
+                                free_masks_[claimed].data_.fetch_or(
+                                    back, std::memory_order_release);
+                            }
+                        }
+                        return false;
+                    }
+                } while (!mask.compare_exchange_weak(current, current & ~bits,
+                    std::memory_order_acq_rel, std::memory_order_relaxed));
+            }
+            return true;
+        };
+
+        for (std::size_t attempt = 0; !claim_words(); ++attempt)
+        {
+            if (attempt == claim_attempts || num_masks_ == 1)
+            {
+                // a single word is claimed at once: nothing to wait for
+                return false;
+            }
+            for (std::size_t k = 0; k != (std::size_t(16) << attempt); ++k)
+            {
+                HPX_SMT_PAUSE;
+            }
         }
 
         r.num_shares = count;
@@ -1077,8 +1120,8 @@ namespace hpx::execution::experimental::detail {
         std::size_t const n = r.shares();
         std::size_t const size = r.size;
         queues_[r.slot(share)].data_.reset(
-            static_cast<std::uint32_t>((share * size) / n),
-            static_cast<std::uint32_t>(((share + 1) * size) / n));
+            static_cast<std::uint32_t>(share_begin(share, size, n)),
+            static_cast<std::uint32_t>(share_begin(share + 1, size, n)));
     }
 
     // Revoke the dynamic offers of a region to the worker threads at the

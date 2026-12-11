@@ -49,6 +49,15 @@ namespace hpx::execution::experimental {
 
     namespace detail {
 
+        // The first index of the given share of size indices split into n
+        // shares: (share * size) / n, without overflowing size_t.
+        HPX_CXX_CORE_EXPORT constexpr std::size_t share_begin(
+            std::size_t const share, std::size_t const size,
+            std::size_t const n) noexcept
+        {
+            return share * (size / n) + (share * (size % n)) / n;
+        }
+
         // The state shared by all copies of an executor and by its worker
         // threads: the PU mask, if one was given, and the worker threads. It
         // is created by the constructor that takes a PU mask, or on first
@@ -277,8 +286,8 @@ namespace hpx::execution::experimental {
                         Body share_body(body);
                         std::size_t const size = r.size;
                         std::size_t const n = r.shares();
-                        share_body(
-                            (index * size) / n, ((index + 1) * size) / n);
+                        share_body(share_begin(index, size, n),
+                            share_begin(index + 1, size, n));
                     },
                     [&](std::exception_ptr&& ep) {
                         r.store_exception(HPX_MOVE(ep));
@@ -343,6 +352,7 @@ namespace hpx::execution::experimental {
             // stop while the worker threads are suspended. Running regions
             // finish first.
             void stop_workers() noexcept;
+            void drain_workers() noexcept;
 
             // Stop the worker threads of the given shared data when the
             // runtime starts to shut down, if it still exists then.
@@ -503,6 +513,10 @@ namespace hpx::execution::experimental {
             bool claim_any(region& r, std::size_t start, std::size_t count,
                 std::uint32_t caller);
             void release(region const& r) noexcept;
+
+            // how often claim_range tries again after a failed claim on more
+            // than one word of free_masks_
+            static constexpr std::size_t claim_attempts = 6;
             std::uint64_t range_bits(std::size_t w, std::size_t start,
                 std::size_t count) const noexcept;
 
@@ -589,7 +603,9 @@ namespace hpx::execution::experimental {
     /// Otherwise it suspends until the region has finished. Regions on
     /// different PUs may run at the same time, scheduled from different
     /// threads; scheduling a region on PUs that run another region (or the
-    /// one it is scheduled from) throws bad_request.
+    /// one it is scheduled from) throws bad_request. A region on a single PU
+    /// runs on the calling thread and claims no PU, so it never throws for
+    /// that.
     /// shared_suspending_fork_join_executor runs a region on any free PUs
     /// instead, as many as it asks for, and through a parallel_executor if
     /// fewer are free.
@@ -1142,9 +1158,10 @@ namespace hpx::execution::experimental {
         // on this executor, for the number of its PUs
         // (hpx.task_size_chunk_size.suspending_fork_join, for the shared
         // executor too), or the defaults. A shared executor whose shared
-        // instance has fewer free slots than its loops need runs them
-        // through the parallel_executor, and answers with that one's values
-        // then.
+        // instance has fewer free slots than a region on all its PUs needs
+        // answers with the parallel_executor's values: an estimate, as a
+        // smaller region may still find enough free slots and run on the
+        // shared instance.
         [[nodiscard]] experimental::chunking_costs query(
             experimental::get_chunking_costs_t) const noexcept
         {
