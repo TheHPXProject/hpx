@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <concepts>
 #include <cstddef>
@@ -65,45 +66,110 @@ namespace hpx::execution::experimental {
 
             // One parallel region. It lives on the stack of the thread that
             // runs it, and its slots refer to it while it runs (see
-            // slot_state).
-            struct region
+            // slot_state). Its address is a slot word: the low four bits are
+            // free for the other words.
+            struct alignas(16) region
             {
                 region_function_type* function = nullptr;
                 void* body = nullptr;
                 std::size_t size = 0;
 
-                // the slots of the shares, the share of the calling thread
-                // (or none), and whether the indices are taken from queues
+                // The slots of the shares (see slot): num_shares of them
+                // from first_slot on, wrapping around at num_slots (a region
+                // claimed by claim_range), or those in slots (claim_any).
+                // The share of the calling thread (or none), and whether the
+                // indices are taken from queues.
+                std::size_t num_shares = 0;
+                std::uint32_t first_slot = 0;
+                std::uint32_t num_slots = 0;
                 hpx::detail::small_vector<std::uint32_t, 64> slots;
                 std::size_t caller_share = static_cast<std::size_t>(-1);
                 bool dynamic = false;
 
-                // What is left of the region: with dynamic scheduling the
-                // indices that were not taken yet or are still running,
-                // otherwise the shares of the worker threads that still have
-                // to run. The region is done once this is 0.
-                std::atomic<std::size_t> remaining = 0;
+                // what is left of the region: remaining with static
+                // scheduling, the ticket of its leader slot with dynamic
+                // scheduling (see slot_state::ticket)
+                std::atomic<std::uint64_t>* counter = nullptr;
+
+                // The fields above are only read while the region runs, by
+                // all of its threads, and the one below is changed by all of
+                // them: it gets a cache line of its own, so that the reads
+                // don't wait for the changes. (The region lives on the
+                // stack: it is padded, not aligned to cache lines.)
+                char remaining_padding[threads::get_cache_line_size()];
+
+                // What is left of a region: this word with static
+                // scheduling, the ticket of the leader slot with dynamic
+                // scheduling (see slot_state::ticket, which holds the readers
+                // and an epoch as well). Its count (count_mask): with static
+                // scheduling the child subtrees of the calling thread in the
+                // offer tree that have not finished yet (see finish_subtree),
+                // with dynamic scheduling the indices that were not taken yet
+                // or are still running, and the worker threads that take part
+                // and are not done with the region yet. The region is done
+                // once the count is 0. Its caller_parked_bit: set by the
+                // calling thread before it suspends on caller_cv. The thread
+                // that brings the count to 0 sees in the same atomic change
+                // whether it has to wake the calling thread, and doesn't
+                // touch the region otherwise. Its readers (readers_mask,
+                // dynamic scheduling only): the worker threads that read the
+                // region to offer it on (see worker_main). They don't keep
+                // the region from being done, but the calling thread doesn't
+                // leave it before they are gone, and none starts reading once
+                // the count is 0.
+                std::atomic<std::uint64_t> remaining = 0;
+
+                static constexpr std::uint64_t count_mask =
+                    (std::uint64_t(1) << 34) - 1;
+                static constexpr unsigned readers_shift = 34;
+                static constexpr std::uint64_t readers_mask =
+                    (std::uint64_t(1) << 20) - 1;
+                static constexpr std::uint64_t reader_one = std::uint64_t(1)
+                    << readers_shift;
+                static constexpr unsigned epoch_shift = 54;
+                static constexpr std::uint64_t epoch_mask =
+                    (std::uint64_t(1) << 9) - 1;
+                static constexpr std::uint64_t caller_parked_bit =
+                    std::uint64_t(1) << 63;
+
+                char remaining_end_padding[threads::get_cache_line_size()];
 
                 hpx::spinlock exception_mtx;
                 std::exception_ptr exception;
 
                 // The calling thread suspends on this condition variable
-                // when it waits for the worker threads to finish the region.
+                // when it waits for the worker threads to finish the region,
+                // until caller_notified is set (with caller_mtx held). The
+                // thread that woke it sets caller_released once it doesn't
+                // use the region anymore.
                 hpx::spinlock caller_mtx;
                 hpx::lcos::local::detail::condition_variable caller_cv;
-                std::atomic<bool> caller_parked = false;
+                bool caller_notified = false;
+                std::atomic<bool> caller_released = false;
 
                 std::size_t shares() const noexcept
                 {
-                    return slots.size();
+                    return num_shares;
+                }
+
+                // the slot of the given share
+                std::uint32_t slot(std::size_t const share) const noexcept
+                {
+                    if (slots.empty())
+                    {
+                        std::size_t const s = first_slot + share;
+                        return static_cast<std::uint32_t>(
+                            s >= num_slots ? s - num_slots : s);
+                    }
+                    return slots[share];
                 }
 
                 // the number of shares that run on worker threads
                 std::size_t workers() const noexcept
                 {
                     return caller_share == static_cast<std::size_t>(-1) ?
-                        slots.size() :
-                        slots.size() - 1;
+                        num_shares :
+                        num_shares - 1;
                 }
 
                 void store_exception(std::exception_ptr&& ep) noexcept
@@ -151,7 +217,19 @@ namespace hpx::execution::experimental {
                 std::size_t const needed =
                     count == 0 || count > num_threads_ ? num_threads_ : count;
                 return !stopped_.load(std::memory_order_relaxed) &&
-                    free_slots_.load(std::memory_order_relaxed) >= needed;
+                    free_slot_count() >= needed;
+            }
+
+            // the number of free slots, a snapshot (see free_masks_)
+            std::size_t free_slot_count() const noexcept
+            {
+                std::size_t count = 0;
+                for (std::size_t w = 0; w != num_masks_; ++w)
+                {
+                    count += static_cast<std::size_t>(std::popcount(
+                        free_masks_[w].data_.load(std::memory_order_relaxed)));
+                }
+                return count;
             }
 
             // Run one parallel region of size indices on count slots,
@@ -239,7 +317,7 @@ namespace hpx::execution::experimental {
                 hpx::optional<std::pair<std::uint32_t, std::uint32_t>> chunk;
 
                 // process the own items first
-                queue_type& local_queue = queues_[r.slots[index]].data_;
+                queue_type& local_queue = queues_[r.slot(index)].data_;
                 while ((chunk = local_queue.pop_left_chunk(divisor)))
                 {
                     done += chunk->second - chunk->first;
@@ -251,7 +329,7 @@ namespace hpx::execution::experimental {
                 for (std::size_t offset = 1; offset != n; ++offset)
                 {
                     queue_type& queue =
-                        queues_[r.slots[(index + offset) % n]].data_;
+                        queues_[r.slot((index + offset) % n)].data_;
                     while ((chunk = queue.pop_right_chunk(divisor)))
                     {
                         done += chunk->second - chunk->first;
@@ -307,31 +385,75 @@ namespace hpx::execution::experimental {
             std::vector<hpx::util::cache_aligned_data<queue_type>> queues_;
 
             // The state of a slot (one per PU) and where its worker thread
-            // suspends while it waits for a region. The word of a slot is
-            // free_word if no region holds it, reserved_word while a region
-            // claims it or the calling thread runs its share, the address of
-            // the region once that is offered to the worker thread, that
-            // address + 1 once the worker thread took part (until it left
-            // the region again), and stop_word once the worker thread is
-            // asked to exit. Each slot has its own place to suspend, so that
-            // the suspended worker threads are woken in a tree (see
-            // wake_workers) instead of all by the calling thread.
+            // suspends while it waits for a region. A region owns the slots
+            // it claimed in free_masks_. The word of a slot is free_word
+            // before its first region and stop_word once the worker thread
+            // is asked to exit. With static scheduling it is the address of
+            // the region once that is offered to the worker thread, and
+            // reserved_word once the worker thread is done with it. With
+            // dynamic scheduling it is the offer word of the region (see
+            // dynamic_word): the leader slot of the region and its epoch.
+            // That word stays until the next region is offered, and a
+            // worker thread that sees it after the region ended finds the
+            // epoch of the leader slot changed or its count at 0 (see
+            // slot_state::ticket), and doesn't touch the region. Each slot
+            // has its own place to suspend, so that the suspended worker
+            // threads are woken in a tree (see offer_workers) instead of all
+            // by the calling thread.
             struct slot_state
             {
                 std::atomic<std::uintptr_t> word = 0;
 
-                // the index of the share of the slot in its region, written
-                // before the region is offered
-                std::size_t share = 0;
+                // The index of the share of the slot in its region, written
+                // before the region is offered (with dynamic scheduling, a
+                // worker thread may read it after the region ended, while
+                // the next region writes it: it checks it against the region
+                // once it is counted in it, see worker_main)
+                std::atomic<std::uint32_t> share = 0;
 
                 hpx::spinlock mtx;
                 hpx::lcos::local::detail::condition_variable cv;
                 std::atomic<bool> parked = false;
+
+                // With static scheduling, the shares of the subtree of the
+                // slot in the offer tree (see offer_workers) that have not
+                // finished yet: its own and one for each child subtree.
+                // Written before the region is offered. It has a cache line
+                // of its own: the worker threads of the child slots change
+                // it while the worker thread of the slot may spin on word.
+                char pending_padding[threads::get_cache_line_size()];
+                std::atomic<std::uint32_t> pending = 0;
+
+                // With dynamic scheduling, what is left of the region that
+                // this slot leads (the slot of its first worker thread, see
+                // region::remaining for the fields), and its epoch, which
+                // counts the regions the slot led. The worker threads count
+                // themselves in it (see enter_dynamic_region) only if the
+                // epoch is the one of the offer they saw and the count is
+                // not 0 yet, and only then read current, the region. It is
+                // in the executor: a worker thread that comes too late
+                // doesn't touch the region, which the calling thread may
+                // have left already. Its own cache line, as all worker
+                // threads of the region change it.
+                char ticket_padding[threads::get_cache_line_size()];
+                std::atomic<std::uint64_t> ticket = 0;
+                std::atomic<region*> current = nullptr;
+
+                // The full epoch of the region this slot leads (the ticket
+                // holds its low bits): a worker thread checks it against the
+                // offer word before it reads the region (see worker_main).
+                std::atomic<std::uint64_t> epoch = 0;
             };
             std::unique_ptr<hpx::util::cache_aligned_data<slot_state>[]> slots_;
 
-            // the number of free slots
-            std::atomic<std::size_t> free_slots_ = 0;
+            // The free slots, one bit per slot, 64 slots per word: a region
+            // claims its slots here with one atomic change per word, not
+            // one per slot. A slot without a worker thread is never free.
+            static constexpr std::size_t slots_per_mask = 64;
+            std::unique_ptr<
+                hpx::util::cache_aligned_data<std::atomic<std::uint64_t>>[]>
+                free_masks_;
+            std::size_t num_masks_ = 0;
 
             // set once the worker threads were asked to stop
             std::atomic<bool> stopped_ = false;
@@ -341,14 +463,33 @@ namespace hpx::execution::experimental {
 
         private:
             static constexpr std::uintptr_t free_word = 0;
-            static constexpr std::uintptr_t joined_bit = 1;
             static constexpr std::uintptr_t reserved_word = 2;
             static constexpr std::uintptr_t stop_word = 4;
+
+            // The offer word of a region with dynamic scheduling: the tag
+            // bit (an address of a region has it clear), the leader slot
+            // in 20 bits, and the low 40 bits of the epoch of the region.
+            static constexpr std::uintptr_t dynamic_tag = 8;
+            static constexpr unsigned leader_shift = 4;
+            static constexpr std::uintptr_t leader_mask = (1u << 20) - 1;
+            static constexpr unsigned word_epoch_shift = 24;
+            static constexpr std::uint64_t word_epoch_mask =
+                (std::uint64_t(1) << 40) - 1;
+            static_assert(sizeof(std::uintptr_t) == sizeof(std::uint64_t),
+                "the offer word of a region holds 64 bits");
+            static std::uintptr_t dynamic_word(
+                std::uint32_t const leader, std::uint64_t const epoch) noexcept
+            {
+                return (static_cast<std::uintptr_t>(epoch & word_epoch_mask)
+                           << word_epoch_shift) |
+                    (static_cast<std::uintptr_t>(leader) << leader_shift) |
+                    dynamic_tag;
+            }
             static constexpr std::uint32_t no_slot =
                 static_cast<std::uint32_t>(-1);
 
             // The width of the tree in which the worker threads are woken
-            // (see wake_workers). Waking k suspended worker threads takes
+            // (see offer_workers). Waking k suspended worker threads takes
             // about L + k n, with L the time until a woken thread runs and n
             // the cost of one more notification for the waking thread, so
             // waking N of them in a tree of width k takes about
@@ -367,9 +508,18 @@ namespace hpx::execution::experimental {
             // on one of the PUs of this executor
             std::uint32_t caller_slot() const noexcept;
 
-            // claim a free slot for a region (see slot_state)
-            bool claim(std::uint32_t slot) noexcept;
-            void release(std::uint32_t slot) noexcept;
+            // Claim the slots of a region in free_masks_ and fill in its
+            // slots and caller_share: claim_range the count slots from slot
+            // start on (wrapping around), all of them or none; claim_any
+            // the slot of the calling thread first, if it is free, and then
+            // any free slots from slot start on. Both return false, and
+            // claim nothing, if they can't claim count slots. release frees
+            // the slots of a region again.
+            bool claim_range(region& r, std::size_t start, std::size_t count,
+                std::uint32_t caller) noexcept;
+            bool claim_any(region& r, std::size_t start, std::size_t count,
+                std::uint32_t caller) noexcept;
+            void release(region const& r) noexcept;
 
             // the slot of the worker thread at the given place among the
             // worker threads of a region, in the order of their shares
@@ -382,10 +532,15 @@ namespace hpx::execution::experimental {
                 region const& r, std::size_t share) noexcept;
 
             void wake(std::uint32_t slot) noexcept;
-            void wake_workers(region const& r, std::size_t first) noexcept;
+            void offer_workers(region const& r, std::size_t first) noexcept;
+            void offer_dynamic(region& r) noexcept;
+            void offer_dynamic_to(region const& r, std::size_t first,
+                std::uintptr_t word) noexcept;
             bool wait_for_word(
                 std::uint32_t slot, std::uintptr_t& seen) noexcept;
-            void finish_share(region& r, std::size_t done) noexcept;
+            void finish_share(region& r, std::uint64_t amount) noexcept;
+            void finish_subtree(region& r, std::size_t place) noexcept;
+            bool items_left(region const& r, std::size_t share) const noexcept;
             void wait_for_workers(region& r) noexcept;
 
             void init_threads(char const* annotation);

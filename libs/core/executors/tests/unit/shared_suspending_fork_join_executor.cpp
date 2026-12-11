@@ -20,7 +20,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -389,7 +388,6 @@ template <typename Executor>
 void test_cores(Executor const& exec)
 {
     std::size_t const num_threads = hpx::get_num_worker_threads();
-    HPX_TEST_LTE(num_threads, std::size_t(64));
 
     std::vector<std::size_t> indices(1000);
     std::iota(indices.begin(), indices.end(), std::size_t(0));
@@ -409,7 +407,7 @@ void test_cores(Executor const& exec)
                 num_cores);
 
             std::vector<std::atomic<int>> visited(indices.size());
-            std::atomic<std::uint64_t> workers{0};
+            std::vector<std::atomic<bool>> used(num_threads);
             auto const caller = hpx::threads::get_self_id();
             hpx::parallel::execution::bulk_sync_execute(
                 e,
@@ -417,8 +415,7 @@ void test_cores(Executor const& exec)
                     ++visited[i];
                     if (hpx::threads::get_self_id() != caller)
                     {
-                        workers |= std::uint64_t(1)
-                            << hpx::get_worker_thread_num();
+                        used[hpx::get_worker_thread_num()] = true;
                     }
                 },
                 indices);
@@ -428,17 +425,17 @@ void test_cores(Executor const& exec)
                 HPX_TEST_EQ(v.load(), 1);
             }
 
-            std::uint64_t const used = workers.load();
-            HPX_TEST_LTE(
-                static_cast<std::size_t>(std::popcount(used)), num_cores);
+            std::size_t num_used = 0;
             for (std::size_t w = 0; w != num_threads; ++w)
             {
-                if (used & (std::uint64_t(1) << w))
+                if (used[w].load())
                 {
+                    ++num_used;
                     HPX_TEST_LT((w + num_threads - first_core) % num_threads,
                         num_cores);
                 }
             }
+            HPX_TEST_LTE(num_used, num_cores);
         }
     }
 }
