@@ -427,7 +427,7 @@ namespace hpx::execution::experimental::detail {
         // wake them, they see it and exit.
         for (std::size_t slot = 0; slot != num_threads_; ++slot)
         {
-            std::atomic<std::uintptr_t>& word = slots_[slot].data_.word;
+            std::atomic<offer_word>& word = slots_[slot].data_.word;
             if (word.load(std::memory_order_relaxed) != stop_word)
             {
                 word.store(stop_word, std::memory_order_seq_cst);
@@ -815,7 +815,8 @@ namespace hpx::execution::experimental::detail {
     void suspending_fork_join_shared_data::offer_workers(
         region const& r, std::size_t const first) noexcept
     {
-        auto const word = reinterpret_cast<std::uintptr_t>(&r);
+        auto const word =
+            static_cast<offer_word>(reinterpret_cast<std::uintptr_t>(&r));
         std::size_t const workers = r.workers();
         std::size_t const last = (std::min) (first + wake_tree_width, workers);
         for (std::size_t place = first; place < last; ++place)
@@ -875,7 +876,7 @@ namespace hpx::execution::experimental::detail {
             std::memory_order_release);
         r.counter = &ls.ticket;
 
-        std::uintptr_t const word = dynamic_word(leader, epoch);
+        offer_word const word = dynamic_word(leader, epoch);
         offer_dynamic_to(r, 0, word);
 
         std::atomic_thread_fence(std::memory_order_seq_cst);
@@ -890,7 +891,7 @@ namespace hpx::execution::experimental::detail {
     // places first to first + wake_tree_width - 1: their shares, then the
     // offer word.
     void suspending_fork_join_shared_data::offer_dynamic_to(region const& r,
-        std::size_t const first, std::uintptr_t const word) noexcept
+        std::size_t const first, offer_word const word) noexcept
     {
         std::size_t const last =
             (std::min) (first + wake_tree_width, r.workers());
@@ -944,7 +945,7 @@ namespace hpx::execution::experimental::detail {
     // Wait until the word of a slot differs from seen, and store the new one
     // in seen. Returns false if the runtime aborted the waiting thread.
     bool suspending_fork_join_shared_data::wait_for_word(
-        std::uint32_t const slot, std::uintptr_t& seen) noexcept
+        std::uint32_t const slot, offer_word& seen) noexcept
     {
         slot_state& s = slots_[slot].data_;
 
@@ -954,7 +955,7 @@ namespace hpx::execution::experimental::detail {
             give_way const other_work;
             for (std::uint64_t k = 0; k != spin_rounds_; ++k)
             {
-                if (std::uintptr_t const word =
+                if (offer_word const word =
                         s.word.load(std::memory_order_acquire);
                     word != seen)
                 {
@@ -976,7 +977,7 @@ namespace hpx::execution::experimental::detail {
         s.parked.store(true, std::memory_order_seq_cst);
 
         bool aborted = false;
-        std::uintptr_t word = 0;
+        offer_word word = 0;
         while ((word = s.word.load(std::memory_order_seq_cst)) == seen)
         {
             hpx::error_code ec(hpx::throwmode::lightweight);
@@ -1211,7 +1212,7 @@ namespace hpx::execution::experimental::detail {
 
         // A word seen by a failed attempt to join a region is handled
         // without waiting for it to change.
-        std::uintptr_t seen = free_word;
+        offer_word seen = free_word;
         bool unhandled = false;
         while ((std::exchange(unhandled, false) ||
                    wait_for_word(this_slot, seen)) &&
@@ -1230,7 +1231,8 @@ namespace hpx::execution::experimental::detail {
                 // pass the offer and the wake-up on, run the share, and
                 // leave the slot before the subtree of the slot finishes, as
                 // the calling thread may offer the slot the next region then.
-                region& r = *reinterpret_cast<region*>(seen);
+                region& r = *reinterpret_cast<region*>(
+                    static_cast<std::uintptr_t>(seen));
                 std::size_t const share =
                     s.share.load(std::memory_order_relaxed);
                 std::size_t const place = worker_place(r, share);
@@ -1257,10 +1259,9 @@ namespace hpx::execution::experimental::detail {
             // offer it on in turn). This thread then takes part, if the
             // region still runs; a thread without children does so in the
             // same atomic change that ends its reading.
-            slot_state& ls =
-                slots_[static_cast<std::uint32_t>(seen >> leader_shift) &
-                    leader_mask]
-                    .data_;
+            slot_state& ls = slots_[static_cast<std::size_t>(
+                                        (seen >> leader_shift) & leader_mask)]
+                                 .data_;
             std::uint64_t const word_epoch =
                 static_cast<std::uint64_t>(seen >> word_epoch_shift) &
                 word_epoch_mask;

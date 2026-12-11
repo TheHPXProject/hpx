@@ -384,6 +384,12 @@ namespace hpx::execution::experimental {
             // the queues for dynamic scheduling, one per slot
             std::vector<hpx::util::cache_aligned_data<queue_type>> queues_;
 
+            // The word offering a region to a slot: the address of the
+            // region, its offer word with dynamic scheduling (see
+            // dynamic_word) or one of the words below. It has 64 bits on
+            // every platform, as the offer word holds 40 bits of the epoch.
+            using offer_word = std::uint64_t;
+
             // The state of a slot (one per PU) and where its worker thread
             // suspends while it waits for a region. A region owns the slots
             // it claimed in free_masks_. The word of a slot is free_word
@@ -402,7 +408,7 @@ namespace hpx::execution::experimental {
             // by the calling thread.
             struct slot_state
             {
-                std::atomic<std::uintptr_t> word = 0;
+                std::atomic<offer_word> word = 0;
 
                 // The index of the share of the slot in its region, written
                 // before the region is offered (with dynamic scheduling, a
@@ -462,27 +468,27 @@ namespace hpx::execution::experimental {
             std::atomic<std::size_t> alive_ = 0;
 
         private:
-            static constexpr std::uintptr_t free_word = 0;
-            static constexpr std::uintptr_t reserved_word = 2;
-            static constexpr std::uintptr_t stop_word = 4;
+            static constexpr offer_word free_word = 0;
+            static constexpr offer_word reserved_word = 2;
+            static constexpr offer_word stop_word = 4;
 
             // The offer word of a region with dynamic scheduling: the tag
             // bit (an address of a region has it clear), the leader slot
             // in 20 bits, and the low 40 bits of the epoch of the region.
-            static constexpr std::uintptr_t dynamic_tag = 8;
+            static constexpr offer_word dynamic_tag = 8;
             static constexpr unsigned leader_shift = 4;
-            static constexpr std::uintptr_t leader_mask = (1u << 20) - 1;
+            static constexpr offer_word leader_mask = (1u << 20) - 1;
             static constexpr unsigned word_epoch_shift = 24;
             static constexpr std::uint64_t word_epoch_mask =
                 (std::uint64_t(1) << 40) - 1;
-            static_assert(sizeof(std::uintptr_t) == sizeof(std::uint64_t),
-                "the offer word of a region holds 64 bits");
-            static std::uintptr_t dynamic_word(
+            static_assert(sizeof(std::uintptr_t) <= sizeof(offer_word),
+                "the offer word of a region holds its address");
+            static offer_word dynamic_word(
                 std::uint32_t const leader, std::uint64_t const epoch) noexcept
             {
-                return (static_cast<std::uintptr_t>(epoch & word_epoch_mask)
+                return (static_cast<offer_word>(epoch & word_epoch_mask)
                            << word_epoch_shift) |
-                    (static_cast<std::uintptr_t>(leader) << leader_shift) |
+                    (static_cast<offer_word>(leader) << leader_shift) |
                     dynamic_tag;
             }
             static constexpr std::uint32_t no_slot =
@@ -534,10 +540,9 @@ namespace hpx::execution::experimental {
             void wake(std::uint32_t slot) noexcept;
             void offer_workers(region const& r, std::size_t first) noexcept;
             void offer_dynamic(region& r) noexcept;
-            void offer_dynamic_to(region const& r, std::size_t first,
-                std::uintptr_t word) noexcept;
-            bool wait_for_word(
-                std::uint32_t slot, std::uintptr_t& seen) noexcept;
+            void offer_dynamic_to(
+                region const& r, std::size_t first, offer_word word) noexcept;
+            bool wait_for_word(std::uint32_t slot, offer_word& seen) noexcept;
             void finish_share(region& r, std::uint64_t amount) noexcept;
             void finish_subtree(region& r, std::size_t place) noexcept;
             bool items_left(region const& r, std::size_t share) const noexcept;
