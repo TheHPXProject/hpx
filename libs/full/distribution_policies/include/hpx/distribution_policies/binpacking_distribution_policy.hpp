@@ -79,7 +79,7 @@ namespace hpx::components {
             std::shared_ptr<std::vector<hpx::id_type> const> localities_;
         };
 
-        template <bool WithCount, typename Component>
+        HPX_CXX_EXPORT template <bool WithCount, typename Component>
         struct create_bulk_helper
         {
             using bulk_locality_result =
