@@ -508,6 +508,37 @@ The ``hpx.tracing`` configuration section
        the next task creation. Only present on Tracy builds
        (``HPX_WITH_TRACY=ON``).
 
+The ``hpx.thread_pool_sampler`` configuration section
+.....................................................
+
+.. code-block:: ini
+
+   [hpx.thread_pool_sampler]
+   enable = ${HPX_THREAD_POOL_SAMPLER_ENABLE:0}
+   interval = ${HPX_THREAD_POOL_SAMPLER_INTERVAL:10000}
+   trace = ${HPX_THREAD_POOL_SAMPLER_TRACE:1}
+
+.. _ini_hpx_thread_pool_sampler:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.thread_pool_sampler.enable``
+     * Start the thread pool sampler when the runtime starts (see
+       :ref:`thread_pool_sampler`). The default is ``0`` (off).
+   * * ``hpx.thread_pool_sampler.interval``
+     * The time between two samples, in microseconds. The default is
+       ``10000`` (10 ms). If the sampler is enabled, the value must be a
+       positive whole number of at most one hour (``3600000000``); for any
+       other value the sampler is not started, a warning is printed to
+       standard error, and the program runs normally.
+   * * ``hpx.thread_pool_sampler.trace``
+     * What the sampler passes to the tracing backend as counters: ``0``
+       nothing, ``1`` the values of each pool (the default), ``2`` also the
+       queue length and idle rate of each worker thread. Only Tracy has been
+       tested.
+
 The ``hpx.cuda`` configuration section
 ......................................
 
