@@ -650,7 +650,7 @@ a given parallel algorithm or execution policy.
         };
     }
 
-* `is_never_blocking_one_way_executor` indicates whether the executor can schedule tasks in a fire-and-forget style without blocking.
+* `is_never_blocking_one_way_executor` indicates whether the executor provides `post`, which runs a task in a fire-and-forget style (no result is returned). Most executors return from `post` as soon as the task is scheduled, but `sequenced_executor` runs the task on the calling thread and `fork_join_executor` runs it as a parallel region and waits for that region, so with these `post` returns only after the task has finished. A task passed to `post` must therefore not wait for something the caller does after `post` returns.
 * `is_one_way_executor` indicates support for one-way execution (tasks can be scheduled but no result is returned).
 * `is_two_way_executor` indicates support for two-way execution (tasks return a result or a future).
 

@@ -162,7 +162,8 @@ namespace hpx::execution {
                 desc, HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...);
         }
 
-        // NonBlockingOneWayExecutor (adapted) interface
+        // NonBlockingOneWayExecutor (adapted) interface: f runs on the
+        // calling thread, so post() returns only after f has finished
         template <typename F, typename... Ts>
         void post(F&& f, Ts&&... ts) const
         {
