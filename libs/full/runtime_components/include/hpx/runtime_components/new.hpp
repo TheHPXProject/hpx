@@ -21,11 +21,13 @@
 
 #include <hpx/runtime_components/create_component_helpers.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 #if defined(DOXYGEN)
 namespace hpx {
