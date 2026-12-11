@@ -7,15 +7,30 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/execution.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/loop.hpp>
 
 #include <cstddef>
+#include <functional>
+#include <iterator>
 #include <type_traits>
 #include <utility>
 
 namespace hpx::parallel::detail {
+
+    // Whether the sequential reduce may add blocks of 4 elements first, so
+    // that the additions don't all wait for each other (as std::reduce in
+    // libstdc++ does). This is done only for a plain + on arithmetic values
+    // that are already of the type of init, so that the result can't change
+    // other than by the order of the additions, which reduce allows.
+    template <typename T, typename Reduce, typename Arg>
+    inline constexpr bool reduce_in_blocks = std::is_arithmetic_v<T> &&
+        std::is_same_v<std::remove_cvref_t<Arg>, T> &&
+        (std::is_same_v<std::decay_t<Reduce>, std::plus<>> ||
+            std::is_same_v<std::decay_t<Reduce>, std::plus<T>> ||
+            std::is_same_v<std::decay_t<Reduce>, hpx::parallel::detail::plus>);
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_reduce_t final
@@ -27,6 +42,19 @@ namespace hpx::parallel::detail {
         static constexpr T invoke_default(
             ExPolicy&&, InIterB first, InIterE last, T init, Reduce&& r)
         {
+            if constexpr (std::random_access_iterator<InIterB> &&
+                std::sized_sentinel_for<InIterE, InIterB> &&
+                reduce_in_blocks<T, Reduce, std::iter_reference_t<InIterB>>)
+            {
+                while (last - first >= 4)
+                {
+                    T v1 = first[0] + first[1];
+                    T v2 = first[2] + first[3];
+                    init = init + (v1 + v2);
+                    first += 4;
+                }
+            }
+
             util::loop_ind<ExPolicy>(
                 first, last, [&init, &r](auto const& v) mutable {
                     init = HPX_INVOKE(r, init, v);
@@ -50,6 +78,33 @@ namespace hpx::parallel::detail {
         static constexpr auto invoke_default(ExPolicy&&, Iter first, Sent last,
             T init, Reduce&& r, Convert&& conv)
         {
+            // conv gets each element the same way as in the loop after this
+            // one: as auto const& bound to *it
+            using element_ref =
+                std::remove_reference_t<std::iter_reference_t<Iter>> const&;
+
+            if constexpr (std::random_access_iterator<Iter> &&
+                std::sized_sentinel_for<Sent, Iter> &&
+                hpx::is_invocable_v<Convert&, element_ref>)
+            {
+                if constexpr (reduce_in_blocks<T, Reduce,
+                                  hpx::util::invoke_result_t<Convert&,
+                                      element_ref>>)
+                {
+                    while (last - first >= 4)
+                    {
+                        element_ref e0 = first[0];
+                        element_ref e1 = first[1];
+                        element_ref e2 = first[2];
+                        element_ref e3 = first[3];
+                        T v1 = HPX_INVOKE(conv, e0) + HPX_INVOKE(conv, e1);
+                        T v2 = HPX_INVOKE(conv, e2) + HPX_INVOKE(conv, e3);
+                        init = init + (v1 + v2);
+                        first += 4;
+                    }
+                }
+            }
+
             util::loop_ind<std::decay_t<ExPolicy>>(
                 first, last, [&init, &r, &conv](auto const& v) mutable {
                     init = HPX_INVOKE(r, init, HPX_INVOKE(conv, v));
@@ -73,6 +128,30 @@ namespace hpx::parallel::detail {
         static constexpr T invoke_default(Iter1 first1, Sent last1,
             Iter2 first2, T init, Reduce&& r, Convert&& conv)
         {
+            if constexpr (std::random_access_iterator<Iter1> &&
+                std::random_access_iterator<Iter2> &&
+                std::sized_sentinel_for<Sent, Iter1> &&
+                hpx::is_invocable_v<Convert&, std::iter_reference_t<Iter1>,
+                    std::iter_reference_t<Iter2>>)
+            {
+                if constexpr (reduce_in_blocks<T, Reduce,
+                                  hpx::util::invoke_result_t<Convert&,
+                                      std::iter_reference_t<Iter1>,
+                                      std::iter_reference_t<Iter2>>>)
+                {
+                    while (last1 - first1 >= 4)
+                    {
+                        T v1 = HPX_INVOKE(conv, first1[0], first2[0]) +
+                            HPX_INVOKE(conv, first1[1], first2[1]);
+                        T v2 = HPX_INVOKE(conv, first1[2], first2[2]) +
+                            HPX_INVOKE(conv, first1[3], first2[3]);
+                        init = init + (v1 + v2);
+                        first1 += 4;
+                        first2 += 4;
+                    }
+                }
+            }
+
             util::loop2<ExPolicy>(first1, last1, first2,
                 [&init, &r, &conv](Iter1 it1, Iter2 it2) mutable {
                     init = HPX_INVOKE(r, init, HPX_INVOKE(conv, *it1, *it2));
