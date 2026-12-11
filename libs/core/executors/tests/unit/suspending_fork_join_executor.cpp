@@ -866,8 +866,10 @@ void test_nested_use()
 
 // A region on the slots [first, first + count) of exec whose index 0 waits
 // until release is set (at most 10 seconds), started from a new thread.
-// Returns once index 0 runs.
-hpx::future<void> hold_slots(suspending_fork_join_executor const& exec,
+// Returns once index 0 runs; the future holds whether index 0 saw release
+// set (false if it timed out). Throws if the region ended before index 0
+// ran.
+hpx::future<bool> hold_slots(suspending_fork_join_executor const& exec,
     std::size_t const first, std::size_t const count,
     std::atomic<bool>& release)
 {
@@ -876,7 +878,8 @@ hpx::future<void> hold_slots(suspending_fork_join_executor const& exec,
         first);
 
     auto started = std::make_shared<std::atomic<bool>>(false);
-    hpx::future<void> f = hpx::async([e, started, &release] {
+    hpx::future<bool> f = hpx::async([e, started, &release] {
+        bool released = false;
         hpx::parallel::execution::bulk_sync_execute(
             e,
             [&](int const i) {
@@ -890,12 +893,21 @@ hpx::future<void> hold_slots(suspending_fork_join_executor const& exec,
                 {
                     hpx::this_thread::yield();
                 }
+                released = release.load();
             },
             std::vector<int>(16));
+        return released;
     });
-    while (!started->load())
+    while (!started->load() && !f.is_ready())
     {
         hpx::this_thread::yield();
+    }
+    if (!started->load())
+    {
+        // the region ended (or threw) before index 0 ran
+        f.get();
+        HPX_THROW_EXCEPTION(hpx::error::assertion_failure, "hold_slots",
+            "the holding region ended before it held its slots");
     }
     return f;
 }
@@ -916,7 +928,7 @@ void test_concurrent_regions(
         hpx::threads::thread_stacksize::small_, schedule);
 
     std::atomic<bool> release{false};
-    hpx::future<void> held = hold_slots(exec, 0, 2, release);
+    hpx::future<bool> held = hold_slots(exec, 0, 2, release);
 
     // the other slots run a region meanwhile
     auto const others = hpx::execution::experimental::with_first_core(
@@ -933,7 +945,7 @@ void test_concurrent_regions(
     HPX_TEST(!release.load());
 
     release = true;
-    held.get();
+    HPX_TEST(held.get());
 }
 
 // A region on slots that run another region throws.
@@ -948,7 +960,7 @@ void test_overlapping_regions()
     suspending_fork_join_executor const exec;
 
     std::atomic<bool> release{false};
-    hpx::future<void> held = hold_slots(exec, 1, 2, release);
+    hpx::future<bool> held = hold_slots(exec, 1, 2, release);
 
     bool caught = false;
     try
@@ -966,7 +978,7 @@ void test_overlapping_regions()
     HPX_TEST(caught);
 
     release = true;
-    held.get();
+    HPX_TEST(held.get());
 
     // the slots were released again
     count1 = 0;
@@ -1157,7 +1169,7 @@ void test_regions_across_slot_words(
 
     // slots 62 to 65 are held, two in each word
     std::atomic<bool> release{false};
-    hpx::future<void> held = hold_slots(exec, 62, 4, release);
+    hpx::future<bool> held = hold_slots(exec, 62, 4, release);
 
     // the slots before them, after them, and all others (wrapping around)
     run_region(0, 62);
@@ -1184,7 +1196,7 @@ void test_regions_across_slot_words(
     HPX_TEST(!release.load());
 
     release = true;
-    held.get();
+    HPX_TEST(held.get());
 
     // all slots are free again
     run_region(60, 8);
@@ -1264,6 +1276,7 @@ void test_spinning_caller_gives_way()
     // it. The share of the calling thread ends at once.
     std::atomic<bool> posted = false;
     std::atomic<bool> started = false;
+    hpx::future<void> task;    // set by the share that posts it
     hpx::execution::parallel_executor const pexec(
         hpx::threads::thread_priority::bound,
         hpx::threads::thread_stacksize::default_,
@@ -1284,7 +1297,7 @@ void test_spinning_caller_gives_way()
                     std::chrono::milliseconds(10))
                 {
                 }
-                hpx::post(pexec, [&] { started = true; });
+                task = hpx::async(pexec, [&] { started = true; });
             }
             while (!started.load() &&
                 std::chrono::steady_clock::now() - start <
@@ -1294,6 +1307,14 @@ void test_spinning_caller_gives_way()
         },
         v);
     HPX_TEST(started.load());
+
+    // the posted thread uses started: wait for it before it goes out of
+    // scope (after the check, which would else always pass)
+    HPX_TEST(task.valid());
+    if (task.valid())
+    {
+        task.get();
+    }
 
     // and the executor still works afterwards
     count1 = 0;

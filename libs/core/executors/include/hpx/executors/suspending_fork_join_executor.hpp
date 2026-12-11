@@ -494,13 +494,17 @@ namespace hpx::execution::experimental {
             // start on (wrapping around), all of them or none; claim_any
             // the slot of the calling thread first, if it is free, and then
             // any free slots from slot start on. Both return false, and
-            // claim nothing, if they can't claim count slots. release frees
-            // the slots of a region again.
+            // claim nothing, if they can't claim count slots; claim_any may
+            // throw (bad_alloc) before it claims anything. release frees
+            // the slots of a region again. range_bits gives the bits in word
+            // w of the count slots from slot start on (wrapping around).
             bool claim_range(region& r, std::size_t start, std::size_t count,
                 std::uint32_t caller) noexcept;
             bool claim_any(region& r, std::size_t start, std::size_t count,
-                std::uint32_t caller) noexcept;
+                std::uint32_t caller);
             void release(region const& r) noexcept;
+            std::uint64_t range_bits(std::size_t w, std::size_t start,
+                std::size_t count) const noexcept;
 
             // the slot of the worker thread at the given place among the
             // worker threads of a region, in the order of their shares

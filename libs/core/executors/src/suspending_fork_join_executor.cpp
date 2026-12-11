@@ -285,12 +285,14 @@ namespace hpx::execution::experimental::detail {
         // thread with another priority that waits there would be stolen by
         // the next idle core, whose own worker thread it would then share
         // that core with.
-        slots_ = std::make_unique<hpx::util::cache_aligned_data<slot_state>[]>(
-            num_threads_);
+        // free_masks_ first: slots_ stays null (no worker thread to stop)
+        // until both exist
         num_masks_ = (num_threads_ + slots_per_mask - 1) / slots_per_mask;
         free_masks_ = std::make_unique<
             hpx::util::cache_aligned_data<std::atomic<std::uint64_t>>[]>(
             num_masks_);
+        slots_ = std::make_unique<hpx::util::cache_aligned_data<slot_state>[]>(
+            num_threads_);
         for (std::size_t slot = 0; slot != num_threads_; ++slot)
         {
             free_masks_[slot / slots_per_mask].data_.fetch_or(
@@ -571,30 +573,51 @@ namespace hpx::execution::experimental::detail {
 
         // the bits of a set of slots, one word per word of free_masks_
         using slot_bits = hpx::detail::small_vector<std::uint64_t, 4>;
+
+        // the bits of the slots [lo, hi) that lie in the word starting at
+        // slot base
+        constexpr std::uint64_t span_bits(std::size_t const base,
+            std::size_t const lo, std::size_t const hi) noexcept
+        {
+            std::size_t const from = lo > base ? lo - base : 0;
+            std::size_t const to = hi - base < 64 ? hi - base : 64;
+            if (hi <= base || from >= to)
+            {
+                return 0;
+            }
+            std::uint64_t const upto =
+                to == 64 ? ~std::uint64_t(0) : (std::uint64_t(1) << to) - 1;
+            return upto & ~((std::uint64_t(1) << from) - 1);
+        }
     }    // namespace
+
+    std::uint64_t suspending_fork_join_shared_data::range_bits(
+        std::size_t const w, std::size_t const start,
+        std::size_t const count) const noexcept
+    {
+        static_assert(slots_per_mask == 64);
+        std::size_t const base = w * slots_per_mask;
+        std::size_t const end = start + count;
+        if (end <= num_threads_)
+        {
+            return span_bits(base, start, end);
+        }
+        return span_bits(base, start, num_threads_) |
+            span_bits(base, 0, end - num_threads_);
+    }
 
     bool suspending_fork_join_shared_data::claim_range(region& r,
         std::size_t const start, std::size_t const count,
         std::uint32_t const caller) noexcept
     {
         // the slots of the region are computed from its first one (see
-        // region::slot), no list is kept
+        // region::slot), no list is kept; the bits of each word too, so
+        // nothing is allocated
         HPX_ASSERT(start < num_threads_ && count <= num_threads_);
-        slot_bits bits;
-        bits.resize(num_masks_, 0);
-        std::size_t slot = start;
-        for (std::size_t share = 0; share != count; ++share)
-        {
-            bits[slot / slots_per_mask] |= slot_bit(slot);
-            if (++slot == num_threads_)
-            {
-                slot = 0;
-            }
-        }
-
         for (std::size_t w = 0; w != num_masks_; ++w)
         {
-            if (bits[w] == 0)
+            std::uint64_t const bits = range_bits(w, start, count);
+            if (bits == 0)
             {
                 continue;
             }
@@ -603,20 +626,22 @@ namespace hpx::execution::experimental::detail {
             std::uint64_t current = mask.load(std::memory_order_relaxed);
             do
             {
-                if ((current & bits[w]) != bits[w])
+                if ((current & bits) != bits)
                 {
                     // give back what was claimed already
                     for (std::size_t claimed = 0; claimed != w; ++claimed)
                     {
-                        if (bits[claimed] != 0)
+                        std::uint64_t const back =
+                            range_bits(claimed, start, count);
+                        if (back != 0)
                         {
                             free_masks_[claimed].data_.fetch_or(
-                                bits[claimed], std::memory_order_release);
+                                back, std::memory_order_release);
                         }
                     }
                     return false;
                 }
-            } while (!mask.compare_exchange_weak(current, current & ~bits[w],
+            } while (!mask.compare_exchange_weak(current, current & ~bits,
                 std::memory_order_acq_rel, std::memory_order_relaxed));
         }
 
@@ -638,8 +663,10 @@ namespace hpx::execution::experimental::detail {
 
     bool suspending_fork_join_shared_data::claim_any(region& r,
         std::size_t const start, std::size_t const count,
-        std::uint32_t const caller) noexcept
+        std::uint32_t const caller)
     {
+        // allocates (above 256 slots) before anything is claimed; r.slots
+        // was reserved by the caller
         slot_bits bits;
         bits.resize(num_masks_, 0);
         std::size_t claimed = 0;
@@ -740,21 +767,39 @@ namespace hpx::execution::experimental::detail {
     // free_masks_.
     void suspending_fork_join_shared_data::release(region const& r) noexcept
     {
-        slot_bits bits;
-        bits.resize(num_masks_, 0);
-        for (std::size_t share = 0; share != r.shares(); ++share)
+        // nothing is allocated here: the bits of a range are computed per
+        // word, those of a list are collected while its slots stay in one
+        // word (claim_any lists them word by word, the calling thread's
+        // first)
+        if (r.slots.empty())
         {
-            std::uint32_t const slot = r.slot(share);
-            bits[slot / slots_per_mask] |= slot_bit(slot);
-        }
-        for (std::size_t w = 0; w != num_masks_; ++w)
-        {
-            if (bits[w] != 0)
+            for (std::size_t w = 0; w != num_masks_; ++w)
             {
-                free_masks_[w].data_.fetch_or(
-                    bits[w], std::memory_order_release);
+                std::uint64_t const bits =
+                    range_bits(w, r.first_slot, r.num_shares);
+                if (bits != 0)
+                {
+                    free_masks_[w].data_.fetch_or(
+                        bits, std::memory_order_release);
+                }
             }
+            return;
         }
+
+        std::size_t word = r.slots[0] / slots_per_mask;
+        std::uint64_t bits = 0;
+        for (std::uint32_t const slot : r.slots)
+        {
+            if (slot / slots_per_mask != word)
+            {
+                free_masks_[word].data_.fetch_or(
+                    bits, std::memory_order_release);
+                word = slot / slots_per_mask;
+                bits = 0;
+            }
+            bits |= slot_bit(slot);
+        }
+        free_masks_[word].data_.fetch_or(bits, std::memory_order_release);
     }
 
     std::uint32_t suspending_fork_join_shared_data::worker_slot(

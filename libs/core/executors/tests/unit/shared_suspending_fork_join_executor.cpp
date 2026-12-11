@@ -182,35 +182,56 @@ void test_concurrent()
 
 // Hold num_cores slots of exec with a region whose index 0 waits until
 // release is set (at most 10 seconds), started from a new thread. Returns once
-// index 0 runs.
-hpx::future<void> hold_slots(shared_suspending_fork_join_executor const& exec,
+// index 0 runs; the future holds whether index 0 saw release set (false if it
+// timed out) and the number of shares that ran on the executor's worker
+// threads (background threads, the tasks of the fallback are not). Throws if
+// the region ended before index 0 ran.
+hpx::future<std::pair<bool, std::size_t>> hold_slots(
+    shared_suspending_fork_join_executor const& exec,
     std::size_t const num_cores, std::atomic<bool>& release)
 {
     auto const e = hpx::execution::experimental::with_processing_units_count(
         exec, num_cores);
 
     auto started = std::make_shared<std::atomic<bool>>(false);
-    hpx::future<void> f = hpx::async([e, num_cores, started, &release] {
-        std::vector<std::size_t> indices(num_cores);
-        hpx::parallel::execution::bulk_sync_execute(
-            e,
-            [&](std::size_t const i) {
-                if (i != 0)
-                    return;
-                *started = true;
-                auto const end =
-                    std::chrono::steady_clock::now() + std::chrono::seconds(10);
-                while (
-                    !release.load() && std::chrono::steady_clock::now() < end)
-                {
-                    hpx::this_thread::yield();
-                }
-            },
-            indices);
-    });
-    while (!started->load())
+    hpx::future<std::pair<bool, std::size_t>> f =
+        hpx::async([e, num_cores, started, &release] {
+            std::vector<std::size_t> indices(num_cores);
+            std::iota(indices.begin(), indices.end(), std::size_t(0));
+            std::atomic<std::size_t> on_workers{0};
+            bool released = false;
+            hpx::parallel::execution::bulk_sync_execute(
+                e,
+                [&](std::size_t const i) {
+                    if (hpx::threads::get_self_id_data()->is_background())
+                    {
+                        ++on_workers;
+                    }
+                    if (i != 0)
+                        return;
+                    *started = true;
+                    auto const end = std::chrono::steady_clock::now() +
+                        std::chrono::seconds(10);
+                    while (!release.load() &&
+                        std::chrono::steady_clock::now() < end)
+                    {
+                        hpx::this_thread::yield();
+                    }
+                    released = release.load();
+                },
+                indices);
+            return std::make_pair(released, on_workers.load());
+        });
+    while (!started->load() && !f.is_ready())
     {
         hpx::this_thread::yield();
+    }
+    if (!started->load())
+    {
+        // the region ended (or threw) before index 0 ran
+        f.get();
+        HPX_THROW_EXCEPTION(hpx::error::assertion_failure, "hold_slots",
+            "the holding region ended before it held its slots");
     }
     return f;
 }
@@ -257,19 +278,31 @@ void test_free_slots()
     {
         // two slots are held: the others are enough
         std::atomic<bool> release{false};
-        hpx::future<void> held = hold_slots(exec, 2, release);
+        hpx::future<std::pair<bool, std::size_t>> held =
+            hold_slots(exec, 2, release);
         HPX_TEST_LTE(n - 1, shares_on_workers(others, n));
         release = true;
-        held.get();
+
+        // the holder ran on the worker threads (the calling thread runs at
+        // most one share) and held its slots until released
+        auto const [released, on_workers] = held.get();
+        HPX_TEST(released);
+        HPX_TEST_LTE(std::size_t(2) - 1, on_workers);
     }
 
     {
         // three slots are held: too few are left
         std::atomic<bool> release{false};
-        hpx::future<void> held = hold_slots(exec, 3, release);
+        hpx::future<std::pair<bool, std::size_t>> held =
+            hold_slots(exec, 3, release);
         HPX_TEST_EQ(shares_on_workers(others, n), std::size_t(0));
         release = true;
-        held.get();
+
+        // the holder ran on the worker threads (the calling thread runs at
+        // most one share) and held its slots until released
+        auto const [released, on_workers] = held.get();
+        HPX_TEST(released);
+        HPX_TEST_LTE(std::size_t(3) - 1, on_workers);
     }
 
     // all slots are free again
