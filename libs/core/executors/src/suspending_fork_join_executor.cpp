@@ -585,9 +585,9 @@ namespace hpx::execution::experimental::detail {
             {
                 return 0;
             }
-            std::uint64_t const upto =
+            std::uint64_t const below_to =
                 to == 64 ? ~std::uint64_t(0) : (std::uint64_t(1) << to) - 1;
-            return upto & ~((std::uint64_t(1) << from) - 1);
+            return below_to & ~((std::uint64_t(1) << from) - 1);
         }
     }    // namespace
 
