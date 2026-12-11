@@ -371,6 +371,38 @@ Fenced dispatch
     ``hpx::traits::is_action_v<Action>``. ``make_fenced_action_t<Action>``
     is shorthand for ``make_fenced_action<Action>::type``.
 
+Fenced action registration macros
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Defined in ``hpx/supervision_dispatch/macros.hpp`` (also included by
+``hpx/supervision_dispatch/dispatch_work.hpp`` and
+``hpx/supervision_dispatch.hpp``). Each macro accepts either one argument
+(``action``) when ``action`` is a plain identifier, or two arguments
+(``action, actionname``) when ``action`` is namespace-qualified or a template
+specialization.
+
+.. c:macro:: HPX_REGISTER_FENCED_ACTION_DECLARATION(...)
+
+    Forward-declares the ``make_fenced_action_t<action>`` wrapper at global
+    namespace scope. Must be visible in all translation units that register or
+    dispatch the fenced action.
+
+.. c:macro:: HPX_REGISTER_FENCED_ACTION(...)
+
+    Instantiates and registers the ``make_fenced_action_t<action>`` wrapper
+    once per executable at global namespace scope for actions that may be
+    received via ``hpx::supervision::dispatch_work()``.
+
+.. c:macro:: HPX_REGISTER_ACTION_AND_FENCED_DECLARATION(...)
+
+    Convenience macro equivalent to ``HPX_REGISTER_ACTION_DECLARATION(__VA_ARGS__)``
+    followed by ``HPX_REGISTER_FENCED_ACTION_DECLARATION(__VA_ARGS__)``.
+
+.. c:macro:: HPX_REGISTER_ACTION_AND_FENCED(...)
+
+    Convenience macro equivalent to ``HPX_REGISTER_ACTION(__VA_ARGS__)``
+    followed by ``HPX_REGISTER_FENCED_ACTION(__VA_ARGS__)``.
+
 .. _supervision_dispatch_testing_support:
 
 Testing support

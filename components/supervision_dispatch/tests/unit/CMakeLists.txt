@@ -16,6 +16,7 @@ set(tests
     finalize_with_pending_sweep
     query_publish
     registry_evict_fenced
+    register_fenced_action
     registry_join
     registry_mirroring
     registry_snapshot
@@ -39,6 +40,8 @@ set(fan_out_join_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 set(fenced_dispatch_PARAMETERS LOCALITIES 2)
 
 set(finalize_with_pending_sweep_PARAMETERS LOCALITIES 2)
+
+set(register_fenced_action_PARAMETERS LOCALITIES 2)
 
 set(registry_mirroring_PARAMETERS LOCALITIES 2)
 set(registry_mirroring_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)

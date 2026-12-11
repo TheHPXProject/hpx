@@ -402,3 +402,5 @@ namespace hpx::supervision {
 }    // namespace hpx::supervision
 
 #include <hpx/config/warnings_suffix.hpp>
+
+#include <hpx/supervision_dispatch/macros.hpp>
