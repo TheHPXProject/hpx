@@ -7,9 +7,13 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/thread_support.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#include <type_traits>
+#endif
 
 namespace hpx::traits {
 
@@ -21,6 +25,18 @@ namespace hpx::traits {
         static std::size_t call(F const& f) noexcept
         {
             return reinterpret_cast<std::size_t>(std::addressof(f));
+        }
+    };
+
+    // A wrapper of a function (see wrapped_function_traits) has the address of
+    // the function it wraps, which names the wrapped function's symbol.
+    template <typename F>
+    struct get_function_address<F, std::enable_if_t<wrapping_function<F>>>
+    {
+        static std::size_t call(F const& f) noexcept
+        {
+            return get_function_address<wrapped_function_t<F>>::call(
+                unwrap_function(f));
         }
     };
 

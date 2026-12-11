@@ -9,8 +9,10 @@
 
 #include <hpx/config.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <typeinfo>
+#endif
 
 // --------------------------------------------------------------------
 // Always present regardless of compiler : used by serialization code
@@ -32,7 +34,9 @@ namespace hpx::util::debug {
 #include <cstdlib>
 #include <cxxabi.h>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#endif
 
 // --------------------------------------------------------------------
 // if available : demangle an arbitrary c++ type using gnu utility

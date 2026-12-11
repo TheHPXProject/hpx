@@ -367,6 +367,16 @@
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
+// Default price of a microsecond of spinning against one of a wake up in the
+// cost model of the adaptive-spin scheduler tuner. A busy core loses little to
+// its neighbours spinning, so a microsecond spun costs less than one spent
+// waking a worker up. Can be changed at runtime with
+// hpx.scheduler_tuner.spin_weight.
+#if !defined(HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT)
+#  define HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT 0.25
+#endif
+
+///////////////////////////////////////////////////////////////////////////////
 // Maximum number of threads to create in the thread queue, except when there is
 // no work to do, in which case the count will be increased in steps of
 // HPX_THREAD_QUEUE_MIN_ADD_NEW_COUNT.

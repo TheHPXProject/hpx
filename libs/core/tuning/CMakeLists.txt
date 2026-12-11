@@ -48,8 +48,10 @@ add_hpx_module(
     hpx_config
     hpx_config_registry
     hpx_execution
+    hpx_execution_base
     hpx_executors
     hpx_format
+    hpx_futures
     hpx_ini
     hpx_thread_support
     hpx_threading_base

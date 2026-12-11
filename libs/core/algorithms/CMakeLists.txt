@@ -35,12 +35,17 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/indirect.hpp
     hpx/parallel/algorithms/detail/insertion_sort.hpp
     hpx/parallel/algorithms/detail/iota.hpp
+    hpx/parallel/algorithms/detail/ips_distribution.hpp
     hpx/parallel/algorithms/detail/is_heap.hpp
     hpx/parallel/algorithms/detail/is_sorted.hpp
     hpx/parallel/algorithms/detail/lexicographical_compare.hpp
+    hpx/parallel/algorithms/detail/minmax.hpp
     hpx/parallel/algorithms/detail/mismatch.hpp
     hpx/parallel/algorithms/detail/parallel_stable_sort.hpp
+    hpx/parallel/algorithms/detail/pdq_block_sort.hpp
+    hpx/parallel/algorithms/detail/radix_sort_engine.hpp
     hpx/parallel/algorithms/detail/pivot.hpp
+    hpx/parallel/algorithms/detail/policy_kind.hpp
     hpx/parallel/algorithms/detail/reduce.hpp
     hpx/parallel/algorithms/detail/reduce_deterministic.hpp
     hpx/parallel/algorithms/detail/replace.hpp
@@ -90,6 +95,9 @@ set(algorithms_headers
     hpx/parallel/algorithms/partial_sort.hpp
     hpx/parallel/algorithms/partial_sort_copy.hpp
     hpx/parallel/algorithms/partition.hpp
+    hpx/parallel/algorithms/pop_heap.hpp
+    hpx/parallel/algorithms/push_heap.hpp
+    hpx/parallel/algorithms/radix_sort.hpp
     hpx/parallel/algorithms/reduce_by_key.hpp
     hpx/parallel/algorithms/reduce.hpp
     hpx/parallel/algorithms/reduce_deterministic.hpp
@@ -109,6 +117,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/starts_with.hpp
     hpx/parallel/algorithms/sort_by_key.hpp
     hpx/parallel/algorithms/sort.hpp
+    hpx/parallel/algorithms/sort_heap.hpp
     hpx/parallel/algorithms/swap_ranges.hpp
     hpx/parallel/algorithms/transform_exclusive_scan.hpp
     hpx/parallel/algorithms/transform.hpp
@@ -155,6 +164,9 @@ set(algorithms_headers
     hpx/parallel/container_algorithms/partial_sort.hpp
     hpx/parallel/container_algorithms/partial_sort_copy.hpp
     hpx/parallel/container_algorithms/partition.hpp
+    hpx/parallel/container_algorithms/pop_heap.hpp
+    hpx/parallel/container_algorithms/push_heap.hpp
+    hpx/parallel/container_algorithms/radix_sort.hpp
     hpx/parallel/container_algorithms/reduce.hpp
     hpx/parallel/container_algorithms/remove_copy.hpp
     hpx/parallel/container_algorithms/remove.hpp
@@ -169,6 +181,7 @@ set(algorithms_headers
     hpx/parallel/container_algorithms/shift_left.hpp
     hpx/parallel/container_algorithms/shift_right.hpp
     hpx/parallel/container_algorithms/sort.hpp
+    hpx/parallel/container_algorithms/sort_heap.hpp
     hpx/parallel/container_algorithms/stable_sort.hpp
     hpx/parallel/container_algorithms/starts_with.hpp
     hpx/parallel/container_algorithms/swap_ranges.hpp
@@ -241,6 +254,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar.hpp
       hpx/parallel/datapar/adjacent_difference.hpp
       hpx/parallel/datapar/adjacent_find.hpp
+      hpx/parallel/datapar/bitonic.hpp
       hpx/parallel/datapar/copy_if.hpp
       hpx/parallel/datapar/elements_per_call.hpp
       hpx/parallel/datapar/equal.hpp
@@ -249,15 +263,18 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/generate.hpp
       hpx/parallel/datapar/handle_local_exceptions.hpp
       hpx/parallel/datapar/is_heap.hpp
+      hpx/parallel/datapar/is_sorted.hpp
       hpx/parallel/datapar/iterator_helpers.hpp
       hpx/parallel/datapar/known_operations.hpp
       hpx/parallel/datapar/lexicographical_compare.hpp
       hpx/parallel/datapar/loop.hpp
       hpx/parallel/datapar/merge.hpp
+      hpx/parallel/datapar/minmax.hpp
       hpx/parallel/datapar/mismatch.hpp
       hpx/parallel/datapar/reduce.hpp
       hpx/parallel/datapar/replace.hpp
       hpx/parallel/datapar/search.hpp
+      hpx/parallel/datapar/sort.hpp
       hpx/parallel/datapar/transfer.hpp
       hpx/parallel/datapar/transform_loop.hpp
       hpx/parallel/datapar/unique.hpp

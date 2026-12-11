@@ -19,7 +19,9 @@
 #include <hpx/config.hpp>
 #include <hpx/timing/durations.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
+#endif
 #include <cstdint>
 
 namespace hpx::chrono {

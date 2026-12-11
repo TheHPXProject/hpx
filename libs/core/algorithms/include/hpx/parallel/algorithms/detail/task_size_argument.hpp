@@ -44,7 +44,8 @@ namespace hpx::parallel::detail {
         return {hpx::traits::get_task_size_for<F, Args...>::call(f),
             hpx::traits::get_task_time<F>::call(f),
             hpx::traits::get_task_bytes<F>::call(f),
-            hpx::traits::get_task_bytes_factor<F>::call(f)};
+            hpx::traits::get_task_bytes_factor<F>::call(f),
+            hpx::traits::get_task_footprint<F>::call(f)};
     }
 
     // The bytes of an element of Iter, 0 if it isn't of a builtin type or
@@ -119,6 +120,48 @@ namespace hpx::parallel::detail {
         return {size, hpx::chrono::picoseconds(0)};
     }
 
+    // Whether the iterators dest and first refer to the same element, for
+    // an algorithm that may write its results over its input (transform
+    // into its input). Only contiguous iterators are compared, by the address
+    // of their elements: iterators into different containers must not be
+    // compared with each other (checked iterators abort), so other iterators
+    // are taken to refer to different sequences. has_elements says whether
+    // the range starting at first is not empty: the addresses are read only
+    // for iterators that refer to an element.
+    HPX_CXX_CORE_EXPORT template <typename OutIter, typename Iter>
+    [[nodiscard]] constexpr bool task_size_writes_input(OutIter const& dest,
+        Iter const& first, bool const has_elements) noexcept
+    {
+        if constexpr (std::contiguous_iterator<OutIter> &&
+            std::contiguous_iterator<Iter>)
+        {
+            return has_elements &&
+                static_cast<void const volatile*>(std::to_address(dest)) ==
+                static_cast<void const volatile*>(std::to_address(first));
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    // The size of an iteration (see task_size_of_iteration_writing) that
+    // writes its result to an element of OutIter it also reads: its bytes
+    // count that element twice, its footprint once (see
+    // task_size_and_time::footprint). A footprint the function gives itself
+    // is kept.
+    HPX_CXX_CORE_EXPORT template <typename OutIter>
+    [[nodiscard]] constexpr hpx::threads::task_size_and_time task_size_in_place(
+        hpx::threads::task_size_and_time size) noexcept
+    {
+        constexpr std::size_t written = task_size_element_bytes<OutIter>;
+        if (size.footprint == 0 && written != 0 && size.bytes > written)
+        {
+            size.footprint = size.bytes - written;
+        }
+        return size;
+    }
+
     // The size of an iteration that calls f once per element.
     HPX_CXX_CORE_EXPORT template <typename OutIter, typename... Args,
         typename F, typename... Iters>
@@ -127,6 +170,38 @@ namespace hpx::parallel::detail {
     {
         return task_size_of_iteration_with<OutIter, std::ratio<1>, Args...>(
             f, its...);
+    }
+
+    // The size of an iteration that reads an element of first, calls f with
+    // arguments of the types Args and writes the result to an element of
+    // dest, which may be the same element (an algorithm that writes its
+    // results over its input, see task_size_in_place). has_elements says
+    // whether the range starting at first is not empty (see
+    // task_size_writes_input).
+    HPX_CXX_CORE_EXPORT template <typename OutIter, typename... Args,
+        typename F, typename Iter>
+    [[nodiscard]] hpx::threads::task_size_and_time task_size_of_iteration_into(
+        F const& f, OutIter const& dest, Iter const& first,
+        bool const has_elements) noexcept
+    {
+        auto size = task_size_of_iteration_writing<OutIter, Args...>(f, first);
+        if (task_size_writes_input(dest, first, has_elements))
+        {
+            size = task_size_in_place<OutIter>(size);
+        }
+        return size;
+    }
+
+    // The size of an iteration that reads an element of dest, calls f with
+    // arguments of the types Args and writes the result back to that
+    // element: it moves the element's bytes twice and touches them once.
+    HPX_CXX_CORE_EXPORT template <typename... Args, typename F,
+        typename OutIter>
+    [[nodiscard]] hpx::threads::task_size_and_time
+    task_size_of_iteration_updating(F const& f, OutIter const& dest) noexcept
+    {
+        return task_size_in_place<OutIter>(
+            task_size_of_iteration_writing<OutIter, Args...>(f, dest));
     }
 
     // The size of an iteration that dereferences the iterators its and calls

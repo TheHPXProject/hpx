@@ -33,9 +33,9 @@
 
 namespace hpx::threads::policies {
 
-    /// What the value of a setting is. A scheduler reads each setting as
-    /// its type (see scheduler_tuning_parameters::get), so that its
-    /// decisions don't convert values.
+    /// What the value of a setting is. A scheduler reads each setting as its
+    /// type (see scheduler_tuning_parameters::get), so that its decisions don't
+    /// convert values.
     HPX_CXX_CORE_EXPORT enum class tuning_parameter_type : std::uint8_t {
         /// a switch, count or size, up to 2^32 - 1, kept as a
         /// std::uint32_t
@@ -91,8 +91,8 @@ namespace hpx::threads::policies {
     HPX_CXX_CORE_EXPORT struct tuning_parameter_info
     {
         /// The name of the configuration entry the setting is read from (for
-        /// instance "hpx.min_idle_backoff_time"), which also
-        /// identifies it for tuners.
+        /// instance "hpx.min_idle_backoff_time"), which also identifies it for
+        /// tuners.
         char const* name;
 
         /// The range a tuner may move the setting in, of the type of the
@@ -100,10 +100,10 @@ namespace hpx::threads::policies {
         tuning_value min_value;
         tuning_value max_value;
 
-        /// Whether each worker has its own value (read where that worker
-        /// makes a decision), or one value holds for the whole pool (read
-        /// where no worker index is known, for instance when a thread is
-        /// created from outside the pool).
+        /// Whether each worker has its own value (read where that worker makes
+        /// a decision), or one value holds for the whole pool (read where no
+        /// worker index is known, for instance when a thread is created from
+        /// outside the pool).
         bool per_worker;
 
         /// What its value is.
@@ -129,11 +129,11 @@ namespace hpx::threads::policies {
         }
     };
 
-    /// The current values of the tunable settings of a scheduler, one set
-    /// per worker. A scheduler registers its settings while it is
-    /// constructed (see add) and reads them where it makes its decisions
-    /// (see get). A tuner (see scheduler_tuner) may change them (see set)
-    /// at any time; the scheduler sees a change at its next decision.
+    /// The current values of the tunable settings of a scheduler, one set per
+    /// worker. A scheduler registers its settings while it is constructed (see
+    /// add) and reads them where it makes its decisions (see get). A tuner (see
+    /// scheduler_tuner) may change them (see set) at any time; the scheduler
+    /// sees a change at its next decision.
     HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT scheduler_tuning_parameters
     {
     public:
@@ -157,10 +157,10 @@ namespace hpx::threads::policies {
         /// Register the setting with the given name (the name of its
         /// configuration entry), the range a tuner may move it in, and its
         /// initial value for all workers (usually the value of its
-        /// configuration entry). The range and the value are of the type of
-        /// the setting (see tuning_parameter_type_of). Returns the index the
-        /// scheduler reads it with. Throws if more than max_parameters
-        /// settings are registered or if a setting is registered twice.
+        /// configuration entry). The range and the value are of the type of the
+        /// setting (see tuning_parameter_type_of). Returns the index the
+        /// scheduler reads it with. Throws if more than max_parameters settings
+        /// are registered or if a setting is registered twice.
         template <tuning_value_type T>
         std::size_t add(char const* name, T const min_value, T const max_value,
             bool const per_worker, T const value)
@@ -196,8 +196,8 @@ namespace hpx::threads::policies {
         /// The index of the setting with the given name, or npos.
         [[nodiscard]] std::size_t find(std::string_view name) const noexcept;
 
-        /// The current value of the given setting for the given worker, as
-        /// the type of the setting. This is what a scheduler reads where it
+        /// The current value of the given setting for the given worker, as the
+        /// type of the setting. This is what a scheduler reads where it
         /// decides.
         template <tuning_value_type T>
         [[nodiscard]] T get(std::size_t worker, std::size_t id) const noexcept
@@ -210,9 +210,8 @@ namespace hpx::threads::policies {
                 .as<T>();
         }
 
-        /// The current value of the given setting that holds for the whole
-        /// pool (see tuning_parameter_info::per_worker), as the type of the
-        /// setting.
+        /// The current value of the given setting that holds for the whole pool
+        /// (see tuning_parameter_info::per_worker), as the type of the setting.
         template <tuning_value_type T>
         [[nodiscard]] T get(std::size_t id) const noexcept
         {
@@ -265,11 +264,11 @@ namespace hpx::threads::policies {
         std::vector<util::aligned_line_data<worker_values>> values_;
     };
 
-    /// A tuner decides the values of the tunable settings of a scheduler
-    /// (see scheduler_tuning_parameters). It is selected per thread pool by
-    /// name with the configuration entry hpx.scheduler_tuner (see
-    /// register_scheduler_tuner). The default tuner, "static", keeps the
-    /// values the settings were configured with.
+    /// A tuner decides the values of the tunable settings of a scheduler (see
+    /// scheduler_tuning_parameters). It is selected per thread pool by name
+    /// with the configuration entry hpx.scheduler_tuner (see
+    /// register_scheduler_tuner). The default tuner, "static", keeps the values
+    /// the settings were configured with.
     HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT scheduler_tuner
     {
     public:
@@ -281,13 +280,13 @@ namespace hpx::threads::policies {
 
         virtual ~scheduler_tuner();
 
-        /// Called once the scheduler has registered its settings, before
-        /// its workers start.
+        /// Called once the scheduler has registered its settings, before its
+        /// workers start.
         virtual void attach(scheduler_tuning_parameters& parameters) = 0;
 
         /// How often update is called while the scheduler's pool runs. Zero,
-        /// the default, means never: the scheduler then runs no thread for
-        /// its tuner.
+        /// the default, means never: the scheduler then runs no thread for its
+        /// tuner.
         [[nodiscard]] virtual std::chrono::milliseconds update_period() const
         {
             return std::chrono::milliseconds(0);
@@ -330,10 +329,10 @@ namespace hpx::threads::policies {
 
     /// What a tuner can find out when it is created: the pool whose scheduler
     /// it tunes, and its own configuration entries. Whoever creates the
-    /// scheduler fills it in; the thread manager does for the pools it
-    /// creates (from the runtime configuration), code that creates a pool
-    /// itself passes what it has. Valid only while the tuner is created: a
-    /// tuner reads what it needs in its constructor.
+    /// scheduler fills it in; the thread manager does for the pools it creates
+    /// (from the runtime configuration), code that creates a pool itself passes
+    /// what it has. Valid only while the tuner is created: a tuner reads what
+    /// it needs in its constructor.
     HPX_CXX_CORE_EXPORT struct scheduler_tuner_context
     {
         /// The name of the thread pool, empty if not known.
@@ -362,17 +361,18 @@ namespace hpx::threads::policies {
 
     /// Make a tuner available under the given name, for use with the
     /// configuration entry hpx.scheduler_tuner. Register tuners before the
-    /// runtime is started. A tuner registered under an existing name
-    /// replaces the earlier one.
+    /// runtime is started. A tuner registered under an existing name replaces
+    /// the earlier one.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void register_scheduler_tuner(
         std::string const& name, scheduler_tuner_factory factory);
 
     /// Create the tuner registered under the given name for the given
-    /// context ("static" and "recording" are always available). If the
-    /// context has the entry hpx.scheduler_tuner.record, the factory has to
-    /// return a tuner that records (see make_scheduler_tuner). Throws
-    /// hpx::exception (bad_parameter) for an unknown name, a file that can't
-    /// be opened, or a tuner that doesn't record although record is set.
+    /// context ("static", "recording" and "adaptive-spin" are always
+    /// available). If the context has the entry hpx.scheduler_tuner.record,
+    /// the factory has to return a tuner that records (see
+    /// make_scheduler_tuner). Throws hpx::exception (bad_parameter) for an
+    /// unknown name, a file that can't be opened, or a tuner that doesn't
+    /// record although record is set.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::unique_ptr<scheduler_tuner>
     create_scheduler_tuner(std::string const& name,
         scheduler_tuner_context const& context = scheduler_tuner_context{});

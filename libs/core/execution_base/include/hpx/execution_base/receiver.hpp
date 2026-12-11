@@ -10,7 +10,9 @@
 #include <hpx/config.hpp>
 
 #include <hpx/execution_base/stdexec_forward.hpp>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 namespace hpx::execution::experimental {
 

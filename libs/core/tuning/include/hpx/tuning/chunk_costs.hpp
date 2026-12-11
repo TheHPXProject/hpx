@@ -9,7 +9,7 @@
 /// of a chunk that task_size_chunk_size uses for their loops
 /// (hpx.task_size_chunk_size.<executor>[.<pool size>].min_chunk_time_us, see
 /// hpx::execution::experimental::get_chunking_costs), with what running a
-/// loop on more cores costs.
+/// loop on more cores costs and what a continuation costs.
 
 #pragma once
 
@@ -187,4 +187,80 @@ namespace hpx::tuning {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void add_chunking_cost_settings(
         std::vector<ini_section>& sections,
         std::vector<chunk_cost> const& costs, std::size_t chunks_per_core);
+
+    /// The time of a chain of continuations of one executor on a pool of
+    /// workers, for one length of the chain: tasks with a trivial body,
+    /// each a continuation of the one before it on the executor
+    /// (future::then), so that only one of them is ready at any time and
+    /// the other workers go idle meanwhile. The time runs from making the
+    /// first task ready to the end of the last one, in microseconds per
+    /// chain.
+    HPX_CXX_CORE_EXPORT struct continuation_time
+    {
+        std::string executor;
+        std::size_t pool_size = 0;
+        std::size_t length = 0;
+        summary time_us;
+    };
+
+    /// How the chains are measured.
+    HPX_CXX_CORE_EXPORT struct continuation_options
+    {
+        /// the chains timed together for one sample
+        std::size_t chains = 50;
+        /// the samples of each executor and length
+        std::size_t repeats = 21;
+        /// the lengths of the chains, in tasks
+        std::vector<std::size_t> lengths = {8, 32};
+    };
+
+    /// Measure the chain times of the executors of chunk_executors() on all
+    /// worker threads of the running runtime's default pool. Must be called
+    /// on an HPX thread.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<continuation_time>
+    measure_continuation_times(continuation_options const& options = {});
+
+    /// A chain time as one line of text, and back: "continuation
+    /// <executor> <pool size> <length> <count> <min> <q1> <median> <q3>
+    /// <p90> <max>". continuation_from_line returns nothing for a line that
+    /// isn't one (from_line returns nothing for such a line, too).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string to_line(
+        continuation_time const& time);
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::optional<continuation_time>
+    continuation_from_line(std::string const& line);
+
+    /// The chain times of several runs as one per executor, pool size and
+    /// length, as median_of_runs does for region times.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<continuation_time>
+    median_of_continuation_runs(std::vector<continuation_time> const& times);
+
+    /// What a continuation costs on one executor and pool size: a chain of
+    /// n tasks takes about chain_us + n * continuation_us, fitted by least
+    /// squares to the medians of its chain times. residual_us is the
+    /// largest distance of a median from the fit.
+    HPX_CXX_CORE_EXPORT struct continuation_cost
+    {
+        std::string executor;
+        std::size_t pool_size = 0;
+        double chain_us = 0.0;
+        double continuation_us = 0.0;
+        double residual_us = 0.0;
+        /// the largest (q3 - q1) / median of the chain times
+        double spread = 0.0;
+    };
+
+    /// Fit the costs of each executor and pool size of the given chain
+    /// times (those with fewer than two lengths are left out).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<continuation_cost>
+    fit_continuation_costs(std::vector<continuation_time> const& times);
+
+    /// Add continuation_cost_ns, the fitted cost of a continuation, to the
+    /// sections of chunk_sections for each executor and pool size with a
+    /// cost above zero: hpx.task_size_chunk_size.<executor>.<pool size>,
+    /// and hpx.task_size_chunk_size.<executor> with the value of the
+    /// largest pool size, for the pool sizes that weren't measured. A
+    /// section that doesn't exist yet is added.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void add_continuation_cost_settings(
+        std::vector<ini_section>& sections,
+        std::vector<continuation_cost> const& costs);
 }    // namespace hpx::tuning

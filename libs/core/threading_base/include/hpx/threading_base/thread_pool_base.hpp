@@ -62,11 +62,10 @@ namespace hpx::threads {
     /// The runs of fast idle rounds a worker thread measured: how many, their
     /// rounds and their total time in nanoseconds. A run is the rounds of the
     /// scheduling loop between two idle backoff steps without a thread run in
-    /// between. They are measured in fast idle mode while
-    /// hpx.fast_idle_cap_time is set only. rounds over time_ns is the
-    /// worker's rate of rounds, also where the cap cut the runs short; a cap
-    /// larger than any run (for instance 1e9) measures the runs without
-    /// cutting any.
+    /// between. They are measured in fast idle mode, where a run lasts about
+    /// as long as the step after it, at most hpx.fast_idle_cap_time (see
+    /// scheduler_base::idle_round_limit). rounds over time_ns is the
+    /// worker's rate of rounds, also where the cap cut the runs short.
     HPX_CXX_CORE_EXPORT struct fast_idle_runs
     {
         /// Number of fast idle runs measured.

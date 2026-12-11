@@ -92,6 +92,29 @@ void test_to_ini()
     HPX_TEST_EQ(tuning::to_ini(sections, {"written by a test"}, 2026), ini);
 }
 
+// a tuner's setting (hpx.scheduler_tuner.<key>) goes into the row's section
+// as <key>, where the runtime gives it to the tuner; a key with a further dot
+// stays as it is
+void test_tuner_setting()
+{
+    tuning::tuning_row const row{"local-priority-tuned-fifo", "adaptive-spin",
+        tuning::any_pool_size,
+        {tuning::tuned_setting{"hpx.min_idle_backoff_time", "50", "", true},
+            tuning::tuned_setting{
+                "hpx.scheduler_tuner.wake_cost", "75.7", "", false},
+            tuning::tuned_setting{"hpx.scheduler_tuner.a.b", "1", "", false}}};
+    std::vector<tuning::ini_section> const sections =
+        tuning::to_sections({row});
+    HPX_TEST_EQ(sections.size(), std::size_t(1));
+    std::string const name = tuning::section_name(row);
+    HPX_TEST_EQ(name,
+        std::string("hpx.idle_tuning.local-priority-tuned-fifo.adaptive-spin"));
+    HPX_TEST_EQ(sections[0].settings[0].key, name + ".min_idle_backoff_time");
+    HPX_TEST_EQ(sections[0].settings[1].key, name + ".wake_cost");
+    HPX_TEST_EQ(
+        sections[0].settings[2].key, std::string("hpx.scheduler_tuner.a.b"));
+}
+
 // long comments (a reason, a comment line, one word longer than a line) are
 // broken into lines of at most max_comment_line characters, every word kept
 void test_long_comments()
@@ -217,5 +240,6 @@ int main()
     test_to_ini();
     test_long_comments();
     test_plain_sections();
+    test_tuner_setting();
     return hpx::util::report_errors();
 }

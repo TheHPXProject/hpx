@@ -14,24 +14,24 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/merge.hpp>
+#include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
+#include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
 
-// The kernel needs vector_pack_min/max/generate, which these backends provide.
-// The emulation runs each pack operation as a loop over the lanes, which
-// makes the kernel slower than the scalar merge; it is enabled there anyway
-// for the vectorpack policies, like the other datapar algorithms, so that it
-// is tested with MSVC (see datapar_policy_takes_kernel_v).
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_EVE)
-#define HPX_DATAPAR_MERGE_KERNEL 1
-#endif
+// The kernel needs vector_pack_min/max/reverse/swap_adjacent/blend_adjacent,
+// which all backends provide. The emulation runs each pack operation as a
+// loop over the lanes, which makes the kernel slower than the scalar merge;
+// it is enabled there anyway for the vectorpack policies, like the other
+// datapar algorithms, so that it is tested with MSVC (see
+// datapar_policy_takes_kernel_v).
 
 namespace hpx::parallel::detail {
 
@@ -42,17 +42,44 @@ namespace hpx::parallel::detail {
     using datapar_merge_pack_t = traits::vector_pack_type_t<T,
         hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes>;
 
+    // The integer types the backend puts into packs. SVE has packs of the
+    // fixed width integers only (not of char, long long, char8_t, ...), and
+    // so has EVE on SVE (its stores pass the pointer to intrinsics that take
+    // pointers to the fixed width integers: long long* doesn't convert to
+    // the long* of std::int64_t on 64-bit Linux). Otherwise, EVE loads plain
+    // char only on x86 (elsewhere its loads pass a char* to intrinsics that
+    // take std::int8_t* or std::uint8_t*).
+    template <typename T>
+    inline constexpr bool datapar_merge_value_type_v =
+#if defined(HPX_HAVE_DATAPAR_SVE) ||                                           \
+    (defined(HPX_HAVE_DATAPAR_EVE) && defined(__ARM_FEATURE_SVE))
+        std::is_same_v<T, std::int8_t> || std::is_same_v<T, std::uint8_t> ||
+        std::is_same_v<T, std::int16_t> || std::is_same_v<T, std::uint16_t> ||
+        std::is_same_v<T, std::int32_t> || std::is_same_v<T, std::uint32_t> ||
+        std::is_same_v<T, std::int64_t> || std::is_same_v<T, std::uint64_t>;
+#else
+        std::is_integral_v<T> && !std::is_same_v<T, bool>
+#if defined(HPX_HAVE_DATAPAR_EVE) &&                                           \
+    !(defined(__x86_64__) || defined(_M_X64) || defined(__i386__) ||           \
+        defined(_M_IX86))
+        && !std::is_same_v<T, char>
+#endif
+        ;
+#endif
+
     // Whether the vector kernel merges these ranges. It needs contiguous
     // ranges of elements that aren't volatile (it loads and stores whole
     // packs) and of the same integral type (equal elements are then
     // indistinguishable, so the kernel's order of equal elements from both
     // inputs, which differs from std::merge's, can't be observed; floating
     // point (-0.0 and +0.0) and projections could observe it), a comparator
-    // whose order on T is known (datapar_order_v) and a pack of more than one
-    // lane. These comparators compare builtin integers (std::less and
-    // std::greater can't be specialized for them), so the kernel, which
-    // doesn't call them for each pair of elements, gives the same result as
-    // the scalar merge.
+    // whose order on T is known (datapar_order_v), an integer type the
+    // backend puts into packs (datapar_merge_value_type_v) and a pack whose
+    // number of lanes is a power of two (the bitonic network swaps groups of
+    // half, a quarter, ... of the lanes). These comparators compare builtin
+    // integers (std::less and std::greater can't be specialized for them), so
+    // the kernel, which doesn't call them for each pair of elements, gives
+    // the same result as the scalar merge.
     //
     // The vectorpack policies (simd, par_simd, ...) merge with the pack they
     // name. As the result can't differ from the scalar merge, the other
@@ -63,34 +90,40 @@ namespace hpx::parallel::detail {
         typename Proj2>
     constexpr bool datapar_merge_applies() noexcept
     {
-#if defined(HPX_DATAPAR_MERGE_KERNEL)
         if constexpr (datapar_policy_takes_kernel_v<ExPolicy> &&
             hpx::traits::is_contiguous_iterator_v<Iter1> &&
             hpx::traits::is_contiguous_iterator_v<Iter2> &&
             hpx::traits::is_contiguous_iterator_v<OutIter> &&
-            !std::is_volatile_v<
-                std::remove_reference_t<std::iter_reference_t<Iter1>>> &&
-            !std::is_volatile_v<
-                std::remove_reference_t<std::iter_reference_t<Iter2>>> &&
-            !std::is_volatile_v<
-                std::remove_reference_t<std::iter_reference_t<OutIter>>>)
+            util::detail::iterator_datapar_compatible_v<Iter1> &&
+            util::detail::iterator_datapar_compatible_v<Iter2> &&
+            util::detail::iterator_datapar_compatible_v<OutIter>)
         {
             using T = std::iter_value_t<Iter1>;
             if constexpr (std::is_same_v<T, std::iter_value_t<Iter2>> &&
                 std::is_same_v<T, std::iter_value_t<OutIter>> &&
-                std::is_integral_v<T> && !std::is_same_v<T, bool> &&
+                datapar_merge_value_type_v<T> &&
                 datapar_order_v<Comp, T> != datapar_order::none &&
                 datapar_identity_v<Proj1> && datapar_identity_v<Proj2>)
             {
-                return traits::is_vector_pack_v<
-                    datapar_merge_pack_t<ExPolicy, T>>;
+                // the lanes the policy names (0 for the native pack) are
+                // checked first: some backends have no packs of other widths
+                // (EVE), or round them up (SVE)
+                constexpr std::size_t lanes = hpx::execution::policy_traits<
+                    std::decay_t<ExPolicy>>::num_lanes;
+                if constexpr (lanes == 0 || std::has_single_bit(lanes))
+                {
+                    using V = datapar_merge_pack_t<ExPolicy, T>;
+                    if constexpr (traits::is_vector_pack_v<V>)
+                    {
+                        return std::has_single_bit(
+                            traits::vector_pack_size_v<V>);
+                    }
+                }
             }
         }
-#endif
         return false;
     }
 
-#if defined(HPX_DATAPAR_MERGE_KERNEL)
     ///////////////////////////////////////////////////////////////////////////
     // Merge of two sorted ranges of integers with packs V: one pack is loaded
     // from each input and the two are merged with a bitonic network (lane-wise
@@ -105,7 +138,7 @@ namespace hpx::parallel::detail {
         static constexpr std::size_t size = traits::vector_pack_size_v<V>;
 
         // lane-wise first and second in the merge order
-        static V first_of(V const& lhs, V const& rhs) noexcept
+        static V first_of(V lhs, V rhs) noexcept
         {
             if constexpr (Descending)
                 return traits::vector_pack_max(lhs, rhs);
@@ -113,16 +146,23 @@ namespace hpx::parallel::detail {
                 return traits::vector_pack_min(lhs, rhs);
         }
 
-        static V second_of(V const& lhs, V const& rhs) noexcept
+        static V second_of(V lhs, V rhs) noexcept
         {
             if constexpr (Descending)
                 return traits::vector_pack_min(lhs, rhs);
             else
                 return traits::vector_pack_max(lhs, rhs);
         }
+
+        // the comparator: the merge applies to comparators with a known order
+        // on builtin integers only, which these give as well
+        using order_type =
+            std::conditional_t<Descending, std::greater<>, std::less<>>;
 
         // sort a bitonic pack: the stages of distance Distance, Distance / 2,
-        // ..., 1 compare lane i with lane i ^ distance
+        // ..., 1 compare lane i with lane i ^ distance (the groups of Distance
+        // lanes swapped), the lanes whose index has the bit Distance set take
+        // the second of the two
         template <std::size_t Distance>
         static V sort_bitonic(V v) noexcept
         {
@@ -132,25 +172,19 @@ namespace hpx::parallel::detail {
             }
             else
             {
-                V partner = traits::vector_pack_generate<V>(
-                    [&](auto i) { return traits::get(v, i ^ Distance); });
-                V lower = first_of(v, partner);
-                V upper = second_of(v, partner);
-                V merged = traits::vector_pack_generate<V>([&](auto i) {
-                    if constexpr ((decltype(i)::value & Distance) != 0)
-                        return traits::get(upper, i);
-                    else
-                        return traits::get(lower, i);
-                });
-                return sort_bitonic<Distance / 2>(merged);
+                V const partner =
+                    traits::vector_pack_swap_adjacent<Distance>(v);
+                return sort_bitonic<Distance / 2>(
+                    traits::vector_pack_blend_adjacent<Distance>(
+                        first_of(v, partner), second_of(v, partner)));
             }
         }
 
-        template <typename Comp>
         static value_type* call(value_type const* first1,
             value_type const* last1, value_type const* first2,
-            value_type const* last2, value_type* dest, Comp& comp)
+            value_type const* last2, value_type* dest)
         {
+            order_type comp;
             if (last1 - first1 < static_cast<std::ptrdiff_t>(size) ||
                 last2 - first2 < static_cast<std::ptrdiff_t>(size))
             {
@@ -167,8 +201,7 @@ namespace hpx::parallel::detail {
             {
                 // keep is sorted, next is sorted: reversed, next makes the
                 // two a bitonic sequence
-                V reversed = traits::vector_pack_generate<V>(
-                    [&](auto i) { return traits::get(next, size - 1 - i); });
+                V const reversed = traits::vector_pack_reverse(next);
                 V lower = sort_bitonic<size / 2>(first_of(keep, reversed));
                 keep = sort_bitonic<size / 2>(second_of(keep, reversed));
                 traits::vector_pack_store<V, value_type>::unaligned(
@@ -180,8 +213,7 @@ namespace hpx::parallel::detail {
                 {
                     break;
                 }
-                bool const take2 =
-                    static_cast<bool>(HPX_INVOKE(comp, *first2, *first1));
+                bool const take2 = comp(*first2, *first1);
                 value_type const* source = take2 ? first2 : first1;
                 next =
                     traits::vector_pack_load<V, value_type>::unaligned(source);
@@ -215,7 +247,33 @@ namespace hpx::parallel::detail {
                 .out;
         }
     };
-#endif
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The kernel handles a pack of output elements in a step of the size of
+    // a comparison (see parallel_merge), for the policies the overload of
+    // sequential_merge_t below takes it with.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
+        typename Iter2, typename OutIter, typename Comp, typename Proj1,
+        typename Proj2>
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_merge_applies<ExPolicy, Iter1, Iter2, OutIter, Comp, Proj1,
+                Proj2>())
+    constexpr std::size_t hpx_invoke(merge_elements_per_step_t<ExPolicy>,
+        std::type_identity<Iter1>, std::type_identity<Iter2>,
+        std::type_identity<OutIter>, std::type_identity<Comp>,
+        std::type_identity<Proj1>, std::type_identity<Proj2>) noexcept
+    {
+        if constexpr (datapar_merge_applies<ExPolicy, Iter1, Iter2, OutIter,
+                          Comp, Proj1, Proj2>())
+        {
+            return traits::vector_pack_size_v<
+                datapar_merge_pack_t<ExPolicy, std::iter_value_t<Iter1>>>;
+        }
+        else
+        {
+            return 1;
+        }
+    }
 
     ///////////////////////////////////////////////////////////////////////////
     // Chosen for all policies whose merge datapar_merge_applies accepts; the
@@ -230,7 +288,6 @@ namespace hpx::parallel::detail {
         sequential_merge_t<ExPolicy>, Iter1 first1, Sent1 last1, Iter2 first2,
         Sent2 last2, OutIter dest, Comp&& comp, Proj1&& proj1, Proj2&& proj2)
     {
-#if defined(HPX_DATAPAR_MERGE_KERNEL)
         if constexpr (datapar_merge_applies<ExPolicy, Iter1, Iter2, OutIter,
                           Comp, Proj1, Proj2>())
         {
@@ -247,12 +304,11 @@ namespace hpx::parallel::detail {
             T const* const begin1 = hpx::util::get_unwrapped(first1);
             T const* const begin2 = hpx::util::get_unwrapped(first2);
             kernel::call(begin1, begin1 + len1, begin2, begin2 + len2,
-                hpx::util::get_unwrapped(dest), comp);
+                hpx::util::get_unwrapped(dest));
 
             return {end1, end2, std::next(dest, len1 + len2)};
         }
         else
-#endif
         {
             return sequential_merge(first1, last1, first2, last2, dest,
                 HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj1, proj1),
@@ -260,7 +316,5 @@ namespace hpx::parallel::detail {
         }
     }
 }    // namespace hpx::parallel::detail
-
-#undef HPX_DATAPAR_MERGE_KERNEL
 
 #endif

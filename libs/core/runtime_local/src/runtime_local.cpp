@@ -815,9 +815,10 @@ namespace hpx {
                     chunks_per_core, copy_bytes_per_ns});
         }
 
-        // The minimal time of an iteration (up to 1 us), the cost of a core
-        // and that of starting the cores (up to 1 ms each), zero if not given
-        // or out of range.
+        // The minimal time of an iteration (up to 1 us), the cost of a core,
+        // that of starting the cores and that of a continuation (up to 1 ms
+        // each), zero if not given or out of range (for the continuation:
+        // its compiled-in default).
         void configure_iteration_and_core_costs(
             hpx::util::runtime_configuration const& cfg)
         {
@@ -842,6 +843,13 @@ namespace hpx {
                 start_cost_ns > 0.0 && start_cost_ns <= 1e6 ?
                     static_cast<std::int64_t>(start_cost_ns) :
                     0));
+
+            double const continuation_cost_ns = hpx::util::get_entry_as<double>(
+                cfg, "hpx.task_size_chunk_size.continuation_cost_ns", 0.0);
+            ex::detail::set_continuation_cost(std::chrono::nanoseconds(
+                continuation_cost_ns > 0.0 && continuation_cost_ns <= 1e6 ?
+                    static_cast<std::int64_t>(continuation_cost_ns) :
+                    0));
         }
 
         // The rates from which a loop's run time and so its cores follow:
@@ -857,8 +865,11 @@ namespace hpx {
         // half a microsecond to start, while too few cores for data that
         // other cores wrote can make the loop two to five times slower. So a
         // loop's rate is never one that only data in a core's own caches
-        // reaches. Without a rate for the last level and memory,
-        // copy_bytes_per_ns is the only rate.
+        // reaches. Each level and memory also has a rate for loops that
+        // change their data in place (in_place_bytes_per_ns_<level>), which
+        // takes that level's copy rate where it isn't configured. Without a
+        // rate for the last level and memory, copy_bytes_per_ns is the only
+        // rate.
         void configure_memory_rates(hpx::util::runtime_configuration const& cfg)
         {
             auto const level_rate = [&](std::string const& key) {
@@ -868,6 +879,8 @@ namespace hpx {
             };
             std::string const prefix =
                 "hpx.task_size_chunk_size.copy_bytes_per_ns_";
+            std::string const in_place_prefix =
+                "hpx.task_size_chunk_size.in_place_bytes_per_ns_";
 
             // the last level, if it is shared
             auto const& topo = threads::get_topology();
@@ -891,9 +904,16 @@ namespace hpx {
                 level_rate(prefix + "l" + std::to_string(shared_level)) :
                 0;
             std::size_t const memory_rate = level_rate(prefix + "memory");
+            std::size_t const shared_in_place = shared_level != 0 ?
+                level_rate(
+                    in_place_prefix + "l" + std::to_string(shared_level)) :
+                0;
+            std::size_t const memory_in_place =
+                level_rate(in_place_prefix + "memory");
 
             std::vector<ex::detail::memory_rate> rates;
-            if (memory_rate != 0 || shared_rate != 0)
+            if (memory_rate != 0 || shared_rate != 0 || memory_in_place != 0 ||
+                shared_in_place != 0)
             {
                 std::size_t const copy_bytes_per_ns =
                     ex::detail::get_task_size_chunk_size_defaults()
@@ -901,17 +921,20 @@ namespace hpx {
                 if (shared_level != 0)
                 {
                     rates.push_back({shared.size,
-                        shared_rate != 0 ? shared_rate : copy_bytes_per_ns});
+                        shared_rate != 0 ? shared_rate : copy_bytes_per_ns,
+                        shared_in_place});
                 }
                 rates.push_back({(std::numeric_limits<std::size_t>::max)(),
-                    memory_rate != 0 ? memory_rate : copy_bytes_per_ns});
+                    memory_rate != 0 ? memory_rate : copy_bytes_per_ns,
+                    memory_in_place});
             }
             ex::detail::set_memory_rates(rates);
         }
 
         // The values of single executors:
-        // hpx.task_size_chunk_size.<executor>.min_chunk_time_us, .core_cost_ns
-        // and .start_cost_ns, hpx.task_size_chunk_size.<executor>.<pool
+        // hpx.task_size_chunk_size.<executor>.min_chunk_time_us, .core_cost_ns,
+        // .start_cost_ns and .continuation_cost_ns,
+        // hpx.task_size_chunk_size.<executor>.<pool
         // size>.<the same> for one number of worker threads, and
         // hpx.task_size_chunk_size.<executor>.<composition>.<the same> for
         // pools of one composition (the number of worker threads per kind of
@@ -940,10 +963,17 @@ namespace hpx {
                 ex::detail::executor_min_chunk_time entry{executor, pool_size,
                     value("min_chunk_time_us", std::micro{}),
                     value("core_cost_ns", std::nano{}),
-                    value("start_cost_ns", std::nano{}), HPX_MOVE(composition)};
+                    value("start_cost_ns", std::nano{}), HPX_MOVE(composition),
+                    value("continuation_cost_ns", std::nano{})};
+                // a continuation cost of 0 stands for the default
+                if (entry.continuation_cost.count() == 0)
+                {
+                    entry.continuation_cost = std::chrono::nanoseconds(-1);
+                }
                 if (entry.min_chunk_time.count() >= 0 ||
                     entry.core_cost.count() >= 0 ||
-                    entry.start_cost.count() >= 0)
+                    entry.start_cost.count() >= 0 ||
+                    entry.continuation_cost.count() >= 0)
                 {
                     executor_times.push_back(HPX_MOVE(entry));
                 }

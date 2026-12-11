@@ -10,7 +10,8 @@
 // measured, and no section for that pool size, which would only repeat
 // them; parallel_executor keeps HPX's default and gets no minimal chunk time.
 // The HPX runtime started with it (--hpx:config) has to give each executor
-// that minimal chunk time (get_chunking_costs). Loops chunked by
+// that minimal chunk time and cost of a continuation (get_chunking_costs).
+// Loops chunked by
 // task_size_chunk_size, attached to
 // the policy so that it doesn't depend on HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS,
 // with a body that has a task size, have to get their cores and chunks from
@@ -40,6 +41,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -86,6 +88,26 @@ namespace {
     std::vector<std::string> const executors = {
         "parallel", "fork_join", "suspending_fork_join"};
 
+    // the cost of a continuation the report fitted for an executor, in
+    // microseconds, if it has the executor's row
+    std::optional<double> reported_continuation_us(
+        std::string const& json, std::string const& executor)
+    {
+        std::string const row = "{\"executor\": \"" + executor +
+            "\", \"pool_size\": " + std::to_string(pool_size) +
+            ", \"chain_us\": ";
+        std::string const member = "\"continuation_us\": ";
+        std::size_t const at =
+            json.find(row, json.find("\"continuation_costs\": ["));
+        std::size_t const value =
+            at == std::string::npos ? at : json.find(member, at);
+        if (value == std::string::npos)
+        {
+            return std::nullopt;
+        }
+        return std::stod(json.substr(value + member.size()));
+    }
+
     std::string key(std::string const& executor, std::string const& size)
     {
         return "hpx.task_size_chunk_size." + executor +
@@ -100,6 +122,7 @@ namespace {
     {
         hpx::util::section file;
         file.read(chunk_file);
+        std::string const json = read_file(report_file);
         std::string const size = std::to_string(pool_size);
         for (std::string const& executor : executors)
         {
@@ -114,8 +137,29 @@ namespace {
                 HPX_TEST_MSG(value.empty() || std::stod(value) > 0.0,
                     key(executor, "").c_str());
             }
-            for (char const* const entry :
-                {"min_chunk_time_us", "start_cost_ns", "core_cost_ns"})
+
+            // every executor gets the cost of a continuation the report
+            // fitted for it, if the runtime takes it (1 ns to 1 ms; a noisy
+            // fit can be negative)
+            std::string const continuation = "hpx.task_size_chunk_size." +
+                executor + ".continuation_cost_ns";
+            std::string const cost = file.get_entry(continuation, "");
+            std::optional<double> const fitted =
+                reported_continuation_us(json, executor);
+            HPX_TEST_MSG(fitted.has_value(), continuation.c_str());
+            double const fitted_ns = fitted ? 1000.0 * *fitted : 0.0;
+            if (fitted_ns >= 1.0 && fitted_ns <= 1e6)
+            {
+                HPX_TEST_MSG(!cost.empty() && std::stod(cost) > 0.0,
+                    continuation.c_str());
+            }
+            else
+            {
+                HPX_TEST_MSG(cost.empty(), continuation.c_str());
+            }
+
+            for (char const* const entry : {"min_chunk_time_us",
+                     "start_cost_ns", "core_cost_ns", "continuation_cost_ns"})
             {
                 std::string const sized = "hpx.task_size_chunk_size." +
                     executor + "." + size + "." + entry;
@@ -134,6 +178,8 @@ namespace {
                  "\"measured_region_times\": [{\"run\": 0, ",
                  "\"region_times\": [{\"executor\": \"parallel\", ",
                  "\"costs\": [{\"executor\": \"parallel\", ",
+                 "\"chain_times\": [{\"executor\": \"parallel\", ",
+                 "\"continuation_costs\": [{\"executor\": \"parallel\", ",
                  "\"settings\": [{\"key\": \"hpx.task_size_chunk_size."})
         {
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
@@ -155,6 +201,22 @@ namespace {
             std::chrono::duration<double, std::micro>(std::stod(value)));
     }
 
+    // the cost of a continuation the file gives an executor of this runtime:
+    // its pool size's, else the executor's, else HPX's default
+    std::chrono::nanoseconds expected_continuation(std::string const& executor)
+    {
+        std::string const prefix = "hpx.task_size_chunk_size." + executor;
+        std::string const size = std::to_string(hpx::get_num_worker_threads());
+        std::string value = hpx::get_config_entry(
+            prefix + "." + size + ".continuation_cost_ns", "");
+        if (value.empty())
+            value = hpx::get_config_entry(prefix + ".continuation_cost_ns", "");
+        if (value.empty())
+            return ex::detail::get_default_continuation_cost(executor);
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::duration<double, std::nano>(std::stod(value)));
+    }
+
     // task_size_chunk_size on a loop of the executor, with a body of nano
     // task size (1 ns per iteration): the cores and the chunks follow from
     // the executor's value, and a loop with it attached runs every iteration
@@ -164,6 +226,9 @@ namespace {
     {
         std::chrono::nanoseconds const value = expected(executor);
         HPX_TEST_MSG(ex::get_chunking_costs(exec).min_chunk_time == value,
+            executor.c_str());
+        HPX_TEST_MSG(ex::get_chunking_costs(exec).continuation_cost ==
+                expected_continuation(executor),
             executor.c_str());
 
         ex::task_size_chunk_size const tscs;
@@ -236,7 +301,7 @@ int main(int argc, char* argv[])
     // the chunk area alone, small enough for a test
     std::string const options = "--chunk --chunk-pool-size " +
         std::to_string(pool_size) +
-        " --chunk-runs 1 --chunk-regions 50 --repeats 3";
+        " --chunk-runs 1 --chunk-regions 50 --chunk-chains 5 --repeats 3";
     HPX_TEST_EQ(run_tool(options + " --output \"" + chunk_file +
                     "\" --report \"" + report_file + "\""),
         0);
@@ -274,6 +339,24 @@ int main(int argc, char* argv[])
         std::ofstream out(wrong_file);
         out << "[hpx.task_size_chunk_size.fork_join." << pool_size << "]\n"
             << "min_chunk_time_us = 2000000\n";
+    }
+    HPX_TEST_NEQ(run_tool("--chunk --check \"" + wrong_file + "\""), 0);
+
+    // the same for the cost of a continuation (above a millisecond): the
+    // executor keeps the default, the check fails
+    {
+        std::ofstream out(wrong_file);
+        out << "[hpx.task_size_chunk_size.fork_join." << pool_size << "]\n"
+            << "continuation_cost_ns = 2000000\n";
+    }
+    HPX_TEST_NEQ(run_tool("--chunk --check \"" + wrong_file + "\""), 0);
+
+    // the same as the global value: the runtime keeps the defaults, the
+    // check fails
+    {
+        std::ofstream out(wrong_file);
+        out << "[hpx.task_size_chunk_size]\n"
+            << "continuation_cost_ns = 2000000\n";
     }
     HPX_TEST_NEQ(run_tool("--chunk --check \"" + wrong_file + "\""), 0);
 

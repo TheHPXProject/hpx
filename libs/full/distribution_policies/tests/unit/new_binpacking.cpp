@@ -10,6 +10,7 @@
 #include <hpx/include/actions.hpp>
 #include <hpx/include/components.hpp>
 #include <hpx/include/runtime.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
@@ -151,10 +152,40 @@ void test_binpacking_single()
     std::uint64_t after = instances.get_value<std::uint64_t>(hpx::launch::sync);
 
     HPX_TEST_EQ(before + 1, after);
+
+    if (localities.size() > 1)
+    {
+        // Make the second locality two instances heavier than the first.
+        auto const extra_targets =
+            hpx::new_<test_server[]>(localities[1], 2).get();
+
+        auto const bulk_targets =
+            hpx::new_<test_server[]>(hpx::binpacked(localities), 1).get();
+        HPX_TEST_EQ(bulk_targets.size(), std::size_t{1});
+    }
+}
+
+void test_binpacking_empty_counter()
+{
+    auto const localities = hpx::find_all_localities();
+    if (localities.size() < 2)
+        return;
+
+    try
+    {
+        hpx::new_<test_server>(hpx::binpacked(localities, "")).get();
+        HPX_TEST(false);
+    }
+    catch (hpx::exception const& e)
+    {
+        HPX_TEST(e.get_error() == hpx::error::bad_parameter);
+    }
 }
 
 int main()
 {
+    test_binpacking_empty_counter();
+
     std::vector<hpx::id_type> ids = test_binpacking_multiple();
     (void) ids;
 

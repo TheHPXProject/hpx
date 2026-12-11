@@ -394,30 +394,15 @@ namespace hpx::execution::experimental {
             }
             else
             {
-                if constexpr (!std::is_same_v<Policy, hpx::launch::sync_policy>)
-                {
-                    auto wrapped_f = [f = HPX_FORWARD(F, f)](auto start,
-                                         auto end, auto&... ts) mutable {
-                        for (auto i = start; i != end; ++i)
-                        {
-                            HPX_INVOKE(f, i, ts...);
-                        }
-                    };
-
-                    return detail::thread_pool_bulk_sender<Policy,
-                        std::decay_t<Sender>, std::decay_t<Shape>,
-                        decltype(wrapped_f), true, is_parallel, is_unsequenced>{
-                        *this, HPX_FORWARD(Sender, sender), shape,
-                        HPX_MOVE(wrapped_f)};
-                }
-                else
-                {
-                    return detail::thread_pool_bulk_sender<Policy,
-                        std::decay_t<Sender>, std::decay_t<Shape>,
-                        std::decay_t<F>, false, is_parallel, is_unsequenced>{
-                        *this, HPX_FORWARD(Sender, sender), shape,
-                        HPX_FORWARD(F, f)};
-                }
+                // A range shape: f is called with the shape's elements. The
+                // chunked sender would call it with the positions 0..n-1,
+                // which are the elements only of an integral shape (see
+                // above), so the unchunked sender, which dereferences the
+                // shape's iterators, is used for all policies.
+                return detail::thread_pool_bulk_sender<Policy,
+                    std::decay_t<Sender>, std::decay_t<Shape>, std::decay_t<F>,
+                    false, is_parallel, is_unsequenced>{*this,
+                    HPX_FORWARD(Sender, sender), shape, HPX_FORWARD(F, f)};
             }
         }
 

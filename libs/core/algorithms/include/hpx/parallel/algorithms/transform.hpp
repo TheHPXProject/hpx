@@ -516,14 +516,17 @@ namespace hpx::parallel {
                 }
 
                 // an iteration has the size of the transformation of an
-                // element
+                // element, which touches one element if it is written over
                 auto iteration = transform_iteration<ExPolicy, F, Proj>(
                     HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
-                auto f1 =
-                    hpx::threads::detail::with_task_size(HPX_MOVE(iteration),
-                        task_size_of_iteration_writing<FwdIter2,
-                            task_size_argument_t<FwdIter1B, Proj>>(
-                            iteration.f_, first));
+                auto size = task_size_of_iteration_writing<FwdIter2,
+                    task_size_argument_t<FwdIter1B, Proj>>(iteration.f_, first);
+                if (task_size_writes_input(dest, first, first != last))
+                {
+                    size = task_size_in_place<FwdIter2>(size);
+                }
+                auto f1 = hpx::threads::detail::with_task_size(
+                    HPX_MOVE(iteration), size);
 
                 return util::detail::get_in_out_result(
                     util::foreach_partitioner<ExPolicy>::call(
@@ -767,17 +770,24 @@ namespace hpx::parallel {
                 }
 
                 // an iteration has the size of the transformation of two
-                // elements
+                // elements, which touches two elements if it is written over
+                // one of them
                 auto iteration =
                     transform_binary_iteration<ExPolicy, F, Proj1, Proj2>(
                         HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
                         HPX_FORWARD(Proj2, proj2));
-                auto f1 =
-                    hpx::threads::detail::with_task_size(HPX_MOVE(iteration),
-                        task_size_of_iteration_writing<FwdIter3,
-                            task_size_argument_t<FwdIter1B, Proj1>,
-                            task_size_argument_t<FwdIter2, Proj2>>(
-                            iteration.f_, first1, first2));
+                auto size = task_size_of_iteration_writing<FwdIter3,
+                    task_size_argument_t<FwdIter1B, Proj1>,
+                    task_size_argument_t<FwdIter2, Proj2>>(
+                    iteration.f_, first1, first2);
+                if (bool const has_elements = first1 != last1;
+                    task_size_writes_input(dest, first1, has_elements) ||
+                    task_size_writes_input(dest, first2, has_elements))
+                {
+                    size = task_size_in_place<FwdIter3>(size);
+                }
+                auto f1 = hpx::threads::detail::with_task_size(
+                    HPX_MOVE(iteration), size);
 
                 return util::detail::get_in_in_out_result(
                     util::foreach_partitioner<ExPolicy>::call(
@@ -855,17 +865,25 @@ namespace hpx::parallel {
                 }
 
                 // an iteration has the size of the transformation of two
-                // elements
+                // elements, which touches two elements if it is written over
+                // one of them
                 auto iteration =
                     transform_binary_iteration<ExPolicy, F, Proj1, Proj2>(
                         HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
                         HPX_FORWARD(Proj2, proj2));
-                auto f1 =
-                    hpx::threads::detail::with_task_size(HPX_MOVE(iteration),
-                        task_size_of_iteration_writing<FwdIter3,
-                            task_size_argument_t<FwdIter1B, Proj1>,
-                            task_size_argument_t<FwdIter2B, Proj2>>(
-                            iteration.f_, first1, first2));
+                auto size = task_size_of_iteration_writing<FwdIter3,
+                    task_size_argument_t<FwdIter1B, Proj1>,
+                    task_size_argument_t<FwdIter2B, Proj2>>(
+                    iteration.f_, first1, first2);
+                if (bool const has_elements =
+                        first1 != last1 && first2 != last2;
+                    task_size_writes_input(dest, first1, has_elements) ||
+                    task_size_writes_input(dest, first2, has_elements))
+                {
+                    size = task_size_in_place<FwdIter3>(size);
+                }
+                auto f1 = hpx::threads::detail::with_task_size(
+                    HPX_MOVE(iteration), size);
 
                 // different versions of clang-format do different things
                 // clang-format off

@@ -57,9 +57,9 @@ namespace hpx::datapar::experimental {
 
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE auto choose(
-        std::experimental::simd_mask<T, Abi> const& msk,
-        std::experimental::simd<T, Abi> const& v_true,
-        std::experimental::simd<T, Abi> const& v_false) noexcept
+        std::experimental::simd_mask<T, Abi> msk,
+        std::experimental::simd<T, Abi> v_true,
+        std::experimental::simd<T, Abi> v_false) noexcept
     {
 #if defined(HPX_GCC_VERSION)
 #pragma GCC diagnostic push
@@ -78,9 +78,9 @@ namespace hpx::datapar::experimental {
 
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE void mask_assign(
-        std::experimental::simd_mask<T, Abi> const& msk,
+        std::experimental::simd_mask<T, Abi> msk,
         std::experimental::simd<T, Abi>& v,
-        std::experimental::simd<T, Abi> const& val) noexcept
+        std::experimental::simd<T, Abi> val) noexcept
     {
         where(msk, v) = val;
     }

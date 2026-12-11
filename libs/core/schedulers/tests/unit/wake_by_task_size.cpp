@@ -14,8 +14,10 @@
 // each of these ways and checks that all of them run, also while the worker
 // that created them stays busy without yielding, so that only other workers
 // can run them. It does so for the local priority queue scheduler and for its
-// tuned variant, which decides the same way with the default settings. The
-// ctest variant sets hpx.min_idle_backoff_time to 0: idle workers never spin.
+// tuned variant, which decides the same way for sized tasks with the default
+// settings, and also applies the rules to unsized tasks and to tasks made
+// pending again; those are tested too. The ctest variant sets
+// hpx.min_idle_backoff_time to 0: idle workers never spin.
 
 #include <hpx/execution.hpp>
 #include <hpx/future.hpp>
@@ -118,6 +120,137 @@ void test_round_robin_while_busy(std::size_t const num_tasks)
     });
 }
 
+// Unsized tasks, which the tuned scheduler handles as small ones
+// (hpx.scheduler_policy.wake_one_unsized).
+void test_unsized_while_busy(std::size_t const num_tasks)
+{
+    run_while_busy(num_tasks, [](auto&& f) {
+        post_to(hpx::get_worker_thread_num(), std::forward<decltype(f)>(f));
+    });
+    run_while_busy(
+        num_tasks, [](auto&& f) { hpx::post(std::forward<decltype(f)>(f)); });
+}
+
+// Small and unsized tasks that wait for a future the calling worker makes
+// ready, and then stays busy: other workers have to run them once they are
+// pending again (the tuned scheduler decides whom to wake up for them by
+// their size).
+void test_resumed_while_busy(std::size_t const num_tasks)
+{
+    let_workers_sleep();
+
+    hpx::promise<void> ready;
+    hpx::shared_future<void> f = ready.get_future().share();
+    auto waiting = std::make_shared<std::atomic<std::size_t>>(0);
+    auto ran = std::make_shared<std::atomic<std::size_t>>(0);
+    for (std::size_t i = 0; i != num_tasks; ++i)
+    {
+        auto wait = [f, waiting, ran] {
+            ++*waiting;
+            f.get();
+            ++*ran;
+        };
+        if (i % 2 == 0)
+        {
+            hpx::post(hpx::threads::small_task(wait));
+        }
+        else
+        {
+            hpx::post(wait);
+        }
+    }
+
+    // let them suspend, and the workers go to sleep again
+    auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (waiting->load() != num_tasks &&
+        std::chrono::steady_clock::now() < deadline)
+    {
+        hpx::this_thread::yield();
+    }
+    HPX_TEST_EQ(waiting->load(), num_tasks);
+    let_workers_sleep();
+
+    ready.set_value();
+    deadline = std::chrono::steady_clock::now() + timeout;
+    while (
+        ran->load() != num_tasks && std::chrono::steady_clock::now() < deadline)
+    {
+    }
+    HPX_TEST_EQ(ran->load(), num_tasks);
+}
+
+// Tasks placed on another worker that stays busy without yielding until all
+// of them ran, while the calling worker doesn't yield either: the others have
+// to run them. The tuned scheduler wakes up one other sleeping worker for
+// medium and large ones (hpx.scheduler_policy.wake_target_only_max_size), the
+// local priority queue scheduler all of them.
+template <typename Annotate>
+void run_on_busy_worker(std::size_t const num_tasks, Annotate&& annotate)
+{
+    // the calling worker and the target stay busy, so a third worker has to
+    // run the tasks
+    std::size_t const num_workers = hpx::get_os_thread_count();
+    if (num_workers < 3)
+    {
+        return;
+    }
+
+    let_workers_sleep();
+
+    std::size_t const target = (hpx::get_worker_thread_num() + 1) % num_workers;
+
+    struct state
+    {
+        std::atomic<std::size_t> ran{0};
+        std::atomic<bool> busy{false};
+        std::atomic<bool> ran_while_busy{false};
+        std::atomic<bool> done{false};
+    };
+    auto s = std::make_shared<state>();
+
+    // the blocker is bound to the target, so that no other worker takes it
+    // and the target stays busy; the tasks below stay stealable. Whether all
+    // of them ran is recorded before the target is let go, as it could run
+    // the rest itself afterwards.
+    hpx::execution::parallel_executor bound(
+        hpx::threads::thread_priority::bound,
+        hpx::threads::thread_stacksize::default_,
+        hpx::threads::thread_schedule_hint(static_cast<std::int16_t>(target)));
+    hpx::post(bound, [s, num_tasks] {
+        s->busy = true;
+        auto const deadline = std::chrono::steady_clock::now() + timeout;
+        while (s->ran.load() != num_tasks &&
+            std::chrono::steady_clock::now() < deadline)
+        {
+        }
+        s->ran_while_busy = s->ran.load() == num_tasks;
+        s->done = true;
+    });
+    while (!s->busy.load())
+    {
+    }
+
+    for (std::size_t i = 0; i != num_tasks; ++i)
+    {
+        post_to(target, annotate([s] { ++s->ran; }));
+    }
+
+    while (!s->done.load())
+    {
+    }
+    HPX_TEST(s->ran_while_busy.load());
+}
+
+void test_placed_on_busy_worker(std::size_t const num_tasks)
+{
+    run_on_busy_worker(num_tasks, [](auto&& f) {
+        return hpx::threads::medium_task(std::forward<decltype(f)>(f));
+    });
+    run_on_busy_worker(num_tasks, [](auto&& f) {
+        return hpx::threads::large_task(std::forward<decltype(f)>(f));
+    });
+}
+
 int test()
 {
     for (std::size_t const num_tasks : {few_tasks, many_tasks})
@@ -125,6 +258,9 @@ int test()
         test_placed_on_other_workers(num_tasks);
         test_placed_on_self_while_busy(num_tasks);
         test_round_robin_while_busy(num_tasks);
+        test_unsized_while_busy(num_tasks);
+        test_resumed_while_busy(num_tasks);
+        test_placed_on_busy_worker(num_tasks);
     }
     return 0;
 }
