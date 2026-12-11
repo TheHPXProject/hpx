@@ -29,10 +29,11 @@
 #include <hpx/collectives/barrier.hpp>
 #include <hpx/collectives/broadcast_direct.hpp>
 
-#include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
+#include <atomic>
 #include <functional>
 #include <iterator>
 #include <map>
@@ -42,6 +43,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::lcos {
 

@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 // clang-format off
 namespace hpx { namespace collectives {
@@ -397,9 +399,11 @@ namespace hpx { namespace collectives {
 #include <hpx/collectives/detail/hierarchical_helpers.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::collectives::detail {
 
