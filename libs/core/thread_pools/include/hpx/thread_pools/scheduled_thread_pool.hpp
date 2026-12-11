@@ -365,6 +365,10 @@ namespace hpx::threads::detail {
             std::int64_t reset_idle_rate_time_;
             std::int64_t reset_idle_rate_time_total_;
 
+            // the worker's idle rate; it keeps its last value while no time
+            // moves
+            threads::idle_rate_tracker idle_rate_;
+
 #if defined(HPX_HAVE_THREAD_CREATION_AND_CLEANUP_RATES)
             std::int64_t reset_creation_idle_rate_time_;
             std::int64_t reset_creation_idle_rate_time_total_;
@@ -412,6 +416,12 @@ namespace hpx::threads::detail {
         };
 
         std::vector<scheduling_counter_data> counter_data_;
+
+#if defined(HPX_HAVE_THREAD_IDLE_RATES)
+        // the pool's idle rate (see avg_idle_rate_all); it keeps its last
+        // value while no time moves
+        threads::idle_rate_tracker idle_rate_all_;
+#endif
 
         // support detail::manage_executor interface
         std::atomic<long> thread_count_;

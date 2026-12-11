@@ -796,6 +796,14 @@ namespace hpx::threads::detail {
                 }
 
                 scheduler.SchedulingPolicy::cleanup_terminated(true);
+
+#ifdef HPX_HAVE_THREAD_IDLE_RATES
+                // Otherwise an idle worker's tfunc time moves only when its
+                // next thread returns. Taken after each backoff step (a sleep
+                // or a spin), the idle time shows up while the worker is idle,
+                // so its idle rate goes to 10000 instead of having no data.
+                idle_rate.take_snapshot();
+#endif
             }
             else if (may_exit)
             {
