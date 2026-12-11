@@ -34,11 +34,11 @@ namespace hpx::threads {
     /// loop, both summed over all workers concerned. For a pool this is the
     /// ratio of the summed times, not the average of the workers' rates.
     ///
-    /// A worker's times only move when a thread phase ends, so an interval
-    /// in which no time moved has no data. The workers were then either idle
-    /// or in a thread phase that has not ended: if none of them is running a
-    /// thread, the rate is 10000 (fully idle), otherwise the last value is
-    /// kept.
+    /// A worker's times move when one of its thread phases ends and, while
+    /// it is idle, after each backoff step of its scheduling loop (a sleep
+    /// or a spin), so that an idle worker's rate goes to 10000. An interval
+    /// in which no time moved has no data (a thread phase that has not
+    /// ended, or an idle worker between two steps): the last value is kept.
     HPX_CXX_CORE_EXPORT class idle_rate_tracker
     {
     public:
@@ -52,13 +52,9 @@ namespace hpx::threads {
         /// separately while the workers update them, so exec can be a little
         /// larger than tfunc; the ratio is clamped to [0, 1].
         ///
-        /// If no tfunc time passed, it returns 10000 if no exec time passed
-        /// either and \a running is false, and the last value otherwise.
-        /// \a running tells whether any of the workers is running a thread;
-        /// it must be read before the times (see thread_pool_base::
-        /// is_worker_active).
+        /// If no tfunc time passed, it returns the last value.
         constexpr std::int64_t update(
-            std::int64_t exec, std::int64_t tfunc, bool running) noexcept
+            std::int64_t exec, std::int64_t tfunc) noexcept
         {
             if (tfunc > 0)
             {
@@ -71,11 +67,6 @@ namespace hpx::threads {
                         busy = 1.0;
                 }
                 value_ = static_cast<std::int64_t>(10000. * (1. - busy));
-            }
-            else if (!running && exec <= 0)
-            {
-                // no thread ran in the interval and none is running now
-                value_ = initial_value;
             }
             return value_;
         }
@@ -161,7 +152,6 @@ namespace hpx::threads {
     private:
         struct totals
         {
-            bool running = false;
             std::int64_t executed_threads = 0;
             std::int64_t stolen_from = 0;
             std::int64_t stolen_to = 0;

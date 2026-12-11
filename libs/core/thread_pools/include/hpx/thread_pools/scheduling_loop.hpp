@@ -423,15 +423,11 @@ namespace hpx::threads::detail {
                             {
                                 counters.is_active_.store(
                                     true, std::memory_order_relaxed);
-
-                                // runs after exec_time_collector below; the
-                                // release store lets a reader that sees the
-                                // flag clear see the exec time too
                                 auto utilization =
                                     hpx::experimental::scope_exit(
                                         [&is_active = counters.is_active_] {
                                             is_active.store(false,
-                                                std::memory_order_release);
+                                                std::memory_order_relaxed);
                                         });
 
                                 hpx::tracing::region rctx(trace_ctx,
@@ -815,6 +811,14 @@ namespace hpx::threads::detail {
                 }
 
                 scheduler.SchedulingPolicy::cleanup_terminated(true);
+
+#ifdef HPX_HAVE_THREAD_IDLE_RATES
+                // Otherwise an idle worker's tfunc time moves only when its
+                // next thread returns. Taken after each backoff step (a sleep
+                // or a spin), the idle time shows up while the worker is idle,
+                // so its idle rate goes to 10000 instead of having no data.
+                idle_rate.take_snapshot();
+#endif
             }
             else if (may_exit)
             {

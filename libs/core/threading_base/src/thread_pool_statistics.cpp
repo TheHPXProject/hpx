@@ -29,10 +29,6 @@ namespace hpx::threads {
         [[maybe_unused]] std::size_t num) const
     {
         totals t;
-
-        // before the times, so that a worker seen idle has its last thread
-        // phase in them (see idle_rate_tracker)
-        t.running = pool_->is_worker_active(num);
 #if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
         t.executed_threads = pool_->get_executed_threads(num, false);
 #if defined(HPX_HAVE_THREAD_IDLE_RATES)
@@ -55,7 +51,6 @@ namespace hpx::threads {
     {
         total_ = thread_pool_worker_statistics{};
         max_queue_length_ = 0;
-        bool any_running = false;
 
         for (std::size_t i = 0; i != workers_.size(); ++i)
         {
@@ -70,9 +65,7 @@ namespace hpx::threads {
             w.stolen_to = total_delta(current.stolen_to, prev.stolen_to);
             w.exec_time = total_delta(current.exec_time, prev.exec_time);
             w.tfunc_time = total_delta(current.tfunc_time, prev.tfunc_time);
-            w.idle_rate = idle_rates_[i].update(
-                w.exec_time, w.tfunc_time, current.running);
-            any_running = any_running || current.running;
+            w.idle_rate = idle_rates_[i].update(w.exec_time, w.tfunc_time);
             prev = current;
 
             total_.queue_length += w.queue_length;
@@ -85,7 +78,7 @@ namespace hpx::threads {
         }
 
         // the ratio of the summed times, like /threads/idle-rate of a pool
-        total_.idle_rate = pool_idle_rate_.update(
-            total_.exec_time, total_.tfunc_time, any_running);
+        total_.idle_rate =
+            pool_idle_rate_.update(total_.exec_time, total_.tfunc_time);
     }
 }    // namespace hpx::threads
