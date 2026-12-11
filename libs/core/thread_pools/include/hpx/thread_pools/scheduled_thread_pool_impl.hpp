@@ -561,12 +561,12 @@ namespace hpx::threads::detail {
                     counter_data.busy_loop_counts_,
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
-                    counter_data.tasks_active_.value,
+                    counter_data.tasks_active_,
                     counter_data.background_duration_,
                     counter_data.background_send_duration_,
                     counter_data.background_receive_duration_);
 #else
-                    counter_data.tasks_active_.value);
+                    counter_data.tasks_active_);
 #endif    // HPX_HAVE_BACKGROUND_THREAD_COUNTERS
 
                 detail::scheduling_callbacks callbacks(
@@ -1849,16 +1849,6 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::avg_idle_rate_all(
         bool reset) noexcept
     {
-        // the flags before the times, see is_worker_active
-        bool running = false;
-        for (auto const& data : counter_data_)
-        {
-            if (data.tasks_active_.value.load(std::memory_order_acquire))
-            {
-                running = true;
-            }
-        }
-
         std::int64_t exec_total = accumulate_projected(counter_data_.begin(),
             counter_data_.end(), static_cast<std::int64_t>(0),
             &scheduling_counter_data::exec_times_);
@@ -1891,9 +1881,8 @@ namespace hpx::threads::detail {
         exec_total -= reset_exec_total;
         tfunc_total -= reset_tfunc_total;
 
-        // the ratio of the summed times; if no time moved, 10000 when no
-        // worker runs a thread and the last value otherwise
-        return idle_rate_all_.update(exec_total, tfunc_total, running);
+        // the ratio of the summed times; the last value if no time moved
+        return idle_rate_all_.update(exec_total, tfunc_total);
     }
 
     template <typename Scheduler>
@@ -1902,10 +1891,6 @@ namespace hpx::threads::detail {
     {
         if (num == static_cast<std::size_t>(-1))
             return avg_idle_rate_all(reset);
-
-        // the flag before the times, see is_worker_active
-        bool const running = counter_data_[num].tasks_active_.value.load(
-            std::memory_order_acquire);
 
         std::int64_t exec_time = counter_data_[num].exec_times_;
         std::int64_t tfunc_time = counter_data_[num].tfunc_times_;
@@ -1926,10 +1911,8 @@ namespace hpx::threads::detail {
         exec_time -= reset_exec_time;
         tfunc_time -= reset_tfunc_time;
 
-        // if no time moved, 10000 when the worker runs no thread and the
-        // last value otherwise
-        return counter_data_[num].idle_rate_.update(
-            exec_time, tfunc_time, running);
+        // the last value if no time moved
+        return counter_data_[num].idle_rate_.update(exec_time, tfunc_time);
     }
 #endif    // HPX_HAVE_THREAD_IDLE_RATES
 
@@ -1992,15 +1975,11 @@ namespace hpx::threads::detail {
             return 0;
         }
 
-        std::int64_t active = 0;
-        for (auto const& data : counter_data_)
-        {
-            if (data.tasks_active_.value.load(std::memory_order_relaxed))
-            {
-                ++active;
-            }
-        }
-        return (active * 100) / count;
+        return (accumulate_projected(counter_data_.begin(), counter_data_.end(),
+                    static_cast<std::int64_t>(0),
+                    &scheduling_counter_data::tasks_active_) *
+                   100) /
+            count;
     }
 
     template <typename Scheduler>
@@ -2010,8 +1989,7 @@ namespace hpx::threads::detail {
         std::size_t i = 0;
         for (auto const& data : counter_data_)
         {
-            if (!data.tasks_active_.value.load(std::memory_order_relaxed) &&
-                sched_->Scheduler::is_core_idle(i))
+            if (!data.tasks_active_ && sched_->Scheduler::is_core_idle(i))
             {
                 ++count;
             }
@@ -2027,24 +2005,12 @@ namespace hpx::threads::detail {
         std::size_t i = 0;
         for (auto const& data : counter_data_)
         {
-            if (!data.tasks_active_.value.load(std::memory_order_relaxed) &&
-                sched_->Scheduler::is_core_idle(i))
+            if (!data.tasks_active_ && sched_->Scheduler::is_core_idle(i))
             {
                 set(mask, i);
             }
             ++i;
         }
-    }
-
-    template <typename Scheduler>
-    bool scheduled_thread_pool<Scheduler>::is_worker_active(
-        std::size_t num_thread) const noexcept
-    {
-        // counter_data_ is empty before run(); the acquire pairs with the
-        // release store in the scheduling loop
-        return num_thread < counter_data_.size() &&
-            counter_data_[num_thread].tasks_active_.value.load(
-                std::memory_order_acquire);
     }
 
     ///////////////////////////////////////////////////////////////////////////

@@ -33,48 +33,45 @@ void test_idle_rate()
 
     // nothing measured yet: fully idle
     HPX_TEST_EQ(r.value(), std::int64_t(10000));
-    HPX_TEST_EQ(r.update(0, 0, false), std::int64_t(10000));
+    HPX_TEST_EQ(r.update(0, 0), std::int64_t(10000));
 
-    // 0.01 percent units, truncated; with time in the interval the running
-    // flag doesn't matter
-    HPX_TEST_EQ(r.update(250, 1000, false), std::int64_t(7500));
-    HPX_TEST_EQ(r.update(0, 1000, true), std::int64_t(10000));
-    HPX_TEST_EQ(r.update(1000, 1000, false), std::int64_t(0));
-    HPX_TEST_EQ(r.update(1, 3, true), std::int64_t(6666));
+    // 0.01 percent units, truncated
+    HPX_TEST_EQ(r.update(250, 1000), std::int64_t(7500));
+    HPX_TEST_EQ(r.update(1000, 1000), std::int64_t(0));
+    HPX_TEST_EQ(r.update(1, 3), std::int64_t(6666));
     HPX_TEST_EQ(r.value(), std::int64_t(6666));
 
     // exec read a little ahead of tfunc: fully busy, never negative
-    HPX_TEST_EQ(r.update(1010, 1000, false), std::int64_t(0));
-    HPX_TEST_EQ(r.update(-5, 1000, false), std::int64_t(10000));
+    HPX_TEST_EQ(r.update(1010, 1000), std::int64_t(0));
+    HPX_TEST_EQ(r.update(-5, 1000), std::int64_t(10000));
 }
 
-void test_no_data_running_keeps_last_value()
+void test_idle_worker_is_fully_idle()
 {
-    // No time moved while a thread is still running: the interval has no
-    // data and the last value stays.
+    // An idle worker's backoff steps move its tfunc time only: an interval
+    // with only those in it is fully idle.
     idle_rate_tracker r;
-    HPX_TEST_EQ(r.update(400, 1000, false), std::int64_t(6000));
-    HPX_TEST_EQ(r.update(0, 0, true), std::int64_t(6000));
-    HPX_TEST_EQ(r.update(0, -1, true), std::int64_t(6000));
+    HPX_TEST_EQ(r.update(400, 1000), std::int64_t(6000));
+    HPX_TEST_EQ(r.update(0, 500), std::int64_t(10000));
+    HPX_TEST_EQ(r.value(), std::int64_t(10000));
+}
+
+void test_no_data_keeps_last_value()
+{
+    // No time moved (a thread phase that has not ended, or an idle worker
+    // between two backoff steps): the interval has no data and the last
+    // value stays.
+    idle_rate_tracker r;
+    HPX_TEST_EQ(r.update(400, 1000), std::int64_t(6000));
+    HPX_TEST_EQ(r.update(0, 0), std::int64_t(6000));
+    HPX_TEST_EQ(r.update(0, -1), std::int64_t(6000));
     HPX_TEST_EQ(r.value(), std::int64_t(6000));
 
     // a phase ended (exec moved) but its tfunc is not in yet: no data
-    // either, even though nothing runs now
-    HPX_TEST_EQ(r.update(10, 0, false), std::int64_t(6000));
+    // either
+    HPX_TEST_EQ(r.update(10, 0), std::int64_t(6000));
 
-    HPX_TEST_EQ(r.update(750, 1000, true), std::int64_t(2500));
-}
-
-void test_no_data_idle_is_fully_idle()
-{
-    // No time moved and nothing runs: the workers were idle
-    idle_rate_tracker r;
-    HPX_TEST_EQ(r.update(400, 1000, false), std::int64_t(6000));
-    HPX_TEST_EQ(r.update(0, 0, false), std::int64_t(10000));
-    HPX_TEST_EQ(r.value(), std::int64_t(10000));
-
-    // that is now the last value, kept while a thread runs
-    HPX_TEST_EQ(r.update(0, 0, true), std::int64_t(10000));
+    HPX_TEST_EQ(r.update(750, 1000), std::int64_t(2500));
 }
 
 void test_ratio_of_sums()
@@ -85,19 +82,19 @@ void test_ratio_of_sums()
     idle_rate_tracker w0;
     idle_rate_tracker w1;
     idle_rate_tracker pool;
-    HPX_TEST_EQ(w0.update(10, 100, false), std::int64_t(9000));
-    HPX_TEST_EQ(w1.update(750, 1000, false), std::int64_t(2500));
+    HPX_TEST_EQ(w0.update(10, 100), std::int64_t(9000));
+    HPX_TEST_EQ(w1.update(750, 1000), std::int64_t(2500));
 
     // 1 - 760 / 1100 = 30.9 percent, where the average would be 57.5
-    HPX_TEST_EQ(pool.update(10 + 750, 100 + 1000, false), std::int64_t(3090));
+    HPX_TEST_EQ(pool.update(10 + 750, 100 + 1000), std::int64_t(3090));
 }
 
 int main()
 {
     test_total_delta();
     test_idle_rate();
-    test_no_data_running_keeps_last_value();
-    test_no_data_idle_is_fully_idle();
+    test_idle_worker_is_fully_idle();
+    test_no_data_keeps_last_value();
     test_ratio_of_sums();
 
     return hpx::util::report_errors();

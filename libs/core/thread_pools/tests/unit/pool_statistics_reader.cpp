@@ -6,9 +6,10 @@
 
 // threads::thread_pool_statistics reads the workers of a pool and gives the
 // changes since its previous read: the sums over the workers, the idle rate
-// as the ratio of the summed times, the idle rate when no time moved (the
-// last value while a thread runs, fully idle otherwise), and an estimate when
-// another reader reset a total in between.
+// as the ratio of the summed times, an idle worker that is fully idle (its
+// tfunc time moves with its backoff steps), a worker in a long thread that
+// keeps its last idle rate, and an estimate when another reader reset a total
+// in between.
 
 #include <hpx/execution.hpp>
 #include <hpx/future.hpp>
@@ -16,6 +17,7 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/thread_pools.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/modules/topology.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -71,6 +73,8 @@ void wait_for_executed(pool_type& pool, std::int64_t n)
 
 int main()
 {
+    using hpx::threads::policies::scheduler_mode;
+
     std::size_t const num_threads = (std::min) (std::size_t(2),
         std::size_t(hpx::threads::hardware_concurrency()));
     hpx::threads::policies::detail::affinity_data ad{};
@@ -80,13 +84,25 @@ int main()
     sched_type::init_parameter_type scheduler_init(
         num_threads, ad, num_threads, thread_queue_init, "my_scheduler");
     hpx::threads::detail::network_background_callback_type network_callback{};
+
+    // a backoff step after 1000 empty rounds (instead of the default 200000,
+    // some milliseconds), so that idle workers take many steps in a test
     hpx::threads::thread_pool_init_parameters thread_pool_init("my_pool", 0,
-        hpx::threads::policies::scheduler_mode::default_, num_threads, 0,
-        notifier, ad, network_callback, 0,
-        (std::numeric_limits<std::int64_t>::max)(),
-        (std::numeric_limits<std::int64_t>::max)());
+        scheduler_mode::default_, num_threads, 0, notifier, ad,
+        network_callback, 0, 1000, (std::numeric_limits<std::int64_t>::max)());
 
     std::unique_ptr<sched_type> scheduler{new sched_type(scheduler_init)};
+
+    // The modes the thread manager sets (with the idle backoff), but without
+    // stealing, so that the threads posted to worker 0 below run there.
+    hpx::threads::mask_type workers;
+    hpx::threads::resize(workers, num_threads);
+    for (std::size_t i = 0; i != num_threads; ++i)
+        hpx::threads::set(workers, i);
+    scheduler->set_scheduler_mode(scheduler_mode::default_, workers);
+    scheduler->remove_scheduler_mode(
+        scheduler_mode::enable_stealing | scheduler_mode::enable_stealing_numa,
+        workers);
     pool_type pool{std::move(scheduler), thread_pool_init};
 
     std::mutex m;
@@ -140,57 +156,66 @@ int main()
 
     // the pool's idle rate is the ratio of the summed times
     std::int64_t const pool_rate = stats.total().idle_rate;
-    HPX_TEST_EQ(pool_rate,
-        hpx::threads::idle_rate_tracker().update(exec, tfunc, false));
+    HPX_TEST_EQ(
+        pool_rate, hpx::threads::idle_rate_tracker().update(exec, tfunc));
     HPX_TEST_LT(pool_rate, std::int64_t(10000));
 
-    std::vector<std::int64_t> worker_rates;
-    for (auto const& w : stats.workers())
-        worker_rates.push_back(w.idle_rate);
-
-    // One thread runs and doesn't return, so no time moves. Its worker and
-    // the pool keep their last idle rates, an idle worker is fully idle.
+    // Worker 0 spins for 20 ms in one thread, which posts a second one that
+    // runs until it is released. The second one is queued before the first
+    // returns, so worker 0 takes no backoff step in between.
+    hpx::execution::parallel_executor const on_worker_0(&pool,
+        hpx::threads::thread_priority::default_,
+        hpx::threads::thread_stacksize::default_,
+        hpx::threads::thread_schedule_hint(std::int16_t(0)));
     std::atomic<bool> started(false);
     std::atomic<bool> release(false);
     std::atomic<bool> finished(false);
-    hpx::post(hpx::execution::parallel_executor{&pool},
-        [&started, &release, &finished] {
+    hpx::post(on_worker_0, [&] {
+        spin(std::chrono::milliseconds(20));
+        hpx::post(on_worker_0, [&] {
             started = true;
             while (!release)
             {
             }
             finished = true;
         });
+    });
     while (!started)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
-    std::size_t busy = num_threads;
-    for (std::size_t i = 0; i != num_threads; ++i)
-    {
-        if (pool.is_worker_active(i))
-            busy = i;
-    }
-    HPX_TEST_NEQ(busy, num_threads);
-    std::int64_t const busy_tfunc = pool.get_cumulative_duration(busy, false);
+    // the interval with the first thread in it
+    stats.update();
+    std::int64_t const busy_rate = stats.workers()[0].idle_rate;
+    HPX_TEST_LT(busy_rate, std::int64_t(10000));
+    std::int64_t const busy_tfunc = pool.get_cumulative_duration(0, false);
 
+    // No time moves on worker 0 while its thread runs: it keeps its last
+    // idle rate. The other workers are idle: their backoff steps move their
+    // tfunc time only, so they are fully idle, and so is the pool, since the
+    // thread that runs is not in the summed times before it returns.
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     stats.update();
 
-    HPX_TEST_EQ(stats.total().exec_time, std::int64_t(0));
-    HPX_TEST_EQ(stats.total().tfunc_time, std::int64_t(0));
-    HPX_TEST_EQ(stats.total().idle_rate, pool_rate);
-    for (std::size_t i = 0; i != stats.workers().size(); ++i)
+    HPX_TEST_EQ(stats.workers()[0].exec_time, std::int64_t(0));
+    HPX_TEST_EQ(stats.workers()[0].tfunc_time, std::int64_t(0));
+    HPX_TEST_EQ(stats.workers()[0].idle_rate, busy_rate);
+    for (std::size_t i = 1; i != stats.workers().size(); ++i)
     {
-        HPX_TEST_EQ(stats.workers()[i].idle_rate,
-            i == busy ? worker_rates[i] : std::int64_t(10000));
+        HPX_TEST_EQ(stats.workers()[i].exec_time, std::int64_t(0));
+        HPX_TEST_LT(std::int64_t(0), stats.workers()[i].tfunc_time);
+        HPX_TEST_EQ(stats.workers()[i].idle_rate, std::int64_t(10000));
+    }
+    if (num_threads > 1)
+    {
+        HPX_TEST_EQ(stats.total().idle_rate, std::int64_t(10000));
     }
 
     // The thread returns; wait until its worker has added the time.
     release = true;
     auto const deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while ((!finished || pool.is_worker_active(busy) ||
-               pool.get_cumulative_duration(busy, false) == busy_tfunc) &&
+    while (
+        (!finished || pool.get_cumulative_duration(0, false) == busy_tfunc) &&
         std::chrono::steady_clock::now() < deadline)
     {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -198,16 +223,19 @@ int main()
     stats.update();
     HPX_TEST_LT(stats.total().idle_rate, std::int64_t(10000));
 
-    // No thread runs on the pool now, so no time moves: the deltas are 0 and
-    // the pool and all workers are fully idle.
+    // No thread runs on the pool now. The workers back off, which moves their
+    // tfunc time only: the pool and all workers are fully idle.
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     stats.update();
 
     HPX_TEST_EQ(stats.total().exec_time, std::int64_t(0));
-    HPX_TEST_EQ(stats.total().tfunc_time, std::int64_t(0));
+    HPX_TEST_LT(std::int64_t(0), stats.total().tfunc_time);
     HPX_TEST_EQ(stats.total().idle_rate, std::int64_t(10000));
     for (auto const& w : stats.workers())
+    {
+        HPX_TEST_LT(std::int64_t(0), w.tfunc_time);
         HPX_TEST_EQ(w.idle_rate, std::int64_t(10000));
+    }
 #endif
 
 #if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
