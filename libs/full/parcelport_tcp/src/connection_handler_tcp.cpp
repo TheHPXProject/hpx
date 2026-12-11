@@ -38,6 +38,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 namespace hpx::parcelset::policies::tcp {
 
@@ -172,13 +173,20 @@ namespace hpx::parcelset::policies::tcp {
         // so no connection is added after the swap below and the acceptor can
         // be closed and deleted here.
         accepted_connections_set connections;
+        std::vector<std::shared_ptr<sender>> outgoing_connections;
         {
             std::lock_guard<hpx::spinlock> l(connections_mtx_);
             stopping_ = true;
             connections.swap(accepted_connections_);
-#if defined(HPX_HOLDON_TO_OUTGOING_CONNECTIONS)
+            for (std::weak_ptr<sender> const& connection : write_connections_)
+            {
+                if (std::shared_ptr<sender> sender_connection =
+                        connection.lock())
+                {
+                    outgoing_connections.push_back(HPX_MOVE(sender_connection));
+                }
+            }
             write_connections_.clear();
-#endif
             if (acceptor_ != nullptr)
             {
                 std::error_code ec;
@@ -194,6 +202,10 @@ namespace hpx::parcelset::policies::tcp {
         // read to finish, and that read's completion handler
         // (handle_read_completion) acquires connections_mtx_.
         for (std::shared_ptr<receiver> const& c : connections)
+        {
+            c->shutdown();
+        }
+        for (std::shared_ptr<sender> const& c : outgoing_connections)
         {
             c->shutdown();
         }
@@ -284,12 +296,6 @@ namespace hpx::parcelset::policies::tcp {
         s.set_option(::asio::ip::tcp::no_delay(true));
         s.set_option(::asio::socket_base::linger(true, 0));
 
-#if defined(HPX_HOLDON_TO_OUTGOING_CONNECTIONS)
-        {
-            std::lock_guard<hpx::spinlock> lock(connections_mtx_);
-            write_connections_.insert(sender_connection);
-        }
-#endif
 #if defined(HPX_DEBUG)
         HPX_ASSERT(l == sender_connection->destination());
 
@@ -306,6 +312,28 @@ namespace hpx::parcelset::policies::tcp {
             HPX_ASSERT(l.get<locality>().port() == remote.port());
         }
 #endif
+
+        {
+            std::lock_guard<hpx::spinlock> lock(connections_mtx_);
+            if (stopping_)
+            {
+                sender_connection->shutdown();
+                return std::shared_ptr<sender>();
+            }
+            for (auto it = write_connections_.begin();
+                it != write_connections_.end();)
+            {
+                if (it->expired())
+                {
+                    it = write_connections_.erase(it);
+                }
+                else
+                {
+                    ++it;
+                }
+            }
+            write_connections_.insert(sender_connection);
+        }
 
         if (&ec != &throws)
             ec = make_success_code();

@@ -14,6 +14,7 @@ set(parcelset_headers
     hpx/parcelset/device_conduit.hpp
     hpx/parcelset/detail/parcel_await.hpp
     hpx/parcelset/detail/message_handler_interface_functions.hpp
+    hpx/parcelset/detail/startup_failure_injection.hpp
     hpx/parcelset/encode_parcels.hpp
     hpx/parcelset/init_parcelports.hpp
     hpx/parcelset/macros.hpp
@@ -24,6 +25,7 @@ set(parcelset_headers
     hpx/parcelset/parcelport_connection.hpp
     hpx/parcelset/parcelset_fwd.hpp
     hpx/parcelset/parcel_buffer.hpp
+    hpx/parcelset/startup_failure_injection.hpp
 )
 
 set(parcelset_macro_headers hpx/parcelset/macros.hpp)
@@ -45,8 +47,13 @@ set(parcelset_compat_headers
 # cmake-format: on
 
 set(parcelset_sources
-    detail/message_handler_interface_functions.cpp detail/parcel_await.cpp
-    device_conduit.cpp message_handler.cpp parcel.cpp parcelhandler.cpp
+    detail/message_handler_interface_functions.cpp
+    detail/parcel_await.cpp
+    detail/startup_failure_injection.cpp
+    device_conduit.cpp
+    message_handler.cpp
+    parcel.cpp
+    parcelhandler.cpp
 )
 
 if(HPX_WITH_DISTRIBUTED_RUNTIME)

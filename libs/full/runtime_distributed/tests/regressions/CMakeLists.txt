@@ -186,6 +186,67 @@ if(HPX_WITH_NETWORKING)
   )
 endif()
 
+# Startup decode-error inject/off regressions (Addresses #8278). Debug-only: the
+# decode hook is HPX_DEBUG-only. Disable the tests in non-Debug configurations.
+get_property(_hpx_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+
+if(HPX_WITH_NETWORKING AND (_hpx_multi_config OR CMAKE_BUILD_TYPE STREQUAL
+                                                 "Debug")
+)
+  if(NOT TARGET startup_decode_error_injection_test)
+    add_hpx_executable(
+      startup_decode_error_injection_test INTERNAL_FLAGS
+      SOURCES startup_decode_error_injection.cpp
+      EXCLUDE_FROM_ALL
+      HPX_PREFIX ${HPX_BUILD_PREFIX}
+      FOLDER "Tests/Regressions/Modules/Full/RuntimeDistributed"
+    )
+  endif()
+
+  if(HPX_WITH_CXX_MODULES
+     AND (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+     AND (MSVC_VERSION LESS 1944)
+  )
+    target_compile_definitions(
+      startup_decode_error_injection_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+  endif()
+
+  add_hpx_regression_test(
+    "modules.runtime_distributed" startup_decode_error_injection_inject
+    EXECUTABLE startup_decode_error_injection
+    PSEUDO_DEPS_NAME startup_decode_error_injection
+    LOCALITIES 2
+    THREADS_PER_LOCALITY 2
+    PARCELPORTS tcp
+    TIMEOUT 120
+    ARGS "--repro-mode=inject" "--hpx:ini=hpx.startup.inject_decode_error!=1"
+  )
+  if(HPX_WITH_PARCELPORT_TCP)
+    set_tests_properties(
+      tests.regressions.modules.runtime_distributed.distributed.tcp.startup_decode_error_injection_inject
+      PROPERTIES DISABLED "$<NOT:$<CONFIG:Debug>>"
+    )
+  endif()
+
+  add_hpx_regression_test(
+    "modules.runtime_distributed" startup_decode_error_injection_off
+    EXECUTABLE startup_decode_error_injection
+    PSEUDO_DEPS_NAME startup_decode_error_injection
+    LOCALITIES 2
+    THREADS_PER_LOCALITY 2
+    PARCELPORTS tcp
+    TIMEOUT 120
+    ARGS "--repro-mode=off"
+  )
+  if(HPX_WITH_PARCELPORT_TCP)
+    set_tests_properties(
+      tests.regressions.modules.runtime_distributed.distributed.tcp.startup_decode_error_injection_off
+      PROPERTIES DISABLED "$<NOT:$<CONFIG:Debug>>"
+    )
+  endif()
+endif()
+
 # a component created on another locality from a CUDA (or HIP) translation unit;
 # stdexec can't be compiled by nvcc with MSVC as the host compiler
 if(HPX_WITH_NETWORKING

@@ -425,6 +425,7 @@ namespace hpx {
 
         int (*pre_main_)(runtime_mode);
         void (*post_main_)();
+        bool constructor_can_consume_error_ = true;
     };
 }    // namespace hpx
 

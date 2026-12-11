@@ -660,9 +660,15 @@ namespace hpx::agas {
     void big_boot_barrier::spin()
     {
         std::unique_lock<std::mutex> lock(mtx);
-        while (connected != 0)
+        while (connected != 0 && !aborted_)
         {
             cond.wait(lock);    //-V1089
+        }
+
+        // Startup failed: do not touch AGAS, just return.
+        if (aborted_)
+        {
+            return;
         }
 
         // pre-cache all known locality endpoints in local AGAS on locality 0 as well
@@ -699,6 +705,7 @@ namespace hpx::agas {
       , cond()
       , mtx()
       , connected(get_number_of_bootstrap_connections(ini_))
+      , aborted_(false)
       , thunks(32)    //-V112
     {
         // register all not registered typenames
@@ -796,7 +803,7 @@ namespace hpx::agas {
         bool notify = false;
         {
             std::lock_guard<std::mutex> lk(mtx, std::adopt_lock);
-            if (agas_client.get_status() == hpx::state::starting)
+            if (!aborted_ && agas_client.get_status() == hpx::state::starting)
             {
                 --connected;
                 if (connected == 0)
@@ -872,6 +879,31 @@ namespace hpx::agas {
         // called from ~addressing_service, also when the runtime's
         // construction failed before the barrier was created
         bbb.get().reset();
+    }
+
+    void big_boot_barrier::abort()
+    {
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            if (aborted_)
+            {
+                return;
+            }
+            aborted_ = true;
+            connected = 0;
+        }
+        cond.notify_all();
+    }
+
+    void abort_big_boot_barrier()
+    {
+        util::reinitializable_static<std::shared_ptr<big_boot_barrier>, bbb_tag>
+            bbb;
+        // no-op if construction failed before the barrier existed
+        if (bbb.get())
+        {
+            bbb.get()->abort();
+        }
     }
 
     big_boot_barrier& get_big_boot_barrier()

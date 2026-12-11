@@ -18,6 +18,10 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/timing.hpp>
 
+#if defined(HPX_DEBUG)
+#include <hpx/parcelset/detail/startup_failure_injection.hpp>
+#endif
+
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/parcelset/device_conduit.hpp>
@@ -324,6 +328,15 @@ namespace hpx::parcelset {
         {
             try
             {
+#if defined(HPX_DEBUG)
+                if (detail::inject_decode_error_should_fire(parcel_count))
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                        "decode_message_with_chunks",
+                        "injected startup decode error "
+                        "(hpx.startup.inject_decode_error)");
+                }
+#endif
                 // the conduit receiving the device memory the sender moves
                 // through its counterpart
                 detail::attach_device_conduit_receiver(archive);
@@ -448,6 +461,9 @@ namespace hpx::parcelset {
                 LPT_(error).format(
                     "decode_message: caught hpx::exception: {}", e.what());
                 hpx::report_error(std::current_exception());
+#if defined(HPX_DEBUG)
+                detail::injection_report_returned();
+#endif
             }
             catch (std::system_error const& e)
             {

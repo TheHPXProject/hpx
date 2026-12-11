@@ -129,10 +129,9 @@ namespace hpx::parcelset {
                 std::set<std::shared_ptr<receiver>>;
             accepted_connections_set accepted_connections_;
 
-#if defined(HPX_HOLDON_TO_OUTGOING_CONNECTIONS)
-            using write_connections_set = std::set<std::weak_ptr<sender>>;
+            using write_connections_set = std::set<std::weak_ptr<sender>,
+                std::owner_less<std::weak_ptr<sender>>>;
             write_connections_set write_connections_;
-#endif
         };
     }    // namespace policies::tcp
 }    // namespace hpx::parcelset
