@@ -20,9 +20,11 @@
 #include <hpx/modules/runtime_local.hpp>
 
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <string>
 #include <vector>
+#endif
 
 #if !defined(DOXYGEN)
 ///////////////////////////////////////////////////////////////////////////////
