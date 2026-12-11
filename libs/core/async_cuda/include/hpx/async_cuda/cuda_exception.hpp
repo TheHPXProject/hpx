@@ -12,7 +12,9 @@
 // CUDA runtime
 #include <hpx/async_cuda/custom_gpu_api.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 namespace hpx::cuda::experimental {
 

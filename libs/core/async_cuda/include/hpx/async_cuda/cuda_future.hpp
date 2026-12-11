@@ -26,12 +26,14 @@
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/threading_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <new>
 #include <string>
 #include <thread>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::cuda::experimental {
 
