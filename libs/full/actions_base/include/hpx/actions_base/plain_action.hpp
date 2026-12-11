@@ -87,6 +87,13 @@ namespace hpx::actions {
         }
 #endif
 
+        // The address of the function the action wraps, which names it to
+        // tools that are only given an address.
+        static std::size_t get_function_address() noexcept
+        {
+            return hpx::traits::get_function_address<decltype(F)>::call(F);
+        }
+
         template <typename... Ts>
         static R invoke(naming::address::address_type /*lva*/,
             naming::address::component_type /*comptype*/, Ts&&... vs)
@@ -125,6 +132,13 @@ namespace hpx::actions {
                 std::meta::reflect_function(*F)>();
         }
 #endif
+
+        // The address of the function the action wraps, which names it to
+        // tools that are only given an address.
+        static std::size_t get_function_address() noexcept
+        {
+            return hpx::traits::get_function_address<decltype(F)>::call(F);
+        }
 
         template <typename... Ts>
         static R invoke(naming::address::address_type /*lva*/,

@@ -43,6 +43,14 @@ namespace hpx::actions {
                 return "lambda action()";
             }
 
+            // The address of the lambda's call operator names the lambda to
+            // tools that are only given an address.
+            static std::size_t get_function_address() noexcept
+            {
+                return hpx::traits::get_function_address<
+                    decltype(&F::operator())>::call(&F::operator());
+            }
+
             template <typename... Ts>
             static ReturnType invoke(naming::address::address_type /*lva*/,
                 naming::address::component_type /*comptype*/, Ts&&... vs)

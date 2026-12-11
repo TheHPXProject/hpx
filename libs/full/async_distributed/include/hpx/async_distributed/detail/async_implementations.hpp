@@ -400,10 +400,12 @@ namespace hpx::traits {
     template <typename Action>
     struct get_function_address<hpx::detail::action_invoker<Action>>
     {
-        static constexpr std::size_t call(
+        // The address of the function the action wraps, not of the invoker (a
+        // member function template, whose address can't be taken).
+        static std::size_t call(
             hpx::detail::action_invoker<Action> const&) noexcept
         {
-            return reinterpret_cast<std::size_t>(&Action::invoker);
+            return Action::get_function_address();
         }
     };
 
