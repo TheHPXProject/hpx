@@ -134,6 +134,10 @@ namespace hpx::threads::policies {
             this->rules_.register_parameters(
                 this->thread_queue_init_, init.policy_init_);
             driver_.set_tuner(create_scheduler_tuner("static"));
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            // rule 1a of scheduling_policy, fixed while the scheduler runs
+            this->set_wake_one_unsized(init.policy_init_.wake_one_unsized_);
+#endif
         }
 
         static constexpr std::string_view get_scheduler_name() noexcept
@@ -155,7 +159,8 @@ namespace hpx::threads::policies {
         }
 
         /// The tuner of this scheduler (hpx.scheduler_tuner).
-        [[nodiscard]] scheduler_tuner const* find_tuner() const noexcept override
+        [[nodiscard]] scheduler_tuner const* find_tuner()
+            const noexcept override
         {
             return this->rules_.tuner();
         }

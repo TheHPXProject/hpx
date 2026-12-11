@@ -561,6 +561,30 @@ namespace hpx::threads::policies {
                 num_thread, static_cast<idle_rules const&>(rules_));
         }
 
+        // The scheduling loop got work for the worker after rounds empty
+        // rounds: in fast idle mode, an idle period that ended in the rounds
+        // before a backoff step, counted for a tuner by the step, as the
+        // local priority queue scheduler does (see
+        // local_priority_queue_scheduler::on_found_work). Without a tuner
+        // (fixed rules) this is empty.
+        void on_found_work([[maybe_unused]] std::size_t const num_thread,
+            [[maybe_unused]] std::int64_t const rounds) const noexcept
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            if constexpr (Rules::counts)
+            {
+                if (rounds != 0 &&
+                    this->has_scheduler_mode(
+                        policies::scheduler_mode::fast_idle_mode, num_thread) &&
+                    !this->fast_idle_mode_entered(num_thread))
+                {
+                    rules_.on_rounds_found_work(
+                        num_thread, this->idle_backoff_count(num_thread));
+                }
+            }
+#endif
+        }
+
 #ifdef HPX_HAVE_THREAD_CREATION_AND_CLEANUP_RATES
         std::uint64_t get_creation_time(bool reset) override
         {
@@ -962,13 +986,7 @@ namespace hpx::threads::policies {
                     return;
                 }
 
-                // the number of the calling worker if it belongs to this
-                // scheduler's pool, -1 otherwise
-                auto const nums = threads::detail::get_thread_nums_tss();
-                std::size_t const caller = nums.thread_pool_num ==
-                        this->get_parent_pool()->get_pool_index() ?
-                    nums.local_thread_num :
-                    static_cast<std::size_t>(-1);
+                std::size_t const caller = calling_worker();
 
                 if constexpr (Rules::counts)
                 {
@@ -994,6 +1012,18 @@ namespace hpx::threads::policies {
             }
         }
 
+        // the number of the calling worker if it belongs to this scheduler's
+        // pool, -1 otherwise (used to wake up workers and, with a tuner, to
+        // count new threads)
+        std::size_t calling_worker() const noexcept
+        {
+            auto const nums = threads::detail::get_thread_nums_tss();
+            return nums.thread_pool_num ==
+                    this->get_parent_pool()->get_pool_index() ?
+                nums.local_thread_num :
+                static_cast<std::size_t>(-1);
+        }
+
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
         // Wake up a worker for a new thread queued for worker num_thread, as
         // the rules decide (see
@@ -1005,9 +1035,9 @@ namespace hpx::threads::policies {
             std::size_t const caller, thread_priority const priority,
             threads::task_size const size, bool const placed_by_caller)
         {
-            wake_action const action = rules_.wake_for_small(thread_queue_init_,
-                num_thread, caller, priority, size, placed_by_caller,
-                [] { return false; });
+            wake_action const action =
+                rules_.wake_for_small(thread_queue_init_, num_thread, caller,
+                    priority, size, placed_by_caller, [] { return false; });
             if constexpr (Rules::counts)
             {
                 rules_.on_wake_decision(caller, action);
@@ -1609,6 +1639,51 @@ namespace hpx::threads::policies {
             bool allow_fallback = false,
             thread_priority priority = thread_priority::default_) override
         {
+            schedule_thread_impl(
+                HPX_MOVE(thrd), schedulehint, allow_fallback, priority);
+        }
+
+        // A thread made pending again (set_thread_state) goes through the
+        // rules for new threads if its size is one they handle (rules 1, 1a
+        // and 1b of scheduling_policy, see scheduler_base::wakes_up_for), with
+        // the worker it was queued for as the target; otherwise workers are
+        // woken up through do_some_work. Only the tuned variant
+        // (local-workrequesting-tuned-fifo) does this.
+        void schedule_thread_and_wake(thread_id_ref_type thrd,
+            threads::thread_schedule_hint const schedulehint,
+            bool allow_fallback = false,
+            thread_priority priority = thread_priority::default_) override
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            if constexpr (Rules::tunes_wake)
+            {
+                threads::task_size const size =
+                    get_thread_id_data(thrd)->get_task_size();
+                if (this->wakes_up_for(size))
+                {
+                    // the caller chose the worker (as opposed to round-robin
+                    // placement), as in create_thread
+                    bool const placed_by_caller = schedulehint.mode() ==
+                        thread_schedule_hint_mode::thread;
+                    std::size_t const caller = calling_worker();
+                    std::size_t const target = schedule_thread_impl(
+                        HPX_MOVE(thrd), schedulehint, allow_fallback, priority);
+                    wake_up_for_small(
+                        target, caller, priority, size, placed_by_caller);
+                    return;
+                }
+            }
+#endif
+            scheduler_base::schedule_thread_and_wake(
+                HPX_MOVE(thrd), schedulehint, allow_fallback, priority);
+        }
+
+    private:
+        // queue the thread, return the worker it was queued for
+        std::size_t schedule_thread_impl(thread_id_ref_type thrd,
+            threads::thread_schedule_hint const schedulehint,
+            bool allow_fallback, thread_priority const priority)
+        {
             std::size_t num_thread = select_worker(schedulehint, priority);
             if (schedulehint.mode() != thread_schedule_hint_mode::thread &&
                 schedulehint.mode() != thread_schedule_hint_mode::numa)
@@ -1669,8 +1744,10 @@ namespace hpx::threads::policies {
                     "unknown thread priority value (thread_priority::unknown)");
             }
             }
+            return num_thread;
         }
 
+    public:
         void schedule_thread_last(thread_id_ref_type thrd,
             threads::thread_schedule_hint schedulehint,
             bool allow_fallback = false,

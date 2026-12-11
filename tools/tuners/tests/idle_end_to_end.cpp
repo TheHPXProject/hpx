@@ -16,6 +16,7 @@
 //
 // HPX_TUNE_EXECUTABLE and HPX_TUNE_TEST_DIRECTORY are set by CMake.
 
+#include <hpx/config.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
@@ -292,6 +293,40 @@ int main()
         run_tool("--idle --repeats 3 --idle-runs 0 --configuration "
                  "local-priority-fifo:static --output " +
             in_quotes(no_tuner)) != 0);
+
+#if defined(HPX_HAVE_WORK_REQUESTING_SCHEDULERS)
+    // 12: the tuned work-requesting scheduler without a tuner gets the
+    // runtime's default tuner as well, never "none", and its rows are checked
+    // with its pools
+    std::string const wr_default =
+        directory + "/idle_e2e_workrequesting_default_tuner.ini";
+    steps.add("12: the tuned work-requesting scheduler without a tuner, "
+              "written",
+        run_tool("--idle --repeats 3 --idle-runs 0 --configuration "
+                 "local-workrequesting-tuned-fifo --output " +
+            in_quotes(wr_default)) == 0);
+    std::string const wr_default_text = read_file(wr_default);
+    steps.add("12: the row of the runtime's default tuner",
+        wr_default_text.find("[hpx.idle_tuning.local-workrequesting-tuned-"
+                             "fifo." +
+            expected_tuner + "]") != std::string::npos &&
+            wr_default_text.find("local-workrequesting-tuned-fifo.none") ==
+                std::string::npos);
+    steps.add("12: the tuned work-requesting scheduler's rows, checked",
+        run_check(wr_default) == 0);
+
+    // 13: the tuned work-requesting scheduler with a tuner named
+    std::string const wr_static =
+        directory + "/idle_e2e_workrequesting_static.ini";
+    steps.add("13: the tuned work-requesting scheduler with a tuner, written",
+        run_tool("--idle --repeats 3 --idle-runs 0 --configuration "
+                 "local-workrequesting-tuned-fifo:static --output " +
+            in_quotes(wr_static)) == 0);
+    steps.add("13: the row of that tuner",
+        read_file(wr_static).find(
+            "[hpx.idle_tuning.local-workrequesting-tuned-fifo.static]") !=
+            std::string::npos);
+#endif
 
     steps.summarize();
     return hpx::util::report_errors();

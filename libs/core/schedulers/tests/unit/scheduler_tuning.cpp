@@ -800,10 +800,12 @@ int main(int argc, char* argv[])
 
     // the same for the tuned work-requesting scheduler: its tuner changes
     // hpx.scheduler_policy.wake_one_max_size in update and in attach (the
-    // tuners were registered above)
+    // tuners were registered above); the runtime's own threads are unsized,
+    // with them out of the rules the decisions counted are the test's
     {
         hpx::local::init_params init_args;
-        init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler_tuner=wake_size"};
+        init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler_tuner=wake_size",
+            "hpx.scheduler_policy.wake_one_unsized=0"};
         use_tuned_scheduler(init_args,
             hpx::resource::scheduling_policy::local_workrequesting_tuned_fifo);
         HPX_TEST_EQ(hpx::local::init(
