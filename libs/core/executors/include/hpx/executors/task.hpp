@@ -11,6 +11,7 @@
 #if defined(HPX_HAVE_CXX20_COROUTINES)
 
 #include <hpx/executors/task_scheduler.hpp>
+#include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/type_support.hpp>
@@ -70,10 +71,6 @@ namespace hpx::execution::experimental {
     change_coroutine_scheduler(Scheduler)
         -> change_coroutine_scheduler<Scheduler>;
 
-    ///////////////////////////////////////////////////////////////////////////
-    // inline_scheduler: expose P2300 inline_scheduler
-    HPX_CXX_CORE_EXPORT using inline_scheduler = stdexec::inline_scheduler;
-
     HPX_CXX_CORE_EXPORT template <typename T = void,
         typename TaskEnv = default_task_environment>
     class [[nodiscard]] task;
@@ -128,66 +125,6 @@ namespace hpx::execution::experimental {
                 return *inner_.await_resume();
             }
         };
-
-        ///////////////////////////////////////////////////////////////////////
-        // Whether Sender is the result of the sender factory Factory (for
-        // instance just), identified by its tag
-        template <typename Sender, typename Factory>
-        inline constexpr bool is_sender_of_v = requires {
-            typename stdexec::tag_of_t<std::decay_t<Sender>>;
-            requires std::is_same_v<stdexec::tag_of_t<std::decay_t<Sender>>,
-                std::decay_t<Factory>>;
-        };
-
-        // Whether Sender reports inline_scheduler as the scheduler it
-        // completes on
-        template <typename Sender>
-        inline constexpr bool completes_on_inline_scheduler_v =
-            requires(Sender const& s) {
-                requires std::is_same_v<
-                    std::decay_t<decltype(hpx::execution::experimental::
-                            get_completion_scheduler<
-                                hpx::execution::experimental::set_value_t>(
-                                hpx::execution::experimental::get_env(s)))>,
-                    inline_scheduler>;
-            };
-
-        // Whether Sender is known to complete inline, on the thread that
-        // starts it: just, just_error, just_stopped, and senders that
-        // complete on inline_scheduler. Awaiting one of these doesn't leave
-        // the scheduler of the task.
-        template <typename Sender>
-        inline constexpr bool completes_inline_v =
-            is_sender_of_v<Sender,
-                decltype(hpx::execution::experimental::just)> ||
-            is_sender_of_v<Sender,
-                decltype(hpx::execution::experimental::just_error)> ||
-            is_sender_of_v<Sender,
-                decltype(hpx::execution::experimental::just_stopped)> ||
-            completes_on_inline_scheduler_v<Sender>;
-
-        ///////////////////////////////////////////////////////////////////////
-        // Scheduler affinity helper for P3552R3 task: an awaited sender
-        // resumes the task on its scheduler sch. Every sender is rescheduled
-        // onto sch, as it may complete anywhere (I/O, timers, adaptors, other
-        // tasks), unless the task runs inline or the sender is known to
-        // complete inline.
-        template <typename Sender, typename Scheduler>
-        constexpr decltype(auto) apply_scheduler_affinity(
-            Sender&& sender, Scheduler const& sch)
-        {
-            if constexpr (std::is_same_v<std::decay_t<Scheduler>,
-                              inline_scheduler> ||
-                completes_inline_v<Sender>)
-            {
-                return HPX_FORWARD(Sender, sender);
-            }
-            else
-            {
-                return hpx::execution::experimental::continues_on(
-                    HPX_FORWARD(Sender, sender), sch);
-            }
-        }
 
         ///////////////////////////////////////////////////////////////////////
         // Whether a task scheduler of type SchedulerType can be made from a
@@ -798,8 +735,7 @@ namespace hpx::execution::experimental {
                 {
                     using val_t =
                         typename detail::is_task<sender_t>::value_type;
-                    using sch_t = std::decay_t<scheduler_type>;
-                    if constexpr (std::is_same_v<sch_t, inline_scheduler>)
+                    if constexpr (detail::is_inline_scheduler_v<scheduler_type>)
                     {
                         return this->hpx::execution::experimental::
                             template with_awaitable_senders<task_promise<T,
@@ -812,9 +748,8 @@ namespace hpx::execution::experimental {
                             HPX_FORWARD(Sender, s), [](auto&& ref) noexcept {
                                 return std::addressof(ref);
                             });
-                        auto cont_sender =
-                            hpx::execution::experimental::continues_on(
-                                HPX_MOVE(ptr_sender), *scheduler_);
+                        auto cont_sender = detail::affine_on<env_type>(
+                            HPX_MOVE(ptr_sender), *scheduler_);
                         return detail::reference_unwrapping_awaiter<
                             decltype(cont_sender), val_t,
                             task_promise<T, TaskEnv>>{
@@ -823,11 +758,32 @@ namespace hpx::execution::experimental {
                 }
                 else
                 {
-                    return this->hpx::execution::experimental::
-                        template with_awaitable_senders<
-                            task_promise<T, TaskEnv>>::
-                            await_transform(detail::apply_scheduler_affinity(
-                                HPX_FORWARD(Sender, s), *scheduler_));
+                    // the task resumes on its scheduler (P3552R3
+                    // [task.promise]), see detail::affine_on. The sender is
+                    // connected to a receiver with the environment of this
+                    // promise (env_type), which decides its completions.
+                    // Where the transition is left out, the sender is
+                    // awaited as it is, without the copy detail::affine_on
+                    // makes of an lvalue. As task<T>'s start() resumes the
+                    // coroutine on the thread that starts it, a first
+                    // co_await that is left out doesn't move the task onto
+                    // its scheduler.
+                    if constexpr (detail::elides_affine_on_v<Sender,
+                                      scheduler_type, env_type>)
+                    {
+                        return this->hpx::execution::experimental::
+                            template with_awaitable_senders<task_promise<T,
+                                TaskEnv>>::await_transform(HPX_FORWARD(Sender,
+                                s));
+                    }
+                    else
+                    {
+                        return this->hpx::execution::experimental::
+                            template with_awaitable_senders<
+                                task_promise<T, TaskEnv>>::
+                                await_transform(detail::affine_on<env_type>(
+                                    HPX_FORWARD(Sender, s), *scheduler_));
+                    }
                 }
             }
 
