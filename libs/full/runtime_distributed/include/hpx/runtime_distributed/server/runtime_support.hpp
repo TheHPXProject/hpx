@@ -29,10 +29,11 @@
 
 #include <hpx/runtime_distributed/find_here.hpp>
 
-#include <atomic>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
+#include <condition_variable>
 #include <list>
 #include <map>
 #include <memory>
@@ -43,6 +44,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

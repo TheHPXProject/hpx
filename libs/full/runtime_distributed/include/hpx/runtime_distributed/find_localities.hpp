@@ -17,7 +17,9 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/runtime_distributed/find_all_localities.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <vector>
+#endif
 
 namespace hpx {
 
