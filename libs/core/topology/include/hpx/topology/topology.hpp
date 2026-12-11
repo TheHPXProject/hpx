@@ -32,6 +32,7 @@
 
 namespace hpx::threads {
 
+    /// Wraps an hwloc bitmap for HPX topology operations.
     HPX_CXX_CORE_EXPORT struct hpx_hwloc_bitmap_wrapper
     {
         HPX_NON_COPYABLE(hpx_hwloc_bitmap_wrapper);
@@ -140,6 +141,7 @@ namespace hpx::threads {
         std::vector<std::pair<std::string, std::string>> infos;
     };
 
+    /// Provides access to the machine's processing-unit and memory topology.
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT topology
     {
         topology();

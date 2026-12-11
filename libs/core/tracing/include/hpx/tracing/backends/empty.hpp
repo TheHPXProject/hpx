@@ -35,11 +35,13 @@ namespace hpx::tracing {
     }
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Initialization data for a tracing region.
     HPX_CXX_CORE_EXPORT struct region_init_data
     {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op tracing context for a scheduling loop.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] loop_context
     {
         constexpr explicit loop_context() noexcept {}
@@ -51,8 +53,10 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op scope for a tracing region.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] region
     {
+        /// Constructs a no-op region scope.
         constexpr explicit region(
             loop_context&, region_init_data const&, std::size_t) noexcept
         {
@@ -60,18 +64,23 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op marker for a tracing event.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] mark_event
     {
+        /// Constructs a no-op event marker.
         constexpr explicit mark_event(char const*) noexcept {}
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Initialization data for a fiber tracing region.
     HPX_CXX_CORE_EXPORT struct fiber_region_init_data
     {
     };
 
+    /// No-op scope for a fiber tracing region.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_region
     {
+        /// Constructs a no-op fiber region scope.
         constexpr explicit fiber_region(
             fiber_region_init_data const&, std::size_t) noexcept
         {
@@ -79,14 +88,18 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op scope marking a fiber suspension.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_suspend_region
     {
+        /// Constructs a no-op suspension scope.
         constexpr explicit fiber_suspend_region(char const*) noexcept {}
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op scope for background work.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] background_work_region
     {
+        /// Constructs a no-op background-work scope.
         constexpr explicit background_work_region(std::size_t = 0) noexcept {}
     };
 
@@ -116,8 +129,10 @@ namespace hpx::tracing {
     }
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op task timer data for the empty backend.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] task_timer_data
     {
+        /// Returns false because this backend has no task timer.
         constexpr static bool valid() noexcept
         {
             return false;

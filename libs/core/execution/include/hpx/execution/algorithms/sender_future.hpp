@@ -184,6 +184,7 @@ namespace hpx::execution::experimental {
     //
     // STANDARD 4: This header does NOT include executor_scheduler.hpp,
     // parallel_executor.hpp, or any execution algorithm detail headers.
+    /// Customization point for converting a sender to a future.
     HPX_CXX_CORE_EXPORT template <typename T>
     struct as_future_t final
     {

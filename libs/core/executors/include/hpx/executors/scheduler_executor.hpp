@@ -193,8 +193,8 @@ namespace hpx::execution::experimental {
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
-    // A scheduler_executor wraps any P2300 scheduler and implements the
-    // executor functionalities for those.
+    /// A scheduler_executor wraps any P2300 scheduler and implements the
+    /// executor functionalities for those.
     HPX_CXX_CORE_EXPORT template <typename BaseScheduler>
     struct scheduler_executor
     {

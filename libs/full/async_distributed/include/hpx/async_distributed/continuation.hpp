@@ -79,6 +79,7 @@ namespace hpx::actions {
     };
 
     ///////////////////////////////////////////////////////////////////////////
+    /// Continuation for an action whose local and remote result types match.
     template <typename Result>
     struct typed_continuation<Result, Result> : continuation
     {
@@ -191,9 +192,9 @@ namespace hpx::actions {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    // This specialization is needed to call the right base_lco_with_value
-    // action if the local Result is computed via get_remote_result and differs
-    // from the actions original local result type
+    /// Continuation that forwards a remote action result. Custom callbacks
+    /// receive the \c RemoteResult value without conversion; conversion to
+    /// the local \c Result type is handled downstream when applicable.
     HPX_CXX_EXPORT template <typename Result, typename RemoteResult>
     struct typed_continuation : typed_continuation<RemoteResult>
     {
@@ -299,6 +300,7 @@ namespace hpx::actions {
     };
 
     ///////////////////////////////////////////////////////////////////////////
+    /// Continuation for an action with no result value.
     template <>
     struct HPX_EXPORT typed_continuation<void, util::unused_type> : continuation
     {

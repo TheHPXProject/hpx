@@ -36,6 +36,7 @@ namespace hpx {
     HPX_CXX_CORE_EXPORT template <typename Sig>
     class packaged_task;
 
+    /// A callable whose result is delivered through a future.
     template <typename R, typename... Ts>
     class packaged_task<R(Ts...)>
     {
@@ -45,6 +46,7 @@ namespace hpx {
         // construction and destruction
         packaged_task() = default;
 
+        /// Constructs a task that invokes the given callable.
         template <typename F, typename FD = std::decay_t<F>,
             typename Enable =
                 std::enable_if_t<!std::is_same_v<FD, packaged_task> &&
@@ -55,6 +57,7 @@ namespace hpx {
         {
         }
 
+        /// Constructs a task using the given callable and allocator.
         template <typename Allocator, typename F, typename FD = std::decay_t<F>,
             typename Enable =
                 std::enable_if_t<!std::is_same_v<FD, packaged_task> &&
@@ -66,17 +69,21 @@ namespace hpx {
         }
 
         packaged_task(packaged_task const& rhs) noexcept = delete;
+        /// Moves a packaged task.
         packaged_task(packaged_task&& rhs) noexcept = default;
 
         packaged_task& operator=(packaged_task const& rhs) noexcept = delete;
+        /// Assigns a packaged task by moving it.
         packaged_task& operator=(packaged_task&& rhs) noexcept = default;
 
+        /// Exchanges the callable and shared state with another task.
         void swap(packaged_task& rhs) noexcept
         {
             function_.swap(rhs.function_);
             promise_.swap(rhs.promise_);
         }
 
+        /// Invokes the callable and stores its result or exception.
         void operator()(Ts... ts)
         {
             if (function_.empty())
@@ -113,6 +120,7 @@ namespace hpx {
         }
 
         // result retrieval
+        /// Returns the future associated with this task's shared state.
         hpx::future<R> get_future(error_code& ec = throws)
         {
             if (function_.empty())
@@ -125,11 +133,13 @@ namespace hpx {
             return promise_.get_future();
         }
 
+        /// Returns whether the task has a callable and valid shared state.
         bool valid() const noexcept
         {
             return !function_.empty() && promise_.valid();
         }
 
+        /// Replaces the shared state while retaining the callable.
         void reset(error_code& ec = throws)
         {
             if (function_.empty())
@@ -143,6 +153,7 @@ namespace hpx {
         }
 
         // extension
+        /// Stores an exception in the task's shared state.
         void set_exception(std::exception_ptr const& e)
         {
             promise_.set_exception(e);
@@ -162,6 +173,7 @@ namespace std {    //-V1061
     {
     };
 
+    /// Exchanges two packaged tasks.
     HPX_CXX_CORE_EXPORT template <typename Sig>
     void swap(
         hpx::packaged_task<Sig>& lhs, hpx::packaged_task<Sig>& rhs) noexcept

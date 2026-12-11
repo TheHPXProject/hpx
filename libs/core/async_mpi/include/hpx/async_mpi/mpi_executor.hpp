@@ -18,6 +18,7 @@
 
 namespace hpx::mpi::experimental {
 
+    /// Executor for scheduling MPI-related work.
     HPX_CXX_CORE_EXPORT struct executor
     {
         // Associate the parallel_execution_tag executor tag type as a default

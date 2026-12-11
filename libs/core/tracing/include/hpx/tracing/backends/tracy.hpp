@@ -51,14 +51,19 @@ namespace hpx::tracing {
     }    // namespace detail
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Initialization data for a tracing region.
     HPX_CXX_CORE_EXPORT struct region_init_data
     {
+        /// Name associated with the region.
         char const* name = nullptr;
+        /// Phase of the HPX thread.
         std::size_t thread_phase = 0;
+        /// Whether the HPX thread is stackless.
         bool is_stackless = false;
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op loop context for the Tracy backend.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] loop_context
     {
         constexpr explicit loop_context() noexcept {}
@@ -74,8 +79,10 @@ namespace hpx::tracing {
     // emit on destruction, even if a client connects mid-lifetime. The
     // inner `hpx::tracy::*` impl captures the connected state at ctor and
     // honours it in its own dtor; the outer wrapper defers to that byte.
+    /// Scoped Tracy region.
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT region
     {
+        /// Starts a region using the supplied data and worker number.
         explicit region(loop_context&, region_init_data const& init_data,
             std::size_t num_thread) noexcept;
 
@@ -89,8 +96,10 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Marks a named Tracy event.
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT mark_event
     {
+        /// Marks the event with the given name.
         explicit mark_event(char const* name) noexcept;
         ~mark_event();
 
@@ -99,15 +108,21 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Initialization data for a fiber tracing region.
     HPX_CXX_CORE_EXPORT struct fiber_region_init_data
     {
+        /// Name associated with the region.
         char const* name = nullptr;
+        /// Name associated with the fiber.
         char const* fiber_name = nullptr;
+        /// Whether the HPX thread is stackless.
         bool is_stackless = false;
     };
 
+    /// Scoped Tracy region for a fiber.
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT fiber_region
     {
+        /// Starts a fiber region on the specified worker.
         explicit fiber_region(fiber_region_init_data const& data,
             std::size_t num_thread) noexcept;
 
@@ -122,8 +137,10 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Scoped Tracy marker for a suspended fiber.
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT fiber_suspend_region
     {
+        /// Starts a suspension region with the given description.
         explicit fiber_suspend_region(char const* desc) noexcept;
         ~fiber_suspend_region();
 
@@ -138,8 +155,10 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Scoped Tracy region for background work.
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT background_work_region
     {
+        /// Starts a background-work region on the specified worker.
         explicit background_work_region(std::size_t num_thread) noexcept;
         ~background_work_region();
 
@@ -227,8 +246,10 @@ namespace hpx::tracing {
     }
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op task timer data for the Tracy backend.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] task_timer_data
     {
+        /// Returns false because this backend has no task timer.
         constexpr static bool valid() noexcept
         {
             return false;

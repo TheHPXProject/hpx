@@ -35,6 +35,7 @@
 
 namespace hpx::serialization {
 
+    /// Reads serialized objects from an input buffer.
     HPX_CXX_CORE_EXPORT struct input_archive : basic_archive<input_archive>
     {
         using base_type = basic_archive<input_archive>;

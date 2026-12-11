@@ -426,6 +426,7 @@ namespace hpx::lcos {
     };
 
     ///////////////////////////////////////////////////////////////////////////
+    /// A packaged action that supports direct execution.
     template <typename Action, typename Result>
     class packaged_action<Action, Result, /*DirectExecute=*/true>
       : public packaged_action<Action, Result, /*DirectExecute=*/false>

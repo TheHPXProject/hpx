@@ -29,9 +29,8 @@
 namespace hpx::execution::experimental {
 
     ///////////////////////////////////////////////////////////////////////////
-    // A explicit_scheduler_executor wraps any P2300 scheduler and implements
-    // the executor functionalities for those. All scheduling functions return
-    // senders.
+    /// Wraps a P2300 scheduler as an executor whose asynchronous operations
+    /// return senders.
     HPX_CXX_CORE_EXPORT template <typename BaseScheduler>
     struct explicit_scheduler_executor
     {

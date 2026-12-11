@@ -34,16 +34,20 @@ namespace hpx::threads {
     public:
         constexpr thread_id() noexcept = default;
 
+        /// Copies the non-owning thread identifier.
         thread_id(thread_id const&) noexcept = default;
+        /// Assigns a copy of the non-owning thread identifier.
         thread_id& operator=(thread_id const&) noexcept = default;
 
         ~thread_id() = default;
 
+        /// Moves the identifier, clearing the source.
         constexpr thread_id(thread_id&& rhs) noexcept
           : thrd_(rhs.thrd_)
         {
             rhs.thrd_ = nullptr;
         }
+        /// Moves the identifier, clearing the source.
         constexpr thread_id& operator=(thread_id&& rhs) noexcept
         {
             if (this != &rhs)
@@ -54,93 +58,110 @@ namespace hpx::threads {
             return *this;
         }
 
+        /// Constructs a non-owning identifier from a thread pointer.
         explicit constexpr thread_id(thread_id_repr const thrd) noexcept
           : thrd_(thrd)
         {
         }
+        /// Assigns a thread pointer to the identifier.
         constexpr thread_id& operator=(thread_id_repr const rhs) noexcept
         {
             thrd_ = rhs;
             return *this;
         }
 
+        /// Returns whether this identifier contains a thread pointer.
         explicit constexpr operator bool() const noexcept
         {
             return nullptr != thrd_;
         }
 
+        /// Returns the stored thread pointer.
         constexpr thread_id_repr get() const noexcept
         {
             return thrd_;
         }
 
+        /// Clears the stored thread pointer.
         constexpr void reset() noexcept
         {
             thrd_ = nullptr;
         }
 
+        /// Tests whether the identifier is empty.
         friend constexpr bool operator==(
             std::nullptr_t, thread_id const& rhs) noexcept
         {
             return nullptr == rhs.thrd_;
         }
 
+        /// Tests whether the identifier is non-empty.
         friend constexpr bool operator!=(
             std::nullptr_t, thread_id const& rhs) noexcept
         {
             return nullptr != rhs.thrd_;
         }
 
+        /// Tests whether the identifier is empty.
         friend constexpr bool operator==(
             thread_id const& lhs, std::nullptr_t) noexcept
         {
             return nullptr == lhs.thrd_;
         }
 
+        /// Tests whether the identifier is non-empty.
         friend constexpr bool operator!=(
             thread_id const& lhs, std::nullptr_t) noexcept
         {
             return nullptr != lhs.thrd_;
         }
 
+        /// Compares two thread identifiers for equality.
         friend constexpr bool operator==(
             thread_id const& lhs, thread_id const& rhs) noexcept
         {
             return lhs.thrd_ == rhs.thrd_;
         }
 
+        /// Compares two thread identifiers for inequality.
         friend constexpr bool operator!=(
             thread_id const& lhs, thread_id const& rhs) noexcept
         {
             return lhs.thrd_ != rhs.thrd_;
         }
 
+        /// Orders two thread identifiers by their stored pointers.
         friend constexpr bool operator<(
             thread_id const& lhs, thread_id const& rhs) noexcept
         {
             return std::less<thread_id_repr>{}(lhs.thrd_, rhs.thrd_);
         }
 
+        /// Compares two thread identifiers by their stored pointers.
         friend constexpr bool operator>(
             thread_id const& lhs, thread_id const& rhs) noexcept
         {
             return std::less<thread_id_repr>{}(rhs.thrd_, lhs.thrd_);
         }
 
+        /// Compares two thread identifiers by their stored pointers.
         friend constexpr bool operator<=(
             thread_id const& lhs, thread_id const& rhs) noexcept
         {
             return !(rhs > lhs);
         }
 
+        /// Compares two thread identifiers by their stored pointers.
         friend constexpr bool operator>=(
             thread_id const& lhs, thread_id const& rhs) noexcept
         {
             return !(rhs < lhs);
         }
 
+        /// Writes a thread identifier to the stream.
         HPX_CORE_EXPORT friend std::ostream& operator<<(
             std::ostream& os, thread_id const& id);
+        /// Formats a thread identifier using the given format specification.
         HPX_CORE_EXPORT friend void format_value(
             std::ostream& os, std::string_view spec, thread_id const& id);
 
@@ -203,65 +224,81 @@ namespace hpx::threads {
     public:
         thread_id_ref() noexcept = default;
 
+        /// Copies the reference-counted thread identifier.
         thread_id_ref(thread_id_ref const&) = default;
+        /// Assigns a copy of a reference-counted identifier.
         thread_id_ref& operator=(thread_id_ref const&) = default;
 
+        /// Moves a reference-counted identifier.
         thread_id_ref(thread_id_ref&& rhs) noexcept = default;
+        /// Assigns a reference-counted identifier by moving it.
         thread_id_ref& operator=(thread_id_ref&& rhs) noexcept = default;
 
         ~thread_id_ref() = default;
 
+        /// Constructs an identifier by copying the thread reference.
         explicit thread_id_ref(thread_id_repr const& thrd) noexcept
           : thrd_(thrd)
         {
         }
+        /// Constructs an identifier by moving the thread reference.
         explicit thread_id_ref(thread_id_repr&& thrd) noexcept
           : thrd_(HPX_MOVE(thrd))
         {
         }
 
+        /// Assigns a copy of the thread reference.
         thread_id_ref& operator=(thread_id_repr const& rhs) noexcept
         {
             thrd_ = rhs;
             return *this;
         }
+        /// Assigns a thread reference by moving it.
         thread_id_ref& operator=(thread_id_repr&& rhs) noexcept
         {
             thrd_ = HPX_MOVE(rhs);
             return *this;
         }
 
+        /// Reference-counted representation of an HPX thread.
         using thread_repr = detail::thread_data_reference_counting;
 
+        /// Constructs an identifier from a thread pointer, optionally adding a reference.
         explicit thread_id_ref(thread_repr* thrd,
             thread_id_addref const addref = thread_id_addref::yes) noexcept
           : thrd_(thrd, addref == thread_id_addref::yes)
         {
         }
 
+        /// Assigns a thread pointer, acquiring a reference to it.
         thread_id_ref& operator=(thread_repr* rhs) noexcept
         {
             thrd_.reset(rhs);
             return *this;
         }
 
+        /// Acquires a reference to the thread identified by a non-owning ID.
         thread_id_ref(thread_id const& noref)
           : thrd_(static_cast<thread_repr*>(noref.get()))
         {
         }
 
+        /// Constructs from a non-owning ID, optionally adding a reference.
+        /// The source ID is cleared.
         thread_id_ref(thread_id&& noref, bool const add_ref = true) noexcept
           : thrd_(static_cast<thread_repr*>(noref.get()), add_ref)
         {
             noref.reset();
         }
 
+        /// Acquires a reference to the thread identified by a non-owning ID.
         thread_id_ref& operator=(thread_id const& noref)
         {
             thrd_.reset(static_cast<thread_repr*>(noref.get()));
             return *this;
         }
 
+        /// Acquires a reference to the thread and clears the source ID.
         thread_id_ref& operator=(thread_id&& noref) noexcept
         {
             thrd_.reset(static_cast<thread_repr*>(noref.get()));
@@ -269,40 +306,48 @@ namespace hpx::threads {
             return *this;
         }
 
+        /// Returns whether this identifier holds a thread reference.
         explicit constexpr operator bool() const noexcept
         {
             return nullptr != thrd_;
         }
 
+        /// Returns a non-owning identifier for the referenced thread.
         [[nodiscard]] constexpr thread_id noref() const noexcept
         {
             return thread_id(thrd_.get());
         }
 
+        /// Returns the stored thread reference.
         [[nodiscard]] constexpr thread_id_repr& get() & noexcept
         {
             return thrd_;
         }
+        /// Returns the stored thread reference as an rvalue.
         [[nodiscard]] thread_id_repr&& get() && noexcept
         {
             return HPX_MOVE(thrd_);
         }
 
+        /// Returns the stored thread reference.
         [[nodiscard]] constexpr thread_id_repr const& get() const& noexcept
         {
             return thrd_;
         }
 
+        /// Releases the stored thread reference.
         void reset() noexcept
         {
             thrd_.reset();
         }
 
+        /// Replaces the stored pointer, optionally adding a reference.
         void reset(thread_repr* thrd, bool const add_ref = true) noexcept
         {
             thrd_.reset(thrd, add_ref);
         }
 
+        /// Releases ownership of the pointer without decrementing its count.
         constexpr thread_repr* detach() noexcept
         {
             return thrd_.detach();

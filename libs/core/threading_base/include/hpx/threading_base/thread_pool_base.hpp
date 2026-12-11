@@ -68,31 +68,47 @@ namespace hpx::threads {
     /// worker's rate of rounds, also where the cap cut the runs short.
     HPX_CXX_CORE_EXPORT struct fast_idle_runs
     {
+        /// Number of fast idle runs measured.
         std::int64_t count = 0;
+        /// Total scheduling rounds in those runs.
         std::int64_t rounds = 0;
+        /// Total duration of those runs in nanoseconds.
         std::int64_t time_ns = 0;
     };
 
+    /// Parameters used to initialize a thread pool.
     HPX_CXX_CORE_EXPORT struct thread_pool_init_parameters
     {
+        /// Name of the pool.
         std::string const& name_;
+        /// Index identifying the pool.
         std::size_t index_;
+        /// Scheduler mode used by the pool.
         policies::scheduler_mode mode_;
+        /// Number of worker threads in the pool.
         std::size_t num_threads_;
+        /// Offset of the pool's worker thread indices.
         std::size_t thread_offset_;
+        /// Callback notifier used by the pool.
         hpx::threads::policies::callback_notifier& notifier_;
+        /// Affinity configuration for worker threads.
         hpx::threads::policies::detail::affinity_data const& affinity_data_;
+        /// Callback used for network background work.
         hpx::threads::detail::network_background_callback_type const&
             network_background_callback_;
+        /// Maximum number of background threads.
         std::size_t max_background_threads_;
+        /// Limit on idle scheduling-loop iterations.
         std::int64_t max_idle_loop_count_;
+        /// Limit on busy scheduling-loop iterations.
         std::int64_t max_busy_loop_count_;
+        /// Number of iterations between shutdown checks.
         std::size_t shutdown_check_count_;
-        // hpx.fast_idle_cap_time: the cap of the fast idle rounds before a
-        // backoff step, in microseconds; 0 for none (set by the thread
-        // manager after construction)
+        /// Cap on fast idle rounds before backoff, in microseconds; zero means
+        /// no cap. Set by the thread manager after construction.
         double fast_idle_cap_time_ = 0.0;
 
+        /// Initializes the parameters used to construct a thread pool.
         thread_pool_init_parameters(std::string const& name, std::size_t index,
             policies::scheduler_mode mode, std::size_t num_threads,
             std::size_t thread_offset,

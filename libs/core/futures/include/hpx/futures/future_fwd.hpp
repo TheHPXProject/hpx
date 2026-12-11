@@ -34,7 +34,7 @@ namespace hpx {
     ///     provided a value.
     ///   - When the asynchronous operation is ready to send a result to the
     ///     creator, it can do so by modifying shared state (e.g.
-    ///     hpx::promise::set_value) that is linked to the creator's hpx::future.
+    ///     \c hpx::promise::set_value) that is linked to the creator's hpx::future.
     /// Note that hpx::future references shared state that is not shared with any
     /// other asynchronous return objects (as opposed to hpx::shared_future).
     HPX_CXX_CORE_EXPORT template <typename R>

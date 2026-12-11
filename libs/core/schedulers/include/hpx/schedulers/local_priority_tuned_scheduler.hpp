@@ -62,8 +62,7 @@ namespace hpx::threads::policies {
         using base_type = local_priority_queue_scheduler<Mutex, PendingQueuing,
             StagedQueuing, TerminatedQueuing, tuned_scheduling_rules>;
 
-        // the parameters of the local priority queue scheduler, and the
-        // values the settings of the rules start with
+        /// Initial parameters for the tuned local priority scheduler.
         struct init_parameter : base_type::init_parameter_type
         {
             init_parameter(base_type::init_parameter_type const& init,

@@ -95,6 +95,7 @@ namespace hpx::supervision::server {
         std::uint64_t generation;
     };
 
+    /// Server component managing discovered supervision peers.
     class registry : public hpx::components::component_base<registry>
     {
     public:

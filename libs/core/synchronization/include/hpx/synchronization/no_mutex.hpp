@@ -19,13 +19,16 @@ namespace hpx {
     /// inconsistencies.
     HPX_CXX_CORE_EXPORT struct no_mutex
     {
+        /// Performs no locking.
         static constexpr void lock() noexcept {}
 
+        /// Always succeeds without acquiring a lock.
         static constexpr bool try_lock() noexcept
         {
             return true;
         }
 
+        /// Performs no unlocking.
         static constexpr void unlock() noexcept {}
     };
 }    // namespace hpx

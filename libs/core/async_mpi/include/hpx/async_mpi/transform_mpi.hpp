@@ -272,6 +272,7 @@ namespace hpx::mpi::experimental {
         };
     }    // namespace detail
 
+    /// Customization point for transforming sender operations using MPI.
     HPX_CXX_CORE_EXPORT inline constexpr struct transform_mpi_t final
     {
         // Dispatch order (mirrors the previous tag_fallback semantics):
