@@ -15,12 +15,14 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/runtime_components/new.hpp>
 
-#include <array>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
 #include <functional>
 #include <meta>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::components {
 
