@@ -22,9 +22,11 @@
 
 #include <hpx/supervision/supervision_fwd.hpp>
 
-#include <chrono>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <optional>
+#endif
 
 namespace hpx::supervision {
 

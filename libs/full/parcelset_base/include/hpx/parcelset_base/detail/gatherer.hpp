@@ -13,8 +13,12 @@
 
 #include <hpx/parcelset_base/detail/data_point.hpp>
 
+#include <hpx/config.hpp>
 #include <cstdint>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <mutex>
+#endif
 
 namespace hpx::parcelset {
 

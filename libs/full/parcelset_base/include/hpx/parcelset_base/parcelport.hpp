@@ -26,15 +26,17 @@
 #include <hpx/parcelset_base/parcel_interface.hpp>
 #include <hpx/parcelset_base/parcelset_base_fwd.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
 #include <system_error>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

@@ -16,7 +16,9 @@
 #include <hpx/naming_base/naming_base.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ostream>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
