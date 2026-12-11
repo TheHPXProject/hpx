@@ -23,8 +23,10 @@
 #include <hpx/async_colocated/functional/colocated_helpers.hpp>
 #include <hpx/async_colocated/macros.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::detail {
 

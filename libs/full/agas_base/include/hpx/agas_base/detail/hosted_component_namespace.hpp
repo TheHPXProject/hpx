@@ -17,8 +17,10 @@
 #include <hpx/modules/naming_base.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx::agas::detail {
     struct hosted_component_namespace : component_namespace

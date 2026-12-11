@@ -18,7 +18,9 @@
 #include <hpx/async_colocated/post_colocated_callback_fwd.hpp>
 #include <hpx/async_colocated/register_post_colocated.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 namespace hpx::detail {
 
