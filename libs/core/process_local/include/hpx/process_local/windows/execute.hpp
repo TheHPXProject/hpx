@@ -17,7 +17,9 @@
 #include <hpx/process_local/windows/child.hpp>
 #include <hpx/process_local/windows/executor.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 namespace hpx::process::windows {
 

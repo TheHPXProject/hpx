@@ -82,6 +82,29 @@ namespace hpx::threads::policies {
                 return false;
             }
         }
+
+        // The columns of a row: the counters, then each step counter for
+        // each step of the backoff.
+        constexpr std::size_t counter_columns =
+            scheduler_tuning_counters::size +
+            scheduler_tuning_counters::step_counters *
+                scheduler_tuning_counters::steps;
+
+        // the value of the given column for the given worker
+        std::uint32_t column_value(scheduler_tuning_counters const& counters,
+            std::size_t const worker, std::size_t const column) noexcept
+        {
+            if (column < scheduler_tuning_counters::size)
+            {
+                return counters.get(
+                    worker, static_cast<scheduler_counter>(column));
+            }
+            std::size_t const i = column - scheduler_tuning_counters::size;
+            return counters.get_step(worker,
+                static_cast<scheduler_step_counter>(
+                    i / scheduler_tuning_counters::steps),
+                i % scheduler_tuning_counters::steps);
+        }
     }    // namespace
 
     struct tuner_recorder::output
@@ -222,8 +245,7 @@ namespace hpx::threads::policies {
         {
             write_header(parameters);
             // the earlier counts, per worker and for external
-            last_.assign(
-                (num_workers + 1) * scheduler_tuning_counters::size, 0);
+            last_.assign((num_workers + 1) * counter_columns, 0);
             totals_since_start_.assign(last_.size(), 0);
         }
 
@@ -245,12 +267,11 @@ namespace hpx::threads::policies {
             else
                 rows_ << w;
 
-            std::size_t const first = w * scheduler_tuning_counters::size;
-            for (std::size_t i = 0; i != scheduler_tuning_counters::size; ++i)
+            std::size_t const first = w * counter_columns;
+            for (std::size_t i = 0; i != counter_columns; ++i)
             {
                 // the difference is right also if the counter wrapped around
-                std::uint32_t const value =
-                    counters.get(worker, static_cast<scheduler_counter>(i));
+                std::uint32_t const value = column_value(counters, worker, i);
                 std::uint32_t const delta = value - last_[first + i];
                 last_[first + i] = value;
                 totals_since_start_[first + i] += delta;
@@ -309,6 +330,19 @@ namespace hpx::threads::policies {
             rows_ << ','
                   << get_scheduler_counter_name(
                          static_cast<scheduler_counter>(i));
+        }
+        // the step counters, as <name>_<step> (the last step also counts
+        // the later ones)
+        for (std::size_t c = 0; c != scheduler_tuning_counters::step_counters;
+            ++c)
+        {
+            char const* name = get_scheduler_step_counter_name(
+                static_cast<scheduler_step_counter>(c));
+            for (std::size_t step = 0; step != scheduler_tuning_counters::steps;
+                ++step)
+            {
+                rows_ << ',' << name << '_' << step;
+            }
         }
         for (std::size_t id = 0; id != parameters.size(); ++id)
         {

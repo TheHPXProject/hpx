@@ -20,9 +20,11 @@
 #include <hpx/logging/message.hpp>
 #include <hpx/modules/format.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
 #include <string>
 #include <string_view>
+#endif
 
 namespace hpx::util::logging {
 

@@ -17,8 +17,11 @@ namespace hpx::datapar::experimental {
 
     HPX_CXX_CORE_EXPORT using namespace eve::experimental;
 
+    // The largest N of fixed_size_simd<T, N>; as with std::experimental::simd
+    // it doesn't depend on the hardware: eve::wide<T, N> spans as many
+    // registers as it needs (N must be a power of two, though)
     HPX_CXX_CORE_EXPORT template <typename T>
-    inline constexpr auto max_fixed_size = eve::wide<T>::max_size();
+    inline constexpr int max_fixed_size = 32;
 }    // namespace hpx::datapar::experimental
 
 #endif

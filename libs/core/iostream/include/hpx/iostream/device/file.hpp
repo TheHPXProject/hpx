@@ -16,11 +16,13 @@
 #include <hpx/iostream/categories.hpp>
 #include <hpx/iostream/operations.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <fstream>
 #include <iosfwd>
 #include <locale>
 #include <memory>
 #include <string>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

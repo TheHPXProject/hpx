@@ -12,8 +12,10 @@
 #include <hpx/serialization/serialize.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <system_error>
+#endif
 
 namespace hpx::serialization {
 

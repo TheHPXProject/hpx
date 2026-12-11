@@ -248,6 +248,10 @@ namespace hpx::threads::detail {
         // the factor of those bytes (see task_size_and_time::factor)
         float factor;
 
+        // the bytes of the data a call touches, zero if the same as bytes
+        // (see task_size_and_time::footprint)
+        std::size_t footprint;
+
         // constrained, so that the wrapper is invocable exactly as f is
         // (callers detect which arguments f takes)
         template <typename... Ts>
@@ -278,7 +282,9 @@ namespace hpx::threads::detail {
             traits::get_task_time<Sized>::call(sized);
         std::size_t const bytes = traits::get_task_bytes<Sized>::call(sized);
         float const factor = traits::get_task_bytes_factor<Sized>::call(sized);
-        return {HPX_FORWARD(F, f), size, time, bytes, factor};
+        std::size_t const footprint =
+            traits::get_task_footprint<Sized>::call(sized);
+        return {HPX_FORWARD(F, f), size, time, bytes, factor, footprint};
     }
 
     // Returns f with the given size, for instance a size read from a
@@ -287,7 +293,8 @@ namespace hpx::threads::detail {
     constexpr size_of_function<std::decay_t<F>> with_task_size(
         F&& f, task_size const size)
     {
-        return {HPX_FORWARD(F, f), size, hpx::chrono::picoseconds(0), 0, 0.f};
+        return {
+            HPX_FORWARD(F, f), size, hpx::chrono::picoseconds(0), 0, 0.f, 0};
     }
 
     // Returns f with the given size and run time of a call,
@@ -296,8 +303,8 @@ namespace hpx::threads::detail {
     constexpr size_of_function<std::decay_t<F>> with_task_size(
         F&& f, task_size_and_time const size)
     {
-        return {
-            HPX_FORWARD(F, f), size.size, size.time, size.bytes, size.factor};
+        return {HPX_FORWARD(F, f), size.size, size.time, size.bytes,
+            size.factor, size.footprint};
     }
 
     // Store the size of f in the hint of the thread that runs it. Task sizes
@@ -353,6 +360,17 @@ struct hpx::traits::get_task_bytes_factor<
         hpx::threads::detail::size_of_function<F> const& f) noexcept
     {
         return f.bytes != 0 ? f.factor : get_task_bytes_factor<F>::call(f.f);
+    }
+};
+
+template <typename F>
+struct hpx::traits::get_task_footprint<
+    hpx::threads::detail::size_of_function<F>>
+{
+    [[nodiscard]] static constexpr std::size_t call(
+        hpx::threads::detail::size_of_function<F> const& f) noexcept
+    {
+        return f.bytes != 0 ? f.footprint : get_task_footprint<F>::call(f.f);
     }
 };
 

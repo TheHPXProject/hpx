@@ -51,12 +51,32 @@ namespace hpx::threads::policies {
 
         // a name for every counter
         static_assert(counter_names.back() != nullptr);
+
+        constexpr std::array<char const*,
+            scheduler_tuning_counters::step_counters>
+            step_counter_names = {{
+                "spin_found_work",
+                "going_to_sleep",
+                "woken_up",
+                "sentinel_found_work",
+                "rounds_found_work",
+            }};
+
+        static_assert(step_counter_names.back() != nullptr);
     }    // namespace
 
     char const* get_scheduler_counter_name(scheduler_counter const c) noexcept
     {
         auto const i = static_cast<std::size_t>(c);
         return i < counter_names.size() ? counter_names[i] : "unknown";
+    }
+
+    char const* get_scheduler_step_counter_name(
+        scheduler_step_counter const c) noexcept
+    {
+        auto const i = static_cast<std::size_t>(c);
+        return i < step_counter_names.size() ? step_counter_names[i] :
+                                               "unknown";
     }
 
     scheduler_tuning_counters::scheduler_tuning_counters(

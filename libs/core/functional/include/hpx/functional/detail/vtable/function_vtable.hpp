@@ -13,7 +13,9 @@
 #include <hpx/functional/detail/vtable/copyable_vtable.hpp>
 #include <hpx/functional/detail/vtable/vtable.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 namespace hpx::util::detail {
 

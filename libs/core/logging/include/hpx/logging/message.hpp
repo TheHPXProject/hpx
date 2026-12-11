@@ -21,10 +21,12 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
+#endif
 
 namespace hpx::util::logging {
 

@@ -225,11 +225,22 @@ namespace hpx::parallel {
                 ExPolicy, BidirIter first, Sent last)
             {
                 auto last2 = detail::advance_to_sentinel(first, last);
-                // NOLINTNEXTLINE(bugprone-inc-dec-in-conditions)
-                for (auto tail = last2; !(first == tail || first == --tail);
-                    ++first)
+                if constexpr (std::random_access_iterator<BidirIter>)
                 {
-                    std::ranges::iter_swap(first, tail);
+                    auto tail = last2;
+                    for (auto n = (tail - first) / 2; n > 0; --n)
+                    {
+                        std::ranges::iter_swap(first++, --tail);
+                    }
+                }
+                else
+                {
+                    // NOLINTNEXTLINE(bugprone-inc-dec-in-conditions)
+                    for (auto tail = last2; !(first == tail || first == --tail);
+                        ++first)
+                    {
+                        std::ranges::iter_swap(first, tail);
+                    }
                 }
                 return last2;
             }
@@ -255,8 +266,9 @@ namespace hpx::parallel {
                                         std::ranges::iter_swap(
                                             first + i, last2 - 1 - i);
                                     },
-                                    util::detail::element_access_size<4,
-                                        BidirIter>()),
+                                    // two elements, each read and written
+                                    util::detail::element_access_size<2,
+                                        BidirIter, BidirIter>()),
                                 hpx::identity_v),
                         [last2](auto) -> BidirIter { return last2; });
                 }
@@ -279,7 +291,8 @@ namespace hpx::parallel {
                                     using hpx::get;
                                     std::ranges::swap(get<0>(t), get<1>(t));
                                 },
-                                util::detail::element_access_size<4,
+                                // two elements, each read and written
+                                util::detail::element_access_size<2, BidirIter,
                                     BidirIter>()),
                             hpx::identity_v),
                         [last2](auto) -> BidirIter { return last2; });

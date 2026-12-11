@@ -827,6 +827,9 @@ namespace hpx::execution {
             constexpr auto to_non_task() const;
             constexpr auto to_non_par() const;
             constexpr auto to_non_unseq() const;
+#if defined(HPX_HAVE_DATAPAR)
+            constexpr auto to_simd() const;
+#endif
         };
     }    // namespace detail
 
@@ -907,6 +910,9 @@ namespace hpx::execution {
             constexpr auto to_non_task() const;
             constexpr auto to_non_par() const;
             constexpr auto to_non_unseq() const;
+#if defined(HPX_HAVE_DATAPAR)
+            constexpr auto to_simd() const;
+#endif
         };
     }    // namespace detail
 
@@ -995,6 +1001,9 @@ namespace hpx::execution {
             constexpr auto to_non_task() const;
             constexpr auto to_par() const;
             constexpr auto to_non_unseq() const;
+#if defined(HPX_HAVE_DATAPAR)
+            constexpr auto to_simd() const;
+#endif
         };
     }    // namespace detail
 
@@ -1070,6 +1079,9 @@ namespace hpx::execution {
             constexpr auto to_task() const;
             constexpr auto to_par() const;
             constexpr auto to_non_unseq() const;
+#if defined(HPX_HAVE_DATAPAR)
+            constexpr auto to_simd() const;
+#endif
         };
     }    // namespace detail
 

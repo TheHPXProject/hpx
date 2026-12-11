@@ -21,11 +21,13 @@
 #include <hpx/logging/format/formatters.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::util::logging::detail {
 

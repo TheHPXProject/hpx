@@ -16,11 +16,13 @@
 #if !defined(HPX_WINDOWS)
 #include <hpx/modules/errors.hpp>
 
-#include <algorithm>
 #include <cerrno>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <chrono>
 #include <optional>
 #include <thread>
+#endif
 
 #include <sys/types.h>
 #include <sys/wait.h>

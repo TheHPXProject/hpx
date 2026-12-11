@@ -324,9 +324,11 @@ void test_mappings_to_simd(ExPolicy&& policy)
     static_assert(hpx::is_async_execution_policy_v<policy_t> ==
             hpx::is_async_execution_policy_v<mapped_policy_t>,
         "must maintain task type");
-    static_assert(hpx::is_unsequenced_execution_policy_v<policy_t> ==
-            hpx::is_unsequenced_execution_policy_v<mapped_policy_t>,
-        "must maintain unsequenced type");
+    // unseq and par_unseq map to simd and par_simd, which run unsequenced
+    // without being unsequenced policies
+    static_assert(hpx::is_unsequenced_execution_policy_v<policy_t> ||
+            !hpx::is_unsequenced_execution_policy_v<mapped_policy_t>,
+        "must not become unsequenced");
 
     auto mapped_policy = hpx::execution::experimental::to_simd(policy);
     (void) mapped_policy;
@@ -338,12 +340,26 @@ void test_mappings_to_simd()
 
     test_mappings_to_simd(seq);
     test_mappings_to_simd(par);
+    test_mappings_to_simd(unseq);
+    test_mappings_to_simd(par_unseq);
     test_mappings_to_simd(simd);
     test_mappings_to_simd(par_simd);
     test_mappings_to_simd(seq(task));
     test_mappings_to_simd(par(task));
+    test_mappings_to_simd(unseq(task));
+    test_mappings_to_simd(par_unseq(task));
     test_mappings_to_simd(simd(task));
     test_mappings_to_simd(par_simd(task));
+
+    static_assert(std::is_same_v<
+        std::decay_t<decltype(hpx::execution::experimental::to_simd(unseq))>,
+        simd_policy>);
+    // par_unseq keeps its executor (a shared_suspending_fork_join_executor
+    // with HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=ON)
+    static_assert(std::is_same_v<
+        std::decay_t<decltype(hpx::execution::experimental::to_simd(
+            par_unseq))>,
+        std::decay_t<decltype(par_simd.on(par_unseq.executor()))>>);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

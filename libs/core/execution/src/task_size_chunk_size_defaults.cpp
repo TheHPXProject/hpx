@@ -33,6 +33,20 @@ namespace hpx::execution::experimental::detail {
         constexpr std::chrono::nanoseconds default_min_chunk_time(2500);
         constexpr std::size_t default_chunks_per_core = 8;
 
+        // What a continuation costs where hpx.task_size_chunk_size gives no
+        // value, per kind of executor: measured with hpx_tune's chunk area
+        // on Linux, HPX's main target, on a whole two-socket node of 40
+        // cores. The fork-join executors run a continuation on the thread
+        // that finished the task before it (about 0.35 us there); a
+        // parallel_executor wakes another worker (3.87 us there, rounded
+        // down: a cost too small only costs a task start too many, one too
+        // large loses the parallel speedup). Executors of other kinds get
+        // the fork-join executors' value. Other systems get their own
+        // values from hpx_tune.
+        constexpr std::chrono::nanoseconds default_continuation_cost(350);
+        constexpr std::chrono::nanoseconds default_parallel_continuation_cost(
+            3800);
+
         // About the rate at which a core copies data that is not in its
         // caches (cached data is copied faster).
         constexpr std::size_t default_copy_bytes_per_ns = 16;
@@ -45,16 +59,19 @@ namespace hpx::execution::experimental::detail {
 
         // the minimal time of an iteration in picoseconds, the cost of a
         // core and that of starting the cores in nanoseconds, zero by
-        // default (not used)
+        // default (not used), and that of a continuation, zero for the
+        // compiled-in default
         std::atomic<std::chrono::nanoseconds::rep> min_iteration_time_ps(0);
         std::atomic<std::chrono::nanoseconds::rep> core_cost_ns(0);
         std::atomic<std::chrono::nanoseconds::rep> start_cost_ns(0);
+        std::atomic<std::chrono::nanoseconds::rep> continuation_cost_ns(0);
 
         // the memory rates (set_memory_rates): the rows first, then their
         // number, which a reader loads first
         constexpr std::size_t max_memory_rates = 8;
         std::atomic<std::size_t> memory_rate_limits[max_memory_rates] = {};
         std::atomic<std::size_t> memory_rate_values[max_memory_rates] = {};
+        std::atomic<std::size_t> memory_rate_in_place[max_memory_rates] = {};
         std::atomic<std::size_t> memory_rate_count(0);
 
         // the values configured for single executors, written at startup
@@ -265,6 +282,31 @@ namespace hpx::execution::experimental::detail {
         update_chunking_cost_bounds();
     }
 
+    std::chrono::nanoseconds get_continuation_cost() noexcept
+    {
+        auto const cost = continuation_cost_ns.load(std::memory_order_relaxed);
+        return cost > 0 ? std::chrono::nanoseconds(cost) :
+                          default_continuation_cost;
+    }
+
+    std::chrono::nanoseconds get_default_continuation_cost(
+        std::string_view const executor) noexcept
+    {
+        auto const cost = continuation_cost_ns.load(std::memory_order_relaxed);
+        if (cost > 0)
+        {
+            return std::chrono::nanoseconds(cost);
+        }
+        return executor == "parallel" ? default_parallel_continuation_cost :
+                                        default_continuation_cost;
+    }
+
+    void set_continuation_cost(std::chrono::nanoseconds const cost) noexcept
+    {
+        continuation_cost_ns.store(
+            cost.count() < 0 ? 0 : cost.count(), std::memory_order_relaxed);
+    }
+
     void set_memory_rates(std::vector<memory_rate> const& rates) noexcept
     {
         std::size_t const count = (std::min) (rates.size(), max_memory_rates);
@@ -273,8 +315,12 @@ namespace hpx::execution::experimental::detail {
         {
             memory_rate_limits[i].store(
                 rates[i].max_footprint, std::memory_order_relaxed);
-            memory_rate_values[i].store(
-                rates[i].bytes_per_ns == 0 ? 1 : rates[i].bytes_per_ns,
+            std::size_t const copy =
+                rates[i].bytes_per_ns == 0 ? 1 : rates[i].bytes_per_ns;
+            memory_rate_values[i].store(copy, std::memory_order_relaxed);
+            memory_rate_in_place[i].store(rates[i].in_place_bytes_per_ns == 0 ?
+                    copy :
+                    rates[i].in_place_bytes_per_ns,
                 std::memory_order_relaxed);
         }
         memory_rate_count.store(count, std::memory_order_release);
@@ -295,6 +341,21 @@ namespace hpx::execution::experimental::detail {
         return copy_bytes_per_ns.load(std::memory_order_relaxed);
     }
 
+    std::size_t get_in_place_bytes_per_ns(std::size_t const footprint) noexcept
+    {
+        std::size_t const count =
+            memory_rate_count.load(std::memory_order_acquire);
+        for (std::size_t i = 0; i != count; ++i)
+        {
+            if (footprint <=
+                memory_rate_limits[i].load(std::memory_order_relaxed))
+            {
+                return memory_rate_in_place[i].load(std::memory_order_relaxed);
+            }
+        }
+        return copy_bytes_per_ns.load(std::memory_order_relaxed);
+    }
+
     void reset_task_size_chunk_size_defaults() noexcept
     {
         set_task_size_chunk_size_defaults({default_min_chunk_time,
@@ -303,6 +364,7 @@ namespace hpx::execution::experimental::detail {
         set_min_iteration_time_ps(0);
         set_core_cost(std::chrono::nanoseconds(0));
         set_start_cost(std::chrono::nanoseconds(0));
+        set_continuation_cost(std::chrono::nanoseconds(0));
         executor_min_chunk_times().clear();
         core_kinds().clear();
         any_composition.store(false, std::memory_order_relaxed);
@@ -451,6 +513,19 @@ namespace hpx::execution::experimental::detail {
             return result;
         }
 
+        // an executor's cost of a continuation, the default of its kind for
+        // one of 0 (see get_default_continuation_cost)
+        std::chrono::nanoseconds continuation_cost(
+            std::string_view const executor, std::size_t const pool_size,
+            std::vector<std::size_t> const* const composition) noexcept
+        {
+            auto const fallback = get_default_continuation_cost(executor);
+            auto const cost = get_executor_value(executor, pool_size,
+                &executor_min_chunk_time::continuation_cost, fallback,
+                composition);
+            return cost.count() > 0 ? cost : fallback;
+        }
+
         chunking_costs get_executor_costs(std::string_view const executor,
             std::size_t const pool_size,
             std::vector<std::size_t> const* const composition) noexcept
@@ -465,7 +540,8 @@ namespace hpx::execution::experimental::detail {
                     composition),
                 get_executor_value(executor, pool_size,
                     &executor_min_chunk_time::start_cost, get_start_cost(),
-                    composition)};
+                    composition),
+                continuation_cost(executor, pool_size, composition)};
         }
     }    // namespace
 
@@ -482,7 +558,7 @@ namespace hpx::execution::experimental::detail {
     {
         return {std::chrono::nanoseconds(
                     min_chunk_time.load(std::memory_order_relaxed)),
-            get_core_cost(), get_start_cost()};
+            get_core_cost(), get_start_cost(), get_continuation_cost()};
     }
 
     chunking_cost_bounds get_chunking_cost_bounds(

@@ -700,12 +700,25 @@ void test_disconnect_unreachable_locality(
     }
     HPX_TEST(connection_failure_received);
 
-    hpx::future<std::uint32_t> f = hpx::async(act, target);
-    hpx::future_status const status = f.wait_for(parcel_error_timeout);
-    HPX_TEST(status == hpx::future_status::ready);
-    if (status == hpx::future_status::ready)
+    // A connection that was checked out while the probes ran can return to the
+    // cache after the probe that reported network_error. An async that picks
+    // it up fails with the reset of the socket, which the parcel layer reports
+    // as locality_was_disconnected, and that connection is evicted as well.
+    // Retry in that case, the async after it has to open a new connection.
+    hpx::error thrown_error = hpx::error::success;
+    for (std::size_t i = 0; i != max_probe_attempts; ++i)
     {
-        hpx::error thrown_error = hpx::error::success;
+        std::int64_t const evictions_before = get_cache_evictions();
+
+        hpx::future<std::uint32_t> f = hpx::async(act, target);
+        hpx::future_status const status = f.wait_for(parcel_error_timeout);
+        HPX_TEST(status == hpx::future_status::ready);
+        if (status != hpx::future_status::ready)
+        {
+            break;
+        }
+
+        thrown_error = hpx::error::success;
         try
         {
             f.get();
@@ -714,8 +727,21 @@ void test_disconnect_unreachable_locality(
         {
             thrown_error = e.get_error();
         }
-        HPX_TEST_EQ(thrown_error, hpx::error::network_error);
+
+        if (thrown_error != hpx::error::locality_was_disconnected)
+        {
+            break;
+        }
+
+        bool const connection_evicted =
+            wait_for_cache_eviction(evictions_before);
+        HPX_TEST(connection_evicted);
+        if (!connection_evicted)
+        {
+            break;
+        }
     }
+    HPX_TEST_EQ(thrown_error, hpx::error::network_error);
 
     auto const start = std::chrono::steady_clock::now();
 

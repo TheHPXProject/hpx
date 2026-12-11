@@ -10,7 +10,9 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 /// This macro creates a boolean unary meta-function such that for any type X,
 /// has_name<X>::value == true if and only if X is a class type and has a nested

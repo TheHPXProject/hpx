@@ -11,6 +11,15 @@
 |hpx| V2.1.0 (TBD)
 ==================
 
+Heap algorithms
+===============
+
+The sequential ``hpx::push_heap``, ``hpx::pop_heap``, and ``hpx::sort_heap``
+algorithms are available without execution policies (:hpx-issue:`8333`).
+Their ``hpx::ranges`` counterparts accept iterator/sentinel pairs or ranges,
+with optional comparators and projections. The range overloads return a
+``std::ranges::dangling`` result for non-borrowed temporary ranges.
+
 Breaking changes
 ================
 
@@ -97,6 +106,18 @@ Breaking changes
   release into the same location, and rebuild the binaries built against it.
   Defining ``HPX_NO_VERSION_CHECK`` before including any |hpx| header leaves
   out the reference to the symbol.
+- The deprecated Vc backend of the data-parallel algorithms has been removed
+  (``HPX_WITH_DATAPAR_BACKEND=VC``, ``HPX_WITH_DATAPAR_VC_NO_LIBRARY``,
+  ``HPX_HAVE_DATAPAR_VC``). Use ``EVE``, which supports MSVC now, or
+  ``STD_EXPERIMENTAL_SIMD`` instead. ``hpx/serialization/datapar.hpp`` is
+  still there, but empty: Vc's packs were the only ones it could serialize.
+- The data-parallel algorithms have a backend for the C++26 ``std::simd``
+  (``HPX_WITH_DATAPAR_BACKEND=STD_SIMD``, ``HPX_HAVE_DATAPAR_STD_SIMD``), so
+  far available with libstdc++ 16 and later on x86. It is the default backend
+  when |hpx| is built with C++26 (``HPX_WITH_CXX_STANDARD=26``) and the
+  standard library has ``<simd>``; such builds had no data-parallel support
+  before unless a backend was chosen. Set ``HPX_WITH_DATAPAR_BACKEND=NONE``
+  to keep that.
 
 Supervision Module
 ==================

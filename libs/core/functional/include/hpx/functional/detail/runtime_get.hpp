@@ -11,10 +11,14 @@
 #include <hpx/modules/tag_invoke.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <array>
+#include <hpx/config.hpp>
+
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
 #include <functional>
 #include <type_traits>
+#endif
 
 namespace hpx::detail {
 

@@ -46,7 +46,9 @@ jobs:
             -DHPX_WITH_CXX_MODULES=ON \
             -DHPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=ON \
             -DHPX_WITH_DATAPAR=ON \
-            -DHPX_WITH_DATAPAR_BACKEND=EMULATE
+            -DHPX_WITH_DATAPAR_BACKEND=EVE \
+            -DHPX_WITH_FETCH_EVE=ON \
+            -DHPX_WITH_DATAPAR_ARCH=AVX2
       base-targets: hpx_core core components
       # the external CMake build tests, against the build and the installed
       # directory

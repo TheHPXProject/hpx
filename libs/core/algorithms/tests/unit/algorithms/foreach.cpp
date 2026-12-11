@@ -6,7 +6,10 @@
 
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/iterator_support.hpp>
 
+#include <atomic>
+#include <cstddef>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -83,6 +86,30 @@ void for_each_bad_alloc_test()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A zip of ranges of different lengths ends with the shortest range, whether
+// the loop compares with the end or counts the distance
+void for_each_zip_shortest_test()
+{
+    std::vector<int> a(4, 1), b(2, 1);
+    auto const first = hpx::util::zip_iterator(a.begin(), b.begin());
+    auto const last = hpx::util::zip_iterator(a.end(), b.end());
+    HPX_TEST_EQ(last - first, 2);
+    HPX_TEST_EQ(first - last, -2);
+
+    std::size_t count = 0;
+    hpx::for_each(first, last, [&](auto) { ++count; });
+    HPX_TEST_EQ(count, std::size_t(2));
+
+    count = 0;
+    hpx::for_each(hpx::execution::seq, first, last, [&](auto) { ++count; });
+    HPX_TEST_EQ(count, std::size_t(2));
+
+    std::atomic<std::size_t> par_count(0);
+    hpx::for_each(hpx::execution::par, first, last, [&](auto) { ++par_count; });
+    HPX_TEST_EQ(par_count.load(), std::size_t(2));
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count("seed"))
@@ -94,6 +121,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     for_each_test();
     for_each_exception_test();
     for_each_bad_alloc_test();
+    for_each_zip_shortest_test();
     return hpx::local::finalize();
 }
 

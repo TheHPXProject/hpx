@@ -75,15 +75,17 @@ set(execution_headers
     hpx/execution/traits/detail/simd/vector_pack_reduce.hpp
     hpx/execution/traits/detail/simd/vector_pack_simd.hpp
     hpx/execution/traits/detail/simd/vector_pack_type.hpp
-    hpx/execution/traits/detail/vc/vector_pack_alignment_size.hpp
-    hpx/execution/traits/detail/vc/vector_pack_all_any_none.hpp
-    hpx/execution/traits/detail/vc/vector_pack_conditionals.hpp
-    hpx/execution/traits/detail/vc/vector_pack_count_bits.hpp
-    hpx/execution/traits/detail/vc/vector_pack_find.hpp
-    hpx/execution/traits/detail/vc/vector_pack_get_set.hpp
-    hpx/execution/traits/detail/vc/vector_pack_load_store.hpp
-    hpx/execution/traits/detail/vc/vector_pack_reduce.hpp
-    hpx/execution/traits/detail/vc/vector_pack_type.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_alignment_size.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_all_any_none.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_conditionals.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_count_bits.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_find.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_get_set.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_load_store.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_permute.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_reduce.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_simd.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_type.hpp
     hpx/execution/traits/executor_traits.hpp
     hpx/execution/traits/future_then_result_exec.hpp
     hpx/execution/traits/is_execution_policy.hpp
@@ -102,8 +104,8 @@ set(execution_headers
 )
 
 set(execution_sources
-    execution_parameter_callbacks.cpp polymorphic_executor.cpp run_loop.cpp
-    task_size_chunk_size_defaults.cpp
+    datapar_version.cpp execution_parameter_callbacks.cpp
+    polymorphic_executor.cpp run_loop.cpp task_size_chunk_size_defaults.cpp
 )
 
 # cmake-format: off
@@ -138,10 +140,6 @@ set(execution_compat_headers
     hpx/traits/is_execution_policy.hpp => hpx/execution.hpp
 )
 # cmake-format: on
-
-if(TARGET Vc::vc)
-  set(execution_optional_dependencies Vc::vc)
-endif()
 
 if(TARGET eve::eve)
   set(execution_optional_dependencies eve::eve)

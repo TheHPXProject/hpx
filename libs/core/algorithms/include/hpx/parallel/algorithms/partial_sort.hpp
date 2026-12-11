@@ -536,10 +536,15 @@ namespace hpx::parallel {
             try
             {
                 // call the sort routine and return the right type,
-                // depending on execution policy
+                // depending on execution policy. Its tasks hold copies of
+                // the comparator and the projection: with a task policy
+                // they run after this returns, when the caller's arguments
+                // are gone.
                 return algorithm_result::get(parallel_partial_sort(
                     HPX_FORWARD(ExPolicy, policy), first, middle, last,
-                    util::compare_projected<Comp&, Proj&>(comp, proj)));
+                    util::compare_projected<std::decay_t<Comp>,
+                        std::decay_t<Proj>>(
+                        HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj))));
             }
             catch (...)
             {

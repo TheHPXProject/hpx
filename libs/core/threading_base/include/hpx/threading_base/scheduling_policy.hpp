@@ -36,15 +36,20 @@
 // Each rule names the setting that controls it, with its default in
 // parentheses.
 //
-// Two sets of rules decide the same way at the defaults:
-// fixed_scheduling_rules, used by the local priority queue scheduler, has the
-// defaults of the settings of rules 1 to 4 and 8 and of the pauses of rule 7
-// built in, and scheduling_policy, used by the local-priority-tuned-fifo
+// Two sets of rules: fixed_scheduling_rules, used by the local priority queue
+// scheduler, has the settings of rules 1 to 4 and 8 and the pauses of rule 7
+// built in (rule 1 for nano and small threads, rule 2 always waking only the
+// target), and scheduling_policy, used by the local-priority-tuned-fifo
 // scheduler, reads them where it decides from tunable settings (see
 // scheduler_tuning_parameters), which a tuner may change while the scheduler
 // runs. Only that scheduler reads these settings from the configuration (see
-// scheduling_policy_init_parameters). A setting is either per worker, or
-// holds for the whole pool.
+// scheduling_policy_init_parameters); its defaults apply rules 1 to 4 to
+// threads of every size, to unsized threads (rule 1a) and to threads made
+// pending again (rule 1b), and let rule 2 wake another worker for threads
+// larger than small. With hpx.scheduler_policy.wake_one_max_size=small,
+// wake_one_unsized=0 and wake_target_only_max_size=large it decides as the
+// local priority queue scheduler does for new threads. A setting is either
+// per worker, or holds for the whole pool.
 //
 // New threads (wakes_one_for, wake_for_small)
 //
@@ -53,13 +58,30 @@
 //    with a priority other than normal or default wake up workers as before.
 //
 //    1. A new thread up to a given size wakes up at most one worker. Larger
-//       and unsized threads wake up workers as before, and rules 2 to 4 don't
-//       apply to them. The size unknown turns these rules off.
-//       hpx.scheduler_policy.wake_one_max_size (small), pool
+//       threads wake up workers as before, and rules 2 to 4 don't apply to
+//       them. The size unknown turns these rules off.
+//       hpx.scheduler_policy.wake_one_max_size (large; small in the local
+//       priority queue scheduler), pool
+//
+//    1a. Unsized threads are handled as those up to that size. Otherwise
+//       they wake up workers as before. Only the local-priority-tuned-fifo
+//       scheduler reads this setting; the local priority queue scheduler
+//       handles unsized threads as before.
+//       hpx.scheduler_policy.wake_one_unsized (1), pool
+//
+//    1b. A thread made pending again (resumed, see set_thread_state) is
+//       handled as a new one of its size, queued where schedule_thread puts
+//       it (the local-priority-tuned-fifo scheduler only; see
+//       scheduler_base::schedule_thread_and_wake). Rule 1a applies to it.
 //
 //    2. A thread queued for another worker wakes up only that one, and only
-//       if it sleeps: if it is awake, it will find the thread.
+//       if it sleeps: if it is awake, it will find the thread. A thread
+//       larger than a given size wakes up one other sleeping worker instead
+//       if the target is awake: the target may be busy for a while, and the
+//       thread is worth stealing (the local-priority-tuned-fifo scheduler
+//       only).
 //       hpx.scheduler_policy.wake_target_only (1), pool
+//       hpx.scheduler_policy.wake_target_only_max_size (small), pool
 //
 //    A worker runs the threads it queued for itself once it is done with its
 //    current one, which may take long. So it wakes up one sleeping worker if
@@ -91,10 +113,18 @@
 //    7. A period shorter than a minimum is spent spinning instead of sleeping,
 //       since a timed wait can't be that short. A spinning worker counts
 //       rounds of pause instructions, and it looks at its own queues every
-//       round and at the queues it steals from every given interval.
+//       round and at the queues it steals from every given interval. With a
+//       minimum of 1 us or less nothing is spun, and the worker sleeps for
+//       the maximum period right away instead of through the short periods,
+//       each of which would be a timed wait of its own.
 //       hpx.min_idle_backoff_time (50 us), per worker
 //       hpx.idle_backoff_spin_round_pauses (16), per worker
 //       hpx.idle_backoff_steal_check_interval (8 us), per worker
+//       In fast idle mode a worker takes each step after the empty rounds of
+//       its scheduling loop it ran before every step until now, or, with a
+//       scale, after rounds that last about as long as the step times the
+//       scale.
+//       hpx.idle_backoff_rounds_scale (0: no scale), per worker
 //
 //    8. A worker woken up by a notification may steal once without the early
 //       minima of the scheduler.
@@ -116,7 +146,11 @@ namespace hpx::threads::policies {
         one = 2,
 
         /// as for threads of other sizes (scheduler_base::do_some_work)
-        all = 3
+        all = 3,
+
+        /// wake up the worker the thread was queued for if that one sleeps,
+        /// otherwise one other sleeping worker
+        target_or_one = 4
     };
 
     /// What an idle worker does for one backoff period (see
@@ -148,10 +182,17 @@ namespace hpx::threads::policies {
     HPX_CXX_CORE_EXPORT struct scheduling_policy_init_parameters
     {
         // rule 1 (hpx.scheduler_policy.wake_one_max_size)
-        threads::task_size wake_one_max_size_ = threads::task_size::small_;
+        threads::task_size wake_one_max_size_ = threads::task_size::large;
+
+        // rule 1a (hpx.scheduler_policy.wake_one_unsized)
+        bool wake_one_unsized_ = true;
 
         // rule 2 (hpx.scheduler_policy.wake_target_only)
         bool wake_target_only_ = true;
+
+        // rule 2 (hpx.scheduler_policy.wake_target_only_max_size)
+        threads::task_size wake_target_only_max_size_ =
+            threads::task_size::small_;
 
         // rule 3 (hpx.scheduler_policy.wake_if_nobody_spins)
         bool wake_if_nobody_spins_ = true;
@@ -164,6 +205,14 @@ namespace hpx::threads::policies {
 
         // rule 7 (hpx.idle_backoff_spin_round_pauses)
         std::uint32_t idle_backoff_spin_round_pauses_ = 16;
+
+        // rule 7 in fast idle mode (hpx.idle_backoff_rounds_scale), 0 for
+        // the rounds before every step as they were
+        float idle_backoff_rounds_scale_ = 0.0f;
+
+        // rule 7 in fast idle mode: the cap of the rounds before a step in
+        // microseconds, 0 for none (hpx.fast_idle_cap_time, the pool's)
+        float fast_idle_cap_time_ = 0.0f;
     };
 
     /// The rules for new threads (2 to 4) at the defaults of their settings,
@@ -190,7 +239,7 @@ namespace hpx::threads::policies {
         [[nodiscard]] wake_action wake_for_small(
             thread_queue_init_parameters const&, std::size_t const target,
             std::size_t const caller, thread_priority const priority,
-            bool const placed_by_caller,
+            threads::task_size, bool const placed_by_caller,
             HasSpinningWorker&& has_spinning_worker) const
         {
             if (priority != thread_priority::normal &&
@@ -264,7 +313,8 @@ namespace hpx::threads::policies {
         [[nodiscard]] wake_action wake_for_small(
             scheduler_tuning_parameters const& parameters,
             std::size_t const target, std::size_t const caller,
-            thread_priority const priority, bool const placed_by_caller,
+            thread_priority const priority, threads::task_size const size,
+            bool const placed_by_caller,
             HasSpinningWorker&& has_spinning_worker) const
         {
             // threads with a priority wake up workers as before
@@ -276,12 +326,24 @@ namespace hpx::threads::policies {
 
             // rule 2: a thread queued for another worker wakes up only that
             // one, if it sleeps; it has nothing else to do
-            // (hpx.scheduler_policy.wake_target_only)
+            // (hpx.scheduler_policy.wake_target_only). A thread larger than
+            // hpx.scheduler_policy.wake_target_only_max_size wakes up one
+            // other sleeping worker if the target is awake: the target may be
+            // busy for a while, and the thread is worth stealing.
             if (target != caller)
             {
-                return parameters.get<std::uint32_t>(wake_target_only_) != 0 ?
-                    wake_action::target_if_sleeping :
-                    wake_action::all;
+                if (parameters.get<std::uint32_t>(wake_target_only_) == 0)
+                {
+                    return wake_action::all;
+                }
+
+                HPX_ASSERT(wake_target_only_max_size_ !=
+                    scheduler_tuning_parameters::npos);
+                return static_cast<std::uint32_t>(size) >
+                        parameters.get<std::uint32_t>(
+                            wake_target_only_max_size_) ?
+                    wake_action::target_or_one :
+                    wake_action::target_if_sleeping;
             }
 
             // The calling worker runs the threads it queued for itself once
@@ -350,10 +412,20 @@ namespace hpx::threads::policies {
                 static_cast<std::uint64_t>(
                     std::llround(steal_check_interval * rounds_per_us)));
 
-            if (static_cast<double>(step.period.count()) >=
-                static_cast<double>(
-                    parameters.get<float>(worker, min_idle_backoff_time_)))
+            auto const min_period = static_cast<double>(
+                parameters.get<float>(worker, min_idle_backoff_time_));
+            if (static_cast<double>(step.period.count()) >= min_period)
             {
+                // Without a spin, sleep for the longest period at once: the
+                // periods of 1 to 32 us would each end in a timed wait that
+                // runs out, a wake up and a look at the queues of every
+                // victim (and a timed wait lasts longer than such a period
+                // anyway). A new thread still wakes the worker up.
+                if (min_period <= 1.0)
+                {
+                    step.period = std::chrono::microseconds(
+                        std::lround((std::max) (max_period, 1.0)));
+                }
                 return step;    // sleep, or spin as the sentinel
             }
 
@@ -361,6 +433,65 @@ namespace hpx::threads::policies {
                 static_cast<std::uint64_t>(std::llround(
                     static_cast<double>(step.period.count()) * rounds_per_us)));
             return step;
+        }
+
+        /// Rule 7 without a spin: whether the given worker sleeps for the
+        /// maximum period at once (see idle_step_for).
+        [[nodiscard]] bool sleeps_at_once(
+            scheduler_tuning_parameters const& parameters,
+            std::size_t const worker) const noexcept
+        {
+            return parameters.get<float>(worker, min_idle_backoff_time_) <=
+                1.0f;
+        }
+
+        /// The backoff step (0 for the first) in which an idle period of
+        /// the given length would have ended with the periods of rule 6
+        /// (1, 2, 4 ... us, at most longest each): a worker that sleeps
+        /// at once is counted in that step, so that the counts mean the
+        /// same with and without a spin.
+        [[nodiscard]] static std::uint32_t step_of_idle_time(
+            double const idle_us, double const longest) noexcept
+        {
+            std::uint32_t step = 0;
+            double period = 1.0;
+            double end = 1.0;
+            while (end < idle_us && step < scheduler_tuning_counters::steps - 1)
+            {
+                ++step;
+                period = (std::min) (2.0 * period, longest);
+                end += period;
+            }
+            return step;
+        }
+
+        /// Rule 7 in fast idle mode: the scale of the empty rounds of the
+        /// scheduling loop before each backoff step, which last about as
+        /// long as the step times this (see
+        /// scheduler_base::idle_round_limit).
+        [[nodiscard]] float idle_rounds_scale(
+            scheduler_tuning_parameters const& parameters,
+            std::size_t const worker) const noexcept
+        {
+            return parameters.get<float>(worker, rounds_scale_);
+        }
+
+        /// The maximum period of the given worker in microseconds.
+        [[nodiscard]] double max_idle_period(
+            scheduler_tuning_parameters const& parameters,
+            std::size_t const worker) const noexcept
+        {
+            return static_cast<double>(
+                parameters.get<float>(worker, max_idle_backoff_time_));
+        }
+
+        /// Rule 7 in fast idle mode: the cap of the empty rounds of the
+        /// scheduling loop before each backoff step in microseconds, 0 for
+        /// none (see scheduler_base::idle_round_limit).
+        [[nodiscard]] double fast_idle_cap_time(
+            scheduler_tuning_parameters const& parameters) const noexcept
+        {
+            return static_cast<double>(parameters.get<float>(cap_time_));
         }
 
         /// Rule 8: a worker woken up by a notification may steal once
@@ -375,6 +506,8 @@ namespace hpx::threads::policies {
     private:
         std::size_t wake_one_max_size_ = scheduler_tuning_parameters::npos;
         std::size_t wake_target_only_ = scheduler_tuning_parameters::npos;
+        std::size_t wake_target_only_max_size_ =
+            scheduler_tuning_parameters::npos;
         std::size_t wake_if_nobody_spins_ = scheduler_tuning_parameters::npos;
         std::size_t wake_one_unless_placed_by_caller_ =
             scheduler_tuning_parameters::npos;
@@ -382,6 +515,8 @@ namespace hpx::threads::policies {
         std::size_t min_idle_backoff_time_ = scheduler_tuning_parameters::npos;
         std::size_t steal_check_interval_ = scheduler_tuning_parameters::npos;
         std::size_t pauses_per_round_ = scheduler_tuning_parameters::npos;
+        std::size_t rounds_scale_ = scheduler_tuning_parameters::npos;
+        std::size_t cap_time_ = scheduler_tuning_parameters::npos;
         std::size_t free_pass_after_wake_ = scheduler_tuning_parameters::npos;
     };
 
@@ -413,8 +548,33 @@ namespace hpx::threads::policies {
         // worker of the pool, see scheduler_tuning_counters::external).
         // Counting doesn't change a decision of the rules, so it is allowed
         // where the scheduler only reads them (idle_callback).
+        //
+        // Why: a tuner sees the scheduler only through these counts (see
+        // scheduler_tuning_counters); it reads them every update period and
+        // works with the differences to its last reading. The adaptive-spin
+        // tuner reads the four step counters of how idle periods end
+        // (on_spin_end, on_sentinel, on_woken_up, on_rounds_found_work);
+        // the others are for the recording tuner, the performance counters
+        // of the tuned scheduler, and rules that come to depend on the task
+        // size.
+        //
+        // When: each is called by the scheduler right where the event
+        // happens, on the thread that makes it happen. The scheduler calls
+        // them only if Rules::counts (the fixed rules of the default
+        // schedulers have none, so the calls compile away there). Many are
+        // on hot paths (every thread created, run or stolen), so each is a
+        // relaxed increment of a counter only the worker itself writes,
+        // with no fence and no clock read; only events of threads outside
+        // the pool use an atomic add on the shared counters. None is called
+        // inside a spin round: the spin's outcome is counted after it ends.
 
-        /// A thread of the given size was created.
+        /// A thread of the given size was created. Called by
+        /// local_priority_queue_scheduler::create_thread (and so for
+        /// create_work too) for every new thread, after it was queued, by
+        /// the creating thread: worker is the creator (external for a
+        /// thread outside the pool), not the worker the thread was queued
+        /// for. With on_run it shows how much of the work is sized, which
+        /// decides how much the wake rules for sized threads matter.
         void on_created(std::size_t const worker,
             threads::task_size const size) const noexcept
         {
@@ -422,6 +582,10 @@ namespace hpx::threads::policies {
         }
 
         /// A thread of the given size was handed to the worker to run.
+        /// Called by local_priority_queue_scheduler::get_next_thread on the
+        /// worker itself, each time it gets a thread from its own queues or
+        /// by stealing (stolen threads are also counted by on_stolen): what
+        /// the workers run, by size, as opposed to what was created.
         void on_run(std::size_t const worker,
             threads::task_size const size) const noexcept
         {
@@ -429,7 +593,10 @@ namespace hpx::threads::policies {
         }
 
         /// The worker stole a thread of the given size from the pending
-        /// queues of another one.
+        /// queues of another one. Called on the stealing worker from its
+        /// look for work (local_priority_queue_scheduler::
+        /// attempt_stealing_pending), once per stolen thread, high priority
+        /// queues included: how much of the work moves between workers.
         void on_stolen(std::size_t const worker,
             threads::task_size const size) const noexcept
         {
@@ -438,6 +605,11 @@ namespace hpx::threads::policies {
 
         /// The worker stole from the staged queues of another one, which
         /// got it threads (counted once per victim, not per thread).
+        /// Called on the stealing worker from
+        /// local_priority_queue_scheduler::attempt_stealing when converting
+        /// a victim's staged threads (task descriptions not yet turned into
+        /// threads) put threads into its own queues. Staged threads have no
+        /// size yet, so they are counted apart from on_stolen.
         void on_staged_steal(std::size_t const worker) const noexcept
         {
             counters_.add(worker, scheduler_counter::steal_staged);
@@ -445,6 +617,10 @@ namespace hpx::threads::policies {
 
         /// What the rules decided to wake up for a new thread up to
         /// hpx.scheduler_policy.wake_one_max_size (see wake_for_small).
+        /// Called by the creating thread
+        /// (local_priority_queue_scheduler::wake_up_for_small), right after
+        /// the decision and before it is carried out: how often each wake
+        /// rule fires, whether or not anybody was asleep.
         void on_wake_decision(
             std::size_t const worker, wake_action const action) const noexcept
         {
@@ -454,6 +630,9 @@ namespace hpx::threads::policies {
                 counters_.add(worker, scheduler_counter::wake_none);
                 break;
             case wake_action::target_if_sleeping:
+                [[fallthrough]];
+            case wake_action::target_or_one:
+                // both are rule 2's decision
                 counters_.add(
                     worker, scheduler_counter::wake_target_if_sleeping);
                 break;
@@ -467,13 +646,22 @@ namespace hpx::threads::policies {
         }
 
         /// A new thread above that size or without a size, for which its
-        /// creator wakes up sleeping workers as before.
+        /// creator wakes up sleeping workers as before. Called by the
+        /// creating thread in local_priority_queue_scheduler::create_thread
+        /// instead of on_wake_decision (the wake up itself follows in
+        /// do_some_work): together the two say which share of the new
+        /// threads the wake rules decide for.
         void on_wake_by_creator(std::size_t const worker) const noexcept
         {
             counters_.add(worker, scheduler_counter::wake_by_creator);
         }
 
-        /// A wake up for a new thread found a worker asleep.
+        /// A wake up for a new thread found a worker asleep. Called by the
+        /// creating thread after wake_action::one woke up a sleeping worker
+        /// (local_priority_queue_scheduler::wake_up_for_small); not called
+        /// if all workers were awake. A wake up costs the woken worker
+        /// microseconds (a millisecond or more on Windows), so this counts
+        /// what the wake rules cost.
         void on_woke_sleeper(std::size_t const worker) const noexcept
         {
             counters_.add(worker, scheduler_counter::woke_sleeper);
@@ -481,7 +669,12 @@ namespace hpx::threads::policies {
 
         /// A new thread woke up the sleeping worker it was queued for, while
         /// another worker spun or the sentinel did (as far as the scheduler
-        /// could tell right after the wake up).
+        /// could tell right after the wake up). Called by the creating
+        /// thread after wake_action::target_if_sleeping found its target
+        /// asleep (local_priority_queue_scheduler::wake_up_for_small). The
+        /// two flags are read only after a wake up, which costs far more
+        /// than reading them: they count the wake ups a placement that
+        /// prefers awake workers would have saved.
         void on_woke_target_sleeper(std::size_t const worker,
             bool const other_spinning,
             bool const sentinel_spinning) const noexcept
@@ -499,18 +692,42 @@ namespace hpx::threads::policies {
             }
         }
 
-        /// An idle worker's spin ended, as given.
-        void on_spin_end(
-            std::size_t const worker, idle_spin_end const how) const noexcept
+        // The events of an idle worker's backoff, in the given step (0 for
+        // the first; see scheduler_step_counter).
+        //
+        // These are called by the idle worker itself from
+        // scheduler_base::idle_callback_with_rules, which the scheduling
+        // loop calls once a worker found no work for a while; each call of
+        // it is one backoff step, and step is the number of steps taken
+        // since the worker last found work. They are what adaptive-spin
+        // learns from: in which step an idle period ended, and whether the
+        // worker was awake (spin, sentinel, rounds) or asleep (woken up)
+        // then. Only the step counters that end an idle period with work
+        // go into its model; the rest (spins that ran out, timed waits
+        // that ran out, work seen before sleeping) shows how the steps are
+        // spent.
+
+        /// The worker's spin through the step ended, as given. A spin that
+        /// found work is also counted by its step. Called right after the
+        /// spin (outside of it, so that counting costs no round), for every
+        /// step shorter than hpx.min_idle_backoff_time. A spin that found
+        /// work is an idle period that ended awake in this step: what the
+        /// spin saved; one that ran out is the price of the spin.
+        void on_spin_end(std::size_t const worker, std::uint32_t const step,
+            idle_spin_end const how) const noexcept
         {
             switch (how)
             {
             case idle_spin_end::own_work:
                 counters_.add(worker, scheduler_counter::idle_spin_own_work);
+                counters_.add_step(
+                    worker, scheduler_step_counter::spin_found_work, step);
                 break;
             case idle_spin_end::work_to_steal:
                 counters_.add(
                     worker, scheduler_counter::idle_spin_work_to_steal);
+                counters_.add_step(
+                    worker, scheduler_step_counter::spin_found_work, step);
                 break;
             default:
                 counters_.add(worker, scheduler_counter::idle_spin_ran_out);
@@ -518,27 +735,105 @@ namespace hpx::threads::policies {
             }
         }
 
-        /// An idle worker spun through a period as the sentinel instead of
-        /// sleeping.
-        void on_sentinel(std::size_t const worker) const noexcept
+        /// The worker spun through the step as the sentinel instead of
+        /// sleeping; if it found work, that is also counted by its step.
+        /// Called after the sentinel's spin, for a step the worker would
+        /// have slept through, when no other worker was the sentinel. For
+        /// the tuner it stands for a sleeping worker that was woken up
+        /// (without the sentinel a notification would have ended the
+        /// sleep), so it counts with woken_up. For a worker without a spin
+        /// the step is the one its time spun would have ended in on the
+        /// ladder (step_of_idle_time; the clock is read before and after
+        /// the sentinel's spin, which lasts the longest period).
+        void on_sentinel(std::size_t const worker, std::uint32_t const step,
+            bool const found_work) const noexcept
         {
             counters_.add(worker, scheduler_counter::idle_sentinel);
+            if (found_work)
+            {
+                counters_.add_step(
+                    worker, scheduler_step_counter::sentinel_found_work, step);
+            }
         }
 
-        /// An idle worker saw work before it went to sleep.
-        void on_work_before_sleep(std::size_t const worker) const noexcept
+        /// In fast idle mode the worker found work in the empty rounds of its
+        /// scheduling loop after count backoff steps, before the next one;
+        /// counted by that step (by the step its idle time ends in, for a
+        /// worker that sleeps at once, see step_of_idle_time). Called by the
+        /// worker from the scheduler's on_found_work, which the scheduling
+        /// loop calls whenever it got a thread, before it resets the
+        /// backoff; the scheduler passes it on only in fast idle mode and
+        /// only after at least one empty round. Normal mode isn't counted:
+        /// its rounds aren't tied to the steps (hpx.max_idle_loop_count of
+        /// them before each), so where in them a period ended says nothing
+        /// about the step. These periods ended awake, before the step: what
+        /// the rounds saved, and what decides the rounds scale.
+        void on_rounds_found_work(
+            std::size_t const worker, std::uint32_t const count) const noexcept
+        {
+            // A worker that sleeps at once took count sleeps of the longest
+            // period, not count steps of the ladder: it is counted in the
+            // step that much idle time ends in on the ladder (count * M
+            // us, M = 1000: two sleeps are 2000 us, the last step), so the
+            // counts mean the same with and without a spin.
+            std::uint32_t step = count;
+            if (count != 0 && policy_.sleeps_at_once(parameters_, worker))
+            {
+                step = scheduling_policy::step_of_idle_time(
+                    static_cast<double>(count) *
+                        policy_.max_idle_period(parameters_, worker),
+                    policy_.max_idle_period(parameters_, worker));
+            }
+            counters_.add_step(
+                worker, scheduler_step_counter::rounds_found_work, step);
+        }
+
+        /// The worker saw work before it went to sleep for the step. Called
+        /// after the worker announced itself as sleeping and looked at the
+        /// queues once more, when that look found work: the sleep is
+        /// skipped, so there is no wake up to count. It shows how often the
+        /// last look before a sleep pays; the step isn't counted, the
+        /// period goes on in the scheduling loop.
+        void on_work_before_sleep(
+            std::size_t const worker, std::uint32_t /* step */) const noexcept
         {
             counters_.add(worker, scheduler_counter::idle_work_before_wait);
         }
 
-        /// An idle worker's sleep ended, by a notification or when its
-        /// period ran out.
-        void on_woken_up(
-            std::size_t const worker, bool const notified) const noexcept
+        /// The worker goes to sleep for the step. Called right before the
+        /// timed wait, after the last look found no work: with on_woken_up
+        /// it shows how many sleeps end by a notification and how many run
+        /// out, step by step.
+        void on_going_to_sleep(
+            std::size_t const worker, std::uint32_t const step) const noexcept
         {
-            counters_.add(worker,
-                notified ? scheduler_counter::idle_wait_notified :
-                           scheduler_counter::idle_wait_timed_out);
+            counters_.add_step(
+                worker, scheduler_step_counter::going_to_sleep, step);
+        }
+
+        /// The worker's sleep for the step ended, by a notification or when
+        /// the step ran out. A notification is also counted by its step.
+        /// Called right after the timed wait returned. A notification means
+        /// a new thread arrived while the worker slept: an idle period that
+        /// ended asleep in this step, which cost a wake up. A sleep that ran
+        /// out isn't the end of a period (the worker goes on with the next
+        /// step) and is counted only in total. For a worker without a spin
+        /// the step is the one its time asleep ends in on the ladder
+        /// (step_of_idle_time; one clock read before and one after the
+        /// sleep, which costs far less than the sleep).
+        void on_woken_up(std::size_t const worker, std::uint32_t const step,
+            bool const notified) const noexcept
+        {
+            if (notified)
+            {
+                counters_.add(worker, scheduler_counter::idle_wait_notified);
+                counters_.add_step(
+                    worker, scheduler_step_counter::woken_up, step);
+            }
+            else
+            {
+                counters_.add(worker, scheduler_counter::idle_wait_timed_out);
+            }
         }
 
         [[nodiscard]] scheduler_tuning_counters const& counters() const noexcept
@@ -581,6 +876,13 @@ namespace hpx::threads::policies {
             tuner_->update(counters_, parameters_);
         }
 
+        /// The tuner (see set_tuner), for tools that look at what it was
+        /// given.
+        [[nodiscard]] scheduler_tuner const* tuner() const noexcept
+        {
+            return tuner_.get();
+        }
+
         [[nodiscard]] scheduler_tuning_parameters& parameters() noexcept
         {
             return parameters_;
@@ -606,6 +908,41 @@ namespace hpx::threads::policies {
                 parameters_, worker, count, spin_rounds_per_us);
         }
 
+        // rule 7 without a spin: the worker sleeps for the maximum period
+        // at once; its counts are kept by the step an idle period of the
+        // given length would have ended in otherwise
+        [[nodiscard]] bool sleeps_at_once(
+            std::size_t const worker) const noexcept
+        {
+            return policy_.sleeps_at_once(parameters_, worker);
+        }
+
+        [[nodiscard]] std::uint32_t step_of_idle_time(
+            std::size_t const worker, double const idle_us) const noexcept
+        {
+            return scheduling_policy::step_of_idle_time(
+                idle_us, policy_.max_idle_period(parameters_, worker));
+        }
+
+        // rule 7 in fast idle mode: the scale of the rounds before a step,
+        // and the maximum period the steps are capped at (us)
+        [[nodiscard]] float idle_rounds_scale(
+            std::size_t const worker) const noexcept
+        {
+            return policy_.idle_rounds_scale(parameters_, worker);
+        }
+
+        [[nodiscard]] double max_idle_period(
+            std::size_t const worker) const noexcept
+        {
+            return policy_.max_idle_period(parameters_, worker);
+        }
+
+        [[nodiscard]] double fast_idle_cap_time() const noexcept
+        {
+            return policy_.fast_idle_cap_time(parameters_);
+        }
+
         // rule 8 from the tunable settings
         [[nodiscard]] bool free_pass_after_wake() const noexcept
         {
@@ -617,11 +954,11 @@ namespace hpx::threads::policies {
         [[nodiscard]] wake_action wake_for_small(
             thread_queue_init_parameters const&, std::size_t const target,
             std::size_t const caller, thread_priority const priority,
-            bool const placed_by_caller,
+            threads::task_size const size, bool const placed_by_caller,
             HasSpinningWorker&& has_spinning_worker) const
         {
             return policy_.wake_for_small(parameters_, target, caller, priority,
-                placed_by_caller,
+                size, placed_by_caller,
                 HPX_FORWARD(HasSpinningWorker, has_spinning_worker));
         }
 

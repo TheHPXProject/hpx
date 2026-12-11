@@ -50,6 +50,15 @@ int main()
     HPX_TEST_RANGE_MSG(1, 1, 1, "should be in range");
     HPX_TEST_RANGE_MSG(strm, 1, 1, 1, "should be in range");
 
+    // std::string messages keep the order of the operands
+    std::string const msg("std::string message");
+    HPX_TEST_MSG(strm, true, msg);
+    HPX_TEST_EQ_MSG(strm, 0, 0, msg);
+    HPX_TEST_NEQ_MSG(strm, 0, 1, msg);
+    HPX_TEST_LT_MSG(strm, 0, 1, msg);
+    HPX_TEST_LTE_MSG(strm, 1, 2, msg);
+    HPX_TEST_RANGE_MSG(strm, 1, 0, 2, msg);
+
     // sanity macro tests
     HPX_SANITY(true);
     HPX_SANITY(strm, true);
@@ -76,12 +85,14 @@ int main()
     HPX_SANITY_RANGE(strm, 1, 1, 1);
 
     // there shouldn't be any output being generated
-    HPX_TEST(strm.str().empty());
+    bool const no_output = strm.str().empty();
+    HPX_TEST(no_output);
 
     // now test that something gets written to the stream if an error occurs
     HPX_TEST(strm, false);
     HPX_TEST(strm.str().find("test 'false'") != std::string::npos);
 
-    // we have intentionally generated one error
-    return (hpx::util::report_errors() == 1) ? 0 : -1;
+    // we have intentionally generated one error, report_errors() returns 1
+    // for any number of errors
+    return (hpx::util::report_errors() == 1 && no_output) ? 0 : -1;
 }

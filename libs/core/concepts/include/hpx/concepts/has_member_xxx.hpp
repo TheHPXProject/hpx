@@ -11,7 +11,9 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 /// This macro creates a boolean unary meta-function which result is true if and
 /// only if its parameter type has member function with member name (no matter

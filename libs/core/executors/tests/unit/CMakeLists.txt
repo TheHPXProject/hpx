@@ -18,6 +18,7 @@ set(tests
     fork_join_executor
     fork_join_executor_from
     fork_join_executor_pools
+    fork_join_executor_single_task
     limiting_executor
     parallel_executor
     parallel_executor_parameters

@@ -89,6 +89,7 @@ namespace hpx::threads::detail {
     {
         sched_->set_parent_pool(this);
         sched_->set_max_idle_loop_count(max_idle_loop_count_);
+        sched_->set_fast_idle_cap_time(fast_idle_cap_time_);
     }
 
     template <typename Scheduler>
@@ -574,7 +575,7 @@ namespace hpx::threads::detail {
                         &Scheduler::idle_callback, sched_.get(), thread_num),
                     nullptr, nullptr, max_background_threads_,
                     max_idle_loop_count_, max_busy_loop_count_,
-                    fast_idle_cap_time_, max_busy_poll_time_);
+                    max_busy_poll_time_);
                 callbacks.fast_idle_runs_ = &counter_data.fast_idle_runs_;
                 callbacks.fast_idle_rounds_ = &counter_data.fast_idle_rounds_;
                 callbacks.fast_idle_run_time_ =
