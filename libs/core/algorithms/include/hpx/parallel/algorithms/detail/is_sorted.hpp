@@ -14,6 +14,7 @@
 #include <hpx/parallel/util/loop.hpp>
 
 #include <cstddef>
+#include <iterator>
 
 namespace hpx::parallel::detail {
 
@@ -74,6 +75,78 @@ namespace hpx::parallel::detail {
     {
         return sequential_is_sorted_t<ExPolicy>{}(
             part_begin, part_size, tok, pred_projected);
+    }
+
+    // The sequential parts of is_sorted_until, customization points so that
+    // the datapar kernel (datapar/is_sorted.hpp) can take them over for the
+    // vectorpack policies.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    struct sequential_is_sorted_until_t final
+      : hpx::detail::tag_dispatch<sequential_is_sorted_until_t<ExPolicy>,
+            hpx::detail::no_base>
+    {
+        // the first element that compares less than the one before it, last
+        // if there is none
+        template <typename Iter, typename Sent, typename PredProj>
+        static constexpr Iter invoke_default(
+            Iter first, Sent last, PredProj&& pred_projected)
+        {
+            if (first == last)
+                return first;
+
+            Iter previous = first;
+            while (++first != last)
+            {
+                if (HPX_INVOKE(pred_projected, *first, *previous))
+                    return first;
+                previous = first;
+            }
+            return first;
+        }
+
+        // one part of the parallel algorithm, whose first element has the
+        // index base_idx: cancels tok with the index of the first element
+        // that compares less than the one before it, returns the last
+        // element of the part
+        template <typename Iter, typename Token, typename PredProj>
+        static Iter invoke_default(std::size_t base_idx, Iter part_begin,
+            std::size_t part_size, Token& tok, PredProj& pred_projected)
+        {
+            if (part_size == 0)
+                return part_begin;
+
+            using reference = std::iter_reference_t<Iter>;
+
+            Iter previous = part_begin;
+            Iter current = part_begin;
+            ++current;
+            util::const_loop_idx_n<ExPolicy>(base_idx + 1, current,
+                part_size - 1, tok,
+                [&previous, &tok, &pred_projected](
+                    reference v, std::size_t idx) -> void {
+                    if (HPX_INVOKE(pred_projected, v, *previous++))
+                        tok.cancel(idx);
+                });
+            return previous;
+        }
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Sent, typename PredProj>
+    constexpr Iter sequential_is_sorted_until(
+        Iter first, Sent last, PredProj&& pred_projected)
+    {
+        return sequential_is_sorted_until_t<ExPolicy>{}(
+            first, last, HPX_FORWARD(PredProj, pred_projected));
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Token, typename PredProj>
+    Iter sequential_is_sorted_until(std::size_t base_idx, Iter part_begin,
+        std::size_t part_size, Token& tok, PredProj& pred_projected)
+    {
+        return sequential_is_sorted_until_t<ExPolicy>{}(
+            base_idx, part_begin, part_size, tok, pred_projected);
     }
 
     HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent,
