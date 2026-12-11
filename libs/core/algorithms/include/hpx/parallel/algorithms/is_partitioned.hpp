@@ -149,6 +149,73 @@ namespace hpx::parallel {
             cancelled = 3
         };
 
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+        struct sequential_is_partitioned_t final
+          : hpx::detail::tag_dispatch<sequential_is_partitioned_t<ExPolicy>,
+                hpx::detail::no_base>
+        {
+            template <typename InIter, typename InSent, typename Pred,
+                typename Proj>
+            static constexpr bool invoke_default(
+                InIter first, InSent last, Pred&& pred, Proj&& proj)
+            {
+                first = detail::sequential_find_if_not<ExPolicy>(
+                    first, last, std::ref(pred), std::ref(proj));
+                if (first != last)
+                {
+                    return detail::sequential_find_if<ExPolicy>(++first, last,
+                               std::ref(pred), std::ref(proj)) == last;
+                }
+                return true;
+            }
+        };
+
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+        struct is_partitioned_part_t final
+          : hpx::detail::tag_dispatch<is_partitioned_part_t<ExPolicy>,
+                hpx::detail::no_base>
+        {
+            template <typename Iter, typename Token, typename PredProjected>
+            static partition_status invoke_default(Iter part_begin,
+                std::size_t part_count, Token& tok,
+                PredProjected& pred_projected)
+            {
+                if (tok.was_cancelled())
+                    return partition_status::cancelled;
+
+                bool fst_bool = HPX_INVOKE(pred_projected, *part_begin);
+                if (part_count == 1)
+                    return fst_bool ? partition_status::is_partitioned :
+                                      partition_status::is_not_partitioned;
+
+                bool is_mixed = false;
+                util::const_loop_n<ExPolicy>(++part_begin, --part_count, tok,
+                    [&fst_bool, &is_mixed, &pred_projected, &tok](
+                        Iter const& a) mutable {
+                        if (fst_bool != HPX_INVOKE(pred_projected, *a))
+                        {
+                            if (fst_bool)
+                            {
+                                fst_bool = false;
+                                is_mixed = true;
+                            }
+                            else
+                            {
+                                tok.cancel();
+                            }
+                        }
+                    });
+
+                if (tok.was_cancelled())
+                    return partition_status::cancelled;
+
+                return is_mixed ?
+                    partition_status::mixed :
+                    (fst_bool ? partition_status::is_partitioned :
+                                partition_status::is_not_partitioned);
+            }
+        };
+
         /// \cond NOINTERNAL
         HPX_CXX_CORE_EXPORT template <typename T>
         inline bool sequential_is_partitioned(std::vector<T>&& res)
@@ -186,14 +253,8 @@ namespace hpx::parallel {
             static constexpr bool sequential(
                 ExPolicy, InIter first, InSent last, Pred&& pred, Proj&& proj)
             {
-                first = detail::sequential_find_if_not<ExPolicy>(
-                    first, last, std::ref(pred), std::ref(proj));
-                if (first != last)
-                {
-                    return detail::sequential_find_if<ExPolicy>(++first, last,
-                               std::ref(pred), std::ref(proj)) == last;
-                }
-                return true;
+                return sequential_is_partitioned_t<ExPolicy>{}(first, last,
+                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
             }
 
             template <typename ExPolicy, typename Iter_, typename Sent_,
@@ -228,38 +289,8 @@ namespace hpx::parallel {
                 auto f1 = [tok, pred_projected = HPX_MOVE(pred_projected)](
                               Iter_ part_begin, std::size_t part_count) mutable
                     -> intermediate_result_t {
-                    bool fst_bool = HPX_INVOKE(pred_projected, *part_begin);
-                    if (part_count == 1)
-                        return fst_bool ? partition_status::is_partitioned :
-                                          partition_status::is_not_partitioned;
-
-                    bool is_mixed = false;
-
-                    util::const_loop_n<std::decay_t<ExPolicy>>(++part_begin,
-                        --part_count, tok,
-                        [&fst_bool, &is_mixed, &pred_projected, &tok](
-                            Iter_ const& a) mutable -> void {
-                            if (fst_bool != hpx::invoke(pred_projected, *a))
-                            {
-                                if (fst_bool)
-                                {
-                                    fst_bool = false;
-                                    is_mixed = true;
-                                }
-                                else
-                                {
-                                    tok.cancel();
-                                }
-                            }
-                        });
-
-                    if (tok.was_cancelled())
-                        return partition_status::cancelled;
-
-                    return is_mixed ?
-                        partition_status::mixed :
-                        (fst_bool ? partition_status::is_partitioned :
-                                    partition_status::is_not_partitioned);
+                    return is_partitioned_part_t<std::decay_t<ExPolicy>>{}(
+                        part_begin, part_count, tok, pred_projected);
                 };
 
                 auto f2 = [tok](auto&& results) -> bool {

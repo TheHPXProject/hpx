@@ -55,6 +55,7 @@ namespace hpx::parallel::util {
     struct invoke_projected<Pred, hpx::identity>
     {
         using pred_type = std::decay_t<Pred>;
+        using proj_type = hpx::identity;
 
         pred_type pred_;
 
