@@ -36,6 +36,40 @@ HPX_REGISTER_COMPONENT(server_type, test_server)
 typedef test_server::call_action call_action;
 HPX_REGISTER_ACTION(call_action)
 
+// Keep each indexed case's instance counts independent of the other tests.
+template <bool MultipleLocalities>
+struct indexed_server
+  : hpx::components::component_base<indexed_server<MultipleLocalities>>
+{
+    explicit indexed_server(std::size_t index)
+      : index_(index)
+    {
+    }
+
+    std::size_t get_index() const
+    {
+        return index_;
+    }
+
+    HPX_DEFINE_COMPONENT_ACTION(indexed_server, get_index)
+
+private:
+    std::size_t index_;
+};
+
+using single_indexed_server = hpx::components::component<indexed_server<false>>;
+HPX_REGISTER_COMPONENT(single_indexed_server)
+
+using multiple_indexed_server =
+    hpx::components::component<indexed_server<true>>;
+HPX_REGISTER_COMPONENT(multiple_indexed_server)
+
+using single_get_index_action = indexed_server<false>::get_index_action;
+HPX_REGISTER_ACTION(single_get_index_action)
+
+using multiple_get_index_action = indexed_server<true>::get_index_action;
+HPX_REGISTER_ACTION(multiple_get_index_action)
+
 struct test_client : hpx::components::client_base<test_client, test_server>
 {
     typedef hpx::components::client_base<test_client, test_server> base_type;
@@ -165,6 +199,28 @@ void test_binpacking_single()
     }
 }
 
+template <bool MultipleLocalities>
+void test_binpacking_with_count(std::vector<hpx::id_type> const& localities)
+{
+    auto const policy = hpx::binpacked(localities);
+    std::size_t const count = 2 * localities.size();
+    using server = indexed_server<MultipleLocalities>;
+    using get_index_action = typename server::get_index_action;
+    auto const results = policy.bulk_create<true, server>(count).get();
+
+    std::size_t index = 0;
+    for (auto const& [locality, ids] : results)
+    {
+        HPX_TEST_EQ(ids.size(), std::size_t{2});
+        for (auto const& id : ids)
+        {
+            HPX_TEST_EQ(hpx::async<get_index_action>(id).get(), index);
+            ++index;
+        }
+    }
+    HPX_TEST_EQ(index, count);
+}
+
 void test_binpacking_empty_counter()
 {
     auto const localities = hpx::find_all_localities();
@@ -185,6 +241,11 @@ void test_binpacking_empty_counter()
 int main()
 {
     test_binpacking_empty_counter();
+
+    auto const localities = hpx::find_all_localities();
+    test_binpacking_with_count<false>({localities.front()});
+    if (localities.size() > 1)
+        test_binpacking_with_count<true>(localities);
 
     std::vector<hpx::id_type> ids = test_binpacking_multiple();
     (void) ids;
