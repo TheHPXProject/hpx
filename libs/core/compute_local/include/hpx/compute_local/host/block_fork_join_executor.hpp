@@ -20,13 +20,15 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
 
-#include <chrono>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <exception>
 #include <iterator>
 #include <string>
 #include <type_traits>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
