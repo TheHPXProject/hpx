@@ -15,7 +15,9 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/naming_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <vector>
+#endif
 
 namespace hpx {
 
