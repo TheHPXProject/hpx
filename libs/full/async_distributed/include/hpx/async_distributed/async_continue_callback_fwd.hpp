@@ -10,8 +10,12 @@
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/futures.hpp>
 
+#include <hpx/config.hpp>
+
 #ifndef HPX_MSVC
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 #endif
 
 namespace hpx {
