@@ -58,4 +58,23 @@ namespace hpx::traits {
       : is_identity_projection<wrapped_function_t<Proj>>
     {
     };
+
+    /// The projection to call in place of \a proj: hpx::identity if \a proj
+    /// is known to be an identity (see is_identity_projection), \a proj
+    /// itself otherwise. Code that relies on is_identity_projection calls the
+    /// result, so that a projection declared an identity, which may accept
+    /// only single elements, is never called with anything else.
+    HPX_CXX_CORE_EXPORT template <typename Proj>
+    [[nodiscard]] constexpr decltype(auto) identity_projection_for(
+        Proj&& proj) noexcept
+    {
+        if constexpr (is_identity_projection_v<Proj>)
+        {
+            return hpx::identity_v;
+        }
+        else
+        {
+            return HPX_FORWARD(Proj, proj);
+        }
+    }
 }    // namespace hpx::traits
