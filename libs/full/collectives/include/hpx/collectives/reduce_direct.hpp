@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx { namespace lcos {
 
@@ -93,9 +95,11 @@ namespace hpx { namespace lcos {
 #include <hpx/collectives/macros.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 #if !defined(HPX_REDUCE_FANOUT)
 #define HPX_REDUCE_FANOUT 16
