@@ -49,6 +49,7 @@ set(threading_base_headers
     hpx/threading_base/thread_specific_ptr.hpp
     hpx/threading_base/threading_base_fwd.hpp
     hpx/threading_base/tracing_sample_rate.hpp
+    hpx/threading_base/tuners/adaptive_spin_tuner.hpp
     hpx/threading_base/tuners/recording_tuner.hpp
     hpx/threading_base/with_annotations.hpp
 )
@@ -111,6 +112,7 @@ set(threading_base_sources
     thread_helpers.cpp
     thread_num_tss.cpp
     thread_pool_base.cpp
+    tuners/adaptive_spin_tuner.cpp
     tuners/recording_tuner.cpp
 )
 

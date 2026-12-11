@@ -157,6 +157,148 @@ void test_expensive_wake()
     HPX_TEST_EQ(find(s, "hpx.min_idle_backoff_time").value, std::string("120"));
 }
 
+// the tuner's settings: adaptive-spin gets the wake cost with one decimal,
+// none where the wake up wasn't measured; the other tuners get nothing
+void test_tuner_settings()
+{
+    tuning::idle_measurements m;
+    m.timed_waits = waits(50.0);
+    m.wake.asleep_us = at(85.75);
+    m.wake.spinning_us = at(10.0);
+
+    auto const adaptive = tuning::derive_tuner_settings(m, "adaptive-spin");
+    HPX_TEST_EQ(adaptive.size(), std::size_t(1));
+    HPX_TEST_EQ(find(adaptive, "hpx.scheduler_tuner.wake_cost").value,
+        std::string("75.8"));
+    HPX_TEST(!adaptive.front().is_default);
+
+    HPX_TEST(tuning::derive_tuner_settings(m, "static").empty());
+    HPX_TEST(tuning::derive_tuner_settings(m, "none").empty());
+
+    // not measured: a wake cost of 0
+    tuning::idle_measurements const none;
+    HPX_TEST(tuning::derive_tuner_settings(none, "adaptive-spin").empty());
+}
+
+// the wake cost written keeps wake_cost / spin_weight between 200 and 400 us,
+// with the measured weight or the tuner's default (0.25); the reason gives
+// the measured cost
+void test_break_even()
+{
+    auto const wake_of = [](double const asleep, double const weight) {
+        tuning::idle_measurements m;
+        m.timed_waits = waits(50.0);
+        m.wake.asleep_us = at(asleep);
+        m.wake.spinning_us = at(0.5);
+        if (weight >= 0.0)
+        {
+            m.spin.neighbour = weight;
+            m.spin.neighbour_p = 0.001;
+            m.spin.all_others = 0.0;
+            m.spin.all_others_p = 1.0;
+            m.spin.spinning_cores = 31;
+        }
+        return find(tuning::derive_tuner_settings(m, "adaptive-spin"),
+            "hpx.scheduler_tuner.wake_cost");
+    };
+
+    // a fast wake up at the smallest weight (7.3 us, 0.10: 73 us) is priced
+    // at 200 times the weight
+    tuning::tuned_setting const fast = wake_of(7.8, 0.10);
+    HPX_TEST_EQ(fast.value, std::string("20.0"));
+    HPX_TEST(fast.reason.find("wake cost 7.3 us") != std::string::npos);
+    HPX_TEST(fast.reason.find("priced at 20.0 us") != std::string::npos);
+
+    // a slow one (381 us at 0.10: 3810 us) at 400 times the weight
+    HPX_TEST_EQ(wake_of(381.5, 0.10).value, std::string("40.0"));
+
+    // within the range it is the measured cost (75.8 us at the default 0.25:
+    // 303 us), and the reason says nothing more
+    tuning::tuned_setting const within = wake_of(76.3, -1.0);
+    HPX_TEST_EQ(within.value, std::string("75.8"));
+    HPX_TEST(within.reason.find("priced") == std::string::npos);
+
+    // without a measured weight, the tuner's default: 10 us at 0.25 (40 us)
+    // is priced at 50 us
+    HPX_TEST_EQ(wake_of(10.5, -1.0).value, std::string("50.0"));
+
+    // a minimum weight of 0 and no slowdown: the weight written is 0.01, not
+    // 0, and the price stays within the range against it (7.3 us at 0.01:
+    // 730 us, priced at 4.0 us)
+    tuning::idle_measurements m;
+    m.timed_waits = waits(50.0);
+    m.wake.asleep_us = at(7.8);
+    m.wake.spinning_us = at(0.5);
+    m.spin.neighbour = 0.0;
+    m.spin.neighbour_p = 1.0;
+    m.spin.all_others = 0.0;
+    m.spin.all_others_p = 1.0;
+    m.spin.spinning_cores = 31;
+    tuning::tuner_rule_options no_minimum;
+    no_minimum.min_spin_weight = 0.0;
+    auto const s =
+        tuning::derive_tuner_settings(m, "adaptive-spin", no_minimum);
+    HPX_TEST_EQ(
+        find(s, "hpx.scheduler_tuner.spin_weight").value, std::string("0.01"));
+    HPX_TEST_EQ(
+        find(s, "hpx.scheduler_tuner.wake_cost").value, std::string("4.0"));
+}
+
+// the spin weight: the larger significant slowdown of one neighbouring core
+// and all other cores spinning (the sibling doesn't count), at least the
+// minimum; none where it wasn't measured
+void test_spin_weight()
+{
+    tuning::idle_measurements m;
+    m.spin.neighbour = 0.04;
+    m.spin.neighbour_p = 0.01;
+    m.spin.all_others = 0.31;
+    m.spin.all_others_p = 0.001;
+    m.spin.sibling = 0.9;
+    m.spin.sibling_p = 0.0001;
+    m.spin.spinning_cores = 31;
+    auto const s = tuning::derive_tuner_settings(m, "adaptive-spin");
+    HPX_TEST_EQ(
+        find(s, "hpx.scheduler_tuner.spin_weight").value, std::string("0.31"));
+
+    // a slowdown the rank test doesn't tell from the variation doesn't count
+    m.spin.all_others_p = 0.2;
+    m.spin.neighbour = 0.12;
+    HPX_TEST_EQ(find(tuning::derive_tuner_settings(m, "adaptive-spin"),
+                    "hpx.scheduler_tuner.spin_weight")
+                    .value,
+        std::string("0.12"));
+    m.spin.neighbour_p = 0.3;
+    HPX_TEST_EQ(find(tuning::derive_tuner_settings(m, "adaptive-spin"),
+                    "hpx.scheduler_tuner.spin_weight")
+                    .value,
+        std::string("0.10"));
+
+    m.spin.neighbour = 0.0;
+    m.spin.all_others = 0.02;
+    m.spin.all_others_p = 0.01;
+    auto const floor = tuning::derive_tuner_settings(m, "adaptive-spin");
+    tuning::tuned_setting const& w =
+        find(floor, "hpx.scheduler_tuner.spin_weight");
+    HPX_TEST_EQ(w.value, std::string("0.10"));
+    HPX_TEST(w.reason.find("at least 0.10") != std::string::npos);
+
+    tuning::tuner_rule_options options;
+    options.min_spin_weight = 0.0;
+    HPX_TEST_EQ(find(tuning::derive_tuner_settings(m, "adaptive-spin", options),
+                    "hpx.scheduler_tuner.spin_weight")
+                    .value,
+        std::string("0.02"));
+
+    // not measured (the default)
+    tuning::idle_measurements const none;
+    for (auto const& setting :
+        tuning::derive_tuner_settings(none, "adaptive-spin"))
+    {
+        HPX_TEST(setting.key != "hpx.scheduler_tuner.spin_weight");
+    }
+}
+
 // without measurements both settings keep their defaults and say why
 void test_no_measurements()
 {
@@ -369,5 +511,8 @@ int main()
     test_sleep_at_longest_step();
     test_expensive_wake();
     test_no_measurements();
+    test_tuner_settings();
+    test_spin_weight();
+    test_break_even();
     return hpx::util::report_errors();
 }

@@ -12,9 +12,11 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/timing.hpp>
 
-#include <chrono>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <iosfwd>
+#endif
 
 namespace hpx::execution_base {
 

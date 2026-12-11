@@ -12,7 +12,9 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/tag_invoke.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 /// Top level namespace
 namespace hpx {

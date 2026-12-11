@@ -155,6 +155,12 @@ void test_merge_types(ExPolicy const& policy)
     test_merge_comparators<ExPolicy, std::int32_t>(policy);
     test_merge_comparators<ExPolicy, std::int64_t>(policy);
     test_merge_comparators<ExPolicy, std::uint32_t>(policy);
+
+    // types not all backends put into packs (SVE has packs of the fixed
+    // width integers only, EVE loads plain char only on x86); those merge
+    // with the scalar loop
+    test_merge_comparators<ExPolicy, char>(policy);
+    test_merge_comparators<ExPolicy, long long>(policy);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

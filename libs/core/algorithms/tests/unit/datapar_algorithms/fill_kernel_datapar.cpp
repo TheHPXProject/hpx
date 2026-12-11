@@ -39,8 +39,15 @@ using par_unseq_policy = hpx::execution::parallel_unsequenced_policy;
 using simd_policy = hpx::execution::simd_policy;
 using par_simd_policy = hpx::execution::par_simd_policy;
 
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE)
+#if defined(HPX_HAVE_DATAPAR_EMULATION)
+inline constexpr bool takes_kernel = false;
+
+// the emulation runs each pack operation as a loop over the lanes, slower
+// than the element-wise loop
+static_assert(!kernel<seq_policy, int>);
+static_assert(!kernel<par_policy, double>);
+#elif defined(HPX_HAVE_DATAPAR)
+// all other backends have fast pack operations
 inline constexpr bool takes_kernel = true;
 
 static_assert(kernel<seq_policy, int>);
@@ -52,13 +59,6 @@ static_assert(kernel<seq_policy, int, int, int*>);
 static_assert(
     kernel<std::decay_t<decltype(hpx::execution::par(hpx::execution::task))>,
         int>);
-#elif defined(HPX_HAVE_DATAPAR_EMULATION)
-inline constexpr bool takes_kernel = false;
-
-// the emulation runs each pack operation as a loop over the lanes, slower
-// than the element-wise loop
-static_assert(!kernel<seq_policy, int>);
-static_assert(!kernel<par_policy, double>);
 #else
 inline constexpr bool takes_kernel = false;
 #endif

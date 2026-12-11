@@ -16,10 +16,12 @@
 #include <hpx/iostream/filter/symmetric.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ios>
 #include <memory>
 #include <new>
 #include <type_traits>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

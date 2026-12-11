@@ -16,9 +16,11 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/modules/errors.hpp>
 
-#include <chrono>
 #include <cmath>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <optional>
+#endif
 
 namespace hpx::process::windows {
 

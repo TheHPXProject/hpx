@@ -7,12 +7,13 @@
 // The region times, their fit, the rules and the sections of the chunk area:
 // the fit and the rules on made-up region times (so that the values are
 // known), the lines a child writes, and a short measurement on the running
-// runtime.
+// runtime; the same for the chains of continuations.
 
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/tuning.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <optional>
@@ -331,9 +332,138 @@ namespace {
             tuning::chunk_executors().size() * widths);
     }
 
+    // chain times that follow t = c + length * h exactly
+    void add_chains(std::vector<tuning::continuation_time>& times,
+        std::string const& executor, std::size_t const pool_size,
+        double const c, double const h)
+    {
+        for (std::size_t const length : {8, 32, 64})
+        {
+            times.push_back(tuning::continuation_time{executor, pool_size,
+                length, at(c + static_cast<double>(length) * h)});
+        }
+    }
+
+    void test_continuations()
+    {
+        // the lines, and a region time's line is no chain's and the other
+        // way around
+        tuning::continuation_time const t{"fork_join", 16, 32, at(64.5)};
+        std::string const line = tuning::to_line(t);
+        auto const back = tuning::continuation_from_line(line);
+        HPX_TEST(back.has_value());
+        if (back)
+        {
+            HPX_TEST_EQ(back->executor, t.executor);
+            HPX_TEST_EQ(back->pool_size, t.pool_size);
+            HPX_TEST_EQ(back->length, t.length);
+            HPX_TEST_EQ(back->time_us.count, t.time_us.count);
+            HPX_TEST(close_to(back->time_us.median, 64.5));
+            HPX_TEST(close_to(back->time_us.q3, t.time_us.q3));
+        }
+        HPX_TEST(!tuning::from_line(line).has_value());
+        HPX_TEST(!tuning::continuation_from_line(
+            tuning::to_line(tuning::region_time{"parallel", 4, 4, 16, at(3.0)}))
+                .has_value());
+        HPX_TEST(!tuning::continuation_from_line(line + " 1").has_value());
+        HPX_TEST(!tuning::continuation_from_line("continuation parallel 4")
+                .has_value());
+
+        // the median of three runs: the run of the middle median
+        std::vector<tuning::continuation_time> const runs = {
+            {"parallel", 4, 8, at(30.0)}, {"parallel", 4, 8, at(10.0)},
+            {"parallel", 4, 8, at(20.0)}, {"parallel", 4, 32, at(50.0)}};
+        auto const combined = tuning::median_of_continuation_runs(runs);
+        HPX_TEST_EQ(combined.size(), std::size_t(2));
+        if (combined.size() == 2)
+        {
+            HPX_TEST_EQ(combined[0].length, std::size_t(8));
+            HPX_TEST(close_to(combined[0].time_us.median, 20.0));
+            HPX_TEST_EQ(combined[1].length, std::size_t(32));
+        }
+
+        // the fit: 2 us per continuation, 5 us per chain on 4 workers; 30
+        // us on 32 workers; a single length gives no fit, and a cost of
+        // zero no setting
+        std::vector<tuning::continuation_time> times;
+        add_chains(times, "parallel", 4, 5.0, 2.0);
+        add_chains(times, "parallel", 32, 3.0, 30.0);
+        add_chains(times, "suspending_fork_join", 32, 4.0, 0.0);
+        times.push_back(
+            tuning::continuation_time{"fork_join", 32, 8, at(12.0)});
+        auto const costs = tuning::fit_continuation_costs(times);
+        HPX_TEST_EQ(costs.size(), std::size_t(3));
+        if (costs.size() == 3)
+        {
+            HPX_TEST_EQ(costs[0].executor, std::string("parallel"));
+            HPX_TEST_EQ(costs[0].pool_size, std::size_t(4));
+            HPX_TEST(close_to(costs[0].continuation_us, 2.0));
+            HPX_TEST(close_to(costs[0].chain_us, 5.0));
+            HPX_TEST(costs[0].residual_us < 1e-9);
+            HPX_TEST(close_to(costs[1].continuation_us, 30.0));
+            HPX_TEST(close_to(costs[2].continuation_us, 0.0));
+        }
+
+        // the settings: into the existing sections of the pool sizes, and
+        // the largest pool size's value into a new section of the executor
+        std::vector<tuning::ini_section> sections = {
+            {"hpx.task_size_chunk_size.parallel.4",
+                {{"hpx.task_size_chunk_size.parallel.4.min_chunk_time_us",
+                    "2.50", "", true}}}};
+        tuning::add_continuation_cost_settings(sections, costs);
+        auto const value = [&](std::string const& key) {
+            for (tuning::ini_section const& section : sections)
+                for (tuning::tuned_setting const& setting : section.settings)
+                    if (setting.key == key)
+                        return std::stod(setting.value);
+            return -1.0;
+        };
+        HPX_TEST_EQ(sections.size(), std::size_t(3));
+        HPX_TEST(sections.empty() || sections[0].settings.size() == 2);
+        HPX_TEST(close_to(value("hpx.task_size_chunk_size.parallel.4."
+                                "continuation_cost_ns"),
+            2000.0));
+        HPX_TEST(close_to(value("hpx.task_size_chunk_size.parallel.32."
+                                "continuation_cost_ns"),
+            30000.0));
+        HPX_TEST(close_to(
+            value("hpx.task_size_chunk_size.parallel.continuation_cost_ns"),
+            30000.0));
+        HPX_TEST(value("hpx.task_size_chunk_size.suspending_fork_join.32."
+                       "continuation_cost_ns") < 0.0);
+    }
+
+    // a short measurement of the chains on the running runtime
+    void test_measure_continuations()
+    {
+        tuning::continuation_options options;
+        options.chains = 2;
+        options.repeats = 3;
+        options.lengths = {2, 4};
+
+        std::vector<tuning::continuation_time> const times =
+            tuning::measure_continuation_times(options);
+        for (std::string const& executor : tuning::chunk_executors())
+        {
+            HPX_TEST(std::any_of(times.begin(), times.end(),
+                [&](auto const& t) { return t.executor == executor; }));
+        }
+        HPX_TEST_EQ(times.size() % 2, std::size_t(0));
+        for (tuning::continuation_time const& t : times)
+        {
+            HPX_TEST(t.pool_size > 0);
+            HPX_TEST(t.length == 2 || t.length == 4);
+            HPX_TEST_EQ(t.time_us.count, std::size_t(3));
+            HPX_TEST(t.time_us.median > 0.0);
+        }
+        HPX_TEST_EQ(
+            tuning::fit_continuation_costs(times).size(), times.size() / 2);
+    }
+
     int hpx_main()
     {
         test_measure();
+        test_measure_continuations();
         return hpx::local::finalize();
     }
 }    // namespace
@@ -344,6 +474,7 @@ int main(int argc, char* argv[])
     test_rules();
     test_lines();
     test_median_of_runs();
+    test_continuations();
 
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv), 0);
     return hpx::util::report_errors();

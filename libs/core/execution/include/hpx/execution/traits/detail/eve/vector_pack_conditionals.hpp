@@ -23,9 +23,8 @@ namespace hpx::parallel::traits {
     // translated type. Only the number of lanes has to match.
     HPX_CXX_CORE_EXPORT template <typename U, typename T, eve::width_type Width>
     HPX_HOST_DEVICE HPX_FORCEINLINE eve::wide<T, Width> choose(
-        eve::logical<eve::wide<U, Width>> const& msk,
-        eve::wide<T, Width> const& v_true,
-        eve::wide<T, Width> const& v_false) noexcept
+        eve::logical<eve::wide<U, Width>> msk, eve::wide<T, Width> v_true,
+        eve::wide<T, Width> v_false) noexcept
     {
         return eve::if_else(msk, v_true, v_false);
     }
@@ -33,8 +32,8 @@ namespace hpx::parallel::traits {
     ////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename U, typename T, eve::width_type Width>
     HPX_HOST_DEVICE HPX_FORCEINLINE void mask_assign(
-        eve::logical<eve::wide<U, Width>> const& msk, eve::wide<T, Width>& v,
-        eve::wide<T, Width> const& val) noexcept
+        eve::logical<eve::wide<U, Width>> msk, eve::wide<T, Width>& v,
+        eve::wide<T, Width> val) noexcept
     {
         v = eve::if_else(msk, val, v);
     }

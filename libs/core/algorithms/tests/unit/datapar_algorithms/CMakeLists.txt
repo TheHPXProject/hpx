@@ -55,6 +55,10 @@ if(HPX_WITH_DATAPAR)
       mismatch_binary_datapar
       mismatch_datapar
       none_of_datapar
+      order_kernel_datapar
+      order_kernel_datapar_double
+      order_kernel_datapar_int
+      order_kernel_datapar_uint8
       reduce_datapar
       replace_copy_if_datapar
       replace_copy_datapar
@@ -72,6 +76,7 @@ if(HPX_WITH_DATAPAR)
       transform_reduce_binary_datapar
       unique_datapar
       unique_copy_datapar
+      vector_pack_permute_datapar
       vector_pack_traits_datapar
       volatile_iterator_datapar
       wrapped_comparators_datapar

@@ -49,9 +49,7 @@ namespace hpx::parallel::detail {
         {
             using value_type = std::iter_value_t<Iter>;
             using fill_type = std::remove_cvref_t<T>;
-            if constexpr (!std::is_volatile_v<std::remove_reference_t<
-                              std::iter_reference_t<Iter>>> &&
-                !std::is_volatile_v<std::remove_reference_t<T>> &&
+            if constexpr (!std::is_volatile_v<std::remove_reference_t<T>> &&
                 datapar_kernel_value_type_v<value_type> &&
                 (std::is_arithmetic_v<fill_type> ||
                     std::is_same_v<fill_type, value_type>) )
@@ -147,25 +145,29 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT struct datapar_fill
     {
-        template <typename ExPolicy, typename Iter, typename Sent, typename T>
+        // (the value is taken as the element type, by value, converted as
+        // by assignment: std::simd broadcasts only value-preserving
+        // conversions)
+        template <typename ExPolicy, typename Iter, typename Sent>
         HPX_HOST_DEVICE HPX_FORCEINLINE static typename std::enable_if<
             util::detail::iterator_datapar_compatible_v<Iter>, Iter>::type
-        call(Iter first, Sent last, T const& val)
+        call(Iter first, Sent last, std::iter_value_t<Iter> const val)
         {
             return hpx::parallel::util::loop_ind<ExPolicy>(
-                first, last, [&val](auto&& v) { v = val; });
+                first, last, [val](auto&& v) { v = val; });
         }
     };
 
     HPX_CXX_CORE_EXPORT struct datapar_fill_n
     {
-        template <typename ExPolicy, typename Iter, typename T>
+        // (as datapar_fill)
+        template <typename ExPolicy, typename Iter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static typename std::enable_if<
             util::detail::iterator_datapar_compatible_v<Iter>, Iter>::type
-        call(Iter first, std::size_t count, T const& val)
+        call(Iter first, std::size_t count, std::iter_value_t<Iter> const val)
         {
             return hpx::parallel::util::loop_n_ind<ExPolicy>(
-                first, count, [&val](auto&& v) { v = val; });
+                first, count, [val](auto&& v) { v = val; });
         }
     };
 
@@ -184,6 +186,12 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE Iter hpx_invoke(
         sequential_fill_t<ExPolicy>, Iter first, Sent last, T const& value)
     {
+        // (the value is converted, as by assignment, only where it is stored)
+        if (first == last)
+        {
+            return first;
+        }
+
         // memset where it can store the value (see fill_memset)
         if (fill_memset(first, last, value))
         {
@@ -213,6 +221,11 @@ namespace hpx::parallel::detail {
         sequential_fill_n_t<ExPolicy>, Iter first, std::size_t count,
         T const& value)
     {
+        if (count == 0)
+        {
+            return first;
+        }
+
         // memset where it can store the value (see fill_n_memset)
         if (fill_n_memset(first, count, value))
         {

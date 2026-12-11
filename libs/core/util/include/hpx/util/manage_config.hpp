@@ -9,9 +9,11 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/format.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <string>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

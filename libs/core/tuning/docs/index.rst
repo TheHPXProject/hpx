@@ -211,6 +211,42 @@ reason. Two helpers give the inputs of the rules: ``shortest_sleep_us``, the
 median actual length of the shortest timed wait, and ``wake_cost_us``, the
 difference of the medians of ``wake_cost``, at least 0.
 
+The settings of a tuner of the ``local-priority-tuned-fifo`` scheduler come
+from the same measurements:
+
+.. code-block:: c++
+
+    std::vector<tuned_setting> derive_tuner_settings(
+        idle_measurements const& measured, std::string const& tuner);
+
+For ``adaptive-spin`` it returns ``hpx.scheduler_tuner.wake_cost``, the cost
+of a wake up (``wake_cost_us``) in microseconds with one decimal, the price
+of a wake up in the tuner's cost model; without it the tuner takes each
+worker's configured spin time as that price. It is left out where the wake up
+wasn't measured (a cost of 0). The tuner decides by the ratio of the two
+prices alone, ``wake_cost / spin_weight``: the longest spin that pays against
+one wake up. Below about 200 us a worker that has stopped spinning finds no
+spin worth it again and sleeps through idle periods a spin would have ended;
+above about 400 us idle workers keep spinning where sleeping would save the
+time. So the cost written is kept so that the ratio lies between
+``tuner_rule_options::min_break_even_us`` (200) and
+``tuner_rule_options::max_break_even_us`` (400), with the spin weight below,
+or the tuner's default where that isn't measured; its reason gives the
+measured cost. It also returns
+``hpx.scheduler_tuner.spin_weight``, the price of a microsecond of spinning
+against one of a wake up, from ``measure_spin_cost``: the time of a fixed
+compute kernel on the first processing unit of core 0 alone and with threads
+spinning as idle workers spin on one neighbouring core and on all other cores
+(and on the kernel's SMT sibling, reported only). A slowdown counts where the
+one-sided rank test ``rank_test_larger_p`` (``statistics.hpp``) gives a p below
+``tuner_rule_options::significance`` (0.05); the weight is the larger one, at
+least ``tuner_rule_options::min_spin_weight`` (0.1), since on a machine where
+spinning takes nothing from busy cores the tuner would otherwise spin through
+every step. For the other tuners it returns nothing. The
+table of settings writes a tuner's setting into the row of its scheduler and
+tuner (``hpx.idle_tuning.<scheduler>.<tuner>.wake_cost``), where the runtime
+gives it to the tuner in place of ``hpx.scheduler_tuner.wake_cost``.
+
 The cap of the fast idle rounds, ``hpx.fast_idle_cap_time``, is measured per
 pool size, in child processes the size of the pool that run bursts of short
 tasks in fast idle mode:
@@ -423,6 +459,45 @@ An executor and pool size without the times on two workers get neither. The
 costs are measured with the loops back to back, so a suspending executor
 whose workers suspended before a loop pays more.
 
+The cost of a continuation is measured with chains of tasks:
+
+.. code-block:: c++
+
+    struct continuation_options
+    {
+        std::size_t chains = 50;     // chains timed together for one sample
+        std::size_t repeats = 21;
+        std::vector<std::size_t> lengths = {8, 32};
+    };
+    std::vector<continuation_time> median_of_continuation_runs(
+        std::vector<continuation_time> const& times);
+    std::vector<continuation_time> measure_continuation_times(
+        continuation_options const& = {});
+
+    struct continuation_cost
+    {
+        std::string executor;
+        std::size_t pool_size;
+        double chain_us, continuation_us, residual_us, spread;
+    };
+    std::vector<continuation_cost> fit_continuation_costs(
+        std::vector<continuation_time> const& times);
+    void add_continuation_cost_settings(std::vector<ini_section>& sections,
+        std::vector<continuation_cost> const& costs);
+
+A chain is a number of tasks with a trivial body, each a continuation of the
+one before it on the executor (``future::then``), so that only one of them is
+ready at any time and the other workers go idle meanwhile. It is built before
+it is timed, and the time runs from making its first task ready to the end of
+its last one. All executors of ``chunk_executors()`` are measured.
+``fit_continuation_costs`` fits the
+medians of each executor and pool size by least squares: a chain of ``n``
+tasks takes about ``chain_us + n * continuation_us``.
+``add_continuation_cost_settings`` writes ``continuation_cost_ns``, the
+fitted ``continuation_us``, for each executor and pool size where it is
+above zero, and the value of the largest pool size into
+``hpx.task_size_chunk_size.<executor>``.
+
 .. _modules_tuning_ini:
 
 Settings as an ini file
@@ -523,7 +598,9 @@ used on another machine can be recognized:
 ``describe_host`` gives the core entries: ``host_name`` (not compared, as a
 profile is for the hosts of a partition), ``cpu_model``, ``architecture``,
 ``sockets``, ``numa_domains``, ``cores``, ``pus``, ``os_name``,
-``os_release``, ``os_version`` (from the topology, that is from hwloc),
+``os_release``, ``os_version`` (from the topology, that is from hwloc; on
+Windows ``os_release`` is ``11`` from build 22000 on, where hwloc gives the
+kernel's ``10`` for Windows 10 and 11 alike),
 ``hpx_version``, ``hpx_commit``, ``hpx_build_type``, ``compiler`` (its name and
 major and minor version, for instance ``GNU C++ 14.2``), ``compiler_full`` (its
 full version, for MSVC with the build number), ``stdlib`` (from |hpx|'s

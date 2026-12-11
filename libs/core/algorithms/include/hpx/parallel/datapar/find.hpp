@@ -93,8 +93,7 @@ namespace hpx::parallel::detail {
             // (a volatile value is read only where the scalar loop reads it)
             using V = std::iter_value_t<Iter>;
             using U = std::remove_cvref_t<T>;
-            if constexpr (!std::is_volatile_v<std::remove_reference_t<
-                              std::iter_reference_t<Iter>>> &&
+            if constexpr (util::detail::iterator_datapar_compatible_v<Iter> &&
                 !std::is_volatile_v<std::remove_reference_t<T>> &&
                 datapar_kernel_value_type_v<V> && std::is_arithmetic_v<U> &&
                 datapar_identity_v<Proj>)
@@ -425,11 +424,7 @@ namespace hpx::parallel::detail {
             // (nested, the pack types are named only for datapar compatible
             // ranges)
             if constexpr (util::detail::iterator_datapar_compatible_v<
-                              zip_iterator> &&
-                !std::is_volatile_v<
-                    std::remove_reference_t<std::iter_reference_t<Iter1>>> &&
-                !std::is_volatile_v<
-                    std::remove_reference_t<std::iter_reference_t<Iter2>>>)
+                              zip_iterator>)
             {
                 using predicate =
                     datapar_zip_predicate<zip_iterator, std::decay_t<Pred>,

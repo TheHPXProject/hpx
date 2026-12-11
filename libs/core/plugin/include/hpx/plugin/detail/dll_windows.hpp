@@ -13,9 +13,13 @@
 #include <hpx/modules/filesystem.hpp>
 #include <hpx/modules/format.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
 #include <Shlwapi.h>
 #include <libloaderapi.h>

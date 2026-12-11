@@ -9,6 +9,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/topology.hpp>
 #include <hpx/modules/tuning.hpp>
 
 #include <hpx/hpx_main.hpp>
@@ -46,6 +47,29 @@ int main()
     HPX_TEST_EQ(wake.asleep_us.count, std::size_t(5));
     HPX_TEST_EQ(wake.spinning_us.count, std::size_t(5));
     HPX_TEST_LTE(0.0, tuning::wake_cost_us(wake));
+
+    // the kernel alone every repeat; the placements a machine has (one core:
+    // no other core to spin on, -1); the slowdowns are at least 0
+    tuning::spin_cost const cost =
+        tuning::measure_spin_cost(hpx::threads::get_topology(), options);
+    HPX_TEST_EQ(cost.alone_ms.count, std::size_t(5));
+    HPX_TEST_LT(0.0, cost.alone_ms.median);
+    std::size_t const cores =
+        hpx::threads::get_topology().get_number_of_cores();
+    HPX_TEST_EQ(cost.spinning_cores, cores - 1);
+    if (cores > 1)
+    {
+        HPX_TEST_EQ(cost.neighbour_ms.count, std::size_t(5));
+        HPX_TEST_EQ(cost.all_others_ms.count, std::size_t(5));
+        HPX_TEST_LTE(0.0, cost.neighbour);
+        HPX_TEST_LTE(0.0, cost.all_others);
+    }
+    else
+    {
+        HPX_TEST_EQ(cost.neighbour, -1.0);
+        HPX_TEST_EQ(cost.all_others, -1.0);
+    }
+    HPX_TEST_LTE(-1.0, cost.sibling);
 
     return hpx::util::report_errors();
 }

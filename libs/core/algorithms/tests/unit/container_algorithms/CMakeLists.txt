@@ -54,6 +54,7 @@ set(tests
     foreach_range_projection
     foreach_range_sender
     generate_range
+    heap_operations_range
     includes_range
     inclusive_scan_range
     inplace_merge_range
@@ -87,6 +88,7 @@ set(tests
     partition_range
     partition_copy_range
     p3179_query_range
+    radix_sort_range
     reduce_range
     remove_range
     remove_if_range
