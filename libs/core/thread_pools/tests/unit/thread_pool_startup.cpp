@@ -102,7 +102,12 @@ namespace {
 int main()
 {
     auto const& topology = hpx::threads::create_topology();
-    if (hpx::threads::count(topology.get_cpubind_mask()) < workers)
+#if defined(__APPLE__)
+    auto const available_pus = topology.get_number_of_pus();
+#else
+    auto const available_pus = hpx::threads::count(topology.get_cpubind_mask());
+#endif
+    if (available_pus < workers)
     {
         std::cout << "thread_pool_startup requires four available PUs\n";
         return 0;
