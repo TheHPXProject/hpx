@@ -71,8 +71,10 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct datapar_is_sorted
     {
+        // the index of the first element that compares less than the one
+        // before it, count if there is none or tok was cancelled
         template <typename Iter, typename Token, typename PredProj>
-        static bool has_inversion(
+        static std::size_t first_inversion(
             Iter first, std::size_t count, Token& tok, PredProj& pred_projected)
         {
             using value_type = std::iter_value_t<Iter>;
@@ -86,14 +88,14 @@ namespace hpx::parallel::detail {
                     value_type>::value;
 
             if (count <= 1)
-                return false;
+                return count;
 
             std::size_t offset = 0;
             std::size_t remaining = count - 1;
             while (remaining >= num_lanes)
             {
                 if (tok.was_cancelled())
-                    return false;
+                    return count;
 
                 Iter previous_iter = first + offset;
                 Iter current_iter = previous_iter + 1;
@@ -107,8 +109,8 @@ namespace hpx::parallel::detail {
                     else
                         return current > previous;
                 }();
-                if (traits::any_of(mask))
-                    return true;
+                if (int const lane = traits::find_first_of(mask); lane != -1)
+                    return offset + static_cast<std::size_t>(lane) + 1;
 
                 offset += num_lanes;
                 remaining -= num_lanes;
@@ -117,15 +119,36 @@ namespace hpx::parallel::detail {
             while (remaining != 0)
             {
                 if (tok.was_cancelled())
-                    return false;
+                    return count;
 
                 if (HPX_INVOKE(pred_projected, *(first + offset + 1),
                         *(first + offset)))
-                    return true;
+                    return offset + 1;
                 ++offset;
                 --remaining;
             }
-            return false;
+            return count;
+        }
+
+        template <typename Iter, typename Token, typename PredProj>
+        static bool has_inversion(
+            Iter first, std::size_t count, Token& tok, PredProj& pred_projected)
+        {
+            return first_inversion(first, count, tok, pred_projected) != count;
+        }
+    };
+
+    // asks the token of a part of the parallel is_sorted_until whether a
+    // part before this one was cancelled
+    template <typename Token>
+    struct is_sorted_until_part_cancellation
+    {
+        Token& tok;
+        std::size_t base_idx;
+
+        bool was_cancelled() const noexcept
+        {
+            return tok.was_cancelled(base_idx);
         }
     };
 
@@ -176,6 +199,63 @@ namespace hpx::parallel::detail {
                     std::declval<ExPolicy>()));
             return sequential_is_sorted<base_policy_type>(
                 part_begin, part_size, tok, pred_projected);
+        }
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Sent, typename PredProj>
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+    constexpr Iter hpx_invoke(sequential_is_sorted_until_t<ExPolicy>,
+        Iter first, Sent last, PredProj&& pred_projected)
+    {
+        if constexpr (std::sized_sentinel_for<Sent, Iter> &&
+            is_sorted_datapar_compatible<ExPolicy, Iter, PredProj>())
+        {
+            is_sorted_no_cancellation tok;
+            return first +
+                static_cast<std::iter_difference_t<Iter>>(
+                    datapar_is_sorted<ExPolicy>::first_inversion(first,
+                        static_cast<std::size_t>(detail::distance(first, last)),
+                        tok, pred_projected));
+        }
+        else
+        {
+            using base_policy_type =
+                decltype(hpx::execution::experimental::to_non_simd(
+                    std::declval<ExPolicy>()));
+            return sequential_is_sorted_until<base_policy_type>(
+                first, last, HPX_FORWARD(PredProj, pred_projected));
+        }
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Token, typename PredProj>
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+    Iter hpx_invoke(sequential_is_sorted_until_t<ExPolicy>,
+        std::size_t base_idx, Iter part_begin, std::size_t part_size,
+        Token& tok, PredProj& pred_projected)
+    {
+        if constexpr (is_sorted_datapar_compatible<ExPolicy, Iter, PredProj>())
+        {
+            if (part_size == 0)
+                return part_begin;
+
+            is_sorted_until_part_cancellation<Token> part_tok{tok, base_idx};
+            std::size_t const pos =
+                datapar_is_sorted<ExPolicy>::first_inversion(
+                    part_begin, part_size, part_tok, pred_projected);
+            if (pos != part_size)
+                tok.cancel(base_idx + pos);
+
+            return part_begin + (part_size - 1);
+        }
+        else
+        {
+            using base_policy_type =
+                decltype(hpx::execution::experimental::to_non_simd(
+                    std::declval<ExPolicy>()));
+            return sequential_is_sorted_until<base_policy_type>(
+                base_idx, part_begin, part_size, tok, pred_projected);
         }
     }
 }    // namespace hpx::parallel::detail
