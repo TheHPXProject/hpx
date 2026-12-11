@@ -16,6 +16,7 @@
 #include <hpx/parcelport_gasnet/header.hpp>
 #include <hpx/parcelport_gasnet/receiver_connection.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <chrono>
 #include <deque>
@@ -25,6 +26,7 @@
 #include <mutex>
 #include <set>
 #include <utility>
+#endif
 
 namespace hpx::parcelset::policies::gasnet {
 

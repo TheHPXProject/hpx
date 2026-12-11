@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -42,8 +44,10 @@ namespace hpx {
 #include <hpx/async_distributed/detail/post.hpp>
 #include <hpx/modules/async_local.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::detail {
 

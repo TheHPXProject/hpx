@@ -16,9 +16,10 @@
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/parcelport_lci/header.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <deque>
 #include <iterator>
 #include <list>
@@ -27,6 +28,7 @@
 #include <set>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::lci {
     class HPX_EXPORT parcelport;

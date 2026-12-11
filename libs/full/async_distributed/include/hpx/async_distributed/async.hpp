@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -52,8 +54,10 @@ namespace hpx {
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::detail {

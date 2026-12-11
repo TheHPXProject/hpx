@@ -41,11 +41,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <mutex>
 #include <system_error>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::tcp {
 

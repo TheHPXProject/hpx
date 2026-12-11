@@ -11,10 +11,12 @@
 #include <hpx/config.hpp>
 #include <hpx/async_distributed/detail/promise_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::distributed {
 

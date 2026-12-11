@@ -14,11 +14,13 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/parcelset.hpp>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
 #include <utility>
+#endif
 
 namespace hpx::parcelset::policies::lcw {
     struct header

@@ -11,9 +11,11 @@
 
 #if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_LCW)
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <deque>
 #include <memory>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::lcw {
     struct completion_manager_base;

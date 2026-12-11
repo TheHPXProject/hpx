@@ -17,14 +17,16 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/iterator_support.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <atomic>
-#include <cstddef>
 #include <exception>
 #include <iterator>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::compute::host {
 

@@ -21,14 +21,18 @@
 #include <hpx/modules/preprocessor.hpp>
 
 #include <cstdlib>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#endif
 
 #if defined(HPX_HAVE_CXX26_REFLECTION) &&                                      \
     defined(HPX_HAVE_CXX26_REFLECTION_ANNOTATIONS)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <meta>
+#endif
 #endif
 
 #include <hpx/config/warnings_prefix.hpp>

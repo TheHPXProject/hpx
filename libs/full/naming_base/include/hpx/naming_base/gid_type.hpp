@@ -23,11 +23,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <iosfwd>
 #include <mutex>
 #include <string>
 #include <type_traits>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

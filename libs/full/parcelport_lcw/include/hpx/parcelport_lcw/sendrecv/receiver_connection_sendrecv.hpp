@@ -14,13 +14,15 @@
 #include <hpx/parcelport_lcw/parcelport_lcw.hpp>
 #include <hpx/parcelport_lcw/receiver_base.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <system_error>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::lcw {
     struct receiver_connection_sendrecv

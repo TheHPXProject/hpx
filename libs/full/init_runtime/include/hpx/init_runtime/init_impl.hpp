@@ -21,16 +21,22 @@
 
 #include <hpx/init_runtime/detail/run_or_start.hpp>
 
+#include <hpx/config.hpp>
 #include <cstddef>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <utility>
+#endif
 
 #if defined(__FreeBSD__)
 extern char** environ;    // available in executables only
 #endif
 
 #if defined(HPX_WINDOWS) && defined(HPX_HAVE_APEX)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 namespace apex {
 

@@ -19,10 +19,12 @@
 #include <hpx/parallel/segmented_algorithms/detail/scan.hpp>
 #include <hpx/parallel/segmented_algorithms/inclusive_scan.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 // The segmented iterators we support all live in namespace hpx::segmented
 namespace hpx::segmented {

@@ -31,12 +31,14 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/runtime_local.hpp>
 
-#include <chrono>
 #include <cstddef>
 #include <cstdlib>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <iosfwd>
 #include <string>
 #include <utility>
+#endif
 
 namespace hpx::experimental::sandbox {
 

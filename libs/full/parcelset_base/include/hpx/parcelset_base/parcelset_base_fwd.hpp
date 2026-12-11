@@ -10,7 +10,9 @@
 #include <hpx/modules/functional.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <system_error>
+#endif
 
 namespace hpx::parcelset {
 

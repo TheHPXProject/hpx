@@ -25,12 +25,14 @@
 #include <asio/ip/tcp.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <set>
 #include <string>
 #include <system_error>
 #include <type_traits>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

@@ -11,10 +11,12 @@
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/modules/serialization.hpp>
 
-#include <chrono>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <memory>
 #include <string>
+#endif
 
 namespace hpx::parcelset {
 

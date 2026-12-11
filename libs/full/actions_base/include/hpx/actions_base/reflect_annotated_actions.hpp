@@ -35,9 +35,11 @@
 
 #include <hpx/actions_base/reflect_action.hpp>
 #include <hpx/modules/preprocessor.hpp>
-#include <array>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
 #include <meta>
+#endif
 
 namespace hpx::actions::detail {
 

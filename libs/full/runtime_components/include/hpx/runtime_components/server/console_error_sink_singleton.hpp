@@ -11,9 +11,11 @@
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/functional.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <mutex>
 #include <string>
 #include <utility>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::components::server {

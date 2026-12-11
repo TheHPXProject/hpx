@@ -9,7 +9,9 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/serialization.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::runtime_local::detail {

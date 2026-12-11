@@ -16,9 +16,11 @@
 #include <hpx/performance_counters/counters_fwd.hpp>
 #include <hpx/performance_counters/server/base_performance_counter.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

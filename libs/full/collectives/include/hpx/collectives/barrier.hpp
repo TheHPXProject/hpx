@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 // clang-format off
 namespace hpx { namespace distributed {
@@ -104,12 +106,14 @@ namespace hpx { namespace distributed {
 #include <hpx/collectives/create_communicator.hpp>
 #include <hpx/collectives/detail/hierarchical_helpers.hpp>
 
-#include <atomic>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <string>
 #include <utility>
 #include <variant>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

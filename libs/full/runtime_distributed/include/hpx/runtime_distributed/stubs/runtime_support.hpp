@@ -21,10 +21,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::components::stubs {
 

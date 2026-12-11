@@ -11,8 +11,10 @@
 #include <hpx/modules/mpi_base.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <string>
+#endif
 
 namespace hpx::mpi::experimental {
 

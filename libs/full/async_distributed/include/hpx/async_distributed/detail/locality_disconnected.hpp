@@ -13,8 +13,10 @@
 #include <hpx/modules/parcelset_base.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <source_location>
+#endif
 
 namespace hpx::detail {
     /// \cond NOINTERNAL

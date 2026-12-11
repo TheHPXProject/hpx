@@ -13,8 +13,10 @@
 #include <hpx/performance_counters/server/base_performance_counter.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

@@ -11,7 +11,9 @@
 
 #include <hpx/actions_base/macros.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 #if defined(HPX_HAVE_NETWORKING)
 

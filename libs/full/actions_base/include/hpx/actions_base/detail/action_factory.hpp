@@ -15,10 +15,12 @@
 #include <hpx/modules/preprocessor.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::actions::detail {
 

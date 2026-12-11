@@ -144,9 +144,11 @@ namespace hpx { namespace collectives {
 #include <hpx/collectives/detail/channel_communicator.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <string>
 #include <utility>
+#endif
 
 namespace hpx::collectives {
 

@@ -18,13 +18,15 @@
 #include <hpx/parcelport_gasnet/sender_connection.hpp>
 #include <hpx/parcelport_gasnet/tag_provider.hpp>
 
-#include <algorithm>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <list>
 #include <memory>
 #include <mutex>
 #include <utility>
+#endif
 
 namespace hpx::parcelset::policies::gasnet {
 
