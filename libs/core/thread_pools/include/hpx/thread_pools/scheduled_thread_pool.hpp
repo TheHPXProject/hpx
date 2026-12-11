@@ -121,6 +121,11 @@ namespace hpx::threads::detail {
             return fast_idle_cap_time_;
         }
 
+        [[nodiscard]] double get_max_busy_poll_time() const noexcept override
+        {
+            return max_busy_poll_time_;
+        }
+
         [[nodiscard]] fast_idle_runs get_fast_idle_runs(
             std::size_t num_thread) const override;
 
@@ -423,6 +428,7 @@ namespace hpx::threads::detail {
         std::int64_t max_busy_loop_count_;
         std::size_t shutdown_check_count_;
         double fast_idle_cap_time_;
+        double max_busy_poll_time_;
     };
 }    // namespace hpx::threads::detail
 

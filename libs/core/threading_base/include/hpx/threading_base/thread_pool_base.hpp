@@ -92,6 +92,11 @@ namespace hpx::threads {
         // backoff step, in microseconds; 0 for none (set by the thread
         // manager after construction)
         double fast_idle_cap_time_ = 0.0;
+        // hpx.max_busy_poll_time: a busy worker also does background work
+        // once this many microseconds passed since it last did so because of
+        // this setting; 0 for never (set by the thread manager after
+        // construction)
+        double max_busy_poll_time_ = 0.0;
 
         thread_pool_init_parameters(std::string const& name, std::size_t index,
             policies::scheduler_mode mode, std::size_t num_threads,
@@ -442,6 +447,14 @@ namespace hpx::threads {
         /// microseconds (hpx.fast_idle_cap_time, or the pool's entry of the
         /// idle tuning table); 0 for none.
         [[nodiscard]] virtual double get_fast_idle_cap_time() const noexcept
+        {
+            return 0.0;
+        }
+
+        /// The time after which a busy worker thread of this pool also does
+        /// background work, in microseconds (hpx.max_busy_poll_time); 0 for
+        /// never.
+        [[nodiscard]] virtual double get_max_busy_poll_time() const noexcept
         {
             return 0.0;
         }

@@ -28,13 +28,15 @@ namespace hpx::threads::detail {
             std::size_t max_background_threads =
                 (std::numeric_limits<std::size_t>::max)(),
             std::int64_t max_idle_loop_count = HPX_IDLE_LOOP_COUNT_MAX,
-            std::int64_t max_busy_loop_count = HPX_BUSY_LOOP_COUNT_MAX)
+            std::int64_t max_busy_loop_count = HPX_BUSY_LOOP_COUNT_MAX,
+            double max_busy_poll_time = 0.0)
           : outer_(HPX_MOVE(outer))
           , inner_(HPX_MOVE(inner))
           , background_(HPX_MOVE(background))
           , max_background_threads_(max_background_threads)
           , max_idle_loop_count_(max_idle_loop_count)
           , max_busy_loop_count_(max_busy_loop_count)
+          , max_busy_poll_time_(max_busy_poll_time)
         {
         }
 
@@ -44,6 +46,10 @@ namespace hpx::threads::detail {
         std::size_t const max_background_threads_;
         std::int64_t const max_idle_loop_count_;
         std::int64_t const max_busy_loop_count_;
+        // hpx.max_busy_poll_time: a busy worker also does background work
+        // once this many microseconds passed since it last did so because of
+        // this setting; 0 for never
+        double const max_busy_poll_time_;
         // where the scheduling loop counts the runs of fast idle rounds it
         // measured, their rounds and their total time in nanoseconds (the
         // worker's counter data; none if null)

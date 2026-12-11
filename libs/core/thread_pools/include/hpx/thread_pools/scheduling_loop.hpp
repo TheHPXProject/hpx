@@ -113,11 +113,13 @@ namespace hpx::threads::detail {
         // scheduler, take the step (outer), and start the next run. Returns
         // where idle_loop_count starts (0), or -1 if no step was taken. The
         // state is per worker thread, so that the scheduling loop holds none
-        // of it. busy_loop_count wraps after max_busy_loop_count + 1 threads,
-        // so after exactly that many between two steps a run with threads in
-        // it is measured: its rate is too low, the next run is shorter, and
-        // the step after it measures a run of empty rounds again. Detecting
-        // the wrap would take code in the loop, which this stays out of.
+        // of it. busy_loop_count wraps after max_busy_loop_count + 1 threads
+        // (or, with hpx.max_busy_poll_time set, after a multiple of 8 threads
+        // once that time passed), so after exactly that many between two
+        // steps a run with threads in it is measured: its rate is too low,
+        // the next run is shorter, and the step after it measures a run of
+        // empty rounds again. Detecting the wrap would take code in the loop,
+        // which this stays out of.
         template <typename Outer, typename SchedulingPolicy>
         HPX_NOINLINE static std::int64_t step(Outer& outer,
             SchedulingPolicy& scheduler, std::size_t num_thread,
@@ -235,6 +237,21 @@ namespace hpx::threads::detail {
         std::int64_t& busy_loop_count = counters.busy_loop_count_;
 
         background_work_exec_time bg_work_exec_time_init(counters);
+
+        // hpx.max_busy_poll_time in nanoseconds (0 for never, also for a
+        // value that is not positive or not a number; at least 1 for a
+        // positive value; up to 1000 s, far beyond any useful value); a busy
+        // worker that does background work reads the clock every 8 threads it
+        // ran and does background work once that much time passed since the
+        // last time it did so for this reason
+        double const busy_poll_us = params.max_busy_poll_time_;
+        std::int64_t const busy_poll_ns = busy_poll_us > 0.0 ?
+            (std::max) (std::int64_t(1),
+                static_cast<std::int64_t>(
+                    (std::min) (busy_poll_us, 1e9) * 1000.0)) :
+            0;
+        std::int64_t last_busy_poll_ns = 0;
+        std::int64_t busy_poll_checked = 0;
 
 #ifdef HPX_HAVE_THREAD_IDLE_RATES
         idle_collect_rate idle_rate(counters.tfunc_time_, counters.exec_time_);
@@ -761,9 +778,27 @@ namespace hpx::threads::detail {
                 break;
             }
 
-            if (busy_loop_count > params.max_busy_loop_count_)
+            bool busy_poll_due = busy_loop_count > params.max_busy_loop_count_;
+            if (!busy_poll_due && busy_poll_ns > 0 && do_background_work &&
+                busy_loop_count != busy_poll_checked &&
+                (busy_loop_count & 7) == 0)
+            {
+                busy_poll_checked = busy_loop_count;
+                std::int64_t const now =
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch())
+                        .count();
+                if (now - last_busy_poll_ns >= busy_poll_ns)
+                {
+                    busy_poll_due = true;
+                    last_busy_poll_ns = now;
+                }
+            }
+
+            if (busy_poll_due)
             {
                 busy_loop_count = 0;
+                busy_poll_checked = 0;
 
                 if (do_background_work)
                 {
