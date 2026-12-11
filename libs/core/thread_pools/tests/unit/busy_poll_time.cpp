@@ -37,14 +37,21 @@ namespace {
 
     constexpr std::size_t tasks = 4;
     constexpr auto busy_time = std::chrono::milliseconds(50);
+    // the tasks stop at this time at the latest, also if they have not seen
+    // the background work calls they wait for
+    constexpr auto max_busy_time = std::chrono::seconds(10);
 
     // true while all tasks run, which keeps the worker busy
     std::atomic<bool> busy(false);
     std::atomic<std::size_t> busy_background_calls(0);
     std::atomic<std::size_t> tasks_running(0);
     std::atomic<std::size_t> tasks_done(0);
-    // end of the busy time in steady clock nanoseconds, 0 until all tasks run
-    std::atomic<std::int64_t> busy_deadline_ns(0);
+    // start and end of the busy time in steady clock nanoseconds, 0 until
+    // all tasks run
+    std::atomic<std::int64_t> busy_start_ns(0);
+    std::atomic<std::int64_t> busy_end_ns(0);
+    // the background work calls the tasks wait for after the busy time
+    std::size_t min_busy_calls = 0;
 
     std::int64_t now_ns()
     {
@@ -60,6 +67,21 @@ namespace {
         return false;
     }
 
+    // true once the busy time is over and the background work calls the
+    // tasks wait for were made, or once the longest busy time is over: the
+    // test does not need the worker to get a given share of the CPU in a
+    // given time
+    bool busy_done()
+    {
+        std::int64_t const start = busy_start_ns.load();
+        if (start == 0)
+            return false;
+        std::int64_t const busy_ns = now_ns() - start;
+        return busy_ns >= std::chrono::nanoseconds(max_busy_time).count() ||
+            (busy_ns >= std::chrono::nanoseconds(busy_time).count() &&
+                busy_background_calls.load() >= min_busy_calls);
+    }
+
     // runs work items of about 1 us and yields after each one until the busy
     // time is over: a yielded thread goes back to the worker's queue right
     // away, so the worker always has a thread to run next and never takes the
@@ -69,15 +91,11 @@ namespace {
     {
         if (++tasks_running == tasks)
         {
-            busy_deadline_ns =
-                now_ns() + std::chrono::nanoseconds(busy_time).count();
+            busy_start_ns = now_ns();
             busy = true;
         }
-        while (true)
+        while (!busy_done())
         {
-            std::int64_t const deadline = busy_deadline_ns.load();
-            if (deadline != 0 && now_ns() >= deadline)
-                break;
             auto const start = std::chrono::steady_clock::now();
             while (std::chrono::steady_clock::now() - start <
                 std::chrono::microseconds(1))
@@ -85,13 +103,22 @@ namespace {
             }
             hpx::this_thread::yield();
         }
-        busy = false;
+        if (busy.exchange(false))
+            busy_end_ns = now_ns();
         ++tasks_done;
     }
 
+    struct busy_result
+    {
+        std::size_t calls;
+        std::int64_t busy_ns;
+    };
+
     // the background work calls made while one worker of a standalone pool
-    // was busy, with the given hpx.max_busy_poll_time
-    std::size_t busy_background_work(double max_busy_poll_time)
+    // was busy, with the given hpx.max_busy_poll_time, and how long it was
+    // busy; it stays busy until it made min_calls calls (or 10 s passed)
+    busy_result busy_background_work(
+        double max_busy_poll_time, std::size_t min_calls)
     {
         using sched_type =
             hpx::threads::policies::local_priority_queue_scheduler<>;
@@ -100,7 +127,9 @@ namespace {
         busy_background_calls = 0;
         tasks_running = 0;
         tasks_done = 0;
-        busy_deadline_ns = 0;
+        busy_start_ns = 0;
+        busy_end_ns = 0;
+        min_busy_calls = min_calls;
 
         std::size_t const num_threads = 1;
         hpx::threads::policies::detail::affinity_data ad{};
@@ -158,7 +187,8 @@ namespace {
         }
 
         pool.stop(l, true);
-        return busy_background_calls.load();
+        return {busy_background_calls.load(),
+            busy_end_ns.load() - busy_start_ns.load()};
     }
 
     int hpx_main()
@@ -176,13 +206,14 @@ int main(int, char* argv[])
 {
     // off: a busy worker does background work every
     // hpx.max_busy_loop_count threads only, here never
-    HPX_TEST_EQ(busy_background_work(0.0), std::size_t(0));
+    HPX_TEST_EQ(busy_background_work(0.0, 0).calls, std::size_t(0));
 
-    // after 100 us: at most once per 100 us of the 50 ms of busy time, plus
-    // the first check; the lower bound leaves room for a loaded machine
-    std::size_t const calls = busy_background_work(100.0);
-    HPX_TEST_LTE(std::size_t(5), calls);
-    HPX_TEST_LTE(calls, std::size_t(501));
+    // after 100 us: the worker stays busy until it made 5 calls (it would
+    // make none without this setting), and makes at most one per 100 us of
+    // the time it was busy, plus the first check
+    busy_result const r = busy_background_work(100.0, 5);
+    HPX_TEST_LTE(std::size_t(5), r.calls);
+    HPX_TEST_LTE(r.calls, static_cast<std::size_t>(r.busy_ns / 100000) + 1);
 
     std::vector<char*> args = {argv[0], nullptr};
     hpx::local::init_params init_args;
