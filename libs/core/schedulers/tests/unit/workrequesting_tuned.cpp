@@ -5,11 +5,13 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // The local-workrequesting-tuned-fifo scheduler counts what becomes of its
-// steal requests, wakes up single workers for nano and small threads, and runs
-// the updates of its tuner.
+// steal requests, wakes up single workers for new threads of every size, for
+// unsized ones and for threads made pending again, and runs the updates of its
+// tuner.
 
 #include <hpx/config.hpp>
 #include <hpx/execution.hpp>
+#include <hpx/future.hpp>
 #include <hpx/init.hpp>
 #include <hpx/latch.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
@@ -206,6 +208,9 @@ void test_wake(
     auto const make_small = [](auto&& f) {
         return hpx::threads::small_task(f);
     };
+    auto const make_medium = [](auto&& f) {
+        return hpx::threads::medium_task(f);
+    };
     auto const make_unsized = [](auto&& f) { return f; };
 
     // queued for another worker: that one is woken up if it sleeps
@@ -223,10 +228,51 @@ void test_wake(
     HPX_TEST_LTE(one + workers, total(counters, counter::wake_one));
     HPX_TEST_EQ(total(counters, counter::wake_none), std::uint64_t(0));
 
-    // unsized threads wake up workers as before
-    std::uint64_t const creator = total(counters, counter::wake_by_creator);
+    // unsized threads go through the same rules
+    // (hpx.scheduler_policy.wake_one_unsized)
+    std::uint64_t const unsized = total(counters, counter::wake_one);
     posts(0, make_unsized);
-    HPX_TEST_LTE(creator + workers, total(counters, counter::wake_by_creator));
+    HPX_TEST_LTE(unsized + workers, total(counters, counter::wake_one));
+
+    // and so do medium ones (hpx.scheduler_policy.wake_one_max_size): queued
+    // for another worker, they wake up that one if it sleeps, else one other
+    // sleeping worker (hpx.scheduler_policy.wake_target_only_max_size),
+    // counted as the decision for the target
+    std::uint64_t const medium =
+        total(counters, counter::wake_target_if_sleeping);
+    posts(1, make_medium);
+    HPX_TEST_LTE(
+        medium + workers, total(counters, counter::wake_target_if_sleeping));
+    HPX_TEST_EQ(total(counters, counter::wake_none), std::uint64_t(0));
+
+    // threads made pending again go through the rules by their size: the
+    // thread that makes them pending decides whom to wake up
+    auto const decisions = [&] {
+        return total(counters, counter::wake_none) +
+            total(counters, counter::wake_target_if_sleeping) +
+            total(counters, counter::wake_one) +
+            total(counters, counter::wake_all);
+    };
+    hpx::promise<void> ready;
+    hpx::shared_future<void> f = ready.get_future().share();
+    std::atomic<std::size_t> waiting{0};
+    hpx::latch done(static_cast<std::ptrdiff_t>(workers + 1));
+    for (std::size_t i = 0; i != workers; ++i)
+    {
+        hpx::post(hpx::threads::small_task([&, f] {
+            ++waiting;
+            f.get();
+            done.count_down(1);
+        }));
+    }
+    repeat_until([] { hpx::this_thread::sleep_for(period); },
+        [&] { return waiting.load() == workers; });
+    hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
+
+    std::uint64_t const before = decisions();
+    ready.set_value();
+    HPX_TEST_LT(before, decisions());
+    done.arrive_and_wait();
 #endif
 }
 
