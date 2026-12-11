@@ -12,9 +12,11 @@
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx::plugins {
 

@@ -15,10 +15,12 @@
 #include <hpx/plugin_factories/macros.hpp>
 #include <hpx/plugin_factories/unique_plugin_name.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <iterator>
 #include <string>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::plugins {
