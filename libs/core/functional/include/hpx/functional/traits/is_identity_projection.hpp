@@ -10,6 +10,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -26,7 +27,9 @@ namespace hpx::traits {
     /// once.
     ///
     /// Specialize it for a projection type deriving from std::true_type. The
-    /// projection must have no side effects.
+    /// projection must have no side effects. Wrappers of function objects
+    /// (see wrapped_function_traits) are identities if the projection they
+    /// wrap is one.
     HPX_CXX_CORE_EXPORT template <typename Proj, typename Enable = void>
     struct is_identity_projection : std::false_type
     {
@@ -45,6 +48,14 @@ namespace hpx::traits {
 
     template <>
     struct is_identity_projection<std::identity> : std::true_type
+    {
+    };
+
+    // wrappers are identities if the projection they wrap is one
+    template <typename Proj>
+    struct is_identity_projection<Proj,
+        std::enable_if_t<wrapping_function<Proj>>>
+      : is_identity_projection<wrapped_function_t<Proj>>
     {
     };
 }    // namespace hpx::traits
