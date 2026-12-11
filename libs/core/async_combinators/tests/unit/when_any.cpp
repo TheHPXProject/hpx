@@ -12,6 +12,7 @@
 #include <hpx/thread.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <deque>
 #include <list>
 #include <memory>
@@ -695,6 +696,62 @@ void test_when_any_empty()
         HPX_TEST_EQ(raw.index, shared_result_type::index_error());
         HPX_TEST(raw.futures.empty());
     }
+
+    // several ranges which are all empty
+    {
+        std::vector<hpx::future<int>> futures1;
+        std::vector<hpx::future<int>> futures2;
+
+        auto r = hpx::when_any(futures1, futures2);
+
+        auto raw = r.get();
+        HPX_TEST_EQ(raw.index, decltype(raw)::index_error());
+        HPX_TEST(hpx::get<0>(raw.futures).empty());
+        HPX_TEST(hpx::get<1>(raw.futures).empty());
+    }
+}
+
+// the index counts the futures of all arguments in order, also the ones
+// inside of ranges
+void test_when_any_index_across_ranges()
+{
+    {
+        hpx::promise<int> p1;
+        hpx::promise<int> p2;
+
+        std::vector<hpx::future<int>> futures;
+        futures.push_back(p1.get_future());
+        futures.push_back(p2.get_future());
+
+        auto raw = hpx::when_any(futures, hpx::make_ready_future(42)).get();
+        HPX_TEST_EQ(raw.index, static_cast<std::size_t>(2));
+        HPX_TEST(hpx::get<1>(raw.futures).is_ready());
+
+        p1.set_value(1);
+        p2.set_value(2);
+    }
+
+    {
+        hpx::promise<int> p1;
+
+        std::vector<hpx::future<int>> futures;
+        futures.push_back(p1.get_future());
+
+        auto raw = hpx::when_any(futures, hpx::make_ready_future(42)).get();
+        HPX_TEST_EQ(raw.index, static_cast<std::size_t>(1));
+
+        p1.set_value(1);
+    }
+
+    {
+        std::vector<hpx::future<int>> futures1;
+        std::vector<hpx::future<int>> futures2;
+        futures2.push_back(hpx::make_ready_future(42));
+
+        auto raw = hpx::when_any(futures1, futures2).get();
+        HPX_TEST_EQ(raw.index, static_cast<std::size_t>(0));
+        HPX_TEST(hpx::get<1>(raw.futures)[0].is_ready());
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -729,6 +786,7 @@ int hpx_main(variables_map&)
         test_wait_for_either_of_two_late_futures();
         test_wait_for_either_of_two_deferred_futures();
         test_when_any_empty();
+        test_when_any_index_across_ranges();
     }
 
     hpx::local::finalize();
