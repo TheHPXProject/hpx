@@ -218,12 +218,22 @@ namespace hpx::parallel::detail {
             T>::pack_predicate(std::declval<F>()))>;
 
     ///////////////////////////////////////////////////////////////////////////
+    // The projection the datapar kernels call in place of Proj: hpx::identity
+    // for a projection known to be an identity, Proj otherwise (see
+    // hpx::traits::identity_projection_for). The checks of the predicates
+    // below call it, so that they test the calls the kernels make.
+    template <typename Proj>
+    using datapar_kernel_projection_t =
+        std::decay_t<decltype(hpx::traits::identity_projection_for(
+            std::declval<Proj>()))>;
+
     // Whether Pred, called with the results of Proj1 and Proj2 for packs of
     // types V1 and V2, gives a mask (not a plain bool).
     template <typename Pred, typename Proj1, typename Proj2, typename V1,
         typename V2>
-    concept datapar_pack_predicate = requires(
-        Pred& pred, Proj1& proj1, Proj2& proj2, V1 const& a, V2 const& b) {
+    concept datapar_pack_predicate = requires(Pred& pred,
+        datapar_kernel_projection_t<Proj1>& proj1,
+        datapar_kernel_projection_t<Proj2>& proj2, V1 const& a, V2 const& b) {
         requires(!std::is_arithmetic_v<std::decay_t<decltype(HPX_INVOKE(
                 pred, HPX_INVOKE(proj1, a), HPX_INVOKE(proj2, b)))>>);
         hpx::parallel::traits::all_of(
@@ -262,8 +272,9 @@ namespace hpx::parallel::detail {
     // and gives a result the backend reduces (see datapar_mask_result).
     template <typename Pred, typename Proj1, typename Proj2, typename S1,
         typename S2>
-    concept datapar_lane_predicate = requires(
-        Pred& pred, Proj1& proj1, Proj2& proj2, S1 const& a, S2 const& b) {
+    concept datapar_lane_predicate = requires(Pred& pred,
+        datapar_kernel_projection_t<Proj1>& proj1,
+        datapar_kernel_projection_t<Proj2>& proj2, S1 const& a, S2 const& b) {
         requires(
             datapar_mask_result<decltype(HPX_INVOKE(pred, HPX_INVOKE(proj1, a),
                                     HPX_INVOKE(proj2, b))),

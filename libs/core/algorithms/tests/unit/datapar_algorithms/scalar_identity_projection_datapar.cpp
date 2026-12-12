@@ -10,7 +10,8 @@
 // projection is an identity must not call it with packs. A call with
 // anything but an int selects the deleted overload, so this test doesn't
 // compile if a kernel passes a pack to the projection. (The vectorpack
-// policies call the user's function objects with packs.)
+// policies call the user's function objects with packs, except in the
+// algorithms test_vectorpack_identity_projection runs.)
 
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
@@ -44,6 +45,37 @@ struct hpx::traits::is_identity_projection<int_identity> : std::true_type
 };
 
 static_assert(hpx::traits::is_identity_projection_v<int_identity>);
+
+// A projection declared an identity that returns a copy of its argument,
+// for packs as well, and a predicate that accepts only rvalues: the scalar
+// loops call it with the copies, the datapar kernels would call it with the
+// values hpx::identity returns (which they call in place of the
+// projection). The vectorpack policies must check the predicate with those
+// and take the scalar loop.
+struct copy_identity
+{
+    template <typename T>
+    T operator()(T const& v) const
+    {
+        return v;
+    }
+};
+
+template <>
+struct hpx::traits::is_identity_projection<copy_identity> : std::true_type
+{
+};
+
+template <typename Op>
+struct rvalue_predicate
+{
+    template <typename T, typename U>
+        requires(!std::is_reference_v<T> && !std::is_reference_v<U>)
+    auto operator()(T&& a, U&& b) const
+    {
+        return Op()(a, b);
+    }
+};
 
 template <typename ExPolicy>
 void test_identity_projection(ExPolicy const& policy)
@@ -112,10 +144,67 @@ void test_identity_projection(ExPolicy const& policy)
     }
 }
 
+// The vectorpack policies call the predicates of these algorithms with packs
+// if they accept them, called with the results of the projections the
+// kernels call: hpx::identity for a projection declared an identity, which
+// is never called with packs then.
+template <typename ExPolicy>
+void test_vectorpack_identity_projection(ExPolicy const& policy)
+{
+    int_identity const proj;
+    std::size_t const n = 1007;
+
+    std::vector<int> a(n);
+    std::iota(a.begin(), a.end(), 0);
+    std::vector<int> b = a;
+    b[n / 2] = -1;
+
+    // equal, mismatch
+    HPX_TEST(hpx::ranges::equal(policy, a, a, std::equal_to<>(), proj, proj));
+    HPX_TEST(!hpx::ranges::equal(policy, a, b, std::equal_to<>(), proj, proj));
+    {
+        auto const r =
+            hpx::ranges::mismatch(policy, a, b, std::equal_to<>(), proj, proj);
+        HPX_TEST_EQ(std::distance(a.begin(), r.in1),
+            static_cast<std::ptrdiff_t>(n / 2));
+    }
+
+    // lexicographical_compare
+    HPX_TEST(hpx::ranges::lexicographical_compare(
+        policy, b, a, std::less<>(), proj, proj));
+
+    // min_element, max_element, minmax_element
+    HPX_TEST(hpx::ranges::min_element(policy, b, std::less<>(), proj) ==
+        b.begin() + n / 2);
+    HPX_TEST(hpx::ranges::max_element(policy, a, std::less<>(), proj) ==
+        a.end() - 1);
+    {
+        auto const r =
+            hpx::ranges::minmax_element(policy, b, std::less<>(), proj);
+        HPX_TEST(r.min == b.begin() + n / 2);
+        HPX_TEST(r.max == b.end() - 1);
+    }
+
+    // an rvalue-only predicate with a projection declared an identity that
+    // returns copies takes the scalar loop
+    copy_identity const copy;
+    rvalue_predicate<std::equal_to<>> const pred;
+    HPX_TEST(hpx::ranges::equal(policy, a, a, pred, copy, copy));
+    HPX_TEST(!hpx::ranges::equal(policy, a, b, pred, copy, copy));
+    {
+        auto const r = hpx::ranges::mismatch(policy, a, b, pred, copy, copy);
+        HPX_TEST_EQ(std::distance(a.begin(), r.in1),
+            static_cast<std::ptrdiff_t>(n / 2));
+    }
+}
+
 int hpx_main()
 {
     test_identity_projection(hpx::execution::seq);
     test_identity_projection(hpx::execution::par);
+
+    test_vectorpack_identity_projection(hpx::execution::simd);
+    test_vectorpack_identity_projection(hpx::execution::par_simd);
 
     return hpx::local::finalize();
 }

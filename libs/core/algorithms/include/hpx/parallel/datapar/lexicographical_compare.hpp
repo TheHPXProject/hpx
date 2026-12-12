@@ -119,8 +119,9 @@ namespace hpx::parallel::detail {
     // types V1 and V2, is declared to return a type that converts to bool.
     template <typename Pred, typename Proj1, typename Proj2, typename V1,
         typename V2>
-    concept datapar_bool_predicate = requires(
-        Pred& pred, Proj1& proj1, Proj2& proj2, V1 const& a, V2 const& b) {
+    concept datapar_bool_predicate = requires(Pred& pred,
+        datapar_kernel_projection_t<Proj1>& proj1,
+        datapar_kernel_projection_t<Proj2>& proj2, V1 const& a, V2 const& b) {
         requires std::is_convertible_v<decltype(HPX_INVOKE(pred,
                                            HPX_INVOKE(proj1, a),
                                            HPX_INVOKE(proj2, b))),
