@@ -230,6 +230,14 @@ namespace hpx::execution::experimental::detail {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
     get_default_chunking_costs() noexcept;
 
+    // The compiled-in defaults of an executor's kind (named as in
+    // hpx.task_size_chunk_size.<executor>), which it takes in place of the
+    // global defaults while none of its values is configured: those of the
+    // suspending fork-join executors. Zero for the other kinds and for the
+    // continuation cost (the global defaults apply).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
+    get_kind_default_chunking_costs(std::string_view executor) noexcept;
+
     // The smallest of the costs an executor of HPX whose costs are the
     // configured ones (see has_configured_chunking_costs_v) may get, from
     // which task_size_chunk_size tells that a loop runs on one core without

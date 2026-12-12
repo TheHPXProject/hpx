@@ -635,6 +635,18 @@ namespace hpx::execution::experimental::detail {
             get_core_cost(), get_start_cost(), get_continuation_cost()};
     }
 
+    chunking_costs get_kind_default_chunking_costs(
+        std::string_view const executor) noexcept
+    {
+        if (executor == "suspending_fork_join")
+        {
+            return {default_suspending_min_chunk_time,
+                default_suspending_core_cost, default_suspending_start_cost};
+        }
+        return {std::chrono::nanoseconds(0), std::chrono::nanoseconds(0),
+            std::chrono::nanoseconds(0)};
+    }
+
     chunking_cost_bounds get_chunking_cost_bounds(
         chunking_cost_executor const executor) noexcept
     {

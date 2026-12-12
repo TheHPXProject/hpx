@@ -10,10 +10,12 @@
 // runtime; the same for the chains of continuations.
 
 #include <hpx/init.hpp>
+#include <hpx/modules/execution.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/tuning.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <optional>
@@ -235,6 +237,79 @@ namespace {
             HPX_TEST(std::abs(setting("hpx.task_size_chunk_size.parallel",
                                   "core_cost_ns") -
                          500.0) < 1.0);
+            // fork_join has no defaults of its own: without a cost of a
+            // core, it takes the global one
+            HPX_TEST(setting("hpx.task_size_chunk_size.fork_join",
+                         "core_cost_ns") < 0.0);
+        }
+
+        // the suspending fork-join executors lose the defaults of their kind
+        // with the minimal run time written for them, so the section for all
+        // pool sizes gets those it doesn't measure: at 16 workers R(2) = 8.8
+        // us and R(16) = 4.8 us give a start cost of 17.6 us and no cost of a
+        // core (the default, 350 ns); with only 2 workers measured, neither
+        // (the defaults, 5000 and 350 ns)
+        {
+            namespace ex = hpx::execution::experimental;
+            auto const defaults = ex::detail::get_kind_default_chunking_costs(
+                "suspending_fork_join");
+            HPX_TEST(defaults.core_cost.count() > 0);
+            HPX_TEST(defaults.start_cost.count() > 0);
+            HPX_TEST_EQ(ex::detail::get_kind_default_chunking_costs("parallel")
+                            .core_cost.count(),
+                std::chrono::nanoseconds::rep(0));
+
+            std::string const sfj =
+                "hpx.task_size_chunk_size.suspending_fork_join";
+            auto const setting =
+                [](std::vector<tuning::ini_section> const& sections,
+                    std::string const& section, std::string const& key) {
+                    for (tuning::ini_section const& s : sections)
+                    {
+                        if (s.name != section)
+                            continue;
+                        for (tuning::tuned_setting const& t : s.settings)
+                        {
+                            if (t.key == section + "." + key)
+                                return std::stod(t.value);
+                        }
+                    }
+                    return -1.0;
+                };
+
+            // the minimal run times are relative to parallel's
+            std::vector<tuning::region_time> times;
+            add_times(times, "parallel", 16, 10.0, 0.5);
+            add_times(times, "suspending_fork_join", 16, 4.0, 0.1);
+            for (std::size_t const k : {1, 4, 16})
+            {
+                times.push_back(tuning::region_time{"suspending_fork_join", 16,
+                    2, k * 2, at(8.0 + static_cast<double>(k) * 0.1)});
+            }
+            std::vector<tuning::chunk_cost> fitted =
+                tuning::fit_chunk_costs(times);
+            auto sections = tuning::chunk_sections(
+                fitted, 2.5, tuning::chunk_rule::fitted, 8);
+            tuning::add_chunking_cost_settings(sections, fitted, 8);
+            HPX_TEST(std::abs(setting(sections, sfj, "start_cost_ns") -
+                         17600.0) < 1.0);
+            HPX_TEST(
+                std::abs(setting(sections, sfj, "core_cost_ns") -
+                    static_cast<double>(defaults.core_cost.count())) < 0.5);
+
+            std::vector<tuning::region_time> two_workers;
+            add_times(two_workers, "parallel", 2, 10.0, 0.5);
+            add_times(two_workers, "suspending_fork_join", 2, 4.0, 0.1);
+            fitted = tuning::fit_chunk_costs(two_workers);
+            sections = tuning::chunk_sections(
+                fitted, 2.5, tuning::chunk_rule::fitted, 8);
+            tuning::add_chunking_cost_settings(sections, fitted, 8);
+            HPX_TEST(
+                std::abs(setting(sections, sfj, "start_cost_ns") -
+                    static_cast<double>(defaults.start_cost.count())) < 0.5);
+            HPX_TEST(
+                std::abs(setting(sections, sfj, "core_cost_ns") -
+                    static_cast<double>(defaults.core_cost.count())) < 0.5);
         }
 
         HPX_TEST(tuning::chunk_rule_from_string("fitted") ==
