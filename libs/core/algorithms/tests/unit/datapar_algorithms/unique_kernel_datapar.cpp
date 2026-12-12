@@ -153,7 +153,12 @@ std::size_t unique_elementwise(
     std::size_t result = first;
     for (std::size_t i = first + 1; i != last; ++i)
     {
-        if (!(v[result] == v[i]) && ++result != i)
+        if (v[result] == v[i])
+        {
+            continue;
+        }
+        ++result;
+        if (result != i)
         {
             v[result] = v[i];
         }
