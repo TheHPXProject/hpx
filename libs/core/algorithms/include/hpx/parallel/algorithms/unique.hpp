@@ -441,13 +441,16 @@ namespace hpx::parallel {
                     }
 
                     // the elements of the first part stay where they are
-                    FwdIter last_kept = std::next(part->first,
+                    // (the iterators are deduced from the parts, so that
+                    // the comparisons below depend on them: GCC 14 rejects
+                    // a call of a captured function that doesn't)
+                    auto last_kept = std::next(part->first,
                         std::distance(part->first, part->second) - 1);
-                    FwdIter dest = part->second;
+                    auto dest = part->second;
 
                     while (++part != parts_end)
                     {
-                        FwdIter it = part->first;
+                        auto it = part->first;
                         if (HPX_INVOKE(pred, HPX_INVOKE(proj, *last_kept),
                                 HPX_INVOKE(proj, *it)))
                         {
