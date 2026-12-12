@@ -442,14 +442,7 @@ void test_rejected_submission()
         exec(0, 1, false);
 
     auto expect_runtime_error = [](auto&& f) {
-        try
-        {
-            f();
-            HPX_TEST(false);
-        }
-        catch (std::runtime_error const&)
-        {
-        }
+        HPX_TEST_THROW(f(), std::runtime_error);
     };
     expect_runtime_error([&] { (void) exec.async_execute([] {}); });
     exec.wait_all();
