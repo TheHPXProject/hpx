@@ -9,6 +9,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/assert.hpp>
 #include <hpx/executors/detail/dependent_jobs_layout.hpp>
 #include <hpx/executors/executor_scheduler.hpp>
 #include <hpx/executors/fork_join_executor.hpp>

@@ -13,10 +13,11 @@
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 
-#include <algorithm>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <concepts>
 #include <functional>
 #include <numeric>
 #include <ranges>
@@ -24,6 +25,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::execution::experimental {
 

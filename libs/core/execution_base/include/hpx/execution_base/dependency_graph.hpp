@@ -14,10 +14,11 @@
 #include <hpx/assert.hpp>
 #include <hpx/execution_base/job_graph.hpp>
 
-#include <algorithm>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <atomic>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
@@ -28,6 +29,7 @@
 #include <span>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::execution::experimental {
 
