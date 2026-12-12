@@ -198,14 +198,15 @@ namespace hpx::threads::coroutines::detail::posix {
             // another page for it.
             if (unbind_on_reset == 1 && unbind_keep_pages > 1)
             {
-                std::size_t const keep = unbind_keep_pages * page;
-                if (keep >= size)
+                // compared in pages, so that a large value can't overflow
+                if (unbind_keep_pages >= size / page)
                 {
-                    // the kept pages cover the whole stack
+                    // no whole page is left below the kept pages
                     *watermark = reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
                     return false;
                 }
 
+                std::size_t const keep = unbind_keep_pages * page;
                 void** const deep_watermark = static_cast<void**>(stack) +
                     ((size - keep) / sizeof(void*));
                 bool advised = false;

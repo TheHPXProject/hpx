@@ -133,7 +133,8 @@ namespace {
         posix::unbind_on_reset = 1;
         posix::unbind_keep_pages = 4;
 
-        bool const covered = 4 * page >= size;
+        // no whole page is left below the 4 kept pages
+        bool const covered = 4 >= size / page;
         std::size_t const deep = covered ? 0 : size - 4 * page;
 
         // a thread that stays in the first page touches no other page
@@ -155,6 +156,14 @@ namespace {
         // the whole stack
         std::memset(bytes, 0xab, size);
         HPX_TEST_EQ(posix::reset_stack(stack, size), !covered);
+        if (!covered)
+        {
+            // the deep watermark is set again, its page was not advised
+            void* deep_word = nullptr;
+            std::memcpy(&deep_word, bytes + deep, sizeof(void*));
+            HPX_TEST(
+                deep_word == reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull));
+        }
 
         // in the kept pages again
         std::memset(bytes + size - 2 * page, 0xab, page);
@@ -173,7 +182,8 @@ int main()
 
     // A stack size that is not a whole number of pages is allowed by the
     // generic and ucontext contexts.
-    for (std::size_t size : {2 * page, 16 * page, 16 * page + page / 2})
+    for (std::size_t size :
+        {2 * page, 4 * page + page / 2, 16 * page, 16 * page + page / 2})
     {
         test_guard_page(size);
         test_reset(size);
