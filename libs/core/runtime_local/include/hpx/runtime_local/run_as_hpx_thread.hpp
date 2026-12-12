@@ -52,6 +52,11 @@ namespace hpx {
             auto hint = policy.get_hint();
             hpx::threads::detail::set_task_size(hint, f);
 
+            // and its stack size, but the thread also signals the waiting
+            // thread, which may suspend, so it needs a stack in any case
+            auto stacksize = policy.get_stacksize();
+            hpx::threads::detail::set_stack_size_keep_stack(stacksize, f);
+
             // Create the HPX thread
             hpx::threads::thread_init_data data(
                 hpx::threads::make_thread_function_nullary([&, cond]() {
@@ -78,7 +83,7 @@ namespace hpx {
                     cond->notify_all();
                 }),
                 "run_as_hpx_thread (non-void)", policy.get_priority(), hint,
-                policy.get_stacksize());
+                stacksize);
 
             hpx::threads::register_work(data);
 
@@ -117,6 +122,11 @@ namespace hpx {
             auto hint = policy.get_hint();
             hpx::threads::detail::set_task_size(hint, f);
 
+            // and its stack size, but the thread also signals the waiting
+            // thread, which may suspend, so it needs a stack in any case
+            auto stacksize = policy.get_stacksize();
+            hpx::threads::detail::set_stack_size_keep_stack(stacksize, f);
+
             // Create an HPX thread
             hpx::threads::thread_init_data data(
                 hpx::threads::make_thread_function_nullary([&, cond]() {
@@ -141,7 +151,7 @@ namespace hpx {
                     cond->notify_all();
                 }),
                 "run_as_hpx_thread (void)", policy.get_priority(), hint,
-                policy.get_stacksize());
+                stacksize);
 
             hpx::threads::register_work(data);
 
