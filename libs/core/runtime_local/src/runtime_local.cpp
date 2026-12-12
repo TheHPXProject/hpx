@@ -785,11 +785,17 @@ namespace hpx {
             double min_chunk_time_us = hpx::util::get_entry_as<double>(cfg,
                 "hpx.task_size_chunk_size.min_chunk_time_us",
                 default_min_chunk_time_us);
+            bool min_chunk_time_configured =
+                !cfg.get_entry("hpx.task_size_chunk_size.min_chunk_time_us", "")
+                     .empty();
             // this also rejects NaN
             if (!(min_chunk_time_us >= 0.0 && min_chunk_time_us <= 1e6))
             {
                 min_chunk_time_us = default_min_chunk_time_us;
+                min_chunk_time_configured = false;
             }
+            ex::detail::set_min_chunk_time_configured(
+                min_chunk_time_configured);
 
             std::size_t chunks_per_core = hpx::util::get_entry_as<std::size_t>(
                 cfg, "hpx.task_size_chunk_size.chunks_per_core",

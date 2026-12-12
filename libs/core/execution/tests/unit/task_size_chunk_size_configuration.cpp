@@ -47,12 +47,42 @@ ex::detail::chunking_cost_bounds bounds_of(std::size_t const executor)
         static_cast<ex::detail::chunking_cost_executor>(executor));
 }
 
+// The defaults of the suspending fork-join executors' kind, where nothing is
+// configured for them or globally: 1 us, a start cost of 5 us and a cost of
+// a core of 350 ns, so that a loop shorter than the start cost runs on one
+// core.
+void check_suspending_defaults()
+{
+    auto const costs =
+        ex::detail::get_executor_chunking_costs("suspending_fork_join", 2);
+    HPX_TEST(costs.min_chunk_time == 1us);
+    HPX_TEST(costs.start_cost == 5us);
+    HPX_TEST(costs.core_cost == 350ns);
+
+    auto const bounds = bounds_of(2);
+    HPX_TEST(bounds.min_chunk_time == 1us);
+    HPX_TEST(bounds.core_cost == 350ns);
+    HPX_TEST(bounds.start_cost == 5us);
+    HPX_TEST(!bounds.without_core_cost);
+    HPX_TEST_EQ(bounds.single_core_work, 5.0e6);
+
+    ex::task_size_chunk_size const configured;
+    ex::suspending_fork_join_executor suspending;
+    HPX_TEST(configured.runs_on_one_core(suspending, 1ns, 4999));
+    HPX_TEST(!configured.runs_on_one_core(suspending, 1ns, 5000));
+    HPX_TEST_EQ(configured.processing_units_count(suspending, 1ns, 4999), 1u);
+}
+
 int hpx_main_configured()
 {
     auto const defaults = ex::detail::get_task_size_chunk_size_defaults();
     HPX_TEST(defaults.min_chunk_time == 20us);
     HPX_TEST_EQ(defaults.chunks_per_core, 2u);
     HPX_TEST_EQ(defaults.copy_bytes_per_ns, 32u);
+
+    // the configured global value replaces the defaults of every kind
+    HPX_TEST(ex::detail::get_executor_chunking_costs("suspending_fork_join", 2)
+                 .min_chunk_time == 20us);
 
     hpx::execution::parallel_executor exec;
     std::size_t const available = ex::processing_units_count(exec);
@@ -126,10 +156,9 @@ int hpx_main_executors()
 
     // the smallest of the values each executor may get: 10 us for the
     // parallel_executor (which replaces the default), 250 ns for the
-    // fork_join_executor, the default for the suspending fork-join
-    // executors; none has a cost of a core or a start cost
-    std::chrono::nanoseconds const min_chunk_times[] = {10us, 250ns, 2500ns};
-    for (std::size_t i = 0; i != ex::detail::num_chunking_cost_executors; ++i)
+    // fork_join_executor; neither has a cost of a core or a start cost
+    std::chrono::nanoseconds const min_chunk_times[] = {10us, 250ns};
+    for (std::size_t i = 0; i != 2; ++i)
     {
         auto const bounds = bounds_of(i);
         HPX_TEST(bounds.min_chunk_time == min_chunk_times[i]);
@@ -141,6 +170,9 @@ int hpx_main_executors()
         HPX_TEST_EQ(bounds.single_core_work,
             8.0 * 1000.0 * static_cast<double>(min_chunk_times[i].count()));
     }
+
+    // the suspending fork-join executors get the defaults of their kind
+    check_suspending_defaults();
 
     // a loop shorter than 8 chunks of 250 ns runs on one core on the
     // fork_join_executor (whatever its number of worker threads), one
@@ -211,8 +243,13 @@ int hpx_main_executor_costs()
     HPX_TEST(fork_join_3.continuation_cost == 12us);
 
     // an entry with only a continuation cost is kept
-    HPX_TEST(ex::detail::get_executor_chunking_costs("suspending_fork_join", 2)
-                 .continuation_cost == 40us);
+    auto const suspending_2 =
+        ex::detail::get_executor_chunking_costs("suspending_fork_join", 2);
+    HPX_TEST(suspending_2.continuation_cost == 40us);
+    // a configured global cost replaces the default of the kind, one that
+    // isn't configured (zero) doesn't
+    HPX_TEST(suspending_2.core_cost == 100ns);
+    HPX_TEST(suspending_2.start_cost == 5us);
     HPX_TEST(ex::detail::get_continuation_cost() == 12us);
     // the configured global value replaces the default of every kind
     HPX_TEST(ex::detail::get_default_continuation_cost("parallel") == 12us);
@@ -447,9 +484,9 @@ int hpx_main_compiled()
                  .continuation_cost == compiled_continuation_cost);
     HPX_TEST(!ex::detail::has_executor_compositions());
 
-    // 8 chunks of 2.5 us on every executor: a loop shorter than 20 us runs
-    // on one core
-    for (std::size_t i = 0; i != ex::detail::num_chunking_cost_executors; ++i)
+    // 8 chunks of 2.5 us on the parallel_executor and the
+    // fork_join_executor: a loop shorter than 20 us runs on one core
+    for (std::size_t i = 0; i != 2; ++i)
     {
         auto const bounds = bounds_of(i);
         HPX_TEST(bounds.min_chunk_time == 2500ns);
@@ -458,6 +495,9 @@ int hpx_main_compiled()
         HPX_TEST(bounds.without_core_cost);
         HPX_TEST_EQ(bounds.single_core_work, 20.0e6);
     }
+
+    // the suspending fork-join executors get the defaults of their kind
+    check_suspending_defaults();
 
     ex::task_size_chunk_size const configured;
     hpx::execution::parallel_executor exec;

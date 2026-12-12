@@ -54,6 +54,14 @@ namespace hpx::execution::experimental::detail {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_task_size_chunk_size_defaults(
         task_size_chunk_size_defaults const& defaults) noexcept;
 
+    // Whether min_chunk_time was configured
+    // (hpx.task_size_chunk_size.min_chunk_time_us). Where it wasn't, the
+    // executors of a kind with defaults of their own (the suspending
+    // fork-join executors) get those, as for a cost of a core and of
+    // starting the cores that isn't configured (zero).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_min_chunk_time_configured(
+        bool configured) noexcept;
+
     // The rate at which a core copies the data of a loop whose whole
     // footprint is at most max_footprint: the size of a shared cache, or the
     // largest std::size_t for data in memory; and the rate at which it
