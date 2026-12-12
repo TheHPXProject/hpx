@@ -10,6 +10,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/errors.hpp>
 
 #include <algorithm>
 #include <array>
@@ -36,8 +37,6 @@ namespace hpx::parallel::execution::detail {
     // placement the chunks w, w + workers, w + 2 * workers, ...
     struct per_worker_graph
     {
-        static constexpr bool one_node_per_worker = true;
-
         per_worker_graph() = default;
 
         per_worker_graph(std::uint32_t const chunks,
@@ -134,8 +133,8 @@ namespace hpx::parallel::execution::detail {
     // part. A smaller node is one entry: a root on the worker of its position
     // among the jobs of the roots, another node on the worker of its first
     // predecessor if that is small, else on the worker of its position in its
-    // level. A graph with one_node_per_worker (per_worker_graph) has its node
-    // w on worker w. Nothing is added while the graph runs.
+    // level. A per_worker_graph has its node w on worker w. Nothing is added
+    // while the graph runs.
     //
     // An entry is ready once all predecessors of its node have finished, so
     // releasing a node only counts down its successors' predecessors. A worker
@@ -339,7 +338,8 @@ namespace hpx::parallel::execution::detail {
         // Count finished jobs of a node. If they were the node's last jobs,
         // count down the predecessors of its successors, and call
         // wake(worker) for each worker that owns an entry of a successor
-        // that waited only for this node.
+        // that waited only for this node. (graph_.successors must not throw
+        // here, see static_job_graph.)
         template <typename Wake>
         void release(std::uint32_t const node, std::uint32_t const count,
             Wake&& wake) noexcept
@@ -379,8 +379,10 @@ namespace hpx::parallel::execution::detail {
         }
 
     private:
+        // (only the graph of bulk_*_execute_dependent's chunks: another
+        // graph with one node per worker still needs its dependencies)
         static constexpr bool one_node_per_worker =
-            requires { Graph::one_node_per_worker; };
+            std::is_same_v<std::remove_cv_t<Graph>, per_worker_graph>;
 
         // the counters of a node: its jobs not released yet, and its
         // predecessors not finished yet
@@ -406,7 +408,9 @@ namespace hpx::parallel::execution::detail {
             return e.level == 0 || ready(e.node);
         }
 
-        std::uint32_t jobs_of(std::uint32_t const node) const noexcept
+        // (not noexcept: the graph's queries may throw while the layout is
+        // set up)
+        std::uint32_t jobs_of(std::uint32_t const node) const
         {
             HPX_ASSERT_MSG(graph_.last_job(node) > graph_.first_job(node),
                 "every node of a static_job_graph needs at least one job");
@@ -414,7 +418,7 @@ namespace hpx::parallel::execution::detail {
         }
 
         // whether a node has a part on every worker
-        bool is_wide(std::uint32_t const node) const noexcept
+        bool is_wide(std::uint32_t const node) const
         {
             if constexpr (one_node_per_worker)
             {
@@ -602,9 +606,10 @@ namespace hpx::parallel::execution::detail {
                     continue;
                 }
 
-                // (not const: a view may not be iterable as const; begin is
-                // called once, the range may be single-pass)
-                auto predecessors = graph_.predecessors(node);
+                // (not const: a view may not be iterable as const; not a
+                // copy: the range may not be copyable; begin is called once,
+                // the range may be single-pass)
+                auto&& predecessors = graph_.predecessors(node);
                 auto const first = std::ranges::begin(predecessors);
                 HPX_ASSERT(first != std::ranges::end(predecessors));
                 std::uint32_t const owner = owners[*first];
@@ -637,6 +642,14 @@ namespace hpx::parallel::execution::detail {
         {
             entries += (counts[w] + entries_per_line - 1) / entries_per_line *
                 entries_per_line;
+        }
+
+        // the entries are numbered with std::uint32_t, no_entry excluded
+        if (entries >= no_entry)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "dependent_jobs_layout::allocate",
+                "the graph needs more entries than the layout can number");
         }
 
         // the arrays, the first two on cache lines of their own (the
@@ -718,8 +731,10 @@ namespace hpx::parallel::execution::detail {
         // the nodes in level order, the start of each level among them (a
         // graph of one level needs no order), and the owners of the nodes,
         // which go to the buffer once it exists
-        std::vector<std::uint32_t> scratch(
-            std::size_t(nodes) + (levels > 1 ? nodes + 2 * levels + 1 : 0), 0);
+        std::vector<std::uint32_t> scratch(std::size_t(nodes) +
+                (levels > 1 ? std::size_t(nodes) + 2 * std::size_t(levels) + 1 :
+                              0),
+            0);
         std::uint32_t* const owners = scratch.data();
         std::uint32_t* order = nullptr;
         std::uint32_t* level_start = nullptr;

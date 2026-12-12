@@ -423,7 +423,7 @@ void run_levels_async(F& f, Graph const& graph, Ts&... ts)
             }
             // wait for the whole level, then report the exceptions of all
             // its jobs
-            hpx::wait_all(results);
+            hpx::wait_all_nothrow(results);
             hpx::exception_list exceptions;
             for (auto& result : results)
             {
