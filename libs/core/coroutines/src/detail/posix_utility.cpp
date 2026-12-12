@@ -22,6 +22,9 @@ namespace hpx::threads::coroutines::detail::posix {
     // Default to MADV_FREE (or keep-resident) when recycling mmap'd stacks.
     // See hpx.stacks.unbind_on_reset and #6793.
     int unbind_on_reset = 1;
+
+    // See hpx.stacks.unbind_keep_pages.
+    std::size_t unbind_keep_pages = 1;
 }    // namespace hpx::threads::coroutines::detail::posix
 
 #endif

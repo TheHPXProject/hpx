@@ -16,6 +16,7 @@
 #if defined(__linux__) && defined(HPX_HAVE_THREAD_STACK_MMAP) &&               \
     defined(HPX_HAVE_THREAD_GUARD_PAGE)
 
+#include <sys/mman.h>
 #include <unistd.h>
 
 #include <cstddef>
@@ -108,6 +109,61 @@ namespace {
 
         posix::free_stack(stack, size);
     }
+
+    // true if the page that holds addr is resident
+    bool resident(void const* addr)
+    {
+        auto const begin = reinterpret_cast<std::uintptr_t>(addr) / page * page;
+        unsigned char vec = 0;
+        HPX_TEST_EQ(::mincore(reinterpret_cast<void*>(begin), page, &vec), 0);
+        return (vec & 1) != 0;
+    }
+
+    // Mode 1 with 4 pages to keep: a stack is advised the first time its
+    // thread goes past the first page and every time it goes below the kept
+    // pages, and only then
+    void test_keep_pages(std::size_t size)
+    {
+        void* stack = posix::alloc_stack(size);
+        posix::watermark_stack(stack, size);
+        auto* bytes = static_cast<unsigned char*>(stack);
+
+        int const old_mode = posix::unbind_on_reset;
+        std::size_t const old_keep_pages = posix::unbind_keep_pages;
+        posix::unbind_on_reset = 1;
+        posix::unbind_keep_pages = 4;
+
+        bool const covered = 4 * page >= size;
+        std::size_t const deep = covered ? 0 : size - 4 * page;
+
+        // a thread that stays in the first page touches no other page
+        bytes[size - 1] = 0xab;
+        HPX_TEST(!posix::reset_stack(stack, size));
+        if (!covered)
+        {
+            HPX_TEST(!resident(bytes + deep));
+        }
+
+        // the first time past the first page
+        std::memset(bytes + size - 2 * page, 0xab, page);
+        HPX_TEST_EQ(posix::reset_stack(stack, size), !covered);
+
+        // past the first page again, in the kept pages
+        std::memset(bytes + size - 2 * page, 0xab, page);
+        HPX_TEST(!posix::reset_stack(stack, size));
+
+        // the whole stack
+        std::memset(bytes, 0xab, size);
+        HPX_TEST_EQ(posix::reset_stack(stack, size), !covered);
+
+        // in the kept pages again
+        std::memset(bytes + size - 2 * page, 0xab, page);
+        HPX_TEST(!posix::reset_stack(stack, size));
+
+        posix::unbind_keep_pages = old_keep_pages;
+        posix::unbind_on_reset = old_mode;
+        posix::free_stack(stack, size);
+    }
 }    // namespace
 
 int main()
@@ -121,6 +177,9 @@ int main()
     {
         test_guard_page(size);
         test_reset(size);
+#if defined(MADV_FREE)
+        test_keep_pages(size);
+#endif
     }
 
     posix::use_guard_pages = old_guard_pages;

@@ -75,6 +75,11 @@ namespace hpx::threads::coroutines::detail::posix {
     // 2: MADV_DONTNEED (legacy; can cause cross-CPU TLB shootdowns)
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT extern int unbind_on_reset;
 
+    // In mode 1, the pages at the top of a recycled stack that are never
+    // advised (at least 1, the default). A thread that stayed in them leaves
+    // the stack without a madvise call. See hpx.stacks.unbind_keep_pages.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT extern std::size_t unbind_keep_pages;
+
 #if defined(_POSIX_MAPPED_FILES) && _POSIX_MAPPED_FILES > 0
     // An alternate signal stack of at least size bytes (rounded up to whole
     // pages, the rounded size is stored back), with a PROT_NONE guard page
@@ -185,6 +190,42 @@ namespace hpx::threads::coroutines::detail::posix {
         // first page.
         if ((reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull)) != *watermark)
         {
+#if defined(MADV_FREE)
+            // Mode 1 with more than one page to keep: a second watermark at
+            // the bottom of the kept pages shows if the thread went below
+            // them. It is set only after a stack went past its first page
+            // (here), so threads that stay in the first page never touch
+            // another page for it.
+            if (unbind_on_reset == 1 && unbind_keep_pages > 1)
+            {
+                std::size_t const keep = unbind_keep_pages * page;
+                if (keep >= size)
+                {
+                    // the kept pages cover the whole stack
+                    *watermark = reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
+                    return false;
+                }
+
+                void** const deep_watermark = static_cast<void**>(stack) +
+                    ((size - keep) / sizeof(void*));
+                bool advised = false;
+                if (reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull) !=
+                    *deep_watermark)
+                {
+                    // The thread went below the kept pages, or this is the
+                    // first time it went past the first page. The advised
+                    // pages end below the page of the deep watermark (see
+                    // the rounding below).
+                    advised = ::madvise(stack, (size - keep) / page * page,
+                                  MADV_FREE) == 0;
+                    *deep_watermark =
+                        reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
+                }
+                *watermark = reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
+                return advised;
+            }
+#endif
+
             // Never advise the first page; it is initialized only when the
             // stack is created. Prefer MADV_FREE over MADV_DONTNEED: the
             // latter forces immediate TLB shootdowns and dominates cost for

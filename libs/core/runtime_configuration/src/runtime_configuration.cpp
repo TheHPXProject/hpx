@@ -284,6 +284,8 @@ namespace hpx::util {
             "use_guard_pages = ${HPX_USE_GUARD_PAGES:1}",
             // 0: never, 1: MADV_FREE when available (default), 2: DONTNEED
             "unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:1}",
+            // pages at the top of a recycled stack that mode 1 never advises
+            "unbind_keep_pages = ${HPX_STACKS_UNBIND_KEEP_PAGES:1}",
 #endif
 
             "[hpx.threadpools]",
@@ -1320,6 +1322,18 @@ namespace hpx::util {
             return mode;
         }
         return 1;    // default: MADV_FREE / keep-resident
+    }
+
+    std::size_t runtime_configuration::stack_unbind_keep_pages() const
+    {
+        if (util::section const* sec = get_section("hpx.stacks");
+            nullptr != sec)
+        {
+            return (std::max) (hpx::util::get_entry_as<std::size_t>(
+                                   *sec, "unbind_keep_pages", 1),
+                std::size_t(1));
+        }
+        return 1;
     }
 #endif
 
