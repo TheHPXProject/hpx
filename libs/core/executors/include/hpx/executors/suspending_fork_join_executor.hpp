@@ -710,6 +710,16 @@ namespace hpx::execution::experimental {
         template <typename Body>
         void run_region(Body& body, std::size_t const size) const
         {
+            run_region(body, size,
+                [this, &body, size] { run_fallback_region(body, size); });
+        }
+
+        // Run a region, and call fallback instead if the shared instance has
+        // too few free slots for it (only a shared executor does).
+        template <typename Body, typename Fallback>
+        void run_region(Body& body, std::size_t const size,
+            [[maybe_unused]] Fallback&& fallback) const
+        {
             // A hint that tasks must not be combined says that the iterations
             // depend on each other: each one needs a task of its own, which
             // the parallel_executor gives them.
@@ -743,7 +753,7 @@ namespace hpx::execution::experimental {
                 {
                     return;
                 }
-                run_fallback_region(body, size);
+                fallback();
             }
             else
             {
@@ -1103,36 +1113,13 @@ namespace hpx::execution::experimental {
                 }
             };
 
-            if constexpr (Shared)
-            {
-                // A region of one share runs on the calling thread (see
-                // run_region). Otherwise the shared instance runs it if
-                // enough of its slots are free, the parallel_executor
-                // otherwise.
-                if (width > 1 ||
-                    !detail::suspending_fork_join_caller_on(
-                        query(experimental::get_processing_units_mask_t{})))
-                {
-                    auto const data = shared_instance();
-                    if (!data ||
-                        !data->try_execute_region(&call_region<decltype(body)>,
-                            &body, width, region_first_core(),
-                            region_num_cores()))
-                    {
-                        hpx::parallel::execution::bulk_sync_execute_dependent(
-                            parallel_exec_, f, graph, ts...);
-                        return;
-                    }
-                }
-                else
-                {
-                    body(0, width);
-                }
-            }
-            else
-            {
-                run_region(body, width);
-            }
+            // A shared executor whose shared instance has too few free slots
+            // runs the graph through the parallel_executor (the shares wait
+            // for each other's jobs: they can't run as independent tasks).
+            run_region(body, width, [&] {
+                hpx::parallel::execution::bulk_sync_execute_dependent(
+                    parallel_exec_, f, graph, ts...);
+            });
 
             if (state.exception)
             {
