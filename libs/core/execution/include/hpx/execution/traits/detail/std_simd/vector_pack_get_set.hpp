@@ -63,6 +63,23 @@ namespace hpx::parallel::traits {
         HPX_ASSERT(index == 0);
         sc = val;
     }
+
+    ///////////////////////////////////////////////////////////////////////
+    namespace detail {
+
+        // the lane indices 0, 1, ..., N - 1 as a constant pack (std::simd
+        // is constexpr, unlike std::experimental::simd)
+        template <typename Vector>
+        inline constexpr Vector lane_indices = Vector(
+            [](auto i) { return static_cast<typename Vector::value_type>(i); });
+    }    // namespace detail
+
+    HPX_CXX_CORE_EXPORT template <typename Vector>
+        requires(is_vector_pack_v<Vector>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_iota() noexcept
+    {
+        return detail::lane_indices<Vector>;
+    }
 }    // namespace hpx::parallel::traits
 
 #endif

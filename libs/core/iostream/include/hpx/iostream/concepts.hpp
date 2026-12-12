@@ -16,8 +16,10 @@
 #include <hpx/iostream/categories.hpp>
 #include <hpx/iostream/positioning.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
 #include <type_traits>
+#endif
 
 namespace hpx::iostream {
 

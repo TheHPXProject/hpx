@@ -20,10 +20,12 @@
 
 #include <cstddef>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <numeric>
 #include <type_traits>
 #include <vector>
+#endif
 
 namespace hpx::process::windows::initializers {
 

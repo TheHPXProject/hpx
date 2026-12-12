@@ -21,7 +21,9 @@
 #include <hpx/config.hpp>
 #include <hpx/iostream/close.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
+#endif
 
 namespace hpx::iostream::detail {
 

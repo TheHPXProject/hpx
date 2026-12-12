@@ -63,6 +63,9 @@ namespace hpx_tune {
                     "run as a child of the given area")
                 ("chunk-regions", po::value<std::size_t>()->default_value(2000),
                     "the regions timed together for one sample")
+                ("chunk-chains", po::value<std::size_t>()->default_value(50),
+                    "the chains of continuations timed together for one "
+                    "sample")
                 ("repeats", po::value<std::size_t>()->default_value(21),
                     "the samples of each executor and number of indices")
                 ("chunk-verify",
@@ -110,8 +113,8 @@ namespace hpx_tune {
 
         // A child's line for hpx_tune --check: an executor's minimal chunk
         // time in nanoseconds, whether task_size_chunk_size chunks a loop by
-        // it and by its costs (1) or not (0), and its cost of a core and of
-        // starting the cores in nanoseconds.
+        // it and by its costs (1) or not (0), and its cost of a core, of
+        // starting the cores and of a continuation in nanoseconds.
         template <typename Executor>
         void verify_executor(Executor const& exec, std::string const& name,
             std::string const& prefix)
@@ -140,14 +143,17 @@ namespace hpx_tune {
             std::cout << prefix << "verify " << name << " " << value.count()
                       << " " << (cores_follow && chunks_follow ? 1 : 0) << " "
                       << costs.core_cost.count() << " "
-                      << costs.start_cost.count() << "\n";
+                      << costs.start_cost.count() << " "
+                      << costs.continuation_cost.count() << "\n";
         }
 
         // A value the file gives an executor for a pool, in nanoseconds as
         // the runtime reads it: that of the first of the pool's sections
-        // that has it (its pool size), else the executor's; nothing if none
-        // has it. key is min_chunk_time_us (in
-        // microseconds), core_cost_ns or start_cost_ns (in nanoseconds).
+        // that has it (its pool size), else the executor's, else for the
+        // costs the global one; nothing if none has it. key is
+        // min_chunk_time_us (in microseconds), core_cost_ns, start_cost_ns or
+        // continuation_cost_ns (in nanoseconds). A global 0 and a
+        // continuation_cost_ns of 0 stand for the default, as unset.
         std::optional<std::int64_t> file_value(hpx::util::section const& file,
             std::string const& executor,
             std::vector<std::string> const& sections, std::string const& key)
@@ -161,18 +167,31 @@ namespace hpx_tune {
             }
             entries.push_back(
                 "hpx.task_size_chunk_size." + executor + "." + key);
+            std::string const global = "hpx.task_size_chunk_size." + key;
+            if (!micro)
+            {
+                entries.push_back(global);
+            }
             for (std::string const& entry : entries)
             {
                 if (file.has_entry(entry))
                 {
                     double const v = std::stod(file.get_entry(entry));
-                    return micro ?
+                    std::int64_t const ns = micro ?
                         std::chrono::duration_cast<std::chrono::nanoseconds>(
                             std::chrono::duration<double, std::micro>(v))
                             .count() :
                         std::chrono::duration_cast<std::chrono::nanoseconds>(
                             std::chrono::duration<double, std::nano>(v))
                             .count();
+                    // compared as the runtime converts it: below a
+                    // nanosecond is 0
+                    if (ns == 0 &&
+                        (entry == global || key == "continuation_cost_ns"))
+                    {
+                        continue;
+                    }
+                    return ns;
                 }
             }
             return std::nullopt;
@@ -286,6 +305,10 @@ namespace hpx_tune {
             std::vector<std::size_t> const& run_of,
             std::vector<tuning::region_time> const& times,
             std::vector<tuning::chunk_cost> const& costs,
+            std::vector<tuning::continuation_time> const& measured_chains,
+            std::vector<std::size_t> const& chain_run_of,
+            std::vector<tuning::continuation_time> const& chain_times,
+            std::vector<tuning::continuation_cost> const& continuation_costs,
             std::vector<tuning::ini_section> const& sections)
         {
             std::vector<std::string> sizes;
@@ -332,6 +355,41 @@ namespace hpx_tune {
                 }));
             }
 
+            auto const chain_time = [](tuning::continuation_time const& t,
+                                        std::string const* run) {
+                std::vector<std::pair<std::string, std::string>> members;
+                if (run != nullptr)
+                    members.emplace_back("run", *run);
+                members.emplace_back(
+                    "executor", tuning::json_string(t.executor));
+                members.emplace_back("pool_size", std::to_string(t.pool_size));
+                members.emplace_back("length", std::to_string(t.length));
+                members.emplace_back("time_us", tuning::to_json(t.time_us));
+                return tuning::json_object(members);
+            };
+            std::vector<std::string> measured_chain_times;
+            for (std::size_t i = 0; i != measured_chains.size(); ++i)
+            {
+                std::string const run = std::to_string(chain_run_of[i]);
+                measured_chain_times.push_back(
+                    chain_time(measured_chains[i], &run));
+            }
+            std::vector<std::string> combined_chain_times;
+            for (tuning::continuation_time const& t : chain_times)
+                combined_chain_times.push_back(chain_time(t, nullptr));
+            std::vector<std::string> fitted_continuations;
+            for (tuning::continuation_cost const& c : continuation_costs)
+            {
+                fitted_continuations.push_back(tuning::json_object({
+                    {"executor", tuning::json_string(c.executor)},
+                    {"pool_size", std::to_string(c.pool_size)},
+                    {"chain_us", tuning::json_number(c.chain_us)},
+                    {"continuation_us", tuning::json_number(c.continuation_us)},
+                    {"residual_us", tuning::json_number(c.residual_us)},
+                    {"spread", tuning::json_number(c.spread)},
+                }));
+            }
+
             std::vector<std::string> chosen;
             for (tuning::ini_section const& s : sections)
             {
@@ -349,6 +407,11 @@ namespace hpx_tune {
                 {"measured_region_times", tuning::json_array(measured_times)},
                 {"region_times", tuning::json_array(region_times)},
                 {"costs", tuning::json_array(fitted)},
+                {"measured_chain_times",
+                    tuning::json_array(measured_chain_times)},
+                {"chain_times", tuning::json_array(combined_chain_times)},
+                {"continuation_costs",
+                    tuning::json_array(fitted_continuations)},
                 {"settings", tuning::json_array(chosen)},
             });
         }
@@ -413,6 +476,8 @@ namespace hpx_tune {
                 "workers)")
             ("chunk-regions", po::value<std::size_t>()->default_value(2000),
                 "the regions timed together for one sample")
+            ("chunk-chains", po::value<std::size_t>()->default_value(50),
+                "the chains of continuations timed together for one sample")
             ("chunk-runs", po::value<std::size_t>()->default_value(3),
                 "how many children time the regions of each pool size, one "
                 "after the other; the median of their times is used");
@@ -451,6 +516,7 @@ namespace hpx_tune {
             1 :
             (std::max) (std::size_t(1), machine.pus / machine.cores);
         std::size_t const regions = vm["chunk-regions"].as<std::size_t>();
+        std::size_t const chains = vm["chunk-chains"].as<std::size_t>();
         std::size_t const runs = vm["chunk-runs"].as<std::size_t>();
         if (runs == 0)
             throw std::invalid_argument("--chunk-runs: must be at least 1");
@@ -461,33 +527,50 @@ namespace hpx_tune {
         // median of their times is used.
         std::vector<tuning::region_time> measured;
         std::vector<std::size_t> run_of;
-        auto const time_pool = [&](std::vector<std::string> args,
-                                   std::vector<tuning::region_time>& into) {
-            args.push_back("--chunk-regions=" + std::to_string(regions));
-            args.push_back("--repeats=" + std::to_string(repeats));
-            for (std::size_t run = 0; run != runs; ++run)
-            {
-                for (std::string const& line : run_child("chunk", args))
+        std::vector<tuning::continuation_time> measured_chains;
+        std::vector<std::size_t> chain_run_of;
+        auto const time_pool =
+            [&](std::vector<std::string> args,
+                std::vector<tuning::region_time>& into,
+                std::vector<tuning::continuation_time>& chains_into) {
+                args.push_back("--chunk-regions=" + std::to_string(regions));
+                args.push_back("--chunk-chains=" + std::to_string(chains));
+                args.push_back("--repeats=" + std::to_string(repeats));
+                for (std::size_t run = 0; run != runs; ++run)
                 {
-                    if (auto const time = tuning::from_line(line))
+                    for (std::string const& line : run_child("chunk", args))
                     {
-                        into.push_back(*time);
-                        measured.push_back(*time);
-                        run_of.push_back(run);
+                        if (auto const time = tuning::from_line(line))
+                        {
+                            into.push_back(*time);
+                            measured.push_back(*time);
+                            run_of.push_back(run);
+                        }
+                        else if (auto const chain =
+                                     tuning::continuation_from_line(line))
+                        {
+                            chains_into.push_back(*chain);
+                            measured_chains.push_back(*chain);
+                            chain_run_of.push_back(run);
+                        }
                     }
                 }
-            }
-        };
+            };
 
         std::vector<tuning::region_time> sized;
+        std::vector<tuning::continuation_time> sized_chains;
         for (std::size_t const size : pool_sizes)
         {
             time_pool({"--hpx:threads=" + std::to_string(size),
                           "--hpx:pu-step=" + std::to_string(pu_step)},
-                sized);
+                sized, sized_chains);
         }
         std::vector<tuning::region_time> const times =
             tuning::median_of_runs(sized);
+        std::vector<tuning::continuation_time> const chain_times =
+            tuning::median_of_continuation_runs(sized_chains);
+        std::vector<tuning::continuation_cost> const continuation_costs =
+            tuning::fit_continuation_costs(chain_times);
 
         std::vector<tuning::chunk_cost> const costs =
             tuning::fit_chunk_costs(times);
@@ -503,6 +586,7 @@ namespace hpx_tune {
         std::vector<tuning::ini_section> sections =
             tuning::chunk_sections(costs, default_us, *rule, chunks_per_core);
         tuning::add_chunking_cost_settings(sections, costs, chunks_per_core);
+        tuning::add_continuation_cost_settings(sections, continuation_costs);
 
         std::vector<std::string> comments;
         comments.push_back("chunk: " + applies_note());
@@ -511,6 +595,13 @@ namespace hpx_tune {
             comments.push_back("chunk: " + c.executor + " on " +
                 workers(c.cores, c.pool_size) + ": region " +
                 number(c.region_us) + " us, chunk " + number(c.chunk_us) +
+                " us (residual " + number(c.residual_us) + " us)");
+        }
+        for (tuning::continuation_cost const& c : continuation_costs)
+        {
+            comments.push_back("chunk: " + c.executor + " on " +
+                workers(c.pool_size, c.pool_size) + ": continuation " +
+                number(c.continuation_us) + " us, chain " + number(c.chain_us) +
                 " us (residual " + number(c.residual_us) + " us)");
         }
 
@@ -535,6 +626,14 @@ namespace hpx_tune {
                           << " us (quartiles " << number(t.time_us.q1) << " to "
                           << number(t.time_us.q3) << ")\n";
             }
+            for (tuning::continuation_time const& t : chain_times)
+            {
+                std::cout << "chunk: " << t.executor << ", "
+                          << workers(t.pool_size, t.pool_size) << ", chain of "
+                          << t.length << ": " << number(t.time_us.median)
+                          << " us (quartiles " << number(t.time_us.q1) << " to "
+                          << number(t.time_us.q3) << ")\n";
+            }
         }
 
         std::cout << "chunk: " << sections.size() << " sections ("
@@ -553,7 +652,8 @@ namespace hpx_tune {
         std::cout << "chunk: " << applies_note() << "\n";
 
         std::string json = report(pool_sizes, regions, runs, *rule, default_us,
-            chunks_per_core, measured, run_of, times, costs, sections);
+            chunks_per_core, measured, run_of, times, costs, measured_chains,
+            chain_run_of, chain_times, continuation_costs, sections);
         return area_result{
             HPX_MOVE(sections), HPX_MOVE(comments), HPX_MOVE(json)};
     }
@@ -595,6 +695,15 @@ namespace hpx_tune {
                 std::string const prefix = child_line_prefix("chunk");
                 for (tuning::region_time const& t :
                     tuning::measure_region_times(options))
+                {
+                    std::cout << prefix << tuning::to_line(t) << "\n";
+                }
+
+                tuning::continuation_options chain_options;
+                chain_options.chains = vm["chunk-chains"].as<std::size_t>();
+                chain_options.repeats = options.repeats;
+                for (tuning::continuation_time const& t :
+                    tuning::measure_continuation_times(chain_options))
                 {
                     std::cout << prefix << tuning::to_line(t) << "\n";
                 }
@@ -641,8 +750,9 @@ namespace hpx_tune {
                 int follows = 0;
                 std::int64_t core_ns = 0;
                 std::int64_t start_ns = 0;
+                std::int64_t continuation_ns = 0;
                 if (!(in >> tag >> executor >> runtime_ns >> follows >>
-                        core_ns >> start_ns) ||
+                        core_ns >> start_ns >> continuation_ns) ||
                     tag != "verify")
                 {
                     continue;
@@ -659,7 +769,9 @@ namespace hpx_tune {
                     {std::pair<std::string, std::int64_t>(
                          "core_cost_ns", core_ns),
                         std::pair<std::string, std::int64_t>(
-                            "start_cost_ns", start_ns)})
+                            "start_cost_ns", start_ns),
+                        std::pair<std::string, std::int64_t>(
+                            "continuation_cost_ns", continuation_ns)})
                 {
                     std::optional<std::int64_t> const cost =
                         file_value(file, executor, lookup, key);
@@ -704,6 +816,8 @@ namespace hpx_tune {
                         {"pool", tuning::json_string(pool.section)},
                         {"core_cost_ns", std::to_string(core_ns)},
                         {"start_cost_ns", std::to_string(start_ns)},
+                        {"continuation_cost_ns",
+                            std::to_string(continuation_ns)},
                         {"runtime_us", tuning::json_number(runtime_us)},
                         {"file_us",
                             expected ?

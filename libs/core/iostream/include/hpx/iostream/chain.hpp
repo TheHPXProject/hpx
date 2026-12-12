@@ -25,6 +25,7 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <ios>
 #include <iterator>
@@ -34,6 +35,7 @@
 #include <type_traits>
 #include <typeinfo>
 #include <utility>
+#endif
 
 namespace hpx::iostream {
 

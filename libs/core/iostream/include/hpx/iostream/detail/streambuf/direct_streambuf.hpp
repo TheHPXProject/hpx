@@ -23,10 +23,12 @@
 #include <hpx/modules/datastructures.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
 #include <streambuf>
 #include <string>
 #include <typeinfo>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

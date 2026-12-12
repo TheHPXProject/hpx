@@ -6,7 +6,13 @@
 
 // The idle steps of the tuned scheduling rules (rules 6 and 7) follow the
 // current values of the per-worker settings, also for a period an idle worker
-// sleeps through (or spins through as the sentinel).
+// sleeps through (or spins through as the sentinel). Without a spin a worker
+// sleeps for the maximum period at once.
+//
+// Rule 2 for new threads: a thread queued for another worker wakes up only
+// that one if it sleeps, unless it is larger than
+// hpx.scheduler_policy.wake_target_only_max_size; then a target that is awake
+// makes the scheduler wake up one other sleeping worker (target_or_one).
 
 #include <hpx/config.hpp>
 #include <hpx/modules/testing.hpp>
@@ -22,6 +28,7 @@ using hpx::threads::policies::scheduling_policy;
 using hpx::threads::policies::scheduling_policy_init_parameters;
 using hpx::threads::policies::thread_queue_init_parameters;
 using hpx::threads::policies::tuned_scheduling_rules;
+using hpx::threads::policies::wake_action;
 
 namespace {
 
@@ -152,6 +159,71 @@ namespace {
         HPX_TEST_EQ(spin1.steal_check_rounds, rounds(20.0, rate));
     }
 
+    // rule 7 without a spin: a minimum of 1 us or less spins nothing, and
+    // the worker sleeps for the maximum period from the first one on
+    // instead of through the short periods
+    void test_no_spin_sleeps_at_once()
+    {
+        rules_for_test t;
+        auto& parameters = t.rules.parameters();
+        float const max_time = parameters.get<float>(0, t.max_time);
+
+        HPX_TEST(!t.rules.sleeps_at_once(0));
+        parameters.set(1, t.min_time, 1.0f);
+        HPX_TEST(t.rules.sleeps_at_once(1));
+        HPX_TEST(!t.rules.sleeps_at_once(0));
+
+        for (std::uint32_t const count : {0u, 1u, 5u, sleep_count})
+        {
+            idle_step const step = t.rules.idle_step_for(1, count, rate);
+            HPX_TEST_EQ(step.spin_rounds, std::uint64_t(0));
+            HPX_TEST_EQ(static_cast<float>(step.period.count()), max_time);
+        }
+
+        // also with a minimum of 0
+        parameters.set(1, t.min_time, 0.0f);
+        HPX_TEST(t.rules.sleeps_at_once(1));
+        HPX_TEST_EQ(static_cast<float>(
+                        t.rules.idle_step_for(1, 0, rate).period.count()),
+            max_time);
+
+        // a minimum of 2 us spins the first period as before
+        parameters.set(1, t.min_time, 2.0f);
+        HPX_TEST(!t.rules.sleeps_at_once(1));
+        idle_step const spin = t.rules.idle_step_for(1, 0, rate);
+        HPX_TEST_EQ(spin.period.count(), 1);
+        HPX_TEST_EQ(spin.spin_rounds, rounds(1.0, rate));
+        HPX_TEST_EQ(t.rules.idle_step_for(1, 1, rate).period.count(), 2);
+        HPX_TEST_EQ(
+            t.rules.idle_step_for(1, 1, rate).spin_rounds, std::uint64_t(0));
+    }
+
+    // the step in which an idle period of a given length would have ended
+    // with the doubling periods (1, 2, 4 ... us, at most the maximum): step i
+    // ends after 2^(i+1) - 1 us
+    void test_step_of_idle_time()
+    {
+        constexpr double max_time = 1000.0;
+        auto const step = [](double const us, double const longest) {
+            return scheduling_policy::step_of_idle_time(us, longest);
+        };
+        HPX_TEST_EQ(step(0.0, max_time), 0u);
+        HPX_TEST_EQ(step(1.0, max_time), 0u);
+        HPX_TEST_EQ(step(1.5, max_time), 1u);
+        HPX_TEST_EQ(step(3.0, max_time), 1u);
+        HPX_TEST_EQ(step(3.5, max_time), 2u);
+        HPX_TEST_EQ(step(63.0, max_time), 5u);
+        HPX_TEST_EQ(step(64.0, max_time), 6u);
+        HPX_TEST_EQ(step(1023.0, max_time), 9u);
+        // the step of 1024 us is capped at 1000 us, the last step counts all
+        // longer periods
+        HPX_TEST_EQ(step(1500.0, max_time), 10u);
+        HPX_TEST_EQ(step(1.0e6, max_time), 10u);
+        // with a shorter maximum the steps after it last the maximum each
+        HPX_TEST_EQ(step(7.0, 2.0), 3u);
+        HPX_TEST_EQ(step(7.5, 2.0), 4u);
+    }
+
     void test_at_least_one_round()
     {
         rules_for_test t;
@@ -166,6 +238,68 @@ namespace {
             t.rules.idle_step_for(0, sleep_count, rate).steal_check_rounds,
             std::uint64_t(1));
     }
+    // rule 2 by size: decided by the rules alone, so that a test of the
+    // scheduler doesn't have to catch the workers asleep
+    void test_wake_target_by_size()
+    {
+        using hpx::threads::task_size;
+        using hpx::threads::thread_priority;
+
+        rules_for_test t;
+        auto& parameters = t.rules.parameters();
+        std::size_t const max_size =
+            parameters.find("hpx.scheduler_policy.wake_target_only_max_size");
+        std::size_t const target_only =
+            parameters.find("hpx.scheduler_policy.wake_target_only");
+        HPX_TEST(max_size != parameters.npos);
+        HPX_TEST(target_only != parameters.npos);
+
+        // queued by worker 0 for worker 1
+        auto const decide = [&](task_size const size,
+                                thread_priority const priority =
+                                    thread_priority::normal) {
+            return t.rules.wake_for_small(thread_queue_init_parameters(), 1, 0,
+                priority, size, true, [] { return false; });
+        };
+
+        // the defaults: up to small only the target, larger ones another
+        // worker if the target is awake
+        for (task_size const size :
+            {task_size::unknown, task_size::nano, task_size::small_})
+        {
+            HPX_TEST(decide(size) == wake_action::target_if_sleeping);
+        }
+        for (task_size const size : {task_size::medium, task_size::large})
+        {
+            HPX_TEST(decide(size) == wake_action::target_or_one);
+        }
+
+        // a priority other than normal wakes up workers as before
+        HPX_TEST(decide(task_size::large, thread_priority::high) ==
+            wake_action::all);
+
+        // large: rule 2 for all sizes, as before
+        parameters.set_all(
+            max_size, static_cast<std::uint32_t>(task_size::large));
+        HPX_TEST(decide(task_size::large) == wake_action::target_if_sleeping);
+
+        // medium: only large threads wake up another worker
+        parameters.set_all(
+            max_size, static_cast<std::uint32_t>(task_size::medium));
+        HPX_TEST(decide(task_size::medium) == wake_action::target_if_sleeping);
+        HPX_TEST(decide(task_size::large) == wake_action::target_or_one);
+
+        // without rule 2 every thread wakes up workers as before
+        parameters.set_all(target_only, 0u);
+        HPX_TEST(decide(task_size::small_) == wake_action::all);
+        HPX_TEST(decide(task_size::large) == wake_action::all);
+
+        // a thread queued for the calling worker isn't decided by rule 2
+        parameters.set_all(target_only, 1u);
+        HPX_TEST(t.rules.wake_for_small(thread_queue_init_parameters(), 0, 0,
+                     thread_priority::normal, task_size::large, true,
+                     [] { return true; }) == wake_action::none);
+    }
 }    // namespace
 #endif
 
@@ -177,6 +311,9 @@ int main()
     test_tuned_interval();
     test_tuned_pauses();
     test_at_least_one_round();
+    test_no_spin_sleeps_at_once();
+    test_step_of_idle_time();
+    test_wake_target_by_size();
 #endif
 
     return hpx::util::report_errors();

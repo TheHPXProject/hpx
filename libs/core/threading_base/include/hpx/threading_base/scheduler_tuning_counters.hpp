@@ -11,6 +11,7 @@
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/thread_support.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -36,7 +37,8 @@
 //   awake and could have run the thread (what a placement that prefers awake
 //   workers would save);
 // - how its workers' idle periods end (spinning or sleeping, finding work or
-//   not): what the backoff and spin settings decide;
+//   not), and in which step of the backoff (see scheduler_step_counter):
+//   what the backoff and spin settings decide;
 // - how often its workers steal.
 //
 // A rule that comes to depend on the size adds counters of its own; the
@@ -174,6 +176,39 @@ namespace hpx::threads::policies {
     HPX_CXX_CORE_EXPORT [[nodiscard]] HPX_CORE_EXPORT char const*
     get_scheduler_counter_name(scheduler_counter c) noexcept;
 
+    /// The idle events a scheduler with tunable settings counts by the step
+    /// of the idle backoff they happen in (see
+    /// scheduler_tuning_counters::get_step). The steps last 1, 2, 4, ...
+    /// microseconds (up to hpx.max_idle_backoff_time); a worker spins
+    /// through the steps shorter than hpx.min_idle_backoff_time and sleeps
+    /// through the others. The steps are counted, not timed.
+    HPX_CXX_CORE_EXPORT enum class scheduler_step_counter : std::uint8_t {
+        /// a spin in this step found work, in the worker's own queues or to
+        /// steal
+        spin_found_work,
+
+        /// a worker went to sleep for this step
+        going_to_sleep,
+
+        /// a notification woke up a worker that slept for this step
+        woken_up,
+
+        /// a worker that spun through this step as the sentinel, instead of
+        /// sleeping, found work
+        sentinel_found_work,
+
+        /// a worker found work in the empty rounds of its scheduling loop
+        /// before this step (after the steps before it ran out)
+        rounds_found_work,
+
+        count
+    };
+
+    /// The name of the given step counter, as used in the records of a
+    /// tuner.
+    HPX_CXX_CORE_EXPORT [[nodiscard]] HPX_CORE_EXPORT char const*
+    get_scheduler_step_counter_name(scheduler_step_counter c) noexcept;
+
     /// How an idle worker's spin ended: it saw work in its own queues, or
     /// work to steal, or the spin ran out.
     HPX_CXX_CORE_EXPORT enum class idle_spin_end : std::uint8_t {
@@ -233,7 +268,7 @@ namespace hpx::threads::policies {
             if (worker < values_.size())
             {
                 // only this worker writes its counters
-                auto& value = values_[worker].data_[i];
+                auto& value = values_[worker].data_.values[i];
                 value.store(value.load(std::memory_order_relaxed) + n,
                     std::memory_order_relaxed);
             }
@@ -241,6 +276,51 @@ namespace hpx::threads::policies {
             {
                 external_.data_[i].fetch_add(n, std::memory_order_relaxed);
             }
+        }
+
+        /// The number of steps of the idle backoff the step counters are kept
+        /// for (see scheduler_step_counter): steps 0 to steps - 2 have a
+        /// counter each, the later ones share the last (about a millisecond
+        /// and longer).
+        static constexpr std::size_t steps = 11;
+
+        /// The number of step counters.
+        static constexpr std::size_t step_counters =
+            static_cast<std::size_t>(scheduler_step_counter::count);
+
+        /// Count an event of the given worker in the given step of its idle
+        /// backoff (0 for the first; later steps than the last counter are
+        /// counted with it). Only the worker itself counts its steps;
+        /// threads that are not workers don't back off.
+        void add_step(std::size_t const worker, scheduler_step_counter const c,
+            std::uint32_t const step) noexcept
+        {
+            auto const i = static_cast<std::size_t>(c);
+            HPX_ASSERT(i < step_counters);
+            if (worker < values_.size())
+            {
+                // only this worker writes its counters
+                auto& value = values_[worker].data_.by_step[i][(
+                    std::min) (static_cast<std::size_t>(step), steps - 1)];
+                value.store(value.load(std::memory_order_relaxed) + 1,
+                    std::memory_order_relaxed);
+            }
+        }
+
+        /// The value of the given step counter of the given worker for the
+        /// given step (see add_step); 0 for the shared counters (external).
+        /// It wraps around as the other counters do.
+        [[nodiscard]] std::uint32_t get_step(std::size_t const worker,
+            scheduler_step_counter const c,
+            std::size_t const step) const noexcept
+        {
+            auto const i = static_cast<std::size_t>(c);
+            HPX_ASSERT(i < step_counters);
+            return worker < values_.size() ?
+                values_[worker]
+                    .data_.by_step[i][(std::min) (step, steps - 1)]
+                    .load(std::memory_order_relaxed) :
+                0;
         }
 
         /// The value of the given counter of the given worker, or of the
@@ -251,13 +331,24 @@ namespace hpx::threads::policies {
             auto const i = static_cast<std::size_t>(c);
             HPX_ASSERT(i < size);
             return worker < values_.size() ?
-                values_[worker].data_[i].load(std::memory_order_relaxed) :
+                values_[worker].data_.values[i].load(
+                    std::memory_order_relaxed) :
                 external_.data_[i].load(std::memory_order_relaxed);
         }
 
     private:
         using counter_values = std::array<std::atomic<std::uint32_t>, size>;
-        std::vector<util::aligned_line_data<counter_values>> values_;
+        using step_values =
+            std::array<std::array<std::atomic<std::uint32_t>, steps>,
+                step_counters>;
+
+        // the counters of a worker, and its counters by backoff step
+        struct worker_counters
+        {
+            counter_values values;
+            step_values by_step;
+        };
+        std::vector<util::aligned_line_data<worker_counters>> values_;
         util::aligned_line_data<counter_values> external_;
     };
 }    // namespace hpx::threads::policies

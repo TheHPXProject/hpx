@@ -45,9 +45,13 @@ using par_unseq_policy = hpx::execution::parallel_unsequenced_policy;
 using simd_policy = hpx::execution::simd_policy;
 using par_simd_policy = hpx::execution::par_simd_policy;
 
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE) ||          \
-    defined(HPX_HAVE_DATAPAR_STD_SIMD)
+#if defined(HPX_HAVE_DATAPAR_EMULATION)
+// the emulation runs each pack operation as a loop over the lanes, slower
+// than the scalar algorithm
+static_assert(!kernel<seq_policy, int>);
+static_assert(!kernel<par_policy, double>);
+#elif defined(HPX_HAVE_DATAPAR)
+// all other backends have fast pack operations
 static_assert(kernel<seq_policy, int>);
 static_assert(kernel<par_policy, double>);
 static_assert(kernel<par_unseq_policy, std::uint8_t>);
@@ -62,11 +66,6 @@ static_assert(
         int>);
 static_assert(detail::datapar_equality_applies_zip_v<seq_policy,
     hpx::util::zip_iterator<int*, int const*>, std::equal_to<>>);
-#elif defined(HPX_HAVE_DATAPAR_EMULATION)
-// the emulation runs each pack operation as a loop over the lanes, slower
-// than the scalar algorithm
-static_assert(!kernel<seq_policy, int>);
-static_assert(!kernel<par_policy, double>);
 #endif
 
 // the policies whose kernels the others run; par and par_unseq keep their

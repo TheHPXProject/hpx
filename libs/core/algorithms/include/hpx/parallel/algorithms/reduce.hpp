@@ -434,6 +434,8 @@ namespace hpx::parallel {
                     auto f1 = hpx::threads::detail::with_task_size(
                         [r](FwdIterB part_begin,
                             std::size_t part_size) mutable -> T {
+                            // sign extension into T is intended
+                            // NOLINTNEXTLINE(bugprone-signed-char-misuse)
                             T val = *part_begin;
                             return detail::sequential_reduce<ExPolicy>(
                                 ++part_begin, --part_size, HPX_MOVE(val), r);

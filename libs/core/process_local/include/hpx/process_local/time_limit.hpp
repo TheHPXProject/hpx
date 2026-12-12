@@ -13,12 +13,14 @@
 #include <hpx/config.hpp>
 #include <hpx/process_local/process_group.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#endif
 
 namespace hpx::process {
 
