@@ -197,11 +197,10 @@ void test_vectorpack_identity_projection(ExPolicy const& policy)
     }
 
     // an rvalue-only predicate with a projection declared an identity that
-    // returns copies takes the scalar loop
+    // returns copies takes the scalar loop (hpx::ranges::equal doesn't
+    // accept such a predicate, its constraints call it with references)
     copy_identity const copy;
     rvalue_predicate<std::equal_to<>> const pred;
-    HPX_TEST(hpx::ranges::equal(policy, a, a, pred, copy, copy));
-    HPX_TEST(!hpx::ranges::equal(policy, a, b, pred, copy, copy));
     {
         auto const r = hpx::ranges::mismatch(policy, a, b, pred, copy, copy);
         HPX_TEST_EQ(std::distance(a.begin(), r.in1),
