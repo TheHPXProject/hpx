@@ -49,9 +49,14 @@ jobs:
       shell: bash
       run: |
           cmake --build build --target core
-          cmake --build build --target tests.unit.modules.algorithms.datapar_algorithms
-          cmake --build build --target tests.regressions.modules.algorithms.for_each_datapar
-          cmake --build build --target tests.regressions.modules.algorithms.counting_iterator_datapar
+          # the tests build two at a time: more of them don't fit into the
+          # memory of the runner with this compiler
+          cmake --build build --parallel 2 \
+            --target tests.unit.modules.algorithms.datapar_algorithms
+          cmake --build build --parallel 2 \
+            --target tests.regressions.modules.algorithms.for_each_datapar
+          cmake --build build --parallel 2 \
+            --target tests.regressions.modules.algorithms.counting_iterator_datapar
     - name: Test
       shell: bash
       run: |
