@@ -22,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 // this test launches many tasks continuously using a limiting executor
@@ -91,11 +92,11 @@ void test_limit()
         std::cout << "Reached end of launch with futures = " << futures.size()
                   << std::endl;
     }
-    // the executors should block until all tasks have completed
-    auto not_ready = std::count_if(
-        futures.begin(), futures.end(), [](auto& f) { return !f.is_ready(); });
-    // so all futures should be ready;
-    HPX_TEST_EQ(not_ready, 0);
+    // The wrapper releases its slot as the callable returns. The base
+    // executor may publish the future's result after that point.
+    HPX_TEST_EQ(static_cast<std::size_t>(task_1_total.load()), futures.size());
+    HPX_TEST_EQ(task_1_counter.load(), 0);
+    hpx::wait_all(futures);
 
     // the max counters should not exceed the limit set
     // note that as the max set is not actually atomic, a race could allow the limit
@@ -412,8 +413,56 @@ void test_bulk_future_outlives_executor()
 }    // the future of bulk_then_execute is destroyed here
 
 ///////////////////////////////////////////////////////////////////////////////
+struct reject_first_submission
+{
+    using execution_category = hpx::execution::parallel_execution_tag;
+    using executor_parameters_type =
+        hpx::execution::parallel_executor::executor_parameters_type;
+
+    template <typename F>
+    auto async_execute(F&& f)
+    {
+        if (reject_)
+        {
+            reject_ = false;
+            throw std::runtime_error("submission rejected");
+        }
+
+        // The base executor may copy the wrapper and keep the copy in a future.
+        auto copy = f;
+        return hpx::async(std::move(copy));
+    }
+
+    bool reject_ = true;
+};
+
+void test_rejected_submission()
+{
+    hpx::execution::experimental::limiting_executor<reject_first_submission>
+        exec(0, 1, false);
+
+    auto expect_runtime_error = [](auto&& f) {
+        try
+        {
+            f();
+            HPX_TEST(false);
+        }
+        catch (std::runtime_error const&)
+        {
+        }
+    };
+    expect_runtime_error([&] { (void) exec.async_execute([] {}); });
+    exec.wait_all();
+    HPX_TEST_EQ(exec.async_execute([] { return 42; }).get(), 42);
+    auto failed =
+        exec.async_execute([] { throw std::runtime_error("callable failed"); });
+    expect_runtime_error([&] { failed.get(); });
+    exec.wait_all();
+}
+
 int hpx_main()
 {
+    test_rejected_submission();
     test_limit();
     test_bulk();
     test_lower_threshold_zero();
