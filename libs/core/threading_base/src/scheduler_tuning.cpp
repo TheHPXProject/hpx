@@ -13,11 +13,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -150,11 +152,18 @@ namespace hpx::threads::policies {
             if (value.empty())
                 return default_value;
 
-            float number = 0.0f;
-            auto const [ptr, ec] = std::from_chars(
-                value.data(), value.data() + value.size(), number);
-            if (ec != std::errc() || ptr != value.data() + value.size() ||
-                !(number >= 0.0f) || !std::isfinite(number))
+            // std::from_chars for float is missing from libc++ before
+            // version 20, so parse with std::strtof. It skips leading white
+            // space and accepts a sign, which std::from_chars doesn't: allow
+            // only a digit or a decimal point first.
+            char* end = nullptr;
+            float const number =
+                (std::isdigit(static_cast<unsigned char>(value[0])) ||
+                    value[0] == '.') ?
+                std::strtof(value.c_str(), &end) :
+                -1.0f;
+            if (end != value.data() + value.size() || !(number >= 0.0f) ||
+                !std::isfinite(number))
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                     "adaptive_spin_tuner",
