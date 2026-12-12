@@ -378,7 +378,21 @@ namespace hpx::parallel::detail {
         }
     }
 
-    // The predicate to call the datapar kernels with (see above).
+    // Whether Pred is a util::invoke_projected whose projection is known to
+    // be an identity but isn't hpx::identity.
+    template <typename Pred>
+    inline constexpr bool datapar_identity_projected_v = false;
+
+    template <typename Pred, typename Proj>
+    inline constexpr bool
+        datapar_identity_projected_v<util::invoke_projected<Pred, Proj>> =
+            !std::is_same_v<std::decay_t<Proj>, hpx::identity> &&
+        hpx::traits::is_identity_projection_v<Proj>;
+
+    // The predicate to call the datapar kernels with (see above). A
+    // util::invoke_projected (adjacent_find) whose projection is known to be
+    // an identity calls hpx::identity instead (as datapar_zip_predicate
+    // checks it), so that the projection isn't called with packs.
     template <typename ZipIterator, typename Proj1 = hpx::identity,
         typename Proj2 = hpx::identity, typename Pred>
     constexpr decltype(auto) datapar_zip_predicate_of(Pred&& pred) noexcept
@@ -388,6 +402,12 @@ namespace hpx::parallel::detail {
                           std::decay_t<Proj2>>::is_equality)
         {
             return hpx::parallel::detail::equal_to{};
+        }
+        else if constexpr (datapar_identity_projected_v<std::decay_t<Pred>>)
+        {
+            return util::invoke_projected<
+                typename std::decay_t<Pred>::pred_type, hpx::identity>(
+                HPX_FORWARD(Pred, pred).pred_, hpx::identity{});
         }
         else
         {
