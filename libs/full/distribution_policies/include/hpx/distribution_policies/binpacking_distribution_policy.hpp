@@ -388,23 +388,21 @@ namespace hpx::components {
 
         friend class hpx::serialization::access;
 
-        template <typename Archive>
-        void serialize(Archive& ar, unsigned int)
+        void serialize(serialization::output_archive& ar, unsigned int) const
         {
             ar & counter_name_;
-            if constexpr (std::is_same_v<Archive, serialization::input_archive>)
-            {
-                std::vector<id_type> localities;
-                ar & localities;
-                localities_ = localities.empty() ?
-                    nullptr :
-                    std::make_shared<std::vector<id_type> const>(
-                        HPX_MOVE(localities));
-            }
-            else
-            {
-                ar& get_localities();
-            }
+            ar& get_localities();
+        }
+
+        void serialize(serialization::input_archive& ar, unsigned int)
+        {
+            std::vector<id_type> localities;
+            ar & counter_name_;
+            ar & localities;
+            localities_ = localities.empty() ?
+                nullptr :
+                std::make_shared<std::vector<id_type> const>(
+                    HPX_MOVE(localities));
         }
 
         std::shared_ptr<std::vector<id_type> const> localities_;
