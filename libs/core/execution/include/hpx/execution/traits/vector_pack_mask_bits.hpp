@@ -43,6 +43,7 @@ namespace hpx::parallel::traits {
 #if !defined(__CUDACC__)
 #include <hpx/execution/traits/detail/eve/vector_pack_mask_bits.hpp>
 #include <hpx/execution/traits/detail/simd/vector_pack_mask_bits.hpp>
+#include <hpx/execution/traits/detail/std_simd/vector_pack_mask_bits.hpp>
 #endif
 
 #endif
