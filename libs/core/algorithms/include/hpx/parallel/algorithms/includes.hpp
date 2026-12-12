@@ -311,9 +311,11 @@ namespace hpx::parallel {
                     -> intermediate_result_t {
                     Iter2 part_end = detail::next(part_begin, part_count);
 
-                    auto value = HPX_INVOKE(proj2, *part_begin);
                     if (first2 != part_begin && part_count > 1)
                     {
+                        auto&& element = *part_begin;
+                        auto&& value = HPX_INVOKE(
+                            proj2, HPX_FORWARD(decltype(element), element));
                         part_begin = detail::upper_bound(
                             part_begin, part_end, value, f, proj2, tok);
                         if (tok.was_cancelled())
@@ -327,9 +329,11 @@ namespace hpx::parallel {
                         // the chunk only consists of elements covered by the
                         // previous chunk; the run of equal elements that
                         // starts at the next chunk still has to be verified
-                        value = HPX_INVOKE(proj2, *part_begin);
                     }
 
+                    auto&& element = *part_begin;
+                    auto&& value = HPX_INVOKE(
+                        proj2, HPX_FORWARD(decltype(element), element));
                     Iter1 low = detail::lower_bound(
                         first1, last1, value, f, proj1, tok);
                     if (tok.was_cancelled())
@@ -347,7 +351,9 @@ namespace hpx::parallel {
                     Iter1 high = end1;
                     if (part_end != last2)
                     {
-                        auto&& value1 = HPX_INVOKE(proj2, *part_end);
+                        auto&& boundary = *part_end;
+                        auto&& value1 = HPX_INVOKE(
+                            proj2, HPX_FORWARD(decltype(boundary), boundary));
 
                         high = detail::upper_bound(
                             low, last1, value1, f, proj1, tok);
