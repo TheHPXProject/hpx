@@ -104,32 +104,33 @@ namespace hpx::parallel::execution {
         // hpx/execution/executors/execution.hpp only where it is not, and the
         // emulations ask this instead of whether the customization point is
         // invocable: that would include the fallback being instantiated, whose
-        // return type isn't deduced yet.
+        // return type isn't deduced yet. These are concepts so that the
+        // tag_invoke overloads are looked at only if there is no member
+        // function (a tag_invoke overload may call the customization point).
         HPX_CXX_CORE_EXPORT template <typename Executor, typename F,
             typename... Ts>
-        inline constexpr bool is_sync_execute_customized_v =
+        concept sync_execute_customized =
             has_sync_execute_member<Executor, F, Ts...> ||
             hpx::functional::is_tag_invocable_v<sync_execute_t, Executor&&, F&&,
                 Ts&&...>;
 
         HPX_CXX_CORE_EXPORT template <typename Executor, typename F,
             typename... Ts>
-        inline constexpr bool is_async_execute_customized_v =
+        concept async_execute_customized =
             has_async_execute_member<Executor, F, Ts...> ||
             hpx::functional::is_tag_invocable_v<async_execute_t, Executor&&,
                 F&&, Ts&&...>;
 
         HPX_CXX_CORE_EXPORT template <typename Executor, typename F,
             typename Future, typename... Ts>
-        inline constexpr bool is_then_execute_customized_v =
+        concept then_execute_customized =
             has_then_execute_member<Executor, F, Future, Ts...> ||
             hpx::functional::is_tag_invocable_v<then_execute_t, Executor&&, F&&,
                 Future&&, Ts&&...>;
 
         HPX_CXX_CORE_EXPORT template <typename Executor, typename F,
             typename... Ts>
-        inline constexpr bool is_post_customized_v =
-            has_post_member<Executor, F, Ts...> ||
+        concept post_customized = has_post_member<Executor, F, Ts...> ||
             hpx::functional::is_tag_invocable_v<post_t, Executor&&, F&&,
                 Ts&&...>;
 
@@ -137,14 +138,14 @@ namespace hpx::parallel::execution {
         // integral shapes into counting shapes first)
         HPX_CXX_CORE_EXPORT template <typename Executor, typename F,
             typename Shape, typename... Ts>
-        inline constexpr bool is_bulk_sync_execute_customized_v =
+        concept bulk_sync_execute_customized =
             has_bulk_sync_execute_member<Executor, F, Shape, Ts...> ||
             hpx::functional::is_tag_invocable_v<bulk_sync_execute_t, Executor&&,
                 F&&, Shape const&, Ts&&...>;
 
         HPX_CXX_CORE_EXPORT template <typename Executor, typename F,
             typename Shape, typename... Ts>
-        inline constexpr bool is_bulk_async_execute_customized_v =
+        concept bulk_async_execute_customized =
             has_bulk_async_execute_member<Executor, F, Shape, Ts...> ||
             hpx::traits::is_bulk_two_way_executor_v<std::decay_t<Executor>> ||
             hpx::functional::is_tag_invocable_v<bulk_async_execute_t,
@@ -152,7 +153,7 @@ namespace hpx::parallel::execution {
 
         HPX_CXX_CORE_EXPORT template <typename Executor, typename F,
             typename Shape, typename Future, typename... Ts>
-        inline constexpr bool is_bulk_then_execute_customized_v =
+        concept bulk_then_execute_customized =
             has_bulk_then_execute_member<Executor, F, Shape, Future, Ts...> ||
             hpx::functional::is_tag_invocable_v<bulk_then_execute_t, Executor&&,
                 F&&, Shape const&, Future&&, Ts&&...>;
@@ -213,8 +214,7 @@ namespace hpx::parallel::execution {
 
         // Fallback: use fn_helper
         template <executor_any Executor, typename F, typename... Ts>
-            requires(
-                !detail::is_sync_execute_customized_v<Executor, F, Ts...> &&
+            requires(!detail::sync_execute_customized<Executor, F, Ts...> &&
                 (std::invocable<F &&, Ts && ...> ||
                     hpx::traits::is_action_v<std::decay_t<F>>) )
         HPX_FORCEINLINE decltype(auto) operator()(
@@ -284,8 +284,7 @@ namespace hpx::parallel::execution {
 
         // Fallback: use fn_helper
         template <executor_any Executor, typename F, typename... Ts>
-            requires(
-                !detail::is_async_execute_customized_v<Executor, F, Ts...> &&
+            requires(!detail::async_execute_customized<Executor, F, Ts...> &&
                 (std::invocable<F &&, Ts && ...> ||
                     hpx::traits::is_action_v<std::decay_t<F>>) )
         HPX_FORCEINLINE decltype(auto) operator()(
@@ -354,8 +353,8 @@ namespace hpx::parallel::execution {
         // Fallback: use fn_helper
         template <executor_any Executor, typename F, typename Future,
             typename... Ts>
-            requires(!detail::is_then_execute_customized_v<Executor, F, Future,
-                         Ts...> &&
+            requires(
+                !detail::then_execute_customized<Executor, F, Future, Ts...> &&
                 std::invocable<F &&, Future &&, Ts && ...>)
         HPX_FORCEINLINE decltype(auto) operator()(
             Executor&& exec, F&& f, Future&& predecessor, Ts&&... ts) const
@@ -417,7 +416,7 @@ namespace hpx::parallel::execution {
 
         // Fallback: use fn_helper
         template <executor_any Executor, typename F, typename... Ts>
-            requires(!detail::is_post_customized_v<Executor, F, Ts...>)
+            requires(!detail::post_customized<Executor, F, Ts...>)
         HPX_FORCEINLINE decltype(auto) operator()(
             Executor&& exec, F&& f, Ts&&... ts) const
         {
@@ -502,7 +501,7 @@ namespace hpx::parallel::execution {
         template <executor_any Executor, typename F, typename Shape,
             typename... Ts>
             requires(!std::integral<Shape> &&
-                !detail::is_bulk_sync_execute_customized_v<Executor, F, Shape,
+                !detail::bulk_sync_execute_customized<Executor, F, Shape,
                     Ts...>)
         HPX_FORCEINLINE decltype(auto) operator()(
             Executor&& exec, F&& f, Shape const& shape, Ts&&... ts) const
@@ -615,7 +614,7 @@ namespace hpx::parallel::execution {
         template <executor_any Executor, typename F, typename Shape,
             typename... Ts>
             requires(!std::integral<Shape> &&
-                !detail::is_bulk_async_execute_customized_v<Executor, F, Shape,
+                !detail::bulk_async_execute_customized<Executor, F, Shape,
                     Ts...>)
         HPX_FORCEINLINE decltype(auto) operator()(
             Executor&& exec, F&& f, Shape const& shape, Ts&&... ts) const
@@ -715,7 +714,7 @@ namespace hpx::parallel::execution {
         template <executor_any Executor, typename F, typename Shape,
             typename Future, typename... Ts>
             requires(!std::integral<Shape> &&
-                !detail::is_bulk_then_execute_customized_v<Executor, F, Shape,
+                !detail::bulk_then_execute_customized<Executor, F, Shape,
                     Future, Ts...>)
         HPX_FORCEINLINE decltype(auto) operator()(Executor&& exec, F&& f,
             Shape const& shape, Future&& predecessor, Ts&&... ts) const
