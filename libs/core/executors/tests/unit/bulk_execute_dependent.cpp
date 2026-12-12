@@ -474,15 +474,21 @@ static_assert(requires(
 
 // An executor's operations are used only for the graph types they take: the
 // grid runs through the fallback.
+// (the test's own check: the member detection of the customization points
+// is in a detail namespace, not exported from the C++ modules)
+template <typename Executor, typename F, typename Graph>
+concept has_dependent_member =
+    requires(Executor&& exec, F&& f, Graph const& graph) {
+        std::forward<Executor>(exec).bulk_sync_execute_dependent(
+            std::forward<F>(f), graph);
+    };
+
 static_assert(
-    hpx::parallel::execution::detail::has_bulk_sync_execute_dependent_member<
-        dependent_executor const&, no_op, dependency_graph>);
+    has_dependent_member<dependent_executor const&, no_op, dependency_graph>);
 static_assert(
-    !hpx::parallel::execution::detail::has_bulk_sync_execute_dependent_member<
-        dependent_executor const&, no_op, grid_graph>);
-static_assert(
-    !hpx::parallel::execution::detail::has_bulk_sync_execute_dependent_member<
-        hpx::execution::parallel_executor const&, no_op, grid_graph>);
+    !has_dependent_member<dependent_executor const&, no_op, grid_graph>);
+static_assert(!has_dependent_member<hpx::execution::parallel_executor const&,
+    no_op, grid_graph>);
 
 // The customization points use the executor's own operations, also through
 // a wrapper.
