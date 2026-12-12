@@ -99,7 +99,7 @@ struct job_record
         finished[job].store(true, std::memory_order_release);
     }
 
-    void verify() const
+    void check_order() const
     {
         HPX_TEST(!order_broken);
         for (size_type j = 0; j != graph.jobs(); ++j)
@@ -125,7 +125,7 @@ void test_graph(Executor&& exec, dependency_graph const& g)
             exec,
             [&record](size_type job, int offset) { record.run(job, offset); },
             g, 42);
-        record.verify();
+        record.check_order();
     }
 
     {
@@ -135,7 +135,7 @@ void test_graph(Executor&& exec, dependency_graph const& g)
             [&record](size_type job, int offset) { record.run(job, offset); },
             g, 42);
         f.get();
-        record.verify();
+        record.check_order();
     }
 }
 
@@ -279,7 +279,7 @@ struct grid_record
         finished[job].store(true, std::memory_order_release);
     }
 
-    void verify() const
+    void check_order() const
     {
         HPX_TEST(!order_broken);
         for (std::size_t j = 0; j != std::size_t(graph.rows) * graph.columns;
@@ -311,7 +311,7 @@ void test_grid(Executor&& exec)
                 [&record](
                     size_type job, int offset) { record.run(job, offset); },
                 g, 42);
-            record.verify();
+            record.check_order();
         }
 
         {
@@ -322,7 +322,7 @@ void test_grid(Executor&& exec)
                     size_type job, int offset) { record.run(job, offset); },
                 g, 42);
             f.get();
-            record.verify();
+            record.check_order();
         }
     }
 
