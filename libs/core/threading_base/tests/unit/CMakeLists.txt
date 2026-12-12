@@ -12,6 +12,7 @@ set(tests
     set_thread_affinity
     set_thread_state_timed_self
     sized_function
+    stack_size_launch
     stack_sized_function
     suspension_timeout
     task_size_annotations

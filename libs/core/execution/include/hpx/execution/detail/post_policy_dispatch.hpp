@@ -95,10 +95,14 @@ namespace hpx::detail {
             hint.runs_as_child_mode(hpx::threads::thread_execution_hint::none);
             threads::detail::set_task_size(hint, f);
 
+            // the stack size of the function wins over the policy's
+            auto stacksize = policy.stacksize();
+            threads::detail::set_stack_size(stacksize, f);
+
             threads::thread_init_data data(
                 threads::make_thread_function_nullary(
                     HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...),
-                desc, policy.priority(), hint, policy.stacksize(),
+                desc, policy.priority(), hint, stacksize,
                 threads::thread_schedule_state::pending);
 
             threads::register_work(data, pool);
@@ -125,6 +129,10 @@ namespace hpx::detail {
             auto hint = policy.hint();
             threads::detail::set_task_size(hint, f);
 
+            // the stack size of the function wins over the policy's
+            auto stacksize = policy.stacksize();
+            threads::detail::set_stack_size(stacksize, f);
+
             threads::thread_init_data data(
                 threads::make_thread_function_nullary(
                     HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...),
@@ -134,7 +142,7 @@ namespace hpx::detail {
                     hint.placement_mode(),
                     hpx::threads::thread_execution_hint::none,
                     hint.sharing_mode(), hint.task_size()),
-                policy.stacksize(),
+                stacksize,
                 threads::thread_schedule_state::pending_do_not_schedule, true);
 
             threads::thread_id_ref_type const tid =

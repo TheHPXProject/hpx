@@ -169,12 +169,16 @@ namespace hpx {
         threads::thread_schedule_hint hint;
         threads::detail::set_task_size(hint, func);
 
+        // and its stack size, but the thread runs the thread exit callbacks
+        // after func, which may suspend, so it needs a stack in any case
+        auto stacksize = threads::thread_stacksize::default_;
+        threads::detail::set_stack_size_keep_stack(stacksize, func);
+
         threads::thread_init_data data(
             util::one_shot(
                 hpx::bind(&thread::thread_function_nullary, HPX_MOVE(func))),
             "thread::thread_function_nullary",
-            threads::thread_priority::default_, hint,
-            threads::thread_stacksize::default_,
+            threads::thread_priority::default_, hint, stacksize,
             threads::thread_schedule_state::pending, true);
 
         // create the new thread, note that id_ is guaranteed to be valid before
