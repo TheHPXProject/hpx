@@ -521,10 +521,15 @@ namespace hpx::execution::experimental {
         {
             if constexpr (!Shared)
             {
-                if (!shared_data_.get() &&
-                    threads::get_self_id_data() != nullptr)
+                // Another thread may have published the data without having
+                // started the worker threads yet.
+                if (threads::get_self_id_data() != nullptr)
                 {
-                    (void) data();
+                    if (auto const* const data_ptr = shared_data_.get();
+                        data_ptr == nullptr || !data_ptr->started())
+                    {
+                        (void) data();
+                    }
                 }
             }
             return shared_data_.shared();
