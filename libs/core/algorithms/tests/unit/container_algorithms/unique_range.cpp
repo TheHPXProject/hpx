@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <numeric>
@@ -341,8 +342,33 @@ void test_unique()
     test_unique<user_defined_type>();
 }
 
+void test_unique_projection_count()
+{
+    auto check = [](std::vector<int> values, std::size_t expected) {
+        std::size_t calls = 0;
+        auto project = [&calls](int value) {
+            ++calls;
+            return value;
+        };
+
+        auto tail = hpx::ranges::unique(
+            values.begin(), values.end(), std::equal_to<>{}, project);
+        HPX_TEST_EQ(
+            static_cast<std::size_t>(tail.begin() - values.begin()), expected);
+        auto const comparisons = values.empty() ? 0 : values.size() - 1;
+        HPX_TEST_LTE(calls, 2 * comparisons);
+    };
+
+    check({}, 0);
+    check({1}, 1);
+    check({1, 2, 3, 4}, 4);
+    check({1, 1, 1, 1}, 1);
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
+    test_unique_projection_count();
+
     unsigned int seed = (unsigned int) std::time(nullptr);
     if (vm.count("seed"))
         seed = vm["seed"].as<unsigned int>();

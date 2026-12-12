@@ -36,21 +36,16 @@ namespace hpx::parallel::detail {
             if (first == last)
                 return first;
 
-            using projected_type = std::decay_t<std::invoke_result_t<Proj,
-                typename std::iterator_traits<FwdIter>::reference>>;
-
             FwdIter result = first;
-            projected_type result_projected = HPX_INVOKE(proj, *result);
             while (++first != last)
             {
-                if (!HPX_INVOKE(
-                        pred, result_projected, HPX_INVOKE(proj, *first)))
+                if (!HPX_INVOKE(pred, HPX_INVOKE(proj, *result),
+                        HPX_INVOKE(proj, *first)))
                 {
                     if (++result != first)
                     {
                         *result = std::ranges::iter_move(first);
                     }
-                    result_projected = HPX_INVOKE(proj, *result);
                 }
             }
             return ++result;
