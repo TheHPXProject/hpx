@@ -733,10 +733,19 @@ namespace hpx::parallel::execution::detail {
         // the nodes in level order, the start of each level among them (a
         // graph of one level needs no order), and the owners of the nodes,
         // which go to the buffer once it exists
-        std::vector<std::uint32_t> scratch(std::size_t(nodes) +
-                (levels > 1 ? std::size_t(nodes) + 2 * std::size_t(levels) + 1 :
-                              0),
-            0);
+        // (counted in std::uint64_t: the sum may not fit a 32-bit size_t)
+        std::uint64_t const scratch_size = std::uint64_t(nodes) +
+            (levels > 1 ? std::uint64_t(nodes) + 2 * std::uint64_t(levels) + 1 :
+                          0);
+        if (scratch_size >
+            (std::numeric_limits<std::size_t>::max)() / sizeof(std::uint32_t))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "dependent_jobs_layout::lay_out",
+                "the graph is too large for the layout");
+        }
+        std::vector<std::uint32_t> scratch(
+            static_cast<std::size_t>(scratch_size), 0);
         std::uint32_t* const owners = scratch.data();
         std::uint32_t* order = nullptr;
         std::uint32_t* level_start = nullptr;
