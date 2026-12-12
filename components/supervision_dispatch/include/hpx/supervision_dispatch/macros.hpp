@@ -45,11 +45,21 @@
     HPX_REGISTER_FENCED_ACTION_DECLARATION_2(action, action)                   \
     /**/
 
+#if defined(HPX_COMPUTE_DEVICE_CODE)
+#define HPX_REGISTER_FENCED_ACTION_DECLARATION_2(action, actionname) /**/
+#elif defined(HPX_HAVE_CXX26_REFLECTION)
+#define HPX_REGISTER_FENCED_ACTION_DECLARATION_2(action, actionname)           \
+    static_assert(false,                                                       \
+        "HPX_REGISTER_FENCED_ACTION_DECLARATION is not supported with "        \
+        "HPX_WITH_CXX26_REFLECTION=ON yet.");                                  \
+    /**/
+#else
 #define HPX_REGISTER_FENCED_ACTION_DECLARATION_2(action, actionname)           \
     HPX_REGISTER_ACTION_DECLARATION(                                           \
         ::hpx::supervision::make_fenced_action_t<action>,                      \
         HPX_PP_CAT(fenced_, actionname))                                       \
     /**/
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \def HPX_REGISTER_FENCED_ACTION(...)
@@ -75,10 +85,20 @@
     HPX_REGISTER_FENCED_ACTION_2(action, action)                               \
     /**/
 
+#if defined(HPX_COMPUTE_DEVICE_CODE)
+#define HPX_REGISTER_FENCED_ACTION_2(action, actionname) /**/
+#elif defined(HPX_HAVE_CXX26_REFLECTION)
+#define HPX_REGISTER_FENCED_ACTION_2(action, actionname)                       \
+    static_assert(false,                                                       \
+        "HPX_REGISTER_FENCED_ACTION is not supported with "                    \
+        "HPX_WITH_CXX26_REFLECTION=ON yet.");                                  \
+    /**/
+#else
 #define HPX_REGISTER_FENCED_ACTION_2(action, actionname)                       \
     HPX_REGISTER_ACTION(::hpx::supervision::make_fenced_action_t<action>,      \
         HPX_PP_CAT(fenced_, actionname))                                       \
     /**/
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \def HPX_REGISTER_ACTION_AND_FENCED_DECLARATION(...)

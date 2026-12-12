@@ -73,3 +73,21 @@ foreach(test ${tests})
     )
   endif()
 endforeach()
+
+add_hpx_executable(
+  fenced_receiver_worker_test INTERNAL_FLAGS
+  SOURCES fenced_receiver_worker.cpp
+  EXCLUDE_FROM_ALL
+  HPX_PREFIX ${HPX_BUILD_PREFIX}
+  COMPONENT_DEPENDENCIES supervision_dispatch
+  FOLDER "Tests/Unit/Components/Supervision"
+)
+
+add_hpx_executable(
+  fenced_receiver_coordinator_test INTERNAL_FLAGS
+  SOURCES fenced_receiver_coordinator.cpp
+  EXCLUDE_FROM_ALL
+  HPX_PREFIX ${HPX_BUILD_PREFIX}
+  COMPONENT_DEPENDENCIES supervision_dispatch
+  FOLDER "Tests/Unit/Components/Supervision"
+)
