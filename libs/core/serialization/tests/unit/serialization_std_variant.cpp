@@ -8,6 +8,7 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <cstddef>
 #include <string>
 #include <variant>
 #include <vector>
@@ -46,6 +47,22 @@ struct A
         ar & t_;
     }
 };
+
+template <std::size_t Index, typename Variant>
+void test_repeated_alternative(int value)
+{
+    std::vector<char> buffer;
+    hpx::serialization::output_archive output(buffer);
+    Variant const original(std::in_place_index<Index>, value);
+    output << original;
+
+    hpx::serialization::input_archive input(buffer);
+    Variant received;
+    input >> received;
+    HPX_TEST_EQ(received.index(), Index);
+    if (auto const* stored = std::get_if<Index>(&received))
+        HPX_TEST_EQ(*stored, value);
+}
 
 int main()
 {
@@ -109,5 +126,8 @@ int main()
     }
     HPX_TEST(caught_exception);
 
+    test_repeated_alternative<0, std::variant<int, int>>(17);
+    test_repeated_alternative<1, std::variant<int, int>>(42);
+    test_repeated_alternative<2, std::variant<int, std::string, int>>(99);
     return hpx::util::report_errors();
 }
