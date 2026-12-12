@@ -18,6 +18,7 @@
 #include <iostream>
 #include <list>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -261,6 +262,25 @@ void partial_sort_range_test()
     test_partial_sort_range<std::forward_iterator_tag>();
 }
 
+void test_partial_sort_copy_single_pass()
+{
+    auto test = [](char const* input, std::vector<int> output,
+                    std::vector<int> const& expected, std::ptrdiff_t size) {
+        std::istringstream stream(input);
+        auto const result =
+            hpx::ranges::partial_sort_copy(std::istream_iterator<int>(stream),
+                std::default_sentinel, output.begin(), output.end());
+        HPX_TEST(result.in == std::default_sentinel);
+        HPX_TEST_EQ(result.out - output.begin(), size);
+        HPX_TEST(output == expected);
+    };
+
+    test("3 1 2", {-1, -1}, {1, 2}, 2);
+    test("", {-1, -1}, {-1, -1}, 0);
+    test("3 1 2", {}, {}, 0);
+    test("3 1 2", {-1, -1, -1, -1}, {1, 2, 3, -1}, 3);
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count("seed"))
@@ -270,6 +290,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     gen.seed(seed);
 
     partial_sort_range_test();
+    test_partial_sort_copy_single_pass();
 
     return hpx::local::finalize();
 }
