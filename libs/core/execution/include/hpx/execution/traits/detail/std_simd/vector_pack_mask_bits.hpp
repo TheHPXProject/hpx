@@ -12,10 +12,12 @@
 
 #include <hpx/execution/traits/detail/std_simd/vector_pack_simd.hpp>
 
-#include <bitset>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <bitset>
 #include <type_traits>
+#endif
 
 namespace hpx::parallel::traits {
 

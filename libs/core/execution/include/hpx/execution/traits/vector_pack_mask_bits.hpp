@@ -15,8 +15,10 @@
 
 #include <hpx/config.hpp>
 
-#include <concepts>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::traits {
