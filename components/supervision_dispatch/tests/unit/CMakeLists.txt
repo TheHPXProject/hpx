@@ -70,3 +70,48 @@ foreach(test ${tests})
     )
   endif()
 endforeach()
+
+if(NOT HPX_WITH_CXX26_REFLECTION)
+  add_hpx_executable(
+    register_fenced_action_test INTERNAL_FLAGS
+    SOURCES register_fenced_action.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    COMPONENT_DEPENDENCIES supervision_dispatch
+    FOLDER "Tests/Unit/Components/Supervision"
+  )
+
+  add_hpx_unit_test(
+    "components.supervision_dispatch" register_fenced_action LOCALITIES 2
+  )
+
+  add_hpx_executable(
+    fenced_receiver_worker_test INTERNAL_FLAGS
+    SOURCES fenced_receiver_worker.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    COMPONENT_DEPENDENCIES supervision_dispatch
+    FOLDER "Tests/Unit/Components/Supervision"
+  )
+
+  add_hpx_executable(
+    fenced_receiver_coordinator_test INTERNAL_FLAGS
+    SOURCES fenced_receiver_coordinator.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    COMPONENT_DEPENDENCIES supervision_dispatch
+    FOLDER "Tests/Unit/Components/Supervision"
+  )
+
+  add_test(
+    NAME tests.unit.components.supervision_dispatch.fenced_receiver
+    COMMAND
+      bash -c
+      "$<TARGET_FILE:fenced_receiver_coordinator_test> --hpx:localities=2 --hpx:hpx=127.0.0.1:7930 --hpx:agas=127.0.0.1:7930 & coord_pid=$!; sleep 0.5; $<TARGET_FILE:fenced_receiver_worker_test> --hpx:localities=2 --hpx:worker --hpx:hpx=127.0.0.1:7931 --hpx:agas=127.0.0.1:7930; worker_rc=$?; wait $coord_pid; coord_rc=$?; test $coord_rc -eq 0 -a $worker_rc -eq 0"
+  )
+
+  add_dependencies(
+    tests.unit.components.supervision_dispatch fenced_receiver_worker_test
+    fenced_receiver_coordinator_test
+  )
+endif()
