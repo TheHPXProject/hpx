@@ -343,6 +343,16 @@ namespace hpx::parallel {
                 ExPolicy&& policy, InIter1 first, Sent1 last, FwdIter2 dest,
                 Sent2 last_d)
             {
+                // Only precompute the count for multipass, sized ranges.
+                if constexpr (!std::forward_iterator<InIter1> ||
+                    !std::sized_sentinel_for<Sent1, InIter1> ||
+                    !std::sized_sentinel_for<Sent2, FwdIter2>)
+                {
+                    auto result = std::ranges::uninitialized_copy(
+                        first, last, dest, last_d);
+                    return {HPX_MOVE(result.in), HPX_MOVE(result.out)};
+                }
+
                 std::size_t const dist1 = detail::distance(first, last);
                 std::size_t const dist2 = detail::distance(dest, last_d);
                 std::size_t dist = dist1 <= dist2 ? dist1 : dist2;

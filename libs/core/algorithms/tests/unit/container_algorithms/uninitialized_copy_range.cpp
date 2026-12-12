@@ -20,6 +20,7 @@
 
 #include <hpx/iterator_support/tests/iter_sent.hpp>
 #include "test_utils.hpp"
+#include "uninitialized_bounded_single_pass.hpp"
 
 ////////////////////////////////////////////////////////////////////////////
 template <typename IteratorTag>
@@ -465,6 +466,8 @@ void uninitialized_copy_bad_alloc_test()
 
 int hpx_main(hpx::program_options::variables_map& vm)
 {
+    test::uninitialized_bounded_single_pass(hpx::ranges::uninitialized_copy);
+
     unsigned int seed = (unsigned int) std::time(nullptr);
     if (vm.count("seed"))
         seed = vm["seed"].as<unsigned int>();
