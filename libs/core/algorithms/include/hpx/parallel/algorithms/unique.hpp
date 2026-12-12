@@ -1044,12 +1044,17 @@ namespace hpx::parallel {
                         sequential_unique_copy<policy_type>(
                             part_begin, part_size, part_dest, pred, proj);
                     }
-                    else if (part_begin != first)
+                    else
                     {
-                        flags.copy(part_begin, part_size,
-                            static_cast<std::size_t>(
-                                std::distance(first, part_begin)),
-                            part_dest);
+                        HPX_UNUSED(pred);
+                        HPX_UNUSED(proj);
+                        if (part_begin != first)
+                        {
+                            flags.copy(part_begin, part_size,
+                                static_cast<std::size_t>(
+                                    std::distance(first, part_begin)),
+                                part_dest);
+                        }
                     }
                 };
 
