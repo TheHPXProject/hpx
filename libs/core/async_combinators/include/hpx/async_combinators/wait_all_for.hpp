@@ -557,7 +557,7 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 
 #include <array>
-#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <type_traits>
 #include <vector>
@@ -574,6 +574,16 @@ namespace hpx {
     namespace detail {
 
         ///////////////////////////////////////////////////////////////////////
+        template <typename State>
+        hpx::future_status wait_for_state(
+            State& state, std::chrono::steady_clock::time_point const& deadline)
+        {
+            // Bypass task_base::wait_until, which can run the callable inline.
+            using readiness_base = hpx::lcos::detail::future_data_base<
+                hpx::traits::detail::future_data_void>;
+            return state.readiness_base::wait_until(deadline);
+        }
+
         template <typename Tuple>
         struct wait_all_for_frame
           : wait_all_frame<Tuple, wait_all_for_frame<Tuple>>
@@ -596,49 +606,24 @@ namespace hpx {
             wait_all_for_frame& operator=(wait_all_for_frame const&) = delete;
             wait_all_for_frame& operator=(wait_all_for_frame&&) = delete;
 
-            // Same as wait_all(), except that the final suspend is bounded by a
-            // given timeout instead of waiting indefinitely. Note that the
-            // individual input futures are only ever inspected/attached-to,
-            // never moved-from, so they remain valid (and can be queried with
-            // is_ready()) whether the combined wait finishes because all them
-            // became ready or because the timeout elapsed first.
             hpx::future_status wait_all_for(
                 hpx::chrono::steady_duration const& timeout)
             {
-                // Every fresh invocation of wait_all_for() must reset the flag.
-                continue_waiting_.store(true, std::memory_order_release);
-
+                deadline_ = timeout.from_now();
                 this->base_type::template do_await<0>();
-
-                // If there are still futures which are not ready, suspend and wait,
-                // but no longer than the given timeout. Note that this does not
-                // cancel/abandon the still outstanding futures; they simply
-                // continue to be resolved in the background and can still be
-                // queried by the caller after this function returns.
-                if (!this->is_ready(std::memory_order_relaxed))
-                {
-                    hpx::future_status const status =
-                        this->wait_until(timeout.from_now());
-                    if (status == hpx::future_status::timeout)
-                    {
-                        // this will prevent pending continuations from
-                        // continuing through the sequence of futures
-                        continue_waiting_.store(
-                            false, std::memory_order_release);
-                    }
-                    return status;
-                }
-
-                return hpx::future_status::ready;
+                return status_;
             }
 
-            bool continue_waiting() const noexcept
+            template <typename State>
+            bool prepare_state(State& state)
             {
-                return continue_waiting_.load(std::memory_order_acquire);
+                status_ = hpx::detail::wait_for_state(state, deadline_);
+                return status_ == hpx::future_status::ready;
             }
 
         private:
-            std::atomic<bool> continue_waiting_{true};
+            std::chrono::steady_clock::time_point deadline_;
+            hpx::future_status status_ = hpx::future_status::ready;
         };
     }    // namespace detail
 
@@ -851,7 +836,10 @@ namespace hpx {
             hpx::chrono::steady_duration const& timeout,
             hpx::future<T> const& f) const
         {
-            auto status = f.wait_for(timeout);
+            auto const& state = hpx::traits::detail::get_shared_state(f);
+            auto status = state ?
+                hpx::detail::wait_for_state(*state, timeout.from_now()) :
+                f.wait_for(timeout);
             return {
                 .status = status, .has_exceptional_results = f.has_exception()};
         }
@@ -861,7 +849,10 @@ namespace hpx {
             hpx::chrono::steady_duration const& timeout,
             hpx::shared_future<T> const& f) const
         {
-            auto status = f.wait_for(timeout);
+            auto const& state = hpx::traits::detail::get_shared_state(f);
+            auto status = state ?
+                hpx::detail::wait_for_state(*state, timeout.from_now()) :
+                f.wait_for(timeout);
             return {
                 .status = status, .has_exceptional_results = f.has_exception()};
         }
