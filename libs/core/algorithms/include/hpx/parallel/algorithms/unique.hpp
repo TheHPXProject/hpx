@@ -300,10 +300,12 @@ namespace hpx {
 #include <hpx/algorithms/traits/projected.hpp>
 #include <hpx/modules/concepts.hpp>
 #include <hpx/modules/execution.hpp>
+#include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/modules/timing.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
@@ -317,11 +319,12 @@ namespace hpx {
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 #include <hpx/parallel/util/scan_partitioner.hpp>
-#include <hpx/parallel/util/zip_iterator.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ratio>
@@ -353,12 +356,44 @@ namespace hpx::parallel {
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
             }
 
+            // The parallel unique runs the sequential unique on each part of
+            // the range: a part keeps its first element where it is and
+            // moves the elements it keeps after it, comparing the first of
+            // them with the first element of the part instead of the last
+            // element the previous part keeps (which isn't known yet). The
+            // parts don't write an element of another part, and they don't
+            // move their first element. Then the elements kept by the parts
+            // are moved after those of the previous parts, the first element
+            // of a part only if it differs from the last element kept before
+            // it. For a predicate that is an equivalence relation, as unique
+            // requires, this keeps the same elements as the sequential
+            // unique.
             template <typename ExPolicy, typename FwdIter, typename Sent,
                 typename Pred, typename Proj>
             static decltype(auto) parallel(ExPolicy&& policy, FwdIter first,
                 Sent last, Pred&& pred, Proj&& proj)
             {
-                using zip_iterator = hpx::util::zip_iterator<FwdIter, bool*>;
+                if constexpr (std::random_access_iterator<FwdIter> &&
+                    std::indirectly_swappable<FwdIter>)
+                {
+                    return parallel_moves(HPX_FORWARD(ExPolicy, policy), first,
+                        last, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
+                }
+                else
+                {
+                    return sequential_moves(HPX_FORWARD(ExPolicy, policy),
+                        first, last, HPX_FORWARD(Pred, pred),
+                        HPX_FORWARD(Proj, proj));
+                }
+            }
+
+            // Forward iterators: the last step moves the kept elements of
+            // the parts one part after the other.
+            template <typename ExPolicy, typename FwdIter, typename Sent,
+                typename Pred, typename Proj>
+            static decltype(auto) sequential_moves(ExPolicy&& policy,
+                FwdIter first, Sent last, Pred&& pred, Proj&& proj)
+            {
                 using algorithm_result =
                     util::detail::algorithm_result<ExPolicy, FwdIter>;
                 using difference_type =
@@ -366,7 +401,7 @@ namespace hpx::parallel {
                 constexpr bool has_scheduler_executor =
                     hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
 
-                difference_type count = detail::distance(first, last);
+                difference_type const count = detail::distance(first, last);
 
                 if constexpr (!has_scheduler_executor)
                 {
@@ -377,80 +412,493 @@ namespace hpx::parallel {
                     }
                 }
 
-                std::shared_ptr<bool[]> flags(new bool[count]);
+                // the first element of a part and the end of the elements it
+                // keeps
+                using part_result = std::pair<FwdIter, FwdIter>;
 
-                flags[0] = false;
-
-                using hpx::get;
-
-#if defined(HPX_HAVE_DATAPAR)
-                using policy_type =
-                    decltype(hpx::execution::experimental::to_non_simd(
-                        std::declval<ExPolicy>()));
-#else
-                using policy_type = std::decay_t<ExPolicy>;
-#endif
-
-                auto f1 = [pred = HPX_FORWARD(Pred, pred),
-                              proj = HPX_FORWARD(Proj, proj)](
-                              zip_iterator part_begin,
-                              std::size_t part_size) -> void {
-                    sequential_unique<policy_type>(
-                        part_begin, part_size, pred, proj);
+                // an iteration has the size of the comparison of two
+                // elements (see unique_copy)
+                auto const size = task_size_of_iteration_with<void,
+                    std::ratio<4>, task_size_argument_t<FwdIter, Proj>,
+                    task_size_argument_t<FwdIter, Proj>>(pred, first);
+                auto f1 = [pred, proj](FwdIter part_begin,
+                              std::size_t part_size) mutable -> part_result {
+                    FwdIter part_end = std::next(part_begin, part_size);
+                    return {part_begin,
+                        sequential_unique<std::decay_t<ExPolicy>>(
+                            part_begin, part_end, pred, proj)};
                 };
 
-                auto f2 = [flags, first, count](auto&&...) mutable -> FwdIter {
-                    auto part_begin = zip_iterator(first, flags.get());
-                    auto dest = first;
-                    auto part_size = count;
-
-#if defined(HPX_HAVE_DATAPAR)
-                    using execution_policy_type =
-                        decltype(hpx::execution::experimental::to_non_simd(
-                            std::declval<ExPolicy>()));
-#else
-                    using execution_policy_type = std::decay_t<ExPolicy>;
-#endif
-                    if (dest == get<0>(part_begin.get_iterator_tuple()))
+                auto f2 = [first, pred = HPX_FORWARD(Pred, pred),
+                              proj = HPX_FORWARD(Proj, proj)](
+                              auto&& parts) mutable -> FwdIter {
+                    auto part = std::begin(parts);
+                    auto const parts_end = std::end(parts);
+                    if (part == parts_end)
                     {
-                        // Self-assignment must be detected.
-                        util::const_loop_n<execution_policy_type>(
-                            part_begin, part_size, [&dest](zip_iterator it) {
-                                if (!get<1>(*it))
-                                {
-                                    if (dest != get<0>(it.get_iterator_tuple()))
-                                        *dest++ = std::ranges::iter_move(
-                                            get<0>(it.get_iterator_tuple()));
-                                    else
-                                        ++dest;
-                                }
-                            });
-                    }
-                    else
-                    {
-                        // Self-assignment can't be performed.
-                        util::const_loop_n<execution_policy_type>(
-                            part_begin, part_size, [&dest](zip_iterator it) {
-                                if (!get<1>(*it))
-                                    *dest++ = std::ranges::iter_move(
-                                        get<0>(it.get_iterator_tuple()));
-                            });
+                        // (an empty range, see has_scheduler_executor)
+                        return first;
                     }
 
+                    // the elements of the first part stay where they are
+                    // (the iterators are deduced from the parts, so that
+                    // the comparisons below depend on them: GCC 14 rejects
+                    // a call of a captured function that doesn't)
+                    auto last_kept = std::next(part->first,
+                        std::distance(part->first, part->second) - 1);
+                    auto dest = part->second;
+
+                    while (++part != parts_end)
+                    {
+                        auto it = part->first;
+                        if (HPX_INVOKE(pred, HPX_INVOKE(proj, *last_kept),
+                                HPX_INVOKE(proj, *it)))
+                        {
+                            // the first element of the part repeats the
+                            // last element kept before it
+                            ++it;
+                        }
+
+                        for (/**/; it != part->second; ++it)
+                        {
+                            if (dest != it)
+                            {
+                                *dest = std::ranges::iter_move(it);
+                            }
+                            last_kept = dest;
+                            ++dest;
+                        }
+                    }
                     return dest;
                 };
 
-                if constexpr (has_scheduler_executor)
+                return util::partitioner<ExPolicy, FwdIter, part_result>::call(
+                    HPX_FORWARD(ExPolicy, policy), first, count,
+                    hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
+                    hpx::unwrapping(HPX_MOVE(f2)));
+            }
+
+            // Random access iterators: the kept elements move in parallel
+            // too, in place.
+            //
+            // After the sequential unique of the parts, run t (the elements
+            // part t keeps, without its first one if that repeats the last
+            // element kept before it) has m_t elements, starting at S_t. They
+            // go to D_t, the number of elements kept before them. The
+            // territory of run t is [E_(t-1), E_t), E_t = S_t + m_t: the
+            // elements dropped between the runs t-1 and t, then the run. The
+            // destination of the run starts E_(t-1) - D_t elements before its
+            // territory: its first f_t = min(E_(t-1) - D_t, m_t) elements
+            // (its front) go to the territories before it, the others (its
+            // rest) to the start of its own territory.
+            //
+            // Step 1 rotates each territory so that the rest is at its start,
+            // followed by the front (with reversals, all territories in
+            // parallel). Step 2 moves the fronts to their destinations, at the
+            // ends of the territories before them: a front overwrites the
+            // fronts there, so it moves when they have moved (the fronts are
+            // the nodes of a dependency graph, see
+            // bulk_sync_execute_dependent), or the fronts move one after the
+            // other if that's faster: with few dropped elements, where each
+            // front has the few elements dropped before it, or with long
+            // chains of fronts that wait for each other.
+            template <typename ExPolicy, typename FwdIter, typename Sent,
+                typename Pred, typename Proj>
+            static decltype(auto) parallel_moves(ExPolicy&& policy,
+                FwdIter first, Sent last, Pred&& pred, Proj&& proj)
+            {
+                using algorithm_result =
+                    util::detail::algorithm_result<ExPolicy, FwdIter>;
+                using difference_type = std::iter_difference_t<FwdIter>;
+                using value_type = std::iter_value_t<FwdIter>;
+                constexpr bool has_scheduler_executor =
+                    hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
+
+                auto const count =
+                    static_cast<std::size_t>(detail::distance(first, last));
+
+                if constexpr (!has_scheduler_executor)
                 {
-                    // underflow prevention
-                    if (count == 0)
-                        ++count;
+                    if (count < 2)
+                    {
+                        std::advance(first, count);
+                        return algorithm_result::get(HPX_MOVE(first));
+                    }
                 }
 
-                return util::partitioner<ExPolicy, FwdIter, void>::call(
-                    HPX_FORWARD(ExPolicy, policy),
-                    zip_iterator(first, flags.get()), count - 1, HPX_MOVE(f1),
-                    HPX_MOVE(f2));
+                // the first element of a part and the end of the elements it
+                // keeps
+                using part_result = std::pair<FwdIter, FwdIter>;
+
+                // an iteration has the size of the comparison of two
+                // elements (see unique_copy)
+                auto const size = task_size_of_iteration_with<void,
+                    std::ratio<4>, task_size_argument_t<FwdIter, Proj>,
+                    task_size_argument_t<FwdIter, Proj>>(pred, first);
+                auto f1 = [pred, proj](FwdIter part_begin,
+                              std::size_t part_size) mutable -> part_result {
+                    FwdIter part_end = std::next(
+                        part_begin, static_cast<difference_type>(part_size));
+                    return {part_begin,
+                        sequential_unique<std::decay_t<ExPolicy>>(
+                            part_begin, part_end, pred, proj)};
+                };
+
+                auto f2 = [params = policy.parameters(),
+                              exec = policy.executor(), first, count,
+                              pred = HPX_FORWARD(Pred, pred),
+                              proj = HPX_FORWARD(Proj, proj)](
+                              auto&& parts) mutable -> FwdIter {
+                    if (std::empty(parts))
+                    {
+                        // (an empty range, see has_scheduler_executor)
+                        return first;
+                    }
+
+                    auto at = [first](std::size_t pos) {
+                        return std::next(
+                            first, static_cast<difference_type>(pos));
+                    };
+
+                    struct run_data
+                    {
+                        std::size_t source = 0;    // S_t
+                        std::size_t size = 0;      // m_t
+                        std::size_t dest = 0;      // D_t
+                        std::size_t front = 0;     // f_t
+                        // where step 1 leaves the front
+                        std::size_t front_at = 0;
+                        // the node of the front in the graph of step 2
+                        std::uint32_t node = 0;
+                    };
+
+                    // step 0: the runs (the elements kept before a run are
+                    // still where the parts left them)
+                    std::vector<run_data> runs;
+                    runs.reserve(std::size(parts));
+                    std::size_t kept = 0;
+                    std::size_t last_kept = static_cast<std::size_t>(-1);
+                    for (auto const& part : parts)
+                    {
+                        auto const part_begin = static_cast<std::size_t>(
+                            std::distance(first, part.first));
+                        auto const part_kept = static_cast<std::size_t>(
+                            std::distance(part.first, part.second));
+
+                        std::size_t skip = 0;
+                        if (last_kept != static_cast<std::size_t>(-1) &&
+                            part_kept != 0 &&
+                            HPX_INVOKE(pred, HPX_INVOKE(proj, *at(last_kept)),
+                                HPX_INVOKE(proj, *part.first)))
+                        {
+                            skip = 1;
+                        }
+
+                        run_data& run = runs.emplace_back();
+                        run.source = part_begin + skip;
+                        run.size = part_kept - skip;
+                        run.dest = kept;
+                        kept += run.size;
+                        if (run.size != 0)
+                        {
+                            last_kept = run.source + run.size - 1;
+                        }
+                    }
+
+                    // the jobs of a step: move the elements [a, a + n) to
+                    // b, or reverse [a, a + n) (swap the elements i and
+                    // n - 1 - i for i in [b, c))
+                    struct job
+                    {
+                        bool reverse = false;
+                        std::size_t a = 0;
+                        std::size_t n = 0;
+                        std::size_t b = 0;
+                        std::size_t c = 0;
+                    };
+
+                    std::size_t const cores =
+                        hpx::execution::experimental::processing_units_count(
+                            params, exec, hpx::chrono::null_duration, count);
+
+                    // a job takes at least 16 KiB of elements, and there are
+                    // about 4 jobs per core for the elements of a step
+                    constexpr std::size_t min_job =
+                        (std::max) (static_cast<std::size_t>(
+                                        16384 / sizeof(value_type)),
+                            static_cast<std::size_t>(1));
+                    auto job_size = [&](std::size_t elements) {
+                        return (std::max) (min_job, elements / (4 * cores) + 1);
+                    };
+
+                    auto add_moves = [](std::vector<job>& jobs, std::size_t a,
+                                         std::size_t n, std::size_t b,
+                                         std::size_t chunk) {
+                        for (std::size_t i = 0; i < n; i += chunk)
+                        {
+                            std::size_t const len = (std::min) (chunk, n - i);
+                            jobs.push_back(job{false, a + i, len, b + i, 0});
+                        }
+                    };
+                    auto add_reverse = [](std::vector<job>& jobs, std::size_t a,
+                                           std::size_t n, std::size_t chunk) {
+                        // (chunk counts elements, a pair has two)
+                        std::size_t const pairs = n / 2;
+                        std::size_t const pair_chunk = chunk / 2 + 1;
+                        for (std::size_t i = 0; i < pairs; i += pair_chunk)
+                        {
+                            jobs.push_back(job{true, a, n, i,
+                                (std::min) (pairs, i + pair_chunk)});
+                        }
+                    };
+
+                    auto run_job = [at](job const& j) {
+                        if (j.reverse)
+                        {
+                            FwdIter const begin = at(j.a);
+                            FwdIter const end = at(j.a + j.n);
+                            std::swap_ranges(
+                                std::next(
+                                    begin, static_cast<difference_type>(j.b)),
+                                std::next(
+                                    begin, static_cast<difference_type>(j.c)),
+                                std::make_reverse_iterator(std::prev(
+                                    end, static_cast<difference_type>(j.b))));
+                        }
+                        else
+                        {
+                            // (moves runs of trivially copyable elements
+                            // with memmove)
+                            std::move(at(j.a), at(j.a + j.n), at(j.b));
+                        }
+                    };
+                    auto run_jobs = [&](std::vector<job> const& jobs) {
+                        if (jobs.size() == 1)
+                        {
+                            run_job(jobs.front());
+                        }
+                        else if (!jobs.empty())
+                        {
+                            hpx::parallel::execution::bulk_sync_execute(
+                                exec, run_job, jobs);
+                        }
+                    };
+
+                    // step 1: rotate the territories
+                    std::size_t step1_elements = 0;
+                    std::size_t territory_begin = 0;
+                    for (run_data& run : runs)
+                    {
+                        // (E_(t-1) - D_t is the number of elements dropped
+                        // before run t - 1)
+                        run.front =
+                            (std::min) (territory_begin - run.dest, run.size);
+                        run.front_at = run.source;
+                        // (the rest moves unless it's at the start of the
+                        // territory already)
+                        std::size_t const rest = run.size - run.front;
+                        if (rest != 0 &&
+                            run.source + run.front != territory_begin)
+                        {
+                            step1_elements += 2 * run.size;
+                        }
+                        territory_begin = run.source + run.size;
+                    }
+
+                    if (step1_elements != 0)
+                    {
+                        std::size_t const chunk = job_size(step1_elements);
+                        std::vector<job> whole, parts_of_it;
+                        territory_begin = 0;
+                        for (run_data& run : runs)
+                        {
+                            std::size_t const rest = run.size - run.front;
+                            std::size_t const territory_end =
+                                run.source + run.size;
+                            if (rest != 0 &&
+                                run.source + run.front != territory_begin)
+                            {
+                                std::size_t const gap =
+                                    run.source - territory_begin;
+                                if (run.front == 0 && gap >= rest)
+                                {
+                                    // no overlap: move the rest
+                                    add_moves(whole, run.source, rest,
+                                        territory_begin, chunk);
+                                }
+                                else
+                                {
+                                    // [gap][front][rest] -> [rest^r]
+                                    // [front^r][gap^r] -> [rest][front]..
+                                    add_reverse(whole, territory_begin,
+                                        territory_end - territory_begin, chunk);
+                                    add_reverse(parts_of_it, territory_begin,
+                                        rest, chunk);
+                                    add_reverse(parts_of_it,
+                                        territory_begin + rest, run.front,
+                                        chunk);
+                                    run.front_at = territory_begin + rest;
+                                }
+                            }
+                            territory_begin = territory_end;
+                        }
+                        run_jobs(whole);
+                        run_jobs(parts_of_it);
+                    }
+
+                    // step 2: move the fronts; a front goes before its
+                    // territory and after the fronts it overwrites
+                    std::size_t step2_elements = 0;
+                    for (run_data const& run : runs)
+                    {
+                        step2_elements += run.front;
+                    }
+                    if (step2_elements == 0)
+                    {
+                        return at(kept);
+                    }
+
+                    // The fronts are the nodes of a graph of jobs: a front
+                    // waits for the fronts its destination overlaps (they're
+                    // in the runs before it, the fronts end in order), and
+                    // the levels of the graph are the longest chain of fronts
+                    // that wait for each other. A job moves a chunk of a
+                    // front. (About two dependencies per front.)
+                    std::size_t const chunk = job_size(step2_elements);
+                    hpx::execution::experimental::dependency_graph graph;
+                    graph.reserve(runs.size(), 2 * runs.size());
+                    std::vector<std::size_t> front_run;    // of each node
+                    front_run.reserve(runs.size());
+                    std::vector<std::uint32_t> overlapped;
+                    for (std::size_t t = 0; t != runs.size(); ++t)
+                    {
+                        run_data& run = runs[t];
+                        if (run.front == 0)
+                        {
+                            continue;
+                        }
+                        overlapped.clear();
+                        for (std::size_t u = t; u-- != 0;)
+                        {
+                            run_data const& other = runs[u];
+                            if (other.front == 0)
+                            {
+                                continue;
+                            }
+                            if (other.front_at + other.front <= run.dest)
+                            {
+                                break;
+                            }
+                            if (other.front_at < run.dest + run.front)
+                            {
+                                overlapped.push_back(other.node);
+                            }
+                        }
+                        run.node =
+                            graph.add_node(static_cast<std::uint32_t>(
+                                               (run.front + chunk - 1) / chunk),
+                                overlapped);
+                        front_run.push_back(t);
+                    }
+                    graph.finish();
+                    std::size_t const fronts = graph.nodes();
+                    std::size_t const longest_chain = graph.levels();
+
+                    // the job j moves the chunk j - first_job of its front
+                    auto run_graph_job = [&](std::uint32_t const j) {
+                        std::uint32_t const node = graph.node_of(j);
+                        run_data const& run = runs[front_run[node]];
+                        std::size_t const offset =
+                            (j - graph.first_job(node)) * chunk;
+                        run_job(job{false, run.front_at + offset,
+                            (std::min) (chunk, run.front - offset),
+                            run.dest + offset, 0});
+                    };
+
+                    // The fronts move one after the other if that's faster:
+                    // in the time of their bytes at the rate of memory (other
+                    // cores wrote them in step 1), or in parallel in that
+                    // time over the cores plus, for each front of the longest
+                    // chain, its time and the cost of a front waiting for
+                    // another one. An executor that runs dependent jobs
+                    // itself starts a job that waited for another one (the
+                    // continuation cost of the executor, see
+                    // get_chunking_costs); the others run the fronts in
+                    // rounds, one for each front of the longest chain (the
+                    // start cost). Elements that aren't trivially copyable
+                    // move one after the other if they're few.
+                    bool one_after_the_other = false;
+                    if constexpr (std::is_trivially_copyable_v<value_type>)
+                    {
+                        namespace ed = hpx::execution::experimental::detail;
+                        std::size_t const bytes =
+                            step2_elements * sizeof(value_type);
+                        std::size_t const rate =
+                            (std::max) (ed::get_copy_bytes_per_ns(
+                                            (std::numeric_limits<
+                                                std::size_t>::max)()),
+                                std::size_t(1));
+                        constexpr bool runs_dependent_jobs =
+                            hpx::parallel::execution::detail::
+                                has_bulk_sync_execute_dependent_member<
+                                    std::decay_t<decltype(exec)> const&,
+                                    decltype(run_graph_job),
+                                    hpx::execution::experimental::
+                                        dependency_graph>;
+                        auto const costs =
+                            hpx::execution::experimental::get_chunking_costs(
+                                exec);
+                        auto task_cost = runs_dependent_jobs ?
+                            costs.continuation_cost :
+                            costs.start_cost;
+                        if (task_cost.count() == 0)
+                        {
+                            task_cost = costs.core_cost.count() != 0 ?
+                                costs.core_cost :
+                                costs.min_chunk_time;
+                        }
+                        double const sequential_ns =
+                            static_cast<double>(bytes) /
+                            static_cast<double>(rate);
+                        double const front_ns =
+                            sequential_ns / static_cast<double>(fronts);
+                        double const parallel_ns =
+                            sequential_ns / static_cast<double>(cores) +
+                            static_cast<double>(longest_chain) *
+                                (static_cast<double>(task_cost.count()) +
+                                    front_ns);
+                        one_after_the_other = sequential_ns <= parallel_ns;
+                    }
+                    else
+                    {
+                        one_after_the_other = step2_elements <= 4 * min_job;
+                    }
+
+                    if (one_after_the_other)
+                    {
+                        for (run_data const& run : runs)
+                        {
+                            if (run.front != 0)
+                            {
+                                std::move(at(run.front_at),
+                                    at(run.front_at + run.front), at(run.dest));
+                            }
+                        }
+                        return at(kept);
+                    }
+
+                    // a front starts as soon as the fronts it overwrites have
+                    // moved
+                    hpx::parallel::execution::bulk_sync_execute_dependent(
+                        exec, run_graph_job, graph);
+
+                    return at(kept);
+                };
+
+                return util::partitioner<ExPolicy, FwdIter, part_result>::call(
+                    HPX_FORWARD(ExPolicy, policy), first, count,
+                    hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
+                    hpx::unwrapping(HPX_MOVE(f2)));
             }
         };
         /// \endcond
@@ -488,7 +936,6 @@ namespace hpx::parallel {
             static decltype(auto) parallel(ExPolicy&& policy, FwdIter1 first,
                 Sent last, FwdIter2 dest, Pred&& pred, Proj&& proj)
             {
-                using zip_iterator = hpx::util::zip_iterator<FwdIter1, bool*>;
                 using algorithm_result =
                     util::detail::algorithm_result<ExPolicy,
                         unique_copy_result<FwdIter1, FwdIter2>>;
@@ -523,25 +970,18 @@ namespace hpx::parallel {
                     ++dest;
                 }
 
+                // The parts of the scan are the elements after the first
+                // one: a part starts with the element before its elements
+                // (see the forms of sequential_unique_copy for parts). Step 1
+                // counts the elements a part copies, step 3 copies them.
                 std::size_t const scan_count =
                     count > 0 ? static_cast<std::size_t>(count - 1) : 0;
-                // The scan advances the flag iterator before using it.
-                // Keep a padding element at index zero.
-                std::shared_ptr<bool[]> flags(new bool[scan_count + 1]);
 
                 std::size_t init = 0;
 
-                using hpx::get;
                 using scan_partitioner_type = util::scan_partitioner<ExPolicy,
                     unique_copy_result<FwdIter1, FwdIter2>, std::size_t>;
-
-#if defined(HPX_HAVE_DATAPAR)
-                using policy_type =
-                    decltype(hpx::execution::experimental::to_non_simd(
-                        std::declval<ExPolicy>()));
-#else
                 using policy_type = std::decay_t<ExPolicy>;
-#endif
 
                 // an iteration of step 1 has the size of the comparison of two
                 // elements, step 3 only copies the selected elements
@@ -552,38 +992,75 @@ namespace hpx::parallel {
                     task_size_of_iteration_with<void, std::ratio<4>,
                         task_size_argument_t<FwdIter1, Proj>,
                         task_size_argument_t<FwdIter1, Proj>>(pred, first);
-                auto f1 = [pred = HPX_FORWARD(Pred, pred),
-                              proj = HPX_FORWARD(Proj, proj)](
-                              zip_iterator part_begin,
-                              std::size_t part_size) -> std::size_t {
-                    return sequential_unique_copy<policy_type>(
-                        part_begin, part_size, pred, proj);
+                // Known equality predicates compare twice, any other
+                // predicate is called once per element: step 1 stores
+                // whether it keeps each element, step 3 copies by these
+                // flags, and the first part copies straight to the output in
+                // step 1 (see unique_copy_compares_twice_v).
+                constexpr bool compares_twice =
+                    unique_copy_compares_twice_v<Pred, Proj,
+                        std::decay_t<std::invoke_result_t<Proj&,
+                            std::iter_reference_t<FwdIter1>>>>;
+                unique_copy_flags flags;
+                if constexpr (!compares_twice)
+                {
+                    flags = unique_copy_flags(scan_count);
+                }
+
+                auto f1 = [first, dest, flags, pred, proj](FwdIter1 part_begin,
+                              std::size_t part_size) mutable -> std::size_t {
+                    if constexpr (compares_twice)
+                    {
+                        HPX_UNUSED(first);
+                        HPX_UNUSED(dest);
+                        HPX_UNUSED(flags);
+                        return sequential_unique_copy<policy_type>(
+                            part_begin, part_size, pred, proj);
+                    }
+                    else if (part_begin == first)
+                    {
+                        return static_cast<std::size_t>(std::distance(dest,
+                            sequential_unique_copy<policy_type>(
+                                part_begin, part_size, dest, pred, proj)));
+                    }
+                    else
+                    {
+                        return flags.store(part_begin, part_size,
+                            static_cast<std::size_t>(
+                                std::distance(first, part_begin)),
+                            pred, proj);
+                    }
                 };
-                auto f3 = [dest, flags](zip_iterator part_begin,
-                              std::size_t part_size,
+                auto f3 = [first, dest, flags, pred = HPX_FORWARD(Pred, pred),
+                              proj = HPX_FORWARD(Proj, proj)](
+                              FwdIter1 part_begin, std::size_t part_size,
                               std::size_t val) mutable -> void {
-                    HPX_UNUSED(flags);
-                    std::advance(dest, val);
-#if defined(HPX_HAVE_DATAPAR)
-                    using execution_policy_type =
-                        decltype(hpx::execution::experimental::to_non_simd(
-                            std::declval<ExPolicy>()));
-#else
-                    using execution_policy_type = std::decay_t<ExPolicy>;
-#endif
-                    util::const_loop_n<execution_policy_type>(++part_begin,
-                        part_size, [&dest](zip_iterator it) mutable {
-                            if (!get<1>(*it))
-                                *dest++ = get<0>(*it);
-                        });
+                    auto part_dest = dest;
+                    std::advance(part_dest, val);
+                    if constexpr (compares_twice)
+                    {
+                        HPX_UNUSED(first);
+                        HPX_UNUSED(flags);
+                        sequential_unique_copy<policy_type>(
+                            part_begin, part_size, part_dest, pred, proj);
+                    }
+                    else
+                    {
+                        HPX_UNUSED(pred);
+                        HPX_UNUSED(proj);
+                        if (part_begin != first)
+                        {
+                            flags.copy(part_begin, part_size,
+                                static_cast<std::size_t>(
+                                    std::distance(first, part_begin)),
+                                part_dest);
+                        }
+                    }
                 };
 
-                auto f4 = [last_iter, dest, flags](
-                              std::vector<std::size_t>&& items,
+                auto f4 = [last_iter, dest](std::vector<std::size_t>&& items,
                               std::vector<hpx::future<void>>&& data) mutable
                     -> unique_copy_result<FwdIter1, FwdIter2> {
-                    HPX_UNUSED(flags);
-
                     std::advance(dest, items.back());
 
                     // make sure iterators embedded in function object that is
@@ -594,14 +1071,12 @@ namespace hpx::parallel {
                         HPX_MOVE(last_iter), HPX_MOVE(dest)};
                 };
 
-                auto flag_begin = flags.get();
                 if constexpr (hpx::execution_policy_has_scheduler_executor_v<
                                   ExPolicy>)
                 {
                     return algorithm_result::get(
                         scan_partitioner_type::call_with_initializer(
-                            HPX_FORWARD(ExPolicy, policy),
-                            zip_iterator(first, flag_begin), scan_count,
+                            HPX_FORWARD(ExPolicy, policy), first, scan_count,
                             [first, output_first, count]() mutable {
                                 if (count != 0)
                                 {
@@ -617,8 +1092,7 @@ namespace hpx::parallel {
                 else
                 {
                     return algorithm_result::get(scan_partitioner_type::call(
-                        HPX_FORWARD(ExPolicy, policy),
-                        zip_iterator(first, flag_begin), scan_count, init,
+                        HPX_FORWARD(ExPolicy, policy), first, scan_count, init,
                         // step 1 performs first part of scan algorithm
                         hpx::threads::detail::with_task_size(
                             HPX_MOVE(f1), size1),

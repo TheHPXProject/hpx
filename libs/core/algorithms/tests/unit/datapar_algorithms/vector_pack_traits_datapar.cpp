@@ -11,9 +11,11 @@
 // simd_abi::fixed_size is an int there and the trait deduced a std::size_t.
 
 #include <hpx/datapar.hpp>
+#include <hpx/execution.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 
@@ -106,6 +108,53 @@ void test_iota_type()
     test_iota<vector_pack_type_t<T, 16>>();
 }
 
+// vector_pack_mask_to_bits and vector_pack_mask_from_bits for the native packs
+// of all backends: the bits of a comparison of two packs, and the round trip
+// of bit patterns (bits above the last lane are ignored)
+template <typename T>
+void test_mask_bits()
+{
+    namespace traits = hpx::parallel::traits;
+    using pack_type = traits::vector_pack_type_t<T>;
+    using mask_type = traits::vector_pack_mask_type_t<pack_type>;
+    constexpr std::size_t lanes = traits::vector_pack_size_v<pack_type>;
+    static_assert(lanes <= 64);
+    constexpr std::uint64_t all_lanes =
+        lanes == 64 ? ~std::uint64_t(0) : (std::uint64_t(1) << lanes) - 1;
+
+    std::uint64_t const patterns[] = {0, 1, 2, std::uint64_t(1) << (lanes - 1),
+        0x5555555555555555, 0xaaaaaaaaaaaaaaaa, 0x0123456789abcdef,
+        ~std::uint64_t(0)};
+
+    for (std::uint64_t const pattern : patterns)
+    {
+        std::uint64_t const expected = pattern & all_lanes;
+
+        // a comparison whose lane i is true if bit i of the pattern is set
+        T lhs[lanes];
+        T rhs[lanes];
+        for (std::size_t i = 0; i != lanes; ++i)
+        {
+            lhs[i] = static_cast<T>(i % 7);
+            rhs[i] =
+                ((expected >> i) & 1) != 0 ? lhs[i] : static_cast<T>(i % 7 + 1);
+        }
+        T* lhs_ptr = lhs;
+        T* rhs_ptr = rhs;
+        auto const msk =
+            traits::vector_pack_load<pack_type, T>::unaligned(lhs_ptr) ==
+            traits::vector_pack_load<pack_type, T>::unaligned(rhs_ptr);
+        HPX_TEST_EQ(traits::vector_pack_mask_to_bits(msk), expected);
+
+        // the round trip, the number of lanes
+        mask_type const from_bits =
+            traits::vector_pack_mask_from_bits<mask_type>(pattern);
+        HPX_TEST_EQ(traits::vector_pack_mask_to_bits(from_bits), expected);
+        HPX_TEST_EQ(traits::count_bits(from_bits),
+            static_cast<std::size_t>(std::popcount(expected)));
+    }
+}
+
 int hpx_main()
 {
 #if defined(HPX_HAVE_DATAPAR_EVE)
@@ -119,6 +168,21 @@ int hpx_main()
     test_iota_type<std::int64_t>();
     test_iota_type<float>();
     test_iota_type<double>();
+
+#if defined(HPX_HAVE_DATAPAR)
+    test_mask_bits<std::uint8_t>();
+    test_mask_bits<std::int16_t>();
+    test_mask_bits<int>();
+    test_mask_bits<std::int64_t>();
+    test_mask_bits<float>();
+    test_mask_bits<double>();
+#endif
+
+    // the scalar forms
+    HPX_TEST_EQ(hpx::parallel::traits::vector_pack_mask_to_bits(true),
+        std::uint64_t(1));
+    HPX_TEST(hpx::parallel::traits::vector_pack_mask_from_bits<bool>(3));
+    HPX_TEST(!hpx::parallel::traits::vector_pack_mask_from_bits<bool>(2));
 
     return hpx::local::finalize();
 }

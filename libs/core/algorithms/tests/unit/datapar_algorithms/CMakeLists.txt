@@ -1,4 +1,4 @@
-# Copyright (c) 2014-2019 Hartmut Kaiser
+# Copyright (c) 2014-2026 Hartmut Kaiser
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -66,6 +66,7 @@ if(HPX_WITH_DATAPAR)
       replace_if_datapar
       replace_kernel_datapar
       scan_datapar
+      scalar_identity_projection_datapar
       search_datapar
       search_kernel_datapar
       search_n_datapar
@@ -77,6 +78,7 @@ if(HPX_WITH_DATAPAR)
       unique_datapar
       unique_copy_datapar
       vector_pack_permute_datapar
+      unique_kernel_datapar
       vector_pack_traits_datapar
       volatile_iterator_datapar
       wrapped_comparators_datapar
