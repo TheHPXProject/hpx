@@ -70,9 +70,11 @@ namespace hpx::execution::experimental {
 
         /// Adds a node with \a jobs jobs (at least one) that wait for the
         /// nodes \a predecessors lists. Each of them must have been added
-        /// before. \returns the number of the new node.
+        /// before. The list may be the predecessors of a node of this graph.
+        /// If adding the node throws, the graph is left unchanged.
+        /// \returns the number of the new node.
         template <std::ranges::input_range Predecessors>
-        size_type add_node(size_type jobs, Predecessors const& predecessors)
+        size_type add_node(size_type jobs, Predecessors&& predecessors)
         {
             HPX_ASSERT_MSG(jobs != 0, "a node needs at least one job");
             HPX_ASSERT_MSG(!finished_, "the graph has been finished already");
@@ -85,8 +87,15 @@ namespace hpx::execution::experimental {
                 "too many jobs");
 
             auto const first_predecessor = edges_.size();
-            std::ranges::transform(predecessors, std::back_inserter(edges_),
-                [](auto p) { return static_cast<size_type>(p); });
+            try
+            {
+                append_edges(predecessors);
+            }
+            catch (...)
+            {
+                edges_.resize(first_predecessor);
+                throw;
+            }
             std::span<size_type const> const added(
                 edges_.data() + first_predecessor,
                 edges_.data() + edges_.size());
@@ -101,16 +110,26 @@ namespace hpx::execution::experimental {
                     std::views::transform(
                         [this](size_type p) { return nodes_[p].level; })) +
                     1;
+
+            // the end of the list, which starts the next node (the last
+            // operation that can throw)
+            try
+            {
+                nodes_.push_back({nodes_.back().first_job + jobs,
+                    static_cast<size_type>(edges_.size()), 0, 0});
+            }
+            catch (...)
+            {
+                edges_.resize(first_predecessor);
+                throw;
+            }
+            nodes_[node].level = level;
+
             levels_ = (std::max) (levels_, level + 1);
             if (level == 0)
             {
                 root_jobs_ += jobs;
             }
-
-            // the end of the list, which starts the next node
-            nodes_.back().level = level;
-            nodes_.push_back({nodes_.back().first_job + jobs,
-                static_cast<size_type>(edges_.size()), 0, 0});
             return node;
         }
 
@@ -118,37 +137,42 @@ namespace hpx::execution::experimental {
         size_type add_node(
             size_type jobs, std::initializer_list<size_type> predecessors)
         {
-            return add_node<std::initializer_list<size_type>>(
+            return add_node<std::initializer_list<size_type> const&>(
                 jobs, predecessors);
         }
 
         /// Adds the nodes that wait for each node (its successors). The
-        /// graph can't be changed after that.
+        /// graph can't be changed after that. If finishing the graph throws,
+        /// the graph is left unchanged.
         void finish()
         {
             HPX_ASSERT_MSG(!finished_, "the graph has been finished already");
 
-            finished_ = true;
             size_type const n = nodes();
             if (n == 0)
             {
+                finished_ = true;
                 return;
             }
 
-            // The successors of each node, after the predecessors: count
-            // them, set the start of each node to the end of its successors,
-            // and fill them in from the back.
-            for (size_type const p : edges_)
+            // The successors of each node, after the predecessors (as many
+            // as there are predecessors): make room for them first (the only
+            // operation that can throw), count them, set the start of each
+            // node to the end of its successors, and fill them in from the
+            // back.
+            auto const predecessor_edges = edges_.size();
+            edges_.resize(2 * predecessor_edges);
+            for (std::size_t e = 0; e != predecessor_edges; ++e)
             {
-                ++nodes_[p].first_successor;
+                ++nodes_[edges_[e]].first_successor;
             }
-            auto end = static_cast<size_type>(edges_.size());
+            auto end = static_cast<size_type>(predecessor_edges);
             for (node_data& node : nodes_)
             {
                 end += node.first_successor;
                 node.first_successor = end;
             }
-            edges_.resize(end);
+            HPX_ASSERT(end == edges_.size());
             for (size_type t = n; t-- != 0;)
             {
                 for (size_type const p : predecessors(t))
@@ -156,6 +180,7 @@ namespace hpx::execution::experimental {
                     edges_[--nodes_[p].first_successor] = t;
                 }
             }
+            finished_ = true;
         }
 
         /// \returns whether \a finish has been called.
@@ -322,6 +347,29 @@ namespace hpx::execution::experimental {
         }
 
     private:
+        // Appends the predecessors to edges_. They may be read from edges_
+        // itself (the predecessors of a node of this graph): if edges_ has
+        // to grow, its old storage is kept until all of them have been read.
+        template <typename Predecessors>
+        void append_edges(Predecessors& predecessors)
+        {
+            std::vector<size_type> old_edges;
+            for (auto&& p : predecessors)
+            {
+                if (edges_.size() == edges_.capacity() &&
+                    old_edges.capacity() == 0)
+                {
+                    std::vector<size_type> grown;
+                    grown.reserve(
+                        (std::max) (std::size_t(16), 2 * edges_.capacity()));
+                    grown.assign(edges_.begin(), edges_.end());
+                    old_edges.swap(edges_);
+                    edges_.swap(grown);
+                }
+                edges_.push_back(static_cast<size_type>(p));
+            }
+        }
+
         // A node, followed by the starts of the node after the last one. The
         // jobs, predecessors and successors of a node end where the ones of
         // the next node start.

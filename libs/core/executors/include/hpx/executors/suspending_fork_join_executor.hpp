@@ -1049,16 +1049,19 @@ namespace hpx::execution::experimental {
             }
 
             // Jobs that must not be combined get a task each: the levels run
-            // one after the other on the parallel_executor.
+            // one after the other, with hierarchical spawning (as the bulk
+            // operations do for this hint).
             if (hpx::threads::do_not_combine_tasks(
                     experimental::get_hint(parallel_exec_).sharing_mode()))
             {
+                auto const exec =
+                    hpx::execution::to_hierarchical_spawning(parallel_exec_);
                 hpx::execution::experimental::level_order<Graph> const order(
                     graph);
                 for (std::uint32_t level = 0; level != order.levels(); ++level)
                 {
                     hpx::parallel::execution::bulk_sync_execute(
-                        parallel_exec_, f, order.jobs_of_level(level), ts...);
+                        exec, f, order.jobs_of_level(level), ts...);
                 }
                 return;
             }

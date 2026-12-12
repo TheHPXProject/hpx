@@ -72,7 +72,9 @@ namespace hpx::execution::experimental {
     /// A job graph that is known before its first job runs: the jobs are
     /// grouped in nodes, the jobs of a node are the contiguous numbers
     /// [first_job(node), last_job(node)) and run once all jobs of the nodes
-    /// predecessors(node) lists have finished. The graph doesn't change while
+    /// predecessors(node) lists have finished. Every node has at least one
+    /// job (a node without jobs would have no job that finishes it and
+    /// releases its successors). The graph doesn't change while
     /// an operation runs it. Executors can plan the whole run from it, and
     /// every executor can run it level by level (see level_order).
     ///

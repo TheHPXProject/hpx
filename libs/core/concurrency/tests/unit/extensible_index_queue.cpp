@@ -404,6 +404,7 @@ int main(int argc, char** argv)
         hpx::program_options::value<unsigned int>(),
         "the random number generator seed to use for this run");
     i.desc_cmdline = desc_cmdline;
-    hpx::local::init(hpx_main, argc, argv, i);
+    HPX_TEST_EQ_MSG(hpx::local::init(hpx_main, argc, argv, i), 0,
+        "HPX main exited with non-zero status");
     return hpx::util::report_errors();
 }

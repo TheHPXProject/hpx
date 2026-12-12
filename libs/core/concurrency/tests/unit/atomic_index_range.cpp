@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <utility>
 #include <vector>
@@ -75,6 +76,24 @@ void test_basic()
         // divisor one takes everything left
         HPX_TEST(*r.pop_left_chunk(1) == std::make_pair(5u, 7u));
         HPX_TEST(r.empty());
+    }
+
+    {
+        // the length of a range of all values of a signed index type doesn't
+        // fit into the type: chunks are still the given fraction
+        constexpr std::int32_t min = (std::numeric_limits<std::int32_t>::min)();
+        constexpr std::int32_t max = (std::numeric_limits<std::int32_t>::max)();
+        constexpr std::int32_t half =
+            static_cast<std::int32_t>((std::int64_t(max) - min) / 2);
+
+        atomic_index_range<std::int32_t> r(min, max);
+        HPX_TEST(*r.pop_left_chunk(2) == std::make_pair(min, min + half));
+        HPX_TEST(*r.pop_right_chunk(1) == std::make_pair(min + half, max));
+        HPX_TEST(r.empty());
+
+        atomic_index_range<std::int32_t> all(min, max);
+        HPX_TEST(*all.pop_left_chunk(1) == std::make_pair(min, max));
+        HPX_TEST(all.empty());
     }
 
     {
@@ -192,6 +211,7 @@ int main(int argc, char** argv)
         hpx::program_options::value<unsigned int>(),
         "the random number generator seed to use for this run");
     i.desc_cmdline = desc_cmdline;
-    hpx::local::init(hpx_main, argc, argv, i);
+    HPX_TEST_EQ_MSG(hpx::local::init(hpx_main, argc, argv, i), 0,
+        "HPX main exited with non-zero status");
     return hpx::util::report_errors();
 }

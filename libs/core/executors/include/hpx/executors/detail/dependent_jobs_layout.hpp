@@ -257,7 +257,10 @@ namespace hpx::parallel::execution::detail {
         }
 
         // Whether the graph has a single level: then all its entries are ready
-        // from the start, and no job releases another one.
+        // from the start, and no job releases another one. (Known from
+        // lay_out on: a worker that finds no more work asks for it, and may
+        // do so after the last job, when the caller may have destroyed the
+        // graph already.)
         bool single_level() const noexcept
         {
             if constexpr (one_node_per_worker)
@@ -266,7 +269,7 @@ namespace hpx::parallel::execution::detail {
             }
             else
             {
-                return graph_.levels() == 1;
+                return single_level_;
             }
         }
 
@@ -405,7 +408,8 @@ namespace hpx::parallel::execution::detail {
 
         std::uint32_t jobs_of(std::uint32_t const node) const noexcept
         {
-            HPX_ASSERT(graph_.last_job(node) > graph_.first_job(node));
+            HPX_ASSERT_MSG(graph_.last_job(node) > graph_.first_job(node),
+                "every node of a static_job_graph needs at least one job");
             return graph_.last_job(node) - graph_.first_job(node);
         }
 
@@ -439,6 +443,7 @@ namespace hpx::parallel::execution::detail {
 
         Graph const& graph_;
         std::uint32_t workers_ = 0;
+        bool single_level_ = false;
 
         // all arrays below
         std::unique_ptr<std::byte[]> buffer_;
@@ -597,7 +602,8 @@ namespace hpx::parallel::execution::detail {
                     continue;
                 }
 
-                auto const predecessors = graph_.predecessors(node);
+                // (not const: a view may not be iterable as const)
+                auto predecessors = graph_.predecessors(node);
                 HPX_ASSERT(std::ranges::begin(predecessors) !=
                     std::ranges::end(predecessors));
                 std::uint32_t const owner =
@@ -707,6 +713,7 @@ namespace hpx::parallel::execution::detail {
 
         std::uint32_t const nodes = graph_.nodes();
         std::uint32_t const levels = graph_.levels();
+        single_level_ = levels == 1;
 
         // the nodes in level order, the start of each level among them (a
         // graph of one level needs no order), and the owners of the nodes,

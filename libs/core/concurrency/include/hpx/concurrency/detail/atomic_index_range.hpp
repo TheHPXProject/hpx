@@ -79,11 +79,28 @@ namespace hpx::concurrency::detail {
             }
 
             // The number of items a chunked pop takes from a non-empty range:
-            // the given fraction of the items, at least one.
-            constexpr T chunk_size(T const divisor) const noexcept
+            // the given fraction of the items, at least one. (Computed in 64
+            // bits: the length of a range of 32 bit indices may not fit
+            // into T, a range of all values of std::int32_t for instance.)
+            constexpr std::int64_t chunk_size(T const divisor) const noexcept
             {
-                T const count = static_cast<T>((last - first) / divisor);
-                return count == 0 ? T(1) : count;
+                std::int64_t const count =
+                    (static_cast<std::int64_t>(last) -
+                        static_cast<std::int64_t>(first)) /
+                    static_cast<std::int64_t>(divisor);
+                return count == 0 ? 1 : count;
+            }
+
+            // first moved forward by the count of a chunk
+            constexpr T first_after(std::int64_t const count) const noexcept
+            {
+                return static_cast<T>(static_cast<std::int64_t>(first) + count);
+            }
+
+            // last moved back by the count of a chunk
+            constexpr T last_before(std::int64_t const count) const noexcept
+            {
+                return static_cast<T>(static_cast<std::int64_t>(last) - count);
             }
         };
 
@@ -223,7 +240,7 @@ namespace hpx::concurrency::detail {
                 }
 
                 range const desired_range{
-                    static_cast<T>(expected_range.first +
+                    expected_range.first_after(
                         expected_range.chunk_size(divisor)),
                     expected_range.last};
 
@@ -263,7 +280,7 @@ namespace hpx::concurrency::detail {
                 }
 
                 range const desired_range{expected_range.first,
-                    static_cast<T>(expected_range.last -
+                    expected_range.last_before(
                         expected_range.chunk_size(divisor))};
 
                 if (current_range.compare_exchange_weak(
