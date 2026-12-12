@@ -19,11 +19,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
+#include <limits>
+#include <locale>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -152,18 +154,37 @@ namespace hpx::threads::policies {
             if (value.empty())
                 return default_value;
 
-            // std::from_chars for float is missing from libc++ before
-            // version 20, so parse with std::strtof. It skips leading white
-            // space and accepts a sign, which std::from_chars doesn't: allow
-            // only a digit or a decimal point first.
-            char* end = nullptr;
-            float const number =
-                (std::isdigit(static_cast<unsigned char>(value[0])) ||
-                    value[0] == '.') ?
-                std::strtof(value.c_str(), &end) :
-                -1.0f;
-            if (end != value.data() + value.size() || !(number >= 0.0f) ||
-                !std::isfinite(number))
+            float number = -1.0f;
+            bool parsed = false;
+#if defined(__cpp_lib_to_chars)
+            auto const [ptr, ec] = std::from_chars(
+                value.data(), value.data() + value.size(), number);
+            parsed = ec == std::errc() && ptr == value.data() + value.size();
+#else
+            // libc++ before version 20 has no std::from_chars for float (and
+            // doesn't define __cpp_lib_to_chars). Read a double in the
+            // classic locale (independent of the global one), and reject a
+            // number a float can't hold, as std::from_chars does. Unlike
+            // std::from_chars, a stream accepts a sign: allow only a digit or
+            // a decimal point first.
+            if (std::isdigit(static_cast<unsigned char>(value[0])) ||
+                value[0] == '.')
+            {
+                std::istringstream stream(value);
+                stream.imbue(std::locale::classic());
+                double read = -1.0;
+                stream >> std::noskipws >> read;
+                if (!stream.fail() &&
+                    stream.peek() == std::char_traits<char>::eof() &&
+                    read <= static_cast<double>(
+                                (std::numeric_limits<float>::max)()))
+                {
+                    number = static_cast<float>(read);
+                    parsed = read == 0.0 || number != 0.0f;
+                }
+            }
+#endif
+            if (!parsed || !(number >= 0.0f) || !std::isfinite(number))
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                     "adaptive_spin_tuner",
