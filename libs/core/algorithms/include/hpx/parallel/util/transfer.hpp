@@ -380,6 +380,15 @@ namespace hpx::parallel::util {
             HPX_FORCEINLINE static in_out_result<InIter, OutIter> call(
                 ExPolicy&& policy, InIter first, std::size_t num, OutIter dest)
             {
+                if constexpr (!std::forward_iterator<InIter>)
+                {
+                    // Advancing a copy would consume the input before construction.
+                    auto result = std::ranges::uninitialized_copy_n(first,
+                        static_cast<std::iter_difference_t<InIter>>(num), dest,
+                        std::unreachable_sentinel);
+                    return {HPX_MOVE(result.in), HPX_MOVE(result.out)};
+                }
+
                 return in_out_result<InIter, OutIter>{std::next(first, num),
                     ::hpx::parallel::util::loop_with_cleanup_n(
                         HPX_FORWARD(ExPolicy, policy), first, num, dest,
@@ -439,6 +448,15 @@ namespace hpx::parallel::util {
             HPX_FORCEINLINE static in_out_result<InIter, OutIter> call(
                 ExPolicy&& policy, InIter first, std::size_t num, OutIter dest)
             {
+                if constexpr (!std::forward_iterator<InIter>)
+                {
+                    // Advancing a copy would consume the input before construction.
+                    auto result = std::ranges::uninitialized_move_n(first,
+                        static_cast<std::iter_difference_t<InIter>>(num), dest,
+                        std::unreachable_sentinel);
+                    return {HPX_MOVE(result.in), HPX_MOVE(result.out)};
+                }
+
                 return in_out_result<InIter, OutIter>{std::next(first, num),
                     ::hpx::parallel::util::loop_with_cleanup_n(
                         HPX_FORWARD(ExPolicy, policy), first, num, dest,
