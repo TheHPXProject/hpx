@@ -581,7 +581,8 @@ namespace hpx {
             // Bypass task_base::wait_until, which can run the callable inline.
             using readiness_base = hpx::lcos::detail::future_data_base<
                 hpx::traits::detail::future_data_void>;
-            return state.readiness_base::wait_until(deadline);
+            return static_cast<readiness_base&>(state)
+                .readiness_base::wait_until(deadline);
         }
 
         template <typename Tuple>
