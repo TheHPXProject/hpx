@@ -9,10 +9,12 @@
 #include <hpx/algorithm.hpp>
 #include <hpx/init.hpp>
 #include <hpx/iterator_support/tests/iter_sent.hpp>
+#include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <forward_list>
 #include <iostream>
 #include <iterator>
 #include <random>
@@ -219,6 +221,71 @@ void shift_right_test()
 }
 
 ////////////////////////////////////////////////////////////////////////////
+void test_forward_list_shifts()
+{
+    auto test = [](auto policy) {
+        for (int const n : {0, 1, 4, 5})
+        {
+            std::forward_list<int> left{1, 2, 3, 4};
+            std::forward_list<int> right = left;
+            auto left_result = hpx::ranges::shift_left(policy, left, n);
+            auto right_result =
+                hpx::ranges::shift_right(policy, right.begin(), right.end(), n);
+            auto const left_end = [&] {
+                if constexpr (hpx::is_async_execution_policy_v<
+                                  decltype(policy)>)
+                    return left_result.get();
+                else
+                    return left_result;
+            }();
+            auto const right_begin = [&] {
+                if constexpr (hpx::is_async_execution_policy_v<
+                                  decltype(policy)>)
+                    return right_result.get();
+                else
+                    return right_result;
+            }();
+
+            HPX_TEST_EQ(
+                std::distance(left.begin(), left_end), n < 4 ? 4 - n : 0);
+            HPX_TEST_EQ(
+                std::distance(right.begin(), right_begin), (std::min) (n, 4));
+            if (n == 1)
+            {
+                HPX_TEST((std::vector<int>(left.begin(), left_end) ==
+                    std::vector<int>{2, 3, 4}));
+                HPX_TEST((std::vector<int>(right_begin, right.end()) ==
+                    std::vector<int>{1, 2, 3}));
+            }
+            else
+            {
+                HPX_TEST(left == (std::forward_list<int>{1, 2, 3, 4}));
+                HPX_TEST(right == (std::forward_list<int>{1, 2, 3, 4}));
+            }
+        }
+    };
+
+    test(hpx::execution::seq);
+    test(hpx::execution::par);
+    test(hpx::execution::par(hpx::execution::task));
+
+    namespace ex = hpx::execution::experimental;
+    namespace tt = hpx::this_thread::experimental;
+    auto exec = ex::explicit_scheduler_executor(
+        ex::thread_pool_policy_scheduler(hpx::launch::async));
+    auto policy = hpx::execution::par(hpx::execution::task).on(exec);
+    std::forward_list<int> left{1, 2, 3, 4};
+    std::forward_list<int> right = left;
+    auto left_result = tt::sync_wait(
+        ex::just(left.begin(), left.end(), 1) | hpx::shift_left(policy));
+    auto right_result = tt::sync_wait(
+        ex::just(right.begin(), right.end(), 1) | hpx::shift_right(policy));
+    HPX_TEST((std::vector<int>(left.begin(), hpx::get<0>(*left_result)) ==
+        std::vector<int>{2, 3, 4}));
+    HPX_TEST((std::vector<int>(hpx::get<0>(*right_result), right.end()) ==
+        std::vector<int>{1, 2, 3}));
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed1 = (unsigned int) std::time(nullptr);
@@ -231,6 +298,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     seed = seed1;
 
     shift_right_test();
+    test_forward_list_shifts();
     return hpx::local::finalize();
 }
 
