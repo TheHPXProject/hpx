@@ -9,8 +9,10 @@
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
+#include <initializer_list>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <numeric>
 #include <random>
 #include <string>
@@ -814,6 +816,44 @@ void includes_bad_alloc_test()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+void test_move_only_projections()
+{
+    struct record
+    {
+        std::unique_ptr<int> key;
+    };
+    auto records = [](std::initializer_list<int> keys) {
+        std::vector<record> result;
+        for (int key : keys)
+            result.push_back({std::make_unique<int>(key)});
+        return result;
+    };
+
+    auto const input = records({1, 2, 2, 2, 2, 3, 5});
+    auto const present = records({1, 2, 2, 2, 2, 5});
+    auto const missing = records({1, 2, 2, 2, 2, 4});
+    auto const too_many = records({1, 2, 2, 2, 2, 2, 5});
+    auto const policy = hpx::execution::par.with(
+        hpx::execution::experimental::static_chunk_size(2));
+
+    auto const compare = [](std::unique_ptr<int> const& lhs,
+                             std::unique_ptr<int> const& rhs) {
+        return *lhs < *rhs;
+    };
+    HPX_TEST(hpx::ranges::includes(
+        policy, input, present, compare, &record::key, &record::key));
+    HPX_TEST(!hpx::ranges::includes(
+        policy, input, missing, compare, &record::key, &record::key));
+    HPX_TEST(!hpx::ranges::includes(
+        policy, input, too_many, compare, &record::key, &record::key));
+
+    auto const value = [](record const& element) { return *element.key; };
+    HPX_TEST(hpx::ranges::includes(
+        policy, input, present, std::less<>{}, value, value));
+    HPX_TEST(!hpx::ranges::includes(
+        policy, input, too_many, std::less<>{}, value, value));
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count("seed"))
@@ -827,6 +867,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     includes_test2();
     includes_exception_test();
     includes_bad_alloc_test();
+    test_move_only_projections();
     return hpx::local::finalize();
 }
 
