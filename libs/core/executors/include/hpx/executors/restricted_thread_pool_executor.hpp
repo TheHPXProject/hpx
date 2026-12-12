@@ -16,12 +16,14 @@
 #include <hpx/modules/concepts.hpp>
 #include <hpx/modules/execution.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::execution::experimental {
 

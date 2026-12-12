@@ -27,12 +27,16 @@
 #include <hpx/modules/serialization.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <concepts>
+#endif
 
 namespace hpx::execution {
 

@@ -6,14 +6,17 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/concurrency/cache_line_data.hpp>
 #include <hpx/concurrency/detail/contiguous_index_queue.hpp>
 #include <hpx/modules/datastructures.hpp>
 
-#include <atomic>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <type_traits>
+#endif
 
 namespace hpx::concurrency::detail {
 

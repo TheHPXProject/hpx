@@ -11,9 +11,11 @@
 #include <hpx/futures/traits/is_future.hpp>
 #include <hpx/modules/functional.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::futures {
 

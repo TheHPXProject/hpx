@@ -28,13 +28,15 @@
 #include <hpx/executors/detail/index_queue_spawning.hpp>
 #include <hpx/executors/execution_policy_mappings.hpp>
 
-#include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <chrono>
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::execution::detail {
 

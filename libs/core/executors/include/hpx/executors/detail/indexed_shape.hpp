@@ -11,14 +11,16 @@
 #include <hpx/modules/memory.hpp>
 #include <hpx/modules/thread_support.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #include <concepts>
-#include <cstddef>
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::execution::experimental::detail {
     /// \cond NOINTERNAL

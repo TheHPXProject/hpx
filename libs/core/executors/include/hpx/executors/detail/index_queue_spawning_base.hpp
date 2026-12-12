@@ -23,13 +23,15 @@
 #include <hpx/modules/topology.hpp>
 #include <hpx/modules/tracing.hpp>
 
-#include <algorithm>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <atomic>
 #include <exception>
 #include <new>
 #include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

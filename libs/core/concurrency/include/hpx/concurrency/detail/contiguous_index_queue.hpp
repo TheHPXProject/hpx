@@ -12,9 +12,14 @@
 #include <hpx/concurrency/detail/atomic_index_range.hpp>
 #include <hpx/modules/datastructures.hpp>
 
+#include <hpx/config.hpp>
+
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::concurrency::detail {
 

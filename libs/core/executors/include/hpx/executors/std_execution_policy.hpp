@@ -13,8 +13,10 @@
 #if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
 #include <hpx/modules/execution.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <execution>
 #include <type_traits>
+#endif
 
 namespace hpx::execution {
 

@@ -12,7 +12,9 @@
 
 #include <hpx/execution/traits/detail/std_simd/vector_pack_simd.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <concepts>
+#endif
 
 namespace hpx::parallel::traits {
 
