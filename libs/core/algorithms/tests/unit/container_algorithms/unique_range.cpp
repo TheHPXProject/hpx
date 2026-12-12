@@ -344,7 +344,7 @@ void test_unique()
 
 void test_unique_projection_count()
 {
-    auto check = [](std::vector<int> values, std::size_t expected) {
+    auto check_case = [](std::vector<int> values, std::size_t expected) {
         std::size_t calls = 0;
         auto project = [&calls](int value) {
             ++calls;
@@ -359,10 +359,10 @@ void test_unique_projection_count()
         HPX_TEST_LTE(calls, 2 * comparisons);
     };
 
-    check({}, 0);
-    check({1}, 1);
-    check({1, 2, 3, 4}, 4);
-    check({1, 1, 1, 1}, 1);
+    check_case({}, 0);
+    check_case({1}, 1);
+    check_case({1, 2, 3, 4}, 4);
+    check_case({1, 1, 1, 1}, 1);
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)
