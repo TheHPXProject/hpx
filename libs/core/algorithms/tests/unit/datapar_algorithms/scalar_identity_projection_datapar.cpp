@@ -185,6 +185,17 @@ void test_vectorpack_identity_projection(ExPolicy const& policy)
         HPX_TEST(r.max == b.end() - 1);
     }
 
+    // adjacent_find, with a predicate not known to compare with == (the
+    // kernel calls it with packs, and hpx::identity in place of the
+    // projection the algorithm wraps it with)
+    {
+        std::vector<int> c = a;
+        c[700] = c[699];
+        auto const equal = [](auto const& x, auto const& y) { return x == y; };
+        HPX_TEST(hpx::ranges::adjacent_find(policy, c, equal, proj) ==
+            c.begin() + 699);
+    }
+
     // an rvalue-only predicate with a projection declared an identity that
     // returns copies takes the scalar loop
     copy_identity const copy;
