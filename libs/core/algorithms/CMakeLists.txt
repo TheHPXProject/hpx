@@ -35,12 +35,15 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/indirect.hpp
     hpx/parallel/algorithms/detail/insertion_sort.hpp
     hpx/parallel/algorithms/detail/iota.hpp
+    hpx/parallel/algorithms/detail/ips_distribution.hpp
     hpx/parallel/algorithms/detail/is_heap.hpp
     hpx/parallel/algorithms/detail/is_sorted.hpp
     hpx/parallel/algorithms/detail/lexicographical_compare.hpp
     hpx/parallel/algorithms/detail/minmax.hpp
     hpx/parallel/algorithms/detail/mismatch.hpp
     hpx/parallel/algorithms/detail/parallel_stable_sort.hpp
+    hpx/parallel/algorithms/detail/pdq_block_sort.hpp
+    hpx/parallel/algorithms/detail/radix_sort_engine.hpp
     hpx/parallel/algorithms/detail/pivot.hpp
     hpx/parallel/algorithms/detail/policy_kind.hpp
     hpx/parallel/algorithms/detail/reduce.hpp
@@ -94,6 +97,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/partition.hpp
     hpx/parallel/algorithms/pop_heap.hpp
     hpx/parallel/algorithms/push_heap.hpp
+    hpx/parallel/algorithms/radix_sort.hpp
     hpx/parallel/algorithms/reduce_by_key.hpp
     hpx/parallel/algorithms/reduce.hpp
     hpx/parallel/algorithms/reduce_deterministic.hpp
@@ -162,6 +166,7 @@ set(algorithms_headers
     hpx/parallel/container_algorithms/partition.hpp
     hpx/parallel/container_algorithms/pop_heap.hpp
     hpx/parallel/container_algorithms/push_heap.hpp
+    hpx/parallel/container_algorithms/radix_sort.hpp
     hpx/parallel/container_algorithms/reduce.hpp
     hpx/parallel/container_algorithms/remove_copy.hpp
     hpx/parallel/container_algorithms/remove.hpp
@@ -249,6 +254,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar.hpp
       hpx/parallel/datapar/adjacent_difference.hpp
       hpx/parallel/datapar/adjacent_find.hpp
+      hpx/parallel/datapar/bitonic.hpp
       hpx/parallel/datapar/copy_if.hpp
       hpx/parallel/datapar/elements_per_call.hpp
       hpx/parallel/datapar/equal.hpp
@@ -268,6 +274,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/reduce.hpp
       hpx/parallel/datapar/replace.hpp
       hpx/parallel/datapar/search.hpp
+      hpx/parallel/datapar/sort.hpp
       hpx/parallel/datapar/transfer.hpp
       hpx/parallel/datapar/transform_loop.hpp
       hpx/parallel/datapar/unique.hpp

@@ -100,6 +100,7 @@ set(tests
     partial_sort_copy
     partition
     partition_copy
+    radix_sort
     reduce_
     reduce_by_key
     reduce_deterministic
@@ -128,6 +129,7 @@ set(tests
     shift_right
     sort
     sort_by_key
+    sort_paths
     sort_exceptions
     stable_partition
     stable_sort
