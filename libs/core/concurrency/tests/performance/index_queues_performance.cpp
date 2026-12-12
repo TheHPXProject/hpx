@@ -111,7 +111,7 @@ struct tally
         sum += s;
     }
 
-    bool verify(std::uint32_t n) const
+    bool took_all_once(std::uint32_t n) const
     {
         return count == n && sum == static_cast<std::uint64_t>(n) * (n - 1) / 2;
     }
@@ -222,7 +222,7 @@ void test_drain(hpx::execution::experimental::fork_join_executor& exec,
             popped.add(count, sum);
         }));
 
-        all_correct = popped.verify(opt.items) && all_correct;
+        all_correct = popped.took_all_once(opt.items) && all_correct;
     }
     report(test, Queue::name, threads, times, opt.items);
 }
@@ -254,7 +254,7 @@ void test_chunked(hpx::execution::experimental::fork_join_executor& exec,
             popped.add(count, sum);
         }));
 
-        all_correct = popped.verify(opt.items) && all_correct;
+        all_correct = popped.took_all_once(opt.items) && all_correct;
     }
     report("G drain chunks left", contiguous::name, threads, times, opt.items);
 }
@@ -328,7 +328,7 @@ void test_extend(hpx::execution::experimental::fork_join_executor& exec,
             popped.add(count, sum);
         }));
 
-        all_correct = popped.verify(opt.items) && all_correct;
+        all_correct = popped.took_all_once(opt.items) && all_correct;
     }
     report(test, extensible::name, threads, times, opt.items);
 }
