@@ -18,14 +18,16 @@
 #include <hpx/runtime_configuration/runtime_mode.hpp>
 #include <hpx/runtime_configuration/static_factory_data.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

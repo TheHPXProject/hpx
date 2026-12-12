@@ -21,13 +21,16 @@
 #include <hpx/thread_pools/scheduled_thread_pool.hpp>
 #include <hpx/thread_pools/scheduling_loop.hpp>
 
+#include <hpx/config.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <atomic>
 #ifdef HPX_HAVE_MAX_CPU_COUNT
 #include <bitset>
 #endif
-#include <cstddef>
-#include <cstdint>
 #include <exception>
 #include <functional>
 #include <iosfwd>
@@ -39,6 +42,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::threads::detail {
 

@@ -13,8 +13,10 @@
 #include <hpx/modules/threading_base.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <thread>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

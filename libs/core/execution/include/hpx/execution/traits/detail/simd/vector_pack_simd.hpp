@@ -31,7 +31,9 @@ namespace hpx::datapar::experimental {
 #endif
 
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <experimental/simd>
+#endif
 
 namespace hpx::datapar::experimental {
 

@@ -26,6 +26,7 @@
 #include <hpx/executors/thread_pool_scheduler_bulk.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <optional>
@@ -34,6 +35,7 @@
 #include <typeinfo>
 #include <utility>
 #include <variant>
+#endif
 
 namespace hpx::execution::experimental {
 

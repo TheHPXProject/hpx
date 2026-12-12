@@ -9,8 +9,10 @@
 #include <hpx/config.hpp>
 #include <hpx/runtime_configuration/static_factory_data.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::components {
