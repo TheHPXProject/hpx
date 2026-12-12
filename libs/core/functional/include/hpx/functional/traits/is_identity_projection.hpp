@@ -70,7 +70,7 @@ namespace hpx::traits {
     {
         if constexpr (is_identity_projection_v<Proj>)
         {
-            return hpx::identity_v;
+            return hpx::identity{};
         }
         else
         {
