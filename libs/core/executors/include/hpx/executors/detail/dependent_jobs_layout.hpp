@@ -602,12 +602,12 @@ namespace hpx::parallel::execution::detail {
                     continue;
                 }
 
-                // (not const: a view may not be iterable as const)
+                // (not const: a view may not be iterable as const; begin is
+                // called once, the range may be single-pass)
                 auto predecessors = graph_.predecessors(node);
-                HPX_ASSERT(std::ranges::begin(predecessors) !=
-                    std::ranges::end(predecessors));
-                std::uint32_t const owner =
-                    owners[*std::ranges::begin(predecessors)];
+                auto const first = std::ranges::begin(predecessors);
+                HPX_ASSERT(first != std::ranges::end(predecessors));
+                std::uint32_t const owner = owners[*first];
                 owners[node] = owner != all_workers ?
                     owner :
                     static_cast<std::uint32_t>(
