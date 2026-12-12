@@ -16,9 +16,11 @@ set(concurrency_headers
     hpx/concurrency/concurrent_vector.hpp
     hpx/concurrency/concurrentqueue.hpp
     hpx/concurrency/deque.hpp
+    hpx/concurrency/detail/atomic_index_range.hpp
     hpx/concurrency/detail/concurrent_accessor.hpp
     hpx/concurrency/detail/contiguous_index_queue.hpp
     hpx/concurrency/detail/copy_payload.hpp
+    hpx/concurrency/detail/extensible_index_queue.hpp
     hpx/concurrency/detail/freelist.hpp
     hpx/concurrency/detail/freelist_stack.hpp
     hpx/concurrency/detail/non_contiguous_index_queue.hpp
@@ -62,6 +64,7 @@ add_hpx_module(
   COMPAT_HEADERS ${concurrency_compat_headers}
   ADD_TO_GLOBAL_HEADER
     "hpx/concurrency/detail/contiguous_index_queue.hpp"
+    "hpx/concurrency/detail/extensible_index_queue.hpp"
     "hpx/concurrency/detail/non_contiguous_index_queue.hpp"
     "hpx/concurrency/detail/tagged_ptr.hpp"
   MODULE_DEPENDENCIES

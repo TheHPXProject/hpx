@@ -740,6 +740,32 @@ namespace hpx::execution {
                     this->executor(), HPX_FORWARD(F, f), shape,
                     HPX_FORWARD(Ts, ts)...);
             }
+
+            // Dependent bulk interface (only if the wrapped executor has it,
+            // otherwise the customization points fall back to bulk_sync_execute)
+            template <typename F, typename Graph, typename... Ts>
+                requires(hpx::parallel::execution::detail::
+                        has_bulk_sync_execute_dependent_member<Executor const&,
+                            F, Graph, Ts...>)
+            void bulk_sync_execute_dependent(
+                F&& f, Graph const& graph, Ts&&... ts) const
+            {
+                hpx::parallel::execution::bulk_sync_execute_dependent(
+                    this->executor(), HPX_FORWARD(F, f), graph,
+                    HPX_FORWARD(Ts, ts)...);
+            }
+
+            template <typename F, typename Graph, typename... Ts>
+                requires(hpx::parallel::execution::detail::
+                        has_bulk_async_execute_dependent_member<Executor const&,
+                            F, Graph, Ts...>)
+            decltype(auto) bulk_async_execute_dependent(
+                F&& f, Graph const& graph, Ts&&... ts) const
+            {
+                return hpx::parallel::execution::bulk_async_execute_dependent(
+                    this->executor(), HPX_FORWARD(F, f), graph,
+                    HPX_FORWARD(Ts, ts)...);
+            }
             /// \endcond
         };
     }    // namespace detail

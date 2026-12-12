@@ -9,15 +9,22 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/assert.hpp>
+#include <hpx/execution_base/dependency_graph.hpp>
 #include <hpx/execution_base/detail/execution_member_detect.hpp>
 #include <hpx/execution_base/traits/is_executor.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/tag_invoke.hpp>
+#include <hpx/tag_invoke/macros.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <ranges>
 #include <type_traits>
 #include <utility>
+#include <vector>
 #endif
 
 namespace hpx::execution {
@@ -680,6 +687,213 @@ namespace hpx::parallel::execution {
                 HPX_FORWARD(Future, predecessor), HPX_FORWARD(Ts, ts)...);
         }
     } bulk_then_execute{};
+
+    namespace detail {
+
+        // Runs a job graph in waves, on executors that don't run it
+        // themselves: one bulk_sync_execute over the jobs that are ready,
+        // whose jobs report what they release to their own slot (no lock);
+        // those jobs are the next wave, until a wave releases nothing. An
+        // exception ends the run after its wave.
+        template <typename BulkSyncExecute, typename Executor, typename F,
+            typename Graph, typename... Ts>
+        void bulk_sync_execute_waves(BulkSyncExecute const& bulk_sync_execute,
+            Executor&& exec, F& f, Graph const& graph, Ts&... ts)
+        {
+            using job_range = std::pair<std::uint32_t, std::uint32_t>;
+
+            auto run = graph.start();
+
+            std::vector<std::uint32_t> wave;
+            auto const append = [](std::vector<std::uint32_t>& jobs,
+                                    std::uint32_t first, std::uint32_t last) {
+                auto const range = std::views::iota(first, last);
+                jobs.insert(jobs.end(), range.begin(), range.end());
+            };
+            run.ready([&](std::uint32_t first, std::uint32_t last) {
+                append(wave, first, last);
+            });
+
+            // the jobs each job of a wave released, kept from wave to wave
+            std::vector<std::vector<job_range>> released;
+            std::vector<std::uint32_t> next;
+            while (!wave.empty())
+            {
+                if (released.size() < wave.size())
+                {
+                    released.resize(wave.size());
+                }
+
+                bulk_sync_execute(
+                    exec,
+                    [&](std::size_t const i, auto&&... args) {
+                        HPX_INVOKE(f, wave[i], args...);
+                        run.finish(wave[i],
+                            [&released, i](
+                                std::uint32_t first, std::uint32_t last) {
+                                released[i].emplace_back(first, last);
+                            });
+                    },
+                    wave.size(), ts...);
+
+                next.clear();
+                for (std::size_t i = 0; i != wave.size(); ++i)
+                {
+                    for (auto const& [first, last] : released[i])
+                    {
+                        append(next, first, last);
+                    }
+                    released[i].clear();
+                }
+                wave.swap(next);
+            }
+        }
+    }    // namespace detail
+
+    /// Bulk form of synchronous execution agent creation for jobs that wait
+    /// for other jobs.
+    ///
+    /// This synchronously invokes f(j, ts...) once for each job j of the
+    /// given graph, each after the jobs it waits for have finished: for a
+    /// static_job_graph, after all jobs of the nodes its node depends on.
+    /// The jobs that don't wait for each other run in parallel, as the
+    /// executor runs the elements of a bulk operation. All exceptions thrown
+    /// by invocations of f are reported as for bulk_sync_execute. After an
+    /// exception, the jobs that have not started may not run.
+    ///
+    /// The graph must not be changed while the operation runs.
+    ///
+    /// \param exec  [in] The executor object to use for scheduling of the
+    ///              function \a f.
+    /// \param f     [in] The function which will be invoked for each job.
+    /// \param graph [in] The graph of the jobs, a job_graph, for instance a
+    ///              finished dependency_graph.
+    /// \param ts    [in] Additional arguments to use to invoke \a f.
+    ///
+    /// \note This calls exec.bulk_sync_execute_dependent(f, graph, ts...) if
+    ///       it exists for the graph's type. Otherwise it runs a
+    ///       static_job_graph level by level, each level with
+    ///       bulk_sync_execute(exec, f, jobs, ts...), and any other job_graph
+    ///       in waves: each wave with one bulk_sync_execute over the jobs
+    ///       that the jobs of the wave before released.
+    ///
+    HPX_CXX_CORE_EXPORT inline constexpr struct
+        bulk_sync_execute_dependent_t final
+    {
+        // Primary: forward to member function if available
+        template <typename Executor, typename F,
+            hpx::execution::experimental::job_graph Graph, typename... Ts>
+            requires(detail::has_bulk_sync_execute_dependent_member<Executor, F,
+                Graph, Ts...>)
+        HPX_FORCEINLINE void operator()(
+            Executor&& exec, F&& f, Graph const& graph, Ts&&... ts) const
+        {
+            if constexpr (hpx::execution::experimental::static_job_graph<Graph>)
+            {
+                HPX_ASSERT(graph.finished());
+            }
+            HPX_FORWARD(Executor, exec)
+                .bulk_sync_execute_dependent(
+                    HPX_FORWARD(F, f), graph, HPX_FORWARD(Ts, ts)...);
+        }
+
+        // Fallback for static graphs: run the levels of the graph one after
+        // the other
+        template <executor_any Executor, typename F,
+            hpx::execution::experimental::static_job_graph Graph,
+            typename... Ts>
+            requires(!detail::has_bulk_sync_execute_dependent_member<Executor,
+                F, Graph, Ts...>)
+        void operator()(
+            Executor&& exec, F&& f, Graph const& graph, Ts&&... ts) const
+        {
+            HPX_ASSERT(graph.finished());
+            hpx::execution::experimental::level_order<Graph> const order(graph);
+            for (std::uint32_t level = 0; level != order.levels(); ++level)
+            {
+                bulk_sync_execute(exec, f, order.jobs_of_level(level), ts...);
+            }
+        }
+
+        // Fallback for any other graph: run it in waves
+        template <executor_any Executor, typename F,
+            hpx::execution::experimental::job_graph Graph, typename... Ts>
+            requires(!detail::has_bulk_sync_execute_dependent_member<Executor,
+                         F, Graph, Ts...> &&
+                !hpx::execution::experimental::static_job_graph<Graph>)
+        void operator()(
+            Executor&& exec, F&& f, Graph const& graph, Ts&&... ts) const
+        {
+            detail::bulk_sync_execute_waves(
+                bulk_sync_execute, exec, f, graph, ts...);
+        }
+    } bulk_sync_execute_dependent{};
+
+    /// Bulk form of asynchronous execution agent creation for jobs that wait
+    /// for other jobs.
+    ///
+    /// This asynchronously invokes f(j, ts...) once for each job j of the
+    /// given graph, as bulk_sync_execute_dependent does. All exceptions
+    /// thrown by invocations of f are reported through the returned future.
+    ///
+    /// The graph must not be changed or destroyed before the returned
+    /// future has become ready.
+    ///
+    /// \param exec  [in] The executor object to use for scheduling of the
+    ///              function \a f.
+    /// \param f     [in] The function which will be invoked for each job.
+    /// \param graph [in] The graph of the jobs, a job_graph, for instance a
+    ///              finished dependency_graph.
+    /// \param ts    [in] Additional arguments to use to invoke \a f.
+    ///
+    /// \returns The future returned by the executor: by
+    ///          exec.bulk_async_execute_dependent(f, graph, ts...) if it
+    ///          exists, otherwise by async_execute.
+    ///
+    /// \note This calls exec.bulk_async_execute_dependent(f, graph, ts...)
+    ///       if it exists for the graph's type; otherwise it runs
+    ///       bulk_sync_execute_dependent on the executor with async_execute.
+    ///
+    HPX_CXX_CORE_EXPORT inline constexpr struct
+        bulk_async_execute_dependent_t final
+    {
+        // Primary: forward to member function if available
+        template <typename Executor, typename F,
+            hpx::execution::experimental::job_graph Graph, typename... Ts>
+            requires(detail::has_bulk_async_execute_dependent_member<Executor,
+                F, Graph, Ts...>)
+        HPX_FORCEINLINE decltype(auto) operator()(
+            Executor&& exec, F&& f, Graph const& graph, Ts&&... ts) const
+        {
+            if constexpr (hpx::execution::experimental::static_job_graph<Graph>)
+            {
+                HPX_ASSERT(graph.finished());
+            }
+            return HPX_FORWARD(Executor, exec)
+                .bulk_async_execute_dependent(
+                    HPX_FORWARD(F, f), graph, HPX_FORWARD(Ts, ts)...);
+        }
+
+        // Fallback: run the synchronous form asynchronously
+        template <executor_any Executor, typename F,
+            hpx::execution::experimental::job_graph Graph, typename... Ts>
+            requires(!detail::has_bulk_async_execute_dependent_member<Executor,
+                F, Graph, Ts...>)
+        decltype(auto) operator()(
+            Executor&& exec, F&& f, Graph const& graph, Ts&&... ts) const
+        {
+            if constexpr (hpx::execution::experimental::static_job_graph<Graph>)
+            {
+                HPX_ASSERT(graph.finished());
+            }
+            return async_execute(
+                exec,
+                [exec, f = HPX_FORWARD(F, f), &graph](auto&&... args) mutable {
+                    bulk_sync_execute_dependent(exec, f, graph, args...);
+                },
+                HPX_FORWARD(Ts, ts)...);
+        }
+    } bulk_async_execute_dependent{};
 
     /// Asynchronously invoke the given set of nullary functions, each on its
     /// own execution agent
