@@ -108,7 +108,7 @@ namespace hpx::components {
                         std::size_t const local_count = to_create[i];
                         objs.emplace_back(
                             bulk_create_async<WithCount, Component>(
-                                localities_[i], local_count, vs...));
+                                localities_[i], local_count, first, vs...));
                         first += local_count;
                     }
                     else
@@ -302,9 +302,17 @@ namespace hpx::components {
                 naming::get_id_from_locality_id(agas::get_locality_id()) :
                 localities_.front();
 
-            hpx::future<std::vector<hpx::id_type>> f =
-                bulk_create_async<WithCount, Component>(
+            hpx::future<std::vector<hpx::id_type>> f;
+            if constexpr (WithCount)
+            {
+                f = bulk_create_async<true, Component>(
+                    id, count, 0, HPX_FORWARD(Ts, vs)...);
+            }
+            else
+            {
+                f = bulk_create_async<false, Component>(
                     id, count, HPX_FORWARD(Ts, vs)...);
+            }
 
             return f.then(hpx::launch::sync,
                 [id = HPX_MOVE(id)](hpx::future<std::vector<hpx::id_type>>&& f)
