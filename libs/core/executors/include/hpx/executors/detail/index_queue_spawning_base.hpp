@@ -62,7 +62,7 @@ namespace hpx::parallel::execution::detail {
         {
             HPX_TRACING_MARK_EVENT("finish");
 
-            state->finish_work(done + caller_credit);
+            state->finish_work(std::uint64_t(done) + caller_credit);
 
             // tell the scheduler that this task has finished running
             auto const* thread_data =
@@ -163,10 +163,20 @@ namespace hpx::parallel::execution::detail {
           , available_threads(
                 (std::min) (static_cast<std::uint32_t>(available_threads_),
                     num_threads))
+          , pool_threads(static_cast<std::uint32_t>(available_threads_))
           , policy(HPX_MOVE(l))
           , pu_mask(mask)
         {
             HPX_ASSERT(hpx::threads::count(pu_mask) == available_threads);
+        }
+
+        // The worker thread of the pool for the given number of a worker of
+        // the operation: the executor's cores start at first_thread and wrap
+        // around at the end of the pool, as in parallel_executor::pu_mask.
+        HPX_FORCEINLINE constexpr std::uint32_t pool_worker(
+            std::uint32_t const pu) const noexcept
+        {
+            return (pu + first_thread) % pool_threads;
         }
 
         HPX_FORCEINLINE constexpr std::uint32_t wrapped_pu_num(
@@ -258,8 +268,8 @@ namespace hpx::parallel::execution::detail {
         template <typename Policy, typename Task>
         void do_work_task(Policy&& post_policy,
             hpx::threads::thread_description const& desc,
-            threads::thread_pool_base* pool, bool const needs_wraparound,
-            Task&& task_f, bool const check_work = true) const
+            threads::thread_pool_base* pool, Task&& task_f,
+            bool const check_work = true) const
         {
             std::uint32_t const worker_thread = task_f.worker_thread;
             if (check_work && !derived().has_work(worker_thread))
@@ -274,9 +284,8 @@ namespace hpx::parallel::execution::detail {
             {
                 // apply hint if none was given
                 hint.mode(hpx::threads::thread_schedule_hint_mode::thread);
-                hint.hint = static_cast<std::int16_t>(
-                    wrapped_pu_num(worker_thread, needs_wraparound) +
-                    first_thread);
+                hint.hint =
+                    static_cast<std::int16_t>(pool_worker(worker_thread));
 
                 hpx::detail::post_policy_dispatch<Launch>::call(
                     hpx::execution::experimental::with_hint(
@@ -346,9 +355,7 @@ namespace hpx::parallel::execution::detail {
             {
                 main_thread_ok = true;
                 local_worker_thread = worker_thread++;
-                main_pu_num = rp.get_pu_num(
-                    wrapped_pu_num(local_worker_thread, needs_wraparound) +
-                    first_thread);
+                main_pu_num = rp.get_pu_num(pool_worker(local_worker_thread));
             }
 
             // prepare launch policy for all new HPX threads once
@@ -374,8 +381,7 @@ namespace hpx::parallel::execution::detail {
                 for (std::uint32_t pu = 0;
                     worker_thread != num_threads && pu != num_pus; ++pu)
                 {
-                    std::size_t const pu_num = rp.get_pu_num(
-                        wrapped_pu_num(pu, needs_wraparound) + first_thread);
+                    std::size_t const pu_num = rp.get_pu_num(pool_worker(pu));
 
                     // The queue for the local thread is handled later inline.
                     if (!main_thread_ok && pu == local_worker_thread &&
@@ -388,9 +394,7 @@ namespace hpx::parallel::execution::detail {
                         main_thread_ok = true;
                         local_worker_thread = worker_thread++;
                         main_pu_num =
-                            rp.get_pu_num(wrapped_pu_num(local_worker_thread,
-                                              needs_wraparound) +
-                                first_thread);
+                            rp.get_pu_num(pool_worker(local_worker_thread));
                         continue;
                     }
 
@@ -408,7 +412,7 @@ namespace hpx::parallel::execution::detail {
 
                     // Schedule task for this worker thread
                     ++adopted;
-                    do_work_task(post_policy, desc, pool, needs_wraparound,
+                    do_work_task(post_policy, desc, pool,
                         derived().make_task(
                             worker_thread, reverse_placement, allow_stealing));
 
@@ -464,7 +468,7 @@ namespace hpx::parallel::execution::detail {
                     try
                     {
                         do_work_task(prepare_launch_policy(true), desc, pool,
-                            needs_wraparound, HPX_MOVE(local_task));
+                            HPX_MOVE(local_task));
                     }
                     catch (...)
                     {
@@ -504,7 +508,7 @@ namespace hpx::parallel::execution::detail {
         // thread finds nothing to do. The caller that finishes the last work
         // items calls set_exception if there is an exception, otherwise
         // Derived::set_result.
-        void finish_work(std::uint32_t const done) noexcept
+        void finish_work(std::uint64_t const done) noexcept
         {
             if (done == 0 ||
                 work_remaining.data_.fetch_sub(
@@ -539,11 +543,15 @@ namespace hpx::parallel::execution::detail {
         std::uint32_t first_thread;
         std::uint32_t num_threads;
         std::uint32_t available_threads;
+        // the worker threads of the pool (available_threads before
+        // limit_threads), where the executor's cores wrap around
+        std::uint32_t pool_threads;
         Launch policy;
         hpx::threads::mask_type pu_mask;
 
-        // the work items not finished yet, see finish_work
-        hpx::util::cache_aligned_data<std::atomic<std::uint32_t>>
+        // the work items not finished yet, see finish_work (64 bits: a graph
+        // may have 2^32 - 1 jobs, and the caller holds one more)
+        hpx::util::cache_aligned_data<std::atomic<std::uint64_t>>
             work_remaining;
 
         std::atomic<bool> bad_alloc_thrown{false};

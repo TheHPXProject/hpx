@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -110,7 +111,7 @@ struct tally
         sum += s;
     }
 
-    bool check(std::uint32_t n) const
+    bool verify(std::uint32_t n) const
     {
         return count == n && sum == static_cast<std::uint64_t>(n) * (n - 1) / 2;
     }
@@ -126,21 +127,31 @@ double run_threads(hpx::execution::experimental::fork_join_executor& exec,
     std::size_t threads, Body&& body)
 {
     std::atomic<std::size_t> started{0};
+    std::atomic<bool> go{false};
     std::vector<clock_type::time_point> ends(threads);
     clock_type::time_point start;
 
     hpx::parallel::execution::bulk_sync_execute(
         exec,
         [&](std::size_t i) {
-            // wait for the others (once, outside the timed part)
+            // wait for the others (once, outside the timed part); the first
+            // one takes the start time before any of them begins
             ++started;
-            while (started.load(std::memory_order_acquire) != threads)
-            {
-                HPX_SMT_PAUSE;
-            }
             if (i == 0)
             {
+                while (started.load(std::memory_order_acquire) != threads)
+                {
+                    HPX_SMT_PAUSE;
+                }
                 start = clock_type::now();
+                go.store(true, std::memory_order_release);
+            }
+            else
+            {
+                while (!go.load(std::memory_order_acquire))
+                {
+                    HPX_SMT_PAUSE;
+                }
             }
             body(i);
             ends[i] = clock_type::now();
@@ -211,7 +222,7 @@ void test_drain(hpx::execution::experimental::fork_join_executor& exec,
             popped.add(count, sum);
         }));
 
-        all_correct = popped.check(opt.items) && all_correct;
+        all_correct = popped.verify(opt.items) && all_correct;
     }
     report(test, Queue::name, threads, times, opt.items);
 }
@@ -243,7 +254,7 @@ void test_chunked(hpx::execution::experimental::fork_join_executor& exec,
             popped.add(count, sum);
         }));
 
-        all_correct = popped.check(opt.items) && all_correct;
+        all_correct = popped.verify(opt.items) && all_correct;
     }
     report("G drain chunks left", contiguous::name, threads, times, opt.items);
 }
@@ -317,7 +328,7 @@ void test_extend(hpx::execution::experimental::fork_join_executor& exec,
             popped.add(count, sum);
         }));
 
-        all_correct = popped.check(opt.items) && all_correct;
+        all_correct = popped.verify(opt.items) && all_correct;
     }
     report(test, extensible::name, threads, times, opt.items);
 }
@@ -328,6 +339,12 @@ int hpx_main(hpx::program_options::variables_map& vm)
     options opt;
     opt.items = vm["items"].as<std::uint32_t>();
     opt.repetitions = vm["repetitions"].as<std::size_t>();
+    if (opt.items == 0 || opt.repetitions == 0)
+    {
+        std::cerr << "items and repetitions must be larger than zero\n";
+        hpx::local::finalize();
+        return EXIT_FAILURE;
+    }
 
     std::size_t const cores = hpx::get_num_worker_threads();
     for (std::size_t t = 1; t < cores; t *= 2)
@@ -392,11 +409,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
         test_chunked(exec, opt, t);
     }
 
+    hpx::local::finalize();
     if (!all_correct)
     {
         std::cout << "ERROR: an item was lost or popped twice\n";
+        return EXIT_FAILURE;
     }
-    return hpx::local::finalize();
+    return EXIT_SUCCESS;
 }
 
 int main(int argc, char* argv[])

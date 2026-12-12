@@ -457,12 +457,8 @@ namespace hpx::parallel::execution::detail {
                 task_type task{hpx::intrusive_ptr<index_queue_jobs_state>(this),
                     worker_thread, reverse_placement, allow_stealing};
 
-                bool const needs_wraparound =
-                    this->num_threads > this->available_threads ||
-                    this->first_thread != 0;
-
                 this->do_work_task(this->prepare_launch_policy(false), desc,
-                    pool, needs_wraparound, HPX_MOVE(task), false);
+                    pool, HPX_MOVE(task), false);
             }
             catch (...)
             {
@@ -542,7 +538,7 @@ namespace hpx::parallel::execution::detail {
             // This thread holds one more job until it can no longer store an
             // exception, so that the operation can't complete before.
             this->work_remaining.data_.store(
-                num_jobs + 1, std::memory_order_relaxed);
+                std::uint64_t(num_jobs) + 1, std::memory_order_relaxed);
 
             // launch no more workers than there are jobs
             this->limit_threads(num_jobs);
@@ -671,20 +667,23 @@ namespace hpx::parallel::execution::detail {
         }
 
         // One worker thread, or one element (a single chunk): run the
-        // elements on the calling thread.
+        // elements on the calling thread, with copies of the function and
+        // the arguments, as a task gets them.
         if (num_threads == 1 || hpx::util::size(shape) == 1)
         {
             using index_pack_type = hpx::util::make_index_pack_t<sizeof...(Ts)>;
-            auto args = hpx::forward_as_tuple(ts...);
             try
             {
+                std::decay_t<F> func(HPX_FORWARD(F, f));
+                hpx::tuple<std::decay_t<Ts>...> args(HPX_FORWARD(Ts, ts)...);
                 if constexpr (std::is_void_v<result_type>)
                 {
                     for (auto it = hpx::util::begin(shape);
                         it != hpx::util::end(shape); ++it)
                     {
                         hpx::execution::experimental::detail::
-                            bulk_invoke_helper(index_pack_type{}, f, *it, args);
+                            bulk_invoke_helper(
+                                index_pack_type{}, func, *it, args);
                     }
                     return;
                 }
@@ -697,7 +696,7 @@ namespace hpx::parallel::execution::detail {
                     {
                         results.push_back(hpx::execution::experimental::detail::
                                 bulk_invoke_helper(
-                                    index_pack_type{}, f, *it, args));
+                                    index_pack_type{}, func, *it, args));
                     }
                     return results;
                 }

@@ -28,8 +28,12 @@ namespace hpx::concurrency::detail {
     /// A position is claimed (with one atomic operation on the pair of
     /// positions) before its item is read. Once claimed from the left, a
     /// position is never written again: the owner only writes at last, which
-    /// is not less than first. Positions are not reused, so the capacity must
-    /// be at least the number of items pushed after the last reset.
+    /// is not less than first. A push writes at last, which must be less
+    /// than the capacity. A position popped from the right is written again
+    /// by the next push; a position popped from the left is not reused until
+    /// the next reset. So the capacity must be at least the number of items
+    /// pushed after the last reset, less the number of those that were
+    /// popped from the right before the push.
     HPX_CXX_CORE_EXPORT template <typename T = std::uint32_t>
     class extensible_index_queue
     {
@@ -90,10 +94,13 @@ namespace hpx::concurrency::detail {
 
         /// \brief Copy-construct a queue.
         ///
-        /// The copy uses the same buffer. No additional synchronization is
-        /// done to ensure that other threads are not accessing the queue being
-        /// copied. It is the caller's responsibility to ensure that it is safe
-        /// to copy the queue.
+        /// The copy uses the same buffer, but keeps its positions on its own.
+        /// So once one of the two pushes an item, or pops one from the right
+        /// (after which its next push writes that position again), the other
+        /// one must not be used anymore: copying is meant to move a queue.
+        /// No additional synchronization is done to ensure that other threads
+        /// are not accessing the queue being copied. It is the caller's
+        /// responsibility to ensure that it is safe to copy the queue.
         extensible_index_queue(extensible_index_queue const& other) noexcept
           : items_(other.items_)
           , capacity_(other.capacity_)
@@ -105,7 +112,7 @@ namespace hpx::concurrency::detail {
 
         /// \brief Copy-assign a queue.
         ///
-        /// No additional synchronization is done (see the copy constructor).
+        /// The same rules apply as for the copy constructor.
         extensible_index_queue& operator=(
             extensible_index_queue const& other) noexcept
         {
@@ -240,7 +247,8 @@ namespace hpx::concurrency::detail {
             return empty(current_range.data_.load(std::memory_order_relaxed));
         }
 
-        /// \brief The number of pushes the queue has room for after a reset.
+        /// \brief The size of the buffer: a push needs last to be less than
+        /// it (see the class description for when positions are reused).
         constexpr std::uint32_t capacity() const noexcept
         {
             return capacity_;

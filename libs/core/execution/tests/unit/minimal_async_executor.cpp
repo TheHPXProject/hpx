@@ -420,7 +420,12 @@ void run_levels_async(F& f, Graph const& graph, Ts&... ts)
             {
                 results.push_back(hpx::async(policy, f, job, ts...));
             }
-            hpx::when_all(results).get();
+            // wait for the whole level, then rethrow the first exception
+            hpx::wait_all(results);
+            for (auto& result : results)
+            {
+                result.get();
+            }
         },
         graph);
 }

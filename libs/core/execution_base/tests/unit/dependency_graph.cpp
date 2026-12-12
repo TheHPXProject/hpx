@@ -11,6 +11,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <random>
+#include <ranges>
+#include <stdexcept>
 #include <vector>
 
 using hpx::execution::experimental::dependency_graph;
@@ -100,6 +102,66 @@ void test_small()
         (std::vector<size_type>{3, 4, 5, 6}));
     HPX_TEST(
         to_vector(order.jobs_of_level(2)) == (std::vector<size_type>{7, 8}));
+}
+
+// The predecessors can be any input range: one that can't be iterated as
+// const, the predecessors of a node of the same graph (while the graph's
+// storage grows), and a range that throws, which leaves the graph unchanged.
+void test_predecessor_ranges()
+{
+    dependency_graph g;
+    g.add_node(1, {});
+    g.add_node(1, {});
+
+    // a filter_view can't be iterated as const
+    std::vector<int> const candidates{0, 1, 7};
+    auto existing =
+        candidates | std::views::filter([](int const t) { return t < 2; });
+    HPX_TEST_EQ(g.add_node(1, existing), size_type(2));
+
+    // the predecessors of node 2, read from the graph's own storage, while
+    // it grows (no reserve)
+    for (size_type t = 3; t != 103; ++t)
+    {
+        HPX_TEST_EQ(g.add_node(1, g.predecessors(2)), t);
+    }
+
+    // a range that throws after its first predecessor
+    std::vector<int> const throwing_source{0, 1};
+    auto throwing =
+        throwing_source | std::views::transform([](int const t) -> int {
+            if (t == 1)
+            {
+                throw std::runtime_error("predecessor");
+            }
+            return t;
+        });
+    bool caught = false;
+    try
+    {
+        g.add_node(1, throwing);
+    }
+    catch (std::runtime_error const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+    HPX_TEST_EQ(g.nodes(), size_type(103));
+    HPX_TEST_EQ(g.add_node(1, {}), size_type(103));
+    HPX_TEST(to_vector(g.predecessors(103)).empty());
+    HPX_TEST_EQ(g.level(103), size_type(0));
+    g.finish();
+
+    for (size_type t = 2; t != 103; ++t)
+    {
+        HPX_TEST(
+            to_vector(g.predecessors(t)) == (std::vector<size_type>{0, 1}));
+        HPX_TEST_EQ(g.level(t), size_type(1));
+    }
+    HPX_TEST_EQ(g.levels(), size_type(2));
+    HPX_TEST_EQ(g.root_jobs(), size_type(3));
+    HPX_TEST_EQ(to_vector(g.successors(0)).size(), std::size_t(101));
+    HPX_TEST(to_vector(g.successors(103)).empty());
 }
 
 // Random graphs: the computed parts agree with the nodes as added.
@@ -225,6 +287,7 @@ int main()
 {
     test_empty();
     test_small();
+    test_predecessor_ranges();
     for (unsigned int seed = 1; seed != 11; ++seed)
     {
         test_random(seed);

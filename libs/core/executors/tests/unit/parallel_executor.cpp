@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdlib>
 #include <iterator>
 #include <numeric>
@@ -177,6 +178,21 @@ void test_bulk_sync_inline()
 
     test_throws(exec, std::vector<int>(1, 3));
     test_throws(one_core_exec, many);
+
+    // the function and the arguments are copies, as for a task
+    int count = 0;
+    auto increment = [calls = 0](int, int& value) mutable {
+        ++calls;
+        ++value;
+        return calls;
+    };
+    auto r3 = hpx::parallel::execution::bulk_sync_execute(
+        exec, increment, one, count);
+    HPX_TEST_EQ(r3[0], 1);
+    auto r4 = hpx::parallel::execution::bulk_sync_execute(
+        one_core_exec, increment, one, count);
+    HPX_TEST_EQ(r4[0], 1);
+    HPX_TEST_EQ(count, 0);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
