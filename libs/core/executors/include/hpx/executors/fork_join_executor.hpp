@@ -486,7 +486,7 @@ namespace hpx::execution::experimental {
                 // the PU-mask one slot: the calling thread takes the slot of
                 // its own PU, an HPX thread is created for every other one.
                 std::size_t t = 0;
-                bool main_thread_ok = main_thread_waits;
+                [[maybe_unused]] bool main_thread_ok = main_thread_waits;
                 if (main_thread_waits)
                 {
                     main_thread_ = num_threads_;
