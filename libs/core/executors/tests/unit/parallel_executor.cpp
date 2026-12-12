@@ -179,9 +179,11 @@ void test_bulk_sync_inline()
     test_throws(exec, std::vector<int>(1, 3));
     test_throws(one_core_exec, many);
 
-    // the function and the arguments are copies, as for a task
+    // the function and the arguments are copies, as for a task; the
+    // executors compute the result with the arguments as rvalues, so the
+    // function takes the copy through a forwarding reference
     int count = 0;
-    auto increment = [calls = 0](int, int& value) mutable {
+    auto increment = [calls = 0](int, auto&& value) mutable {
         ++calls;
         ++value;
         return calls;
