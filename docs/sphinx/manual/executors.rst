@@ -173,7 +173,7 @@ parallelism). ``shared_suspending_fork_join_executor`` can:
   executor of a policy sent to another locality.
 
 If |hpx| is configured with
-``HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=ON`` (default: ``OFF``),
+``HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=ON`` (the default),
 ``shared_suspending_fork_join_executor`` is the executor of the parallel
 execution policies ``par`` and ``par_unseq``, instead of
 ``parallel_executor``. The task policies ``par(task)`` and
@@ -904,8 +904,8 @@ entries are not predefined, so on the command line (``--hpx:ini``) they need a `
 after the key, for instance
 ``--hpx:ini=hpx.task_size_chunk_size.fork_join.min_chunk_time_us!=0.5``.
 
-If |hpx| is configured with ``HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=ON``, the
-default executor parameters (``default_parameters``, used by ``par`` and by
+If |hpx| is configured with ``HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=ON`` (the
+default), the default executor parameters (``default_parameters``, used by ``par`` and by
 the executors unless other parameters are given) are derived from
 ``task_size_chunk_size``. A loop whose body has a task size is then chunked as
 described here without passing ``task_size_chunk_size`` explicitly, all other

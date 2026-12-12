@@ -43,3 +43,10 @@ configure_extra_options+=" -DHPX_TOPOLOGY_WITH_ADDITIONAL_HWLOC_TESTING=ON"
 
 # enable additional handshaking in MPI parcelport
 configure_extra_options+=" -DHPX_WITH_TESTS_COMMAND_LINE=--hpx:ini=hpx.parcel.mpi.ack_handshake!=1"
+
+# The debug build tests the default executor and chunking, the release build
+# the parallel_executor and the chunking without task sizes
+if [[ "${build_type}" != "Debug" ]]; then
+    configure_extra_options+=" -DHPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=OFF"
+    configure_extra_options+=" -DHPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=OFF"
+fi
