@@ -57,6 +57,9 @@ foreach(test ${tests})
   set(sources ${test}.cpp)
 
   set(${test}_PARAMETERS THREADS_PER_LOCALITY 4)
+  if(test STREQUAL "limiting_executor")
+    list(APPEND limiting_executor_PARAMETERS TIMEOUT 45)
+  endif()
 
   source_group("Source Files" FILES ${sources})
 
