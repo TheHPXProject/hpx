@@ -4,6 +4,7 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <hpx/exception.hpp>
 #include <hpx/execution.hpp>
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
@@ -420,11 +421,20 @@ void run_levels_async(F& f, Graph const& graph, Ts&... ts)
             {
                 results.push_back(hpx::async(policy, f, job, ts...));
             }
-            // wait for the whole level, then rethrow the first exception
+            // wait for the whole level, then report the exceptions of all
+            // its jobs
             hpx::wait_all(results);
+            hpx::exception_list exceptions;
             for (auto& result : results)
             {
-                result.get();
+                if (result.has_exception())
+                {
+                    exceptions.add(result.get_exception_ptr());
+                }
+            }
+            if (exceptions.size() != 0)
+            {
+                throw exceptions;
             }
         },
         graph);
