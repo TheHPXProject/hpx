@@ -828,7 +828,8 @@ namespace hpx::util {
         std::string::size_type end = value.find_first_of(ch, begin + 1);
         while (end != std::string::npos)
         {
-            if (end != 0 && value[end - 1] != '\\')
+            // a match at the start can't be escaped
+            if (end == 0 || value[end - 1] != '\\')
                 break;
             value = detail::replace_substr(value, end - 1, 2, ch);
             end = value.find_first_of(ch, end);
