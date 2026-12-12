@@ -488,7 +488,10 @@ namespace hpx::detail {
                 {
                     if (!next_future_data->is_ready(std::memory_order_relaxed))
                     {
-                        next_future_data->execute_deferred();
+                        if (!derived().prepare_state(*next_future_data))
+                        {
+                            return;
+                        }
 
                         // execute_deferred might have made the future ready
                         if (!next_future_data->is_ready(
@@ -556,7 +559,10 @@ namespace hpx::detail {
             {
                 if (!next_future_data->is_ready(std::memory_order_relaxed))
                 {
-                    next_future_data->execute_deferred();
+                    if (!derived().prepare_state(*next_future_data))
+                    {
+                        return;
+                    }
 
                     // execute_deferred might have made the future ready
                     if (!next_future_data->is_ready(std::memory_order_relaxed))
@@ -646,6 +652,13 @@ namespace hpx::detail {
         /// further waiting/traversal of the remaining futures.
         constexpr static bool continue_waiting() noexcept
         {
+            return true;
+        }
+
+        template <typename State>
+        static bool prepare_state(State& state)
+        {
+            state.execute_deferred();
             return true;
         }
 

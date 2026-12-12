@@ -6,6 +6,7 @@
 
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/async_local.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/thread.hpp>
 
@@ -296,10 +297,39 @@ void test_wait_all_for_n()
     }
 }
 
+void test_deferred_timeout()
+{
+    using namespace std::chrono_literals;
+    bool ran = false;
+    auto deferred = hpx::async(hpx::launch::deferred, [&] { ran = true; });
+    auto ready = hpx::make_ready_future();
+    HPX_TEST(
+        hpx::wait_all_for(0ms, deferred, ready) == hpx::future_status::timeout);
+    HPX_TEST(!ran);
+    HPX_TEST(hpx::wait_all_for(0ms, deferred) == hpx::future_status::timeout);
+    HPX_TEST(!ran);
+    HPX_TEST(deferred.valid());
+    HPX_TEST(!deferred.is_ready());
+    hpx::wait_all(deferred);
+    HPX_TEST(ran);
+    HPX_TEST(
+        hpx::wait_all_for(0ms, deferred, ready) == hpx::future_status::ready);
+
+    hpx::promise<void> promise;
+    auto pending = promise.get_future();
+    HPX_TEST(
+        hpx::wait_all_for(0ms, ready, pending) == hpx::future_status::timeout);
+    HPX_TEST(pending.valid());
+    promise.set_value();
+    HPX_TEST(
+        hpx::wait_all_for(0ms, ready, pending) == hpx::future_status::ready);
+}
+
 int hpx_main()
 {
     test_wait_all_for();
     test_wait_all_for_n();
+    test_deferred_timeout();
 
     return hpx::local::finalize();
 }

@@ -25,6 +25,8 @@ set(tests
     when_some_std_array
 )
 
+set(wait_all_for_PARAMETERS TIMEOUT 45)
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 
