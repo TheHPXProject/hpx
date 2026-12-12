@@ -145,12 +145,13 @@ namespace {
             HPX_TEST(!resident(bytes + deep));
         }
 
-        // the first time past the first page
-        std::memset(bytes + size - 2 * page, 0xab, page);
+        // the first time past the first page: the second page and the first
+        // word of the first page, where its watermark is
+        std::memset(bytes + size - 2 * page, 0xab, page + sizeof(void*));
         HPX_TEST_EQ(posix::reset_stack(stack, size), !covered);
 
         // past the first page again, in the kept pages
-        std::memset(bytes + size - 2 * page, 0xab, page);
+        std::memset(bytes + size - 2 * page, 0xab, page + sizeof(void*));
         HPX_TEST(!posix::reset_stack(stack, size));
 
         // the whole stack
@@ -166,7 +167,7 @@ namespace {
         }
 
         // in the kept pages again
-        std::memset(bytes + size - 2 * page, 0xab, page);
+        std::memset(bytes + size - 2 * page, 0xab, page + sizeof(void*));
         HPX_TEST(!posix::reset_stack(stack, size));
 
         posix::unbind_keep_pages = old_keep_pages;
