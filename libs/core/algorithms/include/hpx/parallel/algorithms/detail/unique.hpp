@@ -347,12 +347,12 @@ namespace hpx::parallel::detail {
         {
             if (shared)
             {
-                std::atomic_ref<std::uint64_t>(words_[word])
+                std::atomic_ref<std::uint64_t>(words_.get()[word])
                     .fetch_or(bits, std::memory_order_relaxed);
             }
             else
             {
-                words_[word] = bits;
+                words_.get()[word] = bits;
             }
         }
 
@@ -360,10 +360,10 @@ namespace hpx::parallel::detail {
         {
             if (shared)
             {
-                return std::atomic_ref<std::uint64_t>(words_[word])
+                return std::atomic_ref<std::uint64_t>(words_.get()[word])
                     .load(std::memory_order_relaxed);
             }
-            return words_[word];
+            return words_.get()[word];
         }
 
         std::shared_ptr<std::uint64_t[]> words_;
