@@ -782,12 +782,12 @@ namespace hpx {
                     defaults.min_chunk_time)
                     .count();
 
+            // (NaN if the entry is missing or can't be converted: neither
+            // counts as configured)
             double min_chunk_time_us = hpx::util::get_entry_as<double>(cfg,
                 "hpx.task_size_chunk_size.min_chunk_time_us",
-                default_min_chunk_time_us);
-            bool min_chunk_time_configured =
-                !cfg.get_entry("hpx.task_size_chunk_size.min_chunk_time_us", "")
-                     .empty();
+                std::numeric_limits<double>::quiet_NaN());
+            bool min_chunk_time_configured = true;
             // this also rejects NaN
             if (!(min_chunk_time_us >= 0.0 && min_chunk_time_us <= 1e6))
             {
