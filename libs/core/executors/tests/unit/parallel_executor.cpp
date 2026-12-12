@@ -172,6 +172,7 @@ void test_bulk_sync_inline()
         }
         catch (...)
         {
+            HPX_TEST_MSG(false, "an exception of another type");
         }
         HPX_TEST(caught);
     };
