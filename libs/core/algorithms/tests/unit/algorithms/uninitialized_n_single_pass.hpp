@@ -24,8 +24,8 @@ namespace test {
         using iterator = std::istream_iterator<int>;
         std::allocator<int> alloc;
         auto* dest = alloc.allocate(4);
-        auto check = [&](char const* input, std::size_t count,
-                         std::size_t expected, int next) {
+        auto check_case = [&](char const* input, std::size_t count,
+                              std::size_t expected, int next) {
             std::istringstream stream(input);
             auto result = transfer(iterator(stream), count, dest, dest + 4);
             HPX_TEST(result.out == dest + expected);
@@ -47,9 +47,9 @@ namespace test {
             std::destroy(dest, result.out);
         };
 
-        check("1 2 3 4 5 6 7 8 9", 3, 3, 4);
-        check("1 2 3", 3, 3, 0);
-        check("1 2", 0, 0, 1);
+        check_case("1 2 3 4 5 6 7 8 9", 3, 3, 4);
+        check_case("1 2 3", 3, 3, 0);
+        check_case("1 2", 0, 0, 1);
         alloc.deallocate(dest, 4);
 
         struct throwing_value : count_instances
