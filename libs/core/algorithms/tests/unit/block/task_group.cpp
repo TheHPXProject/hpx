@@ -1,4 +1,5 @@
 //  Copyright (c) 2021-2026 Hartmut Kaiser
+//  Copyright (c) 2026 Divyanshi Talreja
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -11,7 +12,9 @@
 
 #include <atomic>
 #include <cstddef>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -236,6 +239,78 @@ void task_group_test_scheduler_error_stopped()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+void task_group_test_wait_sender()
+{
+    namespace ex = hpx::execution::experimental;
+
+    {
+        hpx::experimental::task_group empty;
+        auto result = ex::sync_wait(empty.wait_sender());
+        HPX_TEST(result.has_value());
+    }
+
+    hpx::experimental::task_group g;
+    std::atomic<std::size_t> completed{0};
+
+    // Tasks added after sender construction must still be joined when it
+    // starts. The completion carries no value into then().
+    auto completion = g.wait_sender();
+    static_assert(ex::sender<decltype(completion)>);
+    for (std::size_t i = 0; i != 8; ++i)
+    {
+        g.run([&completed] { ++completed; });
+    }
+
+    bool continued = false;
+    auto result = ex::sync_wait(
+        std::move(completion) | ex::then([&continued] { continued = true; }));
+    HPX_TEST(result.has_value());
+    HPX_TEST(continued);
+    HPX_TEST_EQ(completed.load(), std::size_t(8));
+
+    // A completed group can be used for another generation of tasks.
+    g.run([&completed] { ++completed; });
+    result = ex::sync_wait(g.wait_sender());
+    HPX_TEST(result.has_value());
+    HPX_TEST_EQ(completed.load(), std::size_t(9));
+}
+
+void task_group_test_wait_sender_error()
+{
+    namespace ex = hpx::execution::experimental;
+
+    hpx::experimental::task_group g;
+    g.run([] { throw std::runtime_error("sender task error"); });
+
+    bool caught = false;
+    try
+    {
+        ex::sync_wait(g.wait_sender());
+        HPX_TEST(false);
+    }
+    catch (hpx::exception_list const& errors)
+    {
+        caught = true;
+        HPX_TEST_EQ(errors.size(), std::size_t(1));
+    }
+    catch (...)
+    {
+        HPX_TEST(false);
+    }
+    HPX_TEST(caught);
+}
+
+void task_group_test_wait_sender_stopped_task()
+{
+    namespace ex = hpx::execution::experimental;
+
+    hpx::experimental::task_group g;
+    g.run(stopped_scheduler{}, [] { HPX_TEST(false); });
+    auto result = ex::sync_wait(g.wait_sender());
+    HPX_TEST(result.has_value());
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
     task_group_test1();
@@ -245,6 +320,9 @@ int hpx_main()
     task_group_test_scheduler();
     task_group_test_scheduler_exception();
     task_group_test_scheduler_error_stopped();
+    task_group_test_wait_sender();
+    task_group_test_wait_sender_error();
+    task_group_test_wait_sender_stopped_task();
 
     return hpx::local::finalize();
 }
