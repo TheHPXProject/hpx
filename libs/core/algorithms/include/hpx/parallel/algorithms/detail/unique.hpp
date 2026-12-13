@@ -9,15 +9,21 @@
 #include <hpx/config.hpp>
 #include <hpx/algorithms/traits/projected.hpp>
 #include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <iterator>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -55,41 +61,6 @@ namespace hpx::parallel::detail {
             }
             return ++result;
         }
-
-        template <typename ZipIter, typename Pred, typename Proj>
-        static constexpr void invoke_default(
-            ZipIter part_begin, std::size_t part_size, Pred&& pred, Proj&& proj)
-        {
-            using FwdIter = typename hpx::tuple_element<0,
-                typename ZipIter::iterator_tuple_type>::type;
-
-            FwdIter base = hpx::get<0>(part_begin.get_iterator_tuple());
-
-            // Note: replacing the invoke() with HPX_INVOKE()
-            // below makes gcc generate errors
-
-            // MSVC complains if pred or proj is captured by ref below
-#if defined(HPX_HAVE_DATAPAR)
-            using policy_type =
-                decltype(hpx::execution::experimental::to_non_simd(
-                    std::declval<ExPolicy>()));
-#else
-            using policy_type = std::decay_t<ExPolicy>;
-#endif
-            util::const_loop_n<policy_type>(++part_begin, part_size,
-                [base, pred = HPX_FORWARD(Pred, pred),
-                    proj = HPX_FORWARD(Proj, proj)](
-                    ZipIter it) mutable -> void {
-                    bool r = hpx::invoke(pred, hpx::invoke(proj, *base),
-                        hpx::invoke(proj, hpx::get<0>(*it)));
-
-                    hpx::get<1>(*it) = r;
-                    if (!r)
-                    {
-                        base = hpx::get<0>(it.get_iterator_tuple());
-                    }
-                });
-        }
     };
 
     HPX_CXX_CORE_EXPORT template <
@@ -98,18 +69,8 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE FwdIter sequential_unique(
         FwdIter first, Sent last, Pred&& pred, Proj&& proj)
     {
-        return sequential_unique_t<ExPolicy>{}(
+        return sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>{}(
             first, last, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
-    }
-
-    HPX_CXX_CORE_EXPORT template <
-        typename ExPolicy = hpx::execution::sequenced_policy, typename ZipIter,
-        typename Pred, typename Proj>
-    HPX_HOST_DEVICE HPX_FORCEINLINE void sequential_unique(
-        ZipIter part_begin, std::size_t part_size, Pred&& pred, Proj&& proj)
-    {
-        return sequential_unique_t<ExPolicy>{}(part_begin, part_size,
-            HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
     }
 
     ///////////////////////////////////////////////////////////////////////
@@ -184,43 +145,54 @@ namespace hpx::parallel::detail {
                 HPX_MOVE(first), HPX_MOVE(dest)};
         }
 
-        template <typename ZipIter, typename Pred, typename Proj>
+        // The parts of the parallel unique_copy: the part_size elements
+        // after the element part_begin, which the previous part copies (or
+        // which is the first element). The first form counts the elements
+        // of the part that unique_copy copies, the second copies them to
+        // dest. Both compare the elements with the last one they keep,
+        // starting with the element part_begin; as the vector kernels
+        // (datapar/unique.hpp) compare each element with the one before it
+        // instead, both forms always take the same path.
+        template <typename FwdIter, typename Pred, typename Proj>
         static constexpr std::size_t invoke_default(
-            ZipIter part_begin, std::size_t part_size, Pred&& pred, Proj&& proj)
+            FwdIter part_begin, std::size_t part_size, Pred&& pred, Proj&& proj)
         {
-            using InIter = typename hpx::tuple_element<0,
-                typename ZipIter::iterator_tuple_type>::type;
+            using projected_type = std::decay_t<std::invoke_result_t<Proj,
+                typename std::iterator_traits<FwdIter>::reference>>;
 
-            InIter base = hpx::get<0>(part_begin.get_iterator_tuple());
-            std::size_t curr = 0;
+            projected_type base_projected = HPX_INVOKE(proj, *part_begin);
+            std::size_t count = 0;
+            for (/**/; part_size != 0; --part_size)
+            {
+                if (!HPX_INVOKE(
+                        pred, base_projected, HPX_INVOKE(proj, *++part_begin)))
+                {
+                    base_projected = HPX_INVOKE(proj, *part_begin);
+                    ++count;
+                }
+            }
+            return count;
+        }
 
-            // Note: replacing the invoke() with HPX_INVOKE()
-            // below makes gcc generate errors
+        template <typename FwdIter, typename OutIter, typename Pred,
+            typename Proj>
+        static constexpr OutIter invoke_default(FwdIter part_begin,
+            std::size_t part_size, OutIter dest, Pred&& pred, Proj&& proj)
+        {
+            using projected_type = std::decay_t<std::invoke_result_t<Proj,
+                typename std::iterator_traits<FwdIter>::reference>>;
 
-            // MSVC complains if pred or proj is captured by ref below
-#if defined(HPX_HAVE_DATAPAR)
-            using policy_type =
-                decltype(hpx::execution::experimental::to_non_simd(
-                    std::declval<ExPolicy>()));
-#else
-            using policy_type = std::decay_t<ExPolicy>;
-#endif
-            util::const_loop_n<policy_type>(++part_begin, part_size,
-                [base, &curr, pred = HPX_FORWARD(Pred, pred),
-                    proj = HPX_FORWARD(Proj, proj)](
-                    ZipIter it) mutable -> void {
-                    bool r = hpx::invoke(pred, hpx::invoke(proj, *base),
-                        hpx::invoke(proj, hpx::get<0>(*it)));
-
-                    hpx::get<1>(*it) = r;
-                    if (!r)
-                    {
-                        base = hpx::get<0>(it.get_iterator_tuple());
-                        ++curr;
-                    }
-                });
-
-            return curr;
+            projected_type base_projected = HPX_INVOKE(proj, *part_begin);
+            for (/**/; part_size != 0; --part_size)
+            {
+                if (!HPX_INVOKE(
+                        pred, base_projected, HPX_INVOKE(proj, *++part_begin)))
+                {
+                    *dest++ = *part_begin;
+                    base_projected = HPX_INVOKE(proj, *part_begin);
+                }
+            }
+            return dest;
         }
     };
 
@@ -232,18 +204,158 @@ namespace hpx::parallel::detail {
     sequential_unique_copy(InIter first, Sent last, OutIter dest, Pred&& pred,
         Proj&& proj, IsForwardIter is_fwd)
     {
-        return sequential_unique_copy_t<ExPolicy>{}(first, last, dest,
-            HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj), is_fwd);
+        return sequential_unique_copy_t<policy_kind_no_unseq_t<ExPolicy>>{}(
+            first, last, dest, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj),
+            is_fwd);
     }
 
     HPX_CXX_CORE_EXPORT template <
-        typename ExPolicy = hpx::execution::sequenced_policy, typename ZipIter,
+        typename ExPolicy = hpx::execution::sequenced_policy, typename FwdIter,
         typename Pred, typename Proj>
     HPX_HOST_DEVICE HPX_FORCEINLINE std::size_t sequential_unique_copy(
-        ZipIter part_begin, std::size_t part_size, Pred&& pred, Proj&& proj)
+        FwdIter part_begin, std::size_t part_size, Pred&& pred, Proj&& proj)
     {
-        return sequential_unique_copy_t<ExPolicy>{}(part_begin, part_size,
-            HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
+        return sequential_unique_copy_t<policy_kind_no_unseq_t<ExPolicy>>{}(
+            part_begin, part_size, HPX_FORWARD(Pred, pred),
+            HPX_FORWARD(Proj, proj));
     }
+
+    HPX_CXX_CORE_EXPORT template <
+        typename ExPolicy = hpx::execution::sequenced_policy, typename FwdIter,
+        typename OutIter, typename Pred, typename Proj>
+    HPX_HOST_DEVICE HPX_FORCEINLINE OutIter sequential_unique_copy(
+        FwdIter part_begin, std::size_t part_size, OutIter dest, Pred&& pred,
+        Proj&& proj)
+    {
+        return sequential_unique_copy_t<policy_kind_no_unseq_t<ExPolicy>>{}(
+            part_begin, part_size, dest, HPX_FORWARD(Pred, pred),
+            HPX_FORWARD(Proj, proj));
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Whether the parallel unique_copy compares the elements twice: step 1
+    // counts the elements each part keeps, step 3 compares them again as it
+    // copies them. That needs no buffer, and with the vector kernels a
+    // second comparison is cheaper than storing and loading flags. It is
+    // done only for predicates known to compare the projected values of type
+    // T with == (hpx::traits::is_equality_predicate, which users can
+    // specialize) and projections without side effects (identities, see
+    // hpx::traits::is_identity_projection, and data members). For any other
+    // predicate step 1 stores whether it keeps each element
+    // (unique_copy_flags), and step 3 copies by these flags, so that the
+    // predicate is called once per element.
+    template <typename Pred, typename Proj, typename T>
+    inline constexpr bool unique_copy_compares_twice_v =
+        hpx::traits::is_equality_predicate_v<Pred, T> &&
+        (hpx::traits::is_identity_projection_v<Proj> ||
+            std::is_member_object_pointer_v<std::decay_t<Proj>>);
+
+    // The flags of the parallel unique_copy for predicates that are called
+    // once per element (see unique_copy_compares_twice_v): bit i says
+    // whether the element i + 1 of the range is kept, so a part of the scan
+    // (the part_size elements after part_begin) has the bits offset to
+    // offset + part_size - 1, with offset the position of part_begin. A part
+    // writes the words of its own bits; its first and its last word may hold
+    // bits of the neighboring parts too, these are combined with fetch_or.
+    // (The words are atomics for that, the other accesses are relaxed loads
+    // and stores, which cost the same as plain ones.)
+    class unique_copy_flags
+    {
+    public:
+        unique_copy_flags() = default;
+
+        explicit unique_copy_flags(std::size_t const count)
+          : words_(new std::atomic<std::uint64_t>[count / 64 + 1]())
+        {
+        }
+
+        // Stores whether each element of the part is kept (as the scalar
+        // part forms of sequential_unique_copy_t decide it), returns the
+        // number of kept ones.
+        template <typename FwdIter, typename Pred, typename Proj>
+        std::size_t store(FwdIter part_begin, std::size_t const part_size,
+            std::size_t const offset, Pred& pred, Proj& proj) const
+        {
+            if (part_size == 0)
+            {
+                return 0;
+            }
+
+            using projected_type = std::decay_t<std::invoke_result_t<Proj,
+                typename std::iterator_traits<FwdIter>::reference>>;
+
+            std::size_t const first_word = offset / 64;
+            std::size_t const last_word = (offset + part_size - 1) / 64;
+
+            projected_type base_projected = HPX_INVOKE(proj, *part_begin);
+            std::size_t kept = 0;
+            std::uint64_t bits = 0;
+            for (std::size_t i = 0; i != part_size; ++i)
+            {
+                std::size_t const bit = offset + i;
+                if (!HPX_INVOKE(
+                        pred, base_projected, HPX_INVOKE(proj, *++part_begin)))
+                {
+                    bits |= std::uint64_t(1) << (bit % 64);
+                    base_projected = HPX_INVOKE(proj, *part_begin);
+                    ++kept;
+                }
+                if (bit % 64 == 63 || i + 1 == part_size)
+                {
+                    std::size_t const word = bit / 64;
+                    store_word(
+                        word, bits, word == first_word || word == last_word);
+                    bits = 0;
+                }
+            }
+            return kept;
+        }
+
+        // Copies the kept elements of the part (see store) to dest.
+        template <typename FwdIter, typename OutIter>
+        OutIter copy(FwdIter part_begin, std::size_t const part_size,
+            std::size_t const offset, OutIter dest) const
+        {
+            if (part_size == 0)
+            {
+                return dest;
+            }
+
+            std::uint64_t bits = 0;
+            for (std::size_t i = 0; i != part_size; ++i)
+            {
+                std::size_t const bit = offset + i;
+                if (i == 0 || bit % 64 == 0)
+                {
+                    std::size_t const word = bit / 64;
+                    bits = words_[static_cast<std::ptrdiff_t>(word)].load(
+                        std::memory_order_relaxed);
+                }
+                ++part_begin;
+                if (((bits >> (bit % 64)) & 1) != 0)
+                {
+                    *dest++ = *part_begin;
+                }
+            }
+            return dest;
+        }
+
+    private:
+        void store_word(std::size_t const word, std::uint64_t const bits,
+            bool const shared) const
+        {
+            auto& w = words_[static_cast<std::ptrdiff_t>(word)];
+            if (shared)
+            {
+                w.fetch_or(bits, std::memory_order_relaxed);
+            }
+            else
+            {
+                w.store(bits, std::memory_order_relaxed);
+            }
+        }
+
+        std::shared_ptr<std::atomic<std::uint64_t>[]> words_;
+    };
 
 }    // namespace hpx::parallel::detail

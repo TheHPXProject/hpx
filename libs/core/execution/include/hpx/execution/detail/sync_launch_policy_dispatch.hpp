@@ -11,9 +11,11 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::detail {
 

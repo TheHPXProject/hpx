@@ -29,14 +29,16 @@
 #include <hpx/modules/pack_traversal.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <concepts>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <functional>
 #include <iterator>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::execution {
@@ -61,10 +63,8 @@ namespace hpx::parallel::execution {
             return sync_execute_not_callable<Executor, F, Ts...>{};
         }
 
-        template <typename OneWayExecutor, typename F, typename... Ts,
-            typename Enable = std::enable_if_t<std::is_invocable_v<
-                hpx::parallel::execution::sync_execute_t const&,
-                OneWayExecutor&&, F&&, Ts&&...>>>
+        template <typename OneWayExecutor, typename F, typename... Ts>
+            requires(sync_execute_customized<OneWayExecutor&, F, Ts...>)
         HPX_FORCEINLINE decltype(auto) sync_execute_dispatch(
             int, OneWayExecutor&& exec, F&& f, Ts&&... ts)
         {
@@ -72,10 +72,8 @@ namespace hpx::parallel::execution {
                 exec, HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...);
         }
 
-        template <typename OneWayExecutor, typename F, typename... Ts,
-            typename Enable = std::enable_if_t<!std::is_invocable_v<
-                hpx::parallel::execution::sync_execute_t const&,
-                OneWayExecutor&&, F&&, Ts&&...>>>
+        template <typename OneWayExecutor, typename F, typename... Ts>
+            requires(!sync_execute_customized<OneWayExecutor&, F, Ts...>)
         HPX_DEPRECATED_V(1, 9,
             "Exposing sync_execute() from an executor is deprecated, please "
             "expose this functionality through a corresponding member function")
@@ -211,10 +209,8 @@ namespace hpx::parallel::execution {
             }
 
             // dispatch to V1 executors
-            template <typename OneWayExecutor, typename F, typename... Ts,
-                typename Enable = std::enable_if_t<
-                    std::is_invocable_v<hpx::parallel::execution::post_t const&,
-                        OneWayExecutor&&, F&&, Ts&&...>>>
+            template <typename OneWayExecutor, typename F, typename... Ts>
+                requires(post_customized<OneWayExecutor&, F, Ts...>)
             HPX_FORCEINLINE static decltype(auto) call_impl(
                 int, OneWayExecutor&& exec, F&& f, Ts&&... ts)
             {
@@ -223,10 +219,8 @@ namespace hpx::parallel::execution {
                     exec, HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...);
             }
 
-            template <typename OneWayExecutor, typename F, typename... Ts,
-                typename Enable = std::enable_if_t<!std::is_invocable_v<
-                    hpx::parallel::execution::post_t const&, OneWayExecutor&&,
-                    F&&, Ts&&...>>>
+            template <typename OneWayExecutor, typename F, typename... Ts>
+                requires(!post_customized<OneWayExecutor&, F, Ts...>)
             HPX_DEPRECATED_V(1, 9,
                 "Exposing post() from an executor is deprecated, please "
                 "expose this functionality through a corresponding "
@@ -276,10 +270,8 @@ namespace hpx::parallel::execution {
             return async_execute_not_callable<Executor, F, Ts...>{};
         }
 
-        template <typename TwoWayExecutor, typename F, typename... Ts,
-            typename Enable = std::enable_if_t<std::is_invocable_v<
-                hpx::parallel::execution::async_execute_t const&,
-                TwoWayExecutor&&, F&&, Ts&&...>>>
+        template <typename TwoWayExecutor, typename F, typename... Ts>
+            requires(async_execute_customized<TwoWayExecutor&, F, Ts...>)
         HPX_FORCEINLINE decltype(auto) async_execute_dispatch(
             int, TwoWayExecutor&& exec, F&& f, Ts&&... ts)
         {
@@ -287,10 +279,8 @@ namespace hpx::parallel::execution {
                 exec, HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...);
         }
 
-        template <typename TwoWayExecutor, typename F, typename... Ts,
-            typename Enable = std::enable_if_t<!std::is_invocable_v<
-                hpx::parallel::execution::async_execute_t const&,
-                TwoWayExecutor&&, F&&, Ts&&...>>>
+        template <typename TwoWayExecutor, typename F, typename... Ts>
+            requires(!async_execute_customized<TwoWayExecutor&, F, Ts...>)
         HPX_DEPRECATED_V(1, 9,
             "Exposing async_execute() from an executor is deprecated, please "
             "expose this functionality through a corresponding member function")
@@ -375,10 +365,8 @@ namespace hpx::parallel::execution {
                 }
             }
 
-            template <typename TwoWayExecutor, typename F, typename... Ts,
-                typename Enable = std::enable_if_t<std::is_invocable_v<
-                    hpx::parallel::execution::sync_execute_t const&,
-                    TwoWayExecutor&&, F&&, Ts&&...>>>
+            template <typename TwoWayExecutor, typename F, typename... Ts>
+                requires(sync_execute_customized<TwoWayExecutor&, F, Ts...>)
             HPX_FORCEINLINE static decltype(auto) call_impl(
                 int, TwoWayExecutor&& exec, F&& f, Ts&&... ts)
             {
@@ -386,10 +374,8 @@ namespace hpx::parallel::execution {
                     exec, HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...);
             }
 
-            template <typename TwoWayExecutor, typename F, typename... Ts,
-                typename Enable = std::enable_if_t<!std::is_invocable_v<
-                    hpx::parallel::execution::sync_execute_t const&,
-                    TwoWayExecutor&&, F&&, Ts&&...>>>
+            template <typename TwoWayExecutor, typename F, typename... Ts>
+                requires(!sync_execute_customized<TwoWayExecutor&, F, Ts...>)
             HPX_DEPRECATED_V(1, 9,
                 "Exposing sync_execute() from an executor is deprecated, "
                 "please expose this functionality through a corresponding "
@@ -452,10 +438,9 @@ namespace hpx::parallel::execution {
             }
 
             template <typename TwoWayExecutor, typename F, typename Future,
-                typename... Ts,
-                typename Enable = std::enable_if_t<std::is_invocable_v<
-                    hpx::parallel::execution::then_execute_t const&,
-                    TwoWayExecutor&&, F&&, Future&&, Ts&&...>>>
+                typename... Ts>
+                requires(
+                    then_execute_customized<TwoWayExecutor&, F, Future, Ts...>)
             HPX_FORCEINLINE static decltype(auto) call_impl(int,
                 TwoWayExecutor&& exec, F&& f, Future&& predecessor, Ts&&... ts)
             {
@@ -465,10 +450,9 @@ namespace hpx::parallel::execution {
             }
 
             template <typename TwoWayExecutor, typename F, typename Future,
-                typename... Ts,
-                typename Enable = std::enable_if_t<!std::is_invocable_v<
-                    hpx::parallel::execution::then_execute_t const&,
-                    TwoWayExecutor&&, F&&, Future&&, Ts&&...>>>
+                typename... Ts>
+                requires(
+                    !then_execute_customized<TwoWayExecutor&, F, Future, Ts...>)
             HPX_DEPRECATED_V(1, 9,
                 "Exposing then_execute() from an executor is deprecated, "
                 "please expose this functionality through a corresponding "
@@ -523,10 +507,8 @@ namespace hpx::parallel::execution {
             }
 
             // dispatch to V1 executors
-            template <typename TwoWayExecutor, typename F, typename... Ts,
-                typename Enable = std::enable_if_t<
-                    std::is_invocable_v<hpx::parallel::execution::post_t const&,
-                        TwoWayExecutor&&, F&&, Ts&&...>>>
+            template <typename TwoWayExecutor, typename F, typename... Ts>
+                requires(post_customized<TwoWayExecutor&, F, Ts...>)
             HPX_FORCEINLINE static decltype(auto) call_impl(
                 int, TwoWayExecutor&& exec, F&& f, Ts&&... ts)
             {
@@ -535,10 +517,8 @@ namespace hpx::parallel::execution {
                     exec, HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...);
             }
 
-            template <typename TwoWayExecutor, typename F, typename... Ts,
-                typename Enable = std::enable_if_t<!std::is_invocable_v<
-                    hpx::parallel::execution::post_t const&, TwoWayExecutor&&,
-                    F&&, Ts&&...>>>
+            template <typename TwoWayExecutor, typename F, typename... Ts>
+                requires(!post_customized<TwoWayExecutor&, F, Ts...>)
             HPX_DEPRECATED_V(1, 9,
                 "Exposing post() from an executor is deprecated, please "
                 "expose this functionality through a corresponding "
@@ -589,10 +569,8 @@ namespace hpx::parallel::execution {
 
         // default implementation of the post() customization point
         template <typename NonBlockingOneWayExecutor, typename F,
-            typename... Ts,
-            typename Enable = std::enable_if_t<
-                std::is_invocable_v<hpx::parallel::execution::post_t const&,
-                    NonBlockingOneWayExecutor&&, F&&, Ts&&...>>>
+            typename... Ts>
+            requires(post_customized<NonBlockingOneWayExecutor&, F, Ts...>)
         HPX_FORCEINLINE decltype(auto) post_dispatch(
             int, NonBlockingOneWayExecutor&& exec, F&& f, Ts&&... ts)
         {
@@ -601,10 +579,8 @@ namespace hpx::parallel::execution {
         }
 
         template <typename NonBlockingOneWayExecutor, typename F,
-            typename... Ts,
-            typename Enable = std::enable_if_t<
-                !std::is_invocable_v<hpx::parallel::execution::post_t const&,
-                    NonBlockingOneWayExecutor&&, F&&, Ts&&...>>>
+            typename... Ts>
+            requires(!post_customized<NonBlockingOneWayExecutor&, F, Ts...>)
         HPX_DEPRECATED_V(1, 9,
             "Exposing post() from an executor is deprecated, please "
             "expose this functionality through a corresponding member function")
@@ -669,10 +645,9 @@ namespace hpx::parallel::execution {
         }
 
         template <typename BulkTwoWayExecutor, typename F, typename Shape,
-            typename... Ts,
-            typename Enable = std::enable_if_t<std::is_invocable_v<
-                hpx::parallel::execution::bulk_async_execute_t const&,
-                BulkTwoWayExecutor&&, F&&, Shape const&, Ts&&...>>>
+            typename... Ts>
+            requires(bulk_async_execute_customized<BulkTwoWayExecutor&, F,
+                Shape, Ts...>)
         HPX_FORCEINLINE decltype(auto) bulk_async_execute_dispatch(int,
             BulkTwoWayExecutor&& exec, F&& f, Shape const& shape, Ts&&... ts)
         {
@@ -681,10 +656,9 @@ namespace hpx::parallel::execution {
         }
 
         template <typename BulkTwoWayExecutor, typename F, typename Shape,
-            typename... Ts,
-            typename Enable = std::enable_if_t<!std::is_invocable_v<
-                hpx::parallel::execution::bulk_async_execute_t const&,
-                BulkTwoWayExecutor&&, F&&, Shape const&, Ts&&...>>>
+            typename... Ts>
+            requires(!bulk_async_execute_customized<BulkTwoWayExecutor&, F,
+                Shape, Ts...>)
         HPX_DEPRECATED_V(1, 9,
             "Exposing bulk_async_execute() from an executor is deprecated, "
             "please expose this functionality through a corresponding "
@@ -742,10 +716,9 @@ namespace hpx::parallel::execution {
             }
 
             template <typename BulkExecutor, typename F, typename Shape,
-                typename... Ts,
-                typename Enable = std::enable_if_t<std::is_invocable_v<
-                    hpx::parallel::execution::bulk_async_execute_t const&,
-                    BulkExecutor&&, F&&, Shape const&, Ts&&...>>>
+                typename... Ts>
+                requires(bulk_async_execute_customized<BulkExecutor&, F, Shape,
+                    Ts...>)
             HPX_FORCEINLINE static decltype(auto) call_impl(
                 int, BulkExecutor&& exec, F&& f, Shape const& shape, Ts&&... ts)
             {
@@ -754,10 +727,9 @@ namespace hpx::parallel::execution {
             }
 
             template <typename BulkExecutor, typename F, typename Shape,
-                typename... Ts,
-                typename Enable = std::enable_if_t<!std::is_invocable_v<
-                    hpx::parallel::execution::bulk_async_execute_t const&,
-                    BulkExecutor&&, F&&, Shape const&, Ts&&...>>>
+                typename... Ts>
+                requires(!bulk_async_execute_customized<BulkExecutor&, F, Shape,
+                    Ts...>)
             HPX_DEPRECATED_V(1, 9,
                 "Exposing bulk_async_execute() from an executor is deprecated, "
                 "please expose this functionality through a corresponding "
@@ -840,10 +812,9 @@ namespace hpx::parallel::execution {
         }
 
         template <typename BulkTwoWayExecutor, typename F, typename Shape,
-            typename... Ts,
-            typename Enable = std::enable_if_t<std::is_invocable_v<
-                hpx::parallel::execution::bulk_sync_execute_t const&,
-                BulkTwoWayExecutor&&, F&&, Shape const&, Ts&&...>>>
+            typename... Ts>
+            requires(bulk_sync_execute_customized<BulkTwoWayExecutor&, F, Shape,
+                Ts...>)
         HPX_FORCEINLINE decltype(auto) bulk_sync_execute_dispatch(int,
             BulkTwoWayExecutor&& exec, F&& f, Shape const& shape, Ts&&... ts)
         {
@@ -852,10 +823,9 @@ namespace hpx::parallel::execution {
         }
 
         template <typename BulkTwoWayExecutor, typename F, typename Shape,
-            typename... Ts,
-            typename Enable = std::enable_if_t<!std::is_invocable_v<
-                hpx::parallel::execution::bulk_sync_execute_t const&,
-                BulkTwoWayExecutor&&, F&&, Shape const&, Ts&&...>>>
+            typename... Ts>
+            requires(!bulk_sync_execute_customized<BulkTwoWayExecutor&, F,
+                Shape, Ts...>)
         HPX_DEPRECATED_V(1, 9,
             "Exposing bulk_sync_execute() from an executor is deprecated, "
             "please expose this functionality through a corresponding "
@@ -953,10 +923,9 @@ namespace hpx::parallel::execution {
             }
 
             template <typename BulkExecutor, typename F, typename Shape,
-                typename... Ts,
-                typename Enable = std::enable_if_t<std::is_invocable_v<
-                    hpx::parallel::execution::bulk_sync_execute_t const&,
-                    BulkExecutor&&, F&&, Shape const&, Ts&&...>>>
+                typename... Ts>
+                requires(bulk_sync_execute_customized<BulkExecutor&, F, Shape,
+                    Ts...>)
             static decltype(auto) call_impl(
                 int, BulkExecutor&& exec, F&& f, Shape const& shape, Ts&&... ts)
             {
@@ -965,10 +934,9 @@ namespace hpx::parallel::execution {
             }
 
             template <typename BulkExecutor, typename F, typename Shape,
-                typename... Ts,
-                typename Enable = std::enable_if_t<!std::is_invocable_v<
-                    hpx::parallel::execution::bulk_sync_execute_t const&,
-                    BulkExecutor&&, F&&, Shape const&, Ts&&...>>>
+                typename... Ts>
+                requires(!bulk_sync_execute_customized<BulkExecutor&, F, Shape,
+                    Ts...>)
             HPX_DEPRECATED_V(1, 9,
                 "Exposing bulk_sync_execute() from an executor is deprecated, "
                 "please expose this functionality through a corresponding "
@@ -1077,10 +1045,9 @@ namespace hpx::parallel::execution {
             }
 
             template <typename BulkExecutor, typename F, typename Shape,
-                typename... Ts,
-                typename Enable = std::enable_if_t<std::is_invocable_v<
-                    hpx::parallel::execution::bulk_sync_execute_t const&,
-                    BulkExecutor&&, F&&, Shape const&, Ts&&...>>>
+                typename... Ts>
+                requires(bulk_sync_execute_customized<BulkExecutor&, F, Shape,
+                    Ts...>)
             HPX_FORCEINLINE static decltype(auto) call_impl(
                 int, BulkExecutor&& exec, F&& f, Shape const& shape, Ts&&... ts)
             {
@@ -1089,10 +1056,9 @@ namespace hpx::parallel::execution {
             }
 
             template <typename BulkExecutor, typename F, typename Shape,
-                typename... Ts,
-                typename Enable = std::enable_if_t<!std::is_invocable_v<
-                    hpx::parallel::execution::bulk_sync_execute_t const&,
-                    BulkExecutor&&, F&&, Shape const&, Ts&&...>>>
+                typename... Ts>
+                requires(!bulk_sync_execute_customized<BulkExecutor&, F, Shape,
+                    Ts...>)
             HPX_DEPRECATED_V(1, 9,
                 "Exposing bulk_sync_execute() from an executor is deprecated, "
                 "please expose this functionality through a corresponding "
@@ -1218,10 +1184,9 @@ namespace hpx::parallel::execution {
             }
 
             template <typename BulkExecutor, typename F, typename Shape,
-                typename Future, typename... Ts,
-                typename Enable = std::enable_if_t<std::is_invocable_v<
-                    hpx::parallel::execution::bulk_then_execute_t const&,
-                    BulkExecutor&&, F&&, Shape const&, Future&&, Ts&&...>>>
+                typename Future, typename... Ts>
+                requires(bulk_then_execute_customized<BulkExecutor&, F, Shape,
+                    Future, Ts...>)
             HPX_FORCEINLINE static decltype(auto) call_impl(int,
                 BulkExecutor&& exec, F&& f, Shape const& shape,
                 Future&& predecessor, Ts&&... ts)
@@ -1232,10 +1197,9 @@ namespace hpx::parallel::execution {
             }
 
             template <typename BulkExecutor, typename F, typename Shape,
-                typename Future, typename... Ts,
-                typename Enable = std::enable_if_t<!std::is_invocable_v<
-                    hpx::parallel::execution::bulk_then_execute_t const&,
-                    BulkExecutor&&, F&&, Shape const&, Future&&, Ts&&...>>>
+                typename Future, typename... Ts>
+                requires(!bulk_then_execute_customized<BulkExecutor&, F, Shape,
+                    Future, Ts...>)
             HPX_DEPRECATED_V(1, 9,
                 "Exposing bulk_then_execute() from an executor is deprecated, "
                 "please expose this functionality through a corresponding "
@@ -1336,10 +1300,9 @@ namespace hpx::parallel::execution {
             }
 
             template <typename BulkExecutor, typename F, typename Shape,
-                typename Future, typename... Ts,
-                typename Enable = std::enable_if_t<std::is_invocable_v<
-                    hpx::parallel::execution::bulk_then_execute_t const&,
-                    BulkExecutor&&, F&&, Shape const&, Future&&, Ts&&...>>>
+                typename Future, typename... Ts>
+                requires(bulk_then_execute_customized<BulkExecutor&, F, Shape,
+                    Future, Ts...>)
             HPX_FORCEINLINE static decltype(auto) call_impl(int,
                 BulkExecutor&& exec, F&& f, Shape const& shape,
                 Future&& predecessor, Ts&&... ts)
@@ -1350,10 +1313,9 @@ namespace hpx::parallel::execution {
             }
 
             template <typename BulkExecutor, typename F, typename Shape,
-                typename Future, typename... Ts,
-                typename Enable = std::enable_if_t<!std::is_invocable_v<
-                    hpx::parallel::execution::bulk_then_execute_t const&,
-                    BulkExecutor&&, F&&, Shape const&, Future&&, Ts&&...>>>
+                typename Future, typename... Ts>
+                requires(!bulk_then_execute_customized<BulkExecutor&, F, Shape,
+                    Future, Ts...>)
             HPX_DEPRECATED_V(1, 9,
                 "Exposing bulk_then_execute() from an executor is deprecated, "
                 "please expose this functionality through a corresponding "

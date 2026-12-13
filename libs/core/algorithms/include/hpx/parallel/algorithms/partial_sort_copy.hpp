@@ -215,7 +215,6 @@ namespace hpx::parallel::detail {
             ExPolicy, InIter first, Sent1 last, RandIter d_first, Sent2 d_last,
             Compare&& comp, Proj1&& proj1, Proj2&& proj2)
         {
-            auto last_iter = detail::advance_to_sentinel(first, last);
             auto d_last_iter = detail::advance_to_sentinel(d_first, d_last);
 
             using value_t = typename std::iterator_traits<InIter>::value_type;
@@ -226,13 +225,32 @@ namespace hpx::parallel::detail {
             static_assert(
                 std::is_same_v<value1_t, value_t>, "Incompatible iterators\n");
 
-            if (last_iter == first || d_last_iter == d_first)
+            if (d_last_iter == d_first)
             {
-                return util::in_out_result<InIter, RandIter>{
-                    last_iter, d_first};
+                return {detail::advance_to_sentinel(first, last), d_first};
             }
 
-            std::vector<value_t> aux(first, last_iter);
+            // A copy of a single-pass iterator shares its input source.
+            // Materialize that input before advancing past it.
+            auto last_iter = first;
+            std::vector<value_t> aux;
+            if constexpr (std::forward_iterator<InIter>)
+            {
+                last_iter = detail::advance_to_sentinel(first, last);
+                aux.assign(first, last_iter);
+            }
+            else
+            {
+                for (; last_iter != last; ++last_iter)
+                {
+                    aux.emplace_back(*last_iter);
+                }
+            }
+            if (aux.empty())
+            {
+                return {last_iter, d_first};
+            }
+
             std::int64_t const noutput = d_last_iter - d_first;
             std::int64_t const ninput = aux.size();
 

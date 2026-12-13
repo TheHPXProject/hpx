@@ -18,9 +18,10 @@
 
 #include <hpx/thread_pools/scheduling_loop.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <exception>
 #include <iosfwd>
 #include <memory>
@@ -29,6 +30,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -176,9 +178,6 @@ namespace hpx::threads::detail {
             return threads_[num_thread_local];
         }
 
-        void thread_func(std::size_t thread_num, std::size_t global_thread_num,
-            std::shared_ptr<util::barrier> const& startup);
-
         std::size_t get_os_thread_count() const override
         {
             return thread_count_;
@@ -312,11 +311,16 @@ namespace hpx::threads::detail {
 
         void remove_processing_unit_internal(
             std::size_t virt_core, error_code& = hpx::throws);
-        void add_processing_unit_internal(std::size_t virt_core,
-            std::size_t thread_num, std::shared_ptr<util::barrier> startup,
-            error_code& ec = hpx::throws);
 
     private:
+        struct startup_state;
+
+        void thread_func(std::size_t thread_num, std::size_t global_thread_num,
+            std::shared_ptr<startup_state> const& startup);
+        void add_processing_unit_internal(std::size_t virt_core,
+            std::size_t thread_num, std::shared_ptr<startup_state> startup,
+            error_code& ec = hpx::throws);
+
         std::vector<std::thread> threads_;    // vector of OS-threads
 
         // holds the used scheduler

@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     /// The function \a wait_all_for is an operator allowing to join on the
@@ -556,11 +558,13 @@ namespace hpx {
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <array>
 #include <atomic>
-#include <cstddef>
 #include <type_traits>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 #if !defined(HPX_INTEL_VERSION)

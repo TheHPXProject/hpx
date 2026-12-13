@@ -11,9 +11,11 @@
 #include <hpx/config.hpp>
 
 #include <climits>
-#include <condition_variable>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <condition_variable>
 #include <mutex>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

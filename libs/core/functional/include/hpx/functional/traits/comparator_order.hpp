@@ -73,6 +73,53 @@ namespace hpx::traits {
     inline constexpr bool is_equality_predicate_v =
         is_equality_predicate<std::remove_cvref_t<Pred>, T>::value;
 
+    /// The comparisons comparison_of knows.
+    HPX_CXX_CORE_EXPORT enum class comparison_kind {
+        none,             ///< not known
+        equal_to,         ///< a == b
+        not_equal_to,     ///< a != b
+        less,             ///< a < b
+        greater,          ///< a > b
+        less_equal,       ///< a <= b
+        greater_equal,    ///< a >= b
+    };
+
+    /// The comparison the predicate \a Comp applies to two values of type
+    /// \a T. The algorithms then compare the values themselves, for instance
+    /// packs of values lane-wise in the data-parallel algorithms, or pass the
+    /// corresponding comparison to another library, instead of calling
+    /// \a Comp for each pair of elements.
+    ///
+    /// It knows the predicates is_equality_predicate and comparator_order
+    /// know (as equal_to, less and greater), and the other comparisons of
+    /// the standard library. Specialize it for a predicate type deriving from
+    /// std::integral_constant<comparison_kind, comparison_kind::...>; for ==,
+    /// < and >, specializing is_equality_predicate or comparator_order is
+    /// enough. A predicate that converts its arguments to another type before
+    /// comparing them (as std::less_equal<U> does) may change the result, it
+    /// counts only for its own type. Wrappers of predicates (see
+    /// wrapped_function_traits) compare as the predicate they wrap.
+    HPX_CXX_CORE_EXPORT template <typename Comp, typename T,
+        typename Enable = void>
+    struct comparison_of
+      : std::integral_constant<comparison_kind,
+            is_equality_predicate<Comp, T>::value ? comparison_kind::equal_to :
+                comparator_order<Comp, T>::value ==
+                    comparison_order::ascending ?
+                                                    comparison_kind::less :
+                comparator_order<Comp, T>::value ==
+                    comparison_order::descending ?
+                                                    comparison_kind::greater :
+                                                    comparison_kind::none>
+    {
+    };
+
+    /// The comparison the predicate \a Comp applies to two values of type
+    /// \a T (see comparison_of).
+    HPX_CXX_CORE_EXPORT template <typename Comp, typename T>
+    inline constexpr comparison_kind comparison_of_v =
+        comparison_of<std::remove_cvref_t<Comp>, T>::value;
+
     ///////////////////////////////////////////////////////////////////////////
     // the comparators of the standard library
     template <typename T>
@@ -126,6 +173,37 @@ namespace hpx::traits {
     {
     };
 
+    // !=, <= and >= of the standard library. std::ranges::less_equal and
+    // greater_equal are !(b < a) and !(a < b), which differ from <= and >=
+    // where a value is NaN: they count only for types other than floating
+    // point. (==, < and > come from is_equality_predicate and
+    // comparator_order.)
+#define HPX_TRAITS_COMPARISON(op, ranges_exact)                                \
+    template <typename T>                                                      \
+    struct comparison_of<std::op<T>, T>                                        \
+      : std::integral_constant<comparison_kind, comparison_kind::op>           \
+    {                                                                          \
+    };                                                                         \
+                                                                               \
+    template <typename T>                                                      \
+    struct comparison_of<std::op<>, T>                                         \
+      : std::integral_constant<comparison_kind, comparison_kind::op>           \
+    {                                                                          \
+    };                                                                         \
+                                                                               \
+    template <typename T>                                                      \
+    struct comparison_of<std::ranges::op, T>                                   \
+      : std::integral_constant<comparison_kind,                                \
+            (ranges_exact) ? comparison_kind::op : comparison_kind::none>      \
+    {                                                                          \
+    } /**/
+
+    HPX_TRAITS_COMPARISON(not_equal_to, true);
+    HPX_TRAITS_COMPARISON(less_equal, !std::is_floating_point_v<T>);
+    HPX_TRAITS_COMPARISON(greater_equal, !std::is_floating_point_v<T>);
+
+#undef HPX_TRAITS_COMPARISON
+
     ///////////////////////////////////////////////////////////////////////////
     // wrappers compare as the function they wrap
     template <typename Comp, typename T>
@@ -138,6 +216,12 @@ namespace hpx::traits {
     struct is_equality_predicate<Pred, T,
         std::enable_if_t<wrapping_function<Pred>>>
       : is_equality_predicate<wrapped_function_t<Pred>, T>
+    {
+    };
+
+    template <typename Comp, typename T>
+    struct comparison_of<Comp, T, std::enable_if_t<wrapping_function<Comp>>>
+      : comparison_of<wrapped_function_t<Comp>, T>
     {
     };
 }    // namespace hpx::traits

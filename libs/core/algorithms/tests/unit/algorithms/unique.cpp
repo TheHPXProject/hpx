@@ -22,6 +22,7 @@ void unique_test()
     test_unique<std::random_access_iterator_tag>();
     test_unique<std::bidirectional_iterator_tag>();
     test_unique<std::forward_iterator_tag>();
+    test_unique_large();
 }
 
 void unique_exception_test()

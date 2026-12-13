@@ -28,13 +28,15 @@
 #include <hpx/executors/detail/index_queue_spawning.hpp>
 #include <hpx/executors/execution_policy_mappings.hpp>
 
-#include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <chrono>
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::execution::detail {
 
@@ -726,6 +728,55 @@ namespace hpx::execution {
                 desc, this->pool(), this->get_first_core(),
                 this->get_num_cores(), this->policy_, HPX_FORWARD(F, f), shape,
                 this->pu_mask(), HPX_FORWARD(Ts, ts)...);
+        }
+
+        // Run f(job, ts...) for the jobs of a static job graph, a job after
+        // the jobs of the nodes it waits for (see
+        // hpx::parallel::execution::bulk_sync_execute_dependent).
+        template <typename F,
+            hpx::execution::experimental::static_job_graph Graph,
+            typename... Ts>
+        void bulk_sync_execute_dependent(
+            F&& f, Graph const& graph, Ts&&... ts) const
+        {
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+            hpx::threads::thread_description desc(f, this->annotation_);
+#else
+            hpx::threads::thread_description desc(f);
+#endif
+
+            HPX_ASSERT(!hpx::threads::do_not_combine_tasks(
+                this->policy().get_hint().sharing_mode()));
+
+            parallel::execution::detail::
+                index_queue_bulk_sync_execute_dependent(desc, this->pool(),
+                    this->get_first_core(), this->get_num_cores(),
+                    this->policy_, HPX_FORWARD(F, f), graph, this->pu_mask(),
+                    HPX_FORWARD(Ts, ts)...);
+        }
+
+        // The asynchronous form: the graph has to outlive the returned
+        // future.
+        template <typename F,
+            hpx::execution::experimental::static_job_graph Graph,
+            typename... Ts>
+        hpx::future<void> bulk_async_execute_dependent(
+            F&& f, Graph const& graph, Ts&&... ts) const
+        {
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+            hpx::threads::thread_description desc(f, this->annotation_);
+#else
+            hpx::threads::thread_description desc(f);
+#endif
+
+            HPX_ASSERT(!hpx::threads::do_not_combine_tasks(
+                this->policy().get_hint().sharing_mode()));
+
+            return parallel::execution::detail::
+                index_queue_bulk_async_execute_dependent(desc, this->pool(),
+                    this->get_first_core(), this->get_num_cores(),
+                    this->policy_, HPX_FORWARD(F, f), graph, this->pu_mask(),
+                    HPX_FORWARD(Ts, ts)...);
         }
 
         decltype(auto) to_non_par() const

@@ -1,5 +1,5 @@
 //  Copyright (c) 2020 ETH Zurich
-//  Copyright (c) 2022-2025 Hartmut Kaiser
+//  Copyright (c) 2022-2026 Hartmut Kaiser
 //  Copyright (c) 2026 Shivansh Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -32,11 +32,12 @@
 #include <hpx/modules/topology.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #include <chrono>
 #include <concepts>
-#include <cstddef>
-#include <cstdint>
 #include <exception>
 #include <iosfwd>
 #include <iterator>
@@ -46,6 +47,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::execution::experimental {
 
@@ -486,7 +488,7 @@ namespace hpx::execution::experimental {
                 // the PU-mask one slot: the calling thread takes the slot of
                 // its own PU, an HPX thread is created for every other one.
                 std::size_t t = 0;
-                bool main_thread_ok = main_thread_waits;
+                [[maybe_unused]] bool main_thread_ok = main_thread_waits;
                 if (main_thread_waits)
                 {
                     main_thread_ = num_threads_;

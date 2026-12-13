@@ -26,6 +26,9 @@ jobs:
       container: stellargroup/build_env:19
       base-targets: hpx_core core components
       shards: 25
+      # the compiles of some tests (the algorithms, stdexec's when_all) need
+      # so much memory that clang runs out of it with more of them at once
+      test-build-jobs: "2"
       # UCX for the UCX device conduit, which the tests use by default (the
       # TCP parcelport sends host chunks of 8 KiB and more through it). The
       # image (Ubuntu 20.04) has UCX 1.8 without headers (for Open MPI), older

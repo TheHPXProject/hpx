@@ -6,9 +6,11 @@
 
 set(tests bound_thread_yield busy_poll_time create_background_thread
           fast_idle_cap scheduler_utilization stop_background_thread
+          thread_pool_startup
 )
 
 set(bound_thread_yield_PARAMETERS THREADS_PER_LOCALITY 4)
+set(thread_pool_startup_PARAMETERS TIMEOUT 30)
 
 # needs a second worker to create a background thread for
 set(create_background_thread_PARAMETERS THREADS_PER_LOCALITY 2)
@@ -28,3 +30,9 @@ foreach(test ${tests})
 
   add_hpx_unit_test("modules.thread_pools" ${test} ${${test}_PARAMETERS})
 endforeach()
+
+set_tests_properties(
+  tests.unit.modules.thread_pools.thread_pool_startup
+  PROPERTIES SKIP_REGULAR_EXPRESSION
+             "thread_pool_startup requires four available PUs"
+)
