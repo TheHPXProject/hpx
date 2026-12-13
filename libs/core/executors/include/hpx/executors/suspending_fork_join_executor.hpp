@@ -231,18 +231,28 @@ namespace hpx::execution::experimental {
 
             // Run one parallel region of size indices on count slots,
             // starting at slot first (wrapping around, count == 0 means all
-            // slots): f(body, data, region, index) runs the share with the
+            // slots), or, if first is caller_first, on the count slots that
+            // hold the slot of the calling thread and span the fewest
+            // sockets, NUMA nodes and shared caches (see region_start; from
+            // slot 0 if it has none), so that it takes part in the region
+            // wherever it runs and the region stays within as few caches as
+            // it can: f(body, data, region, index) runs the share with the
             // given index. The worker threads of the other slots are not
             // woken, and other regions may run on them meanwhile. Throws if
             // one of these slots runs another region (or the one this is
             // called from).
             void execute_region(region_function_type* f, void* body,
                 std::size_t size, std::size_t first, std::size_t count);
+            static constexpr std::size_t caller_first =
+                static_cast<std::size_t>(-1);
 
             // Run one parallel region as execute_region does, but on any
-            // count free slots (the slot of the calling thread first, then
-            // from slot first on). Returns false, and does nothing, if fewer
-            // slots are free, or if the worker threads have exited.
+            // count free slots: the slot of the calling thread first, then
+            // from the start region_start gives for it on (from slot first
+            // on if the calling thread has no slot), the shares in the order
+            // of their slots from there (the calling thread's share in its
+            // place). Returns false, and does nothing, if fewer slots are
+            // free, or if the worker threads have exited.
             bool try_execute_region(region_function_type* f, void* body,
                 std::size_t size, std::size_t first, std::size_t count);
 
@@ -368,6 +378,9 @@ namespace hpx::execution::experimental {
             // Members that are fixed once the worker threads were created
             // (see start).
             threads::thread_pool_base* pool_ = nullptr;
+
+            // the priority of the worker threads, from their creation on,
+            // and of the calling thread while it takes part in a region
             threads::thread_priority priority_;
             threads::thread_stacksize stacksize_;
             loop_schedule schedule_;
@@ -378,6 +391,31 @@ namespace hpx::execution::experimental {
             // the slot of each worker thread of the pool (by its number in
             // the pool), or no_slot if its PU is not in the PU mask
             std::vector<std::uint32_t> worker_slots_;
+
+            // The domains of the slots, for the slots of a region that
+            // holds the calling thread's slot (see region_start): for each
+            // level of the topology whose domains hold more than one slot
+            // but not all of them (sockets, NUMA nodes, caches shared by
+            // cores), coarsest first, the number of changes of the domain
+            // from slot 0 up to each slot (num_threads_ per level); and for
+            // each slot, the first slot at or after it where the domain of
+            // any level changes (num_threads_ + 2 entries, num_threads_ for
+            // none, the last one past all slots).
+            std::size_t num_levels_ = 0;
+            std::vector<std::uint32_t> domain_changes_;
+            std::vector<std::uint32_t> next_boundary_;
+
+            // fills the above from the PUs of the slots
+            void init_domains(std::vector<std::size_t> const& slot_pus);
+
+            // The first of the count slots of a region that holds the slot
+            // caller: of the starts whose regions hold it and don't wrap
+            // around, the one whose region spans the fewest domains, level
+            // by level from the coarsest (the smallest start of those that
+            // are equal). Without domains, the block of bit_ceil(count)
+            // slots that holds the caller's slot.
+            std::size_t region_start(
+                std::size_t caller, std::size_t count) const noexcept;
 
             // the given PU mask, or all PUs of the pool once the worker
             // threads were created
@@ -501,15 +539,16 @@ namespace hpx::execution::experimental {
             // on one of the PUs of this executor
             std::uint32_t caller_slot() const noexcept;
 
-            // Claim the slots of a region in free_masks_ and fill in its
-            // slots and caller_share: claim_range the count slots from slot
-            // start on (wrapping around), all of them or none; claim_any
-            // the slot of the calling thread first, if it is free, and then
-            // any free slots from slot start on. Both return false, and
-            // claim nothing, if they can't claim count slots; claim_any may
-            // throw (bad_alloc) before it claims anything. release frees
-            // the slots of a region again. range_bits gives the bits in word
-            // w of the count slots from slot start on (wrapping around).
+            // Claim the slots of a region in free_masks_ and fill in its slots
+            // and caller_share: claim_range the count slots from slot start on
+            // (wrapping around), all of them or none; claim_any the slot of the
+            // calling thread first, if it is free, and then any free slots from
+            // slot start on, and lists them in the order from slot start on
+            // (the calling thread's in its place). Both return false, and claim
+            // nothing, if they can't claim count slots; claim_any may throw
+            // (bad_alloc) before it claims anything. release frees the slots of
+            // a region again. range_bits gives the bits in word w of the count
+            // slots from slot start on (wrapping around).
             bool claim_range(region& r, std::size_t start, std::size_t count,
                 std::uint32_t caller) noexcept;
             bool claim_any(region& r, std::size_t start, std::size_t count,
@@ -747,7 +786,9 @@ namespace hpx::execution::experimental {
             else
             {
                 data().execute_region(&call_region<Body>, &body, size,
-                    region_first_core(), region_num_cores());
+                    first_core_given_ ? region_first_core() :
+                                        shared_data::caller_first,
+                    region_num_cores());
             }
         }
 
@@ -938,6 +979,7 @@ namespace hpx::execution::experimental {
             if (schedule_ != rhs.schedule_ ||
                 spin_duration_ != rhs.spin_duration_ ||
                 parallel_exec_ != rhs.parallel_exec_ ||
+                first_core_given_ != rhs.first_core_given_ ||
                 experimental::get_first_core(parallel_exec_) !=
                     experimental::get_first_core(rhs.parallel_exec_) ||
                 experimental::processing_units_count(parallel_exec_) !=
@@ -1036,6 +1078,7 @@ namespace hpx::execution::experimental {
           : spin_duration_(rhs.spin_duration_)
           , schedule_(rhs.schedule_)
           , parallel_exec_(rhs.parallel_exec_)
+          , first_core_given_(rhs.first_core_given_)
         {
             if (!std::is_constant_evaluated())
             {
@@ -1062,6 +1105,7 @@ namespace hpx::execution::experimental {
                 spin_duration_ = rhs.spin_duration_;
                 schedule_ = rhs.schedule_;
                 parallel_exec_ = rhs.parallel_exec_;
+                first_core_given_ = rhs.first_core_given_;
             }
             return *this;
         }
@@ -1224,6 +1268,10 @@ namespace hpx::execution::experimental {
         {
             auto exec = *this;
             exec.parallel_exec_ = tag(parallel_exec_, first_core);
+            if constexpr (!Shared)
+            {
+                exec.first_core_given_ = true;
+            }
             return exec;
         }
 
@@ -1541,6 +1589,7 @@ namespace hpx::execution::experimental {
           , spin_duration_(rhs.spin_duration_)
           , schedule_(rhs.schedule_)
           , parallel_exec_(rhs.parallel_exec_)
+          , first_core_given_(rhs.first_core_given_)
         {
         }
 
@@ -1575,18 +1624,26 @@ namespace hpx::execution::experimental {
         std::chrono::nanoseconds spin_duration_ = default_spin_duration;
         loop_schedule schedule_ = loop_schedule::dynamic;
 
-        // The rest of the configuration: the priority and the stacksize of
-        // the worker threads (see worker_priority), and the cores of the
-        // regions: they run on processing_units_count(parallel_exec_) worker
-        // threads, starting at slot get_first_core(parallel_exec_) (wrapping
-        // around). The slots are the PUs of the mask, in the order of the
-        // pool's worker threads. A shared executor runs single tasks,
-        // continuations and the regions its worker threads can't run (see
-        // run_fallback_region) on this executor, and maps a policy to a task
-        // policy with it.
+        // The rest of the configuration: the priority and the stacksize of the
+        // worker threads (see worker_priority), and the cores of the regions:
+        // they run on processing_units_count(parallel_exec_) worker threads,
+        // starting at slot get_first_core(parallel_exec_) (wrapping around) if
+        // a first core was given (see first_core_given_), and otherwise on the
+        // slots that hold the calling thread's slot. The slots are the PUs of
+        // the mask, in the order of the pool's worker threads. A shared
+        // executor runs single tasks, continuations and the regions its worker
+        // threads can't run (see run_fallback_region) on this executor, and
+        // maps a policy to a task policy with it.
         hpx::execution::parallel_executor parallel_exec_{
             threads::thread_priority::default_,
             threads::thread_stacksize::small_};
+
+        // Whether the regions of a plain executor were given a first core
+        // (with_first_core). Without one, a region starts at the slot of
+        // the calling thread, so that it takes part wherever it runs. Never
+        // set for a shared executor, which claims that slot first anyway
+        // (and whose serialized configuration doesn't hold it).
+        bool first_core_given_ = false;
     };
 
     /// A suspending_fork_join_executor: one user thread at a time (see

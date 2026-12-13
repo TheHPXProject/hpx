@@ -280,6 +280,17 @@ namespace hpx::threads {
             core_numbers_.push_back(core_number);
         }
 
+        for (int level = 1; level <= max_cache_level; ++level)
+        {
+            auto& numbers = cache_numbers_[static_cast<std::size_t>(level - 1)];
+            numbers.reserve(num_of_pus_);
+            for (std::size_t i = 0; i < num_of_pus_; ++i)
+            {
+                cache_info const info = get_cache_info(i, level);
+                numbers.push_back(info.size != 0 ? info.index : no_cache);
+            }
+        }
+
         machine_affinity_mask_ = init_machine_affinity_mask();
         socket_affinity_masks_.reserve(num_of_pus_);
         numa_node_affinity_masks_.reserve(num_of_pus_);
@@ -1809,6 +1820,7 @@ namespace hpx::threads {
         }
 
         info.size = static_cast<std::size_t>(cache_obj->attr->cache.size);
+        info.index = static_cast<std::size_t>(cache_obj->logical_index);
         info.line_size =
             static_cast<std::size_t>(cache_obj->attr->cache.linesize);
         if (cache_obj->cpuset != nullptr)
@@ -2039,6 +2051,12 @@ namespace hpx::threads {
         print_vector(os, numa_node_numbers_);
         os << "core                  : \n";
         print_vector(os, core_numbers_);
+        for (int level = 1; level <= max_cache_level; ++level)
+        {
+            os << "L" << level << " cache              : \n";
+            print_vector(
+                os, cache_numbers_[static_cast<std::size_t>(level - 1)]);
+        }
         //os << "PUs (/threads)        : \n";
         //print_vector(os, pu_numbers_);
     }
