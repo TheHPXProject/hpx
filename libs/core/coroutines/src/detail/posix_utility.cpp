@@ -24,7 +24,7 @@ namespace hpx::threads::coroutines::detail::posix {
     int unbind_on_reset = 1;
 
     // See hpx.stacks.unbind_keep_pages.
-    std::size_t unbind_keep_pages = 1;
+    std::size_t unbind_keep_pages = 4;
 }    // namespace hpx::threads::coroutines::detail::posix
 
 #endif

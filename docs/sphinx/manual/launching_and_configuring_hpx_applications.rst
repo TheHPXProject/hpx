@@ -209,7 +209,7 @@ The |hpx| configuration section
    huge_size = ${HPX_HUGE_STACK_SIZE:<hpx_huge_stack_size>}
    use_guard_pages = ${HPX_THREAD_GUARD_PAGE:1}
    unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:1}
-   unbind_keep_pages = ${HPX_STACKS_UNBIND_KEEP_PAGES:1}
+   unbind_keep_pages = ${HPX_STACKS_UNBIND_KEEP_PAGES:4}
 
 .. _ini_hpx:
 
@@ -485,11 +485,12 @@ The |hpx| configuration section
        clear sensitive data explicitly before its lifetime ends.
    * * ``hpx.stacks.unbind_keep_pages``
      * The number of pages at the top of a recycled stack that mode ``1`` of
-       ``hpx.stacks.unbind_on_reset`` never advises (at least ``1``, the
-       default). With a value above ``1``, a stack whose HPX thread went past
-       its first page but stayed in these pages is recycled without a
+       ``hpx.stacks.unbind_on_reset`` never advises (at least ``1``, ``4``
+       by default). With a value above ``1``, a stack whose HPX thread went
+       past its first page but stayed in these pages is recycled without a
        ``madvise`` call, and each such stack keeps up to this many pages
-       resident. A thread that stays in the first page touches no other page
+       resident. ``1`` advises every stack whose thread went past its first
+       page. A thread that stays in the first page touches no other page
        because of this setting. Not used in modes ``0`` and ``2``.
 
 The ``hpx.tracing`` configuration section

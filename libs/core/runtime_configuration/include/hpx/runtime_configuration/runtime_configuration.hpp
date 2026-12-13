@@ -121,7 +121,7 @@ namespace hpx::util {
         // 0: never, 1: MADV_FREE/keep (default), 2: MADV_DONTNEED (legacy)
         int stack_unbind_on_reset() const;
         // pages at the top of a recycled stack that mode 1 never advises
-        // (at least 1, the default)
+        // (at least 1, 4 by default)
         std::size_t stack_unbind_keep_pages() const;
 #endif
 

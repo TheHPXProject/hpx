@@ -285,7 +285,7 @@ namespace hpx::util {
             // 0: never, 1: MADV_FREE when available (default), 2: DONTNEED
             "unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:1}",
             // pages at the top of a recycled stack that mode 1 never advises
-            "unbind_keep_pages = ${HPX_STACKS_UNBIND_KEEP_PAGES:1}",
+            "unbind_keep_pages = ${HPX_STACKS_UNBIND_KEEP_PAGES:4}",
 #endif
 
             "[hpx.threadpools]",
@@ -1330,10 +1330,10 @@ namespace hpx::util {
             nullptr != sec)
         {
             return (std::max) (hpx::util::get_entry_as<std::size_t>(
-                                   *sec, "unbind_keep_pages", 1),
+                                   *sec, "unbind_keep_pages", 4),
                 std::size_t(1));
         }
-        return 1;
+        return 4;
     }
 #endif
 

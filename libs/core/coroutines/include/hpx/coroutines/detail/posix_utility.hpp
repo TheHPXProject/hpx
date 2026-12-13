@@ -76,7 +76,7 @@ namespace hpx::threads::coroutines::detail::posix {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT extern int unbind_on_reset;
 
     // In mode 1, the pages at the top of a recycled stack that are never
-    // advised (at least 1, the default). A thread that stayed in them leaves
+    // advised (at least 1, 4 by default). A thread that stayed in them leaves
     // the stack without a madvise call. See hpx.stacks.unbind_keep_pages.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT extern std::size_t unbind_keep_pages;
 
