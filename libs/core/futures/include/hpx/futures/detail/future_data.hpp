@@ -260,7 +260,9 @@ namespace hpx::lcos::detail {
             empty = 0,
             ready = 1,
             value = 2 | ready,
-            exception = 4 | ready
+            exception = 4 | ready,
+            // a setter is constructing the result, the state is not ready yet
+            constructing = 8
         };
 
         // Return whether the data is available for this \a future.
@@ -454,24 +456,37 @@ namespace hpx::lcos::detail {
         {
             hpx::intrusive_ptr<future_data_base> this_(this);    // keep alive
 
-            // State stays 'empty' until the store below, so is_ready() does
-            // not exclude another setter. Construct under mtx_ so a second
-            // setter cannot placement-new into storage_.
-            std::unique_lock<mutex_type> l(mtx_);
-            [[maybe_unused]] util::ignore_while_checking<decltype(l)> il(&l);
-
-            if (is_ready())
+            // Claim the shared state before constructing the result, so a
+            // second setter is rejected instead of constructing into storage_
+            // as well. 'constructing' does not have the 'ready' bit set, so
+            // readers still treat the shared state as not ready.
+            state expected = empty;
+            if (!state_.compare_exchange_strong(expected, constructing,
+                    std::memory_order_acq_rel, std::memory_order_acquire))
             {
-                l.unlock();
                 HPX_THROW_EXCEPTION(hpx::error::promise_already_satisfied,
                     "future_data_base::set_value",
                     "data has already been set for this future");
             }
 
-            // set the data
+            // set the data, mtx_ is not held as the constructor runs user code
             auto* value_ptr = reinterpret_cast<result_type*>(&storage_);
-            // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
-            construct(value_ptr, HPX_FORWARD(Ts, ts)...);
+            try
+            {
+                // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
+                construct(value_ptr, HPX_FORWARD(Ts, ts)...);
+            }
+            catch (...)
+            {
+                // leave the shared state unset, a later setter may succeed
+                state_.store(empty, std::memory_order_release);
+                throw;
+            }
+
+            // At this point the lock needs to be acquired to safely access the
+            // registered continuations
+            std::unique_lock<mutex_type> l(mtx_);
+            [[maybe_unused]] util::ignore_while_checking<decltype(l)> il(&l);
 
             // handle all threads waiting for the future to become ready
             auto on_completed = HPX_MOVE(on_completed_);
@@ -479,17 +494,8 @@ namespace hpx::lcos::detail {
 
             // The value has been set, changing the state to 'value' at this
             // point signals to all other threads that this future is ready.
-            state expected = empty;
-            if (!state_.compare_exchange_strong(
-                    expected, value, std::memory_order_release))
-            {
-                // this future should be 'empty' still (it can't be made ready
-                // more than once).
-                l.unlock();
-                HPX_THROW_EXCEPTION(hpx::error::promise_already_satisfied,
-                    "future_data_base::set_value",
-                    "data has already been set for this future");
-            }
+            HPX_ASSERT(state_.load(std::memory_order_relaxed) == constructing);
+            state_.store(value, std::memory_order_release);
 
             // reset runs_child_ thread id to avoid keeping the thread
             // alive as long as the future
@@ -547,14 +553,11 @@ namespace hpx::lcos::detail {
         {
             hpx::intrusive_ptr<future_data_base> this_(this);    // keep alive
 
-            // See set_value(). The exception is constructed under mtx_ so a
-            // concurrent setter cannot placement-new over it.
-            std::unique_lock<mutex_type> l(mtx_);
-            [[maybe_unused]] util::ignore_while_checking<decltype(l)> il(&l);
-
-            if (is_ready())
+            // See set_value(), claim the shared state before constructing.
+            state expected = empty;
+            if (!state_.compare_exchange_strong(expected, constructing,
+                    std::memory_order_acq_rel, std::memory_order_acquire))
             {
-                l.unlock();
                 HPX_THROW_EXCEPTION(hpx::error::promise_already_satisfied,
                     "future_data_base::set_exception",
                     "data has already been set for this future");
@@ -565,23 +568,19 @@ namespace hpx::lcos::detail {
                 reinterpret_cast<std::exception_ptr*>(&storage_);
             hpx::construct_at(exception_ptr, HPX_MOVE(data));
 
+            // At this point the lock needs to be acquired to safely access the
+            // registered continuations
+            std::unique_lock<mutex_type> l(mtx_);
+            [[maybe_unused]] util::ignore_while_checking<decltype(l)> il(&l);
+
             // handle all threads waiting for the future to become ready
             auto on_completed = HPX_MOVE(on_completed_);
             on_completed_.clear();
 
             // The value has been set, changing the state to 'exception' at this
             // point signals to all other threads that this future is ready.
-            state expected = empty;
-            if (!state_.compare_exchange_strong(
-                    expected, exception, std::memory_order_release))
-            {
-                // this future should be 'empty' still (it can't be made ready
-                // more than once).
-                l.unlock();
-                HPX_THROW_EXCEPTION(hpx::error::promise_already_satisfied,
-                    "future_data_base::set_exception",
-                    "data has already been set for this future");
-            }
+            HPX_ASSERT(state_.load(std::memory_order_relaxed) == constructing);
+            state_.store(exception, std::memory_order_release);
 
             // reset runs_child_ thread id to avoid keeping the thread
             // alive as long as the future
@@ -698,6 +697,8 @@ namespace hpx::lcos::detail {
             case empty:
                 [[fallthrough]];
             case ready:
+                [[fallthrough]];
+            case constructing:
                 break;
             }
 

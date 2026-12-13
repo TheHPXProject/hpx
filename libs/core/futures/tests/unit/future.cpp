@@ -943,6 +943,54 @@ void test_set_value_retries_after_constructor_throws()
     HPX_TEST_EQ(f.get().id, 2);
 }
 
+// The constructor run by set_value may attach a continuation to the shared
+// state that is being set. This must not deadlock on the shared state's lock.
+struct then_in_move
+{
+    int id;
+
+    explicit then_in_move(int id)
+      : id(id)
+    {
+    }
+
+    then_in_move(then_in_move&& other) noexcept
+      : id(other.id)
+    {
+        other.id = 0;
+        if (hpx::shared_future<then_in_move>* sf = attach_to.exchange(nullptr))
+        {
+            continuation = sf->then([](hpx::shared_future<then_in_move>&& f) {
+                return f.get().id;
+            });
+        }
+    }
+
+    then_in_move(then_in_move const&) = delete;
+    then_in_move& operator=(then_in_move const&) = delete;
+    then_in_move& operator=(then_in_move&&) = delete;
+
+    static std::atomic<hpx::shared_future<then_in_move>*> attach_to;
+    static hpx::future<int> continuation;
+};
+
+std::atomic<hpx::shared_future<then_in_move>*> then_in_move::attach_to{nullptr};
+hpx::future<int> then_in_move::continuation;
+
+void test_set_value_constructor_attaches_continuation()
+{
+    hpx::promise<then_in_move> p;
+    hpx::shared_future<then_in_move> sf = p.get_future().share();
+
+    then_in_move::attach_to.store(&sf);
+    p.set_value(then_in_move(42));
+
+    HPX_TEST(then_in_move::attach_to.load() == nullptr);
+    HPX_TEST(then_in_move::continuation.valid());
+    HPX_TEST_EQ(then_in_move::continuation.get(), 42);
+    HPX_TEST_EQ(sf.get().id, 42);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 using hpx::program_options::options_description;
 using hpx::program_options::variables_map;
@@ -982,6 +1030,7 @@ int hpx_main(variables_map&)
         test_assign_to_void();
         test_concurrent_set_value_does_not_overlap_construction();
         test_set_value_retries_after_constructor_throws();
+        test_set_value_constructor_attaches_continuation();
     }
 
     hpx::local::finalize();
