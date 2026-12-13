@@ -264,11 +264,19 @@ namespace {
             (std::max) ({d(available) * d(available) * d(core),
                 d(available) * d(start), d(available) * d(per_core),
                 1000000.0});
+        // with a table of the cores by work, its last cores (at most the
+        // available ones) take the place of all of them
+        std::size_t expected_huge = available;
+        if (costs.cores_by_work != nullptr && !costs.cores_by_work->empty())
+        {
+            expected_huge =
+                (std::min) (costs.cores_by_work->back().cores, available);
+        }
         if (huge < d((std::numeric_limits<std::size_t>::max)()))
         {
             HPX_TEST_EQ_MSG(tscs.processing_units_count(exec, iteration,
                                 static_cast<std::size_t>(huge)),
-                available, executor.c_str());
+                expected_huge, executor.c_str());
         }
 
         // on two cores, a loop of one core's work has chunks of the value
@@ -323,6 +331,19 @@ int main(int argc, char* argv[])
     check_file();
     check_report();
 
+    // the report has the times of the shapes of loops the tables come from,
+    // for both executors
+    {
+        std::string const json = read_file(report_file);
+        for (char const* member : {"\"table_shape_times\": [{",
+                 "\"executor\": \"parallel\", \"pool_size\"",
+                 "\"executor\": \"suspending_fork_join\", \"pool_size\"",
+                 "\"loop\": \"copy\"", "\"placement\": \"cold\""})
+        {
+            HPX_TEST_MSG(json.find(member) != std::string::npos, member);
+        }
+    }
+
     // the file through the runtime: accepted with --hpx:config, and its
     // values reach the executors
     std::string const config = "--hpx:config=" + chunk_file;
@@ -347,6 +368,15 @@ int main(int argc, char* argv[])
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
         }
     }
+
+    // a file with a table of the cores by work: the runtime takes it, the
+    // loops at its breakpoints get its cores, the check holds
+    {
+        std::ofstream out(wrong_file);
+        out << "[hpx.task_size_chunk_size.parallel." << pool_size << "]\n"
+            << "cores_by_work_us = 0.002:2,0.004:" << pool_size << "\n";
+    }
+    HPX_TEST_EQ(run_tool("--chunk --check \"" + wrong_file + "\""), 0);
 
     // a file whose value the runtime doesn't take (above a second, out of
     // range): the executor keeps the default, the check fails

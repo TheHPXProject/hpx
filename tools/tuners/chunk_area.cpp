@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -71,7 +72,10 @@ namespace hpx_tune {
                     "the samples of each executor and number of indices")
                 ("chunk-verify",
                     "read back each executor's minimal chunk time instead of "
-                    "timing regions (hpx_tune --check)");
+                    "timing regions (hpx_tune --check)")
+                ("chunk-table",
+                    "time fixed shapes of loops for the table of the cores "
+                    "by work instead of timing regions");
             // clang-format on
             return desc;
         }
@@ -91,10 +95,45 @@ namespace hpx_tune {
             std::size_t cores = 0;
         };
 
+        // With a table of the cores by work, the loops at each of its
+        // breakpoints and a nanosecond below: the table's cores (at most the
+        // available ones), and those of the breakpoint before (one below the
+        // first).
+        std::vector<core_probe> table_probes(
+            std::vector<hpx::execution::experimental::detail::
+                    cores_by_work_entry> const& table,
+            std::size_t const available)
+        {
+            std::size_t const max_cores =
+                (std::max) (available, std::size_t(1));
+            std::vector<core_probe> probes;
+            std::size_t cores_before = 1;
+            double work_before = 0.0;
+            for (auto const& entry : table)
+            {
+                auto const work =
+                    static_cast<std::size_t>(std::ceil(entry.work_ps / 1000.0));
+                if (work >= 2 &&
+                    static_cast<double>(work - 1) * 1000.0 >= work_before)
+                {
+                    probes.push_back(
+                        {work - 1, (std::min) (cores_before, max_cores)});
+                }
+                probes.push_back({(std::max) (work, std::size_t(1)),
+                    (std::min) (entry.cores, max_cores)});
+                cores_before = entry.cores;
+                work_before = entry.work_ps;
+            }
+            return probes;
+        }
+
         std::vector<core_probe> core_probes(
             hpx::execution::experimental::chunking_costs const& costs,
             std::size_t const per_core, std::size_t const available)
         {
+            if (costs.cores_by_work != nullptr && !costs.cores_by_work->empty())
+                return table_probes(*costs.cores_by_work, available);
+
             std::size_t const max_cores =
                 (std::max) (available, std::size_t(1));
             auto const ns = [](auto const d) {
@@ -122,10 +161,30 @@ namespace hpx_tune {
             return probes;
         }
 
+        // A table of the cores by work as "<work ps>:<cores>,...", "-" if
+        // there is none, to compare the runtime's with the file's.
+        std::string table_text(std::vector<hpx::execution::experimental::
+                detail::cores_by_work_entry> const* const table)
+        {
+            if (table == nullptr || table->empty())
+                return "-";
+            std::string text;
+            for (auto const& entry : *table)
+            {
+                if (!text.empty())
+                    text += ',';
+                text += std::to_string(static_cast<std::int64_t>(
+                            std::llround(entry.work_ps))) +
+                    ':' + std::to_string(entry.cores);
+            }
+            return text;
+        }
+
         // A child's line for hpx_tune --check: an executor's minimal chunk
         // time in nanoseconds, whether task_size_chunk_size chunks a loop by
-        // it and by its costs (1) or not (0), and its cost of a core, of
-        // starting the cores and of a continuation in nanoseconds.
+        // it and by its costs or table (1) or not (0), its cost of a core, of
+        // starting the cores and of a continuation in nanoseconds, and its
+        // table of the cores by work (see table_text).
         template <typename Executor>
         void verify_executor(Executor const& exec, std::string const& name,
             std::string const& prefix)
@@ -161,7 +220,8 @@ namespace hpx_tune {
                       << " " << (cores_follow && chunks_follow ? 1 : 0) << " "
                       << costs.core_cost.count() << " "
                       << costs.start_cost.count() << " "
-                      << costs.continuation_cost.count() << "\n";
+                      << costs.continuation_cost.count() << " "
+                      << table_text(costs.cores_by_work) << "\n";
         }
 
         // A value the file gives an executor for a pool, in nanoseconds as
@@ -212,6 +272,34 @@ namespace hpx_tune {
                 }
             }
             return std::nullopt;
+        }
+
+        // The table of the cores by work the file gives an executor for a
+        // pool, as the runtime reads it (see table_text): that of the first
+        // of the pool's sections that has one, else the executor's; "-" if
+        // none has one or if it isn't a table.
+        std::string table_text_of_file(hpx::util::section const& file,
+            std::string const& executor,
+            std::vector<std::string> const& sections)
+        {
+            std::vector<std::string> entries;
+            for (std::string const& section : sections)
+            {
+                entries.push_back("hpx.task_size_chunk_size." + executor + "." +
+                    section + ".cores_by_work_us");
+            }
+            entries.push_back(
+                "hpx.task_size_chunk_size." + executor + ".cores_by_work_us");
+            for (std::string const& entry : entries)
+            {
+                if (file.has_entry(entry))
+                {
+                    auto const table = hpx::execution::experimental::detail::
+                        parse_cores_by_work(file.get_entry(entry));
+                    return table_text(&table);
+                }
+            }
+            return "-";
         }
 
         // A pool size the file has values for.
@@ -326,6 +414,7 @@ namespace hpx_tune {
             std::vector<std::size_t> const& chain_run_of,
             std::vector<tuning::continuation_time> const& chain_times,
             std::vector<tuning::continuation_cost> const& continuation_costs,
+            std::vector<tuning::table_shape_time> const& table_times,
             std::vector<tuning::ini_section> const& sections)
         {
             std::vector<std::string> sizes;
@@ -407,6 +496,21 @@ namespace hpx_tune {
                 }));
             }
 
+            std::vector<std::string> shapes;
+            for (tuning::table_shape_time const& t : table_times)
+            {
+                shapes.push_back(tuning::json_object({
+                    {"executor", tuning::json_string(t.executor)},
+                    {"pool_size", std::to_string(t.pool_size)},
+                    {"loop", tuning::json_string(t.loop)},
+                    {"elements", std::to_string(t.elements)},
+                    {"placement", tuning::json_string(t.placement)},
+                    {"work_us", tuning::json_number(t.work_us)},
+                    {"cores", std::to_string(t.cores)},
+                    {"median_us", tuning::json_number(t.median_us)},
+                }));
+            }
+
             std::vector<std::string> chosen;
             for (tuning::ini_section const& s : sections)
             {
@@ -429,6 +533,7 @@ namespace hpx_tune {
                 {"chain_times", tuning::json_array(combined_chain_times)},
                 {"continuation_costs",
                     tuning::json_array(fitted_continuations)},
+                {"table_shape_times", tuning::json_array(shapes)},
                 {"settings", tuning::json_array(chosen)},
             });
         }
@@ -550,6 +655,21 @@ namespace hpx_tune {
         // workers, the other processes on the machine), so each pool size
         // is timed by several children, one after the other, and the
         // median of their times is used.
+        // a child's lines, after checking that it runs with the earlier
+        // areas' values
+        auto const child_lines = [&](std::vector<std::string> const& args) {
+            std::vector<std::string> lines = run_child("chunk", args);
+            if (std::vector<std::string> const missing =
+                    missing_earlier_settings(earlier, lines);
+                !missing.empty())
+            {
+                throw std::runtime_error(
+                    "a child of the chunk area doesn't run with the value of " +
+                    missing.front());
+            }
+            return lines;
+        };
+
         std::vector<tuning::region_time> measured;
         std::vector<std::size_t> run_of;
         std::vector<tuning::continuation_time> measured_chains;
@@ -564,18 +684,7 @@ namespace hpx_tune {
                 args.insert(args.end(), earlier.begin(), earlier.end());
                 for (std::size_t run = 0; run != runs; ++run)
                 {
-                    std::vector<std::string> const lines =
-                        run_child("chunk", args);
-                    if (std::vector<std::string> const missing =
-                            missing_earlier_settings(earlier, lines);
-                        !missing.empty())
-                    {
-                        throw std::runtime_error(
-                            "a child of the chunk area doesn't run with the "
-                            "value of " +
-                            missing.front());
-                    }
-                    for (std::string const& line : lines)
+                    for (std::string const& line : child_lines(args))
                     {
                         if (auto const time = tuning::from_line(line))
                         {
@@ -602,6 +711,35 @@ namespace hpx_tune {
                           "--hpx:pu-step=" + std::to_string(pu_step)},
                 sized, sized_chains);
         }
+
+        // The table of the cores a loop gets by its work, from fixed shapes
+        // of a few loops on each pool size (tuning::measure_table_times), by
+        // as many children as the regions; with a third of the regions'
+        // repetitions (at least 3), as each shape's time is a whole loop.
+        // The children run with the earlier areas' values: the work a loop
+        // is estimated at, which the table maps to cores, depends on them.
+        std::size_t const table_repeats =
+            (std::max) (repeats / 3, std::size_t(3));
+        std::vector<tuning::table_shape_time> table_measured;
+        for (std::size_t const size : pool_sizes)
+        {
+            std::vector<std::string> args{
+                "--hpx:threads=" + std::to_string(size),
+                "--hpx:pu-step=" + std::to_string(pu_step), "--chunk-table",
+                "--repeats=" + std::to_string(table_repeats)};
+            args.insert(args.end(), earlier.begin(), earlier.end());
+            for (std::size_t run = 0; run != runs; ++run)
+            {
+                for (std::string const& line : child_lines(args))
+                {
+                    if (auto const shape = tuning::table_time_from_line(line))
+                        table_measured.push_back(*shape);
+                }
+            }
+        }
+        std::vector<tuning::table_shape_time> const table_times =
+            tuning::median_of_table_runs(table_measured);
+
         std::vector<tuning::region_time> const times =
             tuning::median_of_runs(sized);
         std::vector<tuning::continuation_time> const chain_times =
@@ -624,6 +762,7 @@ namespace hpx_tune {
             tuning::chunk_sections(costs, default_us, *rule, chunks_per_core);
         tuning::add_chunking_cost_settings(sections, costs, chunks_per_core);
         tuning::add_continuation_cost_settings(sections, continuation_costs);
+        tuning::add_cores_by_work_settings(sections, table_times);
 
         std::vector<std::string> comments;
         comments.push_back("chunk: " + applies_note());
@@ -646,6 +785,21 @@ namespace hpx_tune {
                 workers(c.pool_size, c.pool_size) + ": continuation " +
                 number(c.continuation_us) + " us, chain " + number(c.chain_us) +
                 " us (residual " + number(c.residual_us) + " us)");
+        }
+
+        for (tuning::ini_section const& s : sections)
+        {
+            for (tuning::tuned_setting const& setting : s.settings)
+            {
+                std::string const suffix = ".cores_by_work_us";
+                if (setting.key.size() > suffix.size() &&
+                    setting.key.compare(setting.key.size() - suffix.size(),
+                        suffix.size(), suffix) == 0)
+                {
+                    comments.push_back("chunk: " + s.name + ": cores by work " +
+                        setting.value);
+                }
+            }
         }
 
         drop_repeated_settings(sections);
@@ -679,9 +833,23 @@ namespace hpx_tune {
             }
         }
 
+        if (verbose)
+        {
+            for (tuning::table_shape_time const& t : table_times)
+            {
+                std::cout << "chunk: table, " << t.executor << ", "
+                          << workers(t.pool_size, t.pool_size) << ", " << t.loop
+                          << " of " << t.elements << ", " << t.placement
+                          << " (work " << number(t.work_us) << " us) on "
+                          << t.cores << " cores: " << number(t.median_us)
+                          << " us\n";
+            }
+        }
+
         std::cout << "chunk: " << sections.size() << " sections ("
                   << pool_sizes.size() << " pool sizes, " << runs
-                  << " runs each, rule " << tuning::to_string(*rule) << ")\n";
+                  << " runs each, rule " << tuning::to_string(*rule) << ", "
+                  << table_times.size() << " shapes of loops for the tables)\n";
         for (tuning::ini_section const& s : sections)
         {
             for (tuning::tuned_setting const& setting : s.settings)
@@ -701,7 +869,8 @@ namespace hpx_tune {
 
         std::string json = report(pool_sizes, regions, runs, *rule, default_us,
             chunks_per_core, measured, run_of, times, costs, measured_chains,
-            chain_run_of, chain_times, continuation_costs, sections);
+            chain_run_of, chain_times, continuation_costs, table_times,
+            sections);
         return area_result{
             HPX_MOVE(sections), HPX_MOVE(comments), HPX_MOVE(json)};
     }
@@ -732,6 +901,21 @@ namespace hpx_tune {
                     // executor's entries
                     verify_executor(ex::shared_suspending_fork_join_executor(),
                         "suspending_fork_join", prefix);
+                    std::cout << std::flush;
+                    return hpx::local::finalize();
+                }
+
+                if (vm.count("chunk-table"))
+                {
+                    std::string const prefix = child_line_prefix("chunk");
+                    print_earlier_settings(argc, argv, prefix);
+                    tuning::chunk_table_options table_options;
+                    table_options.repeats = vm["repeats"].as<std::size_t>();
+                    for (tuning::table_shape_time const& t :
+                        tuning::measure_table_times(table_options))
+                    {
+                        std::cout << prefix << tuning::to_line(t) << "\n";
+                    }
                     std::cout << std::flush;
                     return hpx::local::finalize();
                 }
@@ -800,8 +984,10 @@ namespace hpx_tune {
                 std::int64_t core_ns = 0;
                 std::int64_t start_ns = 0;
                 std::int64_t continuation_ns = 0;
+                std::string runtime_table;
                 if (!(in >> tag >> executor >> runtime_ns >> follows >>
-                        core_ns >> start_ns >> continuation_ns) ||
+                        core_ns >> start_ns >> continuation_ns >>
+                        runtime_table) ||
                     tag != "verify")
                 {
                     continue;
@@ -831,6 +1017,17 @@ namespace hpx_tune {
                             std::to_string(runtime) + ", the file says " +
                             std::to_string(*cost));
                     }
+                }
+
+                // the table the file gives, as the runtime takes it
+                std::string const file_table =
+                    table_text_of_file(file, executor, lookup);
+                if (file_table != runtime_table)
+                {
+                    result.failures.push_back(where +
+                        ": the runtime uses the table of cores by work " +
+                        runtime_table + " (ps:cores), the file says " +
+                        file_table);
                 }
 
                 bool const holds =
