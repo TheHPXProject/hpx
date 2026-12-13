@@ -581,7 +581,7 @@ int main(int argc, char* argv[])
     params.cfg = {"hpx.task_size_chunk_size.copy_bytes_per_ns_memory=8",
         "hpx.task_size_chunk_size.in_place_bytes_per_ns_memory=32",
         "hpx.task_size_chunk_size.copy_bytes_per_ns_l1=4096",
-        "hpx.task_size_chunk_size.parallel.min_chunk_time_us=1"};
+        "hpx.task_size_chunk_size.parallel.min_chunk_time_us!=1"};
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, params), 0);
     return hpx::util::report_errors();
 }
