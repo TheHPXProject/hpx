@@ -15,6 +15,7 @@
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -888,7 +889,11 @@ namespace hpx::execution::experimental::detail {
             {
                 return {};
             }
-            double const work_ps = work_us * 1e6;
+            // in whole picoseconds: a decimal number of microseconds times
+            // 1e6 may land just above the picosecond it stands for (2.007 us
+            // gives 2007000.0000000002), which a loop of exactly that work
+            // would then miss
+            double const work_ps = std::round(work_us * 1e6);
             if (!table.empty() && !(work_ps > table.back().work_ps))
             {
                 return {};

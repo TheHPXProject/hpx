@@ -467,6 +467,9 @@ int hpx_main_cores_by_work()
     HPX_TEST_EQ(table[1].work_ps, 8.5e6);
     HPX_TEST_EQ(table[1].cores, 4u);
     HPX_TEST_EQ(ex::detail::parse_cores_by_work("0:1").size(), 1u);
+    // whole picoseconds: 2.007 us is 2007000 ps, not just above
+    HPX_TEST_EQ(
+        ex::detail::parse_cores_by_work("2.007:2")[0].work_ps, 2007000.0);
     for (char const* const text : {"", " ", "2", "2:", ":2", "2:0", "2:-1",
              "2:2.5", "x:2", "2:x", "-1:2", "nan:2", "inf:2", "2e6:2",
              "8:4,2:2", "2:2,2:4", "2:2,", ",2:2", "2:2;8:4", "2 2:2"})
