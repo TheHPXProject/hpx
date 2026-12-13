@@ -10,7 +10,9 @@ set(tests
     idle_settings
     json
     machine_description
+    memory_rates
     microbenchmarks
+    shared_rates
     statistics
     tuning_table
 )
