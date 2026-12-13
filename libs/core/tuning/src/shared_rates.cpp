@@ -75,6 +75,7 @@ namespace hpx::tuning {
 
             std::vector<std::size_t> pus(n, std::size_t(-1));
             std::vector<std::size_t> bound(n, 0);
+            std::vector<char> ran(n, 0);
             {
                 ex::suspending_fork_join_executor const exec(
                     hpx::threads::thread_priority::default_,
@@ -87,6 +88,7 @@ namespace hpx::tuning {
                             hpx::get_local_worker_thread_num();
                         if (w < n)
                         {
+                            ran[w] = 1;
                             auto const mask = topo.get_cpubind_mask();
                             pus[w] = hpx::threads::find_first(mask);
                             bound[w] = hpx::threads::count(mask);
@@ -98,10 +100,20 @@ namespace hpx::tuning {
             std::set<std::size_t> distinct;
             for (std::size_t w = 0; w != n; ++w)
             {
-                if (pus[w] == std::size_t(-1))
+                if (!ran[w])
                 {
                     throw std::runtime_error("measure_shared_rates: worker " +
                         std::to_string(w) + " ran no index of the region");
+                }
+                // (an empty mask: the platform doesn't report the binding of
+                // a thread, macOS for one, which doesn't bind them)
+                if (bound[w] == 0)
+                {
+                    throw std::runtime_error("measure_shared_rates: the "
+                                             "binding of worker " +
+                        std::to_string(w) +
+                        " isn't known (the platform doesn't report thread "
+                        "bindings)");
                 }
                 if (bound[w] != 1 || !distinct.insert(pus[w]).second)
                 {

@@ -24,6 +24,41 @@
 
 namespace tuning = hpx::tuning;
 
+namespace {
+
+    // options it doesn't know are errors, on any machine (checked before
+    // the measurement looks at the workers)
+    void check_rejected()
+    {
+        auto const rejected = [](tuning::shared_rate_options o) {
+            o.workers = {1};
+            try
+            {
+                tuning::measure_shared_rates(o);
+            }
+            catch (std::invalid_argument const&)
+            {
+                return true;
+            }
+            return false;
+        };
+        tuning::shared_rate_options bad;
+        bad.placements = {"elsewhere"};
+        HPX_TEST(rejected(bad));
+        bad = {};
+        bad.kernels = {"in-place"};
+        HPX_TEST(rejected(bad));
+        bad = {};
+        bad.levels = {2};
+        HPX_TEST(rejected(bad));
+        bad = {};
+        bad.chunks_per_core = 0;
+        HPX_TEST(rejected(bad));
+        bad.chunks_per_core = 4097;
+        HPX_TEST(rejected(bad));
+    }
+}    // namespace
+
 int hpx_main()
 {
     std::size_t const pool =
@@ -36,6 +71,26 @@ int hpx_main()
     HPX_TEST_EQ(counts.front(), std::size_t(1));
     HPX_TEST_EQ(counts.back(), pool);
     HPX_TEST(std::is_sorted(counts.begin(), counts.end()));
+
+    // Where the platform doesn't report the bindings of threads (macOS
+    // doesn't bind them), the measurement can't tell where a worker is: it
+    // throws std::runtime_error, as documented.
+    if (hpx::threads::count(
+            hpx::threads::create_topology().get_cpubind_mask()) == 0)
+    {
+        bool thrown = false;
+        try
+        {
+            tuning::measure_shared_rates({});
+        }
+        catch (std::runtime_error const&)
+        {
+            thrown = true;
+        }
+        HPX_TEST(thrown);
+        check_rejected();
+        return hpx::local::finalize();
+    }
 
     // a small measurement: both placements and kernels, one and all workers
     tuning::shared_rate_options options;
@@ -91,33 +146,7 @@ int hpx_main()
                 .has_value());
     }
 
-    // options it doesn't know are errors, on any machine
-    auto const rejected = [](tuning::shared_rate_options o) {
-        o.workers = {1};
-        try
-        {
-            tuning::measure_shared_rates(o);
-        }
-        catch (std::invalid_argument const&)
-        {
-            return true;
-        }
-        return false;
-    };
-    tuning::shared_rate_options bad;
-    bad.placements = {"elsewhere"};
-    HPX_TEST(rejected(bad));
-    bad = {};
-    bad.kernels = {"in-place"};
-    HPX_TEST(rejected(bad));
-    bad = {};
-    bad.levels = {2};
-    HPX_TEST(rejected(bad));
-    bad = {};
-    bad.chunks_per_core = 0;
-    HPX_TEST(rejected(bad));
-    bad.chunks_per_core = 4097;
-    HPX_TEST(rejected(bad));
+    check_rejected();
 
     return hpx::local::finalize();
 }
