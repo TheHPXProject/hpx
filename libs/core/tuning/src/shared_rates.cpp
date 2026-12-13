@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iomanip>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -38,29 +39,34 @@ namespace hpx::tuning {
         // what each sample of a worker moves at least
         constexpr std::size_t sample_bytes = std::size_t(64) << 20;
 
-        // a worker of the default pool as it is bound
+        // a worker of the pool as it is bound
         struct worker
         {
             std::size_t pu = 0;
-            std::size_t cache_domain = 0;
+            std::size_t cache_domain = 0;    // its cache's number
             std::size_t numa_domain = 0;
         };
 
         struct machine
         {
-            std::vector<worker> workers;    // by worker thread number
-            std::size_t cache_size = 0;     // one cache of the shared level
-            std::size_t below_size = 0;     // one cache of the level below
-            std::size_t cache_total = 0;    // all caches of the shared level
+            std::vector<worker> workers;    // by local worker number
+            int shared_level = 0;           // 0: no level cores share
+            // the size of each cache of the shared level and of the cache
+            // of the level below of its first processing unit, by index
+            std::map<std::size_t, std::size_t> cache_size;
+            std::map<std::size_t, std::size_t> below_size;
+            // all caches of the last level, for the memory footprint
+            std::size_t last_level_total = 0;
         };
 
-        // The workers of the default pool and the caches they use, from
-        // their bindings and the topology: one region of a
+        // The workers of the calling thread's pool and the caches they
+        // use, from their bindings and the topology: one region of a
         // suspending_fork_join_executor on all of them, each index asking
-        // for its own worker number and binding. A worker's cache of the
-        // shared level is its core's number over the cores that share one
-        // (the cores of one cache are next to each other in the topology's
-        // numbering).
+        // for its own worker number and binding. Each worker has to be
+        // bound to one processing unit of its own. The shared level is the
+        // last cache level up to L3 if more than one core shares it; a
+        // worker's cache of it is the one with its number
+        // (topology::get_cache_number).
         machine discover()
         {
             auto const& topo = hpx::threads::create_topology();
@@ -68,6 +74,7 @@ namespace hpx::tuning {
                 ex::processing_units_count(hpx::execution::parallel_executor());
 
             std::vector<std::size_t> pus(n, std::size_t(-1));
+            std::vector<std::size_t> bound(n, 0);
             {
                 ex::suspending_fork_join_executor const exec(
                     hpx::threads::thread_priority::default_,
@@ -76,17 +83,19 @@ namespace hpx::tuning {
                 hpx::parallel::execution::bulk_sync_execute(
                     exec,
                     [&](std::size_t) {
-                        std::size_t const w = hpx::get_worker_thread_num();
+                        std::size_t const w =
+                            hpx::get_local_worker_thread_num();
                         if (w < n)
                         {
-                            pus[w] = hpx::threads::find_first(
-                                topo.get_cpubind_mask());
+                            auto const mask = topo.get_cpubind_mask();
+                            pus[w] = hpx::threads::find_first(mask);
+                            bound[w] = hpx::threads::count(mask);
                         }
                     },
                     n);
             }
 
-            machine m;
+            std::set<std::size_t> distinct;
             for (std::size_t w = 0; w != n; ++w)
             {
                 if (pus[w] == std::size_t(-1))
@@ -94,39 +103,107 @@ namespace hpx::tuning {
                     throw std::runtime_error("measure_shared_rates: worker " +
                         std::to_string(w) + " ran no index of the region");
                 }
+                if (bound[w] != 1 || !distinct.insert(pus[w]).second)
+                {
+                    throw std::runtime_error("measure_shared_rates: worker " +
+                        std::to_string(w) +
+                        " isn't bound to a processing unit of its own");
+                }
             }
-            hpx::threads::cache_info const shared =
-                topo.get_cache_info(pus[0], 3);
-            m.cache_size = shared.size;
-            m.below_size = topo.get_cache_info(pus[0], 2).size;
-            std::size_t const cores_per_cache =
-                shared.cores == 0 ? 1 : shared.cores;
-            std::size_t const cores = topo.get_number_of_cores();
-            m.cache_total =
-                shared.size * ((cores + cores_per_cache - 1) / cores_per_cache);
+
+            // the last cache level up to L3, shared if more than one core
+            // shares it (as for the memory area, shared_cache_level)
+            machine m;
+            int last_level = 0;
+            for (int level = 3; level >= 1 && last_level == 0; --level)
+            {
+                hpx::threads::cache_info const c =
+                    topo.get_cache_info(pus[0], level);
+                if (c.size != 0)
+                {
+                    last_level = level;
+                    if (c.cores > 1)
+                        m.shared_level = level;
+                }
+            }
+
+            // the caches of the shared level and of the last level of the
+            // whole machine, by index
+            std::size_t const all_pus = topo.get_number_of_pus();
+            std::map<std::size_t, std::size_t> last;
+            for (std::size_t p = 0; p != all_pus; ++p)
+            {
+                if (last_level != 0)
+                {
+                    hpx::threads::cache_info const c =
+                        topo.get_cache_info(p, last_level);
+                    if (c.size != 0)
+                    {
+                        last.emplace(
+                            topo.get_cache_number(p, last_level), c.size);
+                    }
+                }
+                if (m.shared_level != 0)
+                {
+                    hpx::threads::cache_info const c =
+                        topo.get_cache_info(p, m.shared_level);
+                    std::size_t const number =
+                        topo.get_cache_number(p, m.shared_level);
+                    if (c.size != 0 &&
+                        m.cache_size.emplace(number, c.size).second)
+                    {
+                        m.below_size[number] = m.shared_level > 1 ?
+                            topo.get_cache_info(p, m.shared_level - 1).size :
+                            0;
+                    }
+                }
+            }
+            for (auto const& [index, size] : last)
+                m.last_level_total += size;
+
             for (std::size_t const pu : pus)
             {
+                std::size_t domain = 0;
+                if (m.shared_level != 0)
+                {
+                    std::size_t const number =
+                        topo.get_cache_number(pu, m.shared_level);
+                    if (number != hpx::threads::topology::no_cache)
+                        domain = number;
+                }
                 m.workers.push_back(
-                    {pu, topo.get_core_number(pu) / cores_per_cache,
-                        topo.get_numa_node_number(pu)});
+                    {pu, domain, topo.get_numa_node_number(pu)});
             }
             return m;
         }
 
         // the memory area's footprint of the shared level in one of its
         // caches: half of it, at most four times the level below
-        std::size_t level_footprint(machine const& m)
+        std::size_t level_footprint(
+            machine const& m, std::size_t const cache_domain)
         {
-            std::size_t bytes = m.cache_size / 2;
-            if (m.below_size != 0)
-                bytes = (std::min) (bytes, 4 * m.below_size);
+            auto const size = m.cache_size.find(cache_domain);
+            if (size == m.cache_size.end())
+                return 0;
+            std::size_t bytes = size->second / 2;
+            auto const below = m.below_size.find(cache_domain);
+            if (below != m.below_size.end() && below->second != 0)
+                bytes = (std::min) (bytes, 4 * below->second);
             return bytes;
         }
 
         std::size_t memory_footprint(machine const& m)
         {
             return 4 *
-                (m.cache_total == 0 ? (std::size_t(512) << 20) : m.cache_total);
+                (m.last_level_total == 0 ? (std::size_t(512) << 20) :
+                                           m.last_level_total);
+        }
+
+        // the passes or loops that move at least what a sample moves
+        std::size_t passes_for(std::size_t const bytes, std::size_t const unit)
+        {
+            return (
+                std::max) (std::size_t(1), bytes / unit + (bytes % unit != 0));
         }
 
         // a suspending_fork_join_executor on the first c workers
@@ -194,7 +271,7 @@ namespace hpx::tuning {
             auto const exec = executor_on(m, c,
                 ex::suspending_fork_join_executor::loop_schedule::static_);
 
-            std::vector<std::size_t> in_cache(m.workers.size(), 0);
+            std::map<std::size_t, std::size_t> in_cache;
             for (std::size_t w = 0; w != c; ++w)
                 ++in_cache[m.workers[w].cache_domain];
 
@@ -232,14 +309,16 @@ namespace hpx::tuning {
             };
 
             // each index takes its buffers on its worker (first touch)
-            std::size_t const level = level_footprint(m);
             std::size_t const total = memory_footprint(m);
             run([&](slot& s) {
-                s.worker = hpx::get_worker_thread_num();
-                std::size_t footprint = memory ? total / c :
-                                                 level /
-                        in_cache[m.workers[s.worker % m.workers.size()]
-                                .cache_domain];
+                s.worker = hpx::get_local_worker_thread_num();
+                std::size_t footprint = total / c;
+                if (!memory)
+                {
+                    std::size_t const domain =
+                        m.workers[s.worker % m.workers.size()].cache_domain;
+                    footprint = level_footprint(m, domain) / in_cache[domain];
+                }
                 footprint = (std::max) (footprint / 64 * 64, std::size_t(128));
                 std::size_t unit = 0;
                 if (in_place)
@@ -253,7 +332,7 @@ namespace hpx::tuning {
                     s.dst.assign(footprint / 2, 0);
                     unit = s.src.size();
                 }
-                s.passes = (std::max) (std::size_t(1), sample_bytes / unit);
+                s.passes = passes_for(sample_bytes, unit);
                 s.bytes =
                     static_cast<double>(unit) * static_cast<double>(s.passes);
             });
@@ -267,9 +346,13 @@ namespace hpx::tuning {
                                          "didn't run on the first " +
                     std::to_string(c) + " workers");
             }
-            bytes_per_worker = in_place ?
-                slots[0].data.size() * sizeof(std::uint64_t) :
-                2 * slots[0].src.size();
+            std::size_t footprints = 0;
+            for (slot const& s : slots)
+            {
+                footprints += in_place ? s.data.size() * sizeof(std::uint64_t) :
+                                         2 * s.src.size();
+            }
+            bytes_per_worker = footprints / c;
 
             // warm-up: 100 ms of the kernel on all of them at once
             run([&](slot& s) {
@@ -316,15 +399,23 @@ namespace hpx::tuning {
             auto const exec = executor_on(m, c,
                 ex::suspending_fork_join_executor::loop_schedule::dynamic);
 
-            std::set<std::size_t> caches;
-            for (std::size_t w = 0; w != c; ++w)
-                caches.insert(m.workers[w].cache_domain);
-            std::size_t const total = memory ?
-                memory_footprint(m) :
-                level_footprint(m) * caches.size();
+            std::size_t total = 0;
+            if (memory)
+            {
+                total = memory_footprint(m);
+            }
+            else
+            {
+                std::set<std::size_t> caches;
+                for (std::size_t w = 0; w != c; ++w)
+                    caches.insert(m.workers[w].cache_domain);
+                for (std::size_t const domain : caches)
+                    total += level_footprint(m, domain);
+            }
 
-            std::size_t const chunks =
-                (std::max) (chunks_per_core, std::size_t(1)) * c;
+            // chunks_per_core is 1 to 4096 (measure_shared_rates), c at
+            // most the workers
+            std::size_t const chunks = chunks_per_core * c;
             // the bytes a chunk copies or changes, whole cache lines
             std::size_t const chunk_bytes =
                 (std::max) ((in_place ? total : total / 2) / chunks / 64 * 64,
@@ -363,8 +454,7 @@ namespace hpx::tuning {
                     std::memset(dst.get() + i * chunk_words, 0, chunk_bytes);
             });
 
-            std::size_t const loops =
-                (std::max) (std::size_t(1), sample_bytes * c / unit);
+            std::size_t const loops = passes_for(sample_bytes * c, unit);
 
             // warm-up: 100 ms of loops
             auto const until =
@@ -393,28 +483,52 @@ namespace hpx::tuning {
             return summarize(HPX_MOVE(rates));
         }
 
+        // whether the first c workers have every worker of each group
+        // they use (a cache or a NUMA domain) among them
+        template <typename Group>
+        bool fills_groups(
+            machine const& m, std::size_t const c, Group const& group)
+        {
+            std::map<std::size_t, std::size_t> used, all;
+            for (std::size_t w = 0; w != m.workers.size(); ++w)
+            {
+                ++all[group(m.workers[w])];
+                if (w < c)
+                    ++used[group(m.workers[w])];
+            }
+            for (auto const& [g, count] : used)
+            {
+                if (count != all[g])
+                    return false;
+            }
+            return true;
+        }
+
         std::vector<std::size_t> worker_counts(machine const& m)
         {
+            auto const cache = [](worker const& w) { return w.cache_domain; };
+            auto const numa = [](worker const& w) { return w.numa_domain; };
+
             std::set<std::size_t> counts;
             std::size_t const n = m.workers.size();
             std::size_t per_cache = 0;
-            std::size_t per_numa = 0;
             for (worker const& w : m.workers)
-            {
                 per_cache += w.cache_domain == m.workers[0].cache_domain;
-                per_numa += w.numa_domain == m.workers[0].numa_domain;
-            }
             for (std::size_t c = 1; c < per_cache; c *= 2)
                 counts.insert(c);
             if (per_cache > 4)
                 counts.insert(per_cache / 2 + per_cache / 4);
-            for (std::size_t c = per_cache; c <= n; c += per_cache)
+
+            std::size_t whole_caches = 0;
+            for (std::size_t c = 1; c <= n; ++c)
             {
-                if (c <= 4 * per_cache || c % per_numa == 0)
+                bool const caches = fills_groups(m, c, cache);
+                bool const numas = fills_groups(m, c, numa);
+                if (caches && (++whole_caches <= 4 || numas))
+                    counts.insert(c);
+                if (numas)
                     counts.insert(c);
             }
-            for (std::size_t c = per_numa; c <= n; c += per_numa)
-                counts.insert(c);
             counts.insert(n);
             return {counts.begin(), counts.end()};
         }
@@ -428,6 +542,39 @@ namespace hpx::tuning {
     std::vector<shared_rate> measure_shared_rates(
         shared_rate_options const& options)
     {
+        for (int const level : options.levels)
+        {
+            if (level != 0 && level != 3)
+            {
+                throw std::invalid_argument(
+                    "measure_shared_rates: unknown level " +
+                    std::to_string(level) +
+                    " (3: the shared level, 0: memory)");
+            }
+        }
+        for (std::string const& placement : options.placements)
+        {
+            if (placement != "region" && placement != "own")
+            {
+                throw std::invalid_argument(
+                    "measure_shared_rates: unknown placement '" + placement +
+                    "'");
+            }
+        }
+        for (std::string const& kernel : options.kernels)
+        {
+            if (kernel != "copy" && kernel != "in_place")
+            {
+                throw std::invalid_argument(
+                    "measure_shared_rates: unknown kernel '" + kernel + "'");
+            }
+        }
+        if (options.chunks_per_core == 0 || options.chunks_per_core > 4096)
+        {
+            throw std::invalid_argument(
+                "measure_shared_rates: chunks_per_core has to be 1 to 4096");
+        }
+
         machine const m = discover();
         std::vector<std::size_t> const counts =
             options.workers.empty() ? worker_counts(m) : options.workers;
@@ -435,7 +582,7 @@ namespace hpx::tuning {
         std::vector<shared_rate> rates;
         for (int const level : options.levels)
         {
-            if (level != 0 && m.cache_size == 0)
+            if (level != 0 && m.shared_level == 0)
                 continue;    // no shared cache level
             for (std::string const& placement : options.placements)
             {
@@ -451,7 +598,8 @@ namespace hpx::tuning {
                             caches.insert(m.workers[w].cache_domain);
                             numas.insert(m.workers[w].numa_domain);
                         }
-                        shared_rate rate{kernel, level, placement, c,
+                        shared_rate rate{kernel,
+                            level == 0 ? 0 : m.shared_level, placement, c,
                             caches.size(), numas.size(), 0, {}};
                         bool const in_place = kernel == "in_place";
                         bool const memory = level == 0;
@@ -461,16 +609,10 @@ namespace hpx::tuning {
                                 options.repeats, options.chunks_per_core,
                                 rate.bytes_per_worker);
                         }
-                        else if (placement == "own")
+                        else
                         {
                             rate.rate = measure_own(m, c, in_place, memory,
                                 options.repeats, rate.bytes_per_worker);
-                        }
-                        else
-                        {
-                            throw std::invalid_argument(
-                                "measure_shared_rates: unknown placement '" +
-                                placement + "'");
                         }
                         rates.push_back(HPX_MOVE(rate));
                     }
@@ -507,6 +649,9 @@ namespace hpx::tuning {
         {
             return std::nullopt;
         }
+        std::string rest;
+        if (is >> rest)
+            return std::nullopt;
         return rate;
     }
 }    // namespace hpx::tuning

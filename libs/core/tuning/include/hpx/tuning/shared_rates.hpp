@@ -25,13 +25,14 @@ namespace hpx::tuning {
     /// What measure_shared_rates measures.
     HPX_CXX_CORE_EXPORT struct shared_rate_options
     {
-        /// the numbers of workers, the first ones of the default pool;
-        /// empty: shared_rate_worker_counts() of the pool
+        /// the numbers of workers, the first ones of the calling thread's
+        /// pool; empty: shared_rate_worker_counts() of the pool
         std::vector<std::size_t> workers;
-        /// the levels: 3 for the last cache level shared by cores (its
-        /// footprint as the memory area's, in each of its caches the
-        /// workers use), 0 for memory (four times all of the machine's
-        /// caches of that level)
+        /// the levels: 3 for the last cache level up to L3 if cores share
+        /// it, as shared_cache_level (its footprint as the memory area's, in each of its caches the
+        /// workers use; the rates carry the level found), 0 for memory
+        /// (four times all of the machine's caches of the last level). No
+        /// other value is accepted.
         std::vector<int> levels = {3, 0};
         /// "region": the loop as a dynamic region of the
         /// suspending_fork_join_executor runs it, the footprint of all
@@ -46,7 +47,7 @@ namespace hpx::tuning {
         /// the samples of each measurement, each of at least 64 MB per
         /// worker, after 100 ms of the kernel on all workers
         std::size_t repeats = 21;
-        /// the chunks per worker of a region
+        /// the chunks per worker of a region, 1 to 4096
         std::size_t chunks_per_core = 8;
     };
 
@@ -62,25 +63,33 @@ namespace hpx::tuning {
         /// the caches of the level and the NUMA domains the workers use
         std::size_t cache_domains = 0;
         std::size_t numa_domains = 0;
+        /// the bytes the kernel reads and writes, over the workers (the
+        /// workers of a cache shared by fewer of them get more)
         std::size_t bytes_per_worker = 0;
         summary rate;
     };
 
     /// The worker counts measure_shared_rates takes by default for the
-    /// running runtime's default pool: 1, 2, 4, ... within the first cache
-    /// of the shared level and the cores that share it, whole caches (the
-    /// first four, then those that fill NUMA domains), whole NUMA domains,
-    /// and all workers. Must be called on an HPX thread.
+    /// calling thread's pool: 1, 2, 4, ... within the first worker's cache
+    /// of the shared level and three quarters of its workers, the first
+    /// workers that fill whole caches (the first four caches, then those
+    /// that fill NUMA domains), whole NUMA domains, and all workers. A
+    /// count fills whole caches or NUMA domains if every cache or domain
+    /// its workers use has all of the pool's workers of it among them.
+    /// Must be called on an HPX thread.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::size_t>
     shared_rate_worker_counts();
 
-    /// Measure the rates of the first workers of the running runtime's
-    /// default pool (one worker per core, as hpx_tune's children run) on
-    /// a suspending_fork_join_executor on their processing units. Where a
-    /// worker is and which caches and NUMA domain it uses comes from its
-    /// binding and the topology. Must be called on an HPX thread. Throws
-    /// std::runtime_error if the regions don't run on the workers they
-    /// were given.
+    /// Measure the rates of the first workers of the calling thread's pool
+    /// (the default pool from hpx_main; one worker per core, as hpx_tune's
+    /// children run) on a suspending_fork_join_executor on their
+    /// processing units. Where a worker is and which caches and NUMA domain
+    /// it uses comes from its binding and the topology. Must be called on
+    /// an HPX thread. Throws std::invalid_argument for a level, placement
+    /// or kernel it doesn't know or chunks_per_core out of range, and
+    /// std::runtime_error if the workers aren't each bound to a processing
+    /// unit of their own or the regions don't run on the workers they were
+    /// given.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<shared_rate>
     measure_shared_rates(shared_rate_options const& options = {});
 
@@ -88,7 +97,8 @@ namespace hpx::tuning {
     /// that measures and its parent): "shared_rate <kernel> <level>
     /// <placement> <workers> <cache domains> <NUMA domains> <bytes per
     /// worker> <count> <min> <q1> <median> <q3> <p90> <max>".
-    /// shared_rate_from_line returns nothing for a line that isn't one.
+    /// shared_rate_from_line returns nothing for a line that isn't one,
+    /// also if anything but white space follows.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string to_line(
         shared_rate const& rate);
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::optional<shared_rate>

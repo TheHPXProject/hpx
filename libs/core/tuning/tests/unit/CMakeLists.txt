@@ -17,6 +17,9 @@ set(tests
     tuning_table
 )
 
+# the measurement of shared rates on more than one worker
+set(shared_rates_PARAMETERS THREADS_PER_LOCALITY 4)
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 

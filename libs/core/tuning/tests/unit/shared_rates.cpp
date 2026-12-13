@@ -12,6 +12,7 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/topology.hpp>
 #include <hpx/modules/tuning.hpp>
 
 #include <algorithm>
@@ -46,7 +47,6 @@ int hpx_main()
         tuning::measure_shared_rates(options);
     for (tuning::shared_rate const& r : rates)
     {
-        HPX_TEST(r.level == 3);
         HPX_TEST(r.placement == "region" || r.placement == "own");
         HPX_TEST(r.kernel == "copy" || r.kernel == "in_place");
         HPX_TEST(r.workers == 1 || r.workers == pool);
@@ -71,25 +71,53 @@ int hpx_main()
     }
 
     // a machine without a shared cache level measures nothing at it;
-    // else 2 placements x 2 kernels x the distinct counts
+    // else 2 placements x 2 kernels x the distinct counts, at that level
+    int const shared = tuning::shared_cache_level(
+        tuning::describe_machine(hpx::threads::get_topology()).caches)
+                           .level;
     std::size_t const distinct = pool == 1 ? 1 : 2;
-    HPX_TEST(rates.empty() || rates.size() == 4 * distinct);
+    HPX_TEST_EQ(rates.size(), shared == 0 ? 0 : 4 * distinct);
+    for (tuning::shared_rate const& r : rates)
+        HPX_TEST_EQ(r.level, shared);
 
     HPX_TEST(!tuning::shared_rate_from_line("rate 3 1 2").has_value());
+    if (!rates.empty())
+    {
+        HPX_TEST(!tuning::shared_rate_from_line(
+            tuning::to_line(rates.front()) + " junk")
+                .has_value());
+        HPX_TEST(
+            tuning::shared_rate_from_line(tuning::to_line(rates.front()) + "  ")
+                .has_value());
+    }
 
-    // an unknown placement is an error
-    options.workers = {1};
-    options.placements = {"elsewhere"};
-    bool thrown = false;
-    try
-    {
-        tuning::measure_shared_rates(options);
-    }
-    catch (std::invalid_argument const&)
-    {
-        thrown = true;
-    }
-    HPX_TEST(thrown || rates.empty());
+    // options it doesn't know are errors, on any machine
+    auto const rejected = [](tuning::shared_rate_options o) {
+        o.workers = {1};
+        try
+        {
+            tuning::measure_shared_rates(o);
+        }
+        catch (std::invalid_argument const&)
+        {
+            return true;
+        }
+        return false;
+    };
+    tuning::shared_rate_options bad;
+    bad.placements = {"elsewhere"};
+    HPX_TEST(rejected(bad));
+    bad = {};
+    bad.kernels = {"in-place"};
+    HPX_TEST(rejected(bad));
+    bad = {};
+    bad.levels = {2};
+    HPX_TEST(rejected(bad));
+    bad = {};
+    bad.chunks_per_core = 0;
+    HPX_TEST(rejected(bad));
+    bad.chunks_per_core = 4097;
+    HPX_TEST(rejected(bad));
 
     return hpx::local::finalize();
 }
