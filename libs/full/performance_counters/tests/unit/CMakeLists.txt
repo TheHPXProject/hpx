@@ -12,6 +12,7 @@ set(tests
     reinit_counters
     scheduler_tuning_counters
     scheduler_tuning_settings_pools
+    stack_counters
 )
 
 # a pool with the tuned scheduler and one with another scheduler
@@ -19,6 +20,9 @@ set(scheduler_tuning_counters_PARAMETERS THREADS_PER_LOCALITY 2)
 set(scheduler_tuning_settings_pools_PARAMETERS THREADS_PER_LOCALITY 2)
 # two pools with one worker each
 set(pool_thread_counter_index_PARAMETERS THREADS_PER_LOCALITY 2)
+
+# one worker, so that all tasks share a queue and its cache
+set(stack_counters_PARAMETERS THREADS_PER_LOCALITY 1)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)
