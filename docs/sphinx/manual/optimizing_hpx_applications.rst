@@ -2296,8 +2296,10 @@ system and application performance.
        (zero based) number identifying the :term:`locality`.
    * * Description
      * Returns the total number of |hpx|-thread unbind (madvise) operations
-       performed for the referenced :term:`locality`. Note that this counter is
-       not available on Windows based platforms.
+       performed for the referenced :term:`locality`. Stacks whose threads
+       stayed in the pages that ``hpx.stacks.unbind_keep_pages`` keeps are not
+       advised and not counted. Note that this counter is not available on
+       Windows based platforms.
 
 .. list-table:: Thread manager performance counter ``/threads/count/stack-recycles``
    :widths: 20 80

@@ -489,7 +489,8 @@ The |hpx| configuration section
        by default). With a value above ``1``, a stack whose HPX thread went
        past its first page but stayed in these pages is recycled without a
        ``madvise`` call, and each such stack keeps up to this many pages
-       resident. ``1`` advises every stack whose thread went past its first
+       resident. A stack of at most this many pages is never advised in
+       mode ``1``. ``1`` advises every stack whose thread went past its first
        page. A thread that stays in the first page touches no other page
        because of this setting. Not used in modes ``0`` and ``2``.
 
