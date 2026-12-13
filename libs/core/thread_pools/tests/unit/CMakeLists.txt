@@ -9,7 +9,6 @@ set(tests
     create_background_thread
     fast_idle_cap
     idle_rate_no_data
-    pool_statistics_reader
     scheduler_utilization
     stop_background_thread
     thread_pool_startup

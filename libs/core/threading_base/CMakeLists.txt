@@ -22,6 +22,7 @@ set(threading_base_headers
     hpx/threading_base/detail/task_sampling.hpp
     hpx/threading_base/execution_agent.hpp
     hpx/threading_base/external_timer.hpp
+    hpx/threading_base/idle_rate_tracker.hpp
     hpx/threading_base/network_background_callback.hpp
     hpx/threading_base/print.hpp
     hpx/threading_base/register_thread.hpp
@@ -45,7 +46,6 @@ set(threading_base_headers
     hpx/threading_base/thread_init_data.hpp
     hpx/threading_base/thread_num_tss.hpp
     hpx/threading_base/thread_pool_base.hpp
-    hpx/threading_base/thread_pool_statistics.hpp
     hpx/threading_base/thread_queue_init_parameters.hpp
     hpx/threading_base/thread_specific_ptr.hpp
     hpx/threading_base/threading_base_fwd.hpp
@@ -113,7 +113,6 @@ set(threading_base_sources
     thread_helpers.cpp
     thread_num_tss.cpp
     thread_pool_base.cpp
-    thread_pool_statistics.cpp
     tuners/adaptive_spin_tuner.cpp
     tuners/recording_tuner.cpp
 )

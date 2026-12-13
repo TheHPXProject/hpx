@@ -7,6 +7,7 @@
 
 set(tests
     execution_agent
+    idle_rate_tracker
     polling_functions
     scheduling_policy_idle_step
     set_thread_affinity
@@ -18,7 +19,6 @@ set(tests
     task_size_hint
     thread_description_address
     thread_exit_callbacks
-    thread_pool_statistics
     thread_data_is_background
     timed_function
     with_annotations
