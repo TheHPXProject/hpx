@@ -14,6 +14,7 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/minmax.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/result_types.hpp>
@@ -683,6 +684,18 @@ namespace hpx::parallel::detail {
                 HPX_FORWARD(Policy, policy)),
             first, last, HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
     }
+
+    // The kernel runs an iteration in the time of its bytes, where the
+    // element-wise loop has iteration_factors::minmax_element (see
+    // kernel_iteration_factor), under the condition under which the parts
+    // take it.
+    template <typename ExPolicy, typename FwdIter, typename F, typename Proj>
+        requires(datapar_min_max_element_applies<ExPolicy, FwdIter, F, Proj>())
+    struct kernel_iteration_factor<sequential_minmax_element_t<ExPolicy>,
+        FwdIter, F, Proj>
+    {
+        using factor = iteration_factors::minmax_element_kernel;
+    };
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
         typename F, typename Proj>

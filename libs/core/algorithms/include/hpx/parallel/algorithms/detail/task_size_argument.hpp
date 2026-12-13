@@ -121,6 +121,43 @@ namespace hpx::parallel::detail {
         return {size, hpx::chrono::picoseconds(0)};
     }
 
+    // The factor of an iteration that a datapar kernel runs instead of the
+    // element-wise loop: Tag is the dispatch point the parallel algorithm
+    // calls for its parts (sequential_find_t<policy_kind_t<ExPolicy>>, for
+    // instance), Args the types the kernel's choice depends on. Without a
+    // specialization the parts run the element-wise loop, whose factor the
+    // algorithm has. A kernel that the dispatch point takes for some of these
+    // types specializes this for them with its own factor (a member type
+    // factor, see iteration_factors), next to its dispatch overload in
+    // datapar/ and under the same condition, so that the factor describes the
+    // loop that runs. Only kernels whose factor differs from the element-wise
+    // loop's need to specialize it.
+    HPX_CXX_CORE_EXPORT template <typename Tag, typename... Args>
+    struct kernel_iteration_factor
+    {
+    };
+
+    // The size of an iteration as task_size_of_iteration_with gives it, with
+    // the factor of the kernel the parts take (Kernel, a
+    // kernel_iteration_factor) where there is one, else with Factor, the
+    // factor of the element-wise loop.
+    HPX_CXX_CORE_EXPORT template <typename OutIter, typename Factor,
+        typename Kernel, typename... Args, typename F, typename... Iters>
+    [[nodiscard]] hpx::threads::task_size_and_time
+    task_size_of_kernel_iteration(F const& f, Iters const&... its) noexcept
+    {
+        if constexpr (requires { typename Kernel::factor; })
+        {
+            return task_size_of_iteration_with<OutIter, typename Kernel::factor,
+                Args...>(f, its...);
+        }
+        else
+        {
+            return task_size_of_iteration_with<OutIter, Factor, Args...>(
+                f, its...);
+        }
+    }
+
     // Whether the iterators dest and first refer to the same element, for
     // an algorithm that may write its results over its input (transform
     // into its input). Only contiguous iterators are compared, by the address

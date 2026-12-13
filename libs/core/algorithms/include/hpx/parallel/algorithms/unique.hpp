@@ -417,11 +417,15 @@ namespace hpx::parallel {
                 using part_result = std::pair<FwdIter, FwdIter>;
 
                 // an iteration has the size of the comparison of two
-                // elements (see unique_copy)
-                auto const size =
-                    task_size_of_iteration_with<void, iteration_factors::unique,
-                        task_size_argument_t<FwdIter, Proj>,
-                        task_size_argument_t<FwdIter, Proj>>(pred, first);
+                // elements (see unique_copy), or that of the kernel the parts
+                // take (see kernel_iteration_factor)
+                auto const size = task_size_of_kernel_iteration<void,
+                    iteration_factors::unique,
+                    kernel_iteration_factor<
+                        sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>,
+                        FwdIter, std::decay_t<Pred>, std::decay_t<Proj>>,
+                    task_size_argument_t<FwdIter, Proj>,
+                    task_size_argument_t<FwdIter, Proj>>(pred, first);
                 auto f1 = [pred, proj](FwdIter part_begin,
                               std::size_t part_size) mutable -> part_result {
                     FwdIter part_end = std::next(part_begin, part_size);
@@ -532,11 +536,15 @@ namespace hpx::parallel {
                 using part_result = std::pair<FwdIter, FwdIter>;
 
                 // an iteration has the size of the comparison of two
-                // elements (see unique_copy)
-                auto const size =
-                    task_size_of_iteration_with<void, iteration_factors::unique,
-                        task_size_argument_t<FwdIter, Proj>,
-                        task_size_argument_t<FwdIter, Proj>>(pred, first);
+                // elements (see unique_copy), or that of the kernel the parts
+                // take (see kernel_iteration_factor)
+                auto const size = task_size_of_kernel_iteration<void,
+                    iteration_factors::unique,
+                    kernel_iteration_factor<
+                        sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>,
+                        FwdIter, std::decay_t<Pred>, std::decay_t<Proj>>,
+                    task_size_argument_t<FwdIter, Proj>,
+                    task_size_argument_t<FwdIter, Proj>>(pred, first);
                 auto f1 = [pred, proj](FwdIter part_begin,
                               std::size_t part_size) mutable -> part_result {
                     FwdIter part_end = std::next(
@@ -988,8 +996,14 @@ namespace hpx::parallel {
                 // an iteration of step 1 has the size of the comparison of two
                 // elements, step 3 only copies the selected elements
                 auto const size1 =
-                    // (see iteration_factors::unique)
-                    task_size_of_iteration_with<void, iteration_factors::unique,
+                    // (see iteration_factors::unique, or that of the kernel
+                    // the parts take, see kernel_iteration_factor)
+                    task_size_of_kernel_iteration<void,
+                        iteration_factors::unique,
+                        kernel_iteration_factor<
+                            sequential_unique_copy_t<
+                                policy_kind_no_unseq_t<ExPolicy>>,
+                            FwdIter1, std::decay_t<Pred>, std::decay_t<Proj>>,
                         task_size_argument_t<FwdIter1, Proj>,
                         task_size_argument_t<FwdIter1, Proj>>(pred, first);
                 // Known equality predicates compare twice, any other

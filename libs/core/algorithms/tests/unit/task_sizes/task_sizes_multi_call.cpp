@@ -10,8 +10,11 @@
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
+#include <deque>
 #include <functional>
+#include <ratio>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "task_size_checks.hpp"
@@ -29,9 +32,12 @@ using task_size_checks::check_only_size;
 // hpx::traits::is_memory_bound_builtin_operation): an int is 4 bytes, 0.125 ns
 // at the default 16 bytes per nanosecond (two ints 0.25 ns): a chunk of 100
 // iterations is nano and the worker's call of 100 chunks small.
-// minmax_element has 8 times the run time of the int it reads (see
-// hpx::parallel::detail::task_size_of_iteration_with), 1 ns: a chunk of 100
-// iterations is small and the worker's call of 100 chunks medium.
+// minmax_element's element-wise loop has 8 times the run time of the int it
+// reads (see hpx::experimental::iteration_factors::minmax_element), 1 ns: a
+// chunk of 100 iterations is small and the worker's call of 100 chunks
+// medium. Where the parts run the datapar kernel instead (contiguous builtin
+// elements, see hpx::parallel::detail::kernel_iteration_factor), an
+// iteration has the run time of its int, as for min_element.
 //
 // The sizes are counted when the scheduler creates a thread (see
 // task_size_checks.hpp). The task policy makes the algorithms asynchronous,
@@ -52,9 +58,24 @@ void test_multi_call_sizes()
         task_size::small_);
     check_only_size([&] { hpx::max_element(by_100, v.begin(), v.end()).get(); },
         task_size::small_);
+
+    // minmax_element runs the element-wise loop where the kernel doesn't
+    // apply (a deque isn't contiguous), else the kernel
+    std::deque<int> const d(10000, 1);
+    check_only_size(
+        [&] { hpx::minmax_element(by_100, d.begin(), d.end()).get(); },
+        task_size::medium);
+
+    namespace detail = hpx::parallel::detail;
+    constexpr bool minmax_kernel = requires {
+        typename detail::kernel_iteration_factor<
+            detail::sequential_minmax_element_t<
+                detail::policy_kind_t<std::decay_t<decltype(by_100)>>>,
+            std::vector<int>::iterator, detail::less, hpx::identity>::factor;
+    };
     check_only_size(
         [&] { hpx::minmax_element(by_100, v.begin(), v.end()).get(); },
-        task_size::medium);
+        minmax_kernel ? task_size::small_ : task_size::medium);
 
     // lexicographical_compare compares two elements in both orders
     check_only_size(
@@ -134,9 +155,42 @@ void test_multi_call_sizes()
         task_size::unknown);
 }
 
+// a dispatch point whose parts run a kernel with a factor of its own
+struct test_kernel
+{
+};
+
+template <>
+struct hpx::parallel::detail::kernel_iteration_factor<test_kernel>
+{
+    using factor = std::ratio<1, 2>;
+};
+
+// task_size_of_kernel_iteration takes the factor of the kernel where it has
+// one, else the factor of the element-wise loop
+void test_kernel_iteration_factor()
+{
+    namespace detail = hpx::parallel::detail;
+    using argument = detail::task_size_argument_t<double*, hpx::identity>;
+
+    double const element = 0.0;
+    auto const with_kernel =
+        detail::task_size_of_kernel_iteration<void, std::ratio<3>,
+            detail::kernel_iteration_factor<test_kernel>, argument, argument>(
+            std::less<>(), &element);
+    HPX_TEST_EQ(with_kernel.factor, 0.5f);
+
+    auto const without_kernel =
+        detail::task_size_of_kernel_iteration<void, std::ratio<3>,
+            detail::kernel_iteration_factor<int>, argument, argument>(
+            std::less<>(), &element);
+    HPX_TEST_EQ(without_kernel.factor, 3.0f);
+}
+
 int hpx_main()
 {
     test_multi_call_sizes();
+    test_kernel_iteration_factor();
     return hpx::local::finalize();
 }
 

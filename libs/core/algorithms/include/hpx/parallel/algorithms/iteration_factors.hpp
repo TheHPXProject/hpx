@@ -97,6 +97,29 @@ namespace hpx::experimental::iteration_factors {
     // partitions a leaf. The element is read and written more than once per
     // step: a step takes four times as long as the element's bytes.
     HPX_CXX_CORE_EXPORT using sort_comparison_step = std::ratio<4>;
+
+    // The datapar kernels that the algorithms' parts take instead of the
+    // element-wise loop where the backend has fast pack operations (see
+    // datapar_policy_takes_kernel_v): a kernel compares or combines a whole
+    // pack of elements at a time and replaces the branch per element with
+    // one per pack, so it no longer waits for mispredicted branches. Measured
+    // as above, with the algorithm called with a builtin operation on
+    // contiguous doubles, so that its parts take the kernel. Only the kernels
+    // of the algorithms with a factor above 1 are named; the others take the
+    // algorithm's factor (see kernel_iteration_factor).
+
+    // 1: the find kernel compares a pack with the value and tests the mask.
+    HPX_CXX_CORE_EXPORT using find_kernel = std::ratio<1>;
+
+    // 1: the minmax_element kernel keeps a pack of minima and one of maxima
+    // and reduces them at the end, 7.5 to 10 times faster than the
+    // element-wise loop.
+    HPX_CXX_CORE_EXPORT using minmax_element_kernel = std::ratio<1>;
+
+    // 1: the unique (unique_copy) kernel compares a pack with the pack one
+    // element before it and compresses the kept lanes into the output, 7.5
+    // to 10 times faster than the element-wise loop.
+    HPX_CXX_CORE_EXPORT using unique_kernel = std::ratio<1>;
 }    // namespace hpx::experimental::iteration_factors
 
 namespace hpx::parallel::detail {

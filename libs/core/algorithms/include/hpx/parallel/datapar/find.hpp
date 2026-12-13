@@ -15,6 +15,7 @@
 #include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/find.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/datapar/equal.hpp>
 #include <hpx/parallel/datapar/handle_local_exceptions.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
@@ -144,6 +145,17 @@ namespace hpx::parallel::detail {
             return sequential_find<base_policy_type>(first, last, val, proj);
         }
     }
+
+    // The kernel runs an iteration in the time of its bytes, where the
+    // element-wise loop has iteration_factors::find (see
+    // kernel_iteration_factor), under the condition under which the parts
+    // take it.
+    template <typename ExPolicy, typename Iter, typename T, typename Proj>
+        requires(datapar_find_applies<ExPolicy, Iter, T, Proj>())
+    struct kernel_iteration_factor<sequential_find_t<ExPolicy>, Iter, T, Proj>
+    {
+        using factor = iteration_factors::find_kernel;
+    };
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
         typename Token, typename T, typename Proj>

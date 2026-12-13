@@ -814,9 +814,13 @@ namespace hpx::parallel {
                 }
 
                 // an iteration has the size of the comparison of two
-                // elements (see iteration_factors::minmax_element)
-                auto const size = task_size_of_iteration_with<void,
+                // elements (see iteration_factors::minmax_element), or that
+                // of the kernel the parts take (see kernel_iteration_factor)
+                auto const size = task_size_of_kernel_iteration<void,
                     iteration_factors::minmax_element,
+                    kernel_iteration_factor<
+                        sequential_minmax_element_t<policy_kind_t<ExPolicy>>,
+                        FwdIter, std::decay_t<F>, std::decay_t<Proj>>,
                     task_size_argument_t<FwdIter, Proj>,
                     task_size_argument_t<FwdIter, Proj>>(f, first);
                 auto f1 = [f, proj](FwdIter it, std::size_t part_count)
