@@ -4,8 +4,7 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The arithmetic shared by the idle-rate counters and the readers of thread
-// pool statistics: deltas of cumulative totals, the idle rate as the ratio of
+// The arithmetic of the idle-rate counters: the idle rate as the ratio of
 // summed times, and what an interval in which no time passed gives.
 
 #include <hpx/modules/testing.hpp>
@@ -15,18 +14,6 @@
 #include <thread>
 
 using hpx::threads::idle_rate_tracker;
-using hpx::threads::total_delta;
-
-void test_total_delta()
-{
-    HPX_TEST_EQ(total_delta(150, 100), std::int64_t(50));
-    HPX_TEST_EQ(total_delta(100, 100), std::int64_t(0));
-
-    // another reader reset the total in between: what was read is new
-    HPX_TEST_EQ(total_delta(30, 100), std::int64_t(30));
-
-    static_assert(total_delta(7, 2) == 5);
-}
 
 void test_idle_rate()
 {
@@ -120,7 +107,6 @@ void test_copy_and_concurrent_updates()
 
 int main()
 {
-    test_total_delta();
     test_idle_rate();
     test_idle_worker_is_fully_idle();
     test_no_data_keeps_last_value();
