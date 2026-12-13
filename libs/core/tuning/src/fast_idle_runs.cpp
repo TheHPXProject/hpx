@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -36,7 +37,11 @@ namespace hpx::tuning {
         while (clock::now() < end)
         {
             hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
-            hpx::latch done(static_cast<std::ptrdiff_t>(tasks));
+            // each task keeps the latch alive, so that it outlives them
+            // however the wait for them ends (a failed post, an interruption
+            // of this thread)
+            auto const done = std::make_shared<hpx::latch>(
+                static_cast<std::ptrdiff_t>(tasks));
             std::size_t posted = 0;
             try
             {
@@ -44,25 +49,23 @@ namespace hpx::tuning {
                 {
                     hpx::post(exec,
                         hpx::threads::with_task_size<
-                            hpx::threads::task_size::medium>([&done] {
+                            hpx::threads::task_size::medium>([done] {
                             auto const busy_until =
                                 clock::now() + std::chrono::microseconds(10);
                             while (clock::now() < busy_until)
                             {
                             }
-                            done.count_down(1);
+                            done->count_down(1);
                         }));
                 }
             }
             catch (...)
             {
-                // the tasks posted refer to the latch: count the others
-                // down and wait for these before it goes
-                done.count_down(static_cast<std::ptrdiff_t>(tasks - posted));
-                done.wait();
+                // the tasks not posted never count down
+                done->count_down(static_cast<std::ptrdiff_t>(tasks - posted));
                 throw;
             }
-            done.wait();
+            done->wait();
         }
     }
 
