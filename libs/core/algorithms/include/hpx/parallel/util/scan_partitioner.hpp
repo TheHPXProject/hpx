@@ -159,6 +159,31 @@ namespace hpx::parallel::util {
                         {
                             auto const& elem = chunks[0];
 
+                            // Each step runs through the executor as a
+                            // function returning void, which every executor
+                            // runs (the fork_join_executor runs only those);
+                            // its result is kept on the calling thread.
+                            auto const run = [&](auto& f, auto const&... args) {
+                                using result_type =
+                                    std::invoke_result_t<decltype(f),
+                                        decltype(args)...>;
+                                if constexpr (std::is_void_v<result_type>)
+                                {
+                                    execution::sync_execute(policy.executor(),
+                                        [&]() { HPX_INVOKE(f, args...); });
+                                }
+                                else
+                                {
+                                    std::optional<result_type> result;
+                                    execution::sync_execute(
+                                        policy.executor(), [&]() {
+                                            result.emplace(
+                                                HPX_INVOKE(f, args...));
+                                        });
+                                    return HPX_MOVE(*result);
+                                }
+                            };
+
                             results.reserve(2);
                             results.push_back(HPX_FORWARD(T, init));
 
@@ -167,22 +192,19 @@ namespace hpx::parallel::util {
                                     decltype(hpx::get<0>(elem)), std::size_t,
                                     Result1 const&>)
                             {
-                                results.push_back(execution::sync_execute(
-                                    policy.executor(), f1, hpx::get<0>(elem),
+                                results.push_back(run(f1, hpx::get<0>(elem),
                                     hpx::get<1>(elem), results[0]));
                             }
                             else
                             {
-                                Result1 const part = execution::sync_execute(
-                                    policy.executor(), f1, hpx::get<0>(elem),
-                                    hpx::get<1>(elem));
+                                Result1 const part = run(
+                                    f1, hpx::get<0>(elem), hpx::get<1>(elem));
                                 results.push_back(static_cast<Result1>(
                                     HPX_INVOKE(f2, results[0], part)));
 
                                 // as in the graph, the results of f3 are not
                                 // passed on
-                                (void) execution::sync_execute(
-                                    policy.executor(), f3, hpx::get<0>(elem),
+                                (void) run(f3, hpx::get<0>(elem),
                                     hpx::get<1>(elem), results[0]);
                             }
 
