@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/execution.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/init_runtime_local.hpp>
 #include <hpx/modules/program_options.hpp>
@@ -85,7 +86,7 @@ namespace hpx_tune {
             auto const colon = text.find(':');
             if (colon == std::string::npos)
                 throw std::invalid_argument(
-                    "expected <level>:<bytes>: " + text);
+                    hpx::util::format("expected <level>:<bytes>: {}", text));
             return {std::stoi(text.substr(0, colon)),
                 static_cast<std::size_t>(std::stoull(text.substr(colon + 1)))};
         }
@@ -176,7 +177,7 @@ namespace hpx_tune {
             {
                 if (c.level > 3)
                     continue;
-                fingerprint.add("memory_cache_l" + std::to_string(c.level),
+                fingerprint.add(hpx::util::format("memory_cache_l{}", c.level),
                     std::to_string(c.size));
                 if (line_size == 0)
                     line_size = c.line_size;
@@ -212,11 +213,11 @@ namespace hpx_tune {
         std::vector<tuning::memory_footprint> const fps =
             tuning::memory_footprints(machine.caches);
         std::vector<std::string> args = {"--hpx:threads=1", "--hpx:pu-offset=0",
-            "--repeats=" + std::to_string(context.options.repeats)};
+            hpx::util::format("--repeats={}", context.options.repeats)};
         for (tuning::memory_footprint const& f : fps)
         {
-            args.push_back("--memory-footprint=" + std::to_string(f.level) +
-                ":" + std::to_string(f.bytes));
+            args.push_back(hpx::util::format(
+                "--memory-footprint={}:{}", f.level, f.bytes));
         }
 
         // the runs alternate which kernel each footprint times first, so
@@ -260,32 +261,38 @@ namespace hpx_tune {
         std::vector<std::string> comments;
         for (tuning::memory_choice const& c : derived.choices)
         {
-            comments.push_back("memory: " + tuning::memory_level_name(c.level) +
-                (c.in_place ? ", in place: " : ": ") + number(c.bytes_per_ns) +
-                " bytes per ns (" + c.reason +
-                (c.written ? std::string() :
-                             "; not written: task_size_chunk_size takes the "
-                             "rate of the shared last level and of memory "
-                             "only") +
-                ")");
+            comments.push_back(
+                hpx::util::format("memory: {}{}{} bytes per ns ({}{})",
+                    tuning::memory_level_name(c.level),
+                    c.in_place ? ", in place: " : ": ", number(c.bytes_per_ns),
+                    c.reason,
+                    c.written ? "" :
+                                "; not written: task_size_chunk_size takes the "
+                                "rate of the shared last level and of memory "
+                                "only"));
         }
         add_fingerprint(machine, context.fingerprint);
 
-        std::cout << "memory: " << section.settings.size() << " settings ("
-                  << runs << " runs, " << on << ")\n";
+        hpx::util::format_to(std::cout, "memory: {} settings ({} runs, {})\n",
+            section.settings.size(), runs, on);
         for (tuning::tuned_setting const& s : section.settings)
-            std::cout << "  " << s.key << " = " << s.value << " (" << s.reason
-                      << ")\n";
+        {
+            hpx::util::format_to(
+                std::cout, "  {} = {} ({})\n", s.key, s.value, s.reason);
+        }
         if (context.verbose)
         {
             for (std::size_t run = 0; run != all.size(); ++run)
                 for (tuning::memory_rate const& c : all[run])
-                    std::cout << "memory: run " << run << ", "
-                              << tuning::memory_level_name(c.level)
-                              << (c.in_place ? " in place, " : ", ") << c.bytes
-                              << " bytes: " << number(c.rate.median)
-                              << " bytes per ns (" << number(c.rate.min)
-                              << " to " << number(c.rate.max) << ")\n";
+                {
+                    hpx::util::format_to(std::cout,
+                        "memory: run {}, {}{}{} bytes: {} bytes per ns ({} to "
+                        "{})\n",
+                        run, tuning::memory_level_name(c.level),
+                        c.in_place ? " in place, " : ", ", c.bytes,
+                        number(c.rate.median), number(c.rate.min),
+                        number(c.rate.max));
+                }
         }
 
         std::vector<tuning::ini_section> sections;
@@ -314,11 +321,10 @@ namespace hpx_tune {
                         for (std::size_t const bytes :
                             vm["memory-probe"].as<std::vector<std::size_t>>())
                         {
-                            std::cout << prefix << "verify " << bytes << " "
-                                      << exd::get_copy_bytes_per_ns(bytes)
-                                      << " "
-                                      << exd::get_in_place_bytes_per_ns(bytes)
-                                      << "\n";
+                            hpx::util::format_to(std::cout,
+                                "{}verify {} {} {}\n", prefix, bytes,
+                                exd::get_copy_bytes_per_ns(bytes),
+                                exd::get_in_place_bytes_per_ns(bytes));
                         }
                     }
                     std::cout << std::flush;
@@ -376,7 +382,7 @@ namespace hpx_tune {
         std::vector<std::string> args = {"--hpx:threads=1", "--hpx:pu-offset=0",
             "--hpx:config=" + context.file, "--memory-verify"};
         for (std::size_t const bytes : probes)
-            args.push_back("--memory-probe=" + std::to_string(bytes));
+            args.push_back(hpx::util::format("--memory-probe={}", bytes));
 
         // a rate the file gives, 0 if none (one the runtime doesn't take,
         // above 4096, fails the check)
@@ -437,29 +443,26 @@ namespace hpx_tune {
                 expected == runtime && expected_ip == runtime_in_place;
             std::string const where = bytes == any_footprint ?
                 std::string("any footprint") :
-                "a footprint of " + std::to_string(bytes) + " bytes" +
-                    (shared.level == 0           ? std::string() :
-                            bytes <= shared.size ? " (fits the shared " +
-                                tuning::memory_level_name(shared.level) + ")" :
-                                                   " (beyond the shared " +
-                                tuning::memory_level_name(shared.level) + ")");
-            result.lines.push_back(where + ": " + std::to_string(runtime) +
-                " bytes per ns, in place " + std::to_string(runtime_in_place) +
-                " (the file: " + std::to_string(expected) + ", in place " +
-                std::to_string(expected_ip) + ")");
+                shared.level == 0 ?
+                hpx::util::format("a footprint of {} bytes", bytes) :
+                hpx::util::format("a footprint of {} bytes ({} the shared {})",
+                    bytes, bytes <= shared.size ? "fits" : "beyond",
+                    tuning::memory_level_name(shared.level));
+            result.lines.push_back(hpx::util::format(
+                "{}: {} bytes per ns, in place {} (the file: {}, in place {})",
+                where, runtime, runtime_in_place, expected, expected_ip));
             if (expected != runtime)
             {
-                result.failures.push_back(where + ": the runtime uses " +
-                    std::to_string(runtime) + " bytes per ns, the file says " +
-                    std::to_string(expected));
+                result.failures.push_back(hpx::util::format(
+                    "{}: the runtime uses {} bytes per ns, the file says {}",
+                    where, runtime, expected));
             }
             if (expected_ip != runtime_in_place)
             {
-                result.failures.push_back(where +
-                    ": the runtime uses in place " +
-                    std::to_string(runtime_in_place) +
-                    " bytes per ns, the file says " +
-                    std::to_string(expected_ip));
+                result.failures.push_back(hpx::util::format(
+                    "{}: the runtime uses in place {} bytes per ns, the file "
+                    "says {}",
+                    where, runtime_in_place, expected_ip));
             }
             items.push_back(tuning::json_object(
                 {{"footprint_bytes",
@@ -493,13 +496,14 @@ namespace hpx_tune {
                         tuning::json_string(tuning::memory_level_name(level)));
                     listed = true;
                 }
-                result.lines.push_back(key + " = " + file.get_entry(key) +
-                    ": not used (task_size_chunk_size takes the rates of " +
-                    (shared.level == 0 ? std::string("memory only") :
-                                         "the shared " +
-                                tuning::memory_level_name(shared.level) +
-                                " and of memory") +
-                    ")");
+                result.lines.push_back(hpx::util::format(
+                    "{} = {}: not used (task_size_chunk_size takes the rates "
+                    "of {})",
+                    key, file.get_entry(key),
+                    shared.level == 0 ?
+                        std::string("memory only") :
+                        hpx::util::format("the shared {} and of memory",
+                            tuning::memory_level_name(shared.level))));
             }
         }
         result.report = tuning::json_object(
