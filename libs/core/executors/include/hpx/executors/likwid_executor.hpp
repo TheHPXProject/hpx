@@ -16,6 +16,7 @@
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#include <type_traits>
 #include <utility>
 #endif
 
@@ -159,9 +160,11 @@ namespace hpx::execution::experimental {
         decltype(auto) bulk_async_execute_dependent(
             F&& f, Graph const& graph, Ts&&... ts) const
         {
+            // (a copy of f: the jobs may run after this returns)
             return hpx::parallel::execution::bulk_async_execute_dependent(
-                base_executor(), hook_wrapper<F>{*this, HPX_FORWARD(F, f)},
-                graph, HPX_FORWARD(Ts, ts)...);
+                base_executor(),
+                hook_wrapper<std::decay_t<F>>{*this, HPX_FORWARD(F, f)}, graph,
+                HPX_FORWARD(Ts, ts)...);
         }
 
         constexpr auto query(hpx::execution::experimental::with_annotation_t,

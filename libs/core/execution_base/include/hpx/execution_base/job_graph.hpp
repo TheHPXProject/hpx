@@ -82,10 +82,10 @@ namespace hpx::execution::experimental {
     /// nodes that wait for nothing (roots()) and one more than the highest
     /// level of the predecessors for the others.
     ///
-    /// The queries may throw while an executor plans the run, which then
-    /// fails before any job runs. successors(node) is also called while the
-    /// jobs run, where nothing can report an exception: it must not throw
-    /// (return a view of data the graph holds, not a range it allocates).
+    /// The queries must not throw: executors call them while they plan the
+    /// run and while the jobs run, where nothing can report an exception.
+    /// The ranges they return are views of data the graph holds, not ranges
+    /// they allocate.
     HPX_CXX_CORE_EXPORT template <typename Graph>
     concept static_job_graph = job_graph<Graph> &&
         requires(Graph const& graph, std::uint32_t const n) {

@@ -24,6 +24,7 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
+#include <hpx/modules/threading.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/topology.hpp>
 #include <hpx/modules/tracing.hpp>
@@ -884,8 +885,13 @@ namespace hpx::execution::experimental {
                     // or for the end. The other shares run on cores of
                     // their own, so this spins and yields, but never
                     // suspends for a time: a timed suspension can take a
-                    // whole timer tick (up to 15.6 ms on Windows).
+                    // whole timer tick (up to 15.6 ms on Windows). An
+                    // interruption of the calling thread stays pending
+                    // while it polls (a yield would throw it out of this
+                    // noexcept function); it is delivered at the thread's
+                    // next interruption point.
                     hpx::optional<std::pair<std::uint32_t, bool>> found;
+                    hpx::this_thread::disable_interruption no_interruption;
                     hpx::util::yield_while<true>(
                         [&] {
                             if (remaining.load(std::memory_order_acquire) == 0)

@@ -279,6 +279,10 @@ namespace hpx::parallel::execution::detail {
                 }
                 catch (...)
                 {
+                    // skip the other jobs before the taken ones are
+                    // released, as run_job does: a successor released
+                    // here must not run
+                    state.skip_jobs.store(true, std::memory_order_relaxed);
                     layout.take_rest(p);
                     done += state.leave(p, self);
                     throw;
