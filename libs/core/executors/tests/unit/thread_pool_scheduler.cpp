@@ -2410,8 +2410,8 @@ void test_bulk_first_core()
                 for (std::size_t const num_items : item_counts)
                 {
                     std::atomic<std::size_t> count(0);
-                    tt::sync_wait(ex::schedule(sched) |
-                        ex::bulk(num_items, [&](std::size_t) { ++count; }));
+                    tt::sync_wait(ex::bulk(sched, ex::just(), num_items,
+                        [&](std::size_t) { ++count; }));
                     HPX_TEST_EQ(count.load(), num_items);
                 }
             }));
