@@ -69,7 +69,8 @@ namespace hpx::execution::experimental {
         // next to each other in slot order, the domains a region spans are
         // counted by the changes of domain between neighbouring slots;
         // where the slot order comes back to a domain, by the slots whose
-        // domain doesn't occur earlier in the region.
+        // domain doesn't occur earlier in the region. At most max_levels
+        // levels are kept, the coarsest.
         HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT slot_domains
         {
         public:
@@ -97,22 +98,31 @@ namespace hpx::execution::experimental {
                 return num_levels_;
             }
 
+            // sockets, NUMA nodes and the levels of shared caches
+            static constexpr std::size_t max_levels = 8;
+
         private:
             std::size_t n_ = 0;
             std::size_t num_levels_ = 0;
             // per level: whether its domains are next to each other in slot
-            // order
+            // order; and whether all are
             std::vector<char> contiguous_;
+            bool all_contiguous_ = true;
             // per level and slot: for a contiguous level, the changes of
             // domain from slot 0 up to the slot; else the last slot before
             // it of the same domain, no_previous if none
             std::vector<std::uint32_t> per_slot_;
+            // per level and slot, for a level that isn't contiguous: the
+            // next slot after it of the same domain, no_next if none
+            std::vector<std::uint32_t> next_slot_;
             // for each slot, the first slot at or after it where the domain
             // of any level changes (n + 2 entries, n for none, the last one
             // past all slots)
             std::vector<std::uint32_t> next_boundary_;
 
             static constexpr std::uint32_t no_previous =
+                static_cast<std::uint32_t>(-1);
+            static constexpr std::uint32_t no_next =
                 static_cast<std::uint32_t>(-1);
         };
 
@@ -830,10 +840,16 @@ namespace hpx::execution::experimental {
             }
             else
             {
-                data().execute_region(&call_region<Body>, &body, size,
-                    first_core_given_ ? region_first_core() :
-                                        shared_data::caller_first,
-                    region_num_cores());
+                // a first core that was given as a slot (wrapping around),
+                // so that none of them is taken for caller_first
+                shared_data& d = data();
+                std::size_t const first = !first_core_given_ ?
+                    shared_data::caller_first :
+                    (d.num_threads_ == 0 ?
+                            0 :
+                            region_first_core() % d.num_threads_);
+                d.execute_region(
+                    &call_region<Body>, &body, size, first, region_num_cores());
             }
         }
 

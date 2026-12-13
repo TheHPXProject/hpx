@@ -137,6 +137,30 @@ namespace {
             HPX_TEST_EQ(d.region_start(5, 4), std::size_t(4));
             HPX_TEST_EQ(d.domains(1, 1, 4), std::size_t(3));
         }
+        // two sockets whose PUs alternate in slot order: every region of
+        // two slots or more spans both, the first start is taken
+        {
+            std::vector<std::size_t> sockets(512);
+            for (std::size_t s = 0; s != sockets.size(); ++s)
+                sockets[s] = s % 2;
+            ex::detail::slot_domains d;
+            d.init({sockets}, 512);
+            HPX_TEST_EQ(d.region_start(255, 256), std::size_t(0));
+            HPX_TEST_EQ(d.domains(0, 0, 256), std::size_t(2));
+            HPX_TEST_EQ(d.region_start(300, 2), std::size_t(299));
+        }
+        // the same with contiguous caches of four slots below them, every
+        // start checked
+        {
+            std::vector<std::size_t> sockets(64);
+            std::vector<std::size_t> caches(64);
+            for (std::size_t s = 0; s != sockets.size(); ++s)
+            {
+                sockets[s] = s % 2;
+                caches[s] = s / 4;
+            }
+            check_layout({sockets, caches}, 64, "alternating sockets");
+        }
         // without levels (one domain, or one per slot): the aligned block
         {
             ex::detail::slot_domains d;

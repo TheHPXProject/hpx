@@ -18,6 +18,7 @@
 #include <hpx/modules/topology.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -730,10 +731,16 @@ namespace hpx::execution::experimental::detail {
         }
         std::stable_sort(kept.begin(), kept.end(),
             [](auto const& a, auto const& b) { return a.first < b.first; });
+        if (kept.size() > max_levels)
+        {
+            kept.resize(max_levels);
+        }
 
         num_levels_ = kept.size();
         contiguous_.assign(num_levels_, 0);
+        all_contiguous_ = true;
         per_slot_.assign(num_levels_ * n, 0);
+        next_slot_.assign(num_levels_ * n, no_next);
         next_boundary_.assign(n + 2, static_cast<std::uint32_t>(n));
         next_boundary_[n + 1] = static_cast<std::uint32_t>(n + 1);
         std::vector<bool> boundary(n, false);
@@ -760,6 +767,7 @@ namespace hpx::execution::experimental::detail {
                 }
             }
             contiguous_[l] = runs == domains ? 1 : 0;
+            all_contiguous_ = all_contiguous_ && contiguous_[l] != 0;
 
             if (contiguous_[l])
             {
@@ -771,11 +779,16 @@ namespace hpx::execution::experimental::detail {
             }
             else
             {
+                std::uint32_t* const next = &next_slot_[l * n];
                 std::map<std::size_t, std::uint32_t> last;
                 for (std::size_t slot = 0; slot != n; ++slot)
                 {
                     auto const it = last.find(id[slot]);
                     slots[slot] = it != last.end() ? it->second : no_previous;
+                    if (it != last.end())
+                    {
+                        next[it->second] = static_cast<std::uint32_t>(slot);
+                    }
                     last[id[slot]] = static_cast<std::uint32_t>(slot);
                 }
             }
@@ -835,6 +848,59 @@ namespace hpx::execution::experimental::detail {
         // the starts whose regions hold the caller's slot and don't wrap
         std::size_t const lo = caller + 1 >= count ? caller + 1 - count : 0;
         std::size_t const hi = (std::min) (caller, n - count);
+
+        // Where the slot order comes back to a domain on some level, a
+        // region at a change of domain may span as many domains as any
+        // other: every start is considered, the first that spans the fewest
+        // taken. The domains of each level are carried from one start to
+        // the next (the slot that leaves and the one that comes in), so the
+        // cost grows with the slots of the region, not their square.
+        if (!all_contiguous_)
+        {
+            std::array<std::size_t, max_levels> current{};
+            std::array<std::size_t, max_levels> fewest{};
+            for (std::size_t l = 0; l != num_levels_; ++l)
+            {
+                current[l] = domains(l, lo, count);
+            }
+            fewest = current;
+            std::size_t best = lo;
+            for (std::size_t start = lo; start != hi; ++start)
+            {
+                std::size_t const in = start + count;
+                for (std::size_t l = 0; l != num_levels_; ++l)
+                {
+                    if (contiguous_[l])
+                    {
+                        current[l] = domains(l, start + 1, count);
+                        continue;
+                    }
+                    std::uint32_t const* const prev = &per_slot_[l * n];
+                    std::uint32_t const* const next = &next_slot_[l * n];
+                    // the slot that leaves was the first of its domain; the
+                    // next one of that domain, if in the region, is now
+                    --current[l];
+                    if (next[start] != no_next && next[start] < in)
+                    {
+                        ++current[l];
+                    }
+                    // the slot that comes in is the first of its domain
+                    // unless an earlier one is in the region
+                    if (prev[in] == no_previous || prev[in] <= start)
+                    {
+                        ++current[l];
+                    }
+                }
+                if (std::lexicographical_compare(current.begin(),
+                        current.begin() + num_levels_, fewest.begin(),
+                        fewest.begin() + num_levels_))
+                {
+                    fewest = current;
+                    best = start + 1;
+                }
+            }
+            return best;
+        }
 
         // whether the region from a spans fewer domains than the one from
         // b, level by level from the coarsest
