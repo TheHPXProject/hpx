@@ -591,11 +591,13 @@ namespace hpx::execution::experimental {
     /// mask always share its worker threads. Copies of a default constructed
     /// executor made before the HPX runtime runs (or on a thread that is not
     /// an HPX thread) share nothing with the original until it is used; each
-    /// of them creates its own worker threads on first use. The worker
-    /// threads exit when the last copy that shares them is destroyed, or when
-    /// the runtime starts to shut down (in hpx::finalize, see
-    /// hpx::register_pre_shutdown_function), whichever
-    /// comes first: suspended threads would keep the runtime from stopping.
+    /// of them creates its own worker threads on first use. Several HPX
+    /// threads may copy the same executor at the same time: those copies
+    /// share the same worker threads. The worker threads exit when the last
+    /// copy that shares them is destroyed, or when the runtime starts to shut
+    /// down (in hpx::finalize, see hpx::register_pre_shutdown_function),
+    /// whichever comes first: suspended threads would keep the runtime from
+    /// stopping.
     /// Using the executor after its worker threads exited throws
     /// invalid_status.
     ///
@@ -655,14 +657,17 @@ namespace hpx::execution::experimental {
         // Create the shared data and the worker threads, if needed.
         shared_data& data() const
         {
-            if (!shared_data_.get())
+            // Other threads may copy this executor at the same time: the
+            // first data published is used by all of them.
+            shared_data* data_ptr = shared_data_.get();
+            if (!data_ptr)
             {
-                shared_data_.assign(std::make_shared<shared_data>(
+                data_ptr = shared_data_.publish(std::make_shared<shared_data>(
                     worker_priority(), worker_stacksize(), schedule_,
                     spin_duration_, nullptr));
             }
 
-            shared_data& data = *shared_data_.get();
+            shared_data& data = *data_ptr;
             if (!data.started() && data.start(annotation()))
             {
                 // The worker threads would keep the runtime from stopping if
@@ -686,10 +691,15 @@ namespace hpx::execution::experimental {
         {
             if constexpr (!Shared)
             {
-                if (!shared_data_.get() &&
-                    threads::get_self_id_data() != nullptr)
+                // Another thread may have published the data without having
+                // started the worker threads yet.
+                if (threads::get_self_id_data() != nullptr)
                 {
-                    (void) data();
+                    if (auto const* const data_ptr = shared_data_.get();
+                        data_ptr == nullptr || !data_ptr->started())
+                    {
+                        (void) data();
+                    }
                 }
             }
             return shared_data_.shared();
