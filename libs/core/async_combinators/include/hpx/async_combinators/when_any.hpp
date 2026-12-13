@@ -84,7 +84,8 @@ namespace hpx {
     ///
     /// \param futures  [in] An arbitrary number of \a future or \a shared_future
     ///                 objects, possibly holding different types for which
-    ///                 \a when_any should wait.
+    ///                 \a when_any should wait. An argument can also be a
+    ///                 range of \a future or \a shared_future objects.
     ///
     /// \return   Returns a when_any_result holding the same list of futures
     ///           as has been passed to when_any and an index pointing to a
@@ -96,6 +97,12 @@ namespace hpx {
     ///           - future<when_any_result<tuple<>>> if \a when_any is called
     ///             with zero arguments.
     ///             The returned future will be initially ready.
+    ///
+    /// \note The index counts the futures of all arguments in order,
+    ///       including the futures held by ranges. Calling this version of
+    ///       \a when_any where all arguments are empty ranges, returns a
+    ///       future that is immediately ready, its index is
+    ///       when_any_result<>::index_error().
     template <typename... T>
     future<when_any_result<tuple<future<T>...>>> when_any(T&&... futures);
 
@@ -148,6 +155,7 @@ namespace hpx {
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <type_traits>
@@ -297,7 +305,8 @@ namespace hpx::lcos::detail {
         template <typename Sequence_>
         HPX_FORCEINLINE void apply(Sequence_& sequence) const
         {
-            std::for_each(sequence.begin(), sequence.end(), *this);
+            // std::cref: idx_ has to count on across all ranges
+            std::for_each(sequence.begin(), sequence.end(), std::cref(*this));
         }
 
         detail::when_any<Sequence>& when_;
@@ -451,9 +460,26 @@ namespace hpx {
             using result_type = hpx::tuple<hpx::traits::acquire_future_t<T>,
                 hpx::traits::acquire_future_t<Ts>...>;
 
+            // there is nothing to wait for if all arguments are empty ranges,
+            // return an immediately ready future (index ==
+            // when_any_result<>::index_error())
+            bool all_empty = false;
+            if constexpr (hpx::traits::is_future_range_v<T> &&
+                (hpx::traits::is_future_range_v<Ts> && ...))
+            {
+                all_empty = hpx::util::begin(t) == hpx::util::end(t) &&
+                    ((hpx::util::begin(ts) == hpx::util::end(ts)) && ...);
+            }
+
             hpx::traits::acquire_future_disp func;
             result_type values(
                 func(HPX_FORWARD(T, t)), func(HPX_FORWARD(Ts, ts))...);
+
+            if (all_empty)
+            {
+                return hpx::make_ready_future(
+                    hpx::when_any_result<result_type>(HPX_MOVE(values)));
+            }
 
             auto f = std::make_shared<lcos::detail::when_any<result_type>>(
                 HPX_MOVE(values));
