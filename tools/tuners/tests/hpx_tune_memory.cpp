@@ -19,6 +19,7 @@
 //
 // HPX_TUNE_EXECUTABLE and HPX_TUNE_TEST_DIRECTORY are set by CMake.
 
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/topology.hpp>
@@ -67,17 +68,24 @@ namespace {
         return 0;
     }
 
+    // the text in double quotes, an argument of a command line (not
+    // quoted, which std::quoted would take by argument-dependent lookup)
+    std::string quote_text(std::string const& text)
+    {
+        return '"' + text + '"';
+    }
+
     // run hpx_tune with the given arguments, return its exit code
     int run_tool(std::string const& arguments)
     {
-        std::string command =
-            "\"" + std::string(HPX_TUNE_EXECUTABLE) + "\" " + arguments;
+        std::string command = hpx::util::format(
+            "{} {}", quote_text(HPX_TUNE_EXECUTABLE), arguments);
 #if defined(_WIN32)
         // cmd.exe drops the first and the last quote of a command that
         // starts with one
-        command = "\"" + command + "\"";
+        command = quote_text(command);
 #endif
-        std::cout << "running: " << command << std::endl;
+        hpx::util::format_to(std::cout, "running: {}\n", command) << std::flush;
         return std::system(command.c_str());
     }
 
@@ -102,8 +110,10 @@ namespace {
 
 int main()
 {
-    HPX_TEST_EQ(run_tool("--memory --memory-runs 1 --repeats 3 --output \"" +
-                    memory_file + "\" --report \"" + report_file + "\""),
+    HPX_TEST_EQ(run_tool(hpx::util::format(
+                    "--memory --memory-runs 1 --repeats 3 --output {} "
+                    "--report {}",
+                    quote_text(memory_file), quote_text(report_file))),
         0);
 
     {
@@ -120,9 +130,9 @@ int main()
         {
             for (char const* kind : {"copy", "in_place"})
             {
-                std::string const key =
-                    std::string("hpx.task_size_chunk_size.") + kind +
-                    "_bytes_per_ns_l" + std::to_string(level);
+                std::string const key = hpx::util::format(
+                    "hpx.task_size_chunk_size.{}_bytes_per_ns_l{}", kind,
+                    level);
                 if (level == shared)
                     check_rate(file, key);
                 else
@@ -132,25 +142,25 @@ int main()
     }
     {
         std::string const json = read_file(report_file);
-        for (char const* member : {"\"areas\": {\"memory\": {", "\"runs\": 1",
-                 "\"level\": \"memory\"", "\"medians_between_runs\": ",
-                 "\"shared_level\": ", "\"used_by_hpx\": true",
-                 "\"in_place_runs\": [{", "\"in_place_bytes_per_ns\": ",
-                 "\"run_orders\": [\"copy_first\"]"})
+        for (char const* member : {R"("areas": {"memory": {)", R"("runs": 1)",
+                 R"("level": "memory")", R"("medians_between_runs": )",
+                 R"("shared_level": )", R"("used_by_hpx": true)",
+                 R"("in_place_runs": [{)", R"("in_place_bytes_per_ns": )",
+                 R"("run_orders": ["copy_first"])"})
         {
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
         }
     }
 
     // the file checked: a child started with it reads back its rates
-    HPX_TEST_EQ(run_tool("--memory --check \"" + memory_file +
-                    "\" --report \"" + check_report_file + "\""),
+    HPX_TEST_EQ(run_tool(hpx::util::format("--memory --check {} --report {}",
+                    quote_text(memory_file), quote_text(check_report_file))),
         0);
     {
         std::string const json = read_file(check_report_file);
         for (char const* member :
-            {"\"check\": {\"memory\": {\"checked\": true", "\"failures\": []",
-                "\"holds\": true", "\"probes\": [", "\"unused_levels\": []"})
+            {R"("check": {"memory": {"checked": true)", R"("failures": [])",
+                R"("holds": true)", R"("probes": [)", R"("unused_levels": [])"})
         {
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
         }
@@ -164,15 +174,16 @@ int main()
         {
             std::ofstream out(private_file);
             out << "[hpx.task_size_chunk_size]\n"
-                << "copy_bytes_per_ns_l1 = 100\n"
-                << "in_place_bytes_per_ns_l1 = 200\n";
+                   "copy_bytes_per_ns_l1 = 100\n"
+                   "in_place_bytes_per_ns_l1 = 200\n";
         }
-        HPX_TEST_EQ(run_tool("--memory --check \"" + private_file +
-                        "\" --report \"" + private_report_file + "\""),
+        HPX_TEST_EQ(
+            run_tool(hpx::util::format("--memory --check {} --report {}",
+                quote_text(private_file), quote_text(private_report_file))),
             0);
         std::string const json = read_file(private_report_file);
         for (char const* member :
-            {"\"failures\": []", "\"unused_levels\": [\"l1\"]"})
+            {R"("failures": [])", R"("unused_levels": ["l1"])"})
         {
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
         }
@@ -185,15 +196,16 @@ int main()
         {
             std::ofstream out(in_place_file);
             out << "[hpx.task_size_chunk_size]\n"
-                << "in_place_bytes_per_ns_memory = 24\n";
+                   "in_place_bytes_per_ns_memory = 24\n";
         }
-        HPX_TEST_EQ(run_tool("--memory --check \"" + in_place_file +
-                        "\" --report \"" + in_place_report_file + "\""),
+        HPX_TEST_EQ(
+            run_tool(hpx::util::format("--memory --check {} --report {}",
+                quote_text(in_place_file), quote_text(in_place_report_file))),
             0);
         std::string const json = read_file(in_place_report_file);
         for (char const* member :
-            {"\"failures\": []", "\"runtime_in_place_bytes_per_ns\": 24",
-                "\"runtime_bytes_per_ns\": 16"})
+            {R"("failures": [])", R"("runtime_in_place_bytes_per_ns": 24)",
+                R"("runtime_bytes_per_ns": 16)"})
         {
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
         }
@@ -204,19 +216,19 @@ int main()
     {
         std::ofstream out(wrong_in_place_file);
         out << "[hpx.task_size_chunk_size]\n"
-            << "in_place_bytes_per_ns_memory = 5000\n";
+               "in_place_bytes_per_ns_memory = 5000\n";
     }
     HPX_TEST_NEQ(
-        run_tool("--memory --check \"" + wrong_in_place_file + "\""), 0);
+        run_tool("--memory --check " + quote_text(wrong_in_place_file)), 0);
 
     // a rate the runtime doesn't take (above 4096): it keeps the default,
     // the check fails
     {
         std::ofstream out(wrong_file);
         out << "[hpx.task_size_chunk_size]\n"
-            << "copy_bytes_per_ns_memory = 5000\n";
+               "copy_bytes_per_ns_memory = 5000\n";
     }
-    HPX_TEST_NEQ(run_tool("--memory --check \"" + wrong_file + "\""), 0);
+    HPX_TEST_NEQ(run_tool("--memory --check " + quote_text(wrong_file)), 0);
 
     return hpx::util::report_errors();
 }
