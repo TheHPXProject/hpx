@@ -656,7 +656,7 @@ namespace hpx::this_thread {
                 auto* scheduler =
                     get_thread_id_data(nextid)->get_scheduler_base();
                 scheduler->schedule_thread(
-                    HPX_MOVE(nextid), threads::thread_schedule_hint());
+                    std::exchange(nextid, {}), threads::thread_schedule_hint());
             }
 
             // The timer belongs to the suspension below, which follows right

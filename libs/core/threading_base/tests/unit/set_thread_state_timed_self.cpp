@@ -19,8 +19,6 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/timing.hpp>
-#include <hpx/threading_base/set_thread_state_timed.hpp>
-#include <hpx/threading_base/thread_data.hpp>
 
 #include <atomic>
 #include <chrono>
