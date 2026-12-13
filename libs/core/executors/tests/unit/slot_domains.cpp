@@ -67,7 +67,7 @@ namespace {
     // region_start against every start whose region holds the caller's
     // slot and doesn't wrap: the one it picks spans no more domains than
     // any of them
-    void check(
+    void check_layout(
         levels_type const& levels, std::size_t const n, std::string const& name)
     {
         ex::detail::slot_domains d;
@@ -172,7 +172,7 @@ namespace {
                 }
                 levels.push_back(std::move(ids));
             }
-            check(levels, n, "layout " + std::to_string(i));
+            check_layout(levels, n, "layout " + std::to_string(i));
         }
     }
 }    // namespace
