@@ -16,6 +16,7 @@
 #include <hpx/runtime_components/component_registry.hpp>
 
 #include <algorithm>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -85,5 +86,49 @@ namespace hpx::components::detail {
             return false;    // this component has been disabled
         }
         return true;
+    }
+
+    namespace {
+
+        struct component_name_entry
+        {
+            void const* type_id_address;
+            bool conflict;
+        };
+
+        // There is no need to protect this map from concurrent access, as it
+        // is accessed during static initialization and early startup only,
+        // like the static factory data.
+        std::map<std::string, component_name_entry>& component_names()
+        {
+            static std::map<std::string, component_name_entry> names;
+            return names;
+        }
+    }    // namespace
+
+    void record_component_name(char const* name, void const* type_id_address)
+    {
+        auto const [it, inserted] = component_names().emplace(
+            name, component_name_entry{type_id_address, false});
+        if (!inserted && it->second.type_id_address != type_id_address)
+        {
+            it->second.conflict = true;
+        }
+    }
+
+    void verify_component_name(char const* name)
+    {
+        auto const it = component_names().find(name);
+        if (it != component_names().end() && it->second.conflict)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::duplicate_component_id,
+                "component_registry::register_component_type",
+                "more than one component registers itself under the name "
+                "'{}': either two component types have the same name (give "
+                "one of them a different component_name), or the modules "
+                "using one component type don't share its type id (export "
+                "the component class, as with HPX_COMPONENT_EXPORT)",
+                name);
+        }
     }
 }    // namespace hpx::components::detail

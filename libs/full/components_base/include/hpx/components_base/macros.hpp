@@ -289,3 +289,11 @@
         "declares it; a component type must be registered in exactly one "     \
         "module, remove this registration and use the declaration only");      \
     /**/
+
+// from hpx/components_base/traits/component_registers_itself.hpp
+#define HPX_ASSERT_COMPONENT_DOES_NOT_REGISTER_ITSELF(Component)               \
+    static_assert(!::hpx::traits::component_registers_itself_v<Component>,     \
+        "this component type registers itself (see "                           \
+        "hpx::traits::component_registers_itself), remove its registration "   \
+        "macro");                                                              \
+    /**/

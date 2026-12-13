@@ -32,6 +32,18 @@ namespace hpx::components {
             char const* more);
 
         HPX_EXPORT bool is_component_enabled(char const* name);
+
+        // Components that register themselves (see
+        // traits::component_registers_itself) record their name along with
+        // the address of their type id. Two different type ids under one name
+        // mean either two component types with the same name, or one
+        // component type whose type id isn't shared by the modules that use
+        // it. Only one of them makes it into the registry, so the conflict is
+        // recorded during static initialization, and reported when the
+        // registry registers the component with the runtime.
+        HPX_EXPORT void record_component_name(
+            char const* name, void const* type_id_address);
+        HPX_EXPORT void verify_component_name(char const* name);
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
@@ -76,6 +88,11 @@ namespace hpx::components {
             using base_type_holder = typename Component::base_type_holder;
 
             char const* name = get_component_name<type_holder>();
+            if constexpr (traits::component_registers_itself_v<type_holder>)
+            {
+                detail::verify_component_name(name);
+            }
+
             bool const enabled = detail::is_component_enabled(name);
 
             component_type type = components::get_component_type<type_holder>();

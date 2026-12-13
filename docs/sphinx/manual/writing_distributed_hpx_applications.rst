@@ -239,10 +239,69 @@ type for them, the same way as global functions::
         hpx::async<&app::some_component::some_member_function>(
             component_id, std::string("42"));
 
-The component itself still has to be registered using
-:c:macro:`HPX_REGISTER_COMPONENT`, only the action macros are not needed. In
-addition to an ``hpx::id_type`` or a distribution policy, the target can also be
-a client of the component.
+The component itself still has to be registered, either using
+:c:macro:`HPX_REGISTER_COMPONENT` or by letting it register itself (see
+:ref:`components_registering_themselves`), only the action macros are not
+needed. In addition to an ``hpx::id_type`` or a distribution policy, the target
+can also be a client of the component.
+
+.. _components_registering_themselves:
+
+Components without registration macros
+--------------------------------------
+
+A component can register itself with the runtime instead of being registered
+using :c:macro:`HPX_REGISTER_COMPONENT`. It opts in by declaring a member type
+alias ``component_registers_itself`` that names the component itself, or by
+specializing the trait ``hpx::traits::component_registers_itself``. Together
+with ``hpx::async<&f>``, such a component needs no macros at all::
+
+    namespace app
+    {
+        struct counter : hpx::components::component_base<counter>
+        {
+            using component_registers_itself = counter;
+
+            int add(int n)
+            {
+                return value += n;
+            }
+
+            int value = 0;
+        };
+    }
+
+    hpx::id_type c = hpx::new_<app::counter>(locality).get();
+    hpx::future<int> f = hpx::async<&app::counter::add>(c, 42);
+
+Every module (the executable or a shared library) that creates the component
+registers it. This needs ``hpx/modules/runtime_components.hpp``, which
+``hpx/include/components.hpp`` includes: creating the component where it isn't
+included fails to compile. Components based on
+``hpx::components::component_base`` and on
+``hpx::components::managed_component_base`` can register themselves.
+
+The name of the component is derived from its type, the same way
+``hpx::async<&f>`` names its actions, so all localities have to run the same
+executable. A component can also name itself with a static data member::
+
+    static constexpr char const* component_name = "app_counter";
+
+If two different component types register themselves under the same name (for
+instance two types with the same name in anonymous namespaces), the runtime
+fails to start with ``hpx::error::duplicate_component_id``.
+
+A few limitations apply:
+
+* A component that is used by more than one module, such as a component that
+  is defined in a shared library and created by the executable as well, has to
+  be exported using ``HPX_COMPONENT_EXPORT``, so that all modules share its
+  type id. On Windows, a component that registers itself can't be used by more
+  than one module (executable or DLL) yet.
+* The component has to be in the executable or in a library that is loaded
+  together with it. A component in a library that is loaded after the runtime
+  has started (using ``dlopen`` or ``LoadLibrary``) is not registered.
+* Components deriving from other components can't register themselves yet.
 
 .. _reflection_based_component_actions:
 
