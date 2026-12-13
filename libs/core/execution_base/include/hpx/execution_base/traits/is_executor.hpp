@@ -59,10 +59,10 @@ namespace hpx::execution::experimental {
 
     // Condition: T meets the syntactic requirements for NonBlockingOneWayExecutor
     //            (supports post)
-    // Note: post() may run the task before it returns. sequenced_executor
-    //       runs it on the calling thread and fork_join_executor waits for
-    //       the region that runs it, so a posted task must not wait for
-    //       something the caller does after post() returns.
+    // Note: post() may run the task before it returns, for example for
+    //       sequenced_executor, fork_join_executor, or a parallel_executor
+    //       with the hpx::launch::sync policy. A posted task must therefore
+    //       not wait for something the caller does after post() returns.
     // Precondition: T is a complete type
     HPX_CXX_CORE_EXPORT template <typename T, typename Enable = void>
     struct is_never_blocking_one_way_executor
