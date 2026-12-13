@@ -47,11 +47,12 @@ namespace hpx::tuning {
         1024.0;
 
     /// The workload the runs are measured under, as long as the given time:
-    /// bursts of 16 tasks of 10 us each (task size medium) on the default
-    /// executor, each after 20 ms of silence, in which the idle workers run
+    /// bursts of 16 tasks of 10 us each (task size medium) on the given
+    /// pool, each after 20 ms of silence, in which the idle workers run
     /// their fast idle rounds and backoff steps. Of the burst workloads
     /// tried, this one made a process fall into the slower state most often.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void run_idle_bursts(
+        threads::thread_pool_base& pool,
         std::chrono::steady_clock::duration length);
 
     /// The runs of fast idle rounds one worker measured in a span of time.
@@ -67,7 +68,8 @@ namespace hpx::tuning {
     /// in fast idle mode runs the workload for warm_up, then for measured,
     /// and each worker's runs in that second span are returned. The pool's
     /// cap of the rounds has to be set (hpx.fast_idle_cap_time, see
-    /// fast_idle_measuring_cap_us); the pool leaves fast idle mode after.
+    /// fast_idle_measuring_cap_us); the pool leaves fast idle mode after,
+    /// also if the measurement throws.
     /// Run from a task of the runtime, as its bursts are tasks.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<worker_fast_idle_runs>
     measure_fast_idle_runs(threads::thread_pool_base& pool,

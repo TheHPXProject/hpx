@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/threading.hpp>
 #include <hpx/modules/threading_base.hpp>
@@ -25,26 +26,41 @@
 
 namespace hpx::tuning {
 
-    void run_idle_bursts(std::chrono::steady_clock::duration const length)
+    void run_idle_bursts(threads::thread_pool_base& pool,
+        std::chrono::steady_clock::duration const length)
     {
         using clock = std::chrono::steady_clock;
         constexpr std::size_t tasks = 16;
+        hpx::execution::parallel_executor const exec(&pool);
         auto const end = clock::now() + length;
         while (clock::now() < end)
         {
             hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
             hpx::latch done(static_cast<std::ptrdiff_t>(tasks));
-            for (std::size_t i = 0; i != tasks; ++i)
+            std::size_t posted = 0;
+            try
             {
-                hpx::post(hpx::threads::with_task_size<
-                    hpx::threads::task_size::medium>([&done] {
-                    auto const busy_until =
-                        clock::now() + std::chrono::microseconds(10);
-                    while (clock::now() < busy_until)
-                    {
-                    }
-                    done.count_down(1);
-                }));
+                for (; posted != tasks; ++posted)
+                {
+                    hpx::post(exec,
+                        hpx::threads::with_task_size<
+                            hpx::threads::task_size::medium>([&done] {
+                            auto const busy_until =
+                                clock::now() + std::chrono::microseconds(10);
+                            while (clock::now() < busy_until)
+                            {
+                            }
+                            done.count_down(1);
+                        }));
+                }
+            }
+            catch (...)
+            {
+                // the tasks posted refer to the latch: count the others
+                // down and wait for these before it goes
+                done.count_down(static_cast<std::ptrdiff_t>(tasks - posted));
+                done.wait();
+                throw;
             }
             done.wait();
         }
@@ -60,13 +76,18 @@ namespace hpx::tuning {
         threads::mask_type const pus = pool.get_used_processing_units();
         scheduler->add_scheduler_mode(
             policies::scheduler_mode::fast_idle_mode, pus);
+        // the pool leaves fast idle mode however this ends
+        auto const leave = hpx::experimental::scope_exit([&]() noexcept {
+            scheduler->remove_scheduler_mode(
+                policies::scheduler_mode::fast_idle_mode, pus);
+        });
 
         std::size_t const workers = pool.get_os_thread_count();
-        run_idle_bursts(warm_up);
+        run_idle_bursts(pool, warm_up);
         std::vector<threads::fast_idle_runs> before(workers);
         for (std::size_t w = 0; w != workers; ++w)
             before[w] = pool.get_fast_idle_runs(w);
-        run_idle_bursts(measured);
+        run_idle_bursts(pool, measured);
 
         std::vector<worker_fast_idle_runs> result;
         result.reserve(workers);
@@ -78,8 +99,6 @@ namespace hpx::tuning {
                 after.time_ns - before[w].time_ns});
         }
 
-        scheduler->remove_scheduler_mode(
-            policies::scheduler_mode::fast_idle_mode, pus);
         return result;
     }
 
