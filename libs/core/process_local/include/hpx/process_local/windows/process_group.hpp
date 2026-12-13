@@ -11,7 +11,14 @@
 #if defined(HPX_WINDOWS)
 #include <hpx/process_local/windows/initializers/initializer_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <mutex>
+#include <vector>
+#endif
+
 #include <windows.h>
+
+#include <hpx/config/warnings_prefix.hpp>
 
 namespace hpx::process::windows {
 
@@ -62,7 +69,17 @@ namespace hpx::process::windows {
         // is ended, and the launch fails (throws)
         void started(PROCESS_INFORMATION& info) const;
 
+        // terminates the job, keeping a handle of each of its processes
+        void stop() const noexcept;
+
         HANDLE job_;
+
+        // The processes of the job when it was terminated. A process leaves
+        // the job's count of active processes before its handles are closed
+        // (and before it is signaled), so the count alone may say that
+        // nothing runs while a process still holds the child's output open.
+        mutable std::mutex mtx_;
+        mutable std::vector<HANDLE> stopped_;
     };
 
     HPX_CXX_CORE_EXPORT inline process_group::start_in_group_ start_in_group(
@@ -71,5 +88,7 @@ namespace hpx::process::windows {
         return process_group::start_in_group_(group);
     }
 }    // namespace hpx::process::windows
+
+#include <hpx/config/warnings_suffix.hpp>
 
 #endif
