@@ -60,6 +60,62 @@ namespace hpx::execution::experimental {
             return share * (size / n) + (share * (size % n)) / n;
         }
 
+        // The domains of the slots of an executor, for the slots of a
+        // region that holds the calling thread's slot (see region_start).
+        // A level is the domain of each slot at one level of the topology
+        // (sockets, NUMA nodes, caches shared by cores); a level whose
+        // domains hold more than one slot but not all of them is kept,
+        // coarsest first. Where the slots of each domain of a level are
+        // next to each other in slot order, the domains a region spans are
+        // counted by the changes of domain between neighbouring slots;
+        // where the slot order comes back to a domain, by the slots whose
+        // domain doesn't occur earlier in the region.
+        HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT slot_domains
+        {
+        public:
+            slot_domains() = default;
+
+            // levels: per level, the domain of each of the n slots
+            void init(
+                std::vector<std::vector<std::size_t>> levels, std::size_t n);
+
+            // The first of the count slots of a region that holds the slot
+            // caller: of the starts whose regions hold it and don't wrap
+            // around, one whose region spans the fewest domains, level by
+            // level from the coarsest. Without levels, the block of
+            // bit_ceil(count) slots that holds the caller's slot.
+            std::size_t region_start(
+                std::size_t caller, std::size_t count) const noexcept;
+
+            // the domains the count slots from start span at the given
+            // level (as kept by init, coarsest first)
+            std::size_t domains(std::size_t level, std::size_t start,
+                std::size_t count) const noexcept;
+
+            std::size_t num_levels() const noexcept
+            {
+                return num_levels_;
+            }
+
+        private:
+            std::size_t n_ = 0;
+            std::size_t num_levels_ = 0;
+            // per level: whether its domains are next to each other in slot
+            // order
+            std::vector<char> contiguous_;
+            // per level and slot: for a contiguous level, the changes of
+            // domain from slot 0 up to the slot; else the last slot before
+            // it of the same domain, no_previous if none
+            std::vector<std::uint32_t> per_slot_;
+            // for each slot, the first slot at or after it where the domain
+            // of any level changes (n + 2 entries, n for none, the last one
+            // past all slots)
+            std::vector<std::uint32_t> next_boundary_;
+
+            static constexpr std::uint32_t no_previous =
+                static_cast<std::uint32_t>(-1);
+        };
+
         // The state shared by all copies of an executor and by its worker
         // threads: the PU mask, if one was given, and the worker threads. It
         // is created by the constructor that takes a PU mask, or on first
@@ -392,31 +448,19 @@ namespace hpx::execution::experimental {
             // the pool), or no_slot if its PU is not in the PU mask
             std::vector<std::uint32_t> worker_slots_;
 
-            // The domains of the slots, for the slots of a region that
-            // holds the calling thread's slot (see region_start): for each
-            // level of the topology whose domains hold more than one slot
-            // but not all of them and whose slots are next to each other in
-            // slot order (sockets, NUMA nodes, caches shared by cores),
-            // coarsest first, the number of changes of the domain
-            // from slot 0 up to each slot (num_threads_ per level); and for
-            // each slot, the first slot at or after it where the domain of
-            // any level changes (num_threads_ + 2 entries, num_threads_ for
-            // none, the last one past all slots).
-            std::size_t num_levels_ = 0;
-            std::vector<std::uint32_t> domain_changes_;
-            std::vector<std::uint32_t> next_boundary_;
+            // The domains of the slots (sockets, NUMA nodes, caches shared
+            // by cores), for the slots of a region that holds the calling
+            // thread's slot (see slot_domains::region_start).
+            slot_domains domains_;
 
-            // fills the above from the PUs of the slots
+            // fills domains_ from the PUs of the slots
             void init_domains(std::vector<std::size_t> const& slot_pus);
 
-            // The first of the count slots of a region that holds the slot
-            // caller: of the starts whose regions hold it and don't wrap
-            // around, the one whose region spans the fewest domains, level
-            // by level from the coarsest (the smallest start of those that
-            // are equal). Without domains, the block of bit_ceil(count)
-            // slots that holds the caller's slot.
-            std::size_t region_start(
-                std::size_t caller, std::size_t count) const noexcept;
+            std::size_t region_start(std::size_t const caller,
+                std::size_t const count) const noexcept
+            {
+                return domains_.region_start(caller, count);
+            }
 
             // the given PU mask, or all PUs of the pool once the worker
             // threads were created

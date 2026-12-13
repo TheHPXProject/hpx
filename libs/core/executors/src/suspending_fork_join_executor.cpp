@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <exception>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -678,44 +679,18 @@ namespace hpx::execution::experimental::detail {
         auto const& topo = hpx::threads::get_topology();
         std::size_t const n = slot_pus.size();
 
-        // the domain of each slot, per level, with the number of domains
-        std::vector<std::pair<std::size_t, std::vector<std::size_t>>> levels;
-        auto const add = [&](std::vector<std::size_t>&& ids) {
-            std::vector<std::size_t> distinct = ids;
-            std::sort(distinct.begin(), distinct.end());
-            std::size_t const domains = static_cast<std::size_t>(
-                std::unique(distinct.begin(), distinct.end()) -
-                distinct.begin());
-            // region_start counts the domains a region spans by the changes
-            // of domain between neighbouring slots, which is right only if
-            // the slots of each domain are next to each other in slot
-            // order; the pool's order need not be, so a level whose domains
-            // are not is left out
-            std::size_t runs = n != 0 ? 1 : 0;
-            for (std::size_t slot = 1; slot < n; ++slot)
-            {
-                if (ids[slot] != ids[slot - 1])
-                {
-                    ++runs;
-                }
-            }
-            if (domains > 1 && domains < n && runs == domains)
-            {
-                levels.emplace_back(domains, HPX_MOVE(ids));
-            }
-        };
-
+        std::vector<std::vector<std::size_t>> levels;
         std::vector<std::size_t> ids(n);
         for (std::size_t slot = 0; slot != n; ++slot)
         {
             ids[slot] = topo.get_socket_number(slot_pus[slot]);
         }
-        add(std::vector<std::size_t>(ids));
+        levels.push_back(ids);
         for (std::size_t slot = 0; slot != n; ++slot)
         {
             ids[slot] = topo.get_numa_node_number(slot_pus[slot]);
         }
-        add(std::vector<std::size_t>(ids));
+        levels.push_back(ids);
         for (int level = hpx::threads::topology::max_cache_level; level >= 2;
             --level)
         {
@@ -728,15 +703,37 @@ namespace hpx::execution::experimental::detail {
                     cache :
                     hpx::threads::topology::no_cache - 1 - slot;
             }
-            add(std::vector<std::size_t>(ids));
+            levels.push_back(ids);
         }
+        domains_.init(HPX_MOVE(levels), n);
+    }
 
-        // coarsest first
-        std::stable_sort(levels.begin(), levels.end(),
+    void slot_domains::init(
+        std::vector<std::vector<std::size_t>> levels, std::size_t const n)
+    {
+        n_ = n;
+
+        // the levels with more than one domain but fewer than the slots,
+        // with their number of domains, coarsest first
+        std::vector<std::pair<std::size_t, std::vector<std::size_t>>> kept;
+        for (std::vector<std::size_t>& ids : levels)
+        {
+            std::vector<std::size_t> distinct = ids;
+            std::sort(distinct.begin(), distinct.end());
+            std::size_t const domains = static_cast<std::size_t>(
+                std::unique(distinct.begin(), distinct.end()) -
+                distinct.begin());
+            if (domains > 1 && domains < n)
+            {
+                kept.emplace_back(domains, HPX_MOVE(ids));
+            }
+        }
+        std::stable_sort(kept.begin(), kept.end(),
             [](auto const& a, auto const& b) { return a.first < b.first; });
 
-        num_levels_ = levels.size();
-        domain_changes_.assign(num_levels_ * n, 0);
+        num_levels_ = kept.size();
+        contiguous_.assign(num_levels_, 0);
+        per_slot_.assign(num_levels_ * n, 0);
         next_boundary_.assign(n + 2, static_cast<std::uint32_t>(n));
         next_boundary_[n + 1] = static_cast<std::uint32_t>(n + 1);
         std::vector<bool> boundary(n, false);
@@ -746,15 +743,40 @@ namespace hpx::execution::experimental::detail {
         }
         for (std::size_t l = 0; l != num_levels_; ++l)
         {
-            std::vector<std::size_t> const& id = levels[l].second;
-            std::uint32_t* const changes = &domain_changes_[l * n];
-            for (std::size_t slot = 1; slot != n; ++slot)
+            auto const& [domains, id] = kept[l];
+            std::uint32_t* const slots = &per_slot_[l * n];
+
+            // its domains are next to each other in slot order if the
+            // domain changes once less often than there are domains
+            std::size_t runs = n != 0 ? 1 : 0;
+            for (std::size_t slot = 1; slot < n; ++slot)
             {
-                bool const change = id[slot] != id[slot - 1];
-                changes[slot] = changes[slot - 1] + (change ? 1 : 0);
-                if (change)
+                if (id[slot] != id[slot - 1])
                 {
+                    ++runs;
+                    // a region that starts or ends here may span fewer
+                    // domains (see region_start), on any level
                     boundary[slot] = true;
+                }
+            }
+            contiguous_[l] = runs == domains ? 1 : 0;
+
+            if (contiguous_[l])
+            {
+                for (std::size_t slot = 1; slot < n; ++slot)
+                {
+                    slots[slot] =
+                        slots[slot - 1] + (id[slot] != id[slot - 1] ? 1 : 0);
+                }
+            }
+            else
+            {
+                std::map<std::size_t, std::uint32_t> last;
+                for (std::size_t slot = 0; slot != n; ++slot)
+                {
+                    auto const it = last.find(id[slot]);
+                    slots[slot] = it != last.end() ? it->second : no_previous;
+                    last[id[slot]] = static_cast<std::uint32_t>(slot);
                 }
             }
         }
@@ -766,10 +788,41 @@ namespace hpx::execution::experimental::detail {
         }
     }
 
-    std::size_t suspending_fork_join_shared_data::region_start(
+    std::size_t slot_domains::domains(std::size_t const level,
+        std::size_t const start, std::size_t const count) const noexcept
+    {
+        if (count == 0)
+        {
+            return 0;
+        }
+        std::uint32_t const* const slots = &per_slot_[level * n_];
+        if (contiguous_[level])
+        {
+            return 1 + slots[start + count - 1] - slots[start];
+        }
+
+        // the slots whose domain doesn't occur earlier in the region
+        std::size_t result = 0;
+        for (std::size_t slot = start; slot != start + count; ++slot)
+        {
+            if (slots[slot] == no_previous || slots[slot] < start)
+            {
+                ++result;
+            }
+        }
+        return result;
+    }
+
+    // The domains a region spans don't grow, on any level, if its start
+    // moves one slot down where no level's domain changes at its start, or
+    // one slot up where none changes after its end: the slot it takes in
+    // is of a domain it already spans. So the fewest are spanned by a
+    // region that starts or ends at a change of domain of some level, or by
+    // one of the extremes.
+    std::size_t slot_domains::region_start(
         std::size_t const caller, std::size_t const count) const noexcept
     {
-        std::size_t const n = num_threads_;
+        std::size_t const n = n_;
         if (count == 0 || count >= n)
         {
             return 0;
@@ -788,9 +841,8 @@ namespace hpx::execution::experimental::detail {
         auto const fewer = [&](std::size_t const a, std::size_t const b) {
             for (std::size_t l = 0; l != num_levels_; ++l)
             {
-                std::uint32_t const* const changes = &domain_changes_[l * n];
-                std::uint32_t const da = changes[a + count - 1] - changes[a];
-                std::uint32_t const db = changes[b + count - 1] - changes[b];
+                std::size_t const da = domains(l, a, count);
+                std::size_t const db = domains(l, b, count);
                 if (da != db)
                 {
                     return da < db;
@@ -799,8 +851,6 @@ namespace hpx::execution::experimental::detail {
             return false;
         };
 
-        // The fewest domains are spanned by a region that starts or ends at
-        // a domain boundary, or by one of the extremes.
         std::size_t best = lo;
         auto const consider = [&](std::size_t const start) {
             if (fewer(start, best))
