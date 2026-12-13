@@ -312,6 +312,7 @@ if(HPX_WITH_CXX_MODULES AND (CMAKE_CXX_COMPILER_ID STREQUAL "Clang"))
       foreach_sender
       lexicographical_compare_sender
       max_element_sender
+      merge_sender
       min_element_sender
       move_sender
       partial_sort_sender
