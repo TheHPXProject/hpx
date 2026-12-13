@@ -1144,6 +1144,28 @@ namespace hpx::performance_counters {
                 &locality_counter_discoverer, ""},
 #endif
 #endif
+#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
+            {"/threads/count/stack-allocations",
+                counter_type::monotonically_increasing,
+                "returns the number of HPX-thread objects with their own stack "
+                "that the referenced worker-thread's queues created because "
+                "no cached one could be reused",
+                HPX_PERFORMANCE_COUNTER_V1,
+                hpx::bind_front(&detail::locality_pool_thread_counter_creator,
+                    &tm, &threads::threadmanager::get_num_stack_allocations,
+                    &threads::thread_pool_base::get_num_stack_allocations),
+                &locality_pool_thread_counter_discoverer, ""},
+            {"/threads/count/stack-cache-overflows",
+                counter_type::monotonically_increasing,
+                "returns the number of terminated HPX-thread objects with "
+                "their own stack that the referenced worker-thread's queues "
+                "freed because their cache for that stack size was full",
+                HPX_PERFORMANCE_COUNTER_V1,
+                hpx::bind_front(&detail::locality_pool_thread_counter_creator,
+                    &tm, &threads::threadmanager::get_num_stack_cache_overflows,
+                    &threads::thread_pool_base::get_num_stack_cache_overflows),
+                &locality_pool_thread_counter_discoverer, ""},
+#endif
 #ifdef HPX_HAVE_THREAD_STEALING_COUNTS
             {"/threads/count/pending-misses",
                 counter_type::monotonically_increasing,
