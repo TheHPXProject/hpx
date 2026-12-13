@@ -121,7 +121,7 @@ std::vector<T> make_values(std::size_t size, unsigned seed)
         using limits = std::numeric_limits<T>;
         T const specials[] = {T(-0.0), T(0.0), limits::quiet_NaN(),
             limits::infinity(), -limits::infinity(), limits::denorm_min(),
-            -limits::denorm_min(), limits::min(), limits::max(),
+            -limits::denorm_min(), (limits::min) (), (limits::max) (),
             limits::lowest(), limits::epsilon()};
         std::uniform_int_distribution<int> pick(0, 15);
         std::uniform_real_distribution<T> real(T(-1000), T(1000));
@@ -137,9 +137,9 @@ std::vector<T> make_values(std::size_t size, unsigned seed)
         // overflow)
         constexpr bool halve = std::is_signed_v<T> && sizeof(T) >= sizeof(int);
         std::uniform_int_distribution<std::int64_t> dist(
-            static_cast<std::int64_t>(std::numeric_limits<T>::min()) /
+            static_cast<std::int64_t>((std::numeric_limits<T>::min)()) /
                 (halve ? 2 : 1),
-            static_cast<std::int64_t>(std::numeric_limits<T>::max()) /
+            static_cast<std::int64_t>((std::numeric_limits<T>::max)()) /
                 (halve ? 2 : 1));
         for (auto& e : v)
         {
