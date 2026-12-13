@@ -49,6 +49,7 @@
 #include <cstdint>
 #include <iostream>
 #include <string>
+#include <utility>
 
 #if defined(HPX_WINDOWS)
 #include <windows.h>
@@ -200,7 +201,7 @@ namespace {
         if (!cpu_time || process_cpu_time() < 0)
         {
             hpx::util::perftests_report(
-                name, exec, steps, warmup, HPX_MOVE(step));
+                name, exec, steps, warmup, std::move(step));
             return;
         }
 
