@@ -1,4 +1,5 @@
 //  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026 Divyanshi Talreja
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -14,6 +15,7 @@
 #include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/threading.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/topology.hpp>
 
@@ -1477,7 +1479,8 @@ namespace hpx::execution::experimental::detail {
         return revoked;
     }
 
-    void suspending_fork_join_shared_data::wait_for_workers(region& r) noexcept
+    void suspending_fork_join_shared_data::wait_for_workers(
+        region& r, bool& wait_for_notifier)
     {
         // spin first, giving way to other work
         if (spin_rounds_ != 0)
@@ -1509,6 +1512,7 @@ namespace hpx::execution::experimental::detail {
                 // done before this was parked: nobody wakes it
                 return;
             }
+            wait_for_notifier = true;
             while (!r.caller_notified)
             {
                 // The worker threads use data on the stack of this thread, so
@@ -1524,7 +1528,7 @@ namespace hpx::execution::experimental::detail {
         // caller_cv, for a short time
         if (!r.caller_released.load(std::memory_order_acquire))
         {
-            wait_to_completion(
+            hpx::util::yield_while(
                 [&] {
                     return !r.caller_released.load(std::memory_order_acquire);
                 },
@@ -1851,6 +1855,7 @@ namespace hpx::execution::experimental::detail {
             }
         }
 
+        std::exception_ptr wait_error;
         if (workers != 0)
         {
             // A calling thread that takes no share is bound while it waits:
@@ -1862,7 +1867,34 @@ namespace hpx::execution::experimental::detail {
             {
                 caller_priority.emplace(threads::thread_priority::bound);
             }
-            wait_for_workers(r);
+            bool wait_for_notifier = false;
+            hpx::detail::try_catch_exception_ptr(
+                [&] { wait_for_workers(r, wait_for_notifier); },
+                [&](std::exception_ptr error) {
+                    wait_error = HPX_MOVE(error);
+                    hpx::this_thread::disable_interruption disable;
+
+                    // An aborted condition-variable wait can miss its one
+                    // notification. Observe the atomic completion instead;
+                    // the region and its slots must remain alive until all
+                    // worker and notifier accesses have finished.
+                    wait_to_completion(
+                        [&] {
+                            return (r.remaining.load(
+                                        std::memory_order_acquire) &
+                                       region::count_mask) != 0;
+                        },
+                        "suspending_fork_join_executor::wait_for_workers");
+                    if (wait_for_notifier)
+                    {
+                        wait_to_completion(
+                            [&] {
+                                return !r.caller_released.load(
+                                    std::memory_order_acquire);
+                            },
+                            "suspending_fork_join_executor::wait_for_workers");
+                    }
+                });
         }
 
         // Once the region is done, no worker thread uses it anymore: all of
@@ -1870,6 +1902,11 @@ namespace hpx::execution::experimental::detail {
         // shares take items from the queues of the other slots until the
         // region is done.
         release(r);
+
+        if (wait_error)
+        {
+            std::rethrow_exception(wait_error);
+        }
 
         if (r.exception)
         {

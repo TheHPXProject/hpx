@@ -651,7 +651,7 @@ namespace hpx::execution::experimental {
             void fill_queue(region const& r, std::size_t share) noexcept;
             std::size_t revoke_children(
                 region const& r, std::size_t first) noexcept;
-            void wait_for_workers(region& r) noexcept;
+            void wait_for_workers(region& r, bool& wait_for_notifier);
 
             void init_threads(char const* annotation);
 
