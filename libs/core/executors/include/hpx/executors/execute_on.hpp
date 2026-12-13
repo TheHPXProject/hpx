@@ -88,6 +88,21 @@ namespace hpx::execution::experimental {
 
         policy_type policy;
 
+        // The operations of this scheduler complete on it, as those of the
+        // scheduler it wraps do. The forwarding queries below hide the
+        // scheduler's own query, and they aren't noexcept.
+        [[nodiscard]] scheduler_and_policy query(
+            hpx::execution::experimental::get_completion_scheduler_t<
+                hpx::execution::experimental::set_value_t>) const noexcept
+            requires requires(base_scheduler_type const& sched) {
+                sched.query(
+                    hpx::execution::experimental::get_completion_scheduler_t<
+                        hpx::execution::experimental::set_value_t>{});
+            }
+        {
+            return *this;
+        }
+
         template <typename Tag, typename Property>
             requires(
                 hpx::execution::experimental::is_scheduling_property_v<Tag>)
