@@ -1310,9 +1310,9 @@ defaults compiled into |hpx|.
      * The value of these properties is a table of the number of cores a
        loop gets on one executor by its work, the run time of the loop on
        one core: ``<work in us>:<cores>`` breakpoints separated by commas,
-       in strictly increasing work. A loop gets the cores of the last
-       breakpoint at or below its work, one core below the first, at most
-       as many as the executor has. For instance, ``2:2,8:4,32:16`` runs a
+       in strictly increasing work, taken in whole picoseconds. A loop gets
+       the cores of the last breakpoint at or below its work, one core below
+       the first, at most as many as the executor has. For instance, ``2:2,8:4,32:16`` runs a
        loop of less than 2 us on one core, one of 2 to 8 us on two cores,
        one of 8 to 32 us on four and longer ones on 16. The table replaces
        the number of cores computed from the costs above; it is looked up

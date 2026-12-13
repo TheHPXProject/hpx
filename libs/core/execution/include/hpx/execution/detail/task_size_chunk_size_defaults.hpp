@@ -201,7 +201,9 @@ namespace hpx::execution::experimental::detail {
     // The table of the given text: "<work in us>:<cores>" breakpoints
     // separated by commas, in strictly increasing work, each work from 0 to
     // 1e6 us and each number of cores above 0, surrounding blanks ignored.
-    // Empty if the text is not such a table.
+    // The work is taken in whole picoseconds, the unit of a loop's work, so
+    // two breakpoints less than a picosecond apart are not increasing. Empty
+    // if the text is not such a table.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<cores_by_work_entry>
     parse_cores_by_work(std::string_view text);
 
