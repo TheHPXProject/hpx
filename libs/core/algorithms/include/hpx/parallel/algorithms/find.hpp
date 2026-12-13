@@ -1076,9 +1076,7 @@ namespace hpx::parallel {
                 // an iteration has the size of the comparison of an element
                 // with the value
                 auto const size =
-                    // 1.5 times the run time of the bytes of a builtin
-                    // operation on builtin elements (measured)
-                    task_size_of_iteration_with<void, std::ratio<3, 2>,
+                    task_size_of_iteration_with<void, iteration_factors::find,
                         task_size_argument_t<Iter, Proj>, T const&>(
                         hpx::parallel::detail::equal_to{}, first);
                 auto f1 = [val, proj = HPX_FORWARD(Proj, proj), tok](Iter it,
@@ -1920,9 +1918,7 @@ namespace hpx::parallel::detail {
             // an iteration has the size of the comparison of an element with
             // the value
             auto const size =
-                // 1.5 times the run time of the bytes of a builtin
-                // operation on builtin elements (measured)
-                task_size_of_iteration_with<void, std::ratio<3, 2>,
+                task_size_of_iteration_with<void, iteration_factors::find,
                     task_size_argument_t<Iter, Proj>, T const&>(
                     hpx::parallel::detail::equal_to{}, first);
             auto f1 = [val, proj = HPX_FORWARD(Proj, proj), tok](Iter it,

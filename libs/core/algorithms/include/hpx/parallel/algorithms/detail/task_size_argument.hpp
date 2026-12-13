@@ -11,6 +11,7 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
 
 #include <cstddef>
@@ -168,8 +169,8 @@ namespace hpx::parallel::detail {
     [[nodiscard]] hpx::threads::task_size_and_time
     task_size_of_iteration_writing(F const& f, Iters const&... its) noexcept
     {
-        return task_size_of_iteration_with<OutIter, std::ratio<1>, Args...>(
-            f, its...);
+        return task_size_of_iteration_with<OutIter,
+            iteration_factors::memory_bound, Args...>(f, its...);
     }
 
     // The size of an iteration that reads an element of first, calls f with

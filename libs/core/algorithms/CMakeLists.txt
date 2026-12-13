@@ -85,6 +85,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/is_heap.hpp
     hpx/parallel/algorithms/is_partitioned.hpp
     hpx/parallel/algorithms/is_sorted.hpp
+    hpx/parallel/algorithms/iteration_factors.hpp
     hpx/parallel/algorithms/lexicographical_compare.hpp
     hpx/parallel/algorithms/make_heap.hpp
     hpx/parallel/algorithms/merge.hpp

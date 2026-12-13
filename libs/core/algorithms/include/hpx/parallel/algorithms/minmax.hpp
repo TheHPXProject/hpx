@@ -814,13 +814,10 @@ namespace hpx::parallel {
                 }
 
                 // an iteration has the size of the comparison of two
-                // elements, a builtin comparison on builtin elements 8 times
-                // the run time of the element it reads: the comparison of two
-                // elements with each other decides which one is compared with
-                // the minimum and which one with the maximum, a branch that
-                // mispredicts on unordered data
+                // elements (see iteration_factors::minmax_element)
                 auto const size = task_size_of_iteration_with<void,
-                    std::ratio<8>, task_size_argument_t<FwdIter, Proj>,
+                    iteration_factors::minmax_element,
+                    task_size_argument_t<FwdIter, Proj>,
                     task_size_argument_t<FwdIter, Proj>>(f, first);
                 auto f1 = [f, proj](FwdIter it, std::size_t part_count)
                     -> minmax_element_result<FwdIter> {

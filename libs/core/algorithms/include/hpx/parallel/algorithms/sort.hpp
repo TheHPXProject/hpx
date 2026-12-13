@@ -704,13 +704,11 @@ namespace hpx::parallel {
                 inline constexpr std::size_t skew_max_run = 8;
 
                 // A step of the sample sort with a builtin comparison of
-                // builtin keys (classifying an element or partitioning a
-                // leaf) takes about this many times the run time of the
-                // bytes of the element it reads and writes (a radix pass:
-                // see radix_pass_factor). Measured on one core with
-                // libs/core/algorithms/tests/performance/benchmark_sort.cpp
-                // for uniformly distributed keys.
-                using comparison_step_factor = std::ratio<4>;
+                // builtin keys takes about this many times the run time of
+                // the bytes of the element it reads and writes (see
+                // iteration_factors::sort_comparison_step).
+                using comparison_step_factor =
+                    iteration_factors::sort_comparison_step;
 
                 // The run time of sorting one of n elements of type T on one
                 // core, from which the executor chooses the number of cores

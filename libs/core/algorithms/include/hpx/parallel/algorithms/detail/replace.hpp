@@ -391,13 +391,12 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // The size of an element in the parallel replace and replace_copy: that
-    // of its comparison with the old value, 1.5 times the run time of the
-    // bytes of a builtin operation on builtin elements (measured).
+    // of its comparison with the old value (see iteration_factors::replace).
     HPX_CXX_CORE_EXPORT template <typename InIter, typename Proj, typename T>
     [[nodiscard]] hpx::threads::task_size_and_time replace_task_size(
         InIter const& first) noexcept
     {
-        return task_size_of_iteration_with<void, std::ratio<3, 2>,
+        return task_size_of_iteration_with<void, iteration_factors::replace,
             task_size_argument_t<InIter, Proj>, T const&>(
             hpx::parallel::detail::equal_to{}, first);
     }
@@ -416,7 +415,7 @@ namespace hpx::parallel::detail {
         [[nodiscard]] static hpx::threads::task_size_and_time call(
             Iteration const& f, InIter const& first) noexcept
         {
-            return task_size_of_iteration_with<void, std::ratio<3, 2>,
+            return task_size_of_iteration_with<void, iteration_factors::replace,
                 task_size_argument_t<InIter,
                     typename Iteration::projection_type>>(f.f_, first);
         }
