@@ -6,6 +6,7 @@
 
 set(tests
     chunk_costs
+    fast_idle_runs
     host_fingerprint
     idle_settings
     json
