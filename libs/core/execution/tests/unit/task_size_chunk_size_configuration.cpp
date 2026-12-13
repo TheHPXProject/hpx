@@ -833,8 +833,9 @@ int main(int argc, char* argv[])
             "hpx.task_size_chunk_size.parallel.cores_by_work_us!=2:2,8:4",
             "hpx.task_size_chunk_size.parallel.1000.cores_by_work_us!=1:3",
             "hpx.task_size_chunk_size.fork_join.cores_by_work_us!=0.5:1,3:2",
-            "hpx.task_size_chunk_size.suspending_fork_join.cores_by_work_us!="
-            "8:4,2:2"};
+            std::string("hpx.task_size_chunk_size.suspending_fork_join."
+                        "cores_by_work_us!=") +
+                "8:4,2:2"};
 
         HPX_TEST_EQ_MSG(
             hpx::local::init(hpx_main_cores_by_work, argc, argv, init_args), 0,
