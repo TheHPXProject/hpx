@@ -42,6 +42,19 @@ namespace hpx::experimental::iteration_factors {
     // predicts well: the loop takes half as long again as its bytes.
     HPX_CXX_CORE_EXPORT using find = std::ratio<3, 2>;
 
+    // 3/2: adjacent_find compares each element with the next one and stops
+    // at the first pair that matches. As for find, the branch is not taken
+    // until the match and predicts well: the loop takes half as long again
+    // as its bytes.
+    HPX_CXX_CORE_EXPORT using adjacent_find = std::ratio<3, 2>;
+
+    // 3: is_heap (is_heap_until) compares each element with its parent. The
+    // parent is at half the element's position, so the loop reads two
+    // streams, one at half the speed of the other, and the comparison of
+    // each element waits for the load of its parent: the loop takes three
+    // times as long as its bytes.
+    HPX_CXX_CORE_EXPORT using is_heap = std::ratio<3>;
+
     // 3/2: replace (replace_if, replace_copy, replace_copy_if) compares each
     // element with the old value and writes the new one where it matches. The
     // write does not wait on a branch: the loop takes half as long again as

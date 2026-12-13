@@ -204,10 +204,63 @@ void test_parts_iteration_factor()
     HPX_TEST_EQ(without_parts.factor, 3.0f);
 }
 
+#if defined(HPX_HAVE_DATAPAR)
+// The factors adjacent_find and is_heap give their parts: the kernel's where
+// the kernel applies (contiguous builtin elements and the default
+// comparison), else none, so that the algorithm's own factor is taken (a
+// lambda, which no kernel knows).
+void test_kernel_factors()
+{
+    namespace detail = hpx::parallel::detail;
+    namespace factors = hpx::experimental::iteration_factors;
+    using kind =
+        detail::policy_kind_t<std::decay_t<decltype(hpx::execution::par)>>;
+    using iterator = std::vector<double>::iterator;
+    using zip_iterator = hpx::util::zip_iterator<iterator, iterator>;
+    auto const lambda = [](double x, double y) { return x == y; };
+    using lambda_type = decltype(lambda);
+
+    using adjacent_find_parts = detail::parts_iteration_factor<
+        detail::sequential_adjacent_find_t<kind>, zip_iterator,
+        hpx::parallel::util::invoke_projected<detail::equal_to, hpx::identity>>;
+    using adjacent_find_lambda_parts =
+        detail::parts_iteration_factor<detail::sequential_adjacent_find_t<kind>,
+            zip_iterator,
+            hpx::parallel::util::invoke_projected<lambda_type, hpx::identity>>;
+    using is_heap_parts =
+        detail::parts_iteration_factor<detail::sequential_is_heap_until_t<kind>,
+            iterator, detail::less, hpx::identity>;
+    using is_heap_lambda_parts =
+        detail::parts_iteration_factor<detail::sequential_is_heap_until_t<kind>,
+            iterator, lambda_type, hpx::identity>;
+
+#if defined(HPX_HAVE_DATAPAR_EVE)
+    // EVE has the kernels for doubles on every target it supports
+    HPX_TEST(has_parts_factor<adjacent_find_parts>);
+    HPX_TEST(has_parts_factor<is_heap_parts>);
+#endif
+    if constexpr (has_parts_factor<adjacent_find_parts>)
+    {
+        HPX_TEST((std::is_same_v<typename adjacent_find_parts::factor,
+            factors::adjacent_find_kernel>) );
+    }
+    if constexpr (has_parts_factor<is_heap_parts>)
+    {
+        HPX_TEST((std::is_same_v<typename is_heap_parts::factor,
+            factors::is_heap_kernel>) );
+    }
+    HPX_TEST(!has_parts_factor<adjacent_find_lambda_parts>);
+    HPX_TEST(!has_parts_factor<is_heap_lambda_parts>);
+}
+#endif
+
 int hpx_main()
 {
     test_multi_call_sizes();
     test_parts_iteration_factor();
+#if defined(HPX_HAVE_DATAPAR)
+    test_kernel_factors();
+#endif
     return hpx::local::finalize();
 }
 

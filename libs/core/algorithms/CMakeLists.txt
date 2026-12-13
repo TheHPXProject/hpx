@@ -266,6 +266,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/is_heap.hpp
       hpx/parallel/datapar/is_partitioned.hpp
       hpx/parallel/datapar/is_sorted.hpp
+      hpx/parallel/datapar/iteration_factors.hpp
       hpx/parallel/datapar/iterator_helpers.hpp
       hpx/parallel/datapar/known_operations.hpp
       hpx/parallel/datapar/lexicographical_compare.hpp

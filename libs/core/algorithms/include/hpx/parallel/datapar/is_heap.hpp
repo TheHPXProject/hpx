@@ -17,6 +17,8 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/is_heap.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
+#include <hpx/parallel/datapar/iteration_factors.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/cancellation_token.hpp>
@@ -180,6 +182,19 @@ namespace hpx::parallel::detail {
             if (pos != part_size)
                 tok.cancel(base_idx + pos);
         }
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Where the parts take the kernel, an iteration has the kernel's factor
+    // (iteration_factors::is_heap_kernel) instead of that of the
+    // element-wise loop (iteration_factors::is_heap; see
+    // parts_iteration_factor); for is_heap and is_heap_until.
+    template <typename ExPolicy, typename Iter, typename Comp, typename Proj>
+        requires(datapar_is_heap_applies<ExPolicy, Iter, Comp, Proj>())
+    struct parts_iteration_factor<sequential_is_heap_until_t<ExPolicy>, Iter,
+        Comp, Proj>
+    {
+        using factor = iteration_factors::is_heap_kernel;
     };
 
     ///////////////////////////////////////////////////////////////////////////

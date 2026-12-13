@@ -16,9 +16,9 @@
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/find.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
-#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/datapar/equal.hpp>
 #include <hpx/parallel/datapar/handle_local_exceptions.hpp>
+#include <hpx/parallel/datapar/iteration_factors.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/datapar/loop.hpp>
@@ -147,16 +147,14 @@ namespace hpx::parallel::detail {
         }
     }
 
-    // The kernel compares a pack with the value and tests the mask: an
-    // iteration takes the time of its bytes (iteration_factors::memory_bound),
-    // where the element-wise loop has iteration_factors::find (see
-    // parts_iteration_factor), under the condition under which the parts
-    // take it.
+    // Where the parts take the kernel, an iteration has the kernel's factor
+    // (iteration_factors::find_kernel) instead of that of the element-wise
+    // loop (iteration_factors::find; see parts_iteration_factor).
     template <typename ExPolicy, typename Iter, typename T, typename Proj>
         requires(datapar_find_applies<ExPolicy, Iter, T, Proj>())
     struct parts_iteration_factor<sequential_find_t<ExPolicy>, Iter, T, Proj>
     {
-        using factor = iteration_factors::memory_bound;
+        using factor = iteration_factors::find_kernel;
     };
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,

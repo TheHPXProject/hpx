@@ -16,7 +16,7 @@
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/detail/unique.hpp>
-#include <hpx/parallel/algorithms/iteration_factors.hpp>
+#include <hpx/parallel/datapar/iteration_factors.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/datapar/loop.hpp>
@@ -491,19 +491,16 @@ namespace hpx::parallel::detail {
         }
     }
 
-    // The kernel compares a pack with the pack one element before it and
-    // compresses the kept lanes into the output, 7.5 to 10 times faster than
-    // the element-wise loop: an iteration takes the time of its bytes
-    // (iteration_factors::memory_bound), where the element-wise loop has
-    // iteration_factors::unique (see parts_iteration_factor), under the
-    // condition under which the parts take it; for unique and for the parts
-    // of unique_copy.
+    // Where the parts take the kernel, an iteration has the kernel's factor
+    // (iteration_factors::unique_kernel) instead of that of the element-wise
+    // loop (iteration_factors::unique; see parts_iteration_factor); for
+    // unique and for the parts of unique_copy.
     template <typename ExPolicy, typename InIter, typename Pred, typename Proj>
         requires(datapar_unique_applies<ExPolicy, InIter, Pred, Proj>())
     struct parts_iteration_factor<sequential_unique_t<ExPolicy>, InIter, Pred,
         Proj>
     {
-        using factor = iteration_factors::memory_bound;
+        using factor = iteration_factors::unique_kernel;
     };
 
     template <typename ExPolicy, typename InIter, typename Pred, typename Proj>
@@ -511,7 +508,7 @@ namespace hpx::parallel::detail {
     struct parts_iteration_factor<sequential_unique_copy_t<ExPolicy>, InIter,
         Pred, Proj>
     {
-        using factor = iteration_factors::memory_bound;
+        using factor = iteration_factors::unique_kernel;
     };
 
     // The parts of the parallel unique_copy (see sequential_unique_copy_t):
