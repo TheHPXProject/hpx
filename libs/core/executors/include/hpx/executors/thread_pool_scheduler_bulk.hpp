@@ -195,17 +195,21 @@ namespace hpx::execution::experimental::detail {
     }
 
     HPX_CXX_CORE_EXPORT inline hpx::threads::mask_type limit_mask(
-        hpx::threads::mask_cref_type orgmask, std::size_t num_threads)
+        hpx::threads::mask_cref_type orgmask, std::size_t first_thread,
+        std::size_t num_threads, std::size_t num_pus)
     {
+        auto const& rp = hpx::resource::get_partitioner();
         std::size_t const num_cores = hpx::threads::hardware_concurrency();
 
         auto mask = hpx::threads::mask_type();
         hpx::threads::resize(mask, num_cores);
-        for (std::size_t i = 0, j = 0; i != num_threads && j != num_cores; ++j)
+        for (std::size_t i = 0, pu = 0; i != num_threads && pu != num_pus; ++pu)
         {
-            if (hpx::threads::test(orgmask, j))
+            std::size_t const pu_num = rp.get_pu_num(pu + first_thread);
+            if (hpx::threads::test(orgmask, pu_num) &&
+                !hpx::threads::test(mask, pu_num))
             {
-                hpx::threads::set(mask, j);
+                hpx::threads::set(mask, pu_num);
                 ++i;
             }
         }
@@ -811,14 +815,15 @@ namespace hpx::execution::experimental::detail {
             if constexpr (!OperationState::is_parallel)
             {
                 // Sequential: force single task execution
-                op_state->pu_mask = detail::limit_mask(op_state->pu_mask, 1);
+                op_state->pu_mask = detail::limit_mask(
+                    op_state->pu_mask, op_state->first_thread, 1, num_pus);
             }
             else if (num_chunks <
                 static_cast<std::uint32_t>(op_state->num_worker_threads))
             {
                 op_state->num_worker_threads = num_chunks;
-                op_state->pu_mask =
-                    detail::limit_mask(op_state->pu_mask, num_chunks);
+                op_state->pu_mask = detail::limit_mask(op_state->pu_mask,
+                    op_state->first_thread, num_chunks, num_pus);
             }
 
             op_state->size = size;
@@ -981,15 +986,15 @@ namespace hpx::execution::experimental::detail {
                 std::size_t pu_num = rp.get_pu_num(pu + op_state->first_thread);
 
                 // The queue for the local thread is handled later inline.
-                if (!main_thread_ok && pu == local_worker_thread)
+                if (!main_thread_ok &&
+                    pu + op_state->first_thread == local_worker_thread)
                 {
                     // the initializing thread is expected to participate in
                     // evaluating parallel regions
                     HPX_ASSERT(hpx::threads::test(op_state->pu_mask, pu_num));
                     main_thread_ok = true;
                     local_worker_thread = worker_thread++;
-                    main_pu_num = rp.get_pu_num(
-                        local_worker_thread + op_state->first_thread);
+                    main_pu_num = pu_num;
                     continue;
                 }
 
