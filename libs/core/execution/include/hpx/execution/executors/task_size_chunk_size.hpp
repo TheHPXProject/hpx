@@ -148,7 +148,9 @@ namespace hpx::execution::experimental {
             return hpx::threads::task_size_duration(size);
         }
 
-        // With a cost of a core: one core below where a second one pays,
+        // The cores of the table of the cores by work configured for the
+        // executor, if there is one (see detail::get_cores_by_work). Else,
+        // with a cost of a core: one core below where a second one pays,
         // else the square root of the loop's time on one core over that
         // cost, no more than can be given chunks_per_core chunks of at least
         // min_chunk_time each if those were given to this object. Without
@@ -175,6 +177,22 @@ namespace hpx::execution::experimental {
             // asking the executor for its cores
             auto const costs =
                 hpx::execution::experimental::get_chunking_costs(exec);
+
+            // with a table of the cores by work configured for the
+            // executor: its cores, in place of those computed from the costs
+            if (std::size_t const cores =
+                    detail::get_cores_by_work(costs, work);
+                cores != 0)
+            {
+                if (cores == 1)
+                {
+                    return 1;
+                }
+                return std::clamp(cores, std::size_t(1),
+                    hpx::execution::experimental::processing_units_count(
+                        exec, iteration_duration, count));
+            }
+
             if (work < single_core_work(costs))
             {
                 return 1;
@@ -229,14 +247,17 @@ namespace hpx::execution::experimental {
 
         // Whether processing_units_count returns 1 for a loop of count
         // iterations of the given run time on the executor (see
-        // hpx::execution::experimental::runs_on_one_core): the loop is too
-        // short for a second core with the executor's costs. For an executor
-        // whose costs are configured ones (see has_configured_chunking_costs_v)
-        // that is told without asking it for them, from the smallest costs it
-        // may get: with the smallest cost of a core if it may get one, and
-        // without a cost of a core if it may get none (without a minimal run
-        // time of a chunk and a number of chunks per core of its own, a time
-        // computed with the costs). Other executors are asked for their costs
+        // hpx::execution::experimental::runs_on_one_core): the executor's
+        // table of the cores by work gives the loop one core, or, without a
+        // table, the loop is too short for a second core with the executor's
+        // costs. For an executor whose costs are configured ones (see
+        // has_configured_chunking_costs_v) that is told without asking it for
+        // them, from the smallest costs it may get: with the smallest cost of
+        // a core if it may get one, and without a cost of a core if it may
+        // get none (without a minimal run time of a chunk and a number of
+        // chunks per core of its own, a time computed with the costs), and
+        // below the smallest work from which a table may give it more than
+        // one core. Other executors are asked for their costs
         // (get_chunking_costs, the defaults for an executor that has none of
         // its own).
         template <typename Executor>
@@ -253,6 +274,13 @@ namespace hpx::execution::experimental {
             if constexpr (detail::has_configured_chunking_costs_v<Executor>)
             {
                 auto const bounds = detail::get_chunking_cost_bounds(exec);
+
+                // a table of the cores by work may give it more than one
+                // core
+                if (!(work < bounds.cores_by_work_from))
+                {
+                    return false;
+                }
                 if (min_chunk_time_ < duration::zero() && chunks_per_core_ == 0)
                 {
                     return work < bounds.single_core_work;
@@ -281,9 +309,15 @@ namespace hpx::execution::experimental {
             }
             else
             {
-                // the first test of processing_units_count, and its cap
+                // the first tests of processing_units_count, and its cap
                 auto const costs =
                     hpx::execution::experimental::get_chunking_costs(exec);
+                if (std::size_t const cores =
+                        detail::get_cores_by_work(costs, work);
+                    cores != 0)
+                {
+                    return cores == 1;
+                }
                 return work < single_core_work(costs) ||
                     (has_own_values() &&
                         work < chunked_single_core_work(costs.min_chunk_time));

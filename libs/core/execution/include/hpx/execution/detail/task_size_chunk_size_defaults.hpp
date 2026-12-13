@@ -14,6 +14,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -159,15 +160,24 @@ namespace hpx::execution::experimental::detail {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void
     reset_task_size_chunk_size_defaults() noexcept;
 
+    // A breakpoint of a table of the cores a loop gets by its work (its run
+    // time on one core): from work_ps picoseconds on, the loop gets cores
+    // cores, up to the next breakpoint (see get_cores_by_work).
+    HPX_CXX_CORE_EXPORT struct cores_by_work_entry
+    {
+        double work_ps;
+        std::size_t cores;
+    };
+
     // The values configured for one executor with
     // hpx.task_size_chunk_size.<executor>.min_chunk_time_us, .core_cost_ns,
-    // .start_cost_ns and .continuation_cost_ns (pool_size 0, for every
-    // number of worker threads),
-    // for one number of its worker threads with
-    // hpx.task_size_chunk_size.<executor>.<pool_size>, or for pools of one
-    // composition with hpx.task_size_chunk_size.<executor>.<composition>
-    // (see composition_name; pool_size is then the number of its worker
-    // threads); a negative value is not configured.
+    // .start_cost_ns, .continuation_cost_ns and .cores_by_work_us (pool_size
+    // 0, for every number of worker threads), for one number of its worker
+    // threads with hpx.task_size_chunk_size.<executor>.<pool_size>, or for
+    // pools of one composition with
+    // hpx.task_size_chunk_size.<executor>.<composition> (see
+    // composition_name; pool_size is then the number of its worker threads);
+    // a negative value is not configured.
     HPX_CXX_CORE_EXPORT struct executor_min_chunk_time
     {
         std::string executor;
@@ -182,7 +192,18 @@ namespace hpx::execution::experimental::detail {
 
         std::chrono::nanoseconds continuation_cost =
             std::chrono::nanoseconds(-1);
+
+        // the cores by the loop's work, in increasing work, empty if not
+        // configured
+        std::vector<cores_by_work_entry> cores_by_work = {};
     };
+
+    // The table of the given text: "<work in us>:<cores>" breakpoints
+    // separated by commas, in strictly increasing work, each work from 0 to
+    // 1e6 us and each number of cores above 0, surrounding blanks ignored.
+    // Empty if the text is not such a table.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<cores_by_work_entry>
+    parse_cores_by_work(std::string_view text);
 
     // The composition of a pool: the number of its worker threads on cores
     // of each kind (topology::get_core_kind), by kind, up to the last kind
@@ -226,7 +247,36 @@ namespace hpx::execution::experimental::detail {
         std::chrono::nanoseconds start_cost;
         std::chrono::nanoseconds continuation_cost =
             std::chrono::nanoseconds(0);
+
+        // the table of the cores by the loop's work configured for the
+        // executor (see get_cores_by_work), null if none is; it lives as
+        // long as the configured values
+        std::vector<cores_by_work_entry> const* cores_by_work = nullptr;
     };
+
+    // The cores a loop of the given work (its run time on one core, in
+    // picoseconds) gets by the table of the given costs: those of the last
+    // breakpoint at or below the work, one below the first; 0 if there is
+    // no table. In place of the cores computed from the costs (see
+    // task_size_chunk_size::processing_units_count).
+    HPX_CXX_CORE_EXPORT inline std::size_t get_cores_by_work(
+        chunking_costs const& costs, double const work_ps) noexcept
+    {
+        if (costs.cores_by_work == nullptr)
+        {
+            return 0;
+        }
+        std::size_t cores = 1;
+        for (cores_by_work_entry const& entry : *costs.cores_by_work)
+        {
+            if (work_ps < entry.work_ps)
+            {
+                break;
+            }
+            cores = entry.cores;
+        }
+        return cores;
+    }
 
     // The costs without the values of an executor: the global ones.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
@@ -253,7 +303,10 @@ namespace hpx::execution::experimental::detail {
     // own. They are those of the values configured for the executor, for
     // any number of worker threads or composition, and of the defaults
     // unless a value for all numbers of worker threads replaces them, and
-    // are computed whenever the costs are set.
+    // are computed whenever the costs are set. With tables of the cores by
+    // work (see get_cores_by_work), also the smallest work from which one of
+    // them gives a loop more than one core, the largest double if none
+    // does.
     HPX_CXX_CORE_EXPORT struct chunking_cost_bounds
     {
         std::chrono::nanoseconds min_chunk_time;
@@ -261,6 +314,7 @@ namespace hpx::execution::experimental::detail {
         std::chrono::nanoseconds start_cost;
         bool without_core_cost;
         double single_core_work;
+        double cores_by_work_from = (std::numeric_limits<double>::max)();
     };
 
     // Those executors, by the names their values are configured under:
@@ -296,7 +350,8 @@ namespace hpx::execution::experimental::detail {
         return {(std::min) (lhs.min_chunk_time, rhs.min_chunk_time), core_cost,
             (std::min) (lhs.start_cost, rhs.start_cost),
             lhs.without_core_cost || rhs.without_core_cost,
-            (std::min) (lhs.single_core_work, rhs.single_core_work)};
+            (std::min) (lhs.single_core_work, rhs.single_core_work),
+            (std::min) (lhs.cores_by_work_from, rhs.cores_by_work_from)};
     }
 
     // The costs configured for the executor with the given name and number

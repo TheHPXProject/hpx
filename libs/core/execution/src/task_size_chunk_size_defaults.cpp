@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -214,6 +215,8 @@ namespace hpx::execution::experimental::detail {
             std::atomic<double> single_core_work{
                 static_cast<double>(default_min_chunk_time.count()) * 1000.0 *
                 static_cast<double>(default_chunks_per_core)};
+            std::atomic<double> cores_by_work_from{
+                (std::numeric_limits<double>::max)()};
         };
         atomic_chunking_cost_bounds cost_bounds[num_chunking_cost_executors];
 
@@ -324,7 +327,30 @@ namespace hpx::execution::experimental::detail {
                                     std::memory_order_relaxed))));
                 }
 
+                // the smallest work from which a table of the cores by work
+                // gives more than one core
+                double cores_by_work_from =
+                    (std::numeric_limits<double>::max)();
+                for (auto const& entry : executor_min_chunk_times())
+                {
+                    if (entry.executor != executor)
+                    {
+                        continue;
+                    }
+                    for (cores_by_work_entry const& row : entry.cores_by_work)
+                    {
+                        if (row.cores > 1)
+                        {
+                            cores_by_work_from =
+                                (std::min) (cores_by_work_from, row.work_ps);
+                            break;
+                        }
+                    }
+                }
+
                 auto& bounds = cost_bounds[i];
+                bounds.cores_by_work_from.store(
+                    cores_by_work_from, std::memory_order_relaxed);
                 bounds.min_chunk_time.store(
                     min_chunk_time_ns, std::memory_order_relaxed);
                 bounds.core_cost.store(core_cost, std::memory_order_relaxed);
@@ -651,6 +677,44 @@ namespace hpx::execution::experimental::detail {
             return result;
         }
 
+        // the table of the cores by work configured for the executor and the
+        // composition of its pool (if given), else for the number of its
+        // worker threads, else for all numbers, else none (as
+        // get_executor_value)
+        std::vector<cores_by_work_entry> const* get_executor_cores_by_work(
+            std::string_view const executor, std::size_t const pool_size,
+            std::vector<std::size_t> const* const composition) noexcept
+        {
+            std::vector<cores_by_work_entry> const* result = nullptr;
+            bool sized = false;
+            for (auto const& entry : executor_min_chunk_times())
+            {
+                if (entry.executor != executor || entry.cores_by_work.empty())
+                {
+                    continue;
+                }
+                if (!entry.composition.empty())
+                {
+                    if (composition != nullptr &&
+                        entry.composition == *composition)
+                    {
+                        return &entry.cores_by_work;
+                    }
+                    continue;
+                }
+                if (entry.pool_size == pool_size)
+                {
+                    result = &entry.cores_by_work;
+                    sized = true;
+                }
+                else if (entry.pool_size == 0 && !sized)
+                {
+                    result = &entry.cores_by_work;
+                }
+            }
+            return result;
+        }
+
         // an executor's cost of a continuation, the default of its kind for
         // one of 0 (see get_default_continuation_cost)
         std::chrono::nanoseconds continuation_cost(
@@ -681,7 +745,8 @@ namespace hpx::execution::experimental::detail {
                     &executor_min_chunk_time::start_cost,
                     std::chrono::nanoseconds(start_cost_of_kind(executor)),
                     composition),
-                continuation_cost(executor, pool_size, composition)};
+                continuation_cost(executor, pool_size, composition),
+                get_executor_cores_by_work(executor, pool_size, composition)};
         }
     }    // namespace
 
@@ -728,7 +793,8 @@ namespace hpx::execution::experimental::detail {
             std::chrono::nanoseconds(
                 bounds.start_cost.load(std::memory_order_relaxed)),
             bounds.without_core_cost.load(std::memory_order_relaxed),
-            bounds.single_core_work.load(std::memory_order_relaxed)};
+            bounds.single_core_work.load(std::memory_order_relaxed),
+            bounds.cores_by_work_from.load(std::memory_order_relaxed)};
     }
 
     chunking_costs get_executor_chunking_costs(
@@ -765,6 +831,75 @@ namespace hpx::execution::experimental::detail {
             // no memory for the composition: by the number of worker
             // threads, for this lookup only
             return {get_executor_costs(executor, pool_size, nullptr), false};
+        }
+    }
+
+    std::vector<cores_by_work_entry> parse_cores_by_work(std::string_view text)
+    {
+        auto const trim = [](std::string_view s) {
+            auto const blank = [](char const c) {
+                return c == ' ' || c == '\t';
+            };
+            while (!s.empty() && blank(s.front()))
+            {
+                s.remove_prefix(1);
+            }
+            while (!s.empty() && blank(s.back()))
+            {
+                s.remove_suffix(1);
+            }
+            return s;
+        };
+
+        std::vector<cores_by_work_entry> table;
+        if (trim(text).empty())
+        {
+            return table;
+        }
+        while (true)
+        {
+            std::size_t const comma = text.find(',');
+            std::string_view const item = text.substr(0, comma);
+            std::size_t const colon = item.find(':');
+            if (colon == std::string_view::npos)
+            {
+                return {};
+            }
+
+            // the work in microseconds and the number of cores, each the
+            // whole of its part
+            std::string_view const work_text = trim(item.substr(0, colon));
+            std::string_view const cores_text = trim(item.substr(colon + 1));
+            // (std::from_chars for floating point isn't available
+            // everywhere)
+            std::string const work_string(work_text);
+            char* work_end = nullptr;
+            double const work_us = work_string.empty() ?
+                -1.0 :
+                std::strtod(work_string.c_str(), &work_end);
+            std::size_t cores = 0;
+            auto const [cores_end, cores_error] =
+                std::from_chars(cores_text.data(),
+                    cores_text.data() + cores_text.size(), cores);
+            if (work_end != work_string.c_str() + work_string.size() ||
+                cores_error != std::errc() ||
+                cores_end != cores_text.data() + cores_text.size() ||
+                !(work_us >= 0.0 && work_us <= 1e6) || cores == 0)
+            {
+                return {};
+            }
+            double const work_ps = work_us * 1e6;
+            if (!table.empty() && !(work_ps > table.back().work_ps))
+            {
+                return {};
+            }
+            table.push_back({work_ps, cores});
+
+            if (comma == std::string_view::npos)
+            {
+                return table;
+            }
+            text.remove_prefix(comma + 1);
         }
     }
 

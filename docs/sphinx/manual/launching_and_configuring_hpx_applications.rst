@@ -1304,6 +1304,21 @@ defaults compiled into |hpx|.
        are all of one kind, no ``<composition>`` is written: such values
        are given as the entries for ``<pool size>``, and entries for a
        ``<composition>`` are ignored there. Not set by default.
+   * * ``hpx.task_size_chunk_size.<executor>.cores_by_work_us``,
+       ``hpx.task_size_chunk_size.<executor>.<pool size>.cores_by_work_us``,
+       ``hpx.task_size_chunk_size.<executor>.<composition>.cores_by_work_us``
+     * The value of these properties is a table of the number of cores a
+       loop gets on one executor by its work, the run time of the loop on
+       one core: ``<work in us>:<cores>`` breakpoints separated by commas,
+       in strictly increasing work. A loop gets the cores of the last
+       breakpoint at or below its work, one core below the first, at most
+       as many as the executor has. For instance, ``2:2,8:4,32:16`` runs a
+       loop of less than 2 us on one core, one of 2 to 8 us on two cores,
+       one of 8 to 32 us on four and longer ones on 16. The table replaces
+       the number of cores computed from the costs above; it is looked up
+       like them, for the executor's composition, else its number of worker
+       threads, else for all numbers. A value that is not such a table is
+       ignored. Not set by default.
 
 The ``hpx.components`` configuration section
 ............................................

@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -456,6 +457,104 @@ int hpx_main_compositions()
     return hpx::local::finalize();
 }
 
+int hpx_main_cores_by_work()
+{
+    // the text of a table: <work in us>:<cores> in strictly increasing work
+    auto const table = ex::detail::parse_cores_by_work(" 2:2, 8.5 : 4 ");
+    HPX_TEST_EQ(table.size(), 2u);
+    HPX_TEST_EQ(table[0].work_ps, 2e6);
+    HPX_TEST_EQ(table[0].cores, 2u);
+    HPX_TEST_EQ(table[1].work_ps, 8.5e6);
+    HPX_TEST_EQ(table[1].cores, 4u);
+    HPX_TEST_EQ(ex::detail::parse_cores_by_work("0:1").size(), 1u);
+    for (char const* const text : {"", " ", "2", "2:", ":2", "2:0", "2:-1",
+             "2:2.5", "x:2", "2:x", "-1:2", "nan:2", "inf:2", "2e6:2",
+             "8:4,2:2", "2:2,2:4", "2:2,", ",2:2", "2:2;8:4", "2 2:2"})
+    {
+        HPX_TEST(ex::detail::parse_cores_by_work(text).empty());
+    }
+
+    // as configured: for the parallel_executor 2:2,8:4 for all numbers of
+    // worker threads, and 1:3 for 1000; the fork_join_executor's starts
+    // with one core; the suspending one has none
+    auto const parallel =
+        ex::detail::get_executor_chunking_costs("parallel", 2);
+    HPX_TEST(parallel.cores_by_work != nullptr);
+    HPX_TEST_EQ(ex::detail::get_cores_by_work(parallel, 1.999e6), 1u);
+    HPX_TEST_EQ(ex::detail::get_cores_by_work(parallel, 2e6), 2u);
+    HPX_TEST_EQ(ex::detail::get_cores_by_work(parallel, 7.999e6), 2u);
+    HPX_TEST_EQ(ex::detail::get_cores_by_work(parallel, 8e6), 4u);
+    HPX_TEST_EQ(ex::detail::get_cores_by_work(parallel, 1e12), 4u);
+
+    auto const parallel_1000 =
+        ex::detail::get_executor_chunking_costs("parallel", 1000);
+    HPX_TEST_EQ(ex::detail::get_cores_by_work(parallel_1000, 0.999e6), 1u);
+    HPX_TEST_EQ(ex::detail::get_cores_by_work(parallel_1000, 1e6), 3u);
+    HPX_TEST_EQ(ex::detail::get_cores_by_work(parallel_1000, 1e12), 3u);
+
+    auto const fork_join =
+        ex::detail::get_executor_chunking_costs("fork_join", 2);
+    HPX_TEST_EQ(ex::detail::get_cores_by_work(fork_join, 0.0), 1u);
+    HPX_TEST_EQ(ex::detail::get_cores_by_work(fork_join, 2.999e6), 1u);
+    HPX_TEST_EQ(ex::detail::get_cores_by_work(fork_join, 3e6), 2u);
+
+    auto const suspending =
+        ex::detail::get_executor_chunking_costs("suspending_fork_join", 2);
+    HPX_TEST(suspending.cores_by_work == nullptr);
+    HPX_TEST_EQ(ex::detail::get_cores_by_work(suspending, 1e12), 0u);
+
+    // the smallest work from which a table gives more than one core
+    HPX_TEST_EQ(bounds_of(0).cores_by_work_from, 1e6);
+    HPX_TEST_EQ(bounds_of(1).cores_by_work_from, 3e6);
+    HPX_TEST_EQ(
+        bounds_of(2).cores_by_work_from, (std::numeric_limits<double>::max)());
+
+    // the table replaces the cores computed from the costs (a cost of a
+    // core of 100 ns: from 400 ns on more than one core, 8 for 8 us)
+    hpx::execution::parallel_executor exec;
+    std::size_t const available = ex::processing_units_count(exec);
+    if (available != 1000)
+    {
+        ex::task_size_chunk_size const configured;
+        HPX_TEST_EQ(configured.processing_units_count(exec, 1ns, 1999), 1u);
+        HPX_TEST_EQ(configured.processing_units_count(exec, 1ns, 2000),
+            (std::min) (std::size_t(2), available));
+        HPX_TEST_EQ(configured.processing_units_count(exec, 1ns, 8000),
+            (std::min) (std::size_t(4), available));
+
+        // one core without asking the executor below both the costs' 400 ns
+        // and the table's 1 us for 1000 worker threads, and maybe more from
+        // that 1 us on (in between, the chunks of the executor's minimal
+        // chunk time may keep a loop on one core); one core told without
+        // asking the executor is what it gives
+        HPX_TEST(configured.runs_on_one_core(exec, 1ns, 399));
+        HPX_TEST(!configured.runs_on_one_core(exec, 1ns, 1000));
+        for (std::size_t const count : {399, 400, 999, 1000, 1999, 2000})
+        {
+            if (configured.runs_on_one_core(exec, 1ns, count))
+            {
+                HPX_TEST_EQ(
+                    configured.processing_units_count(exec, 1ns, count), 1u);
+            }
+        }
+
+        // the suspending executor computes its cores from the costs
+        ex::suspending_fork_join_executor suspending_exec;
+        HPX_TEST_EQ(
+            configured.processing_units_count(suspending_exec, 1ns, 8000),
+            (std::min) (std::size_t(8),
+                ex::processing_units_count(suspending_exec)));
+    }
+
+    // the shared suspending executor may run a loop through its
+    // parallel_executor: the smaller of the two
+    HPX_TEST_EQ(ex::detail::min_chunking_cost_bounds(bounds_of(0), bounds_of(2))
+                    .cores_by_work_from,
+        1e6);
+
+    return hpx::local::finalize();
+}
+
 // the compiled-in cost of a continuation, from the first runtime without a
 // value (negative until then)
 std::chrono::nanoseconds compiled_continuation_cost(-1);
@@ -473,6 +572,11 @@ int hpx_main_compiled()
     HPX_TEST_EQ(ex::detail::get_min_iteration_time_ps(), 0);
     HPX_TEST(ex::detail::get_core_cost() == 0ns);
     HPX_TEST(ex::detail::get_start_cost() == 0ns);
+    HPX_TEST(
+        ex::detail::get_executor_chunking_costs("parallel", 2).cores_by_work ==
+        nullptr);
+    HPX_TEST_EQ(
+        bounds_of(0).cores_by_work_from, (std::numeric_limits<double>::max)());
     // the compiled-in cost of a continuation, the same for every runtime
     // without a value of its own, also for one with a value of 0 or out of
     // range
@@ -720,6 +824,20 @@ int main(int argc, char* argv[])
             "HPX main exited with non-zero status");
     }
 
+    {
+        hpx::local::init_params init_args;
+        init_args.cfg = {"hpx.task_size_chunk_size.core_cost_ns=100",
+            "hpx.task_size_chunk_size.parallel.cores_by_work_us!=2:2,8:4",
+            "hpx.task_size_chunk_size.parallel.1000.cores_by_work_us!=1:3",
+            "hpx.task_size_chunk_size.fork_join.cores_by_work_us!=0.5:1,3:2",
+            "hpx.task_size_chunk_size.suspending_fork_join.cores_by_work_us!="
+            "8:4,2:2"};
+
+        HPX_TEST_EQ_MSG(
+            hpx::local::init(hpx_main_cores_by_work, argc, argv, init_args), 0,
+            "HPX main exited with non-zero status");
+    }
+
     HPX_TEST_EQ_MSG(hpx::local::init(hpx_main_compiled, argc, argv), 0,
         "HPX main exited with non-zero status");
 
@@ -745,7 +863,9 @@ int main(int argc, char* argv[])
         {"hpx.task_size_chunk_size.continuation_cost_ns=0",
             "hpx.task_size_chunk_size.parallel.continuation_cost_ns!=0"},
         {"hpx.task_size_chunk_size.fork_join.min_chunk_time_us!=-1",
-            "hpx.task_size_chunk_size.fork_join.2.min_chunk_time_us!=nan"}};
+            "hpx.task_size_chunk_size.fork_join.2.min_chunk_time_us!=nan"},
+        {"hpx.task_size_chunk_size.parallel.cores_by_work_us!=8:4,2:2",
+            "hpx.task_size_chunk_size.parallel.2.cores_by_work_us!=x"}};
     for (auto const& cfg : out_of_range)
     {
         hpx::local::init_params init_args;

@@ -939,7 +939,8 @@ namespace hpx {
 
         // The values of single executors:
         // hpx.task_size_chunk_size.<executor>.min_chunk_time_us, .core_cost_ns,
-        // .start_cost_ns and .continuation_cost_ns,
+        // .start_cost_ns, .continuation_cost_ns and .cores_by_work_us (see
+        // parse_cores_by_work),
         // hpx.task_size_chunk_size.<executor>.<pool
         // size>.<the same> for one number of worker threads, and
         // hpx.task_size_chunk_size.<executor>.<composition>.<the same> for
@@ -976,10 +977,14 @@ namespace hpx {
                 {
                     entry.continuation_cost = std::chrono::nanoseconds(-1);
                 }
+                // a table that isn't one is ignored
+                entry.cores_by_work = ex::detail::parse_cores_by_work(
+                    sec.get_entry("cores_by_work_us", ""));
                 if (entry.min_chunk_time.count() >= 0 ||
                     entry.core_cost.count() >= 0 ||
                     entry.start_cost.count() >= 0 ||
-                    entry.continuation_cost.count() >= 0)
+                    entry.continuation_cost.count() >= 0 ||
+                    !entry.cores_by_work.empty())
                 {
                     executor_times.push_back(HPX_MOVE(entry));
                 }
