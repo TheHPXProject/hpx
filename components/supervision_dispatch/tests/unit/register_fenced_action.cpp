@@ -4,6 +4,11 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+// Note: Since CTest runs the same executable on both localities, the action is
+// already implicitly registered on both sides. This test verifies that the
+// HPX_REGISTER_FENCED_ACTION* macros compile cleanly and do not conflict with
+// standard action registration.
+
 #include <hpx/hpx.hpp>
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)

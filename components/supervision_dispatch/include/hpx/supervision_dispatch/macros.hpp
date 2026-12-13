@@ -18,10 +18,6 @@
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
-#include <hpx/supervision_dispatch/dispatch_work.hpp>
-
-#include <hpx/config/warnings_prefix.hpp>
-
 ///////////////////////////////////////////////////////////////////////////////
 /// \def HPX_REGISTER_FENCED_ACTION_DECLARATION(...)
 /// \brief Forward-declare the fenced action wrapper for an HPX action type.
@@ -48,11 +44,7 @@
 #if defined(HPX_COMPUTE_DEVICE_CODE)
 #define HPX_REGISTER_FENCED_ACTION_DECLARATION_2(action, actionname) /**/
 #elif defined(HPX_HAVE_CXX26_REFLECTION)
-#define HPX_REGISTER_FENCED_ACTION_DECLARATION_2(action, actionname)           \
-    static_assert(false,                                                       \
-        "HPX_REGISTER_FENCED_ACTION_DECLARATION is not supported with "        \
-        "HPX_WITH_CXX26_REFLECTION=ON yet.");                                  \
-    /**/
+#define HPX_REGISTER_FENCED_ACTION_DECLARATION_2(action, actionname) /**/
 #else
 #define HPX_REGISTER_FENCED_ACTION_DECLARATION_2(action, actionname)           \
     HPX_REGISTER_ACTION_DECLARATION(                                           \
@@ -88,11 +80,25 @@
 #if defined(HPX_COMPUTE_DEVICE_CODE)
 #define HPX_REGISTER_FENCED_ACTION_2(action, actionname) /**/
 #elif defined(HPX_HAVE_CXX26_REFLECTION)
+#if defined(HPX_MSVC) || defined(HPX_MINGW)
 #define HPX_REGISTER_FENCED_ACTION_2(action, actionname)                       \
-    static_assert(false,                                                       \
-        "HPX_REGISTER_FENCED_ACTION is not supported with "                    \
-        "HPX_WITH_CXX26_REFLECTION=ON yet.");                                  \
+    namespace hpx::actions {                                                   \
+        template struct HPX_ALWAYS_EXPORT                                      \
+            transfer_action<::hpx::supervision::make_fenced_action_t<action>>; \
+        template struct HPX_ALWAYS_EXPORT transfer_continuation_action<        \
+            ::hpx::supervision::make_fenced_action_t<action>>;                 \
+    }                                                                          \
     /**/
+#else
+#define HPX_REGISTER_FENCED_ACTION_2(action, actionname)                       \
+    namespace hpx::actions {                                                   \
+        template struct transfer_action<                                       \
+            ::hpx::supervision::make_fenced_action_t<action>>;                 \
+        template struct transfer_continuation_action<                          \
+            ::hpx::supervision::make_fenced_action_t<action>>;                 \
+    }                                                                          \
+    /**/
+#endif
 #else
 #define HPX_REGISTER_FENCED_ACTION_2(action, actionname)                       \
     HPX_REGISTER_ACTION(::hpx::supervision::make_fenced_action_t<action>,      \
@@ -123,5 +129,3 @@
     HPX_REGISTER_ACTION(__VA_ARGS__)                                           \
     HPX_REGISTER_FENCED_ACTION(__VA_ARGS__)                                    \
     /**/
-
-#include <hpx/config/warnings_suffix.hpp>
