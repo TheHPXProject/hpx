@@ -573,11 +573,15 @@ int main(int argc, char* argv[])
 {
     // rates for data in memory, copied and changed in place, and in the
     // private L1 (see test_memory_rates); no rate for the L2, which is the
-    // shared last level where there is no L3 (Apple's M processors)
+    // shared last level where there is no L3 (Apple's M processors); an
+    // entry of the parallel executor (the minimal chunk time the checks
+    // give anyway) replaces its default costs, whose start cost would run
+    // these short loops on one core, with the global defaults (no costs)
     hpx::local::init_params params;
     params.cfg = {"hpx.task_size_chunk_size.copy_bytes_per_ns_memory=8",
         "hpx.task_size_chunk_size.in_place_bytes_per_ns_memory=32",
-        "hpx.task_size_chunk_size.copy_bytes_per_ns_l1=4096"};
+        "hpx.task_size_chunk_size.copy_bytes_per_ns_l1=4096",
+        "hpx.task_size_chunk_size.parallel.min_chunk_time_us=1"};
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, params), 0);
     return hpx::util::report_errors();
 }
