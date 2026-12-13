@@ -70,11 +70,7 @@ struct counted_object
         ++live;
     }
 
-    counted_object& operator=(counted_object const& rhs)
-    {
-        data[0] = rhs.data[0];
-        return *this;
-    }
+    counted_object& operator=(counted_object const&) = default;
 
     ~counted_object()
     {
@@ -89,7 +85,7 @@ struct counted_object
     template <typename Archive>
     void serialize(Archive& ar, unsigned const)
     {
-        ar & data[0];
+        ar& data[0];
     }
 
     friend std::istream& operator>>(std::istream& in, counted_object& obj)
