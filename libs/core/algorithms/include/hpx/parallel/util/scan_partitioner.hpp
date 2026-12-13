@@ -82,9 +82,102 @@ namespace hpx::parallel::util {
             using handle_local_exceptions =
                 detail::handle_local_exceptions<ExPolicy>;
 
+            // A loop that runs on one core, as one chunk, runs its steps
+            // through the executor of the policy it is given, which needs
+            // neither a copy of it nor its executor rebound to the core (see
+            // is_one_core_loop), as the other partitioners do. Other loops
+            // get their shape on a copy of the policy.
             template <typename ExPolicy_, typename FwdIter, typename T,
                 typename F1, typename F2, typename F3, typename F4>
-            static R call([[maybe_unused]] ExPolicy_ policy,
+            static R call(ExPolicy_&& policy, FwdIter first, std::size_t count,
+                T&& init, F1&& f1, F2&& f2, F3&& f3, F4&& f4)
+            {
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+                if constexpr (may_run_on_one_core_v<std::decay_t<ExPolicy_>,
+                                  void>)
+                {
+                    if (detail::get_one_core_shape(policy, f1, first, count))
+                    {
+                        std::vector<Result1> results;
+                        try
+                        {
+                            run_one_chunk(policy, first, count, results,
+                                HPX_FORWARD(T, init), f1, f2, f3);
+                        }
+                        catch (...)
+                        {
+                            // rethrow either bad_alloc or exception_list
+                            handle_local_exceptions::call(
+                                std::current_exception());
+                        }
+                        return reduce(HPX_MOVE(results),
+                            std::list<std::exception_ptr>(),
+                            HPX_FORWARD(F4, f4));
+                    }
+                }
+#endif
+                return call_shaped(
+                    std::decay_t<ExPolicy_>(HPX_FORWARD(ExPolicy_, policy)),
+                    first, count, HPX_FORWARD(T, init), HPX_FORWARD(F1, f1),
+                    HPX_FORWARD(F2, f2), HPX_FORWARD(F3, f3),
+                    HPX_FORWARD(F4, f4));
+            }
+
+        private:
+            // Runs the steps of a loop of a single chunk on the calling
+            // thread, one after the other, leaving init and the combined
+            // result of the chunk in results. A step 1 that also takes a
+            // start value scans the chunk from the initial value, so that
+            // step 3, a second pass over the chunk, isn't needed.
+            template <typename ExPolicy_, typename FwdIter, typename T,
+                typename F1, typename F2, typename F3>
+            static void run_one_chunk(ExPolicy_& policy, FwdIter first,
+                std::size_t count, std::vector<Result1>& results, T&& init,
+                F1& f1, F2& f2, F3& f3)
+            {
+                // Each step runs through the executor as a function returning
+                // void, which every executor runs (the fork_join_executor runs
+                // only those); its result is kept on the calling thread.
+                auto const run = [&](auto& f, auto const&... args) {
+                    using result_type =
+                        std::invoke_result_t<decltype(f), decltype(args)...>;
+                    if constexpr (std::is_void_v<result_type>)
+                    {
+                        execution::sync_execute(policy.executor(),
+                            [&]() { HPX_INVOKE(f, args...); });
+                    }
+                    else
+                    {
+                        std::optional<result_type> result;
+                        execution::sync_execute(policy.executor(),
+                            [&]() { result.emplace(HPX_INVOKE(f, args...)); });
+                        return HPX_MOVE(*result);
+                    }
+                };
+
+                results.reserve(2);
+                results.push_back(HPX_FORWARD(T, init));
+
+                if constexpr (std::is_void_v<Result2> &&
+                    hpx::is_invocable_v<F1&, FwdIter const&, std::size_t,
+                        Result1 const&>)
+                {
+                    results.push_back(run(f1, first, count, results[0]));
+                }
+                else
+                {
+                    Result1 const part = run(f1, first, count);
+                    results.push_back(
+                        static_cast<Result1>(HPX_INVOKE(f2, results[0], part)));
+
+                    // as in the graph, the results of f3 are not passed on
+                    (void) run(f3, first, count, results[0]);
+                }
+            }
+
+            template <typename ExPolicy_, typename FwdIter, typename T,
+                typename F1, typename F2, typename F3, typename F4>
+            static R call_shaped([[maybe_unused]] ExPolicy_ policy,
                 [[maybe_unused]] FwdIter first,
                 [[maybe_unused]] std::size_t count, [[maybe_unused]] T&& init,
                 [[maybe_unused]] F1&& f1, [[maybe_unused]] F2&& f2,
@@ -148,65 +241,16 @@ namespace hpx::parallel::util {
                     // Run a loop of a single chunk (and no timed chunk) on the
                     // calling thread, as the other partitioners do: the steps
                     // run one after the other anyway, and the elements stay in
-                    // the caches of the core that called the algorithm. A
-                    // step 1 that also takes a start value scans the chunk
-                    // from the initial value, so that step 3, a second pass
-                    // over the chunk, isn't needed.
+                    // the caches of the core that called the algorithm (see
+                    // run_one_chunk).
                     if constexpr (may_run_on_one_core_v<std::decay_t<ExPolicy_>,
                                       void>)
                     {
                         if (size == 1 && timed_chunks == 0)
                         {
-                            auto const& elem = chunks[0];
-
-                            // Each step runs through the executor as a
-                            // function returning void, which every executor
-                            // runs (the fork_join_executor runs only those);
-                            // its result is kept on the calling thread.
-                            auto const run = [&](auto& f, auto const&... args) {
-                                using result_type =
-                                    std::invoke_result_t<decltype(f),
-                                        decltype(args)...>;
-                                if constexpr (std::is_void_v<result_type>)
-                                {
-                                    execution::sync_execute(policy.executor(),
-                                        [&]() { HPX_INVOKE(f, args...); });
-                                }
-                                else
-                                {
-                                    std::optional<result_type> result;
-                                    execution::sync_execute(
-                                        policy.executor(), [&]() {
-                                            result.emplace(
-                                                HPX_INVOKE(f, args...));
-                                        });
-                                    return HPX_MOVE(*result);
-                                }
-                            };
-
-                            results.reserve(2);
-                            results.push_back(HPX_FORWARD(T, init));
-
-                            if constexpr (std::is_void_v<Result2> &&
-                                hpx::is_invocable_v<F1&,
-                                    decltype(hpx::get<0>(elem)), std::size_t,
-                                    Result1 const&>)
-                            {
-                                results.push_back(run(f1, hpx::get<0>(elem),
-                                    hpx::get<1>(elem), results[0]));
-                            }
-                            else
-                            {
-                                Result1 const part = run(
-                                    f1, hpx::get<0>(elem), hpx::get<1>(elem));
-                                results.push_back(static_cast<Result1>(
-                                    HPX_INVOKE(f2, results[0], part)));
-
-                                // as in the graph, the results of f3 are not
-                                // passed on
-                                (void) run(f3, hpx::get<0>(elem),
-                                    hpx::get<1>(elem), results[0]);
-                            }
+                            run_one_chunk(policy, hpx::get<0>(chunks[0]),
+                                hpx::get<1>(chunks[0]), results,
+                                HPX_FORWARD(T, init), f1, f2, f3);
 
                             scoped_params.mark_end_of_scheduling();
                             return reduce(HPX_MOVE(results), HPX_MOVE(errors),
@@ -303,7 +347,6 @@ namespace hpx::parallel::util {
 #endif
             }
 
-        private:
             template <typename F>
             static R reduce([[maybe_unused]] std::vector<Result1>&& results,
                 [[maybe_unused]] std::list<std::exception_ptr>&& errors,
