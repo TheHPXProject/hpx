@@ -706,6 +706,21 @@ namespace hpx::tuning {
         return table;
     }
 
+    std::vector<std::string> loops_without_work(
+        std::vector<table_shape_time> const& times)
+    {
+        std::vector<std::string> loops;
+        for (table_shape_time const& t : times)
+        {
+            if (!(t.work_us > 0.0) &&
+                std::find(loops.begin(), loops.end(), t.loop) == loops.end())
+            {
+                loops.push_back(t.loop);
+            }
+        }
+        return loops;
+    }
+
     std::string cores_by_work_text(
         std::vector<cores_by_work_breakpoint> const& table)
     {

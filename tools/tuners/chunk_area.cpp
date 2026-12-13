@@ -7,6 +7,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/init_runtime_local.hpp>
 #include <hpx/modules/program_options.hpp>
@@ -183,9 +184,9 @@ namespace hpx_tune {
             {
                 if (!text.empty())
                     text += ',';
-                text += std::to_string(static_cast<std::int64_t>(
-                            std::llround(entry.work_ps))) +
-                    ':' + std::to_string(entry.cores);
+                text += hpx::util::format("{}:{}",
+                    static_cast<std::int64_t>(std::llround(entry.work_ps)),
+                    entry.cores);
             }
             return text;
         }
@@ -226,12 +227,11 @@ namespace hpx_tune {
                 tscs.get_chunk_size(exec, iteration, 2, per_core) ==
                 static_cast<std::size_t>(value.count());
 
-            std::cout << prefix << "verify " << name << " " << value.count()
-                      << " " << (cores_follow && chunks_follow ? 1 : 0) << " "
-                      << costs.core_cost.count() << " "
-                      << costs.start_cost.count() << " "
-                      << costs.continuation_cost.count() << " "
-                      << table_text(costs.cores_by_work) << "\n";
+            hpx::util::format_to(std::cout, "{}verify {} {} {} {} {} {} {}\n",
+                prefix, name, value.count(),
+                cores_follow && chunks_follow ? 1 : 0, costs.core_cost.count(),
+                costs.start_cost.count(), costs.continuation_cost.count(),
+                table_text(costs.cores_by_work));
         }
 
         // A value the file gives an executor for a pool, in nanoseconds as
@@ -249,11 +249,12 @@ namespace hpx_tune {
             std::vector<std::string> entries;
             for (std::string const& section : sections)
             {
-                entries.push_back("hpx.task_size_chunk_size." + executor + "." +
-                    section + "." + key);
+                entries.push_back(
+                    hpx::util::format("hpx.task_size_chunk_size.{}.{}.{}",
+                        executor, section, key));
             }
-            entries.push_back(
-                "hpx.task_size_chunk_size." + executor + "." + key);
+            entries.push_back(hpx::util::format(
+                "hpx.task_size_chunk_size.{}.{}", executor, key));
             std::string const global = "hpx.task_size_chunk_size." + key;
             if (!micro)
             {
@@ -298,11 +299,12 @@ namespace hpx_tune {
             std::vector<std::string> entries;
             for (std::string const& section : sections)
             {
-                entries.push_back("hpx.task_size_chunk_size." + executor + "." +
-                    section + ".cores_by_work_us");
+                entries.push_back(hpx::util::format(
+                    "hpx.task_size_chunk_size.{}.{}.cores_by_work_us", executor,
+                    section));
             }
-            entries.push_back(
-                "hpx.task_size_chunk_size." + executor + ".cores_by_work_us");
+            entries.push_back(hpx::util::format(
+                "hpx.task_size_chunk_size.{}.cores_by_work_us", executor));
             for (std::string const& entry : entries)
             {
                 if (!file.has_entry(entry))
@@ -314,7 +316,8 @@ namespace hpx_tune {
                 if (!table.empty())
                     return table_text(&table);
                 if (value.find_first_not_of(" \t") != std::string::npos)
-                    invalid.push_back(entry + " = " + value);
+                    invalid.push_back(
+                        hpx::util::format("{} = {}", entry, value));
             }
             return "-";
         }
@@ -432,6 +435,7 @@ namespace hpx_tune {
             std::vector<tuning::continuation_time> const& chain_times,
             std::vector<tuning::continuation_cost> const& continuation_costs,
             std::vector<tuning::table_shape_time> const& table_times,
+            std::vector<std::string> const& without_work,
             std::vector<tuning::ini_section> const& sections)
         {
             std::vector<std::string> sizes;
@@ -528,6 +532,10 @@ namespace hpx_tune {
                 }));
             }
 
+            std::vector<std::string> loop_names;
+            for (std::string const& loop : without_work)
+                loop_names.push_back(tuning::json_string(loop));
+
             std::vector<std::string> chosen;
             for (tuning::ini_section const& s : sections)
             {
@@ -551,6 +559,7 @@ namespace hpx_tune {
                 {"continuation_costs",
                     tuning::json_array(fitted_continuations)},
                 {"table_shape_times", tuning::json_array(shapes)},
+                {"loops_without_work", tuning::json_array(loop_names)},
                 {"settings", tuning::json_array(chosen)},
             });
         }
@@ -594,8 +603,9 @@ namespace hpx_tune {
         std::string workers(
             std::size_t const cores, std::size_t const pool_size)
         {
-            return (cores == pool_size ? "" : std::to_string(cores) + " of ") +
-                std::to_string(pool_size) + " workers";
+            if (cores == pool_size)
+                return hpx::util::format("{} workers", pool_size);
+            return hpx::util::format("{} of {} workers", cores, pool_size);
         }
     }    // namespace
 
@@ -646,8 +656,8 @@ namespace hpx_tune {
             tuning::chunk_rule_from_string(rule_name);
         if (!rule)
         {
-            throw std::invalid_argument(
-                "--chunk-rule: unknown rule '" + rule_name + "'");
+            throw std::invalid_argument(hpx::util::format(
+                "--chunk-rule: unknown rule '{}'", rule_name));
         }
 
         // one worker per core: every pus / cores-th PU
@@ -695,9 +705,10 @@ namespace hpx_tune {
             [&](std::vector<std::string> args,
                 std::vector<tuning::region_time>& into,
                 std::vector<tuning::continuation_time>& chains_into) {
-                args.push_back("--chunk-regions=" + std::to_string(regions));
-                args.push_back("--chunk-chains=" + std::to_string(chains));
-                args.push_back("--repeats=" + std::to_string(repeats));
+                args.push_back(
+                    hpx::util::format("--chunk-regions={}", regions));
+                args.push_back(hpx::util::format("--chunk-chains={}", chains));
+                args.push_back(hpx::util::format("--repeats={}", repeats));
                 args.insert(args.end(), earlier.begin(), earlier.end());
                 for (std::size_t run = 0; run != runs; ++run)
                 {
@@ -724,8 +735,8 @@ namespace hpx_tune {
         std::vector<tuning::continuation_time> sized_chains;
         for (std::size_t const size : pool_sizes)
         {
-            time_pool({"--hpx:threads=" + std::to_string(size),
-                          "--hpx:pu-step=" + std::to_string(pu_step)},
+            time_pool({hpx::util::format("--hpx:threads={}", size),
+                          hpx::util::format("--hpx:pu-step={}", pu_step)},
                 sized, sized_chains);
         }
 
@@ -741,9 +752,9 @@ namespace hpx_tune {
         for (std::size_t const size : pool_sizes)
         {
             std::vector<std::string> args{
-                "--hpx:threads=" + std::to_string(size),
-                "--hpx:pu-step=" + std::to_string(pu_step), "--chunk-table",
-                "--repeats=" + std::to_string(table_repeats)};
+                hpx::util::format("--hpx:threads={}", size),
+                hpx::util::format("--hpx:pu-step={}", pu_step), "--chunk-table",
+                hpx::util::format("--repeats={}", table_repeats)};
             args.insert(args.end(), earlier.begin(), earlier.end());
             for (std::size_t run = 0; run != runs; ++run)
             {
@@ -756,6 +767,35 @@ namespace hpx_tune {
         }
         std::vector<tuning::table_shape_time> const table_times =
             tuning::median_of_table_runs(table_measured);
+
+        // a loop whose algorithm gives its iterations no run time has no
+        // work, and the tables are learned without it: said in the file and
+        // the output, an error if no loop is left
+        std::vector<std::string> const without_work =
+            tuning::loops_without_work(table_times);
+        std::string without_work_note;
+        if (!without_work.empty())
+        {
+            std::set<std::string> loops;
+            for (tuning::table_shape_time const& t : table_times)
+                loops.insert(t.loop);
+            std::string names;
+            for (std::string const& loop : without_work)
+                names += (names.empty() ? "" : ", ") + loop;
+            if (without_work.size() == loops.size())
+            {
+                throw std::runtime_error(hpx::util::format(
+                    "chunk: no loop of the tables has a work estimate ({}): "
+                    "HPX gives their iterations no run time, so there is "
+                    "nothing to learn the tables from",
+                    names));
+            }
+            without_work_note = hpx::util::format(
+                "no work estimate for {} (HPX gives their iterations no run "
+                "time), the tables are learned from the other loops",
+                names);
+            hpx::util::format_to(std::cout, "chunk: {}\n", without_work_note);
+        }
 
         std::vector<tuning::region_time> const times =
             tuning::median_of_runs(sized);
@@ -783,25 +823,30 @@ namespace hpx_tune {
 
         std::vector<std::string> comments;
         comments.push_back("chunk: " + applies_note());
+        if (!without_work_note.empty())
+            comments.push_back("chunk: " + without_work_note);
         if (!earlier.empty())
         {
-            comments.push_back("chunk: measured with the " +
-                std::to_string(earlier.size()) +
-                " values of the memory and algorithms areas above");
+            comments.push_back(hpx::util::format(
+                "chunk: measured with the {} values of the memory and "
+                "algorithms areas above",
+                earlier.size()));
         }
         for (tuning::chunk_cost const& c : costs)
         {
-            comments.push_back("chunk: " + c.executor + " on " +
-                workers(c.cores, c.pool_size) + ": region " +
-                number(c.region_us) + " us, chunk " + number(c.chunk_us) +
-                " us (residual " + number(c.residual_us) + " us)");
+            comments.push_back(hpx::util::format(
+                "chunk: {} on {}: region {} us, chunk {} us (residual {} us)",
+                c.executor, workers(c.cores, c.pool_size), number(c.region_us),
+                number(c.chunk_us), number(c.residual_us)));
         }
         for (tuning::continuation_cost const& c : continuation_costs)
         {
-            comments.push_back("chunk: " + c.executor + " on " +
-                workers(c.pool_size, c.pool_size) + ": continuation " +
-                number(c.continuation_us) + " us, chain " + number(c.chain_us) +
-                " us (residual " + number(c.residual_us) + " us)");
+            comments.push_back(hpx::util::format(
+                "chunk: {} on {}: continuation {} us, chain {} us (residual "
+                "{} us)",
+                c.executor, workers(c.pool_size, c.pool_size),
+                number(c.continuation_us), number(c.chain_us),
+                number(c.residual_us)));
         }
 
         for (tuning::ini_section const& s : sections)
@@ -813,8 +858,8 @@ namespace hpx_tune {
                     setting.key.compare(setting.key.size() - suffix.size(),
                         suffix.size(), suffix) == 0)
                 {
-                    comments.push_back("chunk: " + s.name + ": cores by work " +
-                        setting.value);
+                    comments.push_back(hpx::util::format(
+                        "chunk: {}: cores by work {}", s.name, setting.value));
                 }
             }
         }
@@ -826,27 +871,26 @@ namespace hpx_tune {
             for (std::size_t i = 0; i != measured.size(); ++i)
             {
                 tuning::region_time const& t = measured[i];
-                std::cout << "chunk: run " << run_of[i] << ", " << t.executor
-                          << ", " << workers(t.cores, t.pool_size) << ", "
-                          << t.indices
-                          << " indices: " << number(t.time_us.median)
-                          << " us\n";
+                hpx::util::format_to(std::cout,
+                    "chunk: run {}, {}, {}, {} indices: {} us\n", run_of[i],
+                    t.executor, workers(t.cores, t.pool_size), t.indices,
+                    number(t.time_us.median));
             }
             for (tuning::region_time const& t : times)
             {
-                std::cout << "chunk: " << t.executor << ", "
-                          << workers(t.cores, t.pool_size) << ", " << t.indices
-                          << " indices: " << number(t.time_us.median)
-                          << " us (quartiles " << number(t.time_us.q1) << " to "
-                          << number(t.time_us.q3) << ")\n";
+                hpx::util::format_to(std::cout,
+                    "chunk: {}, {}, {} indices: {} us (quartiles {} to {})\n",
+                    t.executor, workers(t.cores, t.pool_size), t.indices,
+                    number(t.time_us.median), number(t.time_us.q1),
+                    number(t.time_us.q3));
             }
             for (tuning::continuation_time const& t : chain_times)
             {
-                std::cout << "chunk: " << t.executor << ", "
-                          << workers(t.pool_size, t.pool_size) << ", chain of "
-                          << t.length << ": " << number(t.time_us.median)
-                          << " us (quartiles " << number(t.time_us.q1) << " to "
-                          << number(t.time_us.q3) << ")\n";
+                hpx::util::format_to(std::cout,
+                    "chunk: {}, {}, chain of {}: {} us (quartiles {} to {})\n",
+                    t.executor, workers(t.pool_size, t.pool_size), t.length,
+                    number(t.time_us.median), number(t.time_us.q1),
+                    number(t.time_us.q3));
             }
         }
 
@@ -854,40 +898,41 @@ namespace hpx_tune {
         {
             for (tuning::table_shape_time const& t : table_times)
             {
-                std::cout << "chunk: table, " << t.executor << ", "
-                          << workers(t.pool_size, t.pool_size) << ", " << t.loop
-                          << " of " << t.elements << ", " << t.placement
-                          << " (work " << number(t.work_us) << " us) on "
-                          << t.cores << " cores: " << number(t.median_us)
-                          << " us\n";
+                hpx::util::format_to(std::cout,
+                    "chunk: table, {}, {}, {} of {}, {} (work {} us) on {} "
+                    "cores: {} us\n",
+                    t.executor, workers(t.pool_size, t.pool_size), t.loop,
+                    t.elements, t.placement, number(t.work_us), t.cores,
+                    number(t.median_us));
             }
         }
 
-        std::cout << "chunk: " << sections.size() << " sections ("
-                  << pool_sizes.size() << " pool sizes, " << runs
-                  << " runs each, rule " << tuning::to_string(*rule) << ", "
-                  << table_times.size() << " shapes of loops for the tables)\n";
+        hpx::util::format_to(std::cout,
+            "chunk: {} sections ({} pool sizes, {} runs each, rule {}, {} "
+            "shapes of loops for the tables)\n",
+            sections.size(), pool_sizes.size(), runs, tuning::to_string(*rule),
+            table_times.size());
         for (tuning::ini_section const& s : sections)
         {
             for (tuning::tuned_setting const& setting : s.settings)
             {
-                std::cout << "  " << setting.key << " = " << setting.value
-                          << " (" << setting.reason
-                          << (setting.is_default ? ", HPX's default" : "")
-                          << ")\n";
+                hpx::util::format_to(std::cout, "  {} = {} ({}{})\n",
+                    setting.key, setting.value, setting.reason,
+                    setting.is_default ? ", HPX's default" : "");
             }
         }
-        std::cout << "chunk: " << applies_note() << "\n";
+        hpx::util::format_to(std::cout, "chunk: {}\n", applies_note());
         if (verbose)
         {
             for (std::string const& setting : earlier)
-                std::cout << "chunk: measured with " << setting << "\n";
+                hpx::util::format_to(
+                    std::cout, "chunk: measured with {}\n", setting);
         }
 
         std::string json = report(pool_sizes, regions, runs, *rule, default_us,
             chunks_per_core, measured, run_of, times, costs, measured_chains,
             chain_run_of, chain_times, continuation_costs, table_times,
-            sections);
+            without_work, sections);
         return area_result{
             HPX_MOVE(sections), HPX_MOVE(comments), HPX_MOVE(json)};
     }
@@ -984,10 +1029,10 @@ namespace hpx_tune {
         for (file_pool const& pool : pools)
         {
             std::vector<std::string> args{
-                "--hpx:threads=" + std::to_string(pool.size),
-                "--hpx:pu-step=" + std::to_string(pu_step)};
+                hpx::util::format("--hpx:threads={}", pool.size),
+                hpx::util::format("--hpx:pu-step={}", pu_step)};
             std::string const pool_name =
-                std::to_string(pool.size) + " workers";
+                hpx::util::format("{} workers", pool.size);
             std::vector<std::string> const lookup{pool.section};
             args.push_back("--hpx:config=" + context.file);
             args.push_back("--chunk-verify");
@@ -1014,7 +1059,8 @@ namespace hpx_tune {
                     file_value(file, executor, lookup, "min_chunk_time_us");
                 double const runtime_us =
                     static_cast<double>(runtime_ns) / 1000.0;
-                std::string const where = executor + " on " + pool_name;
+                std::string const where =
+                    hpx::util::format("{} on {}", executor, pool_name);
 
                 // the costs the file gives, as the runtime takes them
                 for (auto const& [key, runtime] :
@@ -1029,10 +1075,9 @@ namespace hpx_tune {
                         file_value(file, executor, lookup, key);
                     if (cost && std::abs(*cost - runtime) > 1)
                     {
-                        result.failures.push_back(where +
-                            ": the runtime uses " + key + " = " +
-                            std::to_string(runtime) + ", the file says " +
-                            std::to_string(*cost));
+                        result.failures.push_back(hpx::util::format(
+                            "{}: the runtime uses {} = {}, the file says {}",
+                            where, key, runtime, *cost));
                     }
                 }
 
@@ -1042,45 +1087,46 @@ namespace hpx_tune {
                     table_text_of_file(file, executor, lookup, invalid);
                 for (std::string const& entry : invalid)
                 {
-                    result.failures.push_back(where + ": " + entry +
-                        " is not a table of cores by work the runtime reads "
-                        "(<work in us>:<cores>, in increasing work up to "
-                        "1000000 us), it is ignored");
+                    result.failures.push_back(hpx::util::format(
+                        "{}: {} is not a table of cores by work the runtime "
+                        "reads (<work in us>:<cores>, in increasing work up "
+                        "to 1000000 us), it is ignored",
+                        where, entry));
                 }
                 if (file_table != runtime_table)
                 {
-                    result.failures.push_back(where +
-                        ": the runtime uses the table of cores by work " +
-                        runtime_table + " (ps:cores), the file says " +
-                        file_table);
+                    result.failures.push_back(hpx::util::format(
+                        "{}: the runtime uses the table of cores by work {} "
+                        "(ps:cores), the file says {}",
+                        where, runtime_table, file_table));
                 }
 
                 bool const holds =
                     (!expected || std::abs(*expected - runtime_ns) <= 1) &&
                     follows == 1;
 
-                result.lines.push_back(where + ": " + number(runtime_us) +
-                    " us" +
-                    (expected ? " (the file: " +
-                                number(
-                                    static_cast<double>(*expected) / 1000.0) +
-                                " us)" :
-                                " (the file gives none)") +
-                    (follows == 1 ? "" :
-                                    ", task_size_chunk_size doesn't use it or "
-                                    "the costs"));
+                std::string const expected_us = expected ?
+                    number(static_cast<double>(*expected) / 1000.0) :
+                    std::string();
+                result.lines.push_back(hpx::util::format("{}: {} us{}{}", where,
+                    number(runtime_us),
+                    expected ?
+                        hpx::util::format(" (the file: {} us)", expected_us) :
+                        std::string(" (the file gives none)"),
+                    follows == 1 ? "" :
+                                   ", task_size_chunk_size doesn't use it or "
+                                   "the costs"));
                 if (!holds)
                 {
-                    result.failures.push_back(where + ": the runtime uses " +
-                        number(runtime_us) + " us" +
-                        (expected ? ", the file says " +
-                                    number(static_cast<double>(*expected) /
-                                        1000.0) +
-                                    " us" :
-                                    "") +
-                        (follows == 1 ? "" :
-                                        ", and task_size_chunk_size doesn't "
-                                        "chunk by it and the costs"));
+                    result.failures.push_back(hpx::util::format(
+                        "{}: the runtime uses {} us{}{}", where,
+                        number(runtime_us),
+                        expected ? hpx::util::format(
+                                       ", the file says {} us", expected_us) :
+                                   std::string(),
+                        follows == 1 ? "" :
+                                       ", and task_size_chunk_size doesn't "
+                                       "chunk by it and the costs"));
                 }
                 items.push_back(tuning::json_object(
                     {{"executor", tuning::json_string(executor)},

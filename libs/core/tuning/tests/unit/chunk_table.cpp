@@ -117,6 +117,21 @@ namespace {
         }
         HPX_TEST(tuning::learn_cores_by_work({}).empty());
 
+        // the loops without a work, in the order they appear
+        {
+            std::vector<tuning::table_shape_time> times;
+            add_case(times, "parallel", 8, 1, 1.0, 1, counts);
+            for (char const* loop : {"unique", "copy", "merge", "unique"})
+            {
+                times.push_back(tuning::table_shape_time{
+                    "parallel", 8, loop, 2, "warm", 0.0, 1, 1.0});
+            }
+            std::vector<std::string> const expected = {
+                "unique", "copy", "merge"};
+            HPX_TEST(tuning::loops_without_work(times) == expected);
+            HPX_TEST(tuning::loops_without_work({}).empty());
+        }
+
         // loops of the same work are one decision, which a table can give:
         // one core for both (1.1 times the best of the second) rather than
         // each its best, which would give the first two cores (100 times)

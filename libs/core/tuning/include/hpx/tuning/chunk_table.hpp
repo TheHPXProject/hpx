@@ -120,6 +120,13 @@ namespace hpx::tuning {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<cores_by_work_breakpoint>
     learn_cores_by_work(std::vector<table_shape_time> const& times);
 
+    /// The loops of the given times without a work for some shape: their
+    /// algorithm gave task_size_chunk_size no run time of an iteration, so
+    /// learn_cores_by_work leaves those cases out. In the order of their
+    /// first appearance.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::string>
+    loops_without_work(std::vector<table_shape_time> const& times);
+
     /// A table as the value of cores_by_work_us: "<work us>:<cores>,...",
     /// the work with three decimals (whole nanoseconds). Breakpoints that
     /// end up less than a nanosecond above the one before are merged (the
