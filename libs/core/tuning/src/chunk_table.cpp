@@ -205,6 +205,20 @@ namespace hpx::tuning {
             }
         }
 
+        // the bounds of part i of n elements split into parts parts that
+        // differ by at most one element, without forming n * i (which may
+        // overflow a 32-bit size_t)
+        std::pair<std::ptrdiff_t, std::ptrdiff_t> part_bounds(
+            std::size_t const n, std::size_t const parts, std::size_t const i)
+        {
+            std::size_t const quotient = n / parts;
+            std::size_t const remainder = n % parts;
+            std::size_t const first = i * quotient + (std::min) (i, remainder);
+            std::size_t const last = first + quotient + (i < remainder ? 1 : 0);
+            return {static_cast<std::ptrdiff_t>(first),
+                static_cast<std::ptrdiff_t>(last)};
+        }
+
         // writes the inputs with all workers, worker i the block that worker
         // workers - 1 - i reads in a loop of all of them
         template <typename Exec>
@@ -215,11 +229,8 @@ namespace hpx::tuning {
             hpx::experimental::for_loop(
                 hpx::execution::par.on(exec).with(ex::static_chunk_size(1)),
                 std::size_t(0), workers, [&](std::size_t const i) {
-                    std::size_t const block = workers - 1 - i;
-                    auto const first =
-                        static_cast<std::ptrdiff_t>(n * block / workers);
-                    auto const last =
-                        static_cast<std::ptrdiff_t>(n * (block + 1) / workers);
+                    auto const [first, last] =
+                        part_bounds(n, workers, workers - 1 - i);
                     std::copy(d.values_a.begin() + first,
                         d.values_a.begin() + last, d.a.begin() + first);
                     std::copy(d.values_b.begin() + first,
@@ -236,10 +247,7 @@ namespace hpx::tuning {
             hpx::experimental::for_loop(
                 hpx::execution::par.on(exec).with(ex::static_chunk_size(1)),
                 std::size_t(0), workers, [&](std::size_t const i) {
-                    auto const first =
-                        static_cast<std::ptrdiff_t>(n * i / workers);
-                    auto const last =
-                        static_cast<std::ptrdiff_t>(n * (i + 1) / workers);
+                    auto const [first, last] = part_bounds(n, workers, i);
                     std::fill(
                         buffer.begin() + first, buffer.begin() + last, value);
                 });
@@ -411,6 +419,18 @@ namespace hpx::tuning {
         {
             throw std::invalid_argument(
                 "measure_table_times: at least one repetition is needed");
+        }
+        // a loop needs elements (minmax_element returns no element for an
+        // empty range, and merge two halves)
+        for (std::size_t const elements : options.sizes)
+        {
+            if (elements < 2)
+            {
+                throw std::invalid_argument(
+                    "measure_table_times: a size of at least 2 elements is "
+                    "needed, not " +
+                    std::to_string(elements));
+            }
         }
 
         std::size_t const pool_size =
@@ -598,6 +618,23 @@ namespace hpx::tuning {
                 return l.work_us < r.work_us;
             });
 
+        // groups of the same work are one decision: a table indexed by the
+        // work can't give them different cores
+        std::vector<group> merged;
+        for (group& g : groups)
+        {
+            if (!merged.empty() && merged.back().work_us == g.work_us)
+            {
+                merged.back().cases.insert(
+                    merged.back().cases.end(), g.cases.begin(), g.cases.end());
+            }
+            else
+            {
+                merged.push_back(HPX_MOVE(g));
+            }
+        }
+        groups = HPX_MOVE(merged);
+
         // the cost of a group on a core count: the sum over its cases of the
         // log of the time over the case's best
         auto const cost = [&](group const& g, std::size_t const c) {
@@ -645,16 +682,22 @@ namespace hpx::tuning {
         }
 
         // a breakpoint at each change of the cores, at the geometric mean of
-        // the works around it
+        // the works around it, at most the largest work a table may have
+        // (ex::detail::max_cores_by_work_us): a change above it takes effect from there
         std::vector<cores_by_work_breakpoint> table;
         if (path.front() != 1)
-            table.push_back({groups.front().work_us / 2.0, path.front()});
+        {
+            table.push_back({(std::min) (groups.front().work_us / 2.0,
+                                 ex::detail::max_cores_by_work_us),
+                path.front()});
+        }
         for (std::size_t g = 1; g != groups.size(); ++g)
         {
             if (path[g] == path[g - 1])
                 continue;
-            double const work_us =
-                std::sqrt(groups[g - 1].work_us * groups[g].work_us);
+            double const work_us = (std::min) (std::sqrt(groups[g - 1].work_us *
+                                                   groups[g].work_us),
+                ex::detail::max_cores_by_work_us);
             if (!table.empty() && !(work_us > table.back().work_us))
                 table.back().cores = path[g];
             else
@@ -671,7 +714,8 @@ namespace hpx::tuning {
         double last = -1.0;
         for (cores_by_work_breakpoint const& b : table)
         {
-            if (!(b.work_us >= 0.0) || b.work_us > 1e6 || b.cores == 0)
+            if (!(b.work_us >= 0.0) ||
+                b.work_us > ex::detail::max_cores_by_work_us || b.cores == 0)
                 continue;
             std::ostringstream os;
             os << std::fixed << std::setprecision(3) << b.work_us;
@@ -748,6 +792,18 @@ namespace hpx::tuning {
             if (text.empty())
                 continue;
 
+            // the table as HPX reads it from the file: what the replay below
+            // and the runtime use
+            std::vector<cores_by_work_breakpoint> written;
+            for (auto const& entry : ex::detail::parse_cores_by_work(text))
+                written.push_back({entry.work_ps / 1e6, entry.cores});
+            if (written.empty())
+            {
+                throw std::logic_error(
+                    "add_cores_by_work_settings: the learned table " + text +
+                    " is not one HPX reads");
+            }
+
             // the table replayed on its own times: the geometric mean of
             // each case's time with the table's cores over its best
             std::map<std::tuple<std::string, std::size_t, std::string>,
@@ -763,7 +819,7 @@ namespace hpx::tuning {
                 for (auto const& [cores, t] : by_cores)
                     best = (std::min) (best, t->median_us);
                 auto const it = by_cores.find(
-                    table_cores(table, by_cores.begin()->second->work_us));
+                    table_cores(written, by_cores.begin()->second->work_us));
                 if (it == by_cores.end() || !(best > 0.0))
                     continue;
                 log_sum += std::log(it->second->median_us / best);

@@ -28,6 +28,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -96,9 +97,10 @@ namespace hpx_tune {
         };
 
         // With a table of the cores by work, the loops at each of its
-        // breakpoints and a nanosecond below: the table's cores (at most the
-        // available ones), and those of the breakpoint before (one below the
-        // first).
+        // breakpoints and a nanosecond below, in whole nanoseconds as the
+        // runtime takes them: the cores the table gives for that work (those
+        // of the last breakpoint it reaches, one below the first), at most
+        // the available ones.
         std::vector<core_probe> table_probes(
             std::vector<hpx::execution::experimental::detail::
                     cores_by_work_entry> const& table,
@@ -106,24 +108,32 @@ namespace hpx_tune {
         {
             std::size_t const max_cores =
                 (std::max) (available, std::size_t(1));
-            std::vector<core_probe> probes;
-            std::size_t cores_before = 1;
-            double work_before = 0.0;
+            auto const cores_at = [&](std::size_t const work_ns) {
+                double const work_ps = static_cast<double>(work_ns) * 1000.0;
+                std::size_t cores = 1;
+                for (auto const& entry : table)
+                {
+                    if (work_ps < entry.work_ps)
+                        break;
+                    cores = entry.cores;
+                }
+                return (std::min) (cores, max_cores);
+            };
+
+            std::set<std::size_t> works;
             for (auto const& entry : table)
             {
                 auto const work =
-                    static_cast<std::size_t>(std::ceil(entry.work_ps / 1000.0));
-                if (work >= 2 &&
-                    static_cast<double>(work - 1) * 1000.0 >= work_before)
-                {
-                    probes.push_back(
-                        {work - 1, (std::min) (cores_before, max_cores)});
-                }
-                probes.push_back({(std::max) (work, std::size_t(1)),
-                    (std::min) (entry.cores, max_cores)});
-                cores_before = entry.cores;
-                work_before = entry.work_ps;
+                    (std::max) (static_cast<std::size_t>(
+                                    std::ceil(entry.work_ps / 1000.0)),
+                        std::size_t(1));
+                works.insert(work);
+                if (work >= 2)
+                    works.insert(work - 1);
             }
+            std::vector<core_probe> probes;
+            for (std::size_t const work : works)
+                probes.push_back({work, cores_at(work)});
             return probes;
         }
 
@@ -277,10 +287,13 @@ namespace hpx_tune {
         // The table of the cores by work the file gives an executor for a
         // pool, as the runtime reads it (see table_text): that of the first
         // of the pool's sections that has one, else the executor's; "-" if
-        // none has one or if it isn't a table.
+        // none has one. An entry that is empty or isn't a table is passed
+        // over, as the runtime does; one that isn't a table is added to
+        // invalid.
         std::string table_text_of_file(hpx::util::section const& file,
             std::string const& executor,
-            std::vector<std::string> const& sections)
+            std::vector<std::string> const& sections,
+            std::vector<std::string>& invalid)
         {
             std::vector<std::string> entries;
             for (std::string const& section : sections)
@@ -292,12 +305,16 @@ namespace hpx_tune {
                 "hpx.task_size_chunk_size." + executor + ".cores_by_work_us");
             for (std::string const& entry : entries)
             {
-                if (file.has_entry(entry))
-                {
-                    auto const table = hpx::execution::experimental::detail::
-                        parse_cores_by_work(file.get_entry(entry));
+                if (!file.has_entry(entry))
+                    continue;
+                std::string const value = file.get_entry(entry);
+                auto const table =
+                    hpx::execution::experimental::detail::parse_cores_by_work(
+                        value);
+                if (!table.empty())
                     return table_text(&table);
-                }
+                if (value.find_first_not_of(" \t") != std::string::npos)
+                    invalid.push_back(entry + " = " + value);
             }
             return "-";
         }
@@ -1020,8 +1037,16 @@ namespace hpx_tune {
                 }
 
                 // the table the file gives, as the runtime takes it
+                std::vector<std::string> invalid;
                 std::string const file_table =
-                    table_text_of_file(file, executor, lookup);
+                    table_text_of_file(file, executor, lookup, invalid);
+                for (std::string const& entry : invalid)
+                {
+                    result.failures.push_back(where + ": " + entry +
+                        " is not a table of cores by work the runtime reads "
+                        "(<work in us>:<cores>, in increasing work up to "
+                        "1000000 us), it is ignored");
+                }
                 if (file_table != runtime_table)
                 {
                     result.failures.push_back(where +

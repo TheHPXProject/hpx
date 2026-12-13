@@ -378,6 +378,36 @@ int main(int argc, char* argv[])
     }
     HPX_TEST_EQ(run_tool("--chunk --check \"" + wrong_file + "\""), 0);
 
+    // breakpoints less than a nanosecond apart: the loops are probed at
+    // whole nanoseconds, where the runtime gives the later breakpoint's
+    // cores, the check holds
+    {
+        std::ofstream out(wrong_file);
+        out << "[hpx.task_size_chunk_size.parallel." << pool_size << "]\n"
+            << "cores_by_work_us = 0.0011:1,0.0012:2\n";
+    }
+    HPX_TEST_EQ(run_tool("--chunk --check \"" + wrong_file + "\""), 0);
+
+    // an empty table for the pool size: the runtime takes the executor's,
+    // the check holds
+    {
+        std::ofstream out(wrong_file);
+        out << "[hpx.task_size_chunk_size.parallel]\n"
+            << "cores_by_work_us = 0.002:2\n"
+            << "[hpx.task_size_chunk_size.parallel." << pool_size << "]\n"
+            << "cores_by_work_us =\n";
+    }
+    HPX_TEST_EQ(run_tool("--chunk --check \"" + wrong_file + "\""), 0);
+
+    // a value that isn't a table (a work above a second): the runtime
+    // ignores it, the check fails
+    {
+        std::ofstream out(wrong_file);
+        out << "[hpx.task_size_chunk_size.parallel." << pool_size << "]\n"
+            << "cores_by_work_us = 2000000:2\n";
+    }
+    HPX_TEST_NEQ(run_tool("--chunk --check \"" + wrong_file + "\""), 0);
+
     // a file whose value the runtime doesn't take (above a second, out of
     // range): the executor keeps the default, the check fails
     {

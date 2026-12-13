@@ -116,6 +116,47 @@ namespace {
             HPX_TEST(tuning::learn_cores_by_work(times).empty());
         }
         HPX_TEST(tuning::learn_cores_by_work({}).empty());
+
+        // loops of the same work are one decision, which a table can give:
+        // one core for both (1.1 times the best of the second) rather than
+        // each its best, which would give the first two cores (100 times)
+        {
+            std::vector<tuning::table_shape_time> times;
+            auto const add = [&](std::size_t elements, std::size_t cores,
+                                 double us) {
+                times.push_back(tuning::table_shape_time{
+                    "parallel", 2, "copy", elements, "warm", 10.0, cores, us});
+            };
+            add(1, 1, 1.0);
+            add(1, 2, 100.0);
+            add(2, 1, 1.1);
+            add(2, 2, 1.0);
+            HPX_TEST(tuning::learn_cores_by_work(times).empty());
+        }
+
+        // a change of the cores above the largest work a table may have
+        // takes effect from there instead of being lost
+        {
+            std::vector<std::size_t> const few = {1, 2, 4};
+            std::vector<tuning::table_shape_time> times;
+            add_case(times, "parallel", 4, 1, 500000.0, 2, few);
+            add_case(times, "parallel", 4, 2, 2500000.0, 4, few);
+            auto const table = tuning::learn_cores_by_work(times);
+            HPX_TEST_EQ(table.size(), std::size_t(2));
+            if (table.size() == 2)
+            {
+                HPX_TEST_EQ(table[0].work_us, 250000.0);
+                HPX_TEST_EQ(table[0].cores, std::size_t(2));
+                HPX_TEST_EQ(table[1].work_us,
+                    hpx::execution::experimental::detail::max_cores_by_work_us);
+                HPX_TEST_EQ(table[1].cores, std::size_t(4));
+            }
+            HPX_TEST_EQ(
+                hpx::execution::experimental::detail::parse_cores_by_work(
+                    tuning::cores_by_work_text(table))
+                    .size(),
+                std::size_t(2));
+        }
     }
 
     void test_text()
@@ -257,6 +298,14 @@ namespace {
         options.placements = {"lukewarm"};
         HPX_TEST_THROW(
             tuning::measure_table_times(options), std::invalid_argument);
+        // a loop needs at least two elements
+        options.placements = {"warm"};
+        for (std::size_t const size : {0, 1})
+        {
+            options.sizes = {size};
+            HPX_TEST_THROW(
+                tuning::measure_table_times(options), std::invalid_argument);
+        }
 
         return hpx::local::finalize();
     }
