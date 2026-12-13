@@ -454,21 +454,24 @@ namespace hpx::lcos::detail {
         {
             hpx::intrusive_ptr<future_data_base> this_(this);    // keep alive
 
-            // Note: it is safe to access the data store as no other thread
-            //       should access it concurrently. There shouldn't be any
-            //       threads attempting to read the value as the state is still
-            //       empty. Also, there can be only one thread (this thread)
-            //       attempting to set the value by definition.
+            // State stays 'empty' until the store below, so is_ready() does
+            // not exclude another setter. Construct under mtx_ so a second
+            // setter cannot placement-new into storage_.
+            std::unique_lock<mutex_type> l(mtx_);
+            [[maybe_unused]] util::ignore_while_checking<decltype(l)> il(&l);
+
+            if (is_ready())
+            {
+                l.unlock();
+                HPX_THROW_EXCEPTION(hpx::error::promise_already_satisfied,
+                    "future_data_base::set_value",
+                    "data has already been set for this future");
+            }
 
             // set the data
             auto* value_ptr = reinterpret_cast<result_type*>(&storage_);
             // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
             construct(value_ptr, HPX_FORWARD(Ts, ts)...);
-
-            // At this point the lock needs to be acquired to safely access the
-            // registered continuations
-            std::unique_lock<mutex_type> l(mtx_);
-            [[maybe_unused]] util::ignore_while_checking<decltype(l)> il(&l);
 
             // handle all threads waiting for the future to become ready
             auto on_completed = HPX_MOVE(on_completed_);
@@ -544,21 +547,23 @@ namespace hpx::lcos::detail {
         {
             hpx::intrusive_ptr<future_data_base> this_(this);    // keep alive
 
-            // Note: it is safe to access the data store as no other thread
-            //       should access it concurrently. There shouldn't be any
-            //       threads attempting to read the value as the state is still
-            //       empty. Also, there can be only one thread (this thread)
-            //       attempting to set the value by definition.
+            // See set_value(). The exception is constructed under mtx_ so a
+            // concurrent setter cannot placement-new over it.
+            std::unique_lock<mutex_type> l(mtx_);
+            [[maybe_unused]] util::ignore_while_checking<decltype(l)> il(&l);
+
+            if (is_ready())
+            {
+                l.unlock();
+                HPX_THROW_EXCEPTION(hpx::error::promise_already_satisfied,
+                    "future_data_base::set_exception",
+                    "data has already been set for this future");
+            }
 
             // set the data
             auto* exception_ptr =
                 reinterpret_cast<std::exception_ptr*>(&storage_);
             hpx::construct_at(exception_ptr, HPX_MOVE(data));
-
-            // At this point the lock needs to be acquired to safely access the
-            // registered continuations
-            std::unique_lock<mutex_type> l(mtx_);
-            [[maybe_unused]] util::ignore_while_checking<decltype(l)> il(&l);
 
             // handle all threads waiting for the future to become ready
             auto on_completed = HPX_MOVE(on_completed_);

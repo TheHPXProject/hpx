@@ -11,11 +11,14 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/thread.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -751,6 +754,196 @@ void test_assign_to_void()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// set_value placement-news the result before publishing the shared state, so
+// a second setter still observes an empty state and can construct over the
+// object the first setter is still constructing.
+struct overlap_value
+{
+    int id;
+
+    explicit overlap_value(int id)
+      : id(id)
+    {
+    }
+
+    overlap_value(overlap_value&& other) noexcept
+      : id(other.id)
+    {
+        other.id = 0;
+
+        int const depth = in_move.fetch_add(1, std::memory_order_relaxed) + 1;
+        int seen = max_in_move.load(std::memory_order_relaxed);
+        while (seen < depth &&
+            !max_in_move.compare_exchange_weak(
+                seen, depth, std::memory_order_relaxed))
+        {
+        }
+
+        if (id == 1)
+        {
+            while (!release_first.load(std::memory_order_acquire))
+            {
+                std::this_thread::yield();
+            }
+        }
+
+        in_move.fetch_sub(1, std::memory_order_relaxed);
+    }
+
+    overlap_value(overlap_value const&) = delete;
+    overlap_value& operator=(overlap_value const&) = delete;
+    overlap_value& operator=(overlap_value&&) = delete;
+
+    static std::atomic<int> in_move;
+    static std::atomic<int> max_in_move;
+    static std::atomic<bool> release_first;
+};
+
+std::atomic<int> overlap_value::in_move{0};
+std::atomic<int> overlap_value::max_in_move{0};
+std::atomic<bool> overlap_value::release_first{false};
+
+void test_concurrent_set_value_does_not_overlap_construction()
+{
+    overlap_value::in_move.store(0, std::memory_order_relaxed);
+    overlap_value::max_in_move.store(0, std::memory_order_relaxed);
+    overlap_value::release_first.store(false, std::memory_order_relaxed);
+
+    hpx::promise<overlap_value> p;
+    hpx::future<overlap_value> f = p.get_future();
+
+    std::atomic<int> successes{0};
+    std::atomic<int> already_satisfied{0};
+    std::atomic<bool> second_reached_set{false};
+
+    std::thread first([&] {
+        try
+        {
+            p.set_value(overlap_value(1));
+            successes.fetch_add(1, std::memory_order_relaxed);
+        }
+        catch (hpx::exception const& e)
+        {
+            if (e.get_error() == hpx::error::promise_already_satisfied)
+            {
+                already_satisfied.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+        catch (...)
+        {
+        }
+    });
+
+    auto const give_up =
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (overlap_value::in_move.load(std::memory_order_acquire) == 0 &&
+        std::chrono::steady_clock::now() < give_up)
+    {
+        std::this_thread::yield();
+    }
+
+    std::thread second([&] {
+        second_reached_set.store(true, std::memory_order_release);
+        try
+        {
+            p.set_value(overlap_value(2));
+            successes.fetch_add(1, std::memory_order_relaxed);
+        }
+        catch (hpx::exception const& e)
+        {
+            if (e.get_error() == hpx::error::promise_already_satisfied)
+            {
+                already_satisfied.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+        catch (...)
+        {
+        }
+    });
+
+    while (!second_reached_set.load(std::memory_order_acquire) &&
+        std::chrono::steady_clock::now() < give_up)
+    {
+        std::this_thread::yield();
+    }
+
+    auto const overlap_deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+    while (overlap_value::max_in_move.load(std::memory_order_relaxed) < 2 &&
+        std::chrono::steady_clock::now() < overlap_deadline)
+    {
+        std::this_thread::yield();
+    }
+
+    overlap_value::release_first.store(true, std::memory_order_release);
+    first.join();
+    second.join();
+
+    // The losing setter must be rejected without ever entering the
+    // constructor that runs inside set_value. One of the two values is
+    // stored.
+    HPX_TEST_EQ(overlap_value::max_in_move.load(), 1);
+    HPX_TEST_EQ(successes.load(), 1);
+    HPX_TEST_EQ(already_satisfied.load(), 1);
+
+    overlap_value result = f.get();
+    HPX_TEST(result.id == 1 || result.id == 2);
+}
+
+// A throwing constructor leaves the promise unset, so a later set_value
+// has to be able to store a value.
+struct throw_on_first_move
+{
+    int id;
+
+    explicit throw_on_first_move(int id)
+      : id(id)
+    {
+    }
+
+    throw_on_first_move(throw_on_first_move&& other)
+      : id(other.id)
+    {
+        other.id = 0;
+        if (moves.fetch_add(1, std::memory_order_relaxed) == 0)
+        {
+            throw std::runtime_error("first move");
+        }
+    }
+
+    throw_on_first_move(throw_on_first_move const&) = delete;
+    throw_on_first_move& operator=(throw_on_first_move const&) = delete;
+    throw_on_first_move& operator=(throw_on_first_move&&) = delete;
+
+    static std::atomic<int> moves;
+};
+
+std::atomic<int> throw_on_first_move::moves{0};
+
+void test_set_value_retries_after_constructor_throws()
+{
+    throw_on_first_move::moves.store(0, std::memory_order_relaxed);
+
+    hpx::promise<throw_on_first_move> p;
+    hpx::future<throw_on_first_move> f = p.get_future();
+
+    bool threw = false;
+    try
+    {
+        p.set_value(throw_on_first_move(1));
+    }
+    catch (std::runtime_error const&)
+    {
+        threw = true;
+    }
+    HPX_TEST(threw);
+    HPX_TEST(!f.is_ready());
+
+    p.set_value(throw_on_first_move(2));
+    HPX_TEST_EQ(f.get().id, 2);
+}
+
+///////////////////////////////////////////////////////////////////////////////
 using hpx::program_options::options_description;
 using hpx::program_options::variables_map;
 
@@ -787,6 +980,8 @@ int hpx_main(variables_map&)
         test_destroying_a_promise_stores_broken_promise();
         test_destroying_a_packaged_task_stores_broken_task();
         test_assign_to_void();
+        test_concurrent_set_value_does_not_overlap_construction();
+        test_set_value_retries_after_constructor_throws();
     }
 
     hpx::local::finalize();
