@@ -169,11 +169,10 @@ namespace hpx::experimental {
         /// \returns A sender that can be composed with other sender algorithms.
         auto wait_sender()
         {
-            namespace ex = hpx::execution::experimental;
-
             // wait() suspends an HPX thread until the group is complete.
             // Keep the sender lazy and avoid scheduling an extra waiter.
-            return ex::then(ex::just(), [this] { wait(); });
+            return hpx::execution::experimental::then(
+                hpx::execution::experimental::just(), [this] { wait(); });
         }
 
         /// \brief Adds an exception to this \c task_group
