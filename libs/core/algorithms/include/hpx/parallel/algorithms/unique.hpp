@@ -417,11 +417,11 @@ namespace hpx::parallel {
                 using part_result = std::pair<FwdIter, FwdIter>;
 
                 // an iteration has the size of the comparison of two
-                // elements (see unique_copy), or that of the kernel the parts
-                // take (see kernel_iteration_factor)
-                auto const size = task_size_of_kernel_iteration<void,
+                // elements (see unique_copy), or that of the loop the parts
+                // run (see parts_iteration_factor)
+                auto const size = task_size_of_parts_iteration<void,
                     iteration_factors::unique,
-                    kernel_iteration_factor<
+                    parts_iteration_factor<
                         sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>,
                         FwdIter, std::decay_t<Pred>, std::decay_t<Proj>>,
                     task_size_argument_t<FwdIter, Proj>,
@@ -536,11 +536,11 @@ namespace hpx::parallel {
                 using part_result = std::pair<FwdIter, FwdIter>;
 
                 // an iteration has the size of the comparison of two
-                // elements (see unique_copy), or that of the kernel the parts
-                // take (see kernel_iteration_factor)
-                auto const size = task_size_of_kernel_iteration<void,
+                // elements (see unique_copy), or that of the loop the parts
+                // run (see parts_iteration_factor)
+                auto const size = task_size_of_parts_iteration<void,
                     iteration_factors::unique,
-                    kernel_iteration_factor<
+                    parts_iteration_factor<
                         sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>,
                         FwdIter, std::decay_t<Pred>, std::decay_t<Proj>>,
                     task_size_argument_t<FwdIter, Proj>,
@@ -996,11 +996,11 @@ namespace hpx::parallel {
                 // an iteration of step 1 has the size of the comparison of two
                 // elements, step 3 only copies the selected elements
                 auto const size1 =
-                    // (see iteration_factors::unique, or that of the kernel
-                    // the parts take, see kernel_iteration_factor)
-                    task_size_of_kernel_iteration<void,
+                    // (see iteration_factors::unique, or that of the loop
+                    // the parts run, see parts_iteration_factor)
+                    task_size_of_parts_iteration<void,
                         iteration_factors::unique,
-                        kernel_iteration_factor<
+                        parts_iteration_factor<
                             sequential_unique_copy_t<
                                 policy_kind_no_unseq_t<ExPolicy>>,
                             FwdIter1, std::decay_t<Pred>, std::decay_t<Proj>>,

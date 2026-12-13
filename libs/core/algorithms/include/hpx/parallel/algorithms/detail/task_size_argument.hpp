@@ -121,34 +121,33 @@ namespace hpx::parallel::detail {
         return {size, hpx::chrono::picoseconds(0)};
     }
 
-    // The factor of an iteration that a datapar kernel runs instead of the
-    // element-wise loop: Tag is the dispatch point the parallel algorithm
-    // calls for its parts (sequential_find_t<policy_kind_t<ExPolicy>>, for
-    // instance), Args the types the kernel's choice depends on. Without a
-    // specialization the parts run the element-wise loop, whose factor the
-    // algorithm has. A kernel that the dispatch point takes for some of these
-    // types specializes this for them with its own factor (a member type
-    // factor, see iteration_factors), next to its dispatch overload in
-    // datapar/ and under the same condition, so that the factor describes the
-    // loop that runs. Only kernels whose factor differs from the element-wise
-    // loop's need to specialize it.
+    // The factor of an iteration of the loop the parts of a parallel
+    // algorithm run: Tag is the dispatch point the algorithm calls for its
+    // parts (sequential_find_t<policy_kind_t<ExPolicy>>, for instance), Args
+    // the types the choice of the loop depends on. Without a specialization
+    // the parts run the algorithm's own loop, whose factor the algorithm has.
+    // Another implementation of the dispatch point, taken for some of these
+    // types, specializes this for them with its own factor (a member type
+    // factor), next to its overload of the dispatch point and under the same
+    // condition, so that the factor describes the loop that runs. Only
+    // implementations whose factor differs from the algorithm's need to
+    // specialize it.
     HPX_CXX_CORE_EXPORT template <typename Tag, typename... Args>
-    struct kernel_iteration_factor
+    struct parts_iteration_factor
     {
     };
 
     // The size of an iteration as task_size_of_iteration_with gives it, with
-    // the factor of the kernel the parts take (Kernel, a
-    // kernel_iteration_factor) where there is one, else with Factor, the
-    // factor of the element-wise loop.
+    // the factor of the loop the parts run (Parts, a parts_iteration_factor)
+    // where it has one, else with Factor, the algorithm's factor.
     HPX_CXX_CORE_EXPORT template <typename OutIter, typename Factor,
-        typename Kernel, typename... Args, typename F, typename... Iters>
-    [[nodiscard]] hpx::threads::task_size_and_time
-    task_size_of_kernel_iteration(F const& f, Iters const&... its) noexcept
+        typename Parts, typename... Args, typename F, typename... Iters>
+    [[nodiscard]] hpx::threads::task_size_and_time task_size_of_parts_iteration(
+        F const& f, Iters const&... its) noexcept
     {
-        if constexpr (requires { typename Kernel::factor; })
+        if constexpr (requires { typename Parts::factor; })
         {
-            return task_size_of_iteration_with<OutIter, typename Kernel::factor,
+            return task_size_of_iteration_with<OutIter, typename Parts::factor,
                 Args...>(f, its...);
         }
         else

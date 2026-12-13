@@ -1074,11 +1074,11 @@ namespace hpx::parallel {
                 util::cancellation_token<std::size_t> tok(count);
 
                 // an iteration has the size of the comparison of an element
-                // with the value, or that of the kernel the parts take (see
-                // kernel_iteration_factor)
+                // with the value, or that of the loop the parts run (see
+                // parts_iteration_factor)
                 auto const size =
-                    task_size_of_kernel_iteration<void, iteration_factors::find,
-                        kernel_iteration_factor<
+                    task_size_of_parts_iteration<void, iteration_factors::find,
+                        parts_iteration_factor<
                             sequential_find_t<policy_kind_t<policy_type>>, Iter,
                             std::decay_t<T>, std::decay_t<Proj>>,
                         task_size_argument_t<Iter, Proj>, T const&>(
