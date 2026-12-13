@@ -47,31 +47,57 @@ namespace hpx::execution::experimental::detail {
         constexpr std::chrono::nanoseconds default_parallel_continuation_cost(
             3800);
 
-        // The minimal run time of a chunk, the cost of starting the cores
-        // and that of a core of the suspending fork-join executors where
-        // hpx.task_size_chunk_size gives no value, measured with hpx_tune's
-        // chunk area (0.7 to 1.2 us, 1.2 to 6.9 us and 175 to 561 ns on 20
-        // to 40 workers). Their regions cost far less than the global
-        // defaults assume, which give such loops too few cores. They apply
-        // as a set, only where none of the three is configured for the
-        // executor (a file of hpx_tune gives the values it measured, and
-        // leaves out a cost it didn't find); a configured global value
+        // The minimal run time of a chunk, the cost of starting the cores and
+        // that of a core of the kinds of executor with defaults of their own,
+        // where hpx.task_size_chunk_size gives no value (a minimal run time
+        // of 0: the global default). They are what a single value for each
+        // carries across machines best: fitted to the best core counts of 14
+        // loops (4 K to 1 M elements, data in the cores' caches, in other
+        // cores' and in memory) on 13 pools of 6 machines and checked on
+        // each machine left out (task-size study, chapter 12, "Without a
+        // tuner file"). The parallel executor's start cost only sets where
+        // a loop gets more than one core (12 us; 10 to 16 us do as well),
+        // the suspending fork-join executors' regions cost far less than
+        // the global defaults assume, which give such loops too few cores.
+        // They apply as a set, only where none of the three is configured
+        // for the executor (a file of hpx_tune gives the values it measured,
+        // and leaves out a cost it didn't find); a configured global value
         // replaces each of them. Executors of other kinds get the global
         // defaults.
-        constexpr std::chrono::nanoseconds default_suspending_min_chunk_time(
-            1000);
-        constexpr std::chrono::nanoseconds default_suspending_start_cost(5000);
-        constexpr std::chrono::nanoseconds default_suspending_core_cost(350);
+        struct kind_defaults
+        {
+            std::string_view executor;
+            std::chrono::nanoseconds min_chunk_time;
+            std::chrono::nanoseconds start_cost;
+            std::chrono::nanoseconds core_cost;
+        };
+        constexpr std::size_t num_kind_defaults = 2;
+        constexpr kind_defaults kinds_defaults[num_kind_defaults] = {
+            {"parallel", std::chrono::nanoseconds(0),
+                std::chrono::nanoseconds(12000), std::chrono::nanoseconds(710)},
+            {"suspending_fork_join", std::chrono::nanoseconds(1000),
+                std::chrono::nanoseconds(3000), std::chrono::nanoseconds(230)}};
 
         // whether a minimal run time of a chunk, a cost of a core or a start
-        // cost is configured for the suspending fork-join executors, for
+        // cost is configured for the executors of each of those kinds, for
         // any number of worker threads or composition
-        std::atomic<bool> suspending_configured(false);
+        std::atomic<bool> kind_configured[num_kind_defaults] = {};
 
-        bool has_defaults_of_its_kind(std::string_view const executor) noexcept
+        // the defaults of the executor's kind if it has some and none of
+        // its values is configured, else null
+        kind_defaults const* defaults_of_its_kind(
+            std::string_view const executor) noexcept
         {
-            return executor == "suspending_fork_join" &&
-                !suspending_configured.load(std::memory_order_relaxed);
+            for (std::size_t i = 0; i != num_kind_defaults; ++i)
+            {
+                if (kinds_defaults[i].executor == executor)
+                {
+                    return kind_configured[i].load(std::memory_order_relaxed) ?
+                        nullptr :
+                        &kinds_defaults[i];
+                }
+            }
+            return nullptr;
         }
 
         // About the rate at which a core copies data that is not in its
@@ -104,10 +130,12 @@ namespace hpx::execution::experimental::detail {
         std::chrono::nanoseconds::rep min_chunk_time_of_kind(
             std::string_view const executor) noexcept
         {
-            if (!min_chunk_time_configured.load(std::memory_order_relaxed) &&
-                has_defaults_of_its_kind(executor))
+            if (kind_defaults const* const defaults =
+                    defaults_of_its_kind(executor);
+                defaults != nullptr && defaults->min_chunk_time.count() > 0 &&
+                !min_chunk_time_configured.load(std::memory_order_relaxed))
             {
-                return default_suspending_min_chunk_time.count();
+                return defaults->min_chunk_time.count();
             }
             return min_chunk_time.load(std::memory_order_relaxed);
         }
@@ -116,9 +144,11 @@ namespace hpx::execution::experimental::detail {
             std::string_view const executor) noexcept
         {
             auto const cost = core_cost_ns.load(std::memory_order_relaxed);
-            if (cost == 0 && has_defaults_of_its_kind(executor))
+            if (kind_defaults const* const defaults =
+                    defaults_of_its_kind(executor);
+                cost == 0 && defaults != nullptr)
             {
-                return default_suspending_core_cost.count();
+                return defaults->core_cost.count();
             }
             return cost;
         }
@@ -127,9 +157,11 @@ namespace hpx::execution::experimental::detail {
             std::string_view const executor) noexcept
         {
             auto const cost = start_cost_ns.load(std::memory_order_relaxed);
-            if (cost == 0 && has_defaults_of_its_kind(executor))
+            if (kind_defaults const* const defaults =
+                    defaults_of_its_kind(executor);
+                cost == 0 && defaults != nullptr)
             {
-                return default_suspending_start_cost.count();
+                return defaults->start_cost.count();
             }
             return cost;
         }
@@ -440,7 +472,10 @@ namespace hpx::execution::experimental::detail {
         executor_min_chunk_times().clear();
         core_kinds().clear();
         any_composition.store(false, std::memory_order_relaxed);
-        suspending_configured.store(false, std::memory_order_relaxed);
+        for (auto& configured : kind_configured)
+        {
+            configured.store(false, std::memory_order_relaxed);
+        }
         update_chunking_cost_bounds();
     }
 
@@ -638,10 +673,13 @@ namespace hpx::execution::experimental::detail {
     chunking_costs get_kind_default_chunking_costs(
         std::string_view const executor) noexcept
     {
-        if (executor == "suspending_fork_join")
+        for (kind_defaults const& defaults : kinds_defaults)
         {
-            return {default_suspending_min_chunk_time,
-                default_suspending_core_cost, default_suspending_start_cost};
+            if (defaults.executor == executor)
+            {
+                return {defaults.min_chunk_time, defaults.core_cost,
+                    defaults.start_cost};
+            }
         }
         return {std::chrono::nanoseconds(0), std::chrono::nanoseconds(0),
             std::chrono::nanoseconds(0)};
@@ -696,16 +734,19 @@ namespace hpx::execution::experimental::detail {
     {
         bool const compositions = std::any_of(times.begin(), times.end(),
             [](auto const& entry) { return !entry.composition.empty(); });
-        bool const suspending =
-            std::any_of(times.begin(), times.end(), [](auto const& entry) {
-                return entry.executor == "suspending_fork_join" &&
-                    (entry.min_chunk_time.count() >= 0 ||
-                        entry.core_cost.count() >= 0 ||
-                        entry.start_cost.count() >= 0);
-            });
+        for (std::size_t i = 0; i != num_kind_defaults; ++i)
+        {
+            bool const configured =
+                std::any_of(times.begin(), times.end(), [&](auto const& entry) {
+                    return entry.executor == kinds_defaults[i].executor &&
+                        (entry.min_chunk_time.count() >= 0 ||
+                            entry.core_cost.count() >= 0 ||
+                            entry.start_cost.count() >= 0);
+                });
+            kind_configured[i].store(configured, std::memory_order_relaxed);
+        }
         executor_min_chunk_times() = HPX_MOVE(times);
         any_composition.store(compositions, std::memory_order_relaxed);
-        suspending_configured.store(suspending, std::memory_order_relaxed);
         update_chunking_cost_bounds();
     }
 }    // namespace hpx::execution::experimental::detail

@@ -574,8 +574,8 @@ void test_min_chunk_time()
 
     ex::detail::set_executor_min_chunk_times({});
     HPX_TEST(ex::get_chunking_costs(exec).min_chunk_time == default_time);
-    HPX_TEST(ex::get_chunking_costs(exec).core_cost == 350ns);
-    HPX_TEST(ex::get_chunking_costs(exec).start_cost == 5us);
+    HPX_TEST(ex::get_chunking_costs(exec).core_cost == 230ns);
+    HPX_TEST(ex::get_chunking_costs(exec).start_cost == 3us);
 }
 
 void test_executor(hpx::threads::thread_priority priority,

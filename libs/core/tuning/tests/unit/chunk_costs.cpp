@@ -247,15 +247,19 @@ namespace {
         // with the minimal run time written for them, so the section for all
         // pool sizes gets those it doesn't measure: at 16 workers R(2) = 8.8
         // us and R(16) = 4.8 us give a start cost of 17.6 us and no cost of a
-        // core (the default, 350 ns); with only 2 workers measured, neither
-        // (the defaults, 5000 and 350 ns)
+        // core (the default of the kind); with only 2 workers measured,
+        // neither (both defaults of the kind)
         {
             namespace ex = hpx::execution::experimental;
             auto const defaults = ex::detail::get_kind_default_chunking_costs(
                 "suspending_fork_join");
             HPX_TEST(defaults.core_cost.count() > 0);
             HPX_TEST(defaults.start_cost.count() > 0);
-            HPX_TEST_EQ(ex::detail::get_kind_default_chunking_costs("parallel")
+            // the parallel_executor's kind has costs of its own too, the
+            // fork_join_executor's none
+            HPX_TEST(ex::detail::get_kind_default_chunking_costs("parallel")
+                         .core_cost.count() > 0);
+            HPX_TEST_EQ(ex::detail::get_kind_default_chunking_costs("fork_join")
                             .core_cost.count(),
                 std::chrono::nanoseconds::rep(0));
 

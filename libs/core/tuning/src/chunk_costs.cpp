@@ -515,12 +515,13 @@ namespace hpx::tuning {
             by_section[name] = HPX_MOVE(settings);
         }
 
-        // An executor whose kind has defaults of its own (the suspending
-        // fork-join executors) loses them with any value of its own, as the
-        // minimal run time these sections give it: where its costs weren't
-        // measured (no pool size larger than two) or no cost of a core was
-        // found, its section for all pool sizes gets those defaults instead
-        // of falling back to the global ones, which don't suit it.
+        // An executor whose kind has defaults of its own (the
+        // parallel_executor and the suspending fork-join executors) loses
+        // them with any value of its own, as the minimal run time these
+        // sections give it: where its costs weren't measured (no pool size
+        // larger than two) or no cost of a core was found, its section for
+        // all pool sizes gets those defaults instead of falling back to the
+        // global ones, which don't suit it.
         std::string const prefix = "hpx.task_size_chunk_size.";
         for (ini_section const& s : sections)
         {

@@ -233,8 +233,9 @@ namespace hpx::execution::experimental::detail {
     // The compiled-in defaults of an executor's kind (named as in
     // hpx.task_size_chunk_size.<executor>), which it takes in place of the
     // global defaults while none of its values is configured: those of the
-    // suspending fork-join executors. Zero for the other kinds and for the
-    // continuation cost (the global defaults apply).
+    // parallel_executor and of the suspending fork-join executors. Zero for
+    // the other kinds, for the parallel_executor's minimal run time of a
+    // chunk and for the continuation cost (the global defaults apply).
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
     get_kind_default_chunking_costs(std::string_view executor) noexcept;
 
