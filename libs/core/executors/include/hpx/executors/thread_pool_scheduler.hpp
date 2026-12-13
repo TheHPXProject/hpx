@@ -615,6 +615,19 @@ namespace hpx::execution::experimental {
         {
             return {};
         }
+
+        // The operations of this scheduler complete on the scheduler itself.
+        // Senders that complete on it, such as continues_on(sndr, sch), ask
+        // the scheduler for its completion scheduler; without this query
+        // they have none unless an environment is given, and bulk after
+        // continues_on(sndr, sch) isn't run on the thread pool (#8526).
+        [[nodiscard]] auto query(
+            hpx::execution::experimental::get_completion_scheduler_t<
+                hpx::execution::experimental::set_value_t>) const noexcept
+            -> thread_pool_policy_scheduler
+        {
+            return *this;
+        }
         /// \endcond
 
     private:
