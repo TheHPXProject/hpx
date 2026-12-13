@@ -948,7 +948,7 @@ namespace hpx::execution::experimental {
             void store_exception(std::exception_ptr e) noexcept
             {
                 {
-                    std::lock_guard<hpx::spinlock> l(mtx);
+                    std::lock_guard<hpx::spinlock_no_backoff> l(mtx);
                     if (!exception)
                     {
                         exception = HPX_MOVE(e);
@@ -965,7 +965,9 @@ namespace hpx::execution::experimental {
             std::atomic<std::uint32_t> remaining;
             std::atomic<bool> skip_jobs{false};
 
-            hpx::spinlock mtx;
+            // never yields: a yield could throw an interruption out of the
+            // noexcept store_exception
+            hpx::spinlock_no_backoff mtx;
             std::exception_ptr exception;
         };
 
