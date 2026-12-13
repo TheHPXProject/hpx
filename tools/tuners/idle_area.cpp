@@ -85,10 +85,11 @@ namespace hpx_tune {
             }
             else if (!c.tuner.empty())
             {
-                throw std::invalid_argument("hpx_tune: --configuration " +
-                    text + ": only " + tuned_scheduler +
-                    " has a tuner; the runtime never reads the rows of "
-                    "another scheduler's tuner");
+                throw std::invalid_argument(hpx::util::format(
+                    "hpx_tune: --configuration {}: only {} has a tuner; the "
+                    "runtime never reads the rows of another scheduler's "
+                    "tuner",
+                    text, tuned_scheduler));
             }
             return c;
         }
@@ -96,7 +97,9 @@ namespace hpx_tune {
         // the configuration as given: <scheduler>[:<tuner>]
         std::string name_of(configuration const& c)
         {
-            return c.tuner.empty() ? c.scheduler : c.scheduler + ":" + c.tuner;
+            return c.tuner.empty() ?
+                c.scheduler :
+                hpx::util::format("{}:{}", c.scheduler, c.tuner);
         }
 
         // the fingerprint's entry of the timer resolution the idle settings
@@ -118,8 +121,8 @@ namespace hpx_tune {
 
         std::string describe(tuning::summary const& s, char const* unit)
         {
-            return number(s.median) + " " + unit + " (quartiles " +
-                number(s.q1) + " to " + number(s.q3) + ")";
+            return hpx::util::format("{} {} (quartiles {} to {})",
+                number(s.median), unit, number(s.q1), number(s.q3));
         }
 
         // what phase 3 found for one configuration and pool size
@@ -144,13 +147,12 @@ namespace hpx_tune {
             std::size_t const pool_size, std::size_t const pu_step,
             std::size_t const runs, double const cap_us)
         {
-            std::ostringstream cap;
-            cap << std::fixed << std::setprecision(0) << cap_us;
             std::vector<std::string> args = {
-                "--hpx:threads=" + std::to_string(pool_size),
-                "--hpx:pu-step=" + std::to_string(pu_step),
+                hpx::util::format("--hpx:threads={}", pool_size),
+                hpx::util::format("--hpx:pu-step={}", pu_step),
                 "--hpx:queuing=" + c.scheduler,
-                "--hpx:ini=hpx.fast_idle_cap_time=" + cap.str(),
+                hpx::util::format(
+                    "--hpx:ini=hpx.fast_idle_cap_time={:.0f}", cap_us),
                 "--idle-measure"};
             if (!c.tuner.empty())
                 args.push_back("--hpx:ini=hpx.scheduler_tuner=" + c.tuner);
@@ -394,35 +396,36 @@ namespace hpx_tune {
         }
         if (timer_resolution_after_us != measured.timer_resolution_us)
         {
-            std::cout << "idle: the timer resolution changed during the "
-                         "measurements, from "
-                      << number(measured.timer_resolution_us) << " to "
-                      << number(timer_resolution_after_us) << " us\n";
+            hpx::util::format_to(std::cout,
+                "idle: the timer resolution changed during the measurements, "
+                "from {} to {} us\n",
+                number(measured.timer_resolution_us),
+                number(timer_resolution_after_us));
         }
 
         if (verbose)
         {
-            std::cout << "clock read: " << describe(clock, "ns") << "\n"
-                      << "spin rate: " << describe(spin, "rounds/us") << "\n";
+            hpx::util::format_to(std::cout, "clock read: {}\nspin rate: {}\n",
+                describe(clock, "ns"), describe(spin, "rounds/us"));
             for (tuning::timed_wait const& w : measured.timed_waits)
             {
-                std::cout << "timed wait of " << number(w.requested_us)
-                          << " us: " << describe(w.actual_us, "us") << "\n";
+                hpx::util::format_to(std::cout, "timed wait of {} us: {}\n",
+                    number(w.requested_us), describe(w.actual_us, "us"));
             }
-            std::cout << "wake up, asleep: "
-                      << describe(measured.wake.asleep_us, "us")
-                      << "\nwake up, spinning: "
-                      << describe(measured.wake.spinning_us, "us") << "\n";
+            hpx::util::format_to(std::cout,
+                "wake up, asleep: {}\nwake up, spinning: {}\n",
+                describe(measured.wake.asleep_us, "us"),
+                describe(measured.wake.spinning_us, "us"));
             if (weigh_spin)
             {
                 tuning::spin_cost const& c = measured.spin;
-                std::cout << "kernel alone: " << describe(c.alone_ms, "ms")
-                          << "\nkernel, a neighbouring core spinning: "
-                          << describe(c.neighbour_ms, "ms") << "\nkernel, "
-                          << c.spinning_cores << " other cores spinning: "
-                          << describe(c.all_others_ms, "ms")
-                          << "\nkernel, its SMT sibling spinning: "
-                          << describe(c.sibling_ms, "ms") << "\n";
+                hpx::util::format_to(std::cout,
+                    "kernel alone: {}\nkernel, a neighbouring core spinning: "
+                    "{}\nkernel, {} other cores spinning: {}\nkernel, its SMT "
+                    "sibling spinning: {}\n",
+                    describe(c.alone_ms, "ms"), describe(c.neighbour_ms, "ms"),
+                    c.spinning_cores, describe(c.all_others_ms, "ms"),
+                    describe(c.sibling_ms, "ms"));
             }
         }
 
@@ -461,22 +464,22 @@ namespace hpx_tune {
                     {
                         for (std::size_t i = 0; i != m.run_us.size(); ++i)
                         {
-                            std::cout
-                                << "fast idle runs, " << name_of(c) << ", "
-                                << size << " workers, child " << i << ": p90 "
-                                << number(m.cap.child_p90_us[i]) << " us over "
-                                << m.run_us[i].size() << " workers\n";
+                            hpx::util::format_to(std::cout,
+                                "fast idle runs, {}, {} workers, child {}: p90 "
+                                "{} us over {} workers\n",
+                                name_of(c), size, i,
+                                number(m.cap.child_p90_us[i]),
+                                m.run_us[i].size());
                         }
                         for (std::size_t i = 0;
                             i != m.cap.uncapped_p90_us.size(); ++i)
                         {
-                            std::cout << "fast idle runs without a cap, "
-                                      << name_of(c) << ", " << size
-                                      << " workers, child " << i << ": p90 "
-                                      << number(m.cap.uncapped_p90_us[i])
-                                      << " us over "
-                                      << m.uncapped_run_us[i].size()
-                                      << " workers\n";
+                            hpx::util::format_to(std::cout,
+                                "fast idle runs without a cap, {}, {} workers, "
+                                "child {}: p90 {} us over {} workers\n",
+                                name_of(c), size, i,
+                                number(m.cap.uncapped_p90_us[i]),
+                                m.uncapped_run_us[i].size());
                         }
                     }
                     caps.push_back(HPX_MOVE(m));
@@ -525,26 +528,27 @@ namespace hpx_tune {
             }
         }
 
-        std::cout << "idle: " << rows.size() << " sections ("
-                  << configurations.size() << " configurations, the cap for "
-                  << cap_sizes.size() << " pool sizes)\n";
+        hpx::util::format_to(std::cout,
+            "idle: {} sections ({} configurations, the cap for {} pool "
+            "sizes)\n",
+            rows.size(), configurations.size(), cap_sizes.size());
         for (tuning::tuned_setting const& s : settings)
         {
-            std::cout << "  " << s.key << " = " << s.value << " (" << s.reason
-                      << (s.is_default ? ", HPX's default" : "") << ")\n";
+            hpx::util::format_to(std::cout, "  {} = {} ({}{})\n", s.key,
+                s.value, s.reason, s.is_default ? ", HPX's default" : "");
         }
         for (auto const& [name, s] : tuner_settings)
         {
-            std::cout << "  " << name << ": " << s.key << " = " << s.value
-                      << " (" << s.reason << ")\n";
+            hpx::util::format_to(std::cout, "  {}: {} = {} ({})\n", name, s.key,
+                s.value, s.reason);
         }
         for (cap_measurement const& m : caps)
         {
             tuning::tuned_setting const& s = m.cap.setting;
-            std::cout << "  " << name_of(m.config) << ", " << m.pool_size
-                      << " workers: " << s.key << " = " << s.value << " ("
-                      << s.reason << (s.is_default ? ", HPX's default" : "")
-                      << ")\n";
+            hpx::util::format_to(std::cout,
+                "  {}, {} workers: {} = {} ({}{})\n", name_of(m.config),
+                m.pool_size, s.key, s.value, s.reason,
+                s.is_default ? ", HPX's default" : "");
         }
 
         return area_result{tuning::to_sections(rows),
@@ -671,18 +675,17 @@ namespace hpx_tune {
                 it != rows.by_size.end() && it->second.*setting)
             {
                 return {*(it->second.*setting),
-                    "the row of " + std::to_string(workers) + " workers"};
+                    hpx::util::format("the row of {} workers", workers)};
             }
             if (rows.any_size && (*rows.any_size).*setting)
                 return {*((*rows.any_size).*setting), "the row for any size"};
             return {plain, "the plain setting"};
         }
 
+        // six significant digits, as a stream writes it
         std::string value_text(double const value)
         {
-            std::ostringstream os;
-            os << value;
-            return os.str();
+            return hpx::util::format("{:g}", value);
         }
 
         // the two pool sizes of the child of one scheduler and tuner: the
@@ -742,8 +745,8 @@ namespace hpx_tune {
         {
             namespace policies = hpx::threads::policies;
             std::string const prefix = child_line_prefix("idle");
-            // every digit of a setting, so that the parent compares values
-            std::cout << std::setprecision(17);
+            // every digit of a setting (17 significant ones), so that the
+            // parent compares values
             for (std::size_t i = 0; i != hpx::resource::get_num_thread_pools();
                 ++i)
             {
@@ -752,12 +755,12 @@ namespace hpx_tune {
                     hpx::resource::get_thread_pool(name).get_scheduler();
                 std::size_t const workers =
                     hpx::resource::get_num_threads(name);
-                std::cout << prefix << "pool " << name << " " << workers << " "
-                          << idle_settings_of::longest(*scheduler) << " "
-                          << idle_settings_of::spin(*scheduler) << " "
-                          << hpx::resource::get_thread_pool(name)
-                                 .get_fast_idle_cap_time()
-                          << "\n";
+                hpx::util::format_to(std::cout,
+                    "{}pool {} {} {:.17g} {:.17g} {:.17g}\n", prefix, name,
+                    workers, idle_settings_of::longest(*scheduler),
+                    idle_settings_of::spin(*scheduler),
+                    hpx::resource::get_thread_pool(name)
+                        .get_fast_idle_cap_time());
 
                 auto const* const tuned = dynamic_cast<
                     policies::local_priority_tuned_scheduler<> const*>(
@@ -772,8 +775,8 @@ namespace hpx_tune {
                 if (longest_id == policies::scheduler_tuning_parameters::npos ||
                     spin_id == policies::scheduler_tuning_parameters::npos)
                 {
-                    std::cout << prefix << "tuned " << name << " " << workers
-                              << " none\n";
+                    hpx::util::format_to(std::cout, "{}tuned {} {} none\n",
+                        prefix, name, workers);
                     continue;
                 }
                 float const longest = parameters.get<float>(0, longest_id);
@@ -785,9 +788,10 @@ namespace hpx_tune {
                         parameters.get<float>(w, longest_id) == longest &&
                         parameters.get<float>(w, spin_id) == spin;
                 }
-                std::cout << prefix << "tuned " << name << " " << workers << " "
-                          << (same ? 1 : 0) << " " << longest << " " << spin
-                          << "\n";
+                hpx::util::format_to(std::cout,
+                    "{}tuned {} {} {} {:.17g} {:.17g}\n", prefix, name, workers,
+                    same ? 1 : 0, static_cast<double>(longest),
+                    static_cast<double>(spin));
 
                 // what the tuner started from: the scale of the rounds of
                 // worker 0, and adaptive-spin's wake cost (-1 for another
@@ -804,8 +808,9 @@ namespace hpx_tune {
                 double const wake = adaptive == nullptr ?
                     -1.0 :
                     static_cast<double>(adaptive->wake_cost(0));
-                std::cout << prefix << "tuner " << name << " " << workers << " "
-                          << scale << " " << wake << "\n";
+                hpx::util::format_to(std::cout,
+                    "{}tuner {} {} {:.17g} {:.17g}\n", prefix, name, workers,
+                    scale, wake);
             }
             std::cout << std::flush;
             return hpx::local::finalize();
@@ -947,24 +952,27 @@ namespace hpx_tune {
         for (auto const& [key, rows] : all_rows)
         {
             auto const& [scheduler, tuner] = key;
-            std::string const row_name = scheduler + "." + tuner;
+            std::string const row_name =
+                hpx::util::format("{}.{}", scheduler, tuner);
             bool const tuned = scheduler == tuned_scheduler;
             if (!tuned && tuner != "none")
             {
-                result.lines.push_back(row_name + ": never taken (only " +
-                    tuned_scheduler + " has tuners), not checked");
+                result.lines.push_back(hpx::util::format(
+                    "{}: never taken (only {} has tuners), not checked",
+                    row_name, tuned_scheduler));
                 continue;
             }
 
             auto const [first, second] = pool_sizes_for(rows, cores);
             std::vector<std::string> args = {
-                "--hpx:threads=" + std::to_string(first + second),
+                hpx::util::format("--hpx:threads={}", first + second),
                 "--hpx:config=" + context.file, "--hpx:queuing=" + scheduler,
                 "--hpx:ini=hpx.max_idle_backoff_time=" +
                     value_text(plain_longest),
                 "--hpx:ini=hpx.min_idle_backoff_time=" + value_text(plain_spin),
                 "--hpx:ini=hpx.fast_idle_cap_time=" + value_text(plain_cap),
-                "--idle-first-pool=" + std::to_string(second == 0 ? 0 : first)};
+                hpx::util::format(
+                    "--idle-first-pool={}", second == 0 ? 0 : first)};
             if (tuned)
             {
                 // the tuner's plain settings, and a period so long that the
@@ -985,7 +993,8 @@ namespace hpx_tune {
             }
             catch (std::exception const& e)
             {
-                result.failures.push_back(row_name + ": " + e.what());
+                result.failures.push_back(
+                    hpx::util::format("{}: {}", row_name, e.what()));
                 continue;
             }
 
@@ -1011,9 +1020,10 @@ namespace hpx_tune {
                         continue;
                     if (word == "none")
                     {
-                        result.failures.push_back(row_name + ", pool " + pool +
-                            ": the tuned scheduler has no idle tuning "
-                            "parameters");
+                        result.failures.push_back(hpx::util::format(
+                            "{}, pool {}: the tuned scheduler has no idle "
+                            "tuning parameters",
+                            row_name, pool));
                         continue;
                     }
                     same = word == "1" ? 1 : 0;
@@ -1027,8 +1037,9 @@ namespace hpx_tune {
                     double scale = 0.0, wake = 0.0;
                     if (!(in >> workers >> scale >> wake))
                         continue;
-                    std::string const where = row_name + ", pool " + pool +
-                        " of " + std::to_string(workers) + " workers, tuner";
+                    std::string const where =
+                        hpx::util::format("{}, pool {} of {} workers, tuner",
+                            row_name, pool, workers);
                     std::vector<std::tuple<char const*,
                         std::optional<double> idle_row::*, double, double>>
                         started;
@@ -1053,11 +1064,12 @@ namespace hpx_tune {
                             auto const [row_spin, spin_from] = expected_value(
                                 rows, workers, &idle_row::spin, plain_spin);
                             expected = (std::max) (row_spin, 1.0);
-                            from += " (0: the spin, as " + spin_from + ")";
+                            from += hpx::util::format(
+                                " (0: the spin, as {})", spin_from);
                         }
-                        std::string const text = where + ": " + setting + " " +
-                            value_text(value) + ", " + from + " says " +
-                            value_text(expected);
+                        std::string const text = hpx::util::format(
+                            "{}: {} {}, {} says {}", where, setting,
+                            value_text(value), from, value_text(expected));
                         if (std::abs(value - expected) <=
                             1e-3 * (std::max) (1.0, std::abs(expected)))
                             result.lines.push_back(text);
@@ -1071,9 +1083,9 @@ namespace hpx_tune {
                     continue;
                 }
 
-                std::string const where = row_name + ", pool " + pool + " of " +
-                    std::to_string(workers) + " workers" +
-                    (tag == "tuned" ? ", tuning parameters" : "");
+                std::string const where = hpx::util::format(
+                    "{}, pool {} of {} workers{}", row_name, pool, workers,
+                    tag == "tuned" ? ", tuning parameters" : "");
                 // the cap is a setting of the pool, not a tuning parameter
                 std::vector<std::tuple<char const*,
                     std::optional<double> idle_row::*, double, double>>
@@ -1087,9 +1099,9 @@ namespace hpx_tune {
                 {
                     auto const [expected, from] =
                         expected_value(rows, workers, member, plain);
-                    std::string const text = where + ": " + setting + " " +
-                        value_text(value) + ", " + from + " says " +
-                        value_text(expected);
+                    std::string const text = hpx::util::format(
+                        "{}: {} {}, {} says {}", where, setting,
+                        value_text(value), from, value_text(expected));
                     if (std::abs(value - expected) < 0.5)
                         result.lines.push_back(text);
                     else
@@ -1104,9 +1116,9 @@ namespace hpx_tune {
             std::size_t const expected_pools = second == 0 ? 1 : 2;
             if (pools != expected_pools)
             {
-                result.failures.push_back(row_name + ": " +
-                    std::to_string(pools) + " pools read back, expected " +
-                    std::to_string(expected_pools));
+                result.failures.push_back(
+                    hpx::util::format("{}: {} pools read back, expected {}",
+                        row_name, pools, expected_pools));
             }
         }
         return result;
