@@ -198,9 +198,14 @@ namespace hpx::execution::experimental::detail {
         std::vector<cores_by_work_entry> cores_by_work = {};
     };
 
+    // The largest work of a breakpoint of a table of the cores by work, in
+    // microseconds (one second).
+    HPX_CXX_CORE_EXPORT inline constexpr double max_cores_by_work_us = 1e6;
+
     // The table of the given text: "<work in us>:<cores>" breakpoints
     // separated by commas, in strictly increasing work, each work from 0 to
-    // 1e6 us and each number of cores above 0, surrounding blanks ignored.
+    // max_cores_by_work_us and each number of cores above 0, surrounding
+    // blanks ignored.
     // The work is taken in whole picoseconds, the unit of a loop's work, so
     // two breakpoints less than a picosecond apart are not increasing. Empty
     // if the text is not such a table.

@@ -1121,6 +1121,15 @@ The entries of this section replace the defaults of the executor parameters
 :ref:`hpx_tune_memory`). They are empty by default, which stands for the
 defaults compiled into |hpx|.
 
+Their numbers are read like all numbers of the configuration, with the
+conversions of the C library, which follow the locale set for numbers
+(``LC_NUMERIC``), the C locale unless the application sets another. A
+fraction is written with a decimal point, as in the C locale (``2.5``). An
+application that sets a locale whose decimal separator is not a point (for
+instance with ``std::setlocale``) before |hpx| reads its configuration has
+the entries with a fraction ignored, as values that are not numbers; it
+should set that locale only after |hpx| has started.
+
 .. code-block:: ini
 
    [hpx.task_size_chunk_size]

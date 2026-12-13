@@ -9,6 +9,7 @@
 #include <hpx/execution/detail/chunking_costs_cache.hpp>
 #include <hpx/execution/detail/task_size_chunk_size_defaults.hpp>
 
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/topology.hpp>
 
 #include <algorithm>
@@ -871,21 +872,20 @@ namespace hpx::execution::experimental::detail {
             // whole of its part
             std::string_view const work_text = trim(item.substr(0, colon));
             std::string_view const cores_text = trim(item.substr(colon + 1));
-            // (std::from_chars for floating point isn't available
-            // everywhere)
-            std::string const work_string(work_text);
-            char* work_end = nullptr;
-            double const work_us = work_string.empty() ?
+            // read like the other numbers of the configuration, in the C
+            // locale (see the documentation of the section): -1 where it is
+            // not a number
+            double const work_us = work_text.empty() ?
                 -1.0 :
-                std::strtod(work_string.c_str(), &work_end);
+                hpx::util::from_string<double>(std::string(work_text), -1.0);
             std::size_t cores = 0;
             auto const [cores_end, cores_error] =
                 std::from_chars(cores_text.data(),
                     cores_text.data() + cores_text.size(), cores);
-            if (work_end != work_string.c_str() + work_string.size() ||
-                cores_error != std::errc() ||
+            if (cores_error != std::errc() ||
                 cores_end != cores_text.data() + cores_text.size() ||
-                !(work_us >= 0.0 && work_us <= 1e6) || cores == 0)
+                !(work_us >= 0.0 && work_us <= max_cores_by_work_us) ||
+                cores == 0)
             {
                 return {};
             }
