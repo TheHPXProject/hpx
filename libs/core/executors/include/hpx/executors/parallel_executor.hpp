@@ -390,9 +390,16 @@ namespace hpx::execution {
 
         hpx::threads::mask_type pu_mask() const
         {
+            return pu_mask(static_cast<std::uint32_t>(
+                pool()->get_active_os_thread_count()));
+        }
+
+        // the mask for the given number of active worker threads of the
+        // pool, as read once by the caller
+        hpx::threads::mask_type pu_mask(
+            std::uint32_t const available_threads) const
+        {
             auto const num_threads = get_num_cores();
-            auto const available_threads = static_cast<std::uint32_t>(
-                pool()->get_active_os_thread_count());
             bool const needs_wraparound =
                 num_threads > available_threads || get_first_core() != 0;
 
@@ -440,12 +447,6 @@ namespace hpx::execution {
                 // (which wrap around the active worker threads), else on the
                 // number of cores only
                 bool const compositions = detail::has_executor_compositions();
-                auto const compute = [&] {
-                    return compositions ? detail::get_executor_chunking_costs(
-                                              "parallel", pu_mask()) :
-                                          detail::get_executor_chunking_costs(
-                                              "parallel", num_cores);
-                };
 
                 // outside the runtime there is no pool to cache them for
                 threads::thread_pool_base const* p = nullptr;
@@ -455,12 +456,31 @@ namespace hpx::execution {
                 }
                 catch (...)
                 {
-                    return compute();
+                    return compositions ? detail::get_executor_chunking_costs(
+                                              "parallel", pu_mask()) :
+                                          detail::get_executor_chunking_costs(
+                                              "parallel", num_cores);
                 }
 
+                // the active worker threads read once, for the key and the
+                // mask alike, so that the costs cached under a key are those
+                // of its processing units
+                std::size_t const available =
+                    compositions ? p->get_active_os_thread_count() : 0;
+                auto const compute = [&]() -> detail::chunking_costs_lookup {
+                    if (compositions)
+                    {
+                        return detail::lookup_executor_chunking_costs(
+                            "parallel",
+                            pu_mask(static_cast<std::uint32_t>(available)));
+                    }
+                    return {detail::get_executor_chunking_costs(
+                                "parallel", num_cores),
+                        true};
+                };
+
                 return detail::get_pool_chunking_costs(p->get_pool_index(),
-                    num_cores, compositions, get_first_core(),
-                    compositions ? p->get_active_os_thread_count() : 0,
+                    num_cores, compositions, get_first_core(), available,
                     compute);
             }
             catch (...)

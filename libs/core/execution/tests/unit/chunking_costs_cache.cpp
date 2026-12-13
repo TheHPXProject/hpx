@@ -175,6 +175,53 @@ namespace {
         HPX_TEST_EQ(computed, 5);
     }
 
+    void test_incomplete_lookups()
+    {
+        ex::detail::chunking_costs_cache const cache;
+        int computed = 0;
+        bool complete = false;
+        auto const compute = [&] {
+            ++computed;
+            return ex::detail::chunking_costs_lookup{
+                ex::chunking_costs{1us, 2ns, 3ns, 4ns}, complete};
+        };
+
+        // incomplete costs (a lookup that failed) are returned, not cached
+        auto const costs = cache.get(1, compute);
+        HPX_TEST(costs.min_chunk_time == 1us && costs.core_cost == 2ns &&
+            costs.start_cost == 3ns && costs.continuation_cost == 4ns);
+        cache.get(1, compute);
+        HPX_TEST_EQ(computed, 2);
+
+        // complete ones are
+        complete = true;
+        cache.get(1, compute);
+        HPX_TEST_EQ(computed, 3);
+        cache.get(1, compute);
+        HPX_TEST_EQ(computed, 3);
+
+        // likewise in the caches of the pools, and returned when their key
+        // doesn't fit
+        new_generation();
+        complete = false;
+        std::size_t const pool = 4;
+        ex::detail::get_pool_chunking_costs(pool, 2, false, 0, 0, compute);
+        ex::detail::get_pool_chunking_costs(pool, 2, false, 0, 0, compute);
+        HPX_TEST_EQ(computed, 5);
+        complete = true;
+        ex::detail::get_pool_chunking_costs(pool, 2, false, 0, 0, compute);
+        ex::detail::get_pool_chunking_costs(pool, 2, false, 0, 0, compute);
+        HPX_TEST_EQ(computed, 6);
+
+        std::size_t const too_many = static_cast<std::size_t>(
+            ex::detail::pool_chunking_costs_key::field_max + 1);
+        auto const unfit = ex::detail::get_pool_chunking_costs(
+            pool, too_many, false, 0, 0, compute);
+        HPX_TEST(unfit.min_chunk_time == 1us && unfit.core_cost == 2ns &&
+            unfit.start_cost == 3ns && unfit.continuation_cost == 4ns);
+        HPX_TEST_EQ(computed, 7);
+    }
+
     void test_pool_caches()
     {
         // pools whose index differs by a multiple of the number of caches
@@ -193,6 +240,7 @@ int main()
     test_concurrent_readers();
     test_pool_keys();
     test_pool_costs();
+    test_incomplete_lookups();
     test_pool_caches();
 
     return hpx::util::report_errors();

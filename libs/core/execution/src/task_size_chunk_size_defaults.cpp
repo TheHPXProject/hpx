@@ -616,22 +616,31 @@ namespace hpx::execution::experimental::detail {
     chunking_costs get_executor_chunking_costs(std::string_view const executor,
         hpx::threads::mask_cref_type pus) noexcept
     {
+        return lookup_executor_chunking_costs(executor, pus).costs;
+    }
+
+    chunking_costs_lookup lookup_executor_chunking_costs(
+        std::string_view const executor,
+        hpx::threads::mask_cref_type pus) noexcept
+    {
         std::size_t const pool_size = hpx::threads::count(pus);
         if (!has_executor_compositions())
         {
-            return get_executor_costs(executor, pool_size, nullptr);
+            return {get_executor_costs(executor, pool_size, nullptr), true};
         }
 
         try
         {
             std::vector<std::size_t> const composition =
                 get_pool_composition(pus);
-            return get_executor_costs(executor, pool_size, &composition);
+            return {
+                get_executor_costs(executor, pool_size, &composition), true};
         }
         catch (...)
         {
-            // no memory for the composition: by the number of worker threads
-            return get_executor_costs(executor, pool_size, nullptr);
+            // no memory for the composition: by the number of worker
+            // threads, for this lookup only
+            return {get_executor_costs(executor, pool_size, nullptr), false};
         }
     }
 

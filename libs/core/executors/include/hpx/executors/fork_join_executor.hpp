@@ -1545,7 +1545,7 @@ namespace hpx::execution::experimental {
             experimental::get_chunking_costs_t) const noexcept
         {
             return shared_data_->costs_cache_.get(1, [&] {
-                return experimental::detail::get_executor_chunking_costs(
+                return experimental::detail::lookup_executor_chunking_costs(
                     "fork_join", shared_data_->pu_mask_);
             });
         }

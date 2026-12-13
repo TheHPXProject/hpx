@@ -1185,7 +1185,7 @@ namespace hpx::execution::experimental {
                 // data of its own), for its PUs: the full mask of the pool of
                 // the caller, which the instance was found by.
                 return data->costs_cache_.get(1, [&] {
-                    return experimental::detail::get_executor_chunking_costs(
+                    return experimental::detail::lookup_executor_chunking_costs(
                         "suspending_fork_join", data->pu_mask_);
                 });
             }
@@ -1195,7 +1195,8 @@ namespace hpx::execution::experimental {
                 {
                     auto const compute = [&] {
                         return experimental::detail::
-                            get_executor_chunking_costs("suspending_fork_join",
+                            lookup_executor_chunking_costs(
+                                "suspending_fork_join",
                                 query(experimental::
                                         get_processing_units_mask_t{}));
                     };
@@ -1206,7 +1207,7 @@ namespace hpx::execution::experimental {
                     {
                         return data->costs_cache_.get(1, compute);
                     }
-                    return compute();
+                    return compute().costs;
                 }
                 catch (...)
                 {

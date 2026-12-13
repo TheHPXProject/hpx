@@ -15,12 +15,29 @@
 #include <atomic>
 #include <chrono>
 #include <optional>
+#include <type_traits>
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::execution::experimental::detail {
 
     /// \cond NOINTERNAL
+    // The costs that compute gives, whether it returns them or a
+    // chunking_costs_lookup (for callers that don't cache them).
+    HPX_CXX_CORE_EXPORT template <typename F>
+    chunking_costs compute_chunking_costs(F&& compute)
+    {
+        using result_type = std::decay_t<std::invoke_result_t<F&&>>;
+        if constexpr (std::is_same_v<result_type, chunking_costs_lookup>)
+        {
+            return HPX_FORWARD(F, compute)().costs;
+        }
+        else
+        {
+            return HPX_FORWARD(F, compute)();
+        }
+    }
+
     // A number that changes whenever one of the values an executor's costs
     // come from changes (see chunking_costs_cache).
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::uint64_t
@@ -49,7 +66,8 @@ namespace hpx::execution::experimental::detail {
 
         // The costs cached for key with the current values, else those that
         // compute gives, which are then cached (unless another thread is
-        // storing costs at the same time).
+        // storing costs at the same time). compute returns the costs, or a
+        // chunking_costs_lookup whose costs are cached only if complete.
         template <typename F>
         chunking_costs get(std::uint64_t const key, F&& compute) const
         {
@@ -79,7 +97,21 @@ namespace hpx::execution::experimental::detail {
                 }
             }
 
-            chunking_costs const costs = HPX_FORWARD(F, compute)();
+            chunking_costs costs;
+            using result_type = std::decay_t<std::invoke_result_t<F&&>>;
+            if constexpr (std::is_same_v<result_type, chunking_costs_lookup>)
+            {
+                chunking_costs_lookup const lookup = HPX_FORWARD(F, compute)();
+                if (!lookup.complete)
+                {
+                    return lookup.costs;
+                }
+                costs = lookup.costs;
+            }
+            else
+            {
+                costs = HPX_FORWARD(F, compute)();
+            }
 
             // store them, unless another thread is storing
             std::uint64_t expected = sequence;
@@ -191,7 +223,7 @@ namespace hpx::execution::experimental::detail {
             compositions ? first : 0, compositions ? available : 0, num_cores);
         if (!key)
         {
-            return HPX_FORWARD(F, compute)();
+            return compute_chunking_costs(HPX_FORWARD(F, compute));
         }
         return get_pool_chunking_costs_cache(pool_index)
             .get(*key, HPX_FORWARD(F, compute));

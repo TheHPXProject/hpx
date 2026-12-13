@@ -296,6 +296,23 @@ namespace hpx::execution::experimental::detail {
     get_executor_chunking_costs(
         std::string_view executor, hpx::threads::mask_cref_type pus) noexcept;
 
+    // The costs of an executor, and whether they are complete: not if they
+    // had to fall back to those of the number of worker threads because the
+    // pool's composition couldn't be built (no memory), so that a cache
+    // doesn't keep them and the next lookup tries again (see
+    // chunking_costs_cache).
+    HPX_CXX_CORE_EXPORT struct chunking_costs_lookup
+    {
+        chunking_costs costs;
+        bool complete = true;
+    };
+
+    // The costs of get_executor_chunking_costs for the given processing
+    // units, and whether they are complete.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs_lookup
+    lookup_executor_chunking_costs(
+        std::string_view executor, hpx::threads::mask_cref_type pus) noexcept;
+
     // The minimal run time of a chunk configured for the executor with the
     // given name and number of worker threads: the entry for that number if
     // there is one, else the one for all numbers, else the default one.
