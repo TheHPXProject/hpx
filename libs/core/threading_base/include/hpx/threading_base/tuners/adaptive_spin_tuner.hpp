@@ -15,12 +15,14 @@
 #include <hpx/threading_base/scheduler_tuning.hpp>
 #include <hpx/threading_base/scheduler_tuning_counters.hpp>
 
-#include <array>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
+#include <chrono>
 #include <span>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

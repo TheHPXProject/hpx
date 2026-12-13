@@ -146,7 +146,7 @@ namespace hpx::util::detail {
                 threads::set_thread_state(id_.noref(),
                     threads::thread_schedule_state::pending,
                     threads::thread_restart_state::abort,
-                    threads::thread_priority::boost, true, ec);
+                    threads::thread_priority::high_recursive, true, ec);
                 id_.reset();
             }
             return true;
@@ -262,7 +262,11 @@ namespace hpx::util::detail {
             threads::invalid_thread_id};
     }
 
-    // schedule a high priority task after a given time interval
+    // schedule a high priority task after a given time interval. It uses
+    // high_recursive, not boost: a boosted thread is stored with normal
+    // priority, so the threads its function creates with the default priority
+    // (such as the local actions reading scalar counter values) would wait
+    // behind all queued normal work.
     void interval_timer::schedule_thread(
         [[maybe_unused]] std::unique_lock<mutex_type>& l)
     {
@@ -282,7 +286,7 @@ namespace hpx::util::detail {
             hpx::threads::thread_init_data data(
                 hpx::threads::make_thread_function(hpx::bind_front(
                     &interval_timer::evaluate, this->shared_from_this())),
-                description_.c_str(), threads::thread_priority::boost,
+                description_.c_str(), threads::thread_priority::high_recursive,
                 threads::thread_schedule_hint(),
                 threads::thread_stacksize::default_,
                 threads::thread_schedule_state::suspended, true);
@@ -306,8 +310,8 @@ namespace hpx::util::detail {
                 hpx::chrono::steady_duration(
                     std::chrono::microseconds(microsecs_))
                     .from_now(),
-                id.noref(), suspension_tag, threads::thread_priority::boost,
-                ec);
+                id.noref(), suspension_tag,
+                threads::thread_priority::high_recursive, ec);
 
         if (ec)
         {
@@ -318,7 +322,7 @@ namespace hpx::util::detail {
             threads::set_thread_state(id.noref(),
                 threads::thread_schedule_state::pending,
                 threads::thread_restart_state::abort,
-                threads::thread_priority::boost, true, ec);
+                threads::thread_priority::high_recursive, true, ec);
 
             return;
         }

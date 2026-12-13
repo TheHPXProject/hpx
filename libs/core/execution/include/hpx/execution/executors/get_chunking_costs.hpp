@@ -14,8 +14,10 @@
 #include <hpx/execution/detail/task_size_chunk_size_defaults.hpp>
 #include <hpx/modules/async_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <concepts>
 #include <type_traits>
+#endif
 
 namespace hpx::execution::experimental {
 

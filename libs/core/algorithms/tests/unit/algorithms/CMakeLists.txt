@@ -1,4 +1,4 @@
-# Copyright (c) 2014-2022 Hartmut Kaiser
+# Copyright (c) 2014-2026 Hartmut Kaiser
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -100,6 +100,7 @@ set(tests
     partial_sort_copy
     partition
     partition_copy
+    radix_sort
     reduce_
     reduce_by_key
     reduce_deterministic
@@ -128,6 +129,7 @@ set(tests
     shift_right
     sort
     sort_by_key
+    sort_paths
     sort_exceptions
     stable_partition
     stable_sort
@@ -305,7 +307,7 @@ foreach(test ${tests})
 endforeach()
 
 if(HPX_WITH_CXX_MODULES AND (CMAKE_CXX_COMPILER_ID STREQUAL "Clang"))
-  # Clang (last tested version is v22.1.8) crashes compiling the following tests
+  # Clang (last tested version is v23.1.6) crashes compiling the following tests
   # when C++ module support is enabled.
   set(failing_clang_tests
       copy_if_sender
@@ -316,6 +318,7 @@ if(HPX_WITH_CXX_MODULES AND (CMAKE_CXX_COMPILER_ID STREQUAL "Clang"))
       min_element_sender
       move_sender
       partial_sort_sender
+      partition_copy_sender
       replace_if_sender
       search_sender
       set_difference_sender

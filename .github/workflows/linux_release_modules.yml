@@ -45,3 +45,6 @@ jobs:
       # directory
       extra-targets: install tests.unit.build
       shards: 25
+      # the compiles of some tests (the algorithms, stdexec's when_all) need
+      # so much memory that clang runs out of it with more of them at once
+      test-build-jobs: "2"

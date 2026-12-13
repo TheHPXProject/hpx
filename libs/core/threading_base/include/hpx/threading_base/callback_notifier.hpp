@@ -10,8 +10,10 @@
 #include <hpx/modules/functional.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <deque>
 #include <exception>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

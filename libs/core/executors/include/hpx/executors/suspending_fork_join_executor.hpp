@@ -9,6 +9,8 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/assert.hpp>
+#include <hpx/executors/detail/dependent_jobs_layout.hpp>
 #include <hpx/executors/executor_scheduler.hpp>
 #include <hpx/executors/fork_join_executor.hpp>
 #include <hpx/executors/parallel_executor.hpp>
@@ -16,6 +18,7 @@
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution.hpp>
+#include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/iterator_support.hpp>
@@ -26,14 +29,15 @@
 #include <hpx/modules/tracing.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
 #include <concepts>
-#include <cstddef>
-#include <cstdint>
 #include <exception>
 #include <iterator>
 #include <memory>
@@ -42,6 +46,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -589,11 +594,13 @@ namespace hpx::execution::experimental {
     /// mask always share its worker threads. Copies of a default constructed
     /// executor made before the HPX runtime runs (or on a thread that is not
     /// an HPX thread) share nothing with the original until it is used; each
-    /// of them creates its own worker threads on first use. The worker
-    /// threads exit when the last copy that shares them is destroyed, or when
-    /// the runtime starts to shut down (in hpx::finalize, see
-    /// hpx::register_pre_shutdown_function), whichever
-    /// comes first: suspended threads would keep the runtime from stopping.
+    /// of them creates its own worker threads on first use. Several HPX
+    /// threads may copy the same executor at the same time: those copies
+    /// share the same worker threads. The worker threads exit when the last
+    /// copy that shares them is destroyed, or when the runtime starts to shut
+    /// down (in hpx::finalize, see hpx::register_pre_shutdown_function),
+    /// whichever comes first: suspended threads would keep the runtime from
+    /// stopping.
     /// Using the executor after its worker threads exited throws
     /// invalid_status.
     ///
@@ -653,14 +660,17 @@ namespace hpx::execution::experimental {
         // Create the shared data and the worker threads, if needed.
         shared_data& data() const
         {
-            if (!shared_data_.get())
+            // Other threads may copy this executor at the same time: the
+            // first data published is used by all of them.
+            shared_data* data_ptr = shared_data_.get();
+            if (!data_ptr)
             {
-                shared_data_.assign(std::make_shared<shared_data>(
+                data_ptr = shared_data_.publish(std::make_shared<shared_data>(
                     worker_priority(), worker_stacksize(), schedule_,
                     spin_duration_, nullptr));
             }
 
-            shared_data& data = *shared_data_.get();
+            shared_data& data = *data_ptr;
             if (!data.started() && data.start(annotation()))
             {
                 // The worker threads would keep the runtime from stopping if
@@ -684,10 +694,15 @@ namespace hpx::execution::experimental {
         {
             if constexpr (!Shared)
             {
-                if (!shared_data_.get() &&
-                    threads::get_self_id_data() != nullptr)
+                // Another thread may have published the data without having
+                // started the worker threads yet.
+                if (threads::get_self_id_data() != nullptr)
                 {
-                    (void) data();
+                    if (auto const* const data_ptr = shared_data_.get();
+                        data_ptr == nullptr || !data_ptr->started())
+                    {
+                        (void) data();
+                    }
                 }
             }
             return shared_data_.shared();
@@ -706,6 +721,16 @@ namespace hpx::execution::experimental {
 
         template <typename Body>
         void run_region(Body& body, std::size_t const size) const
+        {
+            run_region(body, size,
+                [this, &body, size] { run_fallback_region(body, size); });
+        }
+
+        // Run a region, and call fallback instead if the shared instance has
+        // too few free slots for it (only a shared executor does).
+        template <typename Body, typename Fallback>
+        void run_region(Body& body, std::size_t const size,
+            [[maybe_unused]] Fallback&& fallback) const
         {
             // A hint that tasks must not be combined says that the iterations
             // depend on each other: each one needs a task of its own, which
@@ -740,7 +765,7 @@ namespace hpx::execution::experimental {
                 {
                     return;
                 }
-                run_fallback_region(body, size);
+                fallback();
             }
             else
             {
@@ -813,6 +838,148 @@ namespace hpx::execution::experimental {
             };
             run_region(body, sizeof...(Fs));
         }
+
+        // The state of bulk_sync_execute_dependent: the jobs of the graph
+        // laid out over the shares of one region (see dependent_jobs_layout).
+        // Each share is a worker of the layout: it takes jobs from its own
+        // entries and steals from the others, and polls until all jobs have
+        // run. A job that throws doesn't end the region: the jobs that
+        // haven't started are counted as done without running, and the first
+        // exception is rethrown on the calling thread.
+        template <typename Graph, typename F, typename Tuple>
+        struct dependent_region
+        {
+            using layout_type =
+                hpx::parallel::execution::detail::dependent_jobs_layout<Graph>;
+
+            dependent_region(Graph const& graph, F& f, Tuple& ts)
+              : layout(graph)
+              , f(f)
+              , ts(ts)
+              , remaining(graph.jobs())
+            {
+            }
+
+            void run_share(std::uint32_t const self) noexcept
+            {
+                // explicitly copy the function (object), as the tasks of
+                // other executors do
+                hpx::optional<std::decay_t<F>> share_f;
+                try
+                {
+                    share_f.emplace(f);
+                }
+                catch (...)
+                {
+                    store_exception(std::current_exception());
+                }
+
+                typename layout_type::position p;
+                while (true)
+                {
+                    if (auto const job = layout.pop(p))
+                    {
+                        run_job(share_f, p, *job);
+                        continue;
+                    }
+
+                    // the shares poll: nobody needs to be woken
+                    if (std::uint32_t const count =
+                            layout.leave(p, [](std::uint32_t) {}))
+                    {
+                        remaining.fetch_sub(count, std::memory_order_acq_rel);
+                    }
+
+                    // Nothing ready: wait for a release of another share,
+                    // or for the end. The other shares run on cores of
+                    // their own, so this spins and yields, but never
+                    // suspends for a time: a timed suspension can take a
+                    // whole timer tick (up to 15.6 ms on Windows). A yield
+                    // throws an interruption of the calling thread: it
+                    // becomes the region's exception (which skips the jobs
+                    // that haven't started), and the share goes on polling
+                    // until the region is done.
+                    hpx::optional<std::pair<std::uint32_t, bool>> found;
+                    while (true)
+                    {
+                        try
+                        {
+                            hpx::util::yield_while<true>(
+                                [&] {
+                                    if (remaining.load(
+                                            std::memory_order_acquire) == 0)
+                                    {
+                                        return false;
+                                    }
+                                    found = layout.find_entry(self, true);
+                                    return !found;
+                                },
+                                "suspending_fork_join_executor::"
+                                "bulk_sync_execute_dependent");
+                            break;
+                        }
+                        catch (...)
+                        {
+                            store_exception(std::current_exception());
+                        }
+                    }
+                    if (!found)
+                    {
+                        return;
+                    }
+                    layout_type::enter(p, *found);
+                }
+            }
+
+            // Run a job, unless an exception was stored before: then take
+            // the rest of the entry as well, without running it.
+            void run_job(hpx::optional<std::decay_t<F>>& share_f,
+                typename layout_type::position& p,
+                std::uint32_t const job) noexcept
+            {
+                if (skip_jobs.load(std::memory_order_relaxed))
+                {
+                    layout.take_rest(p);
+                    return;
+                }
+
+                try
+                {
+                    invoke_element(hpx::util::make_index_pack_t<
+                                       hpx::tuple_size<Tuple>::value>{},
+                        *share_f, job, ts);
+                }
+                catch (...)
+                {
+                    store_exception(std::current_exception());
+                }
+            }
+
+            void store_exception(std::exception_ptr e) noexcept
+            {
+                {
+                    std::lock_guard<hpx::spinlock_no_backoff> l(mtx);
+                    if (!exception)
+                    {
+                        exception = HPX_MOVE(e);
+                    }
+                }
+                skip_jobs.store(true, std::memory_order_relaxed);
+            }
+
+            layout_type layout;
+            F& f;
+            Tuple& ts;
+
+            // the jobs that haven't been released yet (run or skipped)
+            std::atomic<std::uint32_t> remaining;
+            std::atomic<bool> skip_jobs{false};
+
+            // never yields: a yield could throw an interruption out of the
+            // noexcept store_exception
+            hpx::spinlock_no_backoff mtx;
+            std::exception_ptr exception;
+        };
 
         static hpx::threads::mask_type default_pu_mask()
         {
@@ -906,6 +1073,107 @@ namespace hpx::execution::experimental {
                 [&](std::exception_ptr&& ep) {
                     return hpx::make_exceptional_future<result_type>(
                         HPX_MOVE(ep));
+                });
+        }
+
+        // Run f(job, ts...) for the jobs of a static job graph, a job after
+        // the jobs of the nodes it waits for (see
+        // hpx::parallel::execution::bulk_sync_execute_dependent). The graph
+        // runs in one region of as many shares as its widest level has jobs
+        // (at most the executor's processing units), so that the other
+        // processing units stay free for other regions. The shared executor
+        // runs the graph on its parallel_executor if not enough of them are
+        // free.
+        template <typename F,
+            hpx::execution::experimental::static_job_graph Graph,
+            typename... Ts>
+        void bulk_sync_execute_dependent(
+            F&& f, Graph const& graph, Ts&&... ts) const
+        {
+            HPX_TRACING_MARK_EVENT(
+                "suspending_fork_join_executor::bulk_sync_execute_dependent");
+
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+            char const* const annotation = this->annotation();
+            hpx::scoped_annotation annotate(annotation ?
+                    annotation :
+                    "suspending_fork_join_executor::"
+                    "bulk_sync_execute_dependent");
+#endif
+            HPX_ASSERT(graph.finished());
+            if (graph.jobs() == 0)
+            {
+                return;
+            }
+
+            // Jobs that must not be combined get a task each: the levels run
+            // one after the other, with hierarchical spawning (as the bulk
+            // operations do for this hint).
+            if (hpx::threads::do_not_combine_tasks(
+                    experimental::get_hint(parallel_exec_).sharing_mode()))
+            {
+                auto const exec =
+                    hpx::execution::to_hierarchical_spawning(parallel_exec_);
+                hpx::execution::experimental::level_order<Graph> const order(
+                    graph);
+                for (std::uint32_t level = 0; level != order.levels(); ++level)
+                {
+                    hpx::parallel::execution::bulk_sync_execute(
+                        exec, f, order.jobs_of_level(level), ts...);
+                }
+                return;
+            }
+
+            using layout_type =
+                hpx::parallel::execution::detail::dependent_jobs_layout<Graph>;
+            std::uint32_t const width = (std::max) (std::uint32_t(1),
+                (std::min) (layout_type::width(graph),
+                    static_cast<std::uint32_t>(region_num_cores())));
+
+            auto argument_pack = hpx::forward_as_tuple(ts...);
+            dependent_region<Graph, std::remove_reference_t<F>,
+                decltype(argument_pack)>
+                state(graph, f, argument_pack);
+            state.layout.lay_out(width);
+
+            auto body = [&state](std::size_t first, std::size_t const last) {
+                for (/**/; first != last; ++first)
+                {
+                    state.run_share(static_cast<std::uint32_t>(first));
+                }
+            };
+
+            // A shared executor whose shared instance has too few free slots
+            // runs the graph through the parallel_executor (the shares wait
+            // for each other's jobs: they can't run as independent tasks).
+            run_region(body, width, [&] {
+                hpx::parallel::execution::bulk_sync_execute_dependent(
+                    parallel_exec_, f, graph, ts...);
+            });
+
+            if (state.exception)
+            {
+                std::rethrow_exception(state.exception);
+            }
+        }
+
+        // The asynchronous form runs the synchronous one on a task of the
+        // parallel_executor, so that the calling thread doesn't take part in
+        // the region. The graph has to outlive the returned future.
+        template <typename F,
+            hpx::execution::experimental::static_job_graph Graph,
+            typename... Ts>
+        hpx::future<void> bulk_async_execute_dependent(
+            F&& f, Graph const& graph, Ts&&... ts) const
+        {
+            return hpx::parallel::execution::async_execute(parallel_exec_,
+                [exec = *this, f = HPX_FORWARD(F, f), &graph,
+                    ts = hpx::make_tuple(HPX_FORWARD(Ts, ts)...)]() mutable {
+                    hpx::invoke_fused(
+                        [&](auto&... args) {
+                            exec.bulk_sync_execute_dependent(f, graph, args...);
+                        },
+                        ts);
                 });
         }
 

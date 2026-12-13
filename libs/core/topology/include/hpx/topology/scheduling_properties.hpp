@@ -10,7 +10,9 @@
 #include <hpx/modules/async_base.hpp>
 #include <hpx/topology/detail/mask_fallback.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 namespace hpx::execution::experimental {
 
