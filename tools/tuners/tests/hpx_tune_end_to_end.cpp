@@ -66,7 +66,7 @@ namespace {
     // the option that makes this test the process started without the file
     char const* const defaults_option = "--end-to-end-defaults";
 
-    std::string quoted(std::string const& text)
+    std::string quote_text(std::string const& text)
     {
         return '"' + text + '"';
     }
@@ -76,7 +76,7 @@ namespace {
 #if defined(_WIN32)
         // cmd.exe drops the first and the last quote of a command that
         // starts with one
-        command = quoted(command);
+        command = quote_text(command);
 #endif
         hpx::util::format_to(std::cout, "running: {}\n", command) << std::flush;
         return std::system(command.c_str());
@@ -682,12 +682,12 @@ int main(int argc, char* argv[])
     }
 
     // one run of both areas, small enough for a test
-    HPX_TEST_EQ(
-        run_command(hpx::util::format(
-            "{} --memory --memory-runs 1 --chunk --chunk-pool-size {} "
-            "--chunk-runs 1 --chunk-regions 50 --chunk-chains 5 "
-            "--repeats 3 --output {}",
-            quoted(HPX_TUNE_EXECUTABLE), pool_size, quoted(areas_file))),
+    HPX_TEST_EQ(run_command(hpx::util::format(
+                    "{} --memory --memory-runs 1 --chunk --chunk-pool-size {} "
+                    "--chunk-runs 1 --chunk-regions 50 --chunk-chains 5 "
+                    "--repeats 3 --output {}",
+                    quote_text(HPX_TUNE_EXECUTABLE), pool_size,
+                    quote_text(areas_file))),
         0);
 
     // the chunk area ran after the memory area, its children with the
@@ -723,7 +723,7 @@ int main(int argc, char* argv[])
 
     // this test once more, without the file
     HPX_TEST_EQ(run_command(hpx::util::format(
-                    "{} {} {}", quoted(argv[0]), defaults_option, threads)),
+                    "{} {} {}", quote_text(argv[0]), defaults_option, threads)),
         0);
 
     return hpx::util::report_errors();

@@ -65,13 +65,12 @@ namespace {
             HPX_TEST_EQ(table.size(), std::size_t(3));
             if (table.size() == 3)
             {
-                HPX_TEST_LT(std::abs(table[0].work_us - std::sqrt(8.0)), 1e-9);
+                // in whole picoseconds
+                HPX_TEST_EQ(table[0].work_us, 2.828427);
                 HPX_TEST_EQ(table[0].cores, std::size_t(2));
-                HPX_TEST_LT(
-                    std::abs(table[1].work_us - std::sqrt(128.0)), 1e-9);
+                HPX_TEST_EQ(table[1].work_us, 11.313708);
                 HPX_TEST_EQ(table[1].cores, std::size_t(4));
-                HPX_TEST_LT(
-                    std::abs(table[2].work_us - std::sqrt(512.0)), 1e-9);
+                HPX_TEST_EQ(table[2].work_us, 22.627417);
                 HPX_TEST_EQ(table[2].cores, std::size_t(8));
             }
         }
@@ -149,6 +148,57 @@ namespace {
             HPX_TEST(tuning::learn_cores_by_work(times).empty());
         }
 
+        // loops less than a picosecond apart are one decision too: no
+        // breakpoint the runtime reads lies between them
+        {
+            std::vector<tuning::table_shape_time> times;
+            auto const add = [&](std::size_t elements, double work_us,
+                                 std::size_t cores, double us) {
+                times.push_back(tuning::table_shape_time{"parallel", 2, "copy",
+                    elements, "warm", work_us, cores, us});
+            };
+            add(1, 1.0, 1, 1.0);
+            add(1, 1.0, 2, 100.0);
+            add(2, 1.0000004, 1, 1.1);
+            add(2, 1.0000004, 2, 1.0);
+            HPX_TEST(tuning::learn_cores_by_work(times).empty());
+
+            // a picosecond apart, they are told apart
+            times.clear();
+            add(1, 1.0, 1, 1.0);
+            add(1, 1.0, 2, 100.0);
+            add(2, 1.000001, 1, 1.1);
+            add(2, 1.000001, 2, 1.0);
+            auto const table = tuning::learn_cores_by_work(times);
+            HPX_TEST_EQ(table.size(), std::size_t(1));
+            if (table.size() == 1)
+            {
+                HPX_TEST_EQ(table[0].work_us, 1.000001);
+                HPX_TEST_EQ(table[0].cores, std::size_t(2));
+                HPX_TEST_EQ(tuning::cores_by_work_text(table),
+                    std::string("1.000001:2"));
+            }
+        }
+
+        // loops above the largest work a table may have are one decision:
+        // one core for both (1.1 times the best of the second) rather than
+        // two from the largest work on (100 times the best of the first)
+        {
+            double const max_us =
+                hpx::execution::experimental::detail::max_cores_by_work_us;
+            std::vector<tuning::table_shape_time> times;
+            auto const add = [&](std::size_t elements, double work_us,
+                                 std::size_t cores, double us) {
+                times.push_back(tuning::table_shape_time{"parallel", 2, "copy",
+                    elements, "warm", work_us, cores, us});
+            };
+            add(1, 1.1 * max_us, 1, 1.0);
+            add(1, 1.1 * max_us, 2, 100.0);
+            add(2, 2.0 * max_us, 1, 1.1);
+            add(2, 2.0 * max_us, 2, 1.0);
+            HPX_TEST(tuning::learn_cores_by_work(times).empty());
+        }
+
         // a change of the cores above the largest work a table may have
         // takes effect from there instead of being lost
         {
@@ -181,24 +231,30 @@ namespace {
         std::string const text =
             tuning::cores_by_work_text({{std::sqrt(8.0), 2},
                 {std::sqrt(128.0), 4}, {std::sqrt(512.0), 8}});
-        HPX_TEST_EQ(text, std::string("2.828:2,11.314:4,22.627:8"));
+        HPX_TEST_EQ(text, std::string("2.828427:2,11.313708:4,22.627417:8"));
 
         // the runtime reads it as the same table
         auto const parsed = ex::detail::parse_cores_by_work(text);
         HPX_TEST_EQ(parsed.size(), std::size_t(3));
         if (parsed.size() == 3)
         {
-            HPX_TEST_EQ(parsed[0].work_ps, 2828000.0);
+            HPX_TEST_EQ(parsed[0].work_ps, 2828427.0);
             HPX_TEST_EQ(parsed[2].cores, std::size_t(8));
         }
 
-        // breakpoints less than a nanosecond apart are merged, the later
+        // without trailing zeros
+        HPX_TEST_EQ(tuning::cores_by_work_text({{1.5, 2}, {250000.0, 4}}),
+            std::string("1.5:2,250000:4"));
+
+        // breakpoints less than a picosecond apart are merged, the later
         // one's cores kept
-        HPX_TEST_EQ(tuning::cores_by_work_text({{1.0001, 2}, {1.0004, 4}}),
-            std::string("1.000:4"));
+        HPX_TEST_EQ(
+            tuning::cores_by_work_text({{1.0000001, 2}, {1.0000004, 4}}),
+            std::string("1:4"));
         HPX_TEST(tuning::cores_by_work_text({}).empty());
         HPX_TEST(!ex::detail::parse_cores_by_work(
-            tuning::cores_by_work_text({{0.5, 2}, {1.0004, 4}, {1.0009, 8}}))
+            tuning::cores_by_work_text(
+                {{0.5, 2}, {1.0000004, 4}, {1.0000009, 8}}))
                 .empty());
     }
 
@@ -265,7 +321,8 @@ namespace {
             HPX_TEST_EQ(sections[0].settings[1].key,
                 std::string(
                     "hpx.task_size_chunk_size.parallel.4.cores_by_work_us"));
-            HPX_TEST_EQ(sections[0].settings[1].value, std::string("3.162:4"));
+            HPX_TEST_EQ(
+                sections[0].settings[1].value, std::string("3.162278:4"));
         }
 
         // a section that doesn't exist yet is created

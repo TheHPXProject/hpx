@@ -90,11 +90,14 @@ namespace hpx_tune {
         // (the cost of a core over the square of the cores, the start, and
         // chunks_per_core chunks of the minimal chunk time on each core).
         // The check then holds for whichever rule the runtime has, and
-        // doesn't copy one.
+        // doesn't copy one. A probe is a loop of count iterations of the
+        // given time each: 1 ns, unless the count of a loop that long
+        // wouldn't fit a std::size_t (32-bit builds).
         struct core_probe
         {
             std::size_t work = 0;
             std::size_t cores = 0;
+            std::chrono::nanoseconds iteration{1};
         };
 
         // With a table of the cores by work, the loops at each of its
@@ -147,28 +150,35 @@ namespace hpx_tune {
 
             std::size_t const max_cores =
                 (std::max) (available, std::size_t(1));
+            // the costs are at most a second (the runtime refuses more), so
+            // the work fits 64 bits for any count of cores HPX runs
             auto const ns = [](auto const d) {
-                return static_cast<std::size_t>(
+                return static_cast<std::uint64_t>(
                     (std::max) (d.count(), decltype(d.count())(0)));
             };
-            std::size_t const core = ns(costs.core_cost);
-            std::size_t const start = ns(costs.start_cost);
+            std::uint64_t const core = ns(costs.core_cost);
+            std::uint64_t const start = ns(costs.start_cost);
+            std::uint64_t const n = max_cores;
 
             std::vector<core_probe> probes{{1, 1}};
-            if (start >= 4)
-                probes.push_back({start / 2, 1});
-            // the bound in double, as it wraps in std::size_t on 32-bit
-            // builds for large costs; a bound std::size_t can't hold has no
-            // probe
-            auto const d = [](std::size_t const v) {
-                return static_cast<double>(v);
-            };
-            double const huge = 4.0 *
-                (std::max) ({d(max_cores) * d(max_cores) * d(core),
-                    d(max_cores) * d(start), d(max_cores) * d(per_core),
-                    1000000.0});
-            if (huge < d((std::numeric_limits<std::size_t>::max)()))
-                probes.push_back({static_cast<std::size_t>(huge), max_cores});
+            if (start >= 4 &&
+                start / 2 <= (std::numeric_limits<std::size_t>::max)())
+                probes.push_back({static_cast<std::size_t>(start / 2), 1});
+            std::uint64_t const huge = 4 *
+                (std::max) ({n * n * core, n * start,
+                    n * static_cast<std::uint64_t>(per_core),
+                    std::uint64_t(1000000)});
+            // longer iterations if the count doesn't fit: a loop at least as
+            // long has the same cores
+            std::uint64_t const max_count =
+                (std::numeric_limits<std::size_t>::max)();
+            // both rounded up (huge is at least 1), without overflowing
+            std::uint64_t const iteration_ns = (huge - 1) / max_count + 1;
+            probes.push_back({static_cast<std::size_t>(
+                                  (huge - 1) / iteration_ns + 1),
+                max_cores,
+                std::chrono::nanoseconds(
+                    static_cast<std::chrono::nanoseconds::rep>(iteration_ns))});
             return probes;
         }
 
@@ -195,10 +205,12 @@ namespace hpx_tune {
         // time in nanoseconds, whether task_size_chunk_size chunks a loop by
         // it and by its costs or table (1) or not (0), its cost of a core, of
         // starting the cores and of a continuation in nanoseconds, and its
-        // table of the cores by work (see table_text).
+        // table of the cores by work (see table_text), and the composition
+        // of its pool if the runtime reads values for compositions ("-" if
+        // not).
         template <typename Executor>
         void verify_executor(Executor const& exec, std::string const& name,
-            std::string const& prefix)
+            std::string const& prefix, std::string const& composition)
         {
             namespace ex = hpx::execution::experimental;
             auto const costs = ex::get_chunking_costs(exec);
@@ -220,18 +232,19 @@ namespace hpx_tune {
                 core_probes(costs, per_core, hpx::get_num_worker_threads()))
             {
                 cores_follow = cores_follow &&
-                    tscs.processing_units_count(exec, iteration, p.work) ==
+                    tscs.processing_units_count(exec, p.iteration, p.work) ==
                         p.cores;
             }
             bool const chunks_follow =
                 tscs.get_chunk_size(exec, iteration, 2, per_core) ==
                 static_cast<std::size_t>(value.count());
 
-            hpx::util::format_to(std::cout, "{}verify {} {} {} {} {} {} {}\n",
-                prefix, name, value.count(),
-                cores_follow && chunks_follow ? 1 : 0, costs.core_cost.count(),
-                costs.start_cost.count(), costs.continuation_cost.count(),
-                table_text(costs.cores_by_work));
+            hpx::util::format_to(std::cout,
+                "{}verify {} {} {} {} {} {} {} {}\n", prefix, name,
+                value.count(), cores_follow && chunks_follow ? 1 : 0,
+                costs.core_cost.count(), costs.start_cost.count(),
+                costs.continuation_cost.count(),
+                table_text(costs.cores_by_work), composition);
         }
 
         // A value the file gives an executor for a pool, in nanoseconds as
@@ -289,8 +302,9 @@ namespace hpx_tune {
         // pool, as the runtime reads it (see table_text): that of the first
         // of the pool's sections that has one, else the executor's; "-" if
         // none has one. An entry that is empty or isn't a table is passed
-        // over, as the runtime does; one that isn't a table is added to
-        // invalid.
+        // over, as the runtime does; every one of them that isn't a table
+        // is added to invalid, also behind a table that applies here, as the
+        // runtime ignores it for other pools too.
         std::string table_text_of_file(hpx::util::section const& file,
             std::string const& executor,
             std::vector<std::string> const& sections,
@@ -305,6 +319,7 @@ namespace hpx_tune {
             }
             entries.push_back(hpx::util::format(
                 "hpx.task_size_chunk_size.{}.cores_by_work_us", executor));
+            std::string text = "-";
             for (std::string const& entry : entries)
             {
                 if (!file.has_entry(entry))
@@ -314,12 +329,17 @@ namespace hpx_tune {
                     hpx::execution::experimental::detail::parse_cores_by_work(
                         value);
                 if (!table.empty())
-                    return table_text(&table);
-                if (value.find_first_not_of(" \t") != std::string::npos)
+                {
+                    if (text == "-")
+                        text = table_text(&table);
+                }
+                else if (value.find_first_not_of(" \t") != std::string::npos)
+                {
                     invalid.push_back(
                         hpx::util::format("{} = {}", entry, value));
+                }
             }
-            return "-";
+            return text;
         }
 
         // A pool size the file has values for.
@@ -949,20 +969,32 @@ namespace hpx_tune {
                 {
                     namespace ex = hpx::execution::experimental;
                     std::string const prefix = child_line_prefix("chunk");
+                    // the composition of the pool, whose section comes
+                    // before that of its size where the runtime reads values
+                    // for compositions (the cores differ in kind)
+                    std::string composition = "-";
+                    if (ex::detail::has_executor_compositions())
+                    {
+                        composition = ex::detail::composition_name(
+                            ex::detail::get_pool_composition(
+                                ex::get_processing_units_mask(
+                                    hpx::execution::parallel_executor())));
+                    }
                     verify_executor(hpx::execution::parallel_executor(),
-                        "parallel", prefix);
+                        "parallel", prefix, composition);
                     {
                         ex::fork_join_executor const exec;
-                        verify_executor(exec, "fork_join", prefix);
+                        verify_executor(exec, "fork_join", prefix, composition);
                     }
                     {
                         ex::suspending_fork_join_executor const exec;
-                        verify_executor(exec, "suspending_fork_join", prefix);
+                        verify_executor(
+                            exec, "suspending_fork_join", prefix, composition);
                     }
                     // the shared executor reads the suspending
                     // executor's entries
                     verify_executor(ex::shared_suspending_fork_join_executor(),
-                        "suspending_fork_join", prefix);
+                        "suspending_fork_join", prefix, composition);
                     std::cout << std::flush;
                     return hpx::local::finalize();
                 }
@@ -1033,7 +1065,6 @@ namespace hpx_tune {
                 hpx::util::format("--hpx:pu-step={}", pu_step)};
             std::string const pool_name =
                 hpx::util::format("{} workers", pool.size);
-            std::vector<std::string> const lookup{pool.section};
             args.push_back("--hpx:config=" + context.file);
             args.push_back("--chunk-verify");
 
@@ -1047,13 +1078,20 @@ namespace hpx_tune {
                 std::int64_t start_ns = 0;
                 std::int64_t continuation_ns = 0;
                 std::string runtime_table;
+                std::string composition;
                 if (!(in >> tag >> executor >> runtime_ns >> follows >>
                         core_ns >> start_ns >> continuation_ns >>
-                        runtime_table) ||
+                        runtime_table >> composition) ||
                     tag != "verify")
                 {
                     continue;
                 }
+                // the sections the runtime reads for the child's pool: that
+                // of its composition (if it reads those), then its size's
+                std::vector<std::string> lookup;
+                if (composition != "-")
+                    lookup.push_back(composition);
+                lookup.push_back(pool.section);
 
                 std::optional<std::int64_t> const expected =
                     file_value(file, executor, lookup, "min_chunk_time_us");

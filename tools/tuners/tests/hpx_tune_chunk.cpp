@@ -68,7 +68,7 @@ namespace {
     constexpr std::size_t pool_size = 2;
 
     // the given text in double quotes, as one argument of a command
-    std::string quoted(std::string const& text)
+    std::string quote_text(std::string const& text)
     {
         return '"' + text + '"';
     }
@@ -76,12 +76,12 @@ namespace {
     // run hpx_tune with the given arguments, return its exit code
     int run_tool(std::string const& arguments)
     {
-        std::string command =
-            hpx::util::format("{} {}", quoted(HPX_TUNE_EXECUTABLE), arguments);
+        std::string command = hpx::util::format(
+            "{} {}", quote_text(HPX_TUNE_EXECUTABLE), arguments);
 #if defined(_WIN32)
         // cmd.exe drops the first and the last quote of a command that
         // starts with one
-        command = quoted(command);
+        command = quote_text(command);
 #endif
         hpx::util::format_to(std::cout, "running: {}\n", command) << std::flush;
         return std::system(command.c_str());
@@ -339,7 +339,7 @@ int main(int argc, char* argv[])
         "--chunk-chains 5 --repeats 3",
         pool_size);
     HPX_TEST_EQ(run_tool(hpx::util::format("{} --output {} --report {}",
-                    options, quoted(chunk_file), quoted(report_file))),
+                    options, quote_text(chunk_file), quote_text(report_file))),
         0);
     check_file();
     check_report();
@@ -372,7 +372,7 @@ int main(int argc, char* argv[])
     // the file checked (hpx_tune --check): its children, started with it,
     // read back the values it gives, so the check holds
     HPX_TEST_EQ(run_tool(hpx::util::format("--chunk --check {} --report {}",
-                    quoted(chunk_file), quoted(check_report_file))),
+                    quote_text(chunk_file), quote_text(check_report_file))),
         0);
     {
         std::string const json = read_file(check_report_file);
@@ -393,7 +393,7 @@ int main(int argc, char* argv[])
             "cores_by_work_us = 0.002:2,0.004:{}\n",
             pool_size, pool_size);
     }
-    HPX_TEST_EQ(run_tool("--chunk --check " + quoted(wrong_file)), 0);
+    HPX_TEST_EQ(run_tool("--chunk --check " + quote_text(wrong_file)), 0);
 
     // breakpoints less than a nanosecond apart: the loops are probed at
     // whole nanoseconds, where the runtime gives the later breakpoint's
@@ -405,7 +405,7 @@ int main(int argc, char* argv[])
             "cores_by_work_us = 0.0011:1,0.0012:2\n",
             pool_size);
     }
-    HPX_TEST_EQ(run_tool("--chunk --check " + quoted(wrong_file)), 0);
+    HPX_TEST_EQ(run_tool("--chunk --check " + quote_text(wrong_file)), 0);
 
     // an empty table for the pool size: the runtime takes the executor's,
     // the check holds
@@ -418,7 +418,7 @@ int main(int argc, char* argv[])
             "cores_by_work_us =\n",
             pool_size);
     }
-    HPX_TEST_EQ(run_tool("--chunk --check " + quoted(wrong_file)), 0);
+    HPX_TEST_EQ(run_tool("--chunk --check " + quote_text(wrong_file)), 0);
 
     // a value that isn't a table (a work above a second): the runtime
     // ignores it, the check fails
@@ -429,7 +429,7 @@ int main(int argc, char* argv[])
             "cores_by_work_us = 2000000:2\n",
             pool_size);
     }
-    HPX_TEST_NEQ(run_tool("--chunk --check " + quoted(wrong_file)), 0);
+    HPX_TEST_NEQ(run_tool("--chunk --check " + quote_text(wrong_file)), 0);
 
     // a file whose value the runtime doesn't take (above a second, out of
     // range): the executor keeps the default, the check fails
@@ -440,7 +440,7 @@ int main(int argc, char* argv[])
             "min_chunk_time_us = 2000000\n",
             pool_size);
     }
-    HPX_TEST_NEQ(run_tool("--chunk --check " + quoted(wrong_file)), 0);
+    HPX_TEST_NEQ(run_tool("--chunk --check " + quote_text(wrong_file)), 0);
 
     // the same for the cost of a continuation (above a millisecond): the
     // executor keeps the default, the check fails
@@ -451,7 +451,7 @@ int main(int argc, char* argv[])
             "continuation_cost_ns = 2000000\n",
             pool_size);
     }
-    HPX_TEST_NEQ(run_tool("--chunk --check " + quoted(wrong_file)), 0);
+    HPX_TEST_NEQ(run_tool("--chunk --check " + quote_text(wrong_file)), 0);
 
     // the same as the global value: the runtime keeps the defaults, the
     // check fails
@@ -460,13 +460,13 @@ int main(int argc, char* argv[])
         out << "[hpx.task_size_chunk_size]\n"
             << "continuation_cost_ns = 2000000\n";
     }
-    HPX_TEST_NEQ(run_tool("--chunk --check " + quoted(wrong_file)), 0);
+    HPX_TEST_NEQ(run_tool("--chunk --check " + quote_text(wrong_file)), 0);
 
     // a rule the tool doesn't know: it fails and writes no file
     std::remove(refused_file.c_str());
     HPX_TEST_NEQ(
         run_tool(hpx::util::format("{} --chunk-rule no_such_rule --output {}",
-            options, quoted(refused_file))),
+            options, quote_text(refused_file))),
         0);
     HPX_TEST(!std::ifstream(refused_file).good());
 

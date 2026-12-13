@@ -111,9 +111,12 @@ namespace hpx::tuning {
     /// core counts that, chosen for each loop and number of elements in the
     /// order of their work and never fewer for more work, make the
     /// geometric mean of each case's time over its best (over all
-    /// placements) smallest. A breakpoint lies at the geometric mean of the
-    /// works around a change of the cores; a table that starts above one
-    /// core starts at half the smallest work measured. Only the core counts
+    /// placements) smallest. Loops that no breakpoint can tell apart (less
+    /// than a picosecond apart, or above the largest work a table may have)
+    /// get their cores together. A breakpoint lies at the geometric mean of
+    /// the works around a change of the cores, in whole picoseconds; a
+    /// table that starts above one core starts at half the smallest work
+    /// measured. Only the core counts
     /// measured for every case are chosen from. The times of other
     /// executors or pool sizes than those of the first are left out. Empty
     /// if there are no times, or if every loop is best on one core.
@@ -128,10 +131,10 @@ namespace hpx::tuning {
     loops_without_work(std::vector<table_shape_time> const& times);
 
     /// A table as the value of cores_by_work_us: "<work us>:<cores>,...",
-    /// the work with three decimals (whole nanoseconds). Breakpoints that
-    /// end up less than a nanosecond above the one before are merged (the
-    /// later one's cores kept), so that the text is a table the runtime
-    /// accepts.
+    /// the work in whole picoseconds (up to six decimals, without trailing
+    /// zeros), the runtime's precision. Breakpoints that end up less than a
+    /// picosecond above the one before are merged (the later one's cores
+    /// kept), so that the text is a table the runtime accepts.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string cores_by_work_text(
         std::vector<cores_by_work_breakpoint> const& table);
 

@@ -535,6 +535,23 @@ namespace hpx::tuning {
         return result;
     }
 
+    namespace {
+
+        // the largest work a table may have, in picoseconds
+        constexpr double max_ps = ex::detail::max_cores_by_work_us * 1e6;
+
+        // Whether a breakpoint can tell a loop of the work below from one of
+        // the work above (in picoseconds): the runtime reads a breakpoint
+        // in whole picoseconds, up to max_ps, and gives a loop the cores of
+        // the last one at or below its work, so there must be a whole
+        // picosecond above the lower work and at most the upper one.
+        bool breakpoint_between(double const below, double const above)
+        {
+            return std::floor(below) + 1.0 <=
+                (std::min) (std::floor(above), max_ps);
+        }
+    }    // namespace
+
     std::vector<cores_by_work_breakpoint> learn_cores_by_work(
         std::vector<table_shape_time> const& times)
     {
@@ -618,28 +635,39 @@ namespace hpx::tuning {
                 return l.work_us < r.work_us;
             });
 
-        // groups of the same work are one decision: a table indexed by the
-        // work can't give them different cores
-        std::vector<group> merged;
+        // Groups no breakpoint of the table can tell apart are one
+        // decision: those of the same work, those less than a picosecond
+        // apart (the runtime's precision), and those above the largest work
+        // a table may have (ex::detail::max_cores_by_work_us). A unit spans
+        // the works of its groups.
+        struct unit
+        {
+            double low_ps;
+            double high_ps;
+            std::vector<std::map<std::size_t, double> const*> cases;
+        };
+        std::vector<unit> units;
         for (group& g : groups)
         {
-            if (!merged.empty() && merged.back().work_us == g.work_us)
+            double const work_ps = std::round(g.work_us * 1e6);
+            if (!units.empty() &&
+                !breakpoint_between(units.back().high_ps, work_ps))
             {
-                merged.back().cases.insert(
-                    merged.back().cases.end(), g.cases.begin(), g.cases.end());
+                units.back().high_ps = work_ps;
+                units.back().cases.insert(
+                    units.back().cases.end(), g.cases.begin(), g.cases.end());
             }
             else
             {
-                merged.push_back(HPX_MOVE(g));
+                units.push_back(unit{work_ps, work_ps, HPX_MOVE(g.cases)});
             }
         }
-        groups = HPX_MOVE(merged);
 
         // the cost of a group on a core count: the sum over its cases of the
         // log of the time over the case's best
-        auto const cost = [&](group const& g, std::size_t const c) {
+        auto const cost = [&](unit const& u, std::size_t const c) {
             double sum = 0.0;
-            for (auto const* by_cores : g.cases)
+            for (auto const* by_cores : u.cases)
             {
                 double best = (std::numeric_limits<double>::max)();
                 for (auto const& [cores, us] : *by_cores)
@@ -650,10 +678,10 @@ namespace hpx::tuning {
         };
 
         // the cheapest core counts that never fall with the work (dynamic
-        // programming over the groups in the order of their work)
+        // programming over the units in the order of their work)
         std::vector<double> prev(cs.size(), 0.0);
         std::vector<std::vector<std::size_t>> back;
-        for (group const& g : groups)
+        for (unit const& g : units)
         {
             std::vector<double> cur(cs.size());
             std::vector<std::size_t> arg(cs.size());
@@ -674,34 +702,38 @@ namespace hpx::tuning {
         }
         std::size_t i = static_cast<std::size_t>(
             std::min_element(prev.begin(), prev.end()) - prev.begin());
-        std::vector<std::size_t> path(groups.size());
-        for (std::size_t g = groups.size(); g-- != 0;)
+        std::vector<std::size_t> path(units.size());
+        for (std::size_t g = units.size(); g-- != 0;)
         {
             path[g] = cs[i];
             i = back[g][i];
         }
 
         // a breakpoint at each change of the cores, at the geometric mean of
-        // the works around it, at most the largest work a table may have
-        // (ex::detail::max_cores_by_work_us): a change above it takes effect from there
+        // the works around it in whole picoseconds (see breakpoint_between),
+        // at most the largest work a table may have: a change above it takes
+        // effect from there
         std::vector<cores_by_work_breakpoint> table;
         if (path.front() != 1)
         {
-            table.push_back({(std::min) (groups.front().work_us / 2.0,
-                                 ex::detail::max_cores_by_work_us),
-                path.front()});
+            table.push_back(
+                {(std::min) (std::floor(units.front().low_ps / 2.0), max_ps) /
+                        1e6,
+                    path.front()});
         }
-        for (std::size_t g = 1; g != groups.size(); ++g)
+        for (std::size_t g = 1; g != units.size(); ++g)
         {
             if (path[g] == path[g - 1])
                 continue;
-            double const work_us = (std::min) (std::sqrt(groups[g - 1].work_us *
-                                                   groups[g].work_us),
-                ex::detail::max_cores_by_work_us);
-            if (!table.empty() && !(work_us > table.back().work_us))
+            double const below = units[g - 1].high_ps;
+            double const above = units[g].low_ps;
+            double const work_ps = std::clamp(
+                std::round(std::sqrt(below * above)), std::floor(below) + 1.0,
+                (std::min) (std::floor(above), max_ps));
+            if (!table.empty() && !(work_ps / 1e6 > table.back().work_us))
                 table.back().cores = path[g];
             else
-                table.push_back({work_us, path[g]});
+                table.push_back({work_ps / 1e6, path[g]});
         }
         return table;
     }
@@ -724,7 +756,8 @@ namespace hpx::tuning {
     std::string cores_by_work_text(
         std::vector<cores_by_work_breakpoint> const& table)
     {
-        // the work as written (whole nanoseconds), and the cores
+        // the work as written (whole picoseconds, without trailing zeros),
+        // and the cores
         std::vector<std::pair<std::string, std::size_t>> entries;
         double last = -1.0;
         for (cores_by_work_breakpoint const& b : table)
@@ -733,14 +766,18 @@ namespace hpx::tuning {
                 b.work_us > ex::detail::max_cores_by_work_us || b.cores == 0)
                 continue;
             std::ostringstream os;
-            os << std::fixed << std::setprecision(3) << b.work_us;
-            double const written = std::stod(os.str());
+            os << std::fixed << std::setprecision(6) << b.work_us;
+            std::string work = os.str();
+            work.erase(work.find_last_not_of('0') + 1);
+            if (work.back() == '.')
+                work.pop_back();
+            double const written = std::stod(work);
             if (!entries.empty() && !(written > last))
             {
                 entries.back().second = b.cores;
                 continue;
             }
-            entries.emplace_back(os.str(), b.cores);
+            entries.emplace_back(HPX_MOVE(work), b.cores);
             last = written;
         }
 
