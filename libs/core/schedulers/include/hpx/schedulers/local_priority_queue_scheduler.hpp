@@ -724,6 +724,55 @@ namespace hpx::threads::policies {
         }
 #endif
 
+#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
+        std::int64_t get_num_stack_allocations(
+            std::size_t num_thread, bool reset) override
+        {
+            return sum_queue_counts(num_thread, [reset](thread_queue_type& q) {
+                return q.get_num_stack_allocations(reset);
+            });
+        }
+
+        std::int64_t get_num_stack_cache_overflows(
+            std::size_t num_thread, bool reset) override
+        {
+            return sum_queue_counts(num_thread, [reset](thread_queue_type& q) {
+                return q.get_num_stack_cache_overflows(reset);
+            });
+        }
+
+    private:
+        // A worker's count covers the same queues as get_num_pending_misses:
+        // its own queues, its high priority queue if it has one, and the
+        // shared low priority queue for the last worker. -1 means all queues.
+        template <typename F>
+        std::int64_t sum_queue_counts(std::size_t num_thread, F&& f)
+        {
+            std::int64_t result = 0;
+            if (num_thread == static_cast<std::size_t>(-1))
+            {
+                for (std::size_t i = 0; i != num_high_priority_queues_; ++i)
+                    result += f(*queues_[i].high_priority_queue_);
+                for (std::size_t i = 0; i != num_queues_; ++i)
+                {
+                    result += f(*queues_[i].bound_queue_);
+                    result += f(*queues_[i].queue_);
+                }
+                return result + f(low_priority_queue_);
+            }
+
+            result += f(*queues_[num_thread].bound_queue_);
+            result += f(*queues_[num_thread].queue_);
+            if (num_thread < num_high_priority_queues_)
+                result += f(*queues_[num_thread].high_priority_queue_);
+            if (num_thread == num_queues_ - 1)
+                result += f(low_priority_queue_);
+            return result;
+        }
+
+    public:
+#endif
+
         ///////////////////////////////////////////////////////////////////////
         void abort_all_suspended_threads() override
         {
