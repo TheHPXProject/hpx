@@ -20,5 +20,6 @@ arrays, files, file descriptors and a null device, and the ``zlib`` and
 ``bzip2`` filters when |hpx| is configured with
 ``HPX_WITH_COMPRESSION_ZLIB=ON`` or ``HPX_WITH_COMPRESSION_BZIP2=ON``.
 
-It is used, for instance, by the process module to redirect the standard
-streams of a child process and by the compression parcel plugins.
+It is used, for instance, by :ref:`modules_process_local` to redirect the
+standard streams of a child process (``bind_stdin``, ``bind_stdout`` and
+``bind_stderr``) and by the compression parcel plugins.
