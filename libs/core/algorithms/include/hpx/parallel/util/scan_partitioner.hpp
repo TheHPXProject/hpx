@@ -109,18 +109,35 @@ namespace hpx::parallel::util {
                     FwdIter const first_ = first;
                     std::size_t const count_ = count;
 
-                    // estimate a chunk size based on number of cores used
-                    using has_variable_chunk_size = typename hpx::execution::
-                        experimental::extract_has_variable_chunk_size<
-                            parameters_type>::type;
-
-                    // the executor parameters may run a first chunk to time
-                    // the iterations, timed holds its result of f1
+                    // The shape of the loop, as the other partitioners get
+                    // it: parameters that time a first chunk (see
+                    // invokes_testing_function) run it here, timed holds its
+                    // result of f1; all others are asked whether the loop
+                    // runs on one core (runs_on_one_core) before the cores
+                    // and the chunk size.
+                    namespace ex = hpx::execution::experimental;
                     std::vector<hpx::future<Result1>> timed;
                     std::size_t cores = 1;
-                    auto shape = detail::get_bulk_iteration_shape(
-                        has_variable_chunk_size(), policy, timed, f1, first,
-                        count, cores, 1);
+                    auto shape = [&] {
+                        if constexpr (ex::extract_has_variable_chunk_size_v<
+                                          parameters_type>)
+                        {
+                            return detail::get_bulk_iteration_shape_variable(
+                                policy, first, count, cores);
+                        }
+                        else if constexpr (
+                            ex::extract_invokes_testing_function_v<
+                                parameters_type>)
+                        {
+                            return detail::get_bulk_iteration_shape(
+                                policy, timed, f1, first, count, cores);
+                        }
+                        else
+                        {
+                            return detail::get_bulk_iteration_shape(
+                                policy, f1, first, count, cores);
+                        }
+                    }();
 
                     std::vector<hpx::tuple<FwdIter, std::size_t>> const chunks(
                         std::begin(shape), std::end(shape));
@@ -177,9 +194,14 @@ namespace hpx::parallel::util {
 
                     results.reserve(size + timed_chunks + 1);
                     results.push_back(HPX_FORWARD(T, init));
-                    if (timed_chunks != 0)
+                    // only parameters that time a first chunk fill timed
+                    if constexpr (ex::extract_invokes_testing_function_v<
+                                      parameters_type>)
                     {
-                        results.push_back(timed.front().get());
+                        if (timed_chunks != 0)
+                        {
+                            results.push_back(timed.front().get());
+                        }
                     }
                     results.resize(size + timed_chunks + 1);
 
