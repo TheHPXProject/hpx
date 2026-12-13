@@ -1740,16 +1740,17 @@ namespace hpx::threads {
                 static_cast<std::size_t>(cache_obj->attr->cache.size) /
                 cpuset_size;
 #else
-            // traverse up until found the requested cache level
-            int levels = 0;
-            for (hwloc_obj_t obj = pu_obj; obj != nullptr && levels < level;
-                 obj = obj->parent)
+            // traverse up until a cache of the requested level is found (by
+            // its depth, as in get_cache_info: a level may be missing)
+            for (hwloc_obj_t obj = pu_obj; obj != nullptr; obj = obj->parent)
             {
-                if (obj->type != HWLOC_OBJ_CACHE || ++levels != level)
+                if (obj->type != HWLOC_OBJ_CACHE || obj->attr == nullptr ||
+                    obj->attr->cache.depth != static_cast<unsigned>(level))
                     continue;
 
                 cache_size += std::size_t(obj->attr->cache.size) /
                     cpuset_size;
+                break;
             }
 #endif
         });
