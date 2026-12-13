@@ -2315,6 +2315,78 @@ system and application performance.
    * * Description
      * Returns the total number of |hpx|-thread recycling operations performed.
 
+.. list-table:: Thread manager performance counter ``/threads/count/stack-allocations``
+   :widths: 20 80
+
+   * * Counter type
+     * ``/threads/count/stack-allocations``
+   * * Counter instance formatting
+     * ``locality#*/total`` or
+
+       ``locality#*/worker-thread#*`` or
+
+       ``locality#*/pool#*/worker-thread#*`` or
+
+       ``locality#*/pool#*/total``
+
+       where:
+
+       ``locality#*`` is defining the :term:`locality` for which the number of
+       new thread objects of all (or one) worker threads should be queried for.
+       The :term:`locality` id (given by the ``*``) is a (zero based) number
+       identifying the :term:`locality`.
+
+       ``pool#*`` is defining the pool for which the number of new thread
+       objects should be queried for. ``total`` refers to all worker threads
+       of the pool.
+
+       ``worker-thread#*`` is defining the worker thread for which the number of
+       new thread objects should be queried for. The worker thread number
+       (given by the ``*``) is a (zero based) number identifying the worker
+       thread. If no pool-name is specified the counter refers to the
+       'default' pool.
+   * * Description
+     * Returns the number of |hpx|-thread objects with their own stack that the
+       queues of the referenced worker thread(s) created, because no cached
+       thread object of the requested stack size could be reused. This
+       includes the objects created when a worker thread starts
+       (``hpx.thread_queue.init_threads_count`` per queue). Stackless threads
+       are not counted. Only the ``local-priority-*`` (including
+       ``local-priority-tuned-fifo``), ``static-priority`` and
+       ``abp-priority-*`` schedulers count these, the others report 0. This
+       counter is available only if the configuration time constant
+       ``HPX_WITH_THREAD_CUMULATIVE_COUNTS`` is set to ``ON`` (default:
+       ``ON``).
+
+.. list-table:: Thread manager performance counter ``/threads/count/stack-cache-overflows``
+   :widths: 20 80
+
+   * * Counter type
+     * ``/threads/count/stack-cache-overflows``
+   * * Counter instance formatting
+     * ``locality#*/total`` or
+
+       ``locality#*/worker-thread#*`` or
+
+       ``locality#*/pool#*/worker-thread#*`` or
+
+       ``locality#*/pool#*/total``
+
+       where the instance names are the same as for
+       ``/threads/count/stack-allocations``.
+   * * Description
+     * Returns the number of terminated |hpx|-thread objects with their own
+       stack that the queues of the referenced worker thread(s) freed, together
+       with their stack, because the cache for their stack size already held
+       ``hpx.thread_queue.cached_threads_count`` objects (default: 1000, per
+       queue and stack size). The cached objects that are freed when the
+       runtime shuts down are not counted. A large value means that more
+       threads end at once than the cache holds, and the stacks of the others
+       have to be created again. The same schedulers count these as
+       ``/threads/count/stack-allocations``, and it is available only if
+       ``HPX_WITH_THREAD_CUMULATIVE_COUNTS`` is set to ``ON`` (default:
+       ``ON``).
+
 .. list-table:: Thread manager performance counter ``/threads/count/stolen-from-pending``
    :widths: 20 80
 
