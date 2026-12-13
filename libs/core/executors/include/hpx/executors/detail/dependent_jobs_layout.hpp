@@ -637,11 +637,13 @@ namespace hpx::parallel::execution::detail {
         std::uint32_t const workers = workers_;
 
         // the block of each worker starts on a cache line of its own
-        std::size_t entries = 0;
+        // (counted in std::uint64_t, the padding may overflow a 32-bit
+        // std::size_t)
+        std::uint64_t entries = 0;
         for (std::uint32_t w = 0; w != workers; ++w)
         {
-            entries += (counts[w] + entries_per_line - 1) / entries_per_line *
-                entries_per_line;
+            entries += (std::uint64_t(counts[w]) + entries_per_line - 1) /
+                entries_per_line * entries_per_line;
         }
 
         // the entries are numbered with std::uint32_t, no_entry excluded
@@ -653,26 +655,33 @@ namespace hpx::parallel::execution::detail {
         }
 
         // the arrays, the first two on cache lines of their own (the
-        // allocation is aligned for std::max_align_t only); the sizes
-        // can't overflow a 64-bit std::size_t, as the nodes and entries are
-        // numbered with std::uint32_t
-        std::size_t size = 0;
-        auto const place = [&size](std::size_t const align,
-                               std::size_t const bytes) {
-            size = (size + align - 1) / align * align;
-            std::size_t const offset = size;
-            size += bytes;
+        // allocation is aligned for std::max_align_t only); counted in
+        // std::uint64_t, the total may not fit a 32-bit size_t
+        std::uint64_t total = 0;
+        auto const place = [&total](std::uint64_t const align,
+                               std::uint64_t const bytes) {
+            total = (total + align - 1) / align * align;
+            std::uint64_t const offset = total;
+            total += bytes;
             return offset;
         };
-        std::size_t const entries_at = place(line, sizeof(entry) * entries);
-        std::size_t const workers_at =
-            place(line, sizeof(padded_worker_data) * std::size_t(workers));
-        std::size_t const counters_at = place(
-            alignof(node_counters), sizeof(node_counters) * std::size_t(nodes));
-        std::size_t const owners_at =
-            place(alignof(std::uint32_t), sizeof(std::uint32_t) * nodes);
-        std::size_t const starts_at =
-            place(alignof(std::uint32_t), 2 * sizeof(std::uint32_t) * workers);
+        std::uint64_t const entries_at =
+            place(line, std::uint64_t(sizeof(entry)) * entries);
+        std::uint64_t const workers_at =
+            place(line, std::uint64_t(sizeof(padded_worker_data)) * workers);
+        std::uint64_t const counters_at = place(alignof(node_counters),
+            std::uint64_t(sizeof(node_counters)) * nodes);
+        std::uint64_t const owners_at = place(alignof(std::uint32_t),
+            std::uint64_t(sizeof(std::uint32_t)) * nodes);
+        std::uint64_t const starts_at = place(alignof(std::uint32_t),
+            2 * std::uint64_t(sizeof(std::uint32_t)) * workers);
+        if (total > (std::numeric_limits<std::size_t>::max)() - (line - 1))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "dependent_jobs_layout::allocate",
+                "the graph is too large for the layout");
+        }
+        std::size_t const size = static_cast<std::size_t>(total);
 
         buffer_.reset(new std::byte[size + line - 1]);
         void* base = buffer_.get();
@@ -681,19 +690,22 @@ namespace hpx::parallel::execution::detail {
             static_cast<std::byte*>(std::align(line, size, base, space));
         HPX_ASSERT(p != nullptr);
 
-        entries_ = reinterpret_cast<entry*>(p + entries_at);
+        entries_ =
+            reinterpret_cast<entry*>(p + static_cast<std::size_t>(entries_at));
         for (std::size_t i = 0; i != entries; ++i)
         {
             ::new (static_cast<void*>(entries_ + i)) entry();
         }
 
-        workers_data_ = reinterpret_cast<padded_worker_data*>(p + workers_at);
+        workers_data_ = reinterpret_cast<padded_worker_data*>(
+            p + static_cast<std::size_t>(workers_at));
         for (std::uint32_t w = 0; w != workers; ++w)
         {
             ::new (static_cast<void*>(workers_data_ + w)) padded_worker_data();
         }
 
-        counters_ = reinterpret_cast<node_counters*>(p + counters_at);
+        counters_ = reinterpret_cast<node_counters*>(
+            p + static_cast<std::size_t>(counters_at));
         for (std::uint32_t node = 0; node != nodes; ++node)
         {
             ::new (static_cast<void*>(counters_ + node))
@@ -703,8 +715,10 @@ namespace hpx::parallel::execution::detail {
         }
 
         // arrays of std::uint32_t need no construction
-        owners_ = reinterpret_cast<std::uint32_t*>(p + owners_at);
-        entry_start_ = reinterpret_cast<std::uint32_t*>(p + starts_at);
+        owners_ = reinterpret_cast<std::uint32_t*>(
+            p + static_cast<std::size_t>(owners_at));
+        entry_start_ = reinterpret_cast<std::uint32_t*>(
+            p + static_cast<std::size_t>(starts_at));
         entry_end_ = entry_start_ + workers;
 
         // the start of each block, which is also the end of its entries until
