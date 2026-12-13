@@ -18,6 +18,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -162,6 +163,27 @@ namespace hpx::components {
             "component_host",                     /* 13 */
         };
     }    // namespace detail
+
+    std::string detail::encode_component_name(char const* type_name)
+    {
+        constexpr char hex_digits[] = "0123456789abcdef";
+
+        std::string result;
+        for (unsigned char const c : std::string_view(type_name))
+        {
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+            {
+                result += static_cast<char>(c);
+            }
+            else
+            {
+                result += '_';
+                result += hex_digits[c >> 4];
+                result += hex_digits[c & 0xf];
+            }
+        }
+        return result;
+    }
 
     // Return the string representation for a given component type id
     std::string get_component_type_name(std::int32_t type)

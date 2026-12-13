@@ -9,6 +9,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/components_base/macros.hpp>
+#include <hpx/components_base/traits/component_registers_itself.hpp>
 #include <hpx/modules/static_reinit.hpp>
 
 namespace hpx::components {
@@ -25,6 +26,43 @@ namespace hpx::components {
 
         HPX_CXX_EXPORT template <typename Component>
         HPX_ALWAYS_EXPORT Component::heap_type& component_heap_helper();
+
+        // Registers a component that registers itself with the runtime.
+        // Defined in hpx/runtime_components/component_registrar.hpp.
+        HPX_CXX_EXPORT template <typename Component>
+        struct component_registrar;
+
+        // A component that registers itself (see
+        // traits::component_registers_itself) gets its heap here, in place
+        // of HPX_REGISTER_COMPONENT_HEAP. Every instance of a component is
+        // created and destroyed through its heap, so this is also where the
+        // registrar is instantiated: every module that can create the
+        // component registers it, and creating it where the registrar isn't
+        // defined fails to compile instead of failing at runtime.
+        template <typename Component>
+            requires(traits::component_registers_itself_v<
+                typename Component::type_holder>)
+        struct HPX_ALWAYS_EXPORT component_heap_impl<Component>
+        {
+            using valid = void;
+
+            static Component::heap_type& call()
+            {
+                static_assert(
+                    requires { component_registrar<Component>::instance; },
+                    "a component that registers itself can only be created "
+                    "where its registrar is defined, include "
+                    "hpx/modules/runtime_components.hpp");
+
+                // odr-use the registrar, which instantiates it along with
+                // its static initialization
+                static_cast<void>(&component_registrar<Component>::instance);
+
+                util::reinitializable_static<typename Component::heap_type>
+                    heap;
+                return heap.get();
+            }
+        };
     }    // namespace detail
 
     HPX_CXX_EXPORT template <typename Component>
