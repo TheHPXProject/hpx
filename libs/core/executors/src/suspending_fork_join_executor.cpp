@@ -686,7 +686,20 @@ namespace hpx::execution::experimental::detail {
             std::size_t const domains = static_cast<std::size_t>(
                 std::unique(distinct.begin(), distinct.end()) -
                 distinct.begin());
-            if (domains > 1 && domains < n)
+            // region_start counts the domains a region spans by the changes
+            // of domain between neighbouring slots, which is right only if
+            // the slots of each domain are next to each other in slot
+            // order; the pool's order need not be, so a level whose domains
+            // are not is left out
+            std::size_t runs = n != 0 ? 1 : 0;
+            for (std::size_t slot = 1; slot < n; ++slot)
+            {
+                if (ids[slot] != ids[slot - 1])
+                {
+                    ++runs;
+                }
+            }
+            if (domains > 1 && domains < n && runs == domains)
             {
                 levels.emplace_back(domains, HPX_MOVE(ids));
             }

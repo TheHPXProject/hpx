@@ -395,8 +395,9 @@ namespace hpx::execution::experimental {
             // The domains of the slots, for the slots of a region that
             // holds the calling thread's slot (see region_start): for each
             // level of the topology whose domains hold more than one slot
-            // but not all of them (sockets, NUMA nodes, caches shared by
-            // cores), coarsest first, the number of changes of the domain
+            // but not all of them and whose slots are next to each other in
+            // slot order (sockets, NUMA nodes, caches shared by cores),
+            // coarsest first, the number of changes of the domain
             // from slot 0 up to each slot (num_threads_ per level); and for
             // each slot, the first slot at or after it where the domain of
             // any level changes (num_threads_ + 2 entries, num_threads_ for

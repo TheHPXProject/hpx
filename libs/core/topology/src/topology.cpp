@@ -1803,11 +1803,13 @@ namespace hpx::threads {
         }
         cache_obj = hwloc_get_ancestor_obj_by_type(topo, type, pu_obj);
 #else
-        // traverse up until the requested cache level is found
-        int levels = 0;
+        // traverse up until a cache of the requested level is found (by its
+        // depth, not by counting caches: a level may be missing, and the
+        // logical index of a cache is unique only among those of its level)
         for (hwloc_obj_t obj = pu_obj; obj != nullptr; obj = obj->parent)
         {
-            if (obj->type == HWLOC_OBJ_CACHE && ++levels == level)
+            if (obj->type == HWLOC_OBJ_CACHE && obj->attr != nullptr &&
+                obj->attr->cache.depth == static_cast<unsigned>(level))
             {
                 cache_obj = obj;
                 break;
