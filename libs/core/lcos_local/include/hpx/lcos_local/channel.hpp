@@ -21,11 +21,13 @@
 
 #include <cstddef>
 #include <cstdlib>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <iterator>
 #include <mutex>
 #include <optional>
 #include <utility>
+#endif
 
 namespace hpx::lcos::local {
 

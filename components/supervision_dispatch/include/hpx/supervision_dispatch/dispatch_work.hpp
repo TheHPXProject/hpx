@@ -54,8 +54,9 @@ namespace hpx::supervision {
     /// point between this check and the actual invocation below. This is what
     /// closes the client-side/dispatch race: even if the client's own
     /// (non-authoritative) check_admission() in dispatch_work() returned
-    /// `admitted`, the target may have latched a terminal event for this epoch
-    /// in the meantime, and this re-check will catch it.
+    /// `admitted`, the target may have latched a terminal event for this epoch,
+    /// or moved on to a newer one, in the meantime, and this re-check will
+    /// catch it.
     ///
     /// This re-check is authoritative only because a joining registry (see
     /// components/supervision_dispatch/src/server/registry_server.cpp)
@@ -87,9 +88,8 @@ namespace hpx::supervision {
     ///         function already executes on the target's locality).
     ///
     /// \throws hpx::exception with hpx::error::target_fenced if the target has
-    ///         latched a terminal event for \p epoch since the client's own
-    ///         admission check, in which case the wrapped action is not
-    ///         invoked.
+    ///         latched a terminal event for \p epoch, or has moved on to a
+    ///         newer epoch, in which case the wrapped action is not invoked.
     template <typename Action, typename IdType, typename Epoch, typename... Ts>
     decltype(auto) invoke_fenced_action(
         Action act, IdType target, Epoch const epoch, Ts... ts)
@@ -103,17 +103,18 @@ namespace hpx::supervision {
 
         if (outcome == dispatch_outcome::rejected_fenced)
         {
-            // Target latched a terminal event for this epoch after the client's
-            // own (non-authoritative) check_admission() returned admitted.
+            // Target latched a terminal event for this epoch, or moved on to a
+            // newer one, without the client's own (non-authoritative)
+            // check_admission() having seen it.
             // Surface this as an exceptional future so callers can distinguish
             // "fenced" dispatch failures from other errors.
 
             HPX_THROW_EXCEPTION_MODE(hpx::error::target_fenced,
                 hpx::throwmode::lightweight,
                 "hpx::supervision::invoke_fenced_action",
-                "target has latched a terminal event for this epoch "
-                "since the client-side admission check; dispatch was "
-                "fenced and the wrapped action was not invoked");
+                "target has latched a terminal event for this epoch or has "
+                "moved on to a newer epoch; dispatch was fenced and the "
+                "wrapped action was not invoked");
         }
 
         // Admitted: forward straight into the wrapped Action. Note only
@@ -251,8 +252,8 @@ namespace hpx::supervision {
                     hpx::throwmode::lightweight,
                     "hpx::supervision::dispatch_work",
                     "target has already latched a terminal event for this "
-                    "epoch; dispatch was fenced and the wrapped action was "
-                    "not invoked"));
+                    "epoch or has moved on to a newer epoch; dispatch was "
+                    "fenced and the wrapped action was not invoked"));
         }
 
         using fenced_action = make_fenced_action_t<Action>;

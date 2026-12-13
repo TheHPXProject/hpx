@@ -11,6 +11,7 @@
 #include <hpx/execution/algorithms/run_loop.hpp>
 #include <hpx/modules/execution_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <optional>
 #include <system_error>
@@ -18,6 +19,7 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#endif
 
 // HPX-aware sync_wait domain.
 //

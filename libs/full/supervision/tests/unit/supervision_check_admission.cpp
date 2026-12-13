@@ -70,7 +70,7 @@ void test_check_admission_rejected_after_terminal()
 }
 
 // A terminal latch is scoped to the epoch it was recorded under: dispatch
-// under a different epoch is unaffected.
+// under a newer epoch is unaffected.
 void test_check_admission_scoped_to_epoch()
 {
     hpx::id_type const target = make_test_target();
@@ -91,6 +91,42 @@ void test_check_admission_scoped_to_epoch()
         hpx::supervision::dispatch_outcome::rejected_fenced);
 }
 
+// Once `target` has moved on to a newer epoch, dispatch under an older one must
+// be rejected, whether or not the older epoch ever latched a terminal event.
+void test_check_admission_rejected_for_superseded_epoch()
+{
+    hpx::id_type const target = make_test_target();
+
+    // epoch 1 is superseded while still running
+    hpx::supervision::publish_event(
+        target, hpx::supervision::event::started, 1);
+    hpx::supervision::publish_event(
+        target, hpx::supervision::event::running, 1);
+    HPX_TEST(hpx::supervision::check_admission(target, 1) ==
+        hpx::supervision::dispatch_outcome::admitted);
+
+    hpx::supervision::publish_event(
+        target, hpx::supervision::event::started, 2);
+    HPX_TEST(hpx::supervision::check_admission(target, 0) ==
+        hpx::supervision::dispatch_outcome::rejected_fenced);
+    HPX_TEST(hpx::supervision::check_admission(target, 1) ==
+        hpx::supervision::dispatch_outcome::rejected_fenced);
+    HPX_TEST(hpx::supervision::check_admission(target, 2) ==
+        hpx::supervision::dispatch_outcome::admitted);
+    HPX_TEST(hpx::supervision::check_admission(target, 3) ==
+        hpx::supervision::dispatch_outcome::admitted);
+
+    // epoch 2 is superseded after it latched a terminal event, its fence must
+    // not be lifted by the newer epoch
+    hpx::supervision::publish_event(target, hpx::supervision::event::failed, 2);
+    hpx::supervision::publish_event(
+        target, hpx::supervision::event::started, 3);
+    HPX_TEST(hpx::supervision::check_admission(target, 2) ==
+        hpx::supervision::dispatch_outcome::rejected_fenced);
+    HPX_TEST(hpx::supervision::check_admission(target, 3) ==
+        hpx::supervision::dispatch_outcome::admitted);
+}
+
 // An invalid target has nothing latched against it either.
 void test_check_admission_admitted_for_invalid_target()
 {
@@ -108,6 +144,8 @@ int hpx_main()
     HPX_SUPERVISION_TEST_RUN(test_check_admission_admitted_before_terminal);
     HPX_SUPERVISION_TEST_RUN(test_check_admission_rejected_after_terminal);
     HPX_SUPERVISION_TEST_RUN(test_check_admission_scoped_to_epoch);
+    HPX_SUPERVISION_TEST_RUN(
+        test_check_admission_rejected_for_superseded_epoch);
     HPX_SUPERVISION_TEST_RUN(test_check_admission_admitted_for_invalid_target);
 
     return hpx::finalize();

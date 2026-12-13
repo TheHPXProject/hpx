@@ -17,11 +17,13 @@
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <atomic>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <exception>
 #include <mutex>
 #include <type_traits>
+#endif
 
 namespace hpx::execution::experimental {
 

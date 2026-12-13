@@ -16,15 +16,17 @@
 #include <hpx/synchronization/channel_spsc.hpp>
 #include <hpx/synchronization/spinlock.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <atomic>
 #include <bit>
-#include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::lcos::local {
 

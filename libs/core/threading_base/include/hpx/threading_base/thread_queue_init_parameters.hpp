@@ -9,10 +9,12 @@
 
 #include <hpx/config.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <limits>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::threads::policies {

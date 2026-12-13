@@ -14,9 +14,11 @@
 #include <hpx/static_reinit/static_reinit.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>    // for placement new
 #include <mutex>
 #include <type_traits>
+#endif
 
 // clang-format off
 #if !defined(HPX_WINDOWS)

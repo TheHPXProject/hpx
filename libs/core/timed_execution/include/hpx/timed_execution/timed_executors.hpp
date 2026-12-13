@@ -18,11 +18,13 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/timed_execution/timed_execution.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
 #include <concepts>
 #include <functional>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::execution {
 

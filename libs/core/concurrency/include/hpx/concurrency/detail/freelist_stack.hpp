@@ -9,22 +9,22 @@
 
 #pragma once
 
-#include <cstring>
-#include <limits>
-#include <memory>
-
 #include <hpx/config.hpp>
 #include <hpx/concurrency/detail/tagged_ptr.hpp>
 #include <hpx/modules/allocator_support.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
+#include <atomic>
+#include <limits>
 #include <memory>
 #include <type_traits>
+#endif
 
 namespace hpx::lockfree::detail {
 

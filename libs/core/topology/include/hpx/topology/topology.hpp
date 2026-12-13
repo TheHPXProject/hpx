@@ -17,12 +17,14 @@
 #include <hpx/topology/cpu_mask.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
 #include <memory>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hwloc.h>
 
