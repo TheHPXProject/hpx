@@ -4,6 +4,59 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+# EVE as the default backend (see HPX_SetupDatapar) only where it supports the
+# target: it knows the instruction set the compiler targets and, unless
+# cross-compiling, the configuring machine has it. The instruction set is that
+# of the compiler's flags, HPX_WITH_DATAPAR_ARCH only widens it. Where it
+# doesn't, the backend is NONE: a fetched EVE is checked before it becomes a
+# target of HPX, so that it isn't installed with HPX then.
+function(hpx_check_eve_supported result)
+  if(CMAKE_CROSSCOMPILING)
+    # (the program returns 1 where EVE only emulates its packs: as a
+    # compile-time check it is an error)
+    try_compile(
+      _hpx_eve_supported
+      "${PROJECT_BINARY_DIR}${CMAKE_FILES_DIRECTORY}/config_tests"
+      SOURCES "${PROJECT_SOURCE_DIR}/cmake/tests/eve_supported.cpp" ${ARGN}
+      COMPILE_DEFINITIONS -DHPX_EVE_SUPPORTED_COMPILE_ONLY CXX_STANDARD
+                          ${HPX_CXX_STANDARD} CXX_STANDARD_REQUIRED ON
+    )
+  else()
+    try_run(
+      _hpx_eve_run_result
+      _hpx_eve_compile_result
+      "${PROJECT_BINARY_DIR}${CMAKE_FILES_DIRECTORY}/config_tests"
+      SOURCES
+      "${PROJECT_SOURCE_DIR}/cmake/tests/eve_supported.cpp"
+      ${ARGN}
+      CXX_STANDARD
+      ${HPX_CXX_STANDARD}
+      CXX_STANDARD_REQUIRED
+      ON
+    )
+    if(_hpx_eve_compile_result AND _hpx_eve_run_result EQUAL 0)
+      set(_hpx_eve_supported ON)
+    else()
+      set(_hpx_eve_supported OFF)
+    endif()
+  endif()
+  if(_hpx_eve_supported)
+    hpx_info("EVE supports this target, it is the datapar backend")
+  else()
+    hpx_info(
+      "EVE doesn't support this target (it knows no instruction set for it, or this machine doesn't have it), the data-parallel algorithms are built without a backend (HPX_WITH_DATAPAR_BACKEND=NONE)"
+    )
+    set(HPX_WITH_DATAPAR_BACKEND
+        "NONE"
+        CACHE STRING "${_hpx_datapar_backend_doc}" FORCE
+    )
+  endif()
+  set(${result}
+      ${_hpx_eve_supported}
+      PARENT_SCOPE
+  )
+endfunction()
+
 if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND NOT TARGET eve::eve)
 
   # compatibility with older CMake versions
@@ -13,6 +66,13 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND NOT TARGET eve::eve)
         CACHE PATH "Eve base directory"
     )
     unset(EVE_ROOT CACHE)
+  endif()
+  # (find_package reads only eve_ROOT and EVE_ROOT from the environment, and
+  # EVE_ROOT only from CMake 3.27 on)
+  if(NOT Eve_ROOT AND DEFINED ENV{Eve_ROOT})
+    set(Eve_ROOT $ENV{Eve_ROOT})
+  elseif(NOT Eve_ROOT AND DEFINED ENV{EVE_ROOT})
+    set(Eve_ROOT $ENV{EVE_ROOT})
   endif()
 
   if(HPX_WITH_FETCH_EVE)
@@ -61,6 +121,17 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND NOT TARGET eve::eve)
     fetchcontent_makeavailable(eve)
     set(Eve_ROOT ${eve_SOURCE_DIR})
 
+    if(_hpx_datapar_eve_default)
+      # (the target of this project defined below can't be linked to by a check)
+      hpx_check_eve_supported(
+        _hpx_eve_default_supported CMAKE_FLAGS
+        "-DINCLUDE_DIRECTORIES=${Eve_ROOT}/include"
+      )
+      if(NOT _hpx_eve_default_supported)
+        return()
+      endif()
+    endif()
+
     add_library(eve INTERFACE)
     target_include_directories(
       eve SYSTEM INTERFACE $<BUILD_INTERFACE:${Eve_ROOT}/include/>
@@ -99,15 +170,31 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND NOT TARGET eve::eve)
     add_library(eve::eve ALIAS eve)
 
   else()
-    if(Eve_ROOT)
-      find_package(eve REQUIRED PATHS ${Eve_ROOT})
-    else()
-      hpx_error("Eve_ROOT not set")
+    # Eve_ROOT as a CMake or environment variable, or the prefix paths
+    find_package(eve CONFIG QUIET PATHS ${Eve_ROOT})
+    if(NOT eve_FOUND)
+      hpx_error(
+        "Could not find EVE. Set Eve_ROOT as a CMake or environment variable to "
+        "point to the EVE root install directory. Alternatively, set "
+        "HPX_WITH_FETCH_EVE=ON to fetch EVE using CMake's FetchContent."
+      )
+    endif()
+    # where it was found, for the code using HPX (see HPXConfig.cmake)
+    if(NOT Eve_ROOT AND NOT HPX_FIND_PACKAGE)
+      set(Eve_ROOT
+          ${eve_DIR}
+          CACHE PATH "Eve base directory"
+      )
     endif()
   endif()
+endif()
 
-  # the EVE headers (kumi) break if windows.h defines min and max as macros
-  if(WIN32 AND NOT HPX_FIND_PACKAGE)
-    hpx_add_config_cond_define(NOMINMAX)
-  endif()
+# the EVE headers (kumi) break if windows.h defines min and max as macros (also
+# where eve::eve was defined before, by the default backend's find_package, see
+# HPX_SetupDatapar)
+if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE"
+   AND WIN32
+   AND NOT HPX_FIND_PACKAGE
+)
+  hpx_add_config_cond_define(NOMINMAX)
 endif()
