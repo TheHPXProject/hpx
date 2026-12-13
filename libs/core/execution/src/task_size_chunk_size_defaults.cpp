@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/execution/detail/chunking_costs_cache.hpp>
 #include <hpx/execution/detail/task_size_chunk_size_defaults.hpp>
 
 #include <hpx/modules/topology.hpp>
@@ -15,6 +16,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -115,6 +117,18 @@ namespace hpx::execution::experimental::detail {
         };
         atomic_chunking_cost_bounds cost_bounds[num_chunking_cost_executors];
 
+        // changes whenever a value the costs of an executor come from
+        // changes (see chunking_costs_cache); 0 stands for none
+        std::atomic<std::uint64_t> costs_generation(1);
+
+        void new_costs_generation() noexcept
+        {
+            costs_generation.fetch_add(1, std::memory_order_release);
+        }
+
+        // the caches of the parallel_executors, by the index of the pool
+        chunking_costs_cache pool_caches[num_pool_chunking_costs_caches];
+
         // Call f with each value of the given member an executor of the
         // given name may get (see get_executor_value): those configured for
         // it, for any number of worker threads or composition, and the
@@ -148,8 +162,11 @@ namespace hpx::execution::experimental::detail {
 
         // compute the smallest of the costs of each executor from the
         // defaults and the values configured for it, after either changed
+        // (and drop the costs cached for the executors)
         void update_chunking_cost_bounds() noexcept
         {
+            new_costs_generation();
+
             using rep = std::chrono::nanoseconds::rep;
             for (std::size_t i = 0; i != num_chunking_cost_executors; ++i)
             {
@@ -305,6 +322,7 @@ namespace hpx::execution::experimental::detail {
     {
         continuation_cost_ns.store(
             cost.count() < 0 ? 0 : cost.count(), std::memory_order_relaxed);
+        new_costs_generation();
     }
 
     void set_memory_rates(std::vector<memory_rate> const& rates) noexcept
@@ -465,6 +483,18 @@ namespace hpx::execution::experimental::detail {
     void set_core_kinds(std::vector<std::size_t> kinds)
     {
         core_kinds() = HPX_MOVE(kinds);
+        new_costs_generation();
+    }
+
+    std::uint64_t get_chunking_costs_generation() noexcept
+    {
+        return costs_generation.load(std::memory_order_acquire);
+    }
+
+    chunking_costs_cache const& get_pool_chunking_costs_cache(
+        std::size_t const pool_index) noexcept
+    {
+        return pool_caches[pool_index % num_pool_chunking_costs_caches];
     }
 
     bool has_executor_compositions() noexcept

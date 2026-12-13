@@ -424,6 +424,52 @@ namespace hpx::execution {
             return pool_ ? pool_ : threads::detail::get_self_or_default_pool();
         }
 
+        // the costs of this executor (see query(get_chunking_costs_t)),
+        // cached for the executors of the pool with the same processing
+        // units until the values they come from change
+        [[nodiscard]] experimental::chunking_costs cached_chunking_costs()
+            const noexcept
+        {
+            namespace detail = experimental::detail;
+            try
+            {
+                std::size_t const num_cores = get_num_cores();
+
+                // the composition of the pool only if values for one are
+                // configured: then the costs depend on the processing units
+                // (which wrap around the active worker threads), else on the
+                // number of cores only
+                bool const compositions = detail::has_executor_compositions();
+                auto const compute = [&] {
+                    return compositions ? detail::get_executor_chunking_costs(
+                                              "parallel", pu_mask()) :
+                                          detail::get_executor_chunking_costs(
+                                              "parallel", num_cores);
+                };
+
+                // outside the runtime there is no pool to cache them for
+                threads::thread_pool_base const* p = nullptr;
+                try
+                {
+                    p = pool();
+                }
+                catch (...)
+                {
+                    return compute();
+                }
+
+                return detail::get_pool_chunking_costs(p->get_pool_index(),
+                    num_cores, compositions, get_first_core(),
+                    compositions ? p->get_active_os_thread_count() : 0,
+                    compute);
+            }
+            catch (...)
+            {
+                // the runtime isn't running
+                return detail::get_default_chunking_costs();
+            }
+        }
+
     public:
         /// \cond NOINTERNAL
         threads::thread_pool_base* pool_ = nullptr;
@@ -580,21 +626,7 @@ namespace hpx::execution {
         [[nodiscard]] experimental::chunking_costs query(
             experimental::get_chunking_costs_t) const noexcept
         {
-            try
-            {
-                // the composition of the pool only if values for one are
-                // configured: the mask is built on every call
-                return experimental::detail::has_executor_compositions() ?
-                    experimental::detail::get_executor_chunking_costs(
-                        "parallel", this->pu_mask()) :
-                    experimental::detail::get_executor_chunking_costs(
-                        "parallel", this->get_num_cores());
-            }
-            catch (...)
-            {
-                // the runtime isn't running
-                return experimental::detail::get_default_chunking_costs();
-            }
+            return this->cached_chunking_costs();
         }
 
         [[nodiscard]] auto query(
@@ -951,21 +983,7 @@ namespace hpx::execution {
         [[nodiscard]] experimental::chunking_costs query(
             experimental::get_chunking_costs_t) const noexcept
         {
-            try
-            {
-                // the composition of the pool only if values for one are
-                // configured: the mask is built on every call
-                return experimental::detail::has_executor_compositions() ?
-                    experimental::detail::get_executor_chunking_costs(
-                        "parallel", this->pu_mask()) :
-                    experimental::detail::get_executor_chunking_costs(
-                        "parallel", this->get_num_cores());
-            }
-            catch (...)
-            {
-                // the runtime isn't running
-                return experimental::detail::get_default_chunking_costs();
-            }
+            return this->cached_chunking_costs();
         }
 
         [[nodiscard]] auto query(

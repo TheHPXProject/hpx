@@ -384,6 +384,10 @@ namespace hpx::execution::experimental {
             hpx::threads::mask_type pu_mask_;
             bool has_pu_mask_ = false;
 
+            // the costs of the executor once its PU mask is fixed (see
+            // query(get_chunking_costs_t))
+            experimental::detail::chunking_costs_cache costs_cache_;
+
             // set once the worker threads were created
             std::mutex start_mtx_;
             std::atomic<bool> started_ = false;
@@ -1176,18 +1180,39 @@ namespace hpx::execution::experimental {
                 {
                     return experimental::get_chunking_costs(parallel_exec_);
                 }
-            }
 
-            try
-            {
-                return experimental::detail::get_executor_chunking_costs(
-                    "suspending_fork_join",
-                    query(experimental::get_processing_units_mask_t{}));
+                // Cached by the shared instance (a shared executor holds no
+                // data of its own), for its PUs: the full mask of the pool of
+                // the caller, which the instance was found by.
+                return data->costs_cache_.get(1, [&] {
+                    return experimental::detail::get_executor_chunking_costs(
+                        "suspending_fork_join", data->pu_mask_);
+                });
             }
-            catch (...)
+            else
             {
-                // the runtime isn't running
-                return experimental::detail::get_default_chunking_costs();
+                try
+                {
+                    auto const compute = [&] {
+                        return experimental::detail::
+                            get_executor_chunking_costs("suspending_fork_join",
+                                query(experimental::
+                                        get_processing_units_mask_t{}));
+                    };
+
+                    // cached once the PU mask is fixed
+                    if (auto const* data = shared_data_.get();
+                        data && (data->started() || data->has_pu_mask_))
+                    {
+                        return data->costs_cache_.get(1, compute);
+                    }
+                    return compute();
+                }
+                catch (...)
+                {
+                    // the runtime isn't running
+                    return experimental::detail::get_default_chunking_costs();
+                }
             }
         }
 
