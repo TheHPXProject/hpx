@@ -13,8 +13,8 @@
 #include <hpx/modules/coroutines.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <atomic>
 #include <cstddef>
-#include <mutex>
 #include <thread>
 
 #if defined(HPX_HAVE_THREAD_SANITIZER)
@@ -37,6 +37,56 @@ namespace {
         return nullptr;
 #endif
     }
+
+    // std::mutex must be unlocked by the thread that locked it, so the
+    // migration test uses this lock instead. The annotations make TSan check
+    // that it is unlocked by its owner, which is the fiber, not the OS thread.
+    class fiber_lock
+    {
+    public:
+        fiber_lock() noexcept
+        {
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+            __tsan_mutex_create(this, 0);
+#endif
+        }
+
+        fiber_lock(fiber_lock const&) = delete;
+        fiber_lock& operator=(fiber_lock const&) = delete;
+
+        ~fiber_lock()
+        {
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+            __tsan_mutex_destroy(this, 0);
+#endif
+        }
+
+        void lock() noexcept
+        {
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+            __tsan_mutex_pre_lock(this, 0);
+#endif
+            while (flag.test_and_set(std::memory_order_acquire))
+                std::this_thread::yield();
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+            __tsan_mutex_post_lock(this, 0, 0);
+#endif
+        }
+
+        void unlock() noexcept
+        {
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+            __tsan_mutex_pre_unlock(this, 0);
+#endif
+            flag.clear(std::memory_order_release);
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+            __tsan_mutex_post_unlock(this, 0);
+#endif
+        }
+
+    private:
+        std::atomic_flag flag = ATOMIC_FLAG_INIT;
+    };
 
     void yield()
     {
@@ -117,26 +167,26 @@ namespace {
         HPX_TEST_EQ(runs, iterations);
     }
 
-    // HPX resumes a suspended thread on whichever worker is free. A mutex
-    // locked before the yield and unlocked after it is unlocked by the same
+    // HPX resumes a suspended thread on whichever worker is free. A lock
+    // taken before the yield and released after it is released by the same
     // fiber, even though the OS thread changed.
     void test_migration()
     {
-        std::mutex mtx;
+        fiber_lock mtx;
         void* fiber = nullptr;
         int value = 0;
 
         coroutine c(
             [&](coroutine::arg_type) {
                 fiber = current_fiber();
-                std::unique_lock<std::mutex> lk(mtx);
+                mtx.lock();
                 ++value;
                 yield();
                 HPX_TEST_EQ(current_fiber(), fiber);
                 ++value;
                 yield();
                 HPX_TEST_EQ(current_fiber(), fiber);
-                lk.unlock();
+                mtx.unlock();
                 ++value;
                 return terminated();
             },

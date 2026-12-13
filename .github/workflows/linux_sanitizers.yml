@@ -67,7 +67,11 @@ jobs:
   # start the runtime still get reports from the scheduler.
   tsan:
     runs-on: ubuntu-latest
-    container: stellargroup/build_env:17
+    container:
+      image: stellargroup/build_env:17
+      # TSan re-executes itself without ASLR, which needs personality(); the
+      # default seccomp profile blocks it.
+      options: --security-opt seccomp=unconfined
 
     steps:
     - uses: actions/checkout@v7
