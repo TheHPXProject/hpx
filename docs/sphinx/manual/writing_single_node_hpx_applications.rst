@@ -319,6 +319,37 @@ line retrieves the value of the second future in the tuple using ``hpx::get()`` 
 Common pitfalls with futures
 ............................
 
+The following call shapes show the types a callable receives and the result
+of each operation. Here ``F<T>`` means ``hpx::future<T>``, ``g`` is a callable,
+``args`` are its arguments, and ``U`` is the type returned by ``g``. These are
+usage sketches rather than complete C++ declarations; overloads also accept
+actions, launch policies, executors, and ``hpx::shared_future`` where
+appropriate.
+
+.. list-table:: Common future call shapes
+   :widths: 35 65
+
+   * * Call shape
+     * Meaning
+   * * ``hpx::async(g, args...) -> F<U>``
+     * Calls ``g(args...)`` asynchronously and stores its return value (or
+       exception) in the returned future. A callable returning ``void`` gives
+       ``F<void>``.
+   * * ``hpx::apply(g, args...) -> bool``
+     * Starts ``g(args...)`` without returning a future. ``apply`` is
+       deprecated; use ``hpx::post`` for this behavior.
+   * * ``F<T>::then(g: F<T> -> U) -> F<U>``
+     * Calls ``g`` after the predecessor is ready. ``g`` receives the
+       predecessor future, not its unwrapped ``T`` value; call ``get()`` to
+       retrieve that value. The new future holds the continuation's result.
+   * * ``F<T>::wait() -> void``
+     * Waits for readiness without retrieving the value. Use ``get()`` to
+       obtain the value or rethrow a stored exception.
+   * * ``hpx::wait_all(f1, f2, ...) -> void``
+     * Waits for all supplied futures. It also accepts an iterator pair or a
+       vector or array of futures and rethrows stored exceptions after all
+       inputs are ready.
+
 A few behaviors of :hpx:class:`hpx::future`, :hpx:func:`hpx::async`, and the
 future combinators can be surprising when first using |hpx|:
 
