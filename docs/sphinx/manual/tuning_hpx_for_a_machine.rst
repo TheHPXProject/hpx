@@ -323,6 +323,13 @@ writes:
     of its run time on one core over this cost. It is written only if it is
     above zero.
 
+    The suspending fork-join executors have defaults of their own for this
+    cost and the start cost, which any entry of theirs turns off (see
+    :ref:`ini_hpx_task_size_chunk_size`). Where the area doesn't measure one
+    of them for these executors, it writes their default in their section
+    for all pool sizes, so that the file doesn't leave them with the global
+    costs.
+
 ``hpx.task_size_chunk_size.<executor>.continuation_cost_ns``
     What a task that waits for another one costs: the time from the other
     task finishing to this one running, on a worker that is idle until then.

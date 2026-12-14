@@ -541,7 +541,8 @@ void test_sync_execute()
 
 // The executors ask for the minimal run time of a chunk configured for them
 // (hpx.task_size_chunk_size.<executor>[.<pool size>]), for the number of
-// their PUs, else for the default one.
+// their PUs, else the default of their kind (1 us, as no global value is
+// configured).
 void test_min_chunk_time()
 {
     using namespace std::chrono_literals;
@@ -551,8 +552,7 @@ void test_min_chunk_time()
     ex::shared_suspending_fork_join_executor const shared;
     std::size_t const num_pus =
         hpx::threads::count(ex::get_processing_units_mask(exec));
-    auto const default_time =
-        ex::detail::get_task_size_chunk_size_defaults().min_chunk_time;
+    auto const default_time = 1us;
 
     HPX_TEST(ex::get_chunking_costs(exec).min_chunk_time == default_time);
     HPX_TEST(ex::get_chunking_costs(shared).min_chunk_time == default_time);
@@ -564,12 +564,19 @@ void test_min_chunk_time()
     HPX_TEST(ex::get_chunking_costs(exec).min_chunk_time == 300ns);
     HPX_TEST(ex::get_chunking_costs(shared).min_chunk_time == 300ns);
 
+    // a configured value replaces the defaults of the kind as a set: the
+    // costs not configured are the global ones (none)
+    HPX_TEST(ex::get_chunking_costs(exec).core_cost == 0ns);
+    HPX_TEST(ex::get_chunking_costs(exec).start_cost == 0ns);
+
     // task_size_chunk_size makes chunks of at least 300 ns for exec
     ex::task_size_chunk_size const params;
     HPX_TEST_EQ(params.get_chunk_size(exec, 100ns, 2, 20), std::size_t(3));
 
     ex::detail::set_executor_min_chunk_times({});
     HPX_TEST(ex::get_chunking_costs(exec).min_chunk_time == default_time);
+    HPX_TEST(ex::get_chunking_costs(exec).core_cost == 230ns);
+    HPX_TEST(ex::get_chunking_costs(exec).start_cost == 3us);
 }
 
 void test_executor(hpx::threads::thread_priority priority,

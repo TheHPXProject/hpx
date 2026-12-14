@@ -1148,7 +1148,9 @@ defaults compiled into |hpx|.
      * Description
    * * ``hpx.task_size_chunk_size.min_chunk_time_us``
      * The value of this property defines the minimal run time of a chunk, in
-       microseconds, up to ``1000000`` (one second). The default is ``2.5``.
+       microseconds, up to ``1000000`` (one second). The default is ``2.5``,
+       and ``1`` for the suspending fork-join executors (see
+       ``hpx.task_size_chunk_size.<executor>.core_cost_ns`` below).
    * * ``hpx.task_size_chunk_size.chunks_per_core``
      * The value of this property defines the number of chunks each core gets
        for load balancing, from ``1`` up to ``1024``. The default is ``8``.
@@ -1210,12 +1212,18 @@ defaults compiled into |hpx|.
        on as many cores as the square root of its run time on one core over
        this cost (up to all of them); the minimal run time of a chunk then
        only limits the size of the chunks. Empty by default: a loop gets a
-       core for each ``chunks_per_core`` chunks of the minimal run time.
+       core for each ``chunks_per_core`` chunks of the minimal run time,
+       except on ``parallel_executor``, which uses ``710``, and on the
+       suspending fork-join executors, which use ``230`` (see
+       ``hpx.task_size_chunk_size.<executor>.core_cost_ns`` below).
    * * ``hpx.task_size_chunk_size.start_cost_ns``
      * The value of this property defines what starting the cores of a loop
        costs it (waking the workers, starting the parallel region), in
        nanoseconds, up to ``1000000``. A loop whose run time on one core is
-       shorter runs on the calling thread. Empty by default: no such limit.
+       shorter runs on the calling thread. Empty by default: no such limit,
+       except on ``parallel_executor``, which uses ``12000``, and on the
+       suspending fork-join executors, which use ``3000`` (see
+       ``hpx.task_size_chunk_size.<executor>.core_cost_ns`` below).
    * * ``hpx.task_size_chunk_size.continuation_cost_ns``
      * The value of this property defines what a task that waits for another
        one costs beyond its work, in nanoseconds, up to ``1000000``: the time
@@ -1258,7 +1266,19 @@ defaults compiled into |hpx|.
        ``hpx.task_size_chunk_size.continuation_cost_ns``. They depend on the
        executor, the number of its worker threads and the operating system;
        ``hpx_tune`` measures them (see :ref:`hpx_tune_chunk`). Not set by
-       default.
+       default. Without any entry of ``parallel`` or ``suspending_fork_join``
+       for the minimal run time of a chunk, the cost of a core or the cost
+       of starting the cores, these executors use defaults of their own,
+       measured on Linux, each in place of the general property only while
+       that is not set: ``parallel_executor`` a core cost of ``710`` and a
+       start cost of ``12000`` nanoseconds, the suspending fork-join
+       executors a minimal run time of ``1`` microsecond, a core cost of
+       ``230`` and a start cost of ``3000`` nanoseconds. The worker threads
+       of the suspending fork-join executors wait for the next loop, so
+       starting them costs less than starting the tasks of
+       ``parallel_executor``. With one of these entries
+       (as ``hpx_tune`` writes them), the general properties and their
+       defaults apply to the values it doesn't set.
    * * ``hpx.task_size_chunk_size.<executor>.<pool size>.core_cost_ns``,
        ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``,
        ``hpx.task_size_chunk_size.<executor>.<pool size>.continuation_cost_ns``

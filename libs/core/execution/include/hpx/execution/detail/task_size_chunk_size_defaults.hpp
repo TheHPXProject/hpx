@@ -56,6 +56,14 @@ namespace hpx::execution::experimental::detail {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_task_size_chunk_size_defaults(
         task_size_chunk_size_defaults const& defaults) noexcept;
 
+    // Whether min_chunk_time was configured
+    // (hpx.task_size_chunk_size.min_chunk_time_us). Where it wasn't, the
+    // executors of a kind with defaults of their own (the suspending
+    // fork-join executors) get those, as for a cost of a core and of
+    // starting the cores that isn't configured (zero).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_min_chunk_time_configured(
+        bool configured) noexcept;
+
     // The rate at which a core copies the data of a loop whose whole
     // footprint is at most max_footprint: the size of a shared cache, or the
     // largest std::size_t for data in memory; and the rate at which it
@@ -223,6 +231,15 @@ namespace hpx::execution::experimental::detail {
     // The costs without the values of an executor: the global ones.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
     get_default_chunking_costs() noexcept;
+
+    // The compiled-in defaults of an executor's kind (named as in
+    // hpx.task_size_chunk_size.<executor>), which it takes in place of the
+    // global defaults while none of its values is configured: those of the
+    // parallel_executor and of the suspending fork-join executors. Zero for
+    // the other kinds, for the parallel_executor's minimal run time of a
+    // chunk and for the continuation cost (the global defaults apply).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
+    get_kind_default_chunking_costs(std::string_view executor) noexcept;
 
     // The smallest of the costs an executor of HPX whose costs are the
     // configured ones (see has_configured_chunking_costs_v) may get, from
