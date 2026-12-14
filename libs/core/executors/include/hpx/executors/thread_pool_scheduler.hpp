@@ -19,8 +19,11 @@
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/topology.hpp>
 
-#include <concepts>
+#include <hpx/config.hpp>
+
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -30,12 +33,15 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#endif
 
 #include <hpx/executors/thread_pool_continues_on_sender.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ranges>
+#endif
 
 // Forward declaration
 namespace hpx::execution::experimental::detail {

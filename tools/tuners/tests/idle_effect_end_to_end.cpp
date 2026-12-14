@@ -33,6 +33,7 @@
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
 #include <hpx/latch.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/schedulers.hpp>
@@ -59,14 +60,20 @@ namespace {
     std::string const directory = HPX_TUNE_TEST_DIRECTORY;
     char const* const tuned = "local-priority-tuned-fifo";
 
+    // the text in double quotes, an argument of a command line
+    std::string quote_text(std::string const& text)
+    {
+        return '"' + text + '"';
+    }
+
     int run_command(std::string command)
     {
 #if defined(_WIN32)
         // cmd.exe drops the first and the last quote of a command that
         // starts with one
-        command = '"' + command + '"';
+        command = quote_text(command);
 #endif
-        std::cout << "running: " << command << std::endl;
+        hpx::util::format_to(std::cout, "running: {}\n", command) << std::flush;
         return std::system(command.c_str());
     }
 
@@ -118,7 +125,8 @@ namespace {
 
     std::string mode_option(std::uint32_t const mode)
     {
-        return "--hpx:ini=hpx.default_scheduler_mode=" + std::to_string(mode);
+        return hpx::util::format(
+            "--hpx:ini=hpx.default_scheduler_mode={}", mode);
     }
 
     constexpr std::uint32_t default_mode =
@@ -241,8 +249,9 @@ namespace {
             (mode &
                 static_cast<std::uint32_t>(
                     policies::scheduler_mode::fast_idle_mode)) != 0;
-        std::cout << e.fast_idle_runs << " runs of fast idle rounds, mode "
-                  << mode << std::endl;
+        hpx::util::format_to(std::cout,
+            "{} runs of fast idle rounds, mode {}\n", e.fast_idle_runs, mode)
+            << std::flush;
         if (fast_idle)
             HPX_TEST_LT(std::int64_t(0), e.fast_idle_runs);
         else
@@ -261,14 +270,13 @@ namespace {
                 policies::adaptive_spin_tuner::steps_of_spin_time(e.spins[w]);
             // a worker without a spin sleeps at once (rule 7 of
             // scheduling_policy), its steps counted from its time asleep
-            std::cout << "worker " << w << ", spin time " << e.spins[w]
-                      << " us, sleeps by step:";
-            for (std::uint32_t const n : e.sleeps[w])
-                std::cout << " " << n;
-            std::cout << ", spins that found work by step:";
-            for (std::uint32_t const n : e.spins_found_work[w])
-                std::cout << " " << n;
-            std::cout << std::endl;
+            hpx::util::format_to(std::cout,
+                "worker {}, spin time {:g} us, sleeps by step: {}, spins that "
+                "found work by step: {}\n",
+                w, static_cast<double>(e.spins[w]),
+                hpx::util::format_join(e.sleeps[w], " "),
+                hpx::util::format_join(e.spins_found_work[w], " "))
+                << std::flush;
             if (spin_steps == 0)
                 continue;
             for (std::size_t i = 0; i != e.sleeps[w].size(); ++i)
@@ -276,16 +284,16 @@ namespace {
                 if (i < spin_steps)
                 {
                     HPX_TEST_MSG(e.sleeps[w][i] == 0,
-                        "worker " + std::to_string(w) + " slept in step " +
-                            std::to_string(i) + ", spin time " +
-                            std::to_string(e.spins[w]));
+                        hpx::util::format("worker {} slept in step {}, spin "
+                                          "time {:g}",
+                            w, i, static_cast<double>(e.spins[w])));
                 }
                 else
                 {
                     HPX_TEST_MSG(e.spins_found_work[w][i] == 0,
-                        "worker " + std::to_string(w) + " spun in step " +
-                            std::to_string(i) + ", spin time " +
-                            std::to_string(e.spins[w]));
+                        hpx::util::format("worker {} spun in step {}, spin "
+                                          "time {:g}",
+                            w, i, static_cast<double>(e.spins[w])));
                 }
             }
             sleeps_in_step += e.sleeps[w][step];
@@ -397,11 +405,12 @@ namespace {
             state.without_throughout =
                 std::count(throughout.begin(), throughout.end(), true);
         });
-        std::cout << what << ", " << state.workers << " workers: " << state.rate
-                  << " tasks/s, " << state.without_at_end
-                  << " workers without a spin at the end, "
-                  << state.without_throughout << " throughout the last second"
-                  << std::endl;
+        hpx::util::format_to(std::cout,
+            "{}, {} workers: {:g} tasks/s, {} workers without a spin at the "
+            "end, {} throughout the last second\n",
+            what, state.workers, state.rate, state.without_at_end,
+            state.without_throughout)
+            << std::flush;
         return state;
     }
 
@@ -412,14 +421,15 @@ namespace {
     {
         if (state.workers < 8)
         {
-            std::cout << what << ": fewer than 8 workers, not checked"
-                      << std::endl;
+            hpx::util::format_to(
+                std::cout, "{}: fewer than 8 workers, not checked\n", what)
+                << std::flush;
             return;
         }
         HPX_TEST_MSG(2 * state.without_throughout <= state.workers,
-            what +
-                std::string(": more than half of the workers stayed "
-                            "without a spin through the last second"));
+            hpx::util::format("{}: more than half of the workers stayed "
+                              "without a spin through the last second",
+                what));
     }
 }    // namespace
 
@@ -429,10 +439,11 @@ int main(int, char* argv[])
 
     // the tool's file: rows of the tuned scheduler with both tuners
     std::string const file = directory + "/idle_effect_e2e.ini";
-    HPX_TEST_EQ(run_command('"' + std::string(HPX_TUNE_EXECUTABLE) +
-                    "\" --idle --repeats 3 --idle-runs 2 --configuration " +
-                    tuned + ":static --configuration " + tuned +
-                    ":adaptive-spin --output \"" + file + '"'),
+    HPX_TEST_EQ(
+        run_command(hpx::util::format(
+            "{} --idle --repeats 3 --idle-runs 2 --configuration "
+            "{}:static --configuration {}:adaptive-spin --output {}",
+            quote_text(HPX_TUNE_EXECUTABLE), tuned, tuned, quote_text(file))),
         0);
     std::string const config = "--hpx:config=" + file;
     std::size_t const workers = (std::min) (cores(), std::size_t(4));

@@ -9,13 +9,15 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/topology.hpp>
 
-#include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::execution::experimental::detail {
@@ -53,6 +55,14 @@ namespace hpx::execution::experimental::detail {
     // A chunks_per_core or copy_bytes_per_ns of 0 is taken as 1.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_task_size_chunk_size_defaults(
         task_size_chunk_size_defaults const& defaults) noexcept;
+
+    // Whether min_chunk_time was configured
+    // (hpx.task_size_chunk_size.min_chunk_time_us). Where it wasn't, the
+    // executors of a kind with defaults of their own (the suspending
+    // fork-join executors) get those, as for a cost of a core and of
+    // starting the cores that isn't configured (zero).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_min_chunk_time_configured(
+        bool configured) noexcept;
 
     // The rate at which a core copies the data of a loop whose whole
     // footprint is at most max_footprint: the size of a shared cache, or the
@@ -222,6 +232,15 @@ namespace hpx::execution::experimental::detail {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
     get_default_chunking_costs() noexcept;
 
+    // The compiled-in defaults of an executor's kind (named as in
+    // hpx.task_size_chunk_size.<executor>), which it takes in place of the
+    // global defaults while none of its values is configured: those of the
+    // parallel_executor and of the suspending fork-join executors. Zero for
+    // the other kinds, for the parallel_executor's minimal run time of a
+    // chunk and for the continuation cost (the global defaults apply).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
+    get_kind_default_chunking_costs(std::string_view executor) noexcept;
+
     // The smallest of the costs an executor of HPX whose costs are the
     // configured ones (see has_configured_chunking_costs_v) may get, from
     // which task_size_chunk_size tells that a loop runs on one core without
@@ -292,6 +311,23 @@ namespace hpx::execution::experimental::detail {
     // composition if there is one, else as above for their number.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
     get_executor_chunking_costs(
+        std::string_view executor, hpx::threads::mask_cref_type pus) noexcept;
+
+    // The costs of an executor, and whether they are complete: not if they
+    // had to fall back to those of the number of worker threads because the
+    // pool's composition couldn't be built (no memory), so that a cache
+    // doesn't keep them and the next lookup tries again (see
+    // chunking_costs_cache).
+    HPX_CXX_CORE_EXPORT struct chunking_costs_lookup
+    {
+        chunking_costs costs;
+        bool complete = true;
+    };
+
+    // The costs of get_executor_chunking_costs for the given processing
+    // units, and whether they are complete.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs_lookup
+    lookup_executor_chunking_costs(
         std::string_view executor, hpx::threads::mask_cref_type pus) noexcept;
 
     // The minimal run time of a chunk configured for the executor with the

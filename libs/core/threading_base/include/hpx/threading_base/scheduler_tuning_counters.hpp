@@ -11,12 +11,14 @@
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/thread_support.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cstddef>
-#include <cstdint>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

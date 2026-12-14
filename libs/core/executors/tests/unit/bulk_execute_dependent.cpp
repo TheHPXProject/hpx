@@ -1,0 +1,548 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// bulk_sync_execute_dependent and bulk_async_execute_dependent: each job runs
+// once, after all jobs of the nodes its node depends on.
+
+#include <hpx/execution.hpp>
+#include <hpx/future.hpp>
+#include <hpx/init.hpp>
+#include <hpx/modules/execution_base.hpp>
+#include <hpx/modules/executors.hpp>
+#include <hpx/modules/testing.hpp>
+#include <hpx/program_options.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+using hpx::execution::experimental::dependency_graph;
+using size_type = dependency_graph::size_type;
+
+unsigned int seed = std::random_device{}();
+
+// A random graph: each node has one to four jobs and depends on up to three
+// of the 30 nodes added before it.
+dependency_graph make_graph(size_type nodes, unsigned int graph_seed)
+{
+    std::mt19937 r(graph_seed);
+    std::uniform_int_distribution<size_type> job_count(1, 4);
+    std::uniform_int_distribution<int> predecessor_count(0, 3);
+
+    dependency_graph g;
+    std::vector<size_type> predecessors;
+    for (size_type t = 0; t != nodes; ++t)
+    {
+        predecessors.clear();
+        if (t != 0)
+        {
+            std::uniform_int_distribution<size_type> earlier(
+                t > 30 ? t - 30 : 0, t - 1);
+            for (int k = predecessor_count(r); k != 0; --k)
+            {
+                size_type const p = earlier(r);
+                if (std::find(predecessors.begin(), predecessors.end(), p) ==
+                    predecessors.end())
+                {
+                    predecessors.push_back(p);
+                }
+            }
+        }
+        g.add_node(job_count(r), predecessors);
+    }
+    g.finish();
+    return g;
+}
+
+// Records the runs of the jobs of a graph and checks their order.
+struct job_record
+{
+    explicit job_record(dependency_graph const& g)
+      : graph(g)
+      , runs(new std::atomic<int>[g.jobs()])
+      , finished(new std::atomic<bool>[g.jobs()])
+    {
+        for (size_type j = 0; j != g.jobs(); ++j)
+        {
+            runs[j] = 0;
+            finished[j] = false;
+        }
+    }
+
+    // Run a job: all jobs of the nodes its node depends on have finished.
+    void run(size_type job, int offset)
+    {
+        HPX_TEST_EQ(offset, 42);
+        for (size_type const p : graph.predecessors(graph.node_of(job)))
+        {
+            for (size_type j = graph.first_job(p); j != graph.last_job(p); ++j)
+            {
+                if (!finished[j].load(std::memory_order_acquire))
+                {
+                    order_broken = true;
+                }
+            }
+        }
+        ++runs[job];
+        finished[job].store(true, std::memory_order_release);
+    }
+
+    void check_order() const
+    {
+        HPX_TEST(!order_broken);
+        for (size_type j = 0; j != graph.jobs(); ++j)
+        {
+            HPX_TEST_EQ(runs[j].load(), 1);
+        }
+    }
+
+    dependency_graph const& graph;
+    std::unique_ptr<std::atomic<int>[]> runs;
+    std::unique_ptr<std::atomic<bool>[]> finished;
+    std::atomic<bool> order_broken{false};
+};
+
+template <typename Executor>
+void test_graph(Executor&& exec, dependency_graph const& g)
+{
+    namespace ex = hpx::parallel::execution;
+
+    {
+        job_record record(g);
+        ex::bulk_sync_execute_dependent(
+            exec,
+            [&record](size_type job, int offset) { record.run(job, offset); },
+            g, 42);
+        record.check_order();
+    }
+
+    {
+        job_record record(g);
+        auto f = ex::bulk_async_execute_dependent(
+            exec,
+            [&record](size_type job, int offset) { record.run(job, offset); },
+            g, 42);
+        f.get();
+        record.check_order();
+    }
+}
+
+// A job that throws is reported to the caller, and the operation still
+// completes.
+template <typename Executor>
+void test_exception(Executor&& exec, dependency_graph const& g)
+{
+    namespace ex = hpx::parallel::execution;
+    size_type const failing = g.jobs() / 2;
+
+    auto f = [failing](size_type job) {
+        if (job == failing)
+        {
+            throw std::runtime_error("job failed");
+        }
+    };
+
+    bool caught = false;
+    try
+    {
+        ex::bulk_sync_execute_dependent(exec, f, g);
+    }
+    catch (std::exception const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+
+    caught = false;
+    try
+    {
+        ex::bulk_async_execute_dependent(exec, f, g).get();
+    }
+    catch (std::exception const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+}
+
+// A graph that releases jobs while it runs, without nodes: the cells of a
+// grid, cell (i, j) after the cells (i - 1, j) and (i, j - 1). It is a
+// job_graph but not a static_job_graph, so the executors run it in waves
+// (the fallback of the customization points).
+struct grid_graph
+{
+    class run_state
+    {
+    public:
+        explicit run_state(grid_graph const& g)
+          : graph(g)
+          , waiting(std::make_unique<std::atomic<int>[]>(
+                std::size_t(g.rows) * g.columns))
+        {
+            for (size_type i = 0; i != g.rows; ++i)
+            {
+                for (size_type j = 0; j != g.columns; ++j)
+                {
+                    waiting[i * g.columns + j] = (i != 0) + (j != 0);
+                }
+            }
+        }
+
+        template <typename Sink>
+        void ready(Sink&& sink) const
+        {
+            if (graph.rows != 0 && graph.columns != 0)
+            {
+                sink(size_type(0), size_type(1));
+            }
+        }
+
+        template <typename Sink>
+        void finish(size_type job, Sink&& sink)
+        {
+            size_type const i = job / graph.columns;
+            size_type const j = job % graph.columns;
+            if (i + 1 != graph.rows)
+            {
+                release(job + graph.columns, sink);
+            }
+            if (j + 1 != graph.columns)
+            {
+                release(job + 1, sink);
+            }
+        }
+
+    private:
+        template <typename Sink>
+        void release(size_type job, Sink& sink)
+        {
+            if (--waiting[job] == 0)
+            {
+                sink(job, job + 1);
+            }
+        }
+
+        grid_graph const& graph;
+        std::unique_ptr<std::atomic<int>[]> waiting;
+    };
+
+    run_state start() const
+    {
+        return run_state(*this);
+    }
+
+    size_type rows;
+    size_type columns;
+};
+
+static_assert(hpx::execution::experimental::job_graph<grid_graph>);
+static_assert(!hpx::execution::experimental::static_job_graph<grid_graph>);
+static_assert(hpx::execution::experimental::static_job_graph<dependency_graph>);
+
+// Records the runs of the cells of a grid and checks their order.
+struct grid_record
+{
+    explicit grid_record(grid_graph const& g)
+      : graph(g)
+      , runs(std::make_unique<std::atomic<int>[]>(
+            std::size_t(g.rows) * g.columns))
+      , finished(std::make_unique<std::atomic<bool>[]>(
+            std::size_t(g.rows) * g.columns))
+    {
+    }
+
+    void run(size_type job, int offset)
+    {
+        HPX_TEST_EQ(offset, 42);
+        size_type const i = job / graph.columns;
+        size_type const j = job % graph.columns;
+        if ((i != 0 &&
+                !finished[job - graph.columns].load(
+                    std::memory_order_acquire)) ||
+            (j != 0 && !finished[job - 1].load(std::memory_order_acquire)))
+        {
+            order_broken = true;
+        }
+        ++runs[job];
+        finished[job].store(true, std::memory_order_release);
+    }
+
+    void check_order() const
+    {
+        HPX_TEST(!order_broken);
+        for (std::size_t j = 0; j != std::size_t(graph.rows) * graph.columns;
+            ++j)
+        {
+            HPX_TEST_EQ(runs[j].load(), 1);
+        }
+    }
+
+    grid_graph const& graph;
+    std::unique_ptr<std::atomic<int>[]> runs;
+    std::unique_ptr<std::atomic<bool>[]> finished;
+    std::atomic<bool> order_broken{false};
+};
+
+template <typename Executor>
+void test_grid(Executor&& exec)
+{
+    namespace ex = hpx::parallel::execution;
+
+    for (grid_graph const g :
+        {grid_graph{0, 0}, grid_graph{1, 1}, grid_graph{1, 100},
+            grid_graph{100, 1}, grid_graph{30, 40}, grid_graph{100, 100}})
+    {
+        {
+            grid_record record(g);
+            ex::bulk_sync_execute_dependent(
+                exec,
+                [&record](
+                    size_type job, int offset) { record.run(job, offset); },
+                g, 42);
+            record.check_order();
+        }
+
+        {
+            grid_record record(g);
+            auto f = ex::bulk_async_execute_dependent(
+                exec,
+                [&record](
+                    size_type job, int offset) { record.run(job, offset); },
+                g, 42);
+            f.get();
+            record.check_order();
+        }
+    }
+
+    // a job that throws is reported, and the operation completes
+    grid_graph const g{30, 40};
+    auto f = [](size_type job) {
+        if (job == 600)
+        {
+            throw std::runtime_error("job failed");
+        }
+    };
+
+    bool caught = false;
+    try
+    {
+        ex::bulk_sync_execute_dependent(exec, f, g);
+    }
+    catch (std::exception const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+
+    caught = false;
+    try
+    {
+        ex::bulk_async_execute_dependent(exec, f, g).get();
+    }
+    catch (std::exception const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+}
+
+template <typename Executor>
+void test_executor(Executor&& exec, std::string const& name)
+{
+    std::cout << name << std::endl;
+
+    // an empty graph runs nothing
+    dependency_graph empty;
+    empty.finish();
+    test_graph(exec, empty);
+
+    // a single job
+    dependency_graph one;
+    one.add_node(1, {});
+    one.finish();
+    test_graph(exec, one);
+
+    // a chain, and nodes that all wait for one node
+    dependency_graph chain;
+    dependency_graph fan;
+    fan.add_node(1, {});
+    for (size_type t = 0; t != 100; ++t)
+    {
+        if (t == 0)
+        {
+            chain.add_node(2, {});
+        }
+        else
+        {
+            chain.add_node(2, {t - 1});
+        }
+        fan.add_node(3, {0});
+    }
+    chain.finish();
+    fan.finish();
+    test_graph(exec, chain);
+    test_graph(exec, fan);
+
+    for (unsigned int i = 0; i != 5; ++i)
+    {
+        dependency_graph const g = make_graph(500, seed + i);
+        test_graph(exec, g);
+        test_exception(exec, g);
+    }
+
+    test_grid(exec);
+}
+
+// An executor with its own dependent operations: counts their calls and runs
+// the jobs in the order of their numbers, which respects the graph.
+struct dependent_executor
+{
+    template <typename F, typename... Ts>
+    void bulk_sync_execute_dependent(
+        F&& f, dependency_graph const& g, Ts&&... ts) const
+    {
+        ++*calls;
+        for (size_type j = 0; j != g.jobs(); ++j)
+        {
+            f(j, ts...);
+        }
+    }
+
+    template <typename F, typename... Ts>
+    hpx::future<void> bulk_async_execute_dependent(
+        F&& f, dependency_graph const& g, Ts&&... ts) const
+    {
+        bulk_sync_execute_dependent(std::forward<F>(f), g, ts...);
+        return hpx::make_ready_future();
+    }
+
+    bool operator==(dependent_executor const& rhs) const noexcept
+    {
+        return calls == rhs.calls;
+    }
+
+    std::atomic<int>* calls;
+};
+
+namespace hpx::execution::experimental {
+
+    template <>
+    struct is_two_way_executor<dependent_executor> : std::true_type
+    {
+    };
+}    // namespace hpx::execution::experimental
+
+// A function for the checks of the executors' operations.
+struct no_op
+{
+    void operator()(std::uint32_t) const {}
+};
+
+// parallel_executor runs dependency graphs itself, not level by level
+// through the fallback.
+static_assert(requires(
+    hpx::execution::parallel_executor const& exec, dependency_graph const& g) {
+    exec.bulk_sync_execute_dependent(no_op{}, g);
+    exec.bulk_async_execute_dependent(no_op{}, g);
+});
+
+// So do the suspending fork-join executors, in one region.
+static_assert(requires(
+    hpx::execution::experimental::suspending_fork_join_executor const& exec,
+    dependency_graph const& g) {
+    exec.bulk_sync_execute_dependent(no_op{}, g);
+    exec.bulk_async_execute_dependent(no_op{}, g);
+});
+static_assert(requires(
+    hpx::execution::experimental::shared_suspending_fork_join_executor const&
+        exec,
+    dependency_graph const& g) {
+    exec.bulk_sync_execute_dependent(no_op{}, g);
+    exec.bulk_async_execute_dependent(no_op{}, g);
+});
+
+// An executor's operations are used only for the graph types they take: the
+// grid runs through the fallback.
+static_assert(
+    hpx::parallel::execution::detail::has_bulk_sync_execute_dependent_member<
+        dependent_executor const&, no_op, dependency_graph>);
+static_assert(
+    !hpx::parallel::execution::detail::has_bulk_sync_execute_dependent_member<
+        dependent_executor const&, no_op, grid_graph>);
+static_assert(
+    !hpx::parallel::execution::detail::has_bulk_sync_execute_dependent_member<
+        hpx::execution::parallel_executor const&, no_op, grid_graph>);
+
+// The customization points use the executor's own operations, also through
+// a wrapper.
+void test_forwarding()
+{
+    std::cout << "forwarding" << std::endl;
+
+    dependency_graph const g = make_graph(100, seed);
+    std::atomic<int> calls{0};
+
+    dependent_executor const exec{&calls};
+    test_graph(exec, g);
+    HPX_TEST_EQ(calls.load(), 2);
+
+    hpx::execution::experimental::annotating_executor const annotated(
+        exec, "dependent");
+    test_graph(annotated, g);
+    HPX_TEST_EQ(calls.load(), 4);
+}
+
+int hpx_main(hpx::program_options::variables_map& vm)
+{
+    if (vm.count("seed"))
+    {
+        seed = vm["seed"].as<unsigned int>();
+    }
+    std::cout << "Using seed: " << seed << std::endl;
+
+    test_executor(hpx::execution::parallel_executor(), "parallel_executor");
+    // one core: the jobs run level by level on the calling thread
+    test_executor(hpx::execution::experimental::with_processing_units_count(
+                      hpx::execution::parallel_executor(), 1),
+        "parallel_executor on one core");
+    test_executor(hpx::execution::sequenced_executor(), "sequenced_executor");
+    // Not fork_join_executor for now: it runs a single task as a region,
+    // so the bulk calls of the asynchronous fallback, which runs in
+    // async_execute, would be nested regions.
+    test_executor(hpx::execution::experimental::suspending_fork_join_executor(),
+        "suspending_fork_join_executor");
+    test_executor(
+        hpx::execution::experimental::shared_suspending_fork_join_executor(),
+        "shared_suspending_fork_join_executor");
+    test_forwarding();
+
+    return hpx::local::finalize();
+}
+
+int main(int argc, char* argv[])
+{
+    hpx::program_options::options_description desc_cmdline(
+        "usage: " HPX_APPLICATION_STRING " [options]");
+    desc_cmdline.add_options()("seed,s",
+        hpx::program_options::value<unsigned int>(),
+        "the random number generator seed to use for this run");
+
+    hpx::local::init_params init_args;
+    init_args.desc_cmdline = desc_cmdline;
+
+    HPX_TEST_EQ_MSG(hpx::local::init(hpx_main, argc, argv, init_args), 0,
+        "HPX main exited with non-zero status");
+    return hpx::util::report_errors();
+}

@@ -21,13 +21,15 @@
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/threading_base.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <exception>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parallel::execution::detail {
 

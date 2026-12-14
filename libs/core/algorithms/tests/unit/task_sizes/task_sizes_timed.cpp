@@ -81,6 +81,16 @@ namespace {
 
     constexpr std::size_t count = 4000;
 
+    // The policy of the checks: par on the parallel executor, whose
+    // chunking the checks describe. par runs on another executor by default,
+    // whose cost of starting a loop runs these short loops on the calling
+    // thread.
+    auto recording_policy(recorded& result)
+    {
+        return hpx::execution::par.on(hpx::execution::parallel_executor())
+            .with(recording_parameters(&result));
+    }
+
     // The split of the loop for the given cores (on 4 workers) and the
     // minimal iterations of a chunk (1 us of them), on the workers this run
     // has: a CI runner may give the test fewer than 4. One core runs the
@@ -107,7 +117,7 @@ namespace {
     {
         std::vector<double> v(count, 0.0);
         recorded result;
-        auto policy = hpx::execution::par.with(recording_parameters(&result));
+        auto policy = recording_policy(result);
         run(policy, v);
 
         check_result(result, cores, min_iterations);
@@ -126,7 +136,7 @@ namespace {
         Run&& run, std::size_t const cores, std::size_t const min_iterations)
     {
         recorded result;
-        auto policy = hpx::execution::par.with(recording_parameters(&result));
+        auto policy = recording_policy(result);
         run(policy);
 
         check_result(result, cores, min_iterations);
@@ -302,8 +312,7 @@ namespace {
             constexpr std::size_t large = 100000;
             std::vector<double> src(large, 1.0), dst(large, 0.0);
             recorded result;
-            auto policy =
-                hpx::execution::par.with(recording_parameters(&result));
+            auto policy = recording_policy(result);
             hpx::copy(policy, src.begin(), src.end(), dst.begin());
             HPX_TEST(src == dst);
 
@@ -429,8 +438,7 @@ namespace {
         {
             a[0] = 2.0;
             recorded result;
-            auto policy =
-                hpx::execution::par.with(recording_parameters(&result));
+            auto policy = recording_policy(result);
             hpx::reverse(policy, a.begin(), a.end());
             HPX_TEST_EQ(result.cores, std::size_t(1));
             HPX_TEST_EQ(a[count - 1], 2.0);
@@ -565,11 +573,15 @@ int main(int argc, char* argv[])
 {
     // rates for data in memory, copied and changed in place, and in the
     // private L1 (see test_memory_rates); no rate for the L2, which is the
-    // shared last level where there is no L3 (Apple's M processors)
+    // shared last level where there is no L3 (Apple's M processors); an
+    // entry of the parallel executor (the minimal chunk time the checks
+    // give anyway) replaces its default costs, whose start cost would run
+    // these short loops on one core, with the global defaults (no costs)
     hpx::local::init_params params;
     params.cfg = {"hpx.task_size_chunk_size.copy_bytes_per_ns_memory=8",
         "hpx.task_size_chunk_size.in_place_bytes_per_ns_memory=32",
-        "hpx.task_size_chunk_size.copy_bytes_per_ns_l1=4096"};
+        "hpx.task_size_chunk_size.copy_bytes_per_ns_l1=4096",
+        "hpx.task_size_chunk_size.parallel.min_chunk_time_us!=1"};
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, params), 0);
     return hpx::util::report_errors();
 }

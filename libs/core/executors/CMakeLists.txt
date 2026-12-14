@@ -15,9 +15,10 @@ set(executors_headers
     hpx/executors/dataflow.hpp
     hpx/executors/detail/bulk_invoke_helper.hpp
     hpx/executors/detail/hierarchical_spawning.hpp
+    hpx/executors/detail/dependent_jobs_layout.hpp
+    hpx/executors/detail/index_queue_dependent_state.hpp
     hpx/executors/detail/index_queue_spawning.hpp
-    hpx/executors/detail/index_queue_spawning_result.hpp
-    hpx/executors/detail/index_queue_spawning_void.hpp
+    hpx/executors/detail/index_queue_spawning_base.hpp
     hpx/executors/detail/indexed_shape.hpp
     hpx/executors/execute_on.hpp
     hpx/executors/exception_list.hpp

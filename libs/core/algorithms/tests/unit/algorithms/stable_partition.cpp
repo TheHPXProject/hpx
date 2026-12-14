@@ -6,6 +6,7 @@
 
 #include <hpx/init.hpp>
 
+#include <cstddef>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -27,10 +28,67 @@ void test_stable_partition()
     test_stable_partition_async(par(task), IteratorTag());
 }
 
+// counts how often an element is moved
+struct move_counted
+{
+    static std::size_t moves;
+
+    int value = 0;
+
+    move_counted() = default;
+
+    explicit move_counted(int v)
+      : value(v)
+    {
+    }
+
+    move_counted(move_counted const&) = default;
+    move_counted& operator=(move_counted const&) = default;
+
+    move_counted(move_counted&& rhs) noexcept
+      : value(rhs.value)
+    {
+        ++moves;
+    }
+
+    move_counted& operator=(move_counted&& rhs) noexcept
+    {
+        value = rhs.value;
+        ++moves;
+        return *this;
+    }
+};
+
+std::size_t move_counted::moves = 0;
+
+// the sequential version moves every element at most twice: once into its
+// final place or into a temporary buffer, and once from the buffer back
+void test_stable_partition_moves()
+{
+    std::vector<move_counted> c;
+    for (int i = 0; i != 1000; ++i)
+        c.emplace_back(i);
+
+    move_counted::moves = 0;
+    auto result = hpx::stable_partition(hpx::execution::seq, std::begin(c),
+        std::end(c), [](move_counted const& v) { return v.value % 2 == 0; });
+
+    HPX_TEST(result == std::begin(c) + 500);
+    HPX_TEST_LTE(move_counted::moves, 2 * c.size());
+
+    for (int i = 0; i != 500; ++i)
+    {
+        HPX_TEST_EQ(c[i].value, 2 * i);
+        HPX_TEST_EQ(c[500 + i].value, 2 * i + 1);
+    }
+}
+
 void stable_partition_test()
 {
     test_stable_partition<std::random_access_iterator_tag>();
     test_stable_partition<std::bidirectional_iterator_tag>();
+
+    test_stable_partition_moves();
 }
 
 template <typename IteratorTag>

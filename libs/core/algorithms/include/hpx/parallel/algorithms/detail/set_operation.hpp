@@ -251,7 +251,7 @@ namespace hpx::parallel::detail {
             // finally, copy data to destination
             //
             // Scheduler-executor (S/R) policies copy sequentially: the
-            // parallel path would instantiate index_queue_bulk_state whose
+            // parallel path would instantiate index_queue_jobs_state whose
             // D0/D1 destructors are homed to libhpx_core and are missing for
             // this policy, breaking the link under clang -fvisibility=hidden.
             // See #7344.

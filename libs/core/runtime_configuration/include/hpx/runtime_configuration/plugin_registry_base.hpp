@@ -9,8 +9,10 @@
 #include <hpx/config.hpp>
 #include <hpx/runtime_configuration/runtime_configuration_fwd.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::plugins {

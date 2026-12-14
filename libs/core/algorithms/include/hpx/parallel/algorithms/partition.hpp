@@ -628,6 +628,13 @@ namespace hpx::parallel {
                 typename std::iterator_traits<BidirIter>::value_type;
             std::vector<value_type> false_values;
 
+            // reserve the worst case, so that the vector never grows (and
+            // moves its elements) while the elements are partitioned
+            if constexpr (std::sized_sentinel_for<Sent, BidirIter>)
+            {
+                false_values.reserve(static_cast<std::size_t>(last - first));
+            }
+
             BidirIter next = first;
             while (first != last)
             {

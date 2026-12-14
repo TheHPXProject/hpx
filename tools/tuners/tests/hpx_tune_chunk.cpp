@@ -244,16 +244,21 @@ namespace {
             static_cast<std::size_t>(value.count()) * chunks_per_core;
         std::size_t const available = ex::processing_units_count(exec);
 
-        // one core short of two cores' work stays on one, two cores' work
-        // takes two
-        HPX_TEST_EQ_MSG(
-            tscs.processing_units_count(exec, iteration, 2 * per_core - 1),
-            std::size_t(1), executor.c_str());
-        if (available >= 2)
+        // without a cost of a core (the file gives none, or the executor's
+        // kind has no default of its own), one core short of two cores' work
+        // stays on one, two cores' work takes two; with one, the square root
+        // rule decides (task_size_chunk_size_configuration checks it)
+        if (ex::get_chunking_costs(exec).core_cost.count() == 0)
         {
             HPX_TEST_EQ_MSG(
-                tscs.processing_units_count(exec, iteration, 2 * per_core),
-                std::size_t(2), executor.c_str());
+                tscs.processing_units_count(exec, iteration, 2 * per_core - 1),
+                std::size_t(1), executor.c_str());
+            if (available >= 2)
+            {
+                HPX_TEST_EQ_MSG(
+                    tscs.processing_units_count(exec, iteration, 2 * per_core),
+                    std::size_t(2), executor.c_str());
+            }
         }
 
         // on two cores, a loop of one core's work has chunks of the value

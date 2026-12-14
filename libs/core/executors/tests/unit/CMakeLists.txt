@@ -9,6 +9,7 @@ set(tests
     annotation_property
     async_scope
     bulk_completion
+    bulk_execute_dependent
     bulk_completion_scheduler
     created_executor
     execution_policy_mappings
@@ -34,6 +35,7 @@ set(tests
     service_executors
     shared_parallel_executor
     shared_suspending_fork_join_executor
+    slot_domains
     standalone_thread_pool_executor
     suspending_fork_join_executor
     suspending_fork_join_executor_shutdown
