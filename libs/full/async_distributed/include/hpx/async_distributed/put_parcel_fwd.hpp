@@ -14,8 +14,10 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <type_traits>
+#endif
 
 namespace hpx::parcelset {
 

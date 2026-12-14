@@ -21,7 +21,9 @@
 #include <hpx/async_distributed/detail/locality_disconnected.hpp>
 #include <hpx/async_distributed/detail/sync_implementations.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 namespace hpx::detail {
 

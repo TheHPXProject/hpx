@@ -19,8 +19,10 @@
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <utility>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::lcos::detail {

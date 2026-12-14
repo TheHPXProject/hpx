@@ -18,9 +18,11 @@
 #include <hpx/modules/concurrency.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <deque>
 #include <memory>
 #include <mutex>
+#endif
 
 namespace hpx::cuda::experimental {
 

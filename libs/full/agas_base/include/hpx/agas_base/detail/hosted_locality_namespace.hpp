@@ -20,9 +20,11 @@
 #include <hpx/modules/parcelset_base.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx::agas::detail {
 

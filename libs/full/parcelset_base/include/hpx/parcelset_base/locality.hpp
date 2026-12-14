@@ -18,11 +18,13 @@
 #include <hpx/parcelset_base/parcelset_base_fwd.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

@@ -13,10 +13,12 @@
 #include <hpx/compute_local/traits/allocator_traits.hpp>
 #include <hpx/modules/iterator_support.hpp>
 
-#include <concepts>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <iterator>
 #include <type_traits>
+#endif
 
 namespace hpx::compute::detail {
 

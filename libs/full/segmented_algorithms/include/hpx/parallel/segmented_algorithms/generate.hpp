@@ -12,11 +12,13 @@
 
 #include <hpx/parallel/segmented_algorithms/detail/dispatch.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <iterator>
 #include <list>
 #include <type_traits>
 #include <vector>
+#endif
 
 namespace hpx::parallel::detail {
 

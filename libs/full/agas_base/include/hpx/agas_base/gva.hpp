@@ -17,7 +17,9 @@
 #include <hpx/modules/serialization.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
+#endif
 
 namespace hpx::agas {
 

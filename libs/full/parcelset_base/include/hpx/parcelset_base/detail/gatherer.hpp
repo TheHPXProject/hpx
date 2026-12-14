@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/util.hpp>
@@ -14,7 +15,10 @@
 #include <hpx/parcelset_base/detail/data_point.hpp>
 
 #include <cstdint>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <mutex>
+#endif
 
 namespace hpx::parcelset {
 

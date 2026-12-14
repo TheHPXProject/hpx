@@ -9,8 +9,10 @@
 #include <hpx/config.hpp>
 #include <hpx/init_runtime/detail/main_winsocket.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx_startup {
 
