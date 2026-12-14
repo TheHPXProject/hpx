@@ -103,8 +103,22 @@ function(hpx_perform_cxx_feature_tests)
     hpx_check_for_cxx20_std_execution_policies(
       DEFINITIONS HPX_HAVE_CXX20_STD_EXECUTION_POLICES
     )
+
+    hpx_check_for_cxx20_atomic_ref(DEFINITIONS HPX_HAVE_CXX20_ATOMIC_REF)
     # hpx_check_for_cxx20_trivial_virtual_destructor was deleted
 
+  endif()
+
+  # hpx::atomic_ref is std::atomic_ref or, where the standard library has none,
+  # a class on the compiler's __atomic builtins
+  if(NOT HPX_WITH_CXX20_ATOMIC_REF)
+    hpx_check_for_cxx_atomic_builtins(DEFINITIONS HPX_HAVE_CXX_ATOMIC_BUILTINS)
+    if(NOT HPX_WITH_CXX_ATOMIC_BUILTINS)
+      hpx_error(
+        "HPX needs std::atomic_ref or the compiler's __atomic builtins, "
+        "neither is available"
+      )
+    endif()
   endif()
 
   if(HPX_WITH_CXX20_COROUTINES)
