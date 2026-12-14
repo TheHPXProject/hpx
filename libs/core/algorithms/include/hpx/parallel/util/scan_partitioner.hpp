@@ -20,6 +20,7 @@
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/parallel/util/detail/chunk_size.hpp>
 #include <hpx/parallel/util/detail/handle_local_exceptions.hpp>
+#include <hpx/parallel/util/detail/partitioner_iteration.hpp>
 #include <hpx/parallel/util/detail/scoped_executor_parameters.hpp>
 #include <hpx/parallel/util/detail/select_partitioner.hpp>
 
@@ -258,18 +259,22 @@ namespace hpx::parallel::util {
                         }
                     }
 
-                    results.reserve(size + timed_chunks + 1);
-                    results.push_back(HPX_FORWARD(T, init));
+                    // The jobs of step 1 write their results concurrently,
+                    // so a bool is kept in a byte of its own, not in a bit
+                    // of a std::vector<bool> (see partitioner_result_t).
+                    using part_type = detail::partitioner_result_t<Result1>;
+                    std::vector<part_type> parts(size + timed_chunks + 1);
+                    parts[0] = static_cast<part_type>(HPX_FORWARD(T, init));
                     // only parameters that time a first chunk fill timed
                     if constexpr (ex::extract_invokes_testing_function_v<
                                       parameters_type>)
                     {
                         if (timed_chunks != 0)
                         {
-                            results.push_back(timed.front().get());
+                            parts[1] =
+                                static_cast<part_type>(timed.front().get());
                         }
                     }
-                    results.resize(size + timed_chunks + 1);
 
                     // Step 1 also runs f3 of the timed chunk, which starts
                     // from init, the result of no chunk before it. If the
@@ -291,21 +296,27 @@ namespace hpx::parallel::util {
                         if (job < size)
                         {
                             auto f = f1;
-                            results[timed_chunks + 1 + job] =
-                                HPX_INVOKE(f, hpx::get<0>(chunks[job]),
-                                    hpx::get<1>(chunks[job]));
+                            parts[timed_chunks + 1 + job] =
+                                static_cast<part_type>(
+                                    HPX_INVOKE(f, hpx::get<0>(chunks[job]),
+                                        hpx::get<1>(chunks[job])));
                         }
                         else if (job < size + timed_chunks)
                         {
                             auto f = f3;
-                            HPX_INVOKE(f, first_, count_ - count, results[0]);
+                            HPX_INVOKE(f, first_, count_ - count,
+                                static_cast<Result1 const&>(parts[0]));
                         }
                         else if (job == size + timed_chunks)
                         {
-                            for (std::size_t i = 1; i != results.size(); ++i)
+                            for (std::size_t i = 1; i != parts.size(); ++i)
                             {
-                                results[i] = static_cast<Result1>(
-                                    HPX_INVOKE(f2, results[i - 1], results[i]));
+                                parts[i] = static_cast<part_type>(
+                                    static_cast<Result1>(HPX_INVOKE(f2,
+                                        static_cast<Result1 const&>(
+                                            parts[i - 1]),
+                                        static_cast<Result1 const&>(
+                                            parts[i]))));
                             }
                         }
                         else
@@ -315,7 +326,8 @@ namespace hpx::parallel::util {
                             auto f = f3;
                             HPX_INVOKE(f, hpx::get<0>(chunks[chunk]),
                                 hpx::get<1>(chunks[chunk]),
-                                results[timed_chunks + chunk]);
+                                static_cast<Result1 const&>(
+                                    parts[timed_chunks + chunk]));
                         }
                     };
 
@@ -328,6 +340,15 @@ namespace hpx::parallel::util {
                         detail::sized_job(run_job, f1, f3, chunk_count), graph);
 
                     scoped_params.mark_end_of_scheduling();
+
+                    if constexpr (std::is_same_v<part_type, Result1>)
+                    {
+                        results = HPX_MOVE(parts);
+                    }
+                    else
+                    {
+                        results.assign(parts.begin(), parts.end());
+                    }
                 }
                 catch (hpx::exception_list const& e)
                 {
