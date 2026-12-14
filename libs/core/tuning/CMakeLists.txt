@@ -13,7 +13,9 @@ set(tuning_headers
     hpx/tuning/ini_file.hpp
     hpx/tuning/json.hpp
     hpx/tuning/machine_description.hpp
+    hpx/tuning/memory_rates.hpp
     hpx/tuning/microbenchmarks.hpp
+    hpx/tuning/shared_rates.hpp
     hpx/tuning/statistics.hpp
     hpx/tuning/tuned_setting.hpp
     hpx/tuning/tuning_table.hpp
@@ -30,7 +32,9 @@ set(tuning_sources
     ini_file.cpp
     json.cpp
     machine_description.cpp
+    memory_rates.cpp
     microbenchmarks.cpp
+    shared_rates.cpp
     statistics.cpp
     tuning_table.cpp
 )
