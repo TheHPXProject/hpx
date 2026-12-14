@@ -13,6 +13,7 @@
 
 #include <chrono>
 #include <deque>
+#include <forward_list>
 #include <list>
 #include <memory>
 #include <string>
@@ -243,6 +244,66 @@ void test_when_all_deferred_futures()
     HPX_TEST(hpx::get<1>(result).is_ready());
 }
 
+void test_when_all_from_forward_list()
+{
+    std::forward_list<hpx::future<int>> futures;
+    futures.push_front(hpx::make_ready_future(3));
+    futures.push_front(hpx::make_ready_future(2));
+    futures.push_front(hpx::make_ready_future(1));
+
+    std::forward_list<hpx::future<int>> result =
+        hpx::when_all(std::move(futures)).get();
+
+    int expected = 1;
+    for (hpx::future<int>& f : result)
+    {
+        HPX_TEST(f.is_ready());
+        HPX_TEST_EQ(f.get(), expected);
+        ++expected;
+    }
+    HPX_TEST_EQ(expected, 4);
+}
+
+// an lvalue range of shared futures is copied, the source stays valid
+void test_when_all_from_forward_list_of_shared_futures()
+{
+    std::forward_list<hpx::shared_future<int>> futures;
+    futures.push_front(hpx::make_ready_future(3));
+    futures.push_front(hpx::make_ready_future(2));
+    futures.push_front(hpx::make_ready_future(1));
+
+    std::forward_list<hpx::shared_future<int>> result =
+        hpx::when_all(futures).get();
+
+    int expected = 1;
+    for (hpx::shared_future<int>& f : result)
+    {
+        HPX_TEST(f.is_ready());
+        HPX_TEST_EQ(f.get(), expected);
+        ++expected;
+    }
+    HPX_TEST_EQ(expected, 4);
+
+    expected = 1;
+    for (hpx::shared_future<int>& f : futures)
+    {
+        HPX_TEST(f.valid());
+        HPX_TEST_EQ(f.get(), expected);
+        ++expected;
+    }
+    HPX_TEST_EQ(expected, 4);
+}
+
+void test_when_all_from_empty_forward_list()
+{
+    std::forward_list<hpx::future<int>> futures;
+
+    std::forward_list<hpx::future<int>> result =
+        hpx::when_all(std::move(futures)).get();
+
+    HPX_TEST(result.empty());
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 using hpx::program_options::options_description;
 using hpx::program_options::variables_map;
@@ -261,6 +322,9 @@ int hpx_main(variables_map&)
         test_when_all_five_futures();
         test_when_all_late_futures();
         test_when_all_deferred_futures();
+        test_when_all_from_forward_list();
+        test_when_all_from_forward_list_of_shared_futures();
+        test_when_all_from_empty_forward_list();
     }
 
     hpx::local::finalize();

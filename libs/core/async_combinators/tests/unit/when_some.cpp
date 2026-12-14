@@ -12,6 +12,7 @@
 #include <hpx/thread.hpp>
 
 #include <chrono>
+#include <forward_list>
 #include <list>
 #include <memory>
 #include <string>
@@ -384,6 +385,59 @@ void test_when_some_count_across_ranges()
     }
 }
 
+// a std::forward_list has no size() member function
+void test_when_some_from_forward_list()
+{
+    auto make_futures = [] {
+        std::forward_list<hpx::future<int>> futures;
+        for (int i = 4; i != 0; --i)
+        {
+            futures.push_front(hpx::make_ready_future(i));
+        }
+        return futures;
+    };
+
+    {
+        auto futures = make_futures();
+        auto raw = hpx::when_some(2u, std::move(futures)).get();
+
+        HPX_TEST_EQ(raw.indices.size(), 2u);
+        HPX_TEST(raw.indices[0] < 4u);
+        HPX_TEST(raw.indices[1] < 4u);
+        HPX_TEST_NEQ(raw.indices[0], raw.indices[1]);
+
+        int expected = 1;
+        for (hpx::future<int>& f : raw.futures)
+        {
+            HPX_TEST(f.is_ready());
+            HPX_TEST_EQ(f.get(), expected);
+            ++expected;
+        }
+        HPX_TEST_EQ(expected, 5);
+    }
+
+    HPX_TEST_EQ(hpx::when_some(4u, make_futures()).get().indices.size(), 4u);
+
+    {
+        auto futures = make_futures();
+        auto f = hpx::when_some(5u, std::move(futures));
+        HPX_TEST(f.is_ready());
+        HPX_TEST(f.has_exception());
+
+        bool caught_exception = false;
+        try
+        {
+            f.get();
+        }
+        catch (hpx::exception const& e)
+        {
+            HPX_TEST_EQ(e.get_error(), hpx::error::bad_parameter);
+            caught_exception = true;
+        }
+        HPX_TEST(caught_exception);
+    }
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 using hpx::program_options::options_description;
 using hpx::program_options::variables_map;
@@ -403,6 +457,7 @@ int hpx_main(variables_map&)
         test_wait_for_either_of_five_futures_1_from_list_iterators();
         test_when_some_indices_across_ranges();
         test_when_some_count_across_ranges();
+        test_when_some_from_forward_list();
     }
 
     hpx::local::finalize();
