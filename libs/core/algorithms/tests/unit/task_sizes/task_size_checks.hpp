@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include <hpx/assertion/source_location.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/runtime_local.hpp>
@@ -23,6 +24,7 @@
 #include <atomic>
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <utility>
 
 namespace task_size_checks {
@@ -50,9 +52,10 @@ namespace task_size_checks {
     // Runs f and checks that at least one thread has the given size and none
     // has another known size, or that no thread has a known size if the given
     // size is unknown. Threads created by the runtime itself have no size, so
-    // they don't count.
+    // they don't count. A failure names the line of the check and the size.
     template <typename F>
-    void check_only_size(F&& f, task_size size)
+    void check_only_size(F&& f, task_size size,
+        hpx::source_location const& where = hpx::source_location::current())
     {
         auto const count = [](task_size s) {
             return created_with[static_cast<std::size_t>(s)].load();
@@ -65,13 +68,16 @@ namespace task_size_checks {
 
         HPX_FORWARD(F, f)();
 
+        std::string const what = "check at line " +
+            std::to_string(where.line()) + ", size " +
+            std::to_string(static_cast<int>(size));
         for (int i = 0; i != 4; ++i)
         {
             int const created = count(known[i]) - before[i];
             if (known[i] == size)
-                HPX_TEST_LT(0, created);
+                HPX_TEST_LT_MSG(0, created, what.c_str());
             else
-                HPX_TEST_EQ(created, 0);
+                HPX_TEST_EQ_MSG(created, 0, what.c_str());
         }
     }
 
