@@ -1629,18 +1629,8 @@ namespace hpx::threads::policies {
                 allow_fallback = false;
             }
 
-            if (static_cast<std::size_t>(-1) == num_thread)
-            {
-                num_thread =
-                    curr_queue_.data_.fetch_add(1, std::memory_order_relaxed) %
-                    num_queues_;
-            }
-            else if (num_thread >= num_queues_)
-            {
-                num_thread %= num_queues_;
-            }
-
-            num_thread = select_active_pu(num_thread, allow_fallback);
+            num_thread = select_active_pu_for_hint(
+                num_thread, schedulehint, allow_fallback);
 
             [[maybe_unused]] auto const* thrdptr = get_thread_id_data(thrd);
             switch (priority)
@@ -1762,18 +1752,8 @@ namespace hpx::threads::policies {
                 allow_fallback = false;
             }
 
-            if (static_cast<std::size_t>(-1) == num_thread)
-            {
-                num_thread =
-                    curr_queue_.data_.fetch_add(1, std::memory_order_relaxed) %
-                    num_queues_;
-            }
-            else if (num_thread >= num_queues_)
-            {
-                num_thread %= num_queues_;
-            }
-
-            num_thread = select_active_pu(num_thread, allow_fallback);
+            num_thread = select_active_pu_for_hint(
+                num_thread, schedulehint, allow_fallback);
 
             switch (priority)
             {
@@ -2758,15 +2738,48 @@ namespace hpx::threads::policies {
         };
         std::vector<worker_queues, util::page_allocator<worker_queues>> queues_;
 
+        bool is_worker_active(std::size_t worker) const
+        {
+            return !has_scheduler_mode(
+                       scheduler_mode::enable_elasticity, worker) ||
+                get_state(worker).load(std::memory_order_relaxed) <=
+                hpx::state::suspended;
+        }
+
         std::size_t select_active_numa_worker(std::int16_t const hint)
         {
             return detail::select_numa_domain_worker(
                 numa_routing_, hint, [this](std::size_t worker) {
-                    return !has_scheduler_mode(
-                               scheduler_mode::enable_elasticity, worker) ||
-                        get_state(worker).load(std::memory_order_relaxed) <=
-                        hpx::state::suspended;
+                    return is_worker_active(worker);
                 });
+        }
+
+        std::size_t select_active_pu_for_hint(std::size_t num_thread,
+            thread_schedule_hint const schedulehint, bool allow_fallback)
+        {
+            if (static_cast<std::size_t>(-1) == num_thread)
+            {
+                num_thread =
+                    curr_queue_.data_.fetch_add(1, std::memory_order_relaxed) %
+                    num_queues_;
+            }
+            else if (num_thread >= num_queues_)
+            {
+                num_thread %= num_queues_;
+            }
+
+            if (schedulehint.mode() == thread_schedule_hint_mode::numa &&
+                !is_worker_active(num_thread))
+            {
+                std::size_t const domain_worker =
+                    select_active_numa_worker(schedulehint.hint);
+                if (domain_worker != static_cast<std::size_t>(-1))
+                {
+                    num_thread = domain_worker;
+                }
+            }
+
+            return select_active_pu(num_thread, allow_fallback);
         }
 
         // NUMA domain index for each worker thread, indexed by thread number.
