@@ -664,8 +664,7 @@ namespace hpx::naming {
                 // archive can return it with the other consumed credits.
                 preprocess_gid_types* split_gids = nullptr;
                 if (ar.credit_tracking_enabled() &&
-                    naming::detail::has_credits(
-                        static_cast<gid_type const&>(id_impl)))
+                    naming::detail::has_credits(locked_copy(id_impl)))
                 {
                     split_gids = &ar.get_extra_data<preprocess_gid_types>();
                     split_gids->track_taken_gids();
