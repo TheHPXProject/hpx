@@ -550,6 +550,7 @@ namespace {
             {
                 hpx::serialization::output_archive archive(
                     data, archive_flags());
+                archive.enable_credit_tracking();
                 archive.get_extra_data<preprocess_gid_types>()
                     .track_taken_gids();
                 archive << moved << failing{};
@@ -561,6 +562,46 @@ namespace {
             HPX_TEST(caught);
         }
 
+        for (int i = 0; i != 500 && servers_alive != alive_before; ++i)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        HPX_TEST_EQ(servers_alive.load(), alive_before);
+    }
+
+    // A standalone archive leaves a successfully serialized credit with its
+    // bytes. Only the parcel encoder may claim it for write-failure cleanup.
+    void test_standalone_archive_keeps_moved_credit()
+    {
+        using hpx::serialization::detail::preprocess_gid_types;
+
+        std::size_t const alive_before = servers_alive;
+        hpx::id_type held = hpx::new_<server>(hpx::find_here()).get();
+        hpx::id_type moved(split_credit(held),
+            hpx::id_type::management_type::managed_move_credit);
+
+        std::vector<char> data;
+        {
+            hpx::serialization::output_archive archive(data, archive_flags());
+            archive << moved;
+            HPX_TEST(
+                archive.try_get_extra_data<preprocess_gid_types>() == nullptr);
+            archive.flush();
+            data.resize(archive.bytes_written());
+        }
+
+        hpx::id_type received;
+        {
+            hpx::serialization::input_archive archive(data, data.size());
+            archive >> received;
+        }
+        HPX_TEST(refers_to(received, held));
+
+        moved = hpx::invalid_id;
+        held = hpx::invalid_id;
+        HPX_TEST_EQ(servers_alive.load(), alive_before + 1);
+
+        received = hpx::invalid_id;
         for (int i = 0; i != 500 && servers_alive != alive_before; ++i)
         {
             hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -585,6 +626,7 @@ namespace {
                 std::vector<char> data;
                 hpx::serialization::output_archive archive(
                     data, archive_flags());
+                archive.enable_credit_tracking();
                 auto& credits = archive.get_extra_data<preprocess_gid_types>();
                 credits.track_taken_gids();
                 archive << moved;
@@ -598,6 +640,7 @@ namespace {
             {
                 hpx::serialization::output_archive archive(
                     data, archive_flags());
+                archive.enable_credit_tracking();
                 auto& credits = archive.get_extra_data<preprocess_gid_types>();
                 credits.track_taken_gids();
                 archive << moved;
@@ -736,6 +779,7 @@ int hpx_main(hpx::program_options::variables_map&)
     test_failing_batch();
     test_failed_real_pass_returns_taken_credit();
     test_failed_real_pass_returns_moved_credit();
+    test_standalone_archive_keeps_moved_credit();
     test_failed_real_pass_skips_empty_moved_credit();
 #if !defined(HPX_HAVE_CXX_MODULES)
     test_failed_write_returns_encoded_credit();

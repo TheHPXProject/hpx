@@ -663,7 +663,8 @@ namespace hpx::naming {
                 // Reserve before removing the credit from the id so a failed
                 // archive can return it with the other consumed credits.
                 preprocess_gid_types* split_gids = nullptr;
-                if (naming::detail::has_credits(
+                if (ar.credit_tracking_enabled() &&
+                    naming::detail::has_credits(
                         static_cast<gid_type const&>(id_impl)))
                 {
                     split_gids = &ar.get_extra_data<preprocess_gid_types>();

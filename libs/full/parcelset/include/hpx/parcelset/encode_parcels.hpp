@@ -310,6 +310,7 @@ namespace hpx::parcelset {
                     serialization::output_archive archive(buffer.data_,
                         archive_flags, &buffer.chunks_, filter.get(),
                         pp.get_zero_copy_serialization_threshold());
+                    archive.enable_credit_tracking();
 
                     // the conduit keeps the parcels (and the memory they
                     // refer to) alive until it has sent their data, and the
