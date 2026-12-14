@@ -103,13 +103,11 @@ namespace hpx::util {
         /// that call publish at the same time wins. Returns the held pointer.
         T* publish(std::shared_ptr<T> p) noexcept
         {
-            auto state = state_ref();
             unsigned char expected = empty_state;
-            if (state.compare_exchange_strong(expected, publishing_state,
-                    std::memory_order_acquire, std::memory_order_acquire))
+            if (start_publishing(expected))
             {
                 ::new (address()) std::shared_ptr<T>(HPX_MOVE(p));
-                state.store(engaged_state, std::memory_order_release);
+                end_publishing();
             }
             else if (expected == publishing_state)
             {
@@ -146,17 +144,47 @@ namespace hpx::util {
         static constexpr unsigned char publishing_state = 1;
         static constexpr unsigned char engaged_state = 2;
 
-        // the state, for the members that may run concurrently with publish
-        std::atomic_ref<unsigned char> state_ref() const noexcept
+        // The state, for the members that may run concurrently with publish.
+        // Without std::atomic_ref (libc++ before 19) the compiler's atomic
+        // builtins do the same.
+        unsigned char load_state() const noexcept
         {
+#if defined(HPX_HAVE_CXX20_ATOMIC_REF)
             return std::atomic_ref<unsigned char>(
-                const_cast<unsigned char&>(state_));
+                const_cast<unsigned char&>(state_))
+                .load(std::memory_order_acquire);
+#else
+            return __atomic_load_n(&state_, __ATOMIC_ACQUIRE);
+#endif
+        }
+
+        // Whether this thread moved the state from \a expected to
+        // publishing_state; \a expected receives the state otherwise.
+        bool start_publishing(unsigned char& expected) noexcept
+        {
+#if defined(HPX_HAVE_CXX20_ATOMIC_REF)
+            return std::atomic_ref<unsigned char>(state_)
+                .compare_exchange_strong(expected, publishing_state,
+                    std::memory_order_acquire, std::memory_order_acquire);
+#else
+            return __atomic_compare_exchange_n(&state_, &expected,
+                publishing_state, false, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE);
+#endif
+        }
+
+        void end_publishing() noexcept
+        {
+#if defined(HPX_HAVE_CXX20_ATOMIC_REF)
+            std::atomic_ref<unsigned char>(state_).store(
+                engaged_state, std::memory_order_release);
+#else
+            __atomic_store_n(&state_, engaged_state, __ATOMIC_RELEASE);
+#endif
         }
 
         void wait_while_publishing() const noexcept
         {
-            while (
-                state_ref().load(std::memory_order_acquire) == publishing_state)
+            while (load_state() == publishing_state)
             {
                 HPX_SMT_PAUSE;
             }
@@ -166,8 +194,7 @@ namespace hpx::util {
         // finish.
         bool engaged() const noexcept
         {
-            unsigned char const state =
-                state_ref().load(std::memory_order_acquire);
+            unsigned char const state = load_state();
             if (state == publishing_state)
             {
                 wait_while_publishing();
@@ -190,8 +217,12 @@ namespace hpx::util {
         // holds a std::shared_ptr<T> if state_ is engaged_state
         alignas(std::shared_ptr<T>) unsigned char storage_[sizeof(
             std::shared_ptr<T>)] = {};
+#if defined(HPX_HAVE_CXX20_ATOMIC_REF)
         alignas(std::atomic_ref<
             unsigned char>::required_alignment) unsigned char state_ =
             empty_state;
+#else
+        unsigned char state_ = empty_state;
+#endif
     };
 }    // namespace hpx::util

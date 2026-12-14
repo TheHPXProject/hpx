@@ -512,6 +512,15 @@ function(hpx_check_for_cxx20_no_unique_address_attribute)
 endfunction()
 
 # ##############################################################################
+function(hpx_check_for_cxx20_atomic_ref)
+  add_hpx_config_test(
+    HPX_WITH_CXX20_ATOMIC_REF
+    SOURCE cmake/tests/cxx20_atomic_ref.cpp
+    FILE ${ARGN}
+  )
+endfunction()
+
+# ##############################################################################
 function(hpx_check_for_cxx20_std_execution_policies)
   add_hpx_config_test(
     HPX_WITH_CXX20_STD_EXECUTION_POLICES
