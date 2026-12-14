@@ -82,12 +82,13 @@ void measureScanAlgorithms(Executor const& exec, std::string const& algorithm,
 
         for (std::size_t s = start; s <= till; s *= 2)
         {
-            // values whose sums stay small: they alternate in sign, so
-            // that the scans of large inputs don't overflow an int
+            // values whose sums stay small: 1, -1, 2, -2, 3, -3, 4, -4 over
+            // and over, so that every prefix sum lies between 0 and 4 and
+            // the scans of any input size don't overflow an int
             std::vector<int> arr(s);
             for (std::size_t i = 0; i != s; ++i)
             {
-                int const v = static_cast<int>(i % 8) + 1;
+                int const v = static_cast<int>(i % 8 / 2) + 1;
                 arr[i] = (i % 2 == 0) ? v : -v;
             }
 
