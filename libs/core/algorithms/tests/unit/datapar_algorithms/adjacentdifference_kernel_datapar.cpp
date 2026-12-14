@@ -340,7 +340,7 @@ int hpx_main()
 
     test_widening<std::uint8_t, int>(std::minus<>());
     test_widening<std::uint8_t, int>(std::minus<int>());
-    test_widening<std::int8_t, int>(std::minus<>());
+    test_widening<std::int8_t, double>(std::minus<>());
     test_widening<std::uint16_t, std::int64_t>(std::minus<>());
     test_widening<std::int16_t, double>(std::minus<>());
 
