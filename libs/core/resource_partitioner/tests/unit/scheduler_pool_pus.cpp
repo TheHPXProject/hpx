@@ -39,9 +39,9 @@ struct local_scheduler_access : local_scheduler
 
 struct priority_scheduler_access : priority_scheduler
 {
-    static auto thread_numa_domain() noexcept
+    static auto numa_routing() noexcept
     {
-        return &priority_scheduler_access::thread_numa_domain_;
+        return &priority_scheduler_access::numa_routing_;
     }
 };
 
@@ -97,11 +97,14 @@ void test_priority_scheduler()
     }
 
     std::map<std::size_t, std::size_t> actual;
-    std::vector<std::size_t> const& domains =
-        sched->*priority_scheduler_access::thread_numa_domain();
-    for (std::size_t const domain : domains)
+    auto const& domain_workers =
+        (sched->*priority_scheduler_access::numa_routing()).domain_workers;
+    for (std::size_t domain = 0; domain != domain_workers.size(); ++domain)
     {
-        ++actual[domain];
+        if (!domain_workers[domain].empty())
+        {
+            actual[domain] = domain_workers[domain].size();
+        }
     }
 
     HPX_TEST(expected == actual);
