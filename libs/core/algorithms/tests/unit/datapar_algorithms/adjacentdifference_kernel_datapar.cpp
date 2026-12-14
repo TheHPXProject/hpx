@@ -302,7 +302,7 @@ void test_widening(Op op)
             expected[i] = static_cast<Out>(op(init[i], init[i - 1]));
         }
 
-        auto const check = [&](auto&& policy) {
+        auto const test_policy = [&](auto&& policy) {
             std::vector<Out> c(size);
             HPX_TEST(hpx::adjacent_difference(policy, init.begin(), init.end(),
                          c.begin(), op) == c.end());
@@ -313,10 +313,10 @@ void test_widening(Op op)
                          policy, init, cr.begin(), op) == cr.end());
             HPX_TEST(same_bytes(cr, expected));
         };
-        check(seq);
-        check(par);
-        check(simd);
-        check(par_simd);
+        test_policy(seq);
+        test_policy(par);
+        test_policy(simd);
+        test_policy(par_simd);
     }
 }
 
