@@ -14,85 +14,91 @@
 // one core over the run time of the bytes of the elements it reads and writes
 // (see task_size_of_iteration_with and iteration_memory_task_size), for a
 // builtin operation or comparison on builtin elements. Each is the time per
-// byte of the algorithm's loop over that of copy, measured on one core from
-// memory (1 M and 4 M doubles) with
+// byte of the algorithm's loop over that of copy, measured on one core with
 // libs/core/algorithms/tests/performance/task_size_single_loop.cpp
-// (--per_element), the sorts with benchmark_sort.cpp for uniformly
-// distributed keys, and rounded to a simple ratio; one within about 25
-// percent of 1 is 1 (a smaller factor gained nothing measurable). A factor
-// above 1 comes from work for an element that depends on the result of the
-// operation: a branch on the element's value, which mispredicts on unordered
-// data, and the loads or stores that wait for it. The algorithms use them
-// from here, and so do the tuning tools, which time loops by the work HPX
-// estimates for them.
+// (--per_element) for loops whose elements are in the caches (4 K to 64 K
+// doubles), where the overheads of a parallel loop weigh most against its work:
+// each loop on par's executor through the path of a loop on one core, with
+// other values for each timed run so that the branch predictor doesn't learn
+// their outcomes. The geometric mean over three x86-64 and two Arm core types,
+// rounded to a half below 10; one within about 25 percent of 1 is 1 (a smaller
+// factor gained nothing measurable). Loops over elements in memory take less
+// over copy, as both wait for the same bytes. The sorts' factors are measured
+// with benchmark_sort.cpp for uniformly distributed keys. A factor above 1
+// comes from work for an element that depends on the result of the operation: a
+// branch on the element's value, which mispredicts on unordered data, and the
+// loads or stores that wait for it. The algorithms use them from here, and so
+// do the tuning tools, which time loops by the work HPX estimates for them.
 namespace hpx::experimental::iteration_factors {
 
     // An iteration that takes the time of its bytes: copy, transform,
     // for_each, fill and the others without a factor of their own.
     HPX_CXX_CORE_EXPORT using memory_bound = std::ratio<1>;
 
-    // 3/2: count and count_if compare each element with the value (or call
+    // 5/2: count and count_if compare each element with the value (or call
     // the predicate) and add to a counter. The comparison and the add depend
     // on the element, but nothing waits for them except the next add: the
-    // loop takes half as long again as its bytes.
-    HPX_CXX_CORE_EXPORT using count = std::ratio<3, 2>;
+    // loop takes two and a half times as long as its bytes.
+    HPX_CXX_CORE_EXPORT using count = std::ratio<5, 2>;
 
-    // 3/2: find and find_last compare each element with the value and stop
+    // 9/2: find and find_last compare each element with the value and stop
     // at the first match. The branch is not taken until the match, so it
-    // predicts well: the loop takes half as long again as its bytes.
-    HPX_CXX_CORE_EXPORT using find = std::ratio<3, 2>;
+    // predicts well, but a comparison and a branch per element keep the loop
+    // from streaming its elements as copy does: it takes four and a half
+    // times as long as its bytes.
+    HPX_CXX_CORE_EXPORT using find = std::ratio<9, 2>;
 
-    // 3/2: adjacent_find compares each element with the next one and stops
-    // at the first pair that matches. As for find, the branch is not taken
-    // until the match and predicts well: the loop takes half as long again
-    // as its bytes.
-    HPX_CXX_CORE_EXPORT using adjacent_find = std::ratio<3, 2>;
+    // 11/2: adjacent_find compares each element with the next one and stops at
+    // the first pair that matches. As for find, the branch is not taken until
+    // the match and predicts well, and each element is loaded for two
+    // comparisons: the loop takes five and a half times as long as its bytes.
+    HPX_CXX_CORE_EXPORT using adjacent_find = std::ratio<11, 2>;
 
-    // 3: is_heap (is_heap_until) compares each element with its parent. The
+    // 13/2: is_heap (is_heap_until) compares each element with its parent. The
     // parent is at half the element's position, so the loop reads two
     // streams, one at half the speed of the other, and the comparison of
-    // each element waits for the load of its parent: the loop takes three
-    // times as long as its bytes.
-    HPX_CXX_CORE_EXPORT using is_heap = std::ratio<3>;
+    // each element waits for the load of its parent: the loop takes six and a
+    // half times as long as its bytes.
+    HPX_CXX_CORE_EXPORT using is_heap = std::ratio<13, 2>;
 
-    // 3/2: replace (replace_if, replace_copy, replace_copy_if) compares each
+    // 2: replace (replace_if, replace_copy, replace_copy_if) compares each
     // element with the old value and writes the new one where it matches. The
-    // write does not wait on a branch: the loop takes half as long again as
-    // its bytes.
-    HPX_CXX_CORE_EXPORT using replace = std::ratio<3, 2>;
+    // write does not wait on a branch: the loop takes twice as long as its
+    // bytes.
+    HPX_CXX_CORE_EXPORT using replace = std::ratio<2>;
 
-    // 3/2: a reduction step combines each element with the running value. Each
-    // step waits for the one before it through that value: the loop takes
-    // half as long again as its bytes.
-    HPX_CXX_CORE_EXPORT using reduce = std::ratio<3, 2>;
+    // 9: a reduction step combines each element with the running value. Each
+    // step waits for the one before it through that value, for the latency
+    // of the operation: the loop takes nine times as long as its bytes.
+    HPX_CXX_CORE_EXPORT using reduce = std::ratio<9>;
 
-    // 3: remove (remove_if) compares each element and moves it only if it
+    // 14: remove (remove_if) compares each element and moves it only if it
     // is kept. The branch on the comparison mispredicts on unordered data,
-    // and the position of the next write depends on it: the loop takes three
+    // and the position of the next write depends on it: the loop takes fourteen
     // times as long as its bytes.
-    HPX_CXX_CORE_EXPORT using remove = std::ratio<3>;
+    HPX_CXX_CORE_EXPORT using remove = std::ratio<14>;
 
-    // 4: unique (unique_copy) compares each element with the last one kept
-    // and keeps it if they differ. As for remove, the branch on the
+    // 19/2: unique (unique_copy) compares each element with the last one
+    // kept and keeps it if they differ. As for remove, the branch on the
     // comparison mispredicts on unordered data and the next write depends on
     // it, and the element kept last is read again for each comparison: the
-    // loop takes four times as long as its bytes.
-    HPX_CXX_CORE_EXPORT using unique = std::ratio<4>;
+    // loop takes nine and a half times as long as its bytes.
+    HPX_CXX_CORE_EXPORT using unique = std::ratio<19, 2>;
 
-    // 6, per output element: merge compares the heads of its two inputs and
-    // writes the smaller one. The comparison decides which input is read
+    // 21, per output element: merge compares the heads of its two inputs
+    // and writes the smaller one. The comparison decides which input is read
     // next, a branch that mispredicts on interleaved inputs, and the next
     // load waits for it, so neither input is streamed: an output element
-    // takes six times as long as its bytes.
-    HPX_CXX_CORE_EXPORT using merge = std::ratio<6>;
+    // takes twenty-one times as long as its bytes.
+    HPX_CXX_CORE_EXPORT using merge = std::ratio<21>;
 
-    // 8, per element read: minmax_element compares two elements with each
+    // 22, per element read: minmax_element compares two elements with each
     // other and then the smaller with the minimum and the larger with the
     // maximum. Three comparisons for two elements, the first a branch that
     // mispredicts on unordered data and decides the other two, each of which
-    // may update a running position: an element read takes eight times as
-    // long as its bytes.
-    HPX_CXX_CORE_EXPORT using minmax_element = std::ratio<8>;
+    // may update a running position: an element read takes twenty-two times
+    // as long as its bytes.
+    HPX_CXX_CORE_EXPORT using minmax_element = std::ratio<22>;
 
     // 16, per element and pass: a radix pass (IPS^2Ra; a counting sort's
     // count and scatter) reads an element to classify it by its digit, writes
