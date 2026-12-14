@@ -11,7 +11,9 @@
 #if defined(HPX_HAVE_DATAPAR)
 #include <hpx/parallel/algorithms/iteration_factors.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ratio>
+#endif
 
 // The factors of the datapar kernels the algorithms' parts take instead of
 // their element-wise loops where the backend has fast pack operations (see
