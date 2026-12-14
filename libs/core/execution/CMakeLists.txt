@@ -156,7 +156,9 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND TARGET eve::eve)
   set(execution_optional_dependencies eve::eve)
 endif()
 
-if(TARGET SVE::sve)
+# (likewise SVE::sve: a parent's target must not replace EVE when EVE is the
+# backend)
+if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE") AND TARGET SVE::sve)
   set(execution_optional_dependencies SVE::sve)
 endif()
 
