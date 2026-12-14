@@ -54,6 +54,22 @@ using task_size_checks::check_only_size;
 // of an ill-formed requires-expression.
 template <typename Parts>
 inline constexpr bool has_parts_factor = requires { typename Parts::factor; };
+
+// Whether Parts names Factor as its factor. A function template, so that
+// Parts::factor is looked up only where Parts names one: in a function that
+// isn't a template, the discarded branch of an if constexpr is still checked.
+template <typename Parts, typename Factor>
+constexpr bool parts_factor_is()
+{
+    if constexpr (has_parts_factor<Parts>)
+    {
+        return std::is_same_v<typename Parts::factor, Factor>;
+    }
+    else
+    {
+        return false;
+    }
+}
 #endif
 
 void test_multi_call_sizes()
@@ -241,13 +257,12 @@ void test_kernel_factors()
 #endif
     if constexpr (has_parts_factor<adjacent_find_parts>)
     {
-        HPX_TEST((std::is_same_v<typename adjacent_find_parts::factor,
-            factors::adjacent_find_kernel>) );
+        HPX_TEST((parts_factor_is<adjacent_find_parts,
+            factors::adjacent_find_kernel>()));
     }
     if constexpr (has_parts_factor<is_heap_parts>)
     {
-        HPX_TEST((std::is_same_v<typename is_heap_parts::factor,
-            factors::is_heap_kernel>) );
+        HPX_TEST((parts_factor_is<is_heap_parts, factors::is_heap_kernel>()));
     }
     HPX_TEST(!has_parts_factor<adjacent_find_lambda_parts>);
     HPX_TEST(!has_parts_factor<is_heap_lambda_parts>);
