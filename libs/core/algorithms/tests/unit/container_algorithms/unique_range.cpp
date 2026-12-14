@@ -15,9 +15,12 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <numeric>
 #include <random>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "test_utils.hpp"
@@ -344,25 +347,44 @@ void test_unique()
 
 void test_unique_projection_count()
 {
-    auto check_case = [](std::vector<int> values, std::size_t expected) {
+    auto check_case = [](std::vector<int> values, std::vector<int> expected) {
         std::size_t calls = 0;
         auto project = [&calls](int value) {
             ++calls;
-            return value;
+            return std::make_unique<int>(value);
+        };
+        auto equal = [](auto const& lhs, auto const& rhs) {
+            return *lhs == *rhs;
         };
 
-        auto tail = hpx::ranges::unique(
-            values.begin(), values.end(), std::equal_to<>{}, project);
-        HPX_TEST_EQ(
-            static_cast<std::size_t>(tail.begin() - values.begin()), expected);
-        auto const comparisons = values.empty() ? 0 : values.size() - 1;
-        HPX_TEST_LTE(calls, 2 * comparisons);
+        auto tail =
+            hpx::ranges::unique(values.begin(), values.end(), equal, project);
+        HPX_TEST(std::equal(
+            values.begin(), tail.begin(), expected.begin(), expected.end()));
+        HPX_TEST_EQ(calls, values.size() < 2 ? std::size_t(0) : values.size());
     };
 
-    check_case({}, 0);
-    check_case({1}, 1);
-    check_case({1, 2, 3, 4}, 4);
-    check_case({1, 1, 1, 1}, 1);
+    check_case({}, {});
+    check_case({1}, {1});
+    check_case({1, 2, 3, 4}, {1, 2, 3, 4});
+    check_case({1, 1, 1, 1}, {1});
+    check_case({1, 1, 2, 2, 3, 1}, {1, 2, 3, 1});
+
+    int numbers[] = {1, 1, 2, 2, 3};
+    auto result = hpx::ranges::unique(numbers, numbers + 5, std::equal_to<>{},
+        [](int& value) { return std::tie(value); });
+    HPX_TEST(result.begin() == numbers + 3);
+    HPX_TEST_EQ(numbers[0], 1);
+    HPX_TEST_EQ(numbers[1], 2);
+    HPX_TEST_EQ(numbers[2], 3);
+
+    // A view of a short string may be invalidated by moving the string.
+    std::string values[] = {"a", "a", "b", "b", "c"};
+    auto tail = hpx::ranges::unique(values, values + 5, std::equal_to<>{},
+        [](std::string const& s) { return std::string_view(s); });
+    HPX_TEST(tail.begin() == values + 3);
+    HPX_TEST_EQ(values[1], std::string("b"));
+    HPX_TEST_EQ(values[2], std::string("c"));
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)
