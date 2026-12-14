@@ -107,14 +107,16 @@ namespace hpx::util {
 
     namespace detail {
 
-        // The yield of the waits for locks (yield_while<Yield>): with the
-        // spinlock deadlock detection enabled, a wait that takes more rounds
-        // than its limit throws hpx::error::deadlock. The waits for an event
-        // (yield_while(predicate, name), yield_while_count) don't use it:
-        // they may wait far longer than any lock is held, for the runtime to
-        // start or the threads of a pool to end, without a deadlock.
-        HPX_CXX_CORE_EXPORT inline bool yield_k(
-            std::size_t k, char const* thread_name)
+        // The deadlock detection of the waits for locks (yield_while<Yield>,
+        // yield_while_lock): with the spinlock deadlock detection enabled, a
+        // wait that takes more rounds than its limit throws
+        // hpx::error::deadlock. The waits for an event (yield_while(predicate,
+        // name), yield_while_count) don't use it: they may wait far longer
+        // than any lock is held, for the runtime to start or the threads of a
+        // pool to end, without a deadlock.
+        HPX_CXX_CORE_EXPORT inline void check_lock_wait(
+            [[maybe_unused]] std::size_t k,
+            [[maybe_unused]] char const* thread_name)
         {
 #ifdef HPX_HAVE_SPINLOCK_DEADLOCK_DETECTION
             if (k > 32 && get_spinlock_break_on_deadlock_enabled() &&
@@ -124,6 +126,13 @@ namespace hpx::util {
                     "possible deadlock detected");
             }
 #endif
+        }
+
+        // the yield of the waits for locks, with their deadlock detection
+        HPX_CXX_CORE_EXPORT inline bool yield_k(
+            std::size_t k, char const* thread_name)
+        {
+            check_lock_wait(k, thread_name);
             return hpx::execution_base::this_thread::yield_k(k, thread_name);
         }
     }    // namespace detail
@@ -131,7 +140,7 @@ namespace hpx::util {
     // yield_while<Yield> never suspends the calling thread: with Yield it
     // spins and then yields, without it only spins. It is for the waits of
     // locks, which may be held together with other locks, and of the timer
-    // code itself. yield_while(predicate, name, true) below also suspends the
+    // code itself (yield_while_lock below waits for a lock and may suspend). yield_while(predicate, name, true) below also suspends the
     // calling thread for a short time after a few rounds of yielding (see
     // detail::yield_while_suspending).
     HPX_CXX_CORE_EXPORT template <bool Yield, typename Predicate>
@@ -164,16 +173,22 @@ namespace hpx::util {
         // may wait for just that thread. After a few rounds this suspends the
         // calling thread for a short time instead (an OS thread sleeps). As
         // with an aborted yield, an aborted suspension throws yield_aborted.
-        HPX_CXX_CORE_EXPORT template <typename Predicate>
+        // A wait for a lock (LockWait) has the deadlock detection of the
+        // waits for locks in every round, the suspended ones included; a wait
+        // for an event has none (see detail::check_lock_wait).
+        HPX_CXX_CORE_EXPORT template <bool LockWait, typename Predicate>
         void yield_while_suspending(
             Predicate&& predicate, char const* thread_name)
         {
             for (std::size_t k = 0; predicate(); ++k)
             {
+                if constexpr (LockWait)
+                {
+                    check_lock_wait(k, thread_name);
+                }
+
                 if (k < yield_while_suspend_after)
                 {
-                    // a wait for an event: no deadlock detection (see
-                    // detail::yield_k)
                     hpx::execution_base::this_thread::yield_k(k, thread_name);
                 }
                 else
@@ -204,13 +219,27 @@ namespace hpx::util {
     {
         if (allow_timed_suspension)
         {
-            detail::yield_while_suspending(
+            detail::yield_while_suspending<false>(
                 HPX_FORWARD(Predicate, predicate), thread_name);
         }
         else
         {
             yield_while<false>(HPX_FORWARD(Predicate, predicate), thread_name);
         }
+    }
+
+    // yield_while_lock waits for a lock as yield_while(predicate, name) waits
+    // for an event: it suspends the calling thread for a short time after a
+    // few rounds of yielding (see detail::yield_while_suspending). Unlike the
+    // wait for an event it has the deadlock detection of the waits for locks
+    // (see detail::check_lock_wait). It is for locks that may be held for
+    // long, such as the mutexes of the processing units of a thread pool.
+    HPX_CXX_CORE_EXPORT template <typename Predicate>
+    void yield_while_lock(
+        Predicate&& predicate, char const* thread_name = nullptr)
+    {
+        detail::yield_while_suspending<true>(
+            HPX_FORWARD(Predicate, predicate), thread_name);
     }
 
     namespace detail {
