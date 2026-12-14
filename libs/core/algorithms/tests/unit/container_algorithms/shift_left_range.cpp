@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <forward_list>
 #include <iostream>
 #include <iterator>
 #include <random>
@@ -219,8 +220,55 @@ void shift_left_test()
 }
 
 ////////////////////////////////////////////////////////////////////////////
+void test_forward_list_shift_left()
+{
+    auto test = [](auto policy) {
+        for (int const n : {0, 1, 4, 5})
+        {
+            std::forward_list<int> left{1, 2, 3, 4};
+            auto left_result = hpx::ranges::shift_left(policy, left, n);
+            auto const left_end = [&] {
+                if constexpr (hpx::is_async_execution_policy_v<
+                                  decltype(policy)>)
+                    return left_result.get();
+                else
+                    return left_result;
+            }();
+
+            HPX_TEST_EQ(
+                std::distance(left.begin(), left_end), n < 4 ? 4 - n : 0);
+            if (n == 1)
+            {
+                HPX_TEST((std::vector<int>(left.begin(), left_end) ==
+                    std::vector<int>{2, 3, 4}));
+            }
+            else
+            {
+                HPX_TEST(left == (std::forward_list<int>{1, 2, 3, 4}));
+            }
+        }
+    };
+
+    test(hpx::execution::seq);
+    test(hpx::execution::par);
+    test(hpx::execution::par(hpx::execution::task));
+
+    namespace ex = hpx::execution::experimental;
+    namespace tt = hpx::this_thread::experimental;
+    auto exec = ex::explicit_scheduler_executor(
+        ex::thread_pool_policy_scheduler(hpx::launch::async));
+    auto policy = hpx::execution::par(hpx::execution::task).on(exec);
+    std::forward_list<int> left{1, 2, 3, 4};
+    auto left_result = tt::sync_wait(
+        ex::just(left.begin(), left.end(), 1) | hpx::shift_left(policy));
+    HPX_TEST((std::vector<int>(left.begin(), hpx::get<0>(*left_result)) ==
+        std::vector<int>{2, 3, 4}));
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
+    test_forward_list_shift_left();
+
     unsigned int seed1 = static_cast<unsigned int>(std::time(nullptr));
     if (vm.count("seed"))
         seed1 = vm["seed"].as<unsigned int>();
