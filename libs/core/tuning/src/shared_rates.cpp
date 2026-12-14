@@ -43,7 +43,9 @@ namespace hpx::tuning {
         struct worker
         {
             std::size_t pu = 0;
-            std::size_t cache_domain = 0;    // its cache's number
+            // its cache's number at the shared level, no_cache if it has
+            // none there
+            std::size_t cache_domain = hpx::threads::topology::no_cache;
             std::size_t numa_domain = 0;
         };
 
@@ -139,20 +141,23 @@ namespace hpx::tuning {
                 }
             }
 
-            // the caches of the shared level and of the last level of the
-            // whole machine, by index
+            // the caches of the shared level and the last cache of each
+            // processing unit of the whole machine (its last level up to L3,
+            // which may differ between processing units), by level and index
             std::size_t const all_pus = topo.get_number_of_pus();
-            std::map<std::size_t, std::size_t> last;
+            std::map<std::pair<int, std::size_t>, std::size_t> last;
             for (std::size_t p = 0; p != all_pus; ++p)
             {
-                if (last_level != 0)
+                for (int level = 3; level >= 1; --level)
                 {
                     hpx::threads::cache_info const c =
-                        topo.get_cache_info(p, last_level);
+                        topo.get_cache_info(p, level);
                     if (c.size != 0)
                     {
-                        last.emplace(
-                            topo.get_cache_number(p, last_level), c.size);
+                        last.emplace(std::make_pair(level,
+                                         topo.get_cache_number(p, level)),
+                            c.size);
+                        break;
                     }
                 }
                 if (m.shared_level != 0)
@@ -175,14 +180,9 @@ namespace hpx::tuning {
 
             for (std::size_t const pu : pus)
             {
-                std::size_t domain = 0;
-                if (m.shared_level != 0)
-                {
-                    std::size_t const number =
-                        topo.get_cache_number(pu, m.shared_level);
-                    if (number != hpx::threads::topology::no_cache)
-                        domain = number;
-                }
+                std::size_t const domain = m.shared_level != 0 ?
+                    topo.get_cache_number(pu, m.shared_level) :
+                    hpx::threads::topology::no_cache;
                 m.workers.push_back(
                     {pu, domain, topo.get_numa_node_number(pu)});
             }
@@ -605,11 +605,20 @@ namespace hpx::tuning {
                         if (c == 0 || c > m.workers.size())
                             continue;
                         std::set<std::size_t> caches, numas;
+                        bool without_cache = false;
                         for (std::size_t w = 0; w != c; ++w)
                         {
-                            caches.insert(m.workers[w].cache_domain);
+                            std::size_t const cache = m.workers[w].cache_domain;
+                            if (cache == hpx::threads::topology::no_cache)
+                                without_cache = true;
+                            else
+                                caches.insert(cache);
                             numas.insert(m.workers[w].numa_domain);
                         }
+                        // a worker without a cache of the shared level has
+                        // no rate there (its memory rate is measured)
+                        if (level != 0 && without_cache)
+                            continue;
                         shared_rate rate{kernel,
                             level == 0 ? 0 : m.shared_level, placement, c,
                             caches.size(), numas.size(), 0, {}};

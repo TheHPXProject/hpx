@@ -12,6 +12,7 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/topology.hpp>
 #include <hpx/modules/tuning.hpp>
 
@@ -65,32 +66,36 @@ int hpx_main()
         hpx::execution::experimental::processing_units_count(
             hpx::execution::parallel_executor());
 
+    // Where the platform doesn't report the bindings of threads (macOS
+    // doesn't bind them), the measurement can't tell where a worker is: it
+    // throws std::runtime_error, as documented, and so does asking for the
+    // worker counts.
+    auto const& topo = hpx::threads::create_topology();
+    if (hpx::threads::count(topo.get_cpubind_mask()) == 0)
+    {
+        auto const throws = [](auto&& f) {
+            try
+            {
+                f();
+            }
+            catch (std::runtime_error const&)
+            {
+                return true;
+            }
+            return false;
+        };
+        HPX_TEST(throws([] { tuning::measure_shared_rates({}); }));
+        HPX_TEST(throws([] { tuning::shared_rate_worker_counts(); }));
+        check_rejected();
+        return hpx::local::finalize();
+    }
+
     // the default worker counts: from one worker to all of them, increasing
     std::vector<std::size_t> const counts = tuning::shared_rate_worker_counts();
     HPX_TEST(!counts.empty());
     HPX_TEST_EQ(counts.front(), std::size_t(1));
     HPX_TEST_EQ(counts.back(), pool);
     HPX_TEST(std::is_sorted(counts.begin(), counts.end()));
-
-    // Where the platform doesn't report the bindings of threads (macOS
-    // doesn't bind them), the measurement can't tell where a worker is: it
-    // throws std::runtime_error, as documented.
-    if (hpx::threads::count(
-            hpx::threads::create_topology().get_cpubind_mask()) == 0)
-    {
-        bool thrown = false;
-        try
-        {
-            tuning::measure_shared_rates({});
-        }
-        catch (std::runtime_error const&)
-        {
-            thrown = true;
-        }
-        HPX_TEST(thrown);
-        check_rejected();
-        return hpx::local::finalize();
-    }
 
     // a small measurement: both placements and kernels, one and all workers
     tuning::shared_rate_options options;
@@ -126,10 +131,36 @@ int hpx_main()
     }
 
     // a machine without a shared cache level measures nothing at it;
-    // else 2 placements x 2 kernels x the distinct counts, at that level
-    int const shared = tuning::shared_cache_level(
-        tuning::describe_machine(hpx::threads::get_topology()).caches)
-                           .level;
+    // else 2 placements x 2 kernels x the distinct counts, at that level:
+    // the level of the caches of the processing unit pool worker 0 is
+    // bound to (which needn't be processing unit 0)
+    std::size_t worker0_pu = std::size_t(-1);
+    {
+        hpx::execution::experimental::suspending_fork_join_executor const exec;
+        hpx::parallel::execution::bulk_sync_execute(
+            exec,
+            [&](std::size_t) {
+                if (hpx::get_local_worker_thread_num() == 0)
+                {
+                    worker0_pu =
+                        hpx::threads::find_first(topo.get_cpubind_mask());
+                }
+            },
+            pool);
+    }
+    HPX_TEST(worker0_pu != std::size_t(-1));
+    std::vector<tuning::cache_level> worker0_caches;
+    for (int level = 1; level <= 5; ++level)
+    {
+        hpx::threads::cache_info const info =
+            topo.get_cache_info(worker0_pu, level);
+        if (info.size != 0)
+        {
+            worker0_caches.push_back(
+                {level, info.size, info.line_size, info.cores, info.pus});
+        }
+    }
+    int const shared = tuning::shared_cache_level(worker0_caches).level;
     std::size_t const distinct = pool == 1 ? 1 : 2;
     HPX_TEST_EQ(rates.size(), shared == 0 ? 0 : 4 * distinct);
     for (tuning::shared_rate const& r : rates)
