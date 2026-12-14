@@ -125,7 +125,8 @@ namespace hpx::naming {
         {
         }
 
-        /// Constructs an identifier with an address in its least significant bits.
+        /// Constructs an identifier with an address in its least significant
+        /// bits.
         explicit gid_type(void* lsb_id) noexcept
           : id_msb_(0)
           , id_lsb_(reinterpret_cast<std::uint64_t>(lsb_id))
@@ -135,7 +136,8 @@ namespace hpx::naming {
         /// Constructs an identifier from its most and least significant bits.
         explicit constexpr gid_type(
             std::uint64_t msb_id, std::uint64_t lsb_id) noexcept;
-        /// Constructs an identifier from its most significant bits and an address.
+        /// Constructs an identifier from its most significant bits and an
+        /// address.
         explicit inline gid_type(std::uint64_t msb_id, void* lsb_id) noexcept;
 
         /// Copies a global identifier.

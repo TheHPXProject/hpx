@@ -36,7 +36,8 @@ namespace hpx::execution::experimental {
     /// \a hpx.task_size_chunk_size.core_cost_ns,
     /// \a hpx.task_size_chunk_size.start_cost_ns and
     /// \a hpx.task_size_chunk_size.continuation_cost_ns) unless the executor
-    /// asks for others. \a task_size_chunk_size uses the executor's minimal run time
+    /// asks for others. \a task_size_chunk_size uses the executor's minimal
+    /// run time
     /// of a chunk unless one was given to the \a task_size_chunk_size
     /// object: an executor that starts a chunk with less overhead than
     /// \a parallel_executor (a task and a future for each chunk) can run

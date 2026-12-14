@@ -212,7 +212,7 @@ namespace hpx::threads {
         {
         }
 
-        /// Constructs a placeholder, ignoring the callable and alternative name.
+        /// Constructs a placeholder, ignoring the callable and alternate name.
         template <typename F,
             typename =
                 std::enable_if_t<!std::is_same_v<F, thread_description> &&

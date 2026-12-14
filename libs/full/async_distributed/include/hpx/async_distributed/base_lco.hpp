@@ -35,7 +35,7 @@ namespace hpx::lcos {
         /// Reports an exception to this LCO.
         virtual void set_exception(std::exception_ptr const& e);
 
-        /// Connects this LCO to a target; the default implementation is a no-op.
+        /// Connects this LCO to a target. The default does nothing.
         virtual void connect(hpx::id_type const&);
 
         /// Disconnects this LCO from the given target. The default

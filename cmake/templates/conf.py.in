@@ -86,6 +86,9 @@ class _BreatheNamespaceDuplicateFilter(py_logging.Filter):
 def setup(app):
     py_logging.getLogger('sphinx.sphinx.domains.cpp').addFilter(
         _BreatheNamespaceDuplicateFilter())
+    # Breathe generates its per-project XML at priority 500.
+    app.connect('builder-inited', add_file_labels, priority=600)
+    app.connect('source-read', insert_file_labels)
 
 
 breathe_projects = { "hpx": "../hpx_autodoc" }
@@ -99,6 +102,44 @@ hpx_components = []
 header_info = {}
 all_symbol_anchors = {}
 page_symbol_targets = {}
+whole_file_pages = {}
+file_page_labels = {}
+
+
+def add_file_labels(app):
+    """Map Breathe's file IDs to the generated whole-file pages."""
+    file_page_labels.clear()
+    claimed_labels = set()
+    build_dir = (app.config.breathe_build_directory or
+        os.path.dirname(os.fspath(app.doctreedir).rstrip(os.sep)))
+    for module, headers in sorted(whole_file_pages.items()):
+        xml_dir = os.path.join(build_dir, 'breathe', 'doxygen', module, 'xml')
+        index = os.path.join(xml_dir, 'index.xml')
+        if not os.path.isfile(index):
+            continue
+        for compound in ET.parse(index).getroot().findall('compound'):
+            if compound.get('kind') != 'file':
+                continue
+            label = compound.get('refid')
+            if not label or label in claimed_labels:
+                continue
+            xml_file = os.path.join(xml_dir, label + '.xml')
+            if not os.path.isfile(xml_file):
+                continue
+            location = ET.parse(xml_file).find('./compounddef/location')
+            if location is None or not location.get('file'):
+                continue
+            filename = os.path.normpath(os.path.join(
+                hpx_source_dir, location.get('file')))
+            docname = headers.get(filename)
+            if docname is not None:
+                file_page_labels.setdefault(docname, []).append(label)
+                claimed_labels.add(label)
+
+
+def insert_file_labels(app, docname, source):
+    labels = file_page_labels.get(docname, ())
+    source[0] = ''.join('.. _{}:\n\n'.format(label) for label in labels) + source[0]
 
 # Symmetric mapping between a page's title (the key used in
 # all_symbol_anchors) and its "distributed"/"core" counterpart's title,
@@ -685,30 +726,9 @@ def generate_module_api_refs(module, out_root):
 
         if page_groups == [["None"]]:
             header_ref = open(basedir + '/' + header_name + '.rst', 'w')
-            # Breathe may link a documented type's include to its Doxygen file
-            # ID, but autodoxygenfile does not always create that Sphinx label.
-            # Define the affected IDs on their header pages so those links
-            # resolve. The tracing backends share types attributed to ITT.
-            file_labels = {
-                'hpx/tracing/backends/ittnotify.hpp': 'ittnotify_8hpp',
-                'hpx/async_distributed/continuation.hpp': 'continuation_8hpp',
-                'hpx/async_distributed/packaged_action.hpp': 'packaged__action_8hpp',
-                'hpx/topology/topology.hpp': 'topology_8hpp',
-                'hpx/execution_base/traits/is_executor_parameters.hpp':
-                    'is__executor__parameters_8hpp',
-                'hpx/threading_base/thread_description.hpp': 'thread__description_8hpp',
-                'hpx/synchronization/channel_mpsc.hpp': 'channel__mpsc_8hpp',
-                'hpx/serialization/base_object.hpp': 'base__object_8hpp',
-                'hpx/schedulers/local_priority_tuned_scheduler.hpp':
-                    'local__priority__tuned__scheduler_8hpp',
-                'hpx/runtime_configuration/runtime_configuration.hpp':
-                    'runtime__configuration_8hpp',
-                'hpx/async_mpi/transform_mpi.hpp': 'transform__mpi_8hpp',
-                'hpx/async_mpi/mpi_executor.hpp': 'mpi__executor_8hpp',
-                'hpx/supervision_dispatch/server/registry.hpp': 'server_2registry_8hpp',
-            }
-            if header in file_labels:
-                header_ref.write('.. _{}:\n\n'.format(file_labels[header]))
+            filename = os.path.normpath(os.path.join(module_sources[0], source))
+            docname = out_root + '/api/' + header_name
+            whole_file_pages.setdefault(module, {})[filename] = docname
             header_ref.write(api_header_file.format(header, module, header,
                 find_link_hpx_header(include_header), '-' * len(header)))
             header_ref.close()

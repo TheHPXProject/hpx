@@ -263,7 +263,8 @@ namespace hpx::threads {
         /// Reference-counted representation of an HPX thread.
         using thread_repr = detail::thread_data_reference_counting;
 
-        /// Constructs an identifier from a thread pointer, optionally adding a reference.
+        /// Constructs an identifier from a thread pointer, optionally adding
+        /// a reference.
         explicit thread_id_ref(thread_repr* thrd,
             thread_id_addref const addref = thread_id_addref::yes) noexcept
           : thrd_(thrd, addref == thread_id_addref::yes)
