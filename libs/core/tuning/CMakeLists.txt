@@ -9,6 +9,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 set(tuning_headers
     hpx/tuning/chunk_costs.hpp
     hpx/tuning/host_fingerprint.hpp
+    hpx/tuning/fast_idle_runs.hpp
     hpx/tuning/idle_settings.hpp
     hpx/tuning/ini_file.hpp
     hpx/tuning/json.hpp
@@ -28,6 +29,7 @@ set(tuning_compat_headers)
 set(tuning_sources
     chunk_costs.cpp
     host_fingerprint.cpp
+    fast_idle_runs.cpp
     idle_settings.cpp
     ini_file.cpp
     json.cpp
@@ -55,9 +57,12 @@ add_hpx_module(
     hpx_execution_base
     hpx_executors
     hpx_format
+    hpx_functional
     hpx_futures
     hpx_ini
+    hpx_synchronization
     hpx_thread_support
+    hpx_threading
     hpx_threading_base
     hpx_topology
     hpx_version
