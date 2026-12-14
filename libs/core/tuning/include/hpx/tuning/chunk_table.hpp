@@ -40,8 +40,10 @@ namespace hpx::tuning {
     /// the same shape; foreign: a loop of one index per worker wrote the
     /// inputs right before, each index a block of another index; cold: a
     /// loop of one index per worker wrote a buffer larger than the caches
-    /// right before), run on cores cores with the chunks per core of
-    /// task_size_chunk_size, the median of its repetitions in microseconds.
+    /// right before), run on cores cores in the chunks task_size_chunk_size
+    /// makes for that many cores (from its estimate of an iteration, with
+    /// the algorithm's iteration factor, and the executor's values the
+    /// runtime has), the median of its repetitions in microseconds.
     /// The placement is best effort: the executors may run several indices
     /// of the preparing loop on one worker, and the measured loop's chunks
     /// on other workers than those that wrote them, so foreign and cold
@@ -77,10 +79,12 @@ namespace hpx::tuning {
         std::size_t evict_bytes = 0;
     };
 
-    /// Time the fixed shapes of the loops on the executors of
+    /// Time the shapes of the loops on the executors of
     /// chunk_table_executors(), on all worker threads of the running
     /// runtime's default pool: for each loop, number of elements and
-    /// placement, the loop on 1, 2, 4, ... cores and on all of them. Must be
+    /// placement, the loop on 1, 2, 4, ... cores and on all of them, each in
+    /// the chunks task_size_chunk_size makes for those cores (so the
+    /// runtime should have the chunking costs the table goes with). Must be
     /// called on an HPX thread. Throws std::invalid_argument for an unknown
     /// loop or placement.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<table_shape_time>

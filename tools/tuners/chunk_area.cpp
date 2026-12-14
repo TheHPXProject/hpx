@@ -702,12 +702,14 @@ namespace hpx_tune {
         // workers, the other processes on the machine), so each pool size
         // is timed by several children, one after the other, and the
         // median of their times is used.
-        // a child's lines, after checking that it runs with the earlier
-        // areas' values
-        auto const child_lines = [&](std::vector<std::string> const& args) {
+        // a child's lines, after checking that it runs with the given
+        // settings (the earlier areas' values, and for the table this area's
+        // costs)
+        auto const child_lines = [&](std::vector<std::string> const& args,
+                                     std::vector<std::string> const& settings) {
             std::vector<std::string> lines = run_child("chunk", args);
             if (std::vector<std::string> const missing =
-                    missing_earlier_settings(earlier, lines);
+                    missing_earlier_settings(settings, lines);
                 !missing.empty())
             {
                 throw std::runtime_error(
@@ -732,7 +734,7 @@ namespace hpx_tune {
                 args.insert(args.end(), earlier.begin(), earlier.end());
                 for (std::size_t run = 0; run != runs; ++run)
                 {
-                    for (std::string const& line : child_lines(args))
+                    for (std::string const& line : child_lines(args, earlier))
                     {
                         if (auto const time = tuning::from_line(line))
                         {
@@ -760,12 +762,46 @@ namespace hpx_tune {
                 sized, sized_chains);
         }
 
-        // The table of the cores a loop gets by its work, from fixed shapes
-        // of a few loops on each pool size (tuning::measure_table_times), by
+        std::vector<tuning::region_time> const times =
+            tuning::median_of_runs(sized);
+        std::vector<tuning::continuation_time> const chain_times =
+            tuning::median_of_continuation_runs(sized_chains);
+        std::vector<tuning::continuation_cost> const continuation_costs =
+            tuning::fit_continuation_costs(chain_times);
+
+        std::vector<tuning::chunk_cost> const costs =
+            tuning::fit_chunk_costs(times);
+        // the minimal run time and the chunks per core of task_size_chunk_size
+        // as HPX ships them (this process doesn't start the runtime, so no
+        // configuration changes them); the values are relative to these
+        auto const defaults = hpx::execution::experimental::detail::
+            get_task_size_chunk_size_defaults();
+        std::size_t const chunks_per_core = defaults.chunks_per_core;
+        double const default_us =
+            std::chrono::duration<double, std::micro>(defaults.min_chunk_time)
+                .count();
+        std::vector<tuning::ini_section> sections =
+            tuning::chunk_sections(costs, default_us, *rule, chunks_per_core);
+        tuning::add_chunking_cost_settings(sections, costs, chunks_per_core);
+        tuning::add_continuation_cost_settings(sections, continuation_costs);
+
+        // the costs as settings for the table's children: task_size_chunk_size
+        // makes a loop's chunks from them, as in an application started with
+        // the file, so the table learns its cores for those chunks
+        std::vector<std::string> const cost_settings =
+            settings_options(sections);
+        std::vector<std::string> table_settings = earlier;
+        table_settings.insert(
+            table_settings.end(), cost_settings.begin(), cost_settings.end());
+
+        // The table of the cores a loop gets by its work, from shapes of a
+        // few loops on each pool size (tuning::measure_table_times): each
+        // number of cores in the chunks task_size_chunk_size makes for it, by
         // as many children as the regions; with a third of the regions'
         // repetitions (at least 3), as each shape's time is a whole loop.
-        // The children run with the earlier areas' values: the work a loop
-        // is estimated at, which the table maps to cores, depends on them.
+        // The children run with the earlier areas' values (the work a loop
+        // is estimated at, which the table maps to cores, depends on them)
+        // and with this area's costs (the chunks depend on them).
         std::size_t const table_repeats =
             (std::max) (repeats / 3, std::size_t(3));
         std::vector<tuning::table_shape_time> table_measured;
@@ -775,10 +811,12 @@ namespace hpx_tune {
                 hpx::util::format("--hpx:threads={}", size),
                 hpx::util::format("--hpx:pu-step={}", pu_step), "--chunk-table",
                 hpx::util::format("--repeats={}", table_repeats)};
-            args.insert(args.end(), earlier.begin(), earlier.end());
+            args.insert(
+                args.end(), table_settings.begin(), table_settings.end());
             for (std::size_t run = 0; run != runs; ++run)
             {
-                for (std::string const& line : child_lines(args))
+                for (std::string const& line :
+                    child_lines(args, table_settings))
                 {
                     if (auto const shape = tuning::table_time_from_line(line))
                         table_measured.push_back(*shape);
@@ -817,28 +855,6 @@ namespace hpx_tune {
             hpx::util::format_to(std::cout, "chunk: {}\n", without_work_note);
         }
 
-        std::vector<tuning::region_time> const times =
-            tuning::median_of_runs(sized);
-        std::vector<tuning::continuation_time> const chain_times =
-            tuning::median_of_continuation_runs(sized_chains);
-        std::vector<tuning::continuation_cost> const continuation_costs =
-            tuning::fit_continuation_costs(chain_times);
-
-        std::vector<tuning::chunk_cost> const costs =
-            tuning::fit_chunk_costs(times);
-        // the minimal run time and the chunks per core of task_size_chunk_size
-        // as HPX ships them (this process doesn't start the runtime, so no
-        // configuration changes them); the values are relative to these
-        auto const defaults = hpx::execution::experimental::detail::
-            get_task_size_chunk_size_defaults();
-        std::size_t const chunks_per_core = defaults.chunks_per_core;
-        double const default_us =
-            std::chrono::duration<double, std::micro>(defaults.min_chunk_time)
-                .count();
-        std::vector<tuning::ini_section> sections =
-            tuning::chunk_sections(costs, default_us, *rule, chunks_per_core);
-        tuning::add_chunking_cost_settings(sections, costs, chunks_per_core);
-        tuning::add_continuation_cost_settings(sections, continuation_costs);
         tuning::add_cores_by_work_settings(sections, table_times);
 
         std::vector<std::string> comments;

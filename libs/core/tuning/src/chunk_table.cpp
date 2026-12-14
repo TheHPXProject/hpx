@@ -36,16 +36,22 @@
 
 namespace hpx::tuning::detail {
 
-    // a given shape: the cores and the chunk size, whatever the loop body
-    struct table_fixed_shape
+    // a given number of cores, with the chunk size task_size_chunk_size
+    // gives a loop on that many cores: the shape an application runs when
+    // the rule chooses those cores, so the table learns its cores for the
+    // chunks the runtime makes (task_size_chunk_size's estimate of an
+    // iteration, with the algorithm's iteration factor, and the executor's
+    // minimal chunk time and chunks per core)
+    struct table_cores_shape
     {
         using uses_task_size = std::true_type;
 
         template <typename Executor, typename F>
         hpx::chrono::steady_duration measure_iteration(
-            Executor&&, F&&, std::size_t) const
+            Executor&& exec, F&& f, std::size_t const count) const
         {
-            return std::chrono::nanoseconds(1);
+            return tscs.measure_iteration(
+                HPX_FORWARD(Executor, exec), HPX_FORWARD(F, f), count);
         }
 
         template <typename Executor>
@@ -56,14 +62,16 @@ namespace hpx::tuning::detail {
         }
 
         template <typename Executor>
-        std::size_t get_chunk_size(Executor&&,
-            hpx::chrono::steady_duration const&, std::size_t, std::size_t) const
+        std::size_t get_chunk_size(Executor&& exec,
+            hpx::chrono::steady_duration const& iteration_duration, std::size_t,
+            std::size_t const count) const
         {
-            return chunk_size;
+            return tscs.get_chunk_size(
+                HPX_FORWARD(Executor, exec), iteration_duration, cores, count);
         }
 
-        std::size_t cores;
-        std::size_t chunk_size;
+        hpx::execution::experimental::task_size_chunk_size tscs;
+        std::size_t cores = 1;
     };
 
     // task_size_chunk_size, recording the run time of an iteration it
@@ -105,7 +113,7 @@ namespace hpx::tuning::detail {
 
 template <>
 struct hpx::execution::experimental::is_executor_parameters<
-    hpx::tuning::detail::table_fixed_shape> : std::true_type
+    hpx::tuning::detail::table_cores_shape> : std::true_type
 {
 };
 
@@ -325,10 +333,6 @@ namespace hpx::tuning {
             std::size_t const pool_size, chunk_table_options const& options,
             std::size_t const evict_bytes, std::vector<table_shape_time>& out)
         {
-            std::size_t const chunks_per_core =
-                (std::max) (ex::detail::get_task_size_chunk_size_defaults()
-                                .chunks_per_core,
-                    std::size_t(1));
             std::vector<std::size_t> core_counts;
             for (std::size_t cores = 1; cores < pool_size; cores *= 2)
                 core_counts.push_back(cores);
@@ -370,14 +374,9 @@ namespace hpx::tuning {
                             for (std::size_t s = 0; s != core_counts.size();
                                 ++s)
                             {
-                                std::size_t const cores = core_counts[s];
-                                std::size_t const chunks =
-                                    cores * chunks_per_core;
-                                std::size_t const chunk = cores == 1 ?
-                                    elements :
-                                    (elements + chunks - 1) / chunks;
-                                auto const policy = base.with(
-                                    detail::table_fixed_shape{cores, chunk});
+                                auto const policy =
+                                    base.with(detail::table_cores_shape{
+                                        {}, core_counts[s]});
 
                                 if (where == "warm")
                                     run_loop(loop, policy, d);

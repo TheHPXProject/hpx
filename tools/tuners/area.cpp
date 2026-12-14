@@ -49,6 +49,22 @@ namespace hpx_tune {
         constexpr std::string_view with = "with ";
     }    // namespace
 
+    std::vector<std::string> settings_options(
+        std::vector<hpx::tuning::ini_section> const& sections)
+    {
+        std::vector<std::string> settings;
+        for (hpx::tuning::ini_section const& section : sections)
+        {
+            for (hpx::tuning::tuned_setting const& s : section.settings)
+            {
+                // forced: the runtime may not know the key yet
+                settings.push_back(std::string(ini_option) + s.key +
+                    std::string(forced) + s.value);
+            }
+        }
+        return settings;
+    }
+
     std::vector<std::string> earlier_settings(
         area_context const& context, std::vector<std::string> const& areas)
     {
@@ -60,15 +76,9 @@ namespace hpx_tune {
             {
                 continue;
             }
-            for (hpx::tuning::ini_section const& section : earlier.sections)
-            {
-                for (hpx::tuning::tuned_setting const& s : section.settings)
-                {
-                    // forced: the runtime may not know the key yet
-                    settings.push_back(std::string(ini_option) + s.key +
-                        std::string(forced) + s.value);
-                }
-            }
+            std::vector<std::string> const options =
+                settings_options(earlier.sections);
+            settings.insert(settings.end(), options.begin(), options.end());
         }
         return settings;
     }
