@@ -28,6 +28,7 @@ set(tests
     algorithm_when_all_vector_allocator
     async_rw_mutex_exception
     bulk_async
+    chunking_costs_cache
     environment_queries
     executor_parameters
     executor_parameters_dispatching
