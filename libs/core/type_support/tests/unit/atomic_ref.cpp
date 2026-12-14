@@ -13,10 +13,13 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <thread>
 #include <vector>
 
-struct pair_of_ints
+// aligned to its size, as a type for atomic_ref should be: with only its
+// members' alignment, std::atomic_ref of clang with libstdc++ calls libatomic
+struct alignas(8) pair_of_ints
 {
     std::int32_t first;
     std::int32_t second;
@@ -60,7 +63,123 @@ void test_integral()
 
     ref = T(9);
     HPX_TEST_EQ(value, T(9));
+
+    // the operators
+    HPX_TEST_EQ(++ref, T(10));
+    HPX_TEST_EQ(ref++, T(10));
+    HPX_TEST_EQ(--ref, T(10));
+    HPX_TEST_EQ(ref--, T(10));
+    HPX_TEST_EQ(ref += T(3), T(12));
+    HPX_TEST_EQ(ref -= T(2), T(10));
+    HPX_TEST_EQ(ref &= T(6), T(2));
+    HPX_TEST_EQ(ref |= T(5), T(7));
+    HPX_TEST_EQ(ref ^= T(1), T(6));
+    HPX_TEST_EQ(value, T(6));
 }
+
+void test_pointer()
+{
+    int values[8] = {};
+    alignas(hpx::atomic_ref<int*>::required_alignment) int* ptr = values;
+    hpx::atomic_ref<int*> const ref(ptr);
+
+    HPX_TEST_EQ(ref.fetch_add(3), values);
+    HPX_TEST_EQ(ptr, values + 3);
+    HPX_TEST_EQ(ref.fetch_sub(1), values + 3);
+    HPX_TEST_EQ(ptr, values + 2);
+    HPX_TEST_EQ(++ref, values + 3);
+    HPX_TEST_EQ(ref++, values + 3);
+    HPX_TEST_EQ(--ref, values + 3);
+    HPX_TEST_EQ(ref--, values + 3);
+    HPX_TEST_EQ(ref += 4, values + 6);
+    HPX_TEST_EQ(ref -= 5, values + 1);
+}
+
+template <typename T>
+void test_floating_point()
+{
+    alignas(hpx::atomic_ref<T>::required_alignment) T value = T(1.5);
+    hpx::atomic_ref<T> const ref(value);
+
+    HPX_TEST_EQ(ref.fetch_add(T(2)), T(1.5));
+    HPX_TEST_EQ(ref.fetch_sub(T(0.5)), T(3.5));
+    HPX_TEST_EQ(ref += T(1), T(4));
+    HPX_TEST_EQ(ref -= T(2), T(2));
+    HPX_TEST_EQ(value, T(2));
+}
+
+// a trivially copyable type without a default constructor
+struct no_default
+{
+    no_default() = delete;
+    explicit no_default(int v) noexcept
+      : n(v)
+    {
+    }
+
+    int n;
+};
+
+void test_no_default_constructor()
+{
+    alignas(hpx::atomic_ref<no_default>::required_alignment)
+        no_default value(1);
+    hpx::atomic_ref<no_default> const ref(value);
+
+    HPX_TEST_EQ(ref.load().n, 1);
+    HPX_TEST_EQ(ref.exchange(no_default(2)).n, 1);
+    HPX_TEST_EQ(value.n, 2);
+}
+
+#if !defined(HPX_HAVE_CXX20_ATOMIC_REF) && defined(__has_builtin)
+#if __has_builtin(__builtin_clear_padding)
+// compare-exchange compares value representations: a stored object whose
+// padding differs from expected's is still equal to it
+struct padded
+{
+    char a;
+    std::int32_t b;
+};
+
+void test_padding()
+{
+    alignas(hpx::atomic_ref<padded>::required_alignment) padded value;
+    std::memset(&value, 0xff, sizeof(value));
+    value.a = 1;
+    value.b = 2;
+    hpx::atomic_ref<padded> const ref(value);
+
+    padded expected;
+    std::memset(&expected, 0, sizeof(expected));
+    expected.a = 1;
+    expected.b = 2;
+    HPX_TEST(ref.compare_exchange_strong(expected, padded{3, 4}));
+    HPX_TEST_EQ(value.a, 3);
+    HPX_TEST_EQ(value.b, 4);
+
+    // a weak compare-exchange in a loop succeeds as well
+    std::memset(&value, 0xff, sizeof(value));
+    value.a = 5;
+    value.b = 6;
+    std::memset(&expected, 0, sizeof(expected));
+    expected.a = 5;
+    expected.b = 6;
+    while (!ref.compare_exchange_weak(expected, padded{7, 8}))
+    {
+        HPX_TEST_EQ(expected.a, 5);
+        HPX_TEST_EQ(expected.b, 6);
+    }
+    HPX_TEST_EQ(value.a, 7);
+
+    // a different value still fails, and expected gets the stored value
+    padded other{9, 9};
+    HPX_TEST(!ref.compare_exchange_strong(other, padded{0, 0}));
+    HPX_TEST_EQ(other.a, 7);
+    HPX_TEST_EQ(other.b, 8);
+}
+#define HPX_ATOMIC_REF_TEST_PADDING
+#endif
+#endif
 
 void test_struct()
 {
@@ -116,7 +235,14 @@ int main()
     test_integral<std::uint16_t>();
     test_integral<int>();
     test_integral<std::int64_t>();
+    test_pointer();
+    test_floating_point<float>();
+    test_floating_point<double>();
     test_struct();
+    test_no_default_constructor();
+#if defined(HPX_ATOMIC_REF_TEST_PADDING)
+    test_padding();
+#endif
     test_concurrent();
 
     return hpx::util::report_errors();
