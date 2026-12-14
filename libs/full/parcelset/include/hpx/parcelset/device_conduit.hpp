@@ -24,6 +24,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -286,6 +287,9 @@ namespace hpx::parcelset {
                         }
                         catch (...)
                         {
+                            std::fputs("hpx: device conduit could not report "
+                                       "a send failure\n",
+                                stderr);
                         }
                     }
                 }
