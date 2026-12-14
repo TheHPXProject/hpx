@@ -1138,10 +1138,10 @@ if(HPX_WITH_APEX)
   hpx_add_config_define(HPX_HAVE_APEX) # tell HPX that we use APEX
   hpx_option(
     HPX_WITH_APEX_REPOSITORY STRING "APEX repository"
-    "https://github.com/STEllAR-GROUP/apex.git" CATEGORY "Profiling"
+    "https://github.com/TheHPXProject/apex.git" CATEGORY "Profiling"
   )
   hpx_option(
-    HPX_WITH_APEX_TAG STRING "APEX repository tag or branch" "hpx_v1.11.0"
+    HPX_WITH_APEX_TAG STRING "APEX repository tag or branch" "hpx_v2.1.0"
     CATEGORY "Profiling"
   )
   hpx_option(
