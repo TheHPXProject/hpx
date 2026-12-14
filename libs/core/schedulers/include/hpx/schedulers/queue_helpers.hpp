@@ -11,8 +11,10 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/assert.hpp>
 #include <hpx/modules/logging.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/modules/topology.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/schedulers/deadlock_detection.hpp>
 
@@ -20,6 +22,10 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #endif
@@ -62,6 +68,94 @@ namespace hpx::threads::policies::detail {
             domains.push_back(domain);
         }
         return domains;
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    HPX_CXX_CORE_EXPORT template <typename IsWorkerActive>
+    std::size_t select_numa_worker(
+        std::vector<std::size_t> const& domain_workers, std::size_t start,
+        IsWorkerActive&& is_active) noexcept(std::is_nothrow_invocable_r_v<bool,
+        IsWorkerActive&, std::size_t>)
+    {
+        std::size_t const num_workers = domain_workers.size();
+        for (std::size_t i = 0; i != num_workers; ++i)
+        {
+            std::size_t const worker =
+                domain_workers[(start + i) % num_workers];
+            if (is_active(worker))
+            {
+                return worker;
+            }
+        }
+        return static_cast<std::size_t>(-1);
+    }
+
+    HPX_CXX_CORE_EXPORT inline std::size_t select_numa_worker(
+        std::vector<std::size_t> const& domain_workers,
+        std::size_t start) noexcept
+    {
+        return select_numa_worker(
+            domain_workers, start, [](std::size_t) noexcept { return true; });
+    }
+
+    HPX_CXX_CORE_EXPORT struct numa_domain_routing
+    {
+        std::vector<std::vector<std::size_t>> domain_workers;
+        std::unique_ptr<util::cache_aligned_data<std::atomic<std::size_t>>[]>
+            counters;
+        std::once_flag once;
+    };
+
+    HPX_CXX_CORE_EXPORT inline std::size_t select_numa_domain_worker(
+        numa_domain_routing& routing, std::int16_t const hint) noexcept
+    {
+        if (hint < 0 || routing.domain_workers.empty())
+        {
+            return static_cast<std::size_t>(-1);
+        }
+
+        std::size_t const domain =
+            static_cast<std::size_t>(hint) % routing.domain_workers.size();
+        auto const& workers = routing.domain_workers[domain];
+        if (workers.empty())
+        {
+            return static_cast<std::size_t>(-1);
+        }
+
+        std::size_t const idx = routing.counters[domain].data_.fetch_add(
+                                    1, std::memory_order_relaxed) %
+            workers.size();
+        return workers[idx];
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename LocalToGlobal>
+    void init_numa_domain_routing(numa_domain_routing& routing,
+        std::size_t num_queues, detail::affinity_data const& affinity_data,
+        LocalToGlobal&& local_to_global)
+    {
+        std::call_once(routing.once, [&] {
+            auto const& topo = create_topology();
+            std::size_t num_nodes = topo.get_number_of_numa_nodes();
+            if (num_nodes == 0)
+            {
+                num_nodes = 1;
+            }
+            routing.domain_workers.resize(num_nodes);
+            routing.counters = std::make_unique<
+                util::cache_aligned_data<std::atomic<std::size_t>>[]>(
+                num_nodes);
+            for (std::size_t i = 0; i != num_queues; ++i)
+            {
+                std::size_t const num_pu =
+                    affinity_data.get_pu_num(local_to_global(i));
+                std::size_t const domain =
+                    static_cast<std::size_t>(topo.get_numa_node_number(num_pu));
+                if (domain < num_nodes)
+                {
+                    routing.domain_workers[domain].push_back(i);
+                }
+            }
+        });
     }
 
     ///////////////////////////////////////////////////////////////////////////
