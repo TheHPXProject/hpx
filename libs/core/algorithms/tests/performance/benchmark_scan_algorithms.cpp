@@ -81,8 +81,14 @@ void measureScanAlgorithms(Executor const& exec, std::string const& algorithm,
 
         for (std::size_t s = start; s <= till; s *= 2)
         {
+            // values whose sums stay small: they alternate in sign, so
+            // that the scans of large inputs don't overflow an int
             std::vector<int> arr(s);
-            std::iota(std::begin(arr), std::end(arr), 1);
+            for (std::size_t i = 0; i != s; ++i)
+            {
+                int const v = static_cast<int>(i % 8) + 1;
+                arr[i] = (i % 2 == 0) ? v : -v;
+            }
 
             double seqTime = 0;
             double parTime = 0;
@@ -307,6 +313,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
     auto const start = vm["start"].as<std::size_t>();
     auto const till = vm["till"].as<std::size_t>();
     auto const iterations = vm["iterations"].as<int>();
+
+    if (start == 0 || till < start || iterations <= 0)
+    {
+        std::cerr << "start and iterations have to be positive, and till "
+                     "no smaller than start\n";
+        return hpx::local::finalize();
+    }
 
     if (executor == "parallel")
     {
