@@ -152,8 +152,15 @@ namespace hpx {
 
         // The definition lives in the components module. Declare it before
         // future<id_type> can instantiate the primary shared-state template.
+        // Exported by its definition. On Windows the declaration names the
+        // import as well; elsewhere an attribute on the declaration of an
+        // explicit specialization is ignored (and gcc warns about it).
         template <>
+#if defined(HPX_WINDOWS)
         struct HPX_EXPORT future_data<hpx::id_type>;
+#else
+        struct future_data<hpx::id_type>;
+#endif
     }    // namespace lcos::detail
 
     namespace naming {

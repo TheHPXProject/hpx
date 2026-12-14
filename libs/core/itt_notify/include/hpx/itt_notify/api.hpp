@@ -157,7 +157,9 @@ HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void itt_metadata_add(
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::threads {
 
-    HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT thread_description;
+    // the attribute only on the declaration in threading_base_fwd.hpp: a
+    // declaration that repeats it after the definition is ignored (and warned)
+    HPX_CXX_CORE_EXPORT struct thread_description;
 }    // namespace hpx::threads
 
 namespace hpx::util::itt {
@@ -757,7 +759,9 @@ HPX_CXX_CORE_EXPORT constexpr void itt_metadata_add(
 //////////////////////////////////////////////////////////////////////////////
 namespace hpx::threads {
 
-    HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT thread_description;
+    // the attribute only on the declaration in threading_base_fwd.hpp: a
+    // declaration that repeats it after the definition is ignored (and warned)
+    HPX_CXX_CORE_EXPORT struct thread_description;
 }    // namespace hpx::threads
 
 namespace hpx::util::itt {
