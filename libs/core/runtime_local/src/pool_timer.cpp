@@ -20,6 +20,7 @@
 #include <asio/basic_waitable_timer.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -340,15 +341,12 @@ namespace hpx::util::detail {
         };
 
         // The callback may run on an HPX thread of lower priority on this
-        // core: suspend for short times instead of only yielding. A
-        // destructor can't let an exception escape (an aborted suspension,
-        // or the deadlock detection of the spinlocks, if enabled): keep
-        // waiting instead, spinning, until the callback is done.
+        // core: suspend for short times instead of only yielding.
+        char const* const desc = "pool_timer::terminate_and_wait";
         bool done = false;
         try
         {
-            hpx::util::yield_while(
-                callback_runs_elsewhere, "pool_timer::terminate_and_wait");
+            hpx::util::yield_while(callback_runs_elsewhere, desc);
             done = true;
         }
         catch (...)
@@ -356,13 +354,30 @@ namespace hpx::util::detail {
             done = false;
         }
 
-        while (!done)
+        // A destructor can't let an exception escape: after an aborted
+        // suspension, or the deadlock detection of the spinlocks (if
+        // enabled; with a limit below yield_while's rounds of yielding it
+        // throws before yield_while suspends), keep waiting without that
+        // detection, yielding and then suspending for short times as
+        // yield_while does, until the callback is done.
+        for (std::size_t k = 0; !done; ++k)
         {
             try
             {
-                hpx::util::yield_while<true>(
-                    callback_runs_elsewhere, "pool_timer::terminate_and_wait");
-                done = true;
+                if (!callback_runs_elsewhere())
+                {
+                    done = true;
+                }
+                else if (k < hpx::util::detail::yield_while_suspend_after)
+                {
+                    hpx::execution_base::this_thread::yield_k(k, desc);
+                }
+                else
+                {
+                    hpx::execution_base::this_thread::agent().sleep_for(
+                        hpx::util::detail::yield_while_suspend_time,
+                        hpx::move_only_function<bool()>{}, desc);
+                }
             }
             catch (...)
             {
