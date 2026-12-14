@@ -372,9 +372,24 @@ namespace hpx::parallel {
                     !std::sized_sentinel_for<Sent1, InIter1> ||
                     !std::sized_sentinel_for<Sent2, FwdIter2>)
                 {
-                    auto result = std::ranges::uninitialized_copy(
-                        first, last, dest, last_d);
-                    return {HPX_MOVE(result.in), HPX_MOVE(result.out)};
+                    FwdIter2 current = dest;
+                    std::size_t constructed = 0;
+                    try
+                    {
+                        while (current != last_d && first != last)
+                        {
+                            hpx::construct_at(std::addressof(*current), *first);
+                            ++constructed;
+                            ++current;
+                            ++first;
+                        }
+                        return {HPX_MOVE(first), HPX_MOVE(current)};
+                    }
+                    catch (...)
+                    {
+                        std::destroy_n(dest, constructed);
+                        throw;
+                    }
                 }
                 else
                 {
