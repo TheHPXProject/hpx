@@ -48,6 +48,7 @@
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -783,21 +784,40 @@ void enter_phase(std::string const& name)
 
 // No step takes more than a few seconds, nor more than a minute on a loaded
 // machine. A step that doesn't end within this time hangs: report it and
-// abort, well before the ctest timeout, so that a core dump shows where.
+// abort, so that a core dump shows where.
 constexpr std::chrono::seconds phase_timeout(300);
+
+// The whole test takes about a minute (up to 80 s on a loaded machine). It is
+// aborted the same way before CTest's timeout (420 s, see CMakeLists.txt)
+// kills it, so that a step that hangs after slow earlier ones is reported too.
+constexpr std::chrono::seconds test_timeout(400);
 
 void watchdog()
 {
+    auto const test_deadline = std::chrono::steady_clock::now() + test_timeout;
+
     std::unique_lock<std::mutex> l(phase_mtx);
     while (!test_done)
     {
         std::string const current = phase;
-        if (!phase_cv.wait_for(l, phase_timeout,
-                [&] { return test_done || phase != current; }))
+        auto const deadline =
+            (std::min) (std::chrono::steady_clock::now() + phase_timeout,
+                test_deadline);
+        if (!phase_cv.wait_until(
+                l, deadline, [&] { return test_done || phase != current; }))
         {
-            std::cerr << "force_disconnect: no progress for "
-                      << phase_timeout.count() << " s in step '" << current
-                      << "', aborting" << std::endl;
+            if (deadline == test_deadline)
+            {
+                std::cerr << "force_disconnect: the test took more than "
+                          << test_timeout.count() << " s, in step '" << current
+                          << "', aborting" << std::endl;
+            }
+            else
+            {
+                std::cerr << "force_disconnect: no progress for "
+                          << phase_timeout.count() << " s in step '" << current
+                          << "', aborting" << std::endl;
+            }
             std::abort();
         }
     }
