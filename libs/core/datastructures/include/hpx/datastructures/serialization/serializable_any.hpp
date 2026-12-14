@@ -354,6 +354,9 @@ namespace hpx::util {
             }
             else
             {
+                // destroy the value that is currently held before replacing it
+                reset();
+
                 detail::any::fxn_ptr_table<IArch, OArch, Char, std::true_type>*
                     p = nullptr;
                 ar >> hpx::serialization::detail::raw_ptr(p);

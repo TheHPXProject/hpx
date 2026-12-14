@@ -28,6 +28,7 @@ set(tests
     algorithm_when_all_vector_allocator
     async_rw_mutex_exception
     bulk_async
+    chunking_costs_cache
     environment_queries
     executor_parameters
     executor_parameters_dispatching
@@ -87,7 +88,7 @@ endforeach()
 if(HPX_WITH_CXX_MODULES AND (CMAKE_CXX_COMPILER_ID STREQUAL "Clang"))
   # Clang (last tested version is v23.1.6) crashes compiling the following tests
   # when C++ module support is enabled.
-  set(failing_clang_tests algorithm_when_all)
+  set(failing_clang_tests algorithm_just_stopped algorithm_when_all)
   foreach(test ${failing_clang_tests})
     target_compile_definitions(
       ${test}_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES

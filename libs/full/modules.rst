@@ -21,12 +21,13 @@ Main |hpx| modules
    /libs/full/async_colocated/docs/index.rst
    /libs/full/async_distributed/docs/index.rst
    /libs/full/checkpoint/docs/index.rst
-   /libs/full/checkpoint_base/docs/index.rst
    /libs/full/collectives/docs/index.rst
    /libs/full/command_line_handling/docs/index.rst
    /libs/full/components/docs/index.rst
    /libs/full/components_base/docs/index.rst
    /libs/full/compute/docs/index.rst
+   /libs/full/device_conduit_nccl/docs/index.rst
+   /libs/full/device_conduit_ucx/docs/index.rst
    /libs/full/distribution_policies/docs/index.rst
    /libs/full/execution_distributed/docs/index.rst
    /libs/full/executors_distributed/docs/index.rst
@@ -36,7 +37,9 @@ Main |hpx| modules
    /libs/full/naming/docs/index.rst
    /libs/full/naming_base/docs/index.rst
    /libs/full/parcel_tuning/docs/index.rst
+   /libs/full/parcelport_gasnet/docs/index.rst
    /libs/full/parcelport_lci/docs/index.rst
+   /libs/full/parcelport_lcw/docs/index.rst
    /libs/full/parcelport_mpi/docs/index.rst
    /libs/full/parcelport_tcp/docs/index.rst
    /libs/full/parcelset/docs/index.rst

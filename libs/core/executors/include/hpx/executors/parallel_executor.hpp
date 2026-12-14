@@ -390,9 +390,16 @@ namespace hpx::execution {
 
         hpx::threads::mask_type pu_mask() const
         {
+            return pu_mask(static_cast<std::uint32_t>(
+                pool()->get_active_os_thread_count()));
+        }
+
+        // the mask for the given number of active worker threads of the
+        // pool, as read once by the caller
+        hpx::threads::mask_type pu_mask(
+            std::uint32_t const available_threads) const
+        {
             auto const num_threads = get_num_cores();
-            auto const available_threads = static_cast<std::uint32_t>(
-                pool()->get_active_os_thread_count());
             bool const needs_wraparound =
                 num_threads > available_threads || get_first_core() != 0;
 
@@ -422,6 +429,65 @@ namespace hpx::execution {
         threads::thread_pool_base* pool() const
         {
             return pool_ ? pool_ : threads::detail::get_self_or_default_pool();
+        }
+
+        // the costs of this executor (see query(get_chunking_costs_t)),
+        // cached for the executors of the pool with the same processing
+        // units until the values they come from change
+        [[nodiscard]] experimental::chunking_costs cached_chunking_costs()
+            const noexcept
+        {
+            namespace detail = experimental::detail;
+            try
+            {
+                std::size_t const num_cores = get_num_cores();
+
+                // the composition of the pool only if values for one are
+                // configured: then the costs depend on the processing units
+                // (which wrap around the active worker threads), else on the
+                // number of cores only
+                bool const compositions = detail::has_executor_compositions();
+
+                // outside the runtime there is no pool to cache them for
+                threads::thread_pool_base const* p = nullptr;
+                try
+                {
+                    p = pool();
+                }
+                catch (...)
+                {
+                    return compositions ? detail::get_executor_chunking_costs(
+                                              "parallel", pu_mask()) :
+                                          detail::get_executor_chunking_costs(
+                                              "parallel", num_cores);
+                }
+
+                // the active worker threads read once, for the key and the
+                // mask alike, so that the costs cached under a key are those
+                // of its processing units
+                std::size_t const available =
+                    compositions ? p->get_active_os_thread_count() : 0;
+                auto const compute = [&]() -> detail::chunking_costs_lookup {
+                    if (compositions)
+                    {
+                        return detail::lookup_executor_chunking_costs(
+                            "parallel",
+                            pu_mask(static_cast<std::uint32_t>(available)));
+                    }
+                    return {detail::get_executor_chunking_costs(
+                                "parallel", num_cores),
+                        true};
+                };
+
+                return detail::get_pool_chunking_costs(p->get_pool_index(),
+                    num_cores, compositions, get_first_core(), available,
+                    compute);
+            }
+            catch (...)
+            {
+                // the runtime isn't running
+                return detail::get_default_chunking_costs();
+            }
         }
 
     public:
@@ -580,21 +646,7 @@ namespace hpx::execution {
         [[nodiscard]] experimental::chunking_costs query(
             experimental::get_chunking_costs_t) const noexcept
         {
-            try
-            {
-                // the composition of the pool only if values for one are
-                // configured: the mask is built on every call
-                return experimental::detail::has_executor_compositions() ?
-                    experimental::detail::get_executor_chunking_costs(
-                        "parallel", this->pu_mask()) :
-                    experimental::detail::get_executor_chunking_costs(
-                        "parallel", this->get_num_cores());
-            }
-            catch (...)
-            {
-                // the runtime isn't running
-                return experimental::detail::get_default_chunking_costs();
-            }
+            return this->cached_chunking_costs();
         }
 
         [[nodiscard]] auto query(
@@ -1000,21 +1052,7 @@ namespace hpx::execution {
         [[nodiscard]] experimental::chunking_costs query(
             experimental::get_chunking_costs_t) const noexcept
         {
-            try
-            {
-                // the composition of the pool only if values for one are
-                // configured: the mask is built on every call
-                return experimental::detail::has_executor_compositions() ?
-                    experimental::detail::get_executor_chunking_costs(
-                        "parallel", this->pu_mask()) :
-                    experimental::detail::get_executor_chunking_costs(
-                        "parallel", this->get_num_cores());
-            }
-            catch (...)
-            {
-                // the runtime isn't running
-                return experimental::detail::get_default_chunking_costs();
-            }
+            return this->cached_chunking_costs();
         }
 
         [[nodiscard]] auto query(

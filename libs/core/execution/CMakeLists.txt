@@ -24,6 +24,7 @@ set(execution_headers
     hpx/execution/algorithms/when_all.hpp
     hpx/execution/algorithms/when_all_vector.hpp
     hpx/execution/detail/async_launch_policy_dispatch.hpp
+    hpx/execution/detail/chunking_costs_cache.hpp
     hpx/execution/detail/execution_parameter_callbacks.hpp
     hpx/execution/detail/future_exec.hpp
     hpx/execution/detail/post_policy_dispatch.hpp
@@ -176,6 +177,7 @@ add_hpx_module(
     "hpx/execution/algorithms/detail/single_result.hpp"
     "hpx/execution/algorithms/detail/sync_wait_domain.hpp"
     "hpx/execution/detail/async_launch_policy_dispatch.hpp"
+    "hpx/execution/detail/chunking_costs_cache.hpp"
     "hpx/execution/detail/execution_parameter_callbacks.hpp"
     "hpx/execution/detail/future_exec.hpp"
     "hpx/execution/detail/post_policy_dispatch.hpp"

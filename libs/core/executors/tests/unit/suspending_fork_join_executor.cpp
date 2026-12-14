@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <stdexcept>
@@ -541,7 +542,8 @@ void test_sync_execute()
 
 // The executors ask for the minimal run time of a chunk configured for them
 // (hpx.task_size_chunk_size.<executor>[.<pool size>]), for the number of
-// their PUs, else for the default one.
+// their PUs, else the default of their kind (1 us, as no global value is
+// configured).
 void test_min_chunk_time()
 {
     using namespace std::chrono_literals;
@@ -551,8 +553,7 @@ void test_min_chunk_time()
     ex::shared_suspending_fork_join_executor const shared;
     std::size_t const num_pus =
         hpx::threads::count(ex::get_processing_units_mask(exec));
-    auto const default_time =
-        ex::detail::get_task_size_chunk_size_defaults().min_chunk_time;
+    auto const default_time = 1us;
 
     HPX_TEST(ex::get_chunking_costs(exec).min_chunk_time == default_time);
     HPX_TEST(ex::get_chunking_costs(shared).min_chunk_time == default_time);
@@ -564,12 +565,19 @@ void test_min_chunk_time()
     HPX_TEST(ex::get_chunking_costs(exec).min_chunk_time == 300ns);
     HPX_TEST(ex::get_chunking_costs(shared).min_chunk_time == 300ns);
 
+    // a configured value replaces the defaults of the kind as a set: the
+    // costs not configured are the global ones (none)
+    HPX_TEST(ex::get_chunking_costs(exec).core_cost == 0ns);
+    HPX_TEST(ex::get_chunking_costs(exec).start_cost == 0ns);
+
     // task_size_chunk_size makes chunks of at least 300 ns for exec
     ex::task_size_chunk_size const params;
     HPX_TEST_EQ(params.get_chunk_size(exec, 100ns, 2, 20), std::size_t(3));
 
     ex::detail::set_executor_min_chunk_times({});
     HPX_TEST(ex::get_chunking_costs(exec).min_chunk_time == default_time);
+    HPX_TEST(ex::get_chunking_costs(exec).core_cost == 230ns);
+    HPX_TEST(ex::get_chunking_costs(exec).start_cost == 3us);
 }
 
 void test_executor(hpx::threads::thread_priority priority,
@@ -1026,6 +1034,57 @@ void test_overlapping_regions()
     HPX_TEST_EQ(count1.load(), v.size());
 }
 
+// A first core given as the largest std::size_t is a slot like any other
+// (wrapping around), not the placement at the calling thread: the region
+// runs on that slot and the next, whichever worker it is called from.
+void test_largest_first_core()
+{
+    std::cerr << "test_largest_first_core\n";
+
+    std::size_t const num_threads = hpx::get_num_worker_threads();
+    if (num_threads < 2)
+        return;
+
+    suspending_fork_join_executor const exec(
+        hpx::threads::thread_priority::bound,
+        hpx::threads::thread_stacksize::small_,
+        suspending_fork_join_executor::loop_schedule::static_);
+    std::size_t const largest = (std::numeric_limits<std::size_t>::max)();
+    auto const e = hpx::execution::experimental::with_first_core(
+        hpx::execution::experimental::with_processing_units_count(exec, 2),
+        largest);
+    std::size_t const first = largest % num_threads;
+    std::size_t const second = (first + 1) % num_threads;
+
+    for (std::size_t caller = 0; caller != num_threads; ++caller)
+    {
+        hpx::execution::parallel_executor const pexec(
+            hpx::threads::thread_priority::bound,
+            hpx::threads::thread_stacksize::default_,
+            hpx::threads::thread_schedule_hint(
+                static_cast<std::int16_t>(caller)));
+        std::vector<std::size_t> const workers = hpx::async(pexec, [&] {
+            std::vector<std::atomic<bool>> ran(num_threads);
+            hpx::parallel::execution::bulk_sync_execute(
+                e, [&](int) { ran[hpx::get_worker_thread_num()] = true; },
+                std::vector<int>(16));
+            std::vector<std::size_t> result;
+            for (std::size_t w = 0; w != num_threads; ++w)
+            {
+                if (ran[w])
+                    result.push_back(w);
+            }
+            return result;
+        }).get();
+        HPX_TEST(!workers.empty());
+        for (std::size_t const w : workers)
+        {
+            HPX_TEST_MSG(w == first || w == second,
+                "a region of the largest first core ran elsewhere");
+        }
+    }
+}
+
 void test_nostack_rejected()
 {
     std::cerr << "test_nostack_rejected\n";
@@ -1391,6 +1450,7 @@ int hpx_main()
 
     test_nested_use();
     test_overlapping_regions();
+    test_largest_first_core();
     test_nostack_rejected();
     test_idle_cores_run_other_work();
     test_late_worker();

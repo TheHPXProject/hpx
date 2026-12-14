@@ -35,6 +35,7 @@ set(tests
     service_executors
     shared_parallel_executor
     shared_suspending_fork_join_executor
+    slot_domains
     standalone_thread_pool_executor
     suspending_fork_join_executor
     suspending_fork_join_executor_shutdown

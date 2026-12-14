@@ -521,6 +521,14 @@ namespace hpx_tune {
         if (runs == 0)
             throw std::invalid_argument("--chunk-runs: must be at least 1");
 
+        // The children measure with the values of the areas that feed the
+        // time of a loop, if they ran before this one (area::order), as an
+        // application started with the file would run; the costs are times
+        // of regions, but the table of cores by work and the check of the
+        // cores of loops depend on that time.
+        std::vector<std::string> const earlier =
+            earlier_settings(context, {"memory", "algorithms"});
+
         // The runs differ more than the samples of one run do (a child's
         // workers, the other processes on the machine), so each pool size
         // is timed by several children, one after the other, and the
@@ -536,9 +544,21 @@ namespace hpx_tune {
                 args.push_back("--chunk-regions=" + std::to_string(regions));
                 args.push_back("--chunk-chains=" + std::to_string(chains));
                 args.push_back("--repeats=" + std::to_string(repeats));
+                args.insert(args.end(), earlier.begin(), earlier.end());
                 for (std::size_t run = 0; run != runs; ++run)
                 {
-                    for (std::string const& line : run_child("chunk", args))
+                    std::vector<std::string> const lines =
+                        run_child("chunk", args);
+                    if (std::vector<std::string> const missing =
+                            missing_earlier_settings(earlier, lines);
+                        !missing.empty())
+                    {
+                        throw std::runtime_error(
+                            "a child of the chunk area doesn't run with the "
+                            "value of " +
+                            missing.front());
+                    }
+                    for (std::string const& line : lines)
                     {
                         if (auto const time = tuning::from_line(line))
                         {
@@ -590,6 +610,12 @@ namespace hpx_tune {
 
         std::vector<std::string> comments;
         comments.push_back("chunk: " + applies_note());
+        if (!earlier.empty())
+        {
+            comments.push_back("chunk: measured with the " +
+                std::to_string(earlier.size()) +
+                " values of the memory and algorithms areas above");
+        }
         for (tuning::chunk_cost const& c : costs)
         {
             comments.push_back("chunk: " + c.executor + " on " +
@@ -650,6 +676,11 @@ namespace hpx_tune {
             }
         }
         std::cout << "chunk: " << applies_note() << "\n";
+        if (verbose)
+        {
+            for (std::string const& setting : earlier)
+                std::cout << "chunk: measured with " << setting << "\n";
+        }
 
         std::string json = report(pool_sizes, regions, runs, *rule, default_us,
             chunks_per_core, measured, run_of, times, costs, measured_chains,
@@ -665,7 +696,7 @@ namespace hpx_tune {
         params.desc_cmdline = desc;
 
         return hpx::local::init(
-            [](po::variables_map& vm) {
+            [argc, argv](po::variables_map& vm) {
                 if (vm.count("chunk-verify"))
                 {
                     namespace ex = hpx::execution::experimental;
@@ -693,6 +724,7 @@ namespace hpx_tune {
                 options.repeats = vm["repeats"].as<std::size_t>();
 
                 std::string const prefix = child_line_prefix("chunk");
+                print_earlier_settings(argc, argv, prefix);
                 for (tuning::region_time const& t :
                     tuning::measure_region_times(options))
                 {

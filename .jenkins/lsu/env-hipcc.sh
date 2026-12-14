@@ -23,5 +23,12 @@ configure_extra_options+=" -DHPX_WITH_DEPRECATION_WARNINGS=OFF"
 configure_extra_options+=" -DHPX_WITH_COMPILER_WARNINGS=ON"
 configure_extra_options+=" -DHPX_WITH_COMPILER_WARNINGS_AS_ERRORS=OFF"
 
+# The debug build tests the default executor and chunking, the release build
+# the parallel_executor and the chunking without task sizes
+if [[ "${build_type}" != "Debug" ]]; then
+    configure_extra_options+=" -DHPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=OFF"
+    configure_extra_options+=" -DHPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=OFF"
+fi
+
 ctest_extra_args+=" -E tests.unit.modules.algorithms.detail "
 ctest_extra_args+=" -E tests.regressions.modules.coroutines.coroutine_function_destructor_yield_4800"

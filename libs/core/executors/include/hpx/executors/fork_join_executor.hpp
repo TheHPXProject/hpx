@@ -163,6 +163,9 @@ namespace hpx::execution::experimental {
             std::size_t main_worker_ = static_cast<std::size_t>(-1);
             std::size_t num_threads_;
             hpx::threads::mask_type pu_mask_;
+
+            // the costs of the executor (see query(get_chunking_costs_t))
+            experimental::detail::chunking_costs_cache costs_cache_;
             hpx::spinlock exception_mutex_;
             std::exception_ptr exception_;
 
@@ -1541,8 +1544,10 @@ namespace hpx::execution::experimental {
         [[nodiscard]] experimental::chunking_costs query(
             experimental::get_chunking_costs_t) const noexcept
         {
-            return experimental::detail::get_executor_chunking_costs(
-                "fork_join", shared_data_->pu_mask_);
+            return shared_data_->costs_cache_.get(1, [&] {
+                return experimental::detail::lookup_executor_chunking_costs(
+                    "fork_join", shared_data_->pu_mask_);
+            });
         }
 
         // the parameters choose the number of cores of a loop (see
