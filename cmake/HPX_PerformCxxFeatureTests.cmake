@@ -109,6 +109,18 @@ function(hpx_perform_cxx_feature_tests)
 
   endif()
 
+  # hpx::atomic_ref is std::atomic_ref or, where the standard library has none,
+  # a class on the compiler's __atomic builtins
+  if(NOT HPX_WITH_CXX20_ATOMIC_REF)
+    hpx_check_for_cxx_atomic_builtins(DEFINITIONS HPX_HAVE_CXX_ATOMIC_BUILTINS)
+    if(NOT HPX_WITH_CXX_ATOMIC_BUILTINS)
+      hpx_error(
+        "HPX needs std::atomic_ref or the compiler's __atomic builtins, "
+        "neither is available"
+      )
+    endif()
+  endif()
+
   if(HPX_WITH_CXX20_COROUTINES)
     hpx_check_for_cxx23_std_generator(DEFINITIONS HPX_HAVE_CXX23_STD_GENERATOR)
   endif()
