@@ -22,10 +22,12 @@ the launcher has to set one of the environment variables listed in
 priority (LCW has 50, MPI 100).
 
 Its settings are in the ``hpx.parcel.lcw`` section, for instance
-``progress_type``, ``ndevices`` and ``backlog_queue``. The backlog queue (off
-by default) keeps the messages to a destination that LCW can't take right
-away, and sends them in order later. See :ref:`using_the_lcw_parcelport` for
-how to build and run it.
+``progress_type``, ``ndevices`` and ``backlog_queue``. With ``backlog_queue=1``
+(off by default, and only used together with ``sendimm=1``, which is the
+default), a send that LCW can't take right away is put into a queue of the
+sending thread and tried again later, instead of the thread retrying it until
+it goes through. See :ref:`using_the_lcw_parcelport` for how to build and run
+it.
 
 See the :ref:`API reference <modules_parcelport_lcw_api>` of this module for more
 details.
