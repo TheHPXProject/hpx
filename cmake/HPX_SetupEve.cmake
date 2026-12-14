@@ -78,8 +78,10 @@ endfunction()
 
 # Whether HPX defines and installs the target eve::eve (HPXEveTarget.cmake, see
 # HPXConfig.cmake): only for an EVE it fetches itself, not for one a parent
-# project or find_package defined already.
-if(NOT HPX_FIND_PACKAGE AND NOT TARGET eve::eve)
+# project or find_package defined already. Reset on every configure, so that a
+# build directory that fetched EVE before and now takes a parent's eve::eve
+# doesn't keep it (the fetch below sets it again).
+if(NOT HPX_FIND_PACKAGE)
   set(HPX_WITH_EVE_TARGET_EXPORTED
       OFF
       CACHE INTERNAL ""
@@ -106,7 +108,8 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
     # A target of the parent project can't be linked to by the check, which is a
     # project of its own: its include directories (those of its build) and
     # definitions are given instead. Where they hold other generator
-    # expressions, the parent's EVE is taken unchecked.
+    # expressions, which the check can't evaluate, EVE isn't the default backend
+    # (HPX_WITH_DATAPAR_BACKEND=EVE takes the parent's EVE as given).
     get_target_property(
       _hpx_eve_includes ${_hpx_eve_target} INTERFACE_INCLUDE_DIRECTORIES
     )
@@ -128,8 +131,13 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
     list(REMOVE_ITEM _hpx_eve_includes "")
     if("${_hpx_eve_includes};${_hpx_eve_definitions}" MATCHES "\\$<")
       hpx_info(
-        "The parent project's eve::eve uses generator expressions the EVE check can't evaluate, it is taken as the datapar backend unchecked"
+        "The parent project's eve::eve uses generator expressions the EVE check can't evaluate, the data-parallel algorithms are built without a backend (HPX_WITH_DATAPAR_BACKEND=NONE). Set HPX_WITH_DATAPAR_BACKEND=EVE to use that EVE anyway."
       )
+      set(HPX_WITH_DATAPAR_BACKEND
+          "NONE"
+          CACHE STRING "${_hpx_datapar_backend_doc}" FORCE
+      )
+      set(_hpx_eve_default_supported OFF)
     else()
       list(TRANSFORM _hpx_eve_definitions PREPEND "-D")
       hpx_check_eve_supported(
