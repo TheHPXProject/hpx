@@ -11,7 +11,21 @@
 parcelport_tcp
 ==============
 
-TODO: High-level description of the module.
+The default parcelport. It sends parcels over TCP/IP using Asio (see
+:ref:`modules_asio`) and is built when |hpx| is built with networking and
+``HPX_WITH_PARCELPORT_TCP=ON``, which is the default. Each locality listens on
+the address and port given by ``hpx.parcel.address`` and ``hpx.parcel.port``
+(or ``--hpx:hpx``). A locality opens connections to the others as it needs
+them and keeps them in a cache, limited by
+``hpx.parcel.tcp.max_connections`` and
+``hpx.parcel.tcp.max_connections_per_locality``. The sockets are served by the
+parcelport's own thread pool, ``parcel-pool-tcp``.
+
+The TCP parcelport has priority 1, lower than the MPI (100), LCI and LCW (50)
+parcelports, so if one of those is enabled as well, parcels go through that
+one. TCP is still the default bootstrap parcelport (``hpx.parcel.bootstrap``).
+Its settings are described in
+:ref:`the hpx.parcel.tcp section <ini_hpx_parcel_tcp>`.
 
 See the :ref:`API reference <modules_parcelport_tcp_api>` of this module for more
 details.

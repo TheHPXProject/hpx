@@ -11,7 +11,21 @@
 parcelport_lcw
 ==============
 
-TODO: High-level description of the module.
+A parcelport based on the Lightweight Communication Wrapper (LCW), a thin layer
+that provides active messages, sends and receives, completion queues and
+devices on top of MPI (with or without the MPICH VCI and continuation
+extensions) or LCI. It is built with ``HPX_WITH_PARCELPORT_LCW=ON``, and LCW
+itself is set up by :ref:`modules_lcw_base`. The parcelport works like the
+LCI parcelport (:ref:`modules_parcelport_lci`) and is selected the same way:
+the launcher has to set one of the environment variables listed in
+``hpx.parcel.lcw.env``, and no other enabled parcelport may have a higher
+priority (LCW has 50, MPI 100).
+
+Its settings are in the ``hpx.parcel.lcw`` section, for instance
+``progress_type``, ``ndevices`` and ``backlog_queue``. The backlog queue (off
+by default) keeps the messages to a destination that LCW can't take right
+away, and sends them in order later. See :ref:`using_the_lcw_parcelport` for
+how to build and run it.
 
 See the :ref:`API reference <modules_parcelport_lcw_api>` of this module for more
 details.
