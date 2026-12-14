@@ -1,5 +1,6 @@
 //  Copyright (c) 2007-2024 Hartmut Kaiser
 //  Copyright (c) 2026 Anshuman Agrawal
+//  Copyright (c) 2026 Shikha Bhadoria
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -14,7 +15,9 @@
 #include <hpx/modules/tracing.hpp>
 #include <hpx/threading_base/create_thread.hpp>
 #include <hpx/threading_base/detail/get_default_timer_service.hpp>
+#include <hpx/threading_base/set_thread_state.hpp>
 #include <hpx/threading_base/set_thread_state_timed.hpp>
+#include <hpx/threading_base/thread_data.hpp>
 #include <hpx/threading_base/threading_base_fwd.hpp>
 #ifdef HPX_HAVE_MODULE_LIKWID
 #include <hpx/modules/likwid.hpp>
@@ -51,6 +54,16 @@ namespace hpx::threads::detail {
     {
         std::atomic<bool> triggered{false};
         std::atomic<wake_state> wake{wake_state::unclaimed};
+    };
+
+    // Tag of the suspension a timer is tied to. Creating the at_timer thread
+    // can yield the caller (elasticity: select_active_pu / yield_while),
+    // which advances the caller's tag. The tag is therefore published after
+    // create_thread returns, as the then-current tag plus one (#8217).
+    struct suspension_tag_state
+    {
+        std::atomic<std::int64_t> tag{no_suspension_tag};
+        std::atomic<bool> published{false};
     };
 
     ///////////////////////////////////////////////////////////////////////////
@@ -96,7 +109,8 @@ namespace hpx::threads::detail {
         std::chrono::steady_clock::time_point const& abs_time,
         thread_id_ref_type const& thrd, thread_schedule_state newstate,
         thread_restart_state newstate_ex, thread_priority priority,
-        std::atomic<bool>* started, bool retry_on_active)
+        std::atomic<bool>* started, bool retry_on_active,
+        std::shared_ptr<suspension_tag_state> const& suspension_tag)
     {
         if (HPX_UNLIKELY(!thrd))
         {
@@ -217,6 +231,26 @@ namespace hpx::threads::detail {
             // wake_timer is pending by now, so the cancel handler is a no-op
             t.cancel();
         }
+        else if (suspension_tag)
+        {
+            // The target may have been woken by someone else (and then
+            // aborted this timer) after the timer fired: only wake it if it
+            // is still in the suspension this timer was set for, otherwise
+            // it would resume whatever it waits for by now.
+            //
+            // Wait until the caller has published the tag. Creating this
+            // thread may have yielded the caller, so the tag passed into
+            // set_thread_state_timed can be stale until then (#8217).
+            hpx::util::yield_while(
+                [&] {
+                    return !suspension_tag->published.load(
+                        std::memory_order_acquire);
+                },
+                "at_timer::suspension_tag");
+            set_suspended_thread_state(thrd.noref(),
+                suspension_tag->tag.load(std::memory_order_acquire), newstate,
+                newstate_ex, priority);
+        }
         else
         {
             detail::set_thread_state(
@@ -236,6 +270,19 @@ namespace hpx::threads::detail {
         thread_schedule_hint schedulehint, std::atomic<bool>* started,
         bool retry_on_active, error_code& ec)
     {
+        return set_thread_state_timed(scheduler, abs_time, thrd, newstate,
+            newstate_ex, priority, schedulehint, started, retry_on_active,
+            no_suspension_tag, ec);
+    }
+
+    thread_id_ref_type set_thread_state_timed(
+        policies::scheduler_base* scheduler,
+        hpx::chrono::steady_time_point const& abs_time,
+        thread_id_type const& thrd, thread_schedule_state newstate,
+        thread_restart_state newstate_ex, thread_priority priority,
+        thread_schedule_hint schedulehint, std::atomic<bool>* started,
+        bool retry_on_active, std::int64_t suspension_tag, error_code& ec)
+    {
         if (HPX_UNLIKELY(!thrd))
         {
             HPX_THROWS_IF(ec, hpx::error::null_thread_id,
@@ -244,17 +291,47 @@ namespace hpx::threads::detail {
             return invalid_thread_id;
         }
 
+        // only a timer that makes the thread pending can be tied to one of
+        // its suspensions
+        HPX_ASSERT(suspension_tag == no_suspension_tag ||
+            newstate == thread_schedule_state::pending ||
+            newstate == thread_schedule_state::pending_boost);
+
         // this creates a new thread that creates the timer and handles the
         // requested actions
+        std::shared_ptr<suspension_tag_state> tag_state;
+        if (suspension_tag != no_suspension_tag)
+        {
+            tag_state = std::make_shared<suspension_tag_state>();
+            tag_state->tag.store(suspension_tag, std::memory_order_relaxed);
+        }
+
         thread_init_data data(
             hpx::bind(&at_timer, scheduler, abs_time.value(),
                 thread_id_ref_type(thrd), newstate, newstate_ex, priority,
-                started, retry_on_active),
+                started, retry_on_active, tag_state),
             "at_timer (expire at)", priority, schedulehint,
             thread_stacksize::small_, thread_schedule_state::pending, true);
 
         thread_id_ref_type newid = invalid_thread_id;
         create_thread(scheduler, data, newid, ec);    //-V601
+
+        // Publish the tag after create_thread. With elasticity, scheduling
+        // the timer thread can yield this thread (select_active_pu), and
+        // each yield advances the tag. The upcoming suspend then uses the
+        // current tag plus one, not the value captured before create_thread
+        // (#8217).
+        if (tag_state)
+        {
+            if (get_self_ptr() != nullptr && get_self_id() == thrd)
+            {
+                tag_state->tag.store(
+                    get_thread_id_data(thrd)->get_state().tag() + 1,
+                    std::memory_order_release);
+            }
+            tag_state->published.store(true, std::memory_order_release);
+        }
+
         return newid;
     }
 }    // namespace hpx::threads::detail
