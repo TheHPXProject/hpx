@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -318,7 +319,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
     {
         std::cerr << "start and iterations have to be positive, and till "
                      "no smaller than start\n";
-        return hpx::local::finalize();
+        hpx::local::finalize();
+        return EXIT_FAILURE;
     }
 
     if (executor == "parallel")
