@@ -323,9 +323,34 @@ namespace hpx::parallel {
             static util::in_out_result<InIter1, FwdIter2> sequential(
                 ExPolicy&& policy, InIter1 first, Sent last, FwdIter2 dest)
             {
-                return hpx::parallel::util::uninit_move_n(
-                    HPX_FORWARD(ExPolicy, policy), first,
-                    hpx::parallel::detail::distance(first, last), dest);
+                if constexpr (!std::forward_iterator<InIter1>)
+                {
+                    FwdIter2 current = dest;
+                    std::size_t constructed = 0;
+                    try
+                    {
+                        while (first != last)
+                        {
+                            hpx::construct_at(std::addressof(*current),
+                                std::ranges::iter_move(first));
+                            ++constructed;
+                            ++current;
+                            ++first;
+                        }
+                        return {HPX_MOVE(first), HPX_MOVE(current)};
+                    }
+                    catch (...)
+                    {
+                        std::destroy_n(dest, constructed);
+                        throw;
+                    }
+                }
+                else
+                {
+                    return hpx::parallel::util::uninit_move_n(
+                        HPX_FORWARD(ExPolicy, policy), first,
+                        hpx::parallel::detail::distance(first, last), dest);
+                }
             }
 
             template <typename ExPolicy, typename Iter, typename Sent,
@@ -371,15 +396,17 @@ namespace hpx::parallel {
                         first, last, dest, last_d);
                     return {HPX_MOVE(result.in), HPX_MOVE(result.out)};
                 }
+                else
+                {
+                    std::size_t const dist1 =
+                        hpx::parallel::detail::distance(first, last);
+                    std::size_t const dist2 =
+                        hpx::parallel::detail::distance(dest, last_d);
+                    std::size_t dist = dist1 <= dist2 ? dist1 : dist2;
 
-                std::size_t const dist1 =
-                    hpx::parallel::detail::distance(first, last);
-                std::size_t const dist2 =
-                    hpx::parallel::detail::distance(dest, last_d);
-                std::size_t dist = dist1 <= dist2 ? dist1 : dist2;
-
-                return hpx::parallel::util::uninit_move_n(
-                    HPX_FORWARD(ExPolicy, policy), first, dist, dest);
+                    return hpx::parallel::util::uninit_move_n(
+                        HPX_FORWARD(ExPolicy, policy), first, dist, dest);
+                }
             }
 
             template <typename ExPolicy, typename Iter, typename Sent1,

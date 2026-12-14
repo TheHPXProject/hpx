@@ -10,6 +10,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
+#include <ios>
 #include <iterator>
 #include <memory>
 #include <sstream>
@@ -18,6 +19,46 @@
 #include "test_utils.hpp"
 
 namespace test {
+    template <typename Transfer>
+    void uninitialized_pair_single_pass(Transfer const& transfer)
+    {
+        using iterator = std::istream_iterator<int>;
+        struct value : count_instances
+        {
+            explicit value(int n)
+              : number(n)
+            {
+                if (n < 0)
+                    throw std::runtime_error("construction failed");
+            }
+            ~value() noexcept(false) {}
+            int number;
+        };
+
+        std::allocator<value> alloc;
+        auto* dest = alloc.allocate(3);
+        HPX_TEST(transfer(iterator{}, iterator{}, dest) == dest);
+        std::istringstream input("1 2 3");
+        auto* end = transfer(iterator(input), iterator{}, dest);
+        HPX_TEST(end == dest + 3);
+        for (auto* it = dest; it != end; ++it)
+            HPX_TEST_EQ(it->number, static_cast<int>(it - dest) + 1);
+        std::destroy(dest, end);
+
+        std::istringstream failure("1 -1 3");
+        HPX_TEST_THROW(
+            transfer(iterator(failure), iterator{}, dest), hpx::exception_list);
+        HPX_TEST_EQ(count_instances::instance_count.load(), std::size_t(0));
+
+        // Extraction fails while incrementing past the first constructed value.
+        std::istringstream broken("1 invalid");
+        broken.exceptions(std::ios::failbit);
+        HPX_TEST_THROW(
+            transfer(iterator(broken), iterator{}, dest), hpx::exception_list);
+        HPX_TEST_EQ(count_instances::instance_count.load(), std::size_t(0));
+        alloc.deallocate(dest, 3);
+    }
+
     template <typename Transfer>
     void uninitialized_bounded_single_pass(Transfer const& transfer)
     {
