@@ -155,6 +155,12 @@ namespace hpx::execution::experimental {
                 void* body = nullptr;
                 std::size_t size = 0;
 
+                // The annotation of the executor that runs the region, if it
+                // has one: the worker threads take it as their description
+                // while they run their shares (see worker_main), as the
+                // calling thread does, for debugging and tracing.
+                char const* annotation = nullptr;
+
                 // The slots of the shares (see slot): num_shares of them
                 // from first_slot on, wrapping around at num_slots (a region
                 // claimed by claim_range), or those in slots (claim_any).
@@ -311,7 +317,8 @@ namespace hpx::execution::experimental {
             // one of these slots runs another region (or the one this is
             // called from).
             void execute_region(region_function_type* f, void* body,
-                std::size_t size, std::size_t first, std::size_t count);
+                std::size_t size, std::size_t first, std::size_t count,
+                char const* annotation = nullptr);
             static constexpr std::size_t caller_first =
                 static_cast<std::size_t>(-1);
 
@@ -323,7 +330,8 @@ namespace hpx::execution::experimental {
             // place). Returns false, and does nothing, if fewer slots are
             // free, or if the worker threads have exited.
             bool try_execute_region(region_function_type* f, void* body,
-                std::size_t size, std::size_t first, std::size_t count);
+                std::size_t size, std::size_t first, std::size_t count,
+                char const* annotation = nullptr);
 
             // Run the share with the given index of a region, calling
             // body(first, last) for ranges of its indices.
@@ -646,6 +654,9 @@ namespace hpx::execution::experimental {
             void wait_for_workers(region& r) noexcept;
 
             void init_threads(char const* annotation);
+
+            // run a share of a region on a worker thread (see worker_main)
+            void run_annotated(region& r, std::size_t share) noexcept;
             void run_claimed_region(region& r);
         };
 
@@ -859,7 +870,7 @@ namespace hpx::execution::experimental {
                 // run the region through a parallel_executor otherwise.
                 if (auto const data = shared_instance(); data &&
                     data->try_execute_region(&call_region<Body>, &body, size,
-                        region_first_core(), region_num_cores()))
+                        region_first_core(), region_num_cores(), annotation()))
                 {
                     return;
                 }
@@ -875,8 +886,8 @@ namespace hpx::execution::experimental {
                     (d.num_threads_ == 0 ?
                             0 :
                             region_first_core() % d.num_threads_);
-                d.execute_region(
-                    &call_region<Body>, &body, size, first, region_num_cores());
+                d.execute_region(&call_region<Body>, &body, size, first,
+                    region_num_cores(), annotation());
             }
         }
 
