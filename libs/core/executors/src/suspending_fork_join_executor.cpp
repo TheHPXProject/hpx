@@ -1532,6 +1532,24 @@ namespace hpx::execution::experimental::detail {
         }
     }
 
+    // Run a share of a region on a worker thread. With an annotation the
+    // thread takes it as its description meanwhile, as the calling thread
+    // does (the executor's scoped_annotation), so that the elements of a
+    // region show the same name in debuggers and traces wherever they run.
+    void suspending_fork_join_shared_data::run_annotated(
+        region& r, std::size_t const share) noexcept
+    {
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+        if (r.annotation != nullptr)
+        {
+            hpx::scoped_annotation const annotate(r.annotation);
+            r.function(r.body, *this, r, share);
+            return;
+        }
+#endif
+        r.function(r.body, *this, r, share);
+    }
+
     void suspending_fork_join_shared_data::worker_main(
         std::size_t const slot) noexcept
     {
@@ -1637,14 +1655,14 @@ namespace hpx::execution::experimental::detail {
                     // Taking the items ends with all queues empty (see
                     // take_chunks), so the offers the children declined or
                     // didn't see yet can be revoked.
-                    r.function(r.body, *this, r, share);
+                    run_annotated(r, share);
                     HPX_ASSERT(r.drained.load(std::memory_order_acquire));
                     left_out = revoke_children(r, first);
                 }
             }
             if (!r.dynamic)
             {
-                r.function(r.body, *this, r, share);
+                run_annotated(r, share);
             }
             s.word.store(reserved_word, std::memory_order_release);
             seen = reserved_word;
@@ -1677,7 +1695,8 @@ namespace hpx::execution::experimental::detail {
 
     void suspending_fork_join_shared_data::execute_region(
         region_function_type* f, void* body, std::size_t const size,
-        std::size_t const first, std::size_t const count)
+        std::size_t const first, std::size_t const count,
+        char const* const annotation)
     {
         if (stopped_.load(std::memory_order_relaxed))
         {
@@ -1691,6 +1710,7 @@ namespace hpx::execution::experimental::detail {
         r.function = f;
         r.body = body;
         r.size = size;
+        r.annotation = annotation;
 
         std::size_t const n = region_shares(num_threads_, size, count);
 
@@ -1726,7 +1746,8 @@ namespace hpx::execution::experimental::detail {
 
     bool suspending_fork_join_shared_data::try_execute_region(
         region_function_type* f, void* body, std::size_t const size,
-        std::size_t const first, std::size_t const count)
+        std::size_t const first, std::size_t const count,
+        char const* const annotation)
     {
         if (stopped_.load(std::memory_order_relaxed))
         {
@@ -1743,6 +1764,7 @@ namespace hpx::execution::experimental::detail {
         r.function = f;
         r.body = body;
         r.size = size;
+        r.annotation = annotation;
         r.slots.reserve(n);
 
         // the slot of the calling thread first, then any free ones: from
