@@ -19,7 +19,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

@@ -16,6 +16,7 @@
 //
 // HPX_TUNE_EXECUTABLE and HPX_TUNE_TEST_DIRECTORY are set by CMake.
 
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
@@ -42,13 +43,14 @@ namespace {
     // run hpx_tune with the given arguments, return its exit code
     int run_tool(std::string const& arguments)
     {
-        std::string command = in_quotes(HPX_TUNE_EXECUTABLE) + ' ' + arguments;
+        std::string command = hpx::util::format(
+            "{} {}", in_quotes(HPX_TUNE_EXECUTABLE), arguments);
 #if defined(_WIN32)
         // cmd.exe drops the first and the last quote of a command that
         // starts with one
         command = in_quotes(command);
 #endif
-        std::cout << "running: " << command << std::endl;
+        hpx::util::format_to(std::cout, "running: {}\n", command) << std::flush;
         return std::system(command.c_str());
     }
 
@@ -64,10 +66,10 @@ namespace {
     double json_number(std::string const& text, std::string const& section,
         std::string const& name)
     {
-        std::size_t pos = text.find('"' + section + "\": ");
+        std::size_t pos = text.find(hpx::util::format(R"("{}": )", section));
         if (pos != std::string::npos)
         {
-            std::string const member = '"' + name + "\": ";
+            std::string const member = hpx::util::format(R"("{}": )", name);
             pos = text.find(member, pos);
             if (pos != std::string::npos)
             {
@@ -95,8 +97,9 @@ namespace {
     public:
         void add(std::string const& name, bool const passed)
         {
-            std::cout << (passed ? "step passed: " : "step FAILED: ") << name
-                      << std::endl;
+            hpx::util::format_to(
+                std::cout, "step {}: {}\n", passed ? "passed" : "FAILED", name)
+                << std::flush;
             HPX_TEST_MSG(passed, name);
             results_.emplace_back(name, passed);
         }
@@ -105,13 +108,14 @@ namespace {
         {
             auto const passed = std::count_if(results_.begin(), results_.end(),
                 [](auto const& result) { return result.second; });
-            std::cout << passed << " of " << results_.size() << " steps passed"
-                      << std::endl;
+            hpx::util::format_to(
+                std::cout, "{} of {} steps passed\n", passed, results_.size());
             for (auto const& [name, ok] : results_)
             {
                 if (!ok)
-                    std::cout << "  FAILED: " << name << std::endl;
+                    hpx::util::format_to(std::cout, "  FAILED: {}\n", name);
             }
+            std::cout << std::flush;
         }
 
     private:
@@ -197,10 +201,10 @@ int main()
     std::string const adaptive = directory + "/idle_e2e_adaptive.ini";
     std::string const adaptive_report = directory + "/idle_e2e_adaptive.json";
     steps.add("7: adaptive-spin, written",
-        run_tool("--idle --repeats 3 --idle-runs 2 --configuration "
-                 "local-priority-tuned-fifo:adaptive-spin --output " +
-            in_quotes(adaptive) + " --report " + in_quotes(adaptive_report)) ==
-            0);
+        run_tool(hpx::util::format(
+            "--idle --repeats 3 --idle-runs 2 --configuration "
+            "local-priority-tuned-fifo:adaptive-spin --output {} --report {}",
+            in_quotes(adaptive), in_quotes(adaptive_report))) == 0);
     std::string const adaptive_text = read_file(adaptive);
     steps.add("7: adaptive-spin, the row of the scheduler and tuner",
         adaptive_text.find(
@@ -281,8 +285,9 @@ int main()
     std::string const expected_tuner =
         env_tuner != nullptr && *env_tuner != '\0' ? env_tuner : "static";
     steps.add("10: the row of the runtime's default tuner",
-        default_text.find("[hpx.idle_tuning.local-priority-tuned-fifo." +
-            expected_tuner + "]") != std::string::npos &&
+        default_text.find(
+            hpx::util::format("[hpx.idle_tuning.local-priority-tuned-fifo.{}]",
+                expected_tuner)) != std::string::npos &&
             default_text.find("local-priority-tuned-fifo.none") ==
                 std::string::npos);
 

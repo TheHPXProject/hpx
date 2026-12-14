@@ -11,9 +11,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdlib>
 #include <iterator>
 #include <numeric>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -121,6 +123,79 @@ void test_bulk_sync()
     hpx::parallel::execution::bulk_sync_execute(
         no_sharing_exec, &bulk_test, v, tid, 42);
     HPX_TEST_LTE(count_inline.load(), 1);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// A synchronous bulk operation over one element, or on one core, runs on the
+// calling thread. It returns the same results and reports exceptions the
+// same way as one that runs on several cores.
+void test_bulk_sync_inline()
+{
+    hpx::execution::parallel_executor exec;
+    auto one_core_exec =
+        hpx::execution::experimental::with_processing_units_count(exec, 1);
+
+    std::vector<int> one(1, 7);
+    std::vector<int> many(1007);
+    std::iota(many.begin(), many.end(), 0);
+
+    auto twice = [](int const i, int const offset) { return 2 * i + offset; };
+
+    auto r1 = hpx::parallel::execution::bulk_sync_execute(exec, twice, one, 1);
+    HPX_TEST_EQ(r1.size(), std::size_t(1));
+    HPX_TEST_EQ(r1[0], 15);
+
+    auto r2 = hpx::parallel::execution::bulk_sync_execute(
+        one_core_exec, twice, many, 1);
+    HPX_TEST_EQ(r2.size(), many.size());
+    for (std::size_t i = 0; i != many.size(); ++i)
+    {
+        HPX_TEST_EQ(r2[i], 2 * many[i] + 1);
+    }
+
+    auto throws = [](int const i) {
+        if (i == 3)
+        {
+            throw std::runtime_error("test");
+        }
+    };
+    auto test_throws = [&](auto const& ex, std::vector<int> const& values) {
+        bool caught = false;
+        try
+        {
+            hpx::parallel::execution::bulk_sync_execute(ex, throws, values);
+        }
+        catch (hpx::exception_list const& e)
+        {
+            caught = true;
+            HPX_TEST_EQ(e.size(), std::size_t(1));
+        }
+        catch (...)
+        {
+            HPX_TEST_MSG(false, "an exception of another type");
+        }
+        HPX_TEST(caught);
+    };
+
+    test_throws(exec, std::vector<int>(1, 3));
+    test_throws(one_core_exec, many);
+
+    // the function and the arguments are copies, as for a task; the
+    // executors compute the result with the arguments as rvalues, so the
+    // function takes the copy through a forwarding reference
+    int count = 0;
+    auto increment = [calls = 0](int, auto&& value) mutable {
+        ++calls;
+        ++value;
+        return calls;
+    };
+    auto r3 = hpx::parallel::execution::bulk_sync_execute(
+        exec, increment, one, count);
+    HPX_TEST_EQ(r3[0], 1);
+    auto r4 = hpx::parallel::execution::bulk_sync_execute(
+        one_core_exec, increment, one, count);
+    HPX_TEST_EQ(r4[0], 1);
+    HPX_TEST_EQ(count, 0);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -258,6 +333,7 @@ int hpx_main()
     test_then();
 
     test_bulk_sync();
+    test_bulk_sync_inline();
     test_bulk_async();
     test_bulk_then();
 

@@ -48,19 +48,23 @@ namespace hpx::parallel::detail {
         };
 
     // Whether datapar_min_max_element_kernel can call Proj and F as it does:
-    // Proj through a const reference with packs of types V and S (single
+    // the projection it calls in place of Proj (datapar_kernel_projection_t)
+    // through a const reference with packs of types V and S (single
     // elements), F with their results.
     template <typename F, typename Proj, typename V, typename S>
     concept datapar_min_max_callables =
-        requires(Proj const& proj, V const& v, S const& s) {
+        requires(datapar_kernel_projection_t<Proj> const& proj, V const& v,
+            S const& s) {
             HPX_INVOKE(proj, v);
             HPX_INVOKE(proj, s);
         } &&
         datapar_min_max_comparator<F,
             std::decay_t<decltype(HPX_INVOKE(
-                std::declval<Proj const&>(), std::declval<V const&>()))>,
+                std::declval<datapar_kernel_projection_t<Proj> const&>(),
+                std::declval<V const&>()))>,
             std::decay_t<decltype(HPX_INVOKE(
-                std::declval<Proj const&>(), std::declval<S const&>()))>>;
+                std::declval<datapar_kernel_projection_t<Proj> const&>(),
+                std::declval<S const&>()))>>;
 
     ///////////////////////////////////////////////////////////////////////////
     // Whether min_element, max_element and minmax_element called with
@@ -546,7 +550,7 @@ namespace hpx::parallel::detail {
                 hpx::parallel::detail::distance(first, last));
             return datapar_min_max_element<
                 datapar_min_max_element_lanes_v<ExPolicy>>::smallest(first,
-                count, f, proj);
+                count, f, hpx::traits::identity_projection_for(proj));
         }
         else
         {
@@ -574,7 +578,7 @@ namespace hpx::parallel::detail {
         {
             return datapar_min_max_element<
                 datapar_min_max_element_lanes_v<ExPolicy>>::smallest(it, count,
-                f, proj);
+                f, hpx::traits::identity_projection_for(proj));
         }
         else
         {
@@ -603,7 +607,7 @@ namespace hpx::parallel::detail {
                 hpx::parallel::detail::distance(first, last));
             return datapar_min_max_element<
                 datapar_min_max_element_lanes_v<ExPolicy>>::largest(first,
-                count, f, proj);
+                count, f, hpx::traits::identity_projection_for(proj));
         }
         else
         {
@@ -631,7 +635,7 @@ namespace hpx::parallel::detail {
         {
             return datapar_min_max_element<
                 datapar_min_max_element_lanes_v<ExPolicy>>::largest(it, count,
-                f, proj);
+                f, hpx::traits::identity_projection_for(proj));
         }
         else
         {
@@ -662,7 +666,8 @@ namespace hpx::parallel::detail {
                 hpx::parallel::detail::distance(first, last));
             if (auto result =
                     datapar_min_max_element<datapar_min_max_element_lanes_v<
-                        ExPolicy>>::smallest_and_largest(first, count, f, proj))
+                        ExPolicy>>::smallest_and_largest(first, count, f,
+                        hpx::traits::identity_projection_for(proj)))
             {
                 return *result;
             }
@@ -693,7 +698,8 @@ namespace hpx::parallel::detail {
         {
             if (auto result =
                     datapar_min_max_element<datapar_min_max_element_lanes_v<
-                        ExPolicy>>::smallest_and_largest(it, count, f, proj))
+                        ExPolicy>>::smallest_and_largest(it, count, f,
+                        hpx::traits::identity_projection_for(proj)))
             {
                 return *result;
             }

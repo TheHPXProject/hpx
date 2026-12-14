@@ -15,9 +15,11 @@
 #include <hpx/execution/traits/detail/simd/vector_pack_simd.hpp>
 #include <hpx/execution/traits/vector_pack_alignment_size.hpp>
 
-#include <array>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
 #include <numeric>
+#endif
 
 namespace hpx::parallel::traits {
 

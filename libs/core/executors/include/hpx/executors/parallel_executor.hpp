@@ -28,13 +28,15 @@
 #include <hpx/executors/detail/index_queue_spawning.hpp>
 #include <hpx/executors/execution_policy_mappings.hpp>
 
-#include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <chrono>
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::execution::detail {
 
@@ -388,9 +390,16 @@ namespace hpx::execution {
 
         hpx::threads::mask_type pu_mask() const
         {
+            return pu_mask(static_cast<std::uint32_t>(
+                pool()->get_active_os_thread_count()));
+        }
+
+        // the mask for the given number of active worker threads of the
+        // pool, as read once by the caller
+        hpx::threads::mask_type pu_mask(
+            std::uint32_t const available_threads) const
+        {
             auto const num_threads = get_num_cores();
-            auto const available_threads = static_cast<std::uint32_t>(
-                pool()->get_active_os_thread_count());
             bool const needs_wraparound =
                 num_threads > available_threads || get_first_core() != 0;
 
@@ -420,6 +429,65 @@ namespace hpx::execution {
         threads::thread_pool_base* pool() const
         {
             return pool_ ? pool_ : threads::detail::get_self_or_default_pool();
+        }
+
+        // the costs of this executor (see query(get_chunking_costs_t)),
+        // cached for the executors of the pool with the same processing
+        // units until the values they come from change
+        [[nodiscard]] experimental::chunking_costs cached_chunking_costs()
+            const noexcept
+        {
+            namespace detail = experimental::detail;
+            try
+            {
+                std::size_t const num_cores = get_num_cores();
+
+                // the composition of the pool only if values for one are
+                // configured: then the costs depend on the processing units
+                // (which wrap around the active worker threads), else on the
+                // number of cores only
+                bool const compositions = detail::has_executor_compositions();
+
+                // outside the runtime there is no pool to cache them for
+                threads::thread_pool_base const* p = nullptr;
+                try
+                {
+                    p = pool();
+                }
+                catch (...)
+                {
+                    return compositions ? detail::get_executor_chunking_costs(
+                                              "parallel", pu_mask()) :
+                                          detail::get_executor_chunking_costs(
+                                              "parallel", num_cores);
+                }
+
+                // the active worker threads read once, for the key and the
+                // mask alike, so that the costs cached under a key are those
+                // of its processing units
+                std::size_t const available =
+                    compositions ? p->get_active_os_thread_count() : 0;
+                auto const compute = [&]() -> detail::chunking_costs_lookup {
+                    if (compositions)
+                    {
+                        return detail::lookup_executor_chunking_costs(
+                            "parallel",
+                            pu_mask(static_cast<std::uint32_t>(available)));
+                    }
+                    return {detail::get_executor_chunking_costs(
+                                "parallel", num_cores),
+                        true};
+                };
+
+                return detail::get_pool_chunking_costs(p->get_pool_index(),
+                    num_cores, compositions, get_first_core(), available,
+                    compute);
+            }
+            catch (...)
+            {
+                // the runtime isn't running
+                return detail::get_default_chunking_costs();
+            }
         }
 
     public:
@@ -578,21 +646,7 @@ namespace hpx::execution {
         [[nodiscard]] experimental::chunking_costs query(
             experimental::get_chunking_costs_t) const noexcept
         {
-            try
-            {
-                // the composition of the pool only if values for one are
-                // configured: the mask is built on every call
-                return experimental::detail::has_executor_compositions() ?
-                    experimental::detail::get_executor_chunking_costs(
-                        "parallel", this->pu_mask()) :
-                    experimental::detail::get_executor_chunking_costs(
-                        "parallel", this->get_num_cores());
-            }
-            catch (...)
-            {
-                // the runtime isn't running
-                return experimental::detail::get_default_chunking_costs();
-            }
+            return this->cached_chunking_costs();
         }
 
         [[nodiscard]] auto query(
@@ -726,6 +780,55 @@ namespace hpx::execution {
                 desc, this->pool(), this->get_first_core(),
                 this->get_num_cores(), this->policy_, HPX_FORWARD(F, f), shape,
                 this->pu_mask(), HPX_FORWARD(Ts, ts)...);
+        }
+
+        // Run f(job, ts...) for the jobs of a static job graph, a job after
+        // the jobs of the nodes it waits for (see
+        // hpx::parallel::execution::bulk_sync_execute_dependent).
+        template <typename F,
+            hpx::execution::experimental::static_job_graph Graph,
+            typename... Ts>
+        void bulk_sync_execute_dependent(
+            F&& f, Graph const& graph, Ts&&... ts) const
+        {
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+            hpx::threads::thread_description desc(f, this->annotation_);
+#else
+            hpx::threads::thread_description desc(f);
+#endif
+
+            HPX_ASSERT(!hpx::threads::do_not_combine_tasks(
+                this->policy().get_hint().sharing_mode()));
+
+            parallel::execution::detail::
+                index_queue_bulk_sync_execute_dependent(desc, this->pool(),
+                    this->get_first_core(), this->get_num_cores(),
+                    this->policy_, HPX_FORWARD(F, f), graph, this->pu_mask(),
+                    HPX_FORWARD(Ts, ts)...);
+        }
+
+        // The asynchronous form: the graph has to outlive the returned
+        // future.
+        template <typename F,
+            hpx::execution::experimental::static_job_graph Graph,
+            typename... Ts>
+        hpx::future<void> bulk_async_execute_dependent(
+            F&& f, Graph const& graph, Ts&&... ts) const
+        {
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+            hpx::threads::thread_description desc(f, this->annotation_);
+#else
+            hpx::threads::thread_description desc(f);
+#endif
+
+            HPX_ASSERT(!hpx::threads::do_not_combine_tasks(
+                this->policy().get_hint().sharing_mode()));
+
+            return parallel::execution::detail::
+                index_queue_bulk_async_execute_dependent(desc, this->pool(),
+                    this->get_first_core(), this->get_num_cores(),
+                    this->policy_, HPX_FORWARD(F, f), graph, this->pu_mask(),
+                    HPX_FORWARD(Ts, ts)...);
         }
 
         decltype(auto) to_non_par() const
@@ -949,21 +1052,7 @@ namespace hpx::execution {
         [[nodiscard]] experimental::chunking_costs query(
             experimental::get_chunking_costs_t) const noexcept
         {
-            try
-            {
-                // the composition of the pool only if values for one are
-                // configured: the mask is built on every call
-                return experimental::detail::has_executor_compositions() ?
-                    experimental::detail::get_executor_chunking_costs(
-                        "parallel", this->pu_mask()) :
-                    experimental::detail::get_executor_chunking_costs(
-                        "parallel", this->get_num_cores());
-            }
-            catch (...)
-            {
-                // the runtime isn't running
-                return experimental::detail::get_default_chunking_costs();
-            }
+            return this->cached_chunking_costs();
         }
 
         [[nodiscard]] auto query(

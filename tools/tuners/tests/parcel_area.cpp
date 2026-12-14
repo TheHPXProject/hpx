@@ -20,6 +20,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
@@ -39,17 +40,24 @@ namespace {
     std::string const report_file =
         std::string(HPX_TUNE_TEST_DIRECTORY) + "/hpx_tune_parcel.json";
 
+    // the text in double quotes, an argument of a command line (not
+    // quoted, which std::quoted would take by argument-dependent lookup)
+    std::string quote_text(std::string const& text)
+    {
+        return '"' + text + '"';
+    }
+
     // run hpx_tune with the given arguments, return its exit code
     int run_tool(std::string const& arguments)
     {
-        std::string command =
-            "\"" + std::string(HPX_TUNE_EXECUTABLE) + "\" " + arguments;
+        std::string command = hpx::util::format(
+            "{} {}", quote_text(HPX_TUNE_EXECUTABLE), arguments);
 #if defined(_WIN32)
         // cmd.exe drops the first and the last quote of a command that
         // starts with one
-        command = "\"" + command + "\"";
+        command = quote_text(command);
 #endif
-        std::cout << "running: " << command << std::endl;
+        hpx::util::format_to(std::cout, "running: {}\n", command) << std::flush;
         return std::system(command.c_str());
     }
 
@@ -69,10 +77,10 @@ namespace {
     // hpx_tune --check=<file> for the parcel area alone, TCP on this node
     int check_file(std::string const& file, std::string const& report)
     {
-        return run_tool("--check=\"" + file +
-            "\" --parcel --placement same-node --parcel-configurations tcp "
-            "--child-threads 2 --report \"" +
-            report + "\"");
+        return run_tool(hpx::util::format(
+            "--check={} --parcel --placement same-node "
+            "--parcel-configurations tcp --child-threads 2 --report {}",
+            quote_text(file), quote_text(report)));
     }
 
     bool contains(std::string const& text, std::string const& what)
@@ -101,17 +109,18 @@ int main(int argc, char* argv[])
             std::string(HPX_TUNE_TEST_DIRECTORY) + "/hpx_tune_parcel_bad.ini";
         std::remove(bad_file.c_str());
         HPX_TEST_NEQ(
-            run_tool("--parcel --sizes bogus --output \"" + bad_file + "\""),
+            run_tool("--parcel --sizes bogus --output " + quote_text(bad_file)),
             0);
         HPX_TEST(!std::ifstream(bad_file).good());
     }
 
     // the TCP parcelport on this node, without and (where it is built) with
     // the UCX device conduit; hpxrun.py starts the two localities itself
-    HPX_TEST_EQ(run_tool("--parcel --placement same-node "
-                         "--parcel-configurations tcp --sizes 8K:64K "
-                         "--rounds 3 --passes 2 --child-threads 2 --output \"" +
-                    parcel_file + "\" --report \"" + report_file + "\""),
+    HPX_TEST_EQ(
+        run_tool("--parcel --placement same-node "
+                 "--parcel-configurations tcp --sizes 8K:64K "
+                 "--rounds 3 --passes 2 --child-threads 2 --output " +
+            quote_text(parcel_file) + " --report " + quote_text(report_file)),
         0);
 
     std::string const text = read_file(parcel_file);
@@ -149,16 +158,16 @@ int main(int argc, char* argv[])
     // the JSON report: two passes, the placement, the configuration without
     // the conduit
     std::string const report = read_file(report_file);
-    HPX_TEST(contains(report, "\"areas\": {\"parcel\": {"));
-    HPX_TEST(contains(report, "\"fingerprint\": {"));
-    HPX_TEST(contains(report, "\"passes\": 2"));
-    HPX_TEST(contains(report, "\"placement\": \"same-domain\"") ||
-        contains(report, "\"placement\": \"cross-domain\"") ||
-        contains(report, "\"placement\": \"same-node\""));
+    HPX_TEST(contains(report, R"("areas": {"parcel": {)"));
+    HPX_TEST(contains(report, R"("fingerprint": {)"));
+    HPX_TEST(contains(report, R"("passes": 2)"));
+    HPX_TEST(contains(report, R"("placement": "same-domain")") ||
+        contains(report, R"("placement": "cross-domain")") ||
+        contains(report, R"("placement": "same-node")"));
     // the rules for the same node, combined over its layouts
-    HPX_TEST(contains(report, "\"class\": \"same_node\""));
-    HPX_TEST(contains(report, "\"conduit\": \"none\""));
-    HPX_TEST(contains(report, "\"combined\": ["));
+    HPX_TEST(contains(report, R"("class": "same_node")"));
+    HPX_TEST(contains(report, R"("conduit": "none")"));
+    HPX_TEST(contains(report, R"("combined": [)"));
 
     // the file through the runtime
     std::string const config = "--hpx:config=" + parcel_file;
@@ -176,9 +185,9 @@ int main(int argc, char* argv[])
     HPX_TEST_EQ(check_file(parcel_file, check_report), 0);
     {
         std::string const report = read_file(check_report);
-        HPX_TEST(contains(report, "\"parcel\": {"));
-        HPX_TEST(contains(report, "\"holds\": true"));
-        HPX_TEST(!contains(report, "\"holds\": false"));
+        HPX_TEST(contains(report, R"("parcel": {)"));
+        HPX_TEST(contains(report, R"("holds": true)"));
+        HPX_TEST(!contains(report, R"("holds": false)"));
     }
 
     // values the tool may not write here: host chunks off for TCP, a
@@ -207,7 +216,7 @@ int main(int argc, char* argv[])
         "[hpx.parcel]\ndevice_conduit = none\n"
         "[hpx.parcel.tcp]\nconduit_host_chunks = 1\n");
     HPX_TEST_NEQ(check_file(no_conduit, check_report), 0);
-    HPX_TEST(contains(read_file(check_report), "\"holds\": false"));
+    HPX_TEST(contains(read_file(check_report), R"("holds": false)"));
 
     return hpx::util::report_errors();
 }

@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2024 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -14,6 +14,7 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <iterator>
@@ -91,6 +92,82 @@ void then_bulk_test_void(int, hpx::shared_future<void> f, hpx::thread::id tid,
 
     HPX_TEST_EQ(tid, hpx::this_thread::get_id());
     HPX_TEST_EQ(passed_through, 42);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+using hpx::execution::experimental::dependency_graph;
+using job_type = dependency_graph::size_type;
+
+// three nodes of 2, 3 and 2 jobs; the second depends on the first, the third
+// on both
+dependency_graph make_graph()
+{
+    dependency_graph g;
+    g.add_node(2, {});
+    g.add_node(3, {0});
+    g.add_node(2, {0, 1});
+    g.finish();
+    return g;
+}
+
+dependency_graph const* current_graph = nullptr;
+std::array<std::atomic<int>, 7> job_runs;
+std::atomic<bool> job_order_broken(false);
+
+void reset_jobs(dependency_graph const& g)
+{
+    HPX_TEST_EQ(g.jobs(), job_runs.size());
+    current_graph = &g;
+    for (auto& runs : job_runs)
+    {
+        runs.store(0);
+    }
+    job_order_broken.store(false);
+}
+
+// a job runs once, after all jobs of the nodes its node depends on
+void run_job(job_type job)
+{
+    dependency_graph const& g = *current_graph;
+    for (job_type const p : g.predecessors(g.node_of(job)))
+    {
+        for (job_type j = g.first_job(p); j != g.last_job(p); ++j)
+        {
+            if (job_runs[j].load(std::memory_order_acquire) == 0)
+            {
+                job_order_broken.store(true);
+            }
+        }
+    }
+    job_runs[job].fetch_add(1, std::memory_order_release);
+}
+
+void check_jobs()
+{
+    HPX_TEST(!job_order_broken.load());
+    for (auto const& runs : job_runs)
+    {
+        HPX_TEST_EQ(runs.load(), 1);
+    }
+}
+
+// runs the jobs of a graph level by level
+template <typename Run, typename Graph>
+void run_levels(Run&& run, Graph const& graph)
+{
+    hpx::execution::experimental::level_order<Graph> const order(graph);
+    for (std::uint32_t level = 0; level != order.levels(); ++level)
+    {
+        run(order.jobs_of_level(level));
+    }
+}
+
+void sync_dependent_test(
+    job_type job, hpx::thread::id const& tid, int passed_through)    //-V813
+{
+    HPX_TEST_EQ(tid, hpx::this_thread::get_id());
+    HPX_TEST_EQ(passed_through, 42);
+    run_job(job);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -211,12 +288,55 @@ void test_bulk_then(Executor& exec)
         .get();
 }
 
+template <typename Executor>
+void test_bulk_sync_dependent(Executor& exec)
+{
+    hpx::thread::id tid = hpx::this_thread::get_id();
+    dependency_graph const g = make_graph();
+
+    using hpx::placeholders::_1;
+    using hpx::placeholders::_2;
+
+    reset_jobs(g);
+    hpx::parallel::execution::bulk_sync_execute_dependent(
+        exec, hpx::bind(&sync_dependent_test, _1, tid, _2), g, 42);
+    check_jobs();
+
+    reset_jobs(g);
+    hpx::parallel::execution::bulk_sync_execute_dependent(
+        exec, &sync_dependent_test, g, tid, 42);
+    check_jobs();
+}
+
+template <typename Executor>
+void test_bulk_async_dependent(Executor& exec)
+{
+    hpx::thread::id tid = hpx::this_thread::get_id();
+    dependency_graph const g = make_graph();
+
+    using hpx::placeholders::_1;
+    using hpx::placeholders::_2;
+
+    reset_jobs(g);
+    hpx::parallel::execution::bulk_async_execute_dependent(
+        exec, hpx::bind(&sync_dependent_test, _1, tid, _2), g, 42)
+        .get();
+    check_jobs();
+
+    reset_jobs(g);
+    hpx::parallel::execution::bulk_async_execute_dependent(
+        exec, &sync_dependent_test, g, tid, 42)
+        .get();
+    check_jobs();
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 std::atomic<std::size_t> count_sync(0);
 std::atomic<std::size_t> count_bulk_sync(0);
+std::atomic<std::size_t> count_bulk_sync_dependent(0);
 
 template <typename Executor>
-void test_executor(std::array<std::size_t, 2> expected)
+void test_executor(std::array<std::size_t, 3> expected)
 {
     using execution_category =
         hpx::traits::executor_execution_category_t<Executor>;
@@ -226,6 +346,7 @@ void test_executor(std::array<std::size_t, 2> expected)
 
     count_sync.store(0);
     count_bulk_sync.store(0);
+    count_bulk_sync_dependent.store(0);
 
     Executor exec;
 
@@ -236,9 +357,12 @@ void test_executor(std::array<std::size_t, 2> expected)
     test_bulk_sync(exec);
     test_bulk_async(exec);
     test_bulk_then(exec);
+    test_bulk_sync_dependent(exec);
+    test_bulk_async_dependent(exec);
 
     HPX_TEST_EQ(expected[0], count_sync.load());
     HPX_TEST_EQ(expected[1], count_bulk_sync.load());
+    HPX_TEST_EQ(expected[2], count_bulk_sync_dependent.load());
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -307,11 +431,38 @@ namespace hpx::execution::experimental {
     };
 }    // namespace hpx::execution::experimental
 
+struct test_sync_executor3 : test_sync_executor1
+{
+    using execution_category = hpx::execution::sequenced_execution_tag;
+
+    template <typename F, typename Graph, typename... Ts>
+    void bulk_sync_execute_dependent(
+        F&& f, Graph const& graph, Ts&&... ts) const
+    {
+        ++count_bulk_sync_dependent;
+        run_levels(
+            [&](auto const& jobs) {
+                for (auto const job : jobs)
+                {
+                    hpx::invoke(f, job, ts...);
+                }
+            },
+            graph);
+    }
+};
+
+template <>
+struct hpx::execution::experimental::is_one_way_executor<test_sync_executor3>
+  : std::true_type
+{
+};
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
-    test_executor<test_sync_executor1>({{1078, 0}});
-    test_executor<test_sync_executor2>({{436, 6}});
+    test_executor<test_sync_executor1>({{1108, 0, 0}});
+    test_executor<test_sync_executor2>({{438, 18, 0}});
+    test_executor<test_sync_executor3>({{1080, 0, 4}});
 
     return hpx::local::finalize();
 }
