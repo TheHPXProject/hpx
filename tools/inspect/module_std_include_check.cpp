@@ -55,6 +55,7 @@ namespace {
         "compute_local",
         "concepts",
         "concurrency",
+        "config",
         "contracts",
         "coroutines",
         "datastructures",
