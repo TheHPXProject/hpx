@@ -2167,7 +2167,7 @@ namespace hpx::threads::detail {
         std::unique_lock<typename Scheduler::pu_mutex_type> l(
             sched_->Scheduler::get_pu_mutex(virt_core), std::defer_lock);
 
-        util::yield_while_lock([&l]() { return !l.try_lock(); },
+        util::yield_while([&l]() { return !l.try_lock(); },
             "scheduled_thread_pool::suspend_processing_unit_direct");
 
         if (threads_.size() <= virt_core || !threads_[virt_core].joinable())
@@ -2207,7 +2207,7 @@ namespace hpx::threads::detail {
         // deadlocks when multiple HPX threads try to resume or suspend pus.
         std::unique_lock<typename Scheduler::pu_mutex_type> l(
             sched_->Scheduler::get_pu_mutex(virt_core), std::defer_lock);
-        util::yield_while_lock([&l]() { return !l.try_lock(); },
+        util::yield_while([&l]() { return !l.try_lock(); },
             "scheduled_thread_pool::resume_processing_unit_direct");
 
         if (threads_.size() <= virt_core || !threads_[virt_core].joinable())

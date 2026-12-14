@@ -11,10 +11,6 @@
 #if defined(DOXYGEN)
 /// Marks a function to be forced inline.
 #define HPX_FORCEINLINE
-/// Marks a function to be forced inline, in Debug builds as well (where
-/// HPX_FORCEINLINE only marks it inline): for functions whose inlining a
-/// build needs, not only performance.
-#define HPX_ALWAYS_INLINE
 #else
 
 // clang-format off
@@ -29,20 +25,6 @@
 #       define HPX_FORCEINLINE inline __attribute__ ((__always_inline__))
 #   else
 #       define HPX_FORCEINLINE inline
-#   endif
-#endif
-
-#if !defined(HPX_ALWAYS_INLINE)
-#   if defined(__forceinline__)
-        // CUDA and HIP
-#       define HPX_ALWAYS_INLINE __forceinline__
-#   elif defined(HPX_MSVC)
-#       define HPX_ALWAYS_INLINE __forceinline
-#   elif defined(__GNUC__)
-        // gcc, clang and the compilers based on them
-#       define HPX_ALWAYS_INLINE inline __attribute__ ((__always_inline__))
-#   else
-#       define HPX_ALWAYS_INLINE inline
 #   endif
 #endif
 // clang-format on
