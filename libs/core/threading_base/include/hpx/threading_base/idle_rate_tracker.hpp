@@ -8,6 +8,8 @@
 
 #include <hpx/config.hpp>
 
+#if defined(HPX_HAVE_THREAD_IDLE_RATES)
+
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
@@ -89,3 +91,5 @@ namespace hpx::threads {
 }    // namespace hpx::threads
 
 #include <hpx/config/warnings_suffix.hpp>
+
+#endif
