@@ -6,11 +6,8 @@
 
 #pragma once
 
-#include <hpx/config/defines.hpp>
-
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <bit>
-#endif
+// hpx/config.hpp is included in the global module fragment before import std;
+#include <bit>    // hpxinspect:nostdincludeguard
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \cond NODETAIL
