@@ -9,6 +9,7 @@
 #include <hpx/config.hpp>
 #include <hpx/actions_base/plain_action.hpp>
 
+#include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <type_traits>

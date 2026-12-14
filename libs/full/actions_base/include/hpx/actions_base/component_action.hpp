@@ -20,6 +20,7 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
+#include <cstddef>
 #include <cstdlib>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
