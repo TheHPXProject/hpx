@@ -106,35 +106,6 @@ namespace hpx::threads::policies {
     namespace detail {
 
         ////////////////////////////////////////////////////////////////////////
-        HPX_CXX_CORE_EXPORT template <typename IsWorkerActive>
-        std::size_t select_numa_worker(
-            std::vector<std::size_t> const& domain_workers, std::size_t start,
-            IsWorkerActive&&
-                is_active) noexcept(std::is_nothrow_invocable_r_v<bool,
-            IsWorkerActive&, std::size_t>)
-        {
-            std::size_t const num_workers = domain_workers.size();
-            for (std::size_t i = 0; i != num_workers; ++i)
-            {
-                std::size_t const worker =
-                    domain_workers[(start + i) % num_workers];
-                if (is_active(worker))
-                {
-                    return worker;
-                }
-            }
-            return static_cast<std::size_t>(-1);
-        }
-
-        HPX_CXX_CORE_EXPORT inline std::size_t select_numa_worker(
-            std::vector<std::size_t> const& domain_workers,
-            std::size_t start) noexcept
-        {
-            return select_numa_worker(domain_workers, start,
-                [](std::size_t) noexcept { return true; });
-        }
-
-        ////////////////////////////////////////////////////////////////////////
         inline unsigned int random_seed() noexcept
         {
             std::random_device rd;
