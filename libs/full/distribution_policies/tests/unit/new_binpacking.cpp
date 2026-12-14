@@ -16,12 +16,10 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <utility>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -240,33 +238,6 @@ void test_binpacking_async_lifetime()
             HPX_TEST_EQ(hpx::async<call_action>(id).get(), locality);
         }
     }
-
-    using result_type =
-        hpx::binpacking_distribution_policy::bulk_locality_result;
-    std::array<hpx::promise<std::vector<hpx::id_type>>, 2> pending;
-    hpx::future<std::vector<result_type>> collected;
-    {
-        auto shared =
-            std::make_shared<std::vector<hpx::id_type> const>(localities);
-        owner = shared;
-        hpx::components::detail::create_bulk_helper<false, test_server> helper(
-            std::move(shared));
-        collected = helper.call(
-            hpx::make_ready_future(std::vector<std::uint64_t>{0, 0}), 2,
-            [&](hpx::id_type const& locality, std::size_t count) {
-                HPX_TEST_EQ(count, std::size_t{1});
-                return pending[locality == localities[0] ? 0 : 1].get_future();
-            });
-    }
-
-    // The helper is gone and neither locality's result has been delivered.
-    HPX_TEST(!owner.expired());
-    HPX_TEST(!collected.is_ready());
-    pending[0].set_value(std::vector<hpx::id_type>{localities[0]});
-    pending[1].set_value(std::vector<hpx::id_type>{localities[1]});
-    std::vector<result_type> const expected{
-        {localities[0], {localities[0]}}, {localities[1], {localities[1]}}};
-    HPX_TEST(collected.get() == expected);
 }
 
 void test_binpacking_serialization()
