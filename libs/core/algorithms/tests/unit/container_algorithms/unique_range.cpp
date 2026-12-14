@@ -347,6 +347,46 @@ void test_unique()
     test_unique<user_defined_type>();
 }
 
+void test_unique_const_value_projection()
+{
+    struct key
+    {
+        int value;
+    };
+
+    struct equal
+    {
+        bool operator()(key const& lhs, key const& rhs) const
+        {
+            return lhs.value == rhs.value;
+        }
+
+        bool operator()(key const&, key&) const = delete;
+    };
+
+    int values[] = {1, 1, 2, 2, 3};
+    int const expected[] = {1, 2, 3};
+    int output[5] = {};
+    std::size_t calls = 0;
+    auto project = [&calls](int value) -> key const {
+        ++calls;
+        return key{value};
+    };
+
+    auto copied =
+        hpx::ranges::unique_copy(values, values + 5, output, equal{}, project);
+    HPX_TEST(copied.in == values + 5);
+    HPX_TEST(copied.out == output + 3);
+    HPX_TEST(std::equal(output, copied.out, expected, expected + 3));
+    HPX_TEST_EQ(calls, std::size_t(5));
+
+    calls = 0;
+    auto tail = hpx::ranges::unique(values, values + 5, equal{}, project);
+    HPX_TEST(tail.begin() == values + 3);
+    HPX_TEST(std::equal(values, tail.begin(), expected, expected + 3));
+    HPX_TEST_EQ(calls, std::size_t(5));
+}
+
 void test_unique_uncached_projections()
 {
     int values[] = {1, 1, 2};
@@ -417,6 +457,7 @@ void test_unique_projection_count()
 
 int hpx_main(hpx::program_options::variables_map& vm)
 {
+    test_unique_const_value_projection();
     test_unique_uncached_projections();
     test_unique_projection_count();
 

@@ -59,7 +59,7 @@ namespace hpx::parallel::detail {
                 std::optional<key_type> key(HPX_INVOKE(proj, *base));
                 do
                 {
-                    auto current = HPX_INVOKE(proj, *first);
+                    key_type current = HPX_INVOKE(proj, *first);
                     if (!HPX_INVOKE(pred, *key, current))
                     {
                         // Assignment could write through a tuple of references.
