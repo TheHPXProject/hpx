@@ -909,6 +909,17 @@ namespace hpx::execution::experimental {
             return {};
         }
 
+        // The operations of this scheduler complete on the scheduler itself.
+        // Senders that complete on it, such as continues_on(sndr, sch), ask
+        // the scheduler for its completion scheduler; without this query
+        // they have none unless an environment is given (#8526).
+        [[nodiscard]] auto query(
+            get_completion_scheduler_t<set_value_t>) const noexcept
+            -> parallel_scheduler
+        {
+            return *this;
+        }
+
         // Access the backend (for connect and domain transform).
         std::shared_ptr<parallel_scheduler_backend> const& get_backend()
             const noexcept
