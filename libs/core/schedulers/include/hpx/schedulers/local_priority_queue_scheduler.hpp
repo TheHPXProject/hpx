@@ -1621,8 +1621,7 @@ namespace hpx::threads::policies {
             }
             else if (schedulehint.mode() == thread_schedule_hint_mode::numa)
             {
-                num_thread = detail::select_numa_domain_worker(
-                    numa_routing_, schedulehint.hint);
+                num_thread = select_active_numa_worker(schedulehint.hint);
                 allow_fallback = false;
             }
             else
@@ -1755,8 +1754,7 @@ namespace hpx::threads::policies {
             }
             else if (schedulehint.mode() == thread_schedule_hint_mode::numa)
             {
-                num_thread = detail::select_numa_domain_worker(
-                    numa_routing_, schedulehint.hint);
+                num_thread = select_active_numa_worker(schedulehint.hint);
                 allow_fallback = false;
             }
             else
@@ -2759,6 +2757,17 @@ namespace hpx::threads::policies {
             thread_queue_type* high_priority_queue_ = nullptr;
         };
         std::vector<worker_queues, util::page_allocator<worker_queues>> queues_;
+
+        std::size_t select_active_numa_worker(std::int16_t const hint)
+        {
+            return detail::select_numa_domain_worker(
+                numa_routing_, hint, [this](std::size_t worker) {
+                    return !has_scheduler_mode(
+                               scheduler_mode::enable_elasticity, worker) ||
+                        get_state(worker).load(std::memory_order_relaxed) <=
+                        hpx::state::suspended;
+                });
+        }
 
         // NUMA domain index for each worker thread, indexed by thread number.
         // Populated during on_start_thread(); used for NUMA-hint routing in

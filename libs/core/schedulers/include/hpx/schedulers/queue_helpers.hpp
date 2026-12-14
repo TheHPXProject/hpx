@@ -106,8 +106,11 @@ namespace hpx::threads::policies::detail {
         std::once_flag once;
     };
 
-    HPX_CXX_CORE_EXPORT inline std::size_t select_numa_domain_worker(
-        numa_domain_routing& routing, std::int16_t const hint) noexcept
+    HPX_CXX_CORE_EXPORT template <typename IsWorkerActive>
+    std::size_t select_numa_domain_worker(numa_domain_routing& routing,
+        std::int16_t const hint,
+        IsWorkerActive&& is_active) noexcept(std::is_nothrow_invocable_r_v<bool,
+        IsWorkerActive&, std::size_t>)
     {
         if (hint < 0 || routing.domain_workers.empty())
         {
@@ -122,10 +125,19 @@ namespace hpx::threads::policies::detail {
             return static_cast<std::size_t>(-1);
         }
 
-        std::size_t const idx = routing.counters[domain].data_.fetch_add(
-                                    1, std::memory_order_relaxed) %
+        std::size_t const start = routing.counters[domain].data_.fetch_add(
+                                      1, std::memory_order_relaxed) %
             workers.size();
-        return workers[idx];
+        std::size_t const worker = select_numa_worker(
+            workers, start, HPX_FORWARD(IsWorkerActive, is_active));
+        return worker != static_cast<std::size_t>(-1) ? worker : workers[start];
+    }
+
+    HPX_CXX_CORE_EXPORT inline std::size_t select_numa_domain_worker(
+        numa_domain_routing& routing, std::int16_t const hint) noexcept
+    {
+        return select_numa_domain_worker(
+            routing, hint, [](std::size_t) noexcept { return true; });
     }
 
     HPX_CXX_CORE_EXPORT template <typename LocalToGlobal>
