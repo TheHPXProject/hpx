@@ -7,7 +7,8 @@
 // The spinlock deadlock detection is for the waits of locks only: with a
 // small limit, the runtime still starts and stops, and the waits for an event
 // (yield_while(predicate, name), yield_while_count) wait as long as they need
-// to, while a wait of a lock that takes more rounds than the limit throws.
+// to, while a wait of a lock that takes more rounds than the limit throws,
+// also one that suspends (yield_while_lock).
 
 #include <hpx/config.hpp>
 #include <hpx/hpx_init.hpp>
@@ -97,6 +98,21 @@ namespace {
         {
             hpx::util::yield_while<true>(
                 [&] { return ++rounds < 1000; }, "test_lock_wait");
+        }
+        catch (hpx::exception const& e)
+        {
+            deadlock = e.get_error() == hpx::error::deadlock;
+        }
+        HPX_TEST(deadlock);
+        HPX_TEST(rounds < 1000);
+
+        // as does one that suspends after a few rounds of yielding
+        rounds = 0;
+        deadlock = false;
+        try
+        {
+            hpx::util::yield_while_lock(
+                [&] { return ++rounds < 1000; }, "test_suspending_lock_wait");
         }
         catch (hpx::exception const& e)
         {
