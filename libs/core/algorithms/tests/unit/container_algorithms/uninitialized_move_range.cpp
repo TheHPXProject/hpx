@@ -466,6 +466,7 @@ void uninitialized_move_bad_alloc_test()
 
 int hpx_main(hpx::program_options::variables_map& vm)
 {
+    test::uninitialized_pair_single_pass(hpx::uninitialized_move);
     test::uninitialized_bounded_single_pass(hpx::ranges::uninitialized_move);
 
     unsigned int seed = (unsigned int) std::time(nullptr);
