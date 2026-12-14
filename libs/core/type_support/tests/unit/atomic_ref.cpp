@@ -16,6 +16,7 @@
 #include <cstring>
 #include <limits>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 // aligned to its size, as a type for atomic_ref should be: with only its
@@ -202,8 +203,65 @@ void test_padding()
     HPX_TEST_EQ(other.a, 7);
     HPX_TEST_EQ(other.b, 8);
 }
+
+// a padded type without copy assignment: a failed compare-exchange still
+// gives expected the stored value
+struct padded_no_assignment
+{
+    char a;
+    std::int32_t b;
+
+    padded_no_assignment(char a_, std::int32_t b_)
+      : a(a_)
+      , b(b_)
+    {
+    }
+
+    padded_no_assignment(padded_no_assignment const&) = default;
+    padded_no_assignment& operator=(padded_no_assignment const&) = delete;
+};
+
+void test_padding_no_assignment()
+{
+    alignas(hpx::atomic_ref<padded_no_assignment>::required_alignment)
+        padded_no_assignment value{1, 2};
+    hpx::atomic_ref<padded_no_assignment> const ref(value);
+
+    padded_no_assignment expected{3, 4};
+    HPX_TEST(!ref.compare_exchange_strong(expected, {5, 6}));
+    HPX_TEST_EQ(expected.a, 1);
+    HPX_TEST_EQ(expected.b, 2);
+    HPX_TEST(ref.compare_exchange_strong(expected, {5, 6}));
+    HPX_TEST_EQ(value.a, 5);
+    HPX_TEST_EQ(value.b, 6);
+}
 #define HPX_ATOMIC_REF_TEST_PADDING
 #endif
+#endif
+
+#if !defined(HPX_HAVE_CXX20_ATOMIC_REF)
+// the referenced object may be const or volatile: the values are of the type
+// without the qualifiers
+void test_qualified()
+{
+    alignas(hpx::atomic_ref<int>::required_alignment) int const constant = 7;
+    hpx::atomic_ref<int const> const const_ref(constant);
+    static_assert(std::is_same_v<decltype(const_ref)::value_type, int>);
+    HPX_TEST_EQ(const_ref.load(), 7);
+    HPX_TEST_EQ(static_cast<int>(const_ref), 7);
+
+    alignas(hpx::atomic_ref<int>::required_alignment) int volatile value = 1;
+    hpx::atomic_ref<int volatile> const volatile_ref(value);
+    static_assert(std::is_same_v<decltype(volatile_ref)::value_type, int>);
+    HPX_TEST_EQ(volatile_ref.load(), 1);
+    volatile_ref.store(2);
+    HPX_TEST_EQ(volatile_ref.exchange(3), 2);
+    int expected = 3;
+    HPX_TEST(volatile_ref.compare_exchange_strong(expected, 4));
+    HPX_TEST_EQ(++volatile_ref, 5);
+    HPX_TEST_EQ(value, 5);
+}
+#define HPX_ATOMIC_REF_TEST_QUALIFIED
 #endif
 
 void test_struct()
@@ -268,6 +326,10 @@ int main()
     test_no_default_constructor();
 #if defined(HPX_ATOMIC_REF_TEST_PADDING)
     test_padding();
+    test_padding_no_assignment();
+#endif
+#if defined(HPX_ATOMIC_REF_TEST_QUALIFIED)
+    test_qualified();
 #endif
     test_concurrent();
 
