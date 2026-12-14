@@ -80,17 +80,17 @@ void test_unique_copy_on(Executor& exec)
             std::unique_copy(input.begin(), input.end(), expected.begin()),
             expected.end());
 
-        auto const check = [&](auto const& p, auto... pred) {
+        auto const run_and_compare = [&](auto const& p, auto... pred) {
             std::vector<int> output(n);
             auto const r = hpx::unique_copy(
                 p, input.begin(), input.end(), output.begin(), pred...);
             output.erase(r, output.end());
             HPX_TEST(output == expected);
         };
-        check(policy);
-        check(policy, lambda);
-        check(one_chunk);
-        check(one_chunk, lambda);
+        run_and_compare(policy);
+        run_and_compare(policy, lambda);
+        run_and_compare(one_chunk);
+        run_and_compare(one_chunk, lambda);
     }
 }
 
