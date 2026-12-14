@@ -223,6 +223,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/is_heap.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/adapt_placement_mode.hpp>
@@ -289,10 +290,15 @@ namespace hpx::parallel {
                 hpx::parallel::util::cancellation_token<std::size_t> tok(count);
 
                 // an iteration has the size of the comparison of an element
-                // with its parent
-                auto const size =
-                    task_size_of_iteration<task_size_argument_t<Iter, Proj>,
-                        task_size_argument_t<Iter, Proj>>(comp, first);
+                // with its parent, or that of the loop the parts run (see
+                // parts_iteration_factor)
+                auto const size = task_size_of_parts_iteration<void,
+                    iteration_factors::is_heap,
+                    parts_iteration_factor<
+                        sequential_is_heap_until_t<policy_kind_t<policy_type>>,
+                        Iter, std::decay_t<Comp>, std::decay_t<Proj>>,
+                    task_size_argument_t<Iter, Proj>,
+                    task_size_argument_t<Iter, Proj>>(comp, first);
 
                 auto f1 = [tok, first, comp = HPX_FORWARD(Comp, comp),
                               proj = HPX_FORWARD(Proj, proj)](Iter it,
@@ -402,10 +408,15 @@ namespace hpx::parallel {
                 hpx::parallel::util::cancellation_token<std::size_t> tok(count);
 
                 // an iteration has the size of the comparison of an element
-                // with its parent
-                auto const size =
-                    task_size_of_iteration<task_size_argument_t<Iter, Proj>,
-                        task_size_argument_t<Iter, Proj>>(comp, first);
+                // with its parent, or that of the loop the parts run (see
+                // parts_iteration_factor)
+                auto const size = task_size_of_parts_iteration<void,
+                    iteration_factors::is_heap,
+                    parts_iteration_factor<
+                        sequential_is_heap_until_t<policy_kind_t<policy_type>>,
+                        Iter, std::decay_t<Comp>, std::decay_t<Proj>>,
+                    task_size_argument_t<Iter, Proj>,
+                    task_size_argument_t<Iter, Proj>>(comp, first);
                 auto f1 = [tok, first, comp = HPX_FORWARD(Comp, comp),
                               proj = HPX_FORWARD(Proj, proj)](Iter it,
                               std::size_t part_size,
