@@ -11,28 +11,47 @@
 # doesn't, the backend is NONE: a fetched EVE is checked before it becomes a
 # target of HPX, so that it isn't installed with HPX then.
 function(hpx_check_eve_supported result)
+  # EVE given as INCLUDE_DIRECTORIES and COMPILE_DEFINITIONS (-D...), or as
+  # LINK_LIBRARIES (imported targets only: the check is a project of its own)
+  cmake_parse_arguments(
+    _hpx_eve "" "" "INCLUDE_DIRECTORIES;COMPILE_DEFINITIONS;LINK_LIBRARIES"
+    ${ARGN}
+  )
+  set(_hpx_eve_args)
+  if(_hpx_eve_LINK_LIBRARIES)
+    list(APPEND _hpx_eve_args LINK_LIBRARIES ${_hpx_eve_LINK_LIBRARIES})
+  endif()
   if(CMAKE_CROSSCOMPILING)
     # (the program returns 1 where EVE only emulates its packs: as a
     # compile-time check it is an error)
     try_compile(
       _hpx_eve_supported
       "${PROJECT_BINARY_DIR}${CMAKE_FILES_DIRECTORY}/config_tests"
-      SOURCES "${PROJECT_SOURCE_DIR}/cmake/tests/eve_supported.cpp" ${ARGN}
-      COMPILE_DEFINITIONS -DHPX_EVE_SUPPORTED_COMPILE_ONLY CXX_STANDARD
-                          ${HPX_CXX_STANDARD} CXX_STANDARD_REQUIRED ON
+      SOURCES "${PROJECT_SOURCE_DIR}/cmake/tests/eve_supported.cpp"
+      CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${_hpx_eve_INCLUDE_DIRECTORIES}"
+      COMPILE_DEFINITIONS
+        -DHPX_EVE_SUPPORTED_COMPILE_ONLY
+        ${_hpx_eve_COMPILE_DEFINITIONS}
+        ${_hpx_eve_args}
+        CXX_STANDARD
+        ${HPX_CXX_STANDARD}
+        CXX_STANDARD_REQUIRED
+        ON
     )
   else()
+    if(_hpx_eve_COMPILE_DEFINITIONS)
+      list(APPEND _hpx_eve_args COMPILE_DEFINITIONS
+           ${_hpx_eve_COMPILE_DEFINITIONS}
+      )
+    endif()
     try_run(
-      _hpx_eve_run_result
-      _hpx_eve_compile_result
-      "${PROJECT_BINARY_DIR}${CMAKE_FILES_DIRECTORY}/config_tests"
-      SOURCES
+      _hpx_eve_run_result _hpx_eve_compile_result
+      "${PROJECT_BINARY_DIR}${CMAKE_FILES_DIRECTORY}/config_tests" SOURCES
       "${PROJECT_SOURCE_DIR}/cmake/tests/eve_supported.cpp"
-      ${ARGN}
-      CXX_STANDARD
-      ${HPX_CXX_STANDARD}
-      CXX_STANDARD_REQUIRED
-      ON
+      CMAKE_FLAGS
+        "-DINCLUDE_DIRECTORIES=${_hpx_eve_INCLUDE_DIRECTORIES}"
+        ${_hpx_eve_args} CXX_STANDARD ${HPX_CXX_STANDARD} CXX_STANDARD_REQUIRED
+        ON
     )
     if(_hpx_eve_compile_result AND _hpx_eve_run_result EQUAL 0)
       set(_hpx_eve_supported ON)
@@ -76,7 +95,49 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
    AND NOT HPX_WITH_EVE_TARGET_EXPORTED
    AND NOT HPX_FIND_PACKAGE
 )
-  hpx_check_eve_supported(_hpx_eve_default_supported LINK_LIBRARIES eve::eve)
+  get_target_property(_hpx_eve_target eve::eve ALIASED_TARGET)
+  if(NOT _hpx_eve_target)
+    set(_hpx_eve_target eve::eve)
+  endif()
+  get_target_property(_hpx_eve_imported ${_hpx_eve_target} IMPORTED)
+  if(_hpx_eve_imported)
+    hpx_check_eve_supported(_hpx_eve_default_supported LINK_LIBRARIES eve::eve)
+  else()
+    # A target of the parent project can't be linked to by the check, which is a
+    # project of its own: its include directories (those of its build) and
+    # definitions are given instead. Where they hold other generator
+    # expressions, the parent's EVE is taken unchecked.
+    get_target_property(
+      _hpx_eve_includes ${_hpx_eve_target} INTERFACE_INCLUDE_DIRECTORIES
+    )
+    get_target_property(
+      _hpx_eve_definitions ${_hpx_eve_target} INTERFACE_COMPILE_DEFINITIONS
+    )
+    if(NOT _hpx_eve_includes)
+      set(_hpx_eve_includes)
+    endif()
+    if(NOT _hpx_eve_definitions)
+      set(_hpx_eve_definitions)
+    endif()
+    string(REGEX REPLACE "\\$<BUILD_INTERFACE:([^>]*)>" "\\1" _hpx_eve_includes
+                         "${_hpx_eve_includes}"
+    )
+    string(REGEX REPLACE "\\$<INSTALL_INTERFACE:[^>]*>" "" _hpx_eve_includes
+                         "${_hpx_eve_includes}"
+    )
+    list(REMOVE_ITEM _hpx_eve_includes "")
+    if("${_hpx_eve_includes};${_hpx_eve_definitions}" MATCHES "\\$<")
+      hpx_info(
+        "The parent project's eve::eve uses generator expressions the EVE check can't evaluate, it is taken as the datapar backend unchecked"
+      )
+    else()
+      list(TRANSFORM _hpx_eve_definitions PREPEND "-D")
+      hpx_check_eve_supported(
+        _hpx_eve_default_supported INCLUDE_DIRECTORIES ${_hpx_eve_includes}
+        COMPILE_DEFINITIONS ${_hpx_eve_definitions}
+      )
+    endif()
+  endif()
 endif()
 
 if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND NOT TARGET eve::eve)
@@ -146,8 +207,7 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND NOT TARGET eve::eve)
     if(_hpx_datapar_eve_default)
       # (the target of this project defined below can't be linked to by a check)
       hpx_check_eve_supported(
-        _hpx_eve_default_supported CMAKE_FLAGS
-        "-DINCLUDE_DIRECTORIES=${Eve_ROOT}/include"
+        _hpx_eve_default_supported INCLUDE_DIRECTORIES "${Eve_ROOT}/include"
       )
       if(NOT _hpx_eve_default_supported)
         return()

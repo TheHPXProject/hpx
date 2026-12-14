@@ -150,7 +150,9 @@ set(execution_compat_headers
 )
 # cmake-format: on
 
-if(TARGET eve::eve)
+# (a parent project's eve::eve may be there while EVE isn't the backend, see
+# hpx_check_eve_supported)
+if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND TARGET eve::eve)
   set(execution_optional_dependencies eve::eve)
 endif()
 
