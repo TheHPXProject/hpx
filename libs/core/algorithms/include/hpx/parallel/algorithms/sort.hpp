@@ -593,6 +593,12 @@ namespace hpx::parallel {
                     }
                 }
 
+// GCC 14 takes the vectorized stores of the loop below for writes past the
+// end of the caller's batch of bucket ids (count is at most its size)
+#if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 140000
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wstringop-overflow"
+#endif
                 template <typename RandomIt>
                 inline void classify_batch(
                     RandomIt src, std::size_t count, std::uint8_t* out) const
@@ -642,6 +648,9 @@ namespace hpx::parallel {
                         }
                     }
                 }
+#if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 140000
+#pragma GCC diagnostic pop
+#endif
             };
 
             // Tuning of the parallel sort. These values were chosen by the

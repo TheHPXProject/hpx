@@ -391,6 +391,12 @@ namespace hpx::parallel::detail {
             std::size_t largest = 0;
         };
 
+// GCC 14 takes the loads of the packs for reads past the end of a range of
+// fewer elements than a block, which never reaches them (count - i >= block)
+#if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 140000
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+#endif
         template <typename F, typename Proj>
         [[nodiscard]] static std::optional<min_max_positions>
         smallest_and_largest(T const* first, std::size_t const count,
@@ -479,6 +485,9 @@ namespace hpx::parallel::detail {
             return min_max_positions{
                 smallest.position(first, proj), largest.position(first, proj)};
         }
+#if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 140000
+#pragma GCC diagnostic pop
+#endif
     };
 
     // min_element, max_element and minmax_element with
