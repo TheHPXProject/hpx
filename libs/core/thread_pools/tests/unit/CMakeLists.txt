@@ -8,12 +8,15 @@ set(tests
     bound_thread_yield
     create_background_thread
     fast_idle_cap
-    idle_rate_no_data
     scheduler_utilization
     scheduling_counters_concurrent_reads
     stop_background_thread
     thread_pool_startup
 )
+
+if(HPX_WITH_THREAD_IDLE_RATES)
+  set(tests ${tests} idle_rate_no_data)
+endif()
 
 if(HPX_WITH_THREAD_IDLE_RATES AND HPX_WITH_THREAD_CREATION_AND_CLEANUP_RATES)
   set(tests ${tests} creation_cleanup_idle_rate_reset)
