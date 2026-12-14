@@ -37,11 +37,15 @@ namespace hpx::tuning {
 
     /// The time of one fixed shape of one loop: the loop of elements
     /// elements, its data placed (warm: the same loop ran right before with
-    /// the same shape; foreign: all workers wrote the inputs right before,
-    /// each a block another worker reads; cold: all workers wrote a buffer
-    /// larger than the caches right before), run on cores cores with the
-    /// chunks per core of task_size_chunk_size, the median of its
-    /// repetitions in microseconds. work_us is the loop's work as
+    /// the same shape; foreign: a loop of one index per worker wrote the
+    /// inputs right before, each index a block of another index; cold: a
+    /// loop of one index per worker wrote a buffer larger than the caches
+    /// right before), run on cores cores with the chunks per core of
+    /// task_size_chunk_size, the median of its repetitions in microseconds.
+    /// The placement is best effort: the executors may run several indices
+    /// of the preparing loop on one worker, and the measured loop's chunks
+    /// on other workers than those that wrote them, so foreign and cold
+    /// data can be partly warm. work_us is the loop's work as
     /// task_size_chunk_size estimates it (its run time on one core).
     HPX_CXX_CORE_EXPORT struct table_shape_time
     {

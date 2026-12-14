@@ -219,8 +219,12 @@ namespace hpx::tuning {
                 static_cast<std::ptrdiff_t>(last)};
         }
 
-        // writes the inputs with all workers, worker i the block that worker
-        // workers - 1 - i reads in a loop of all of them
+        // writes the inputs in a loop of one index per worker, index i the
+        // block that index workers - 1 - i reads in a loop of all of them.
+        // Best effort: an executor with a dynamic schedule (the suspending
+        // fork-join executor's default) may run several indices on one
+        // worker, and the measured loop may read a block on the worker that
+        // wrote it (see table_shape_time).
         template <typename Exec>
         void write_foreign(
             Exec const& exec, std::size_t const workers, table_data& d)
@@ -238,7 +242,8 @@ namespace hpx::tuning {
                 });
         }
 
-        // writes the eviction buffer with all workers
+        // writes the eviction buffer in a loop of one index per worker; best
+        // effort, as write_foreign: one worker may write all of it
         template <typename Exec>
         void evict(Exec const& exec, std::size_t const workers,
             std::vector<char>& buffer, char const value)
