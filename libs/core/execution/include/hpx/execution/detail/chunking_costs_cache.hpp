@@ -16,6 +16,7 @@
 #include <chrono>
 #include <optional>
 #include <type_traits>
+#include <vector>
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -85,7 +86,8 @@ namespace hpx::execution::experimental::detail {
                     std::chrono::nanoseconds(
                         start_cost_.load(std::memory_order_relaxed)),
                     std::chrono::nanoseconds(
-                        continuation_cost_.load(std::memory_order_relaxed))};
+                        continuation_cost_.load(std::memory_order_relaxed)),
+                    cores_by_work_.load(std::memory_order_relaxed)};
                 bool const valid =
                     generation_.load(std::memory_order_relaxed) == generation &&
                     key_.load(std::memory_order_relaxed) == key;
@@ -128,6 +130,8 @@ namespace hpx::execution::experimental::detail {
                     costs.start_cost.count(), std::memory_order_relaxed);
                 continuation_cost_.store(
                     costs.continuation_cost.count(), std::memory_order_relaxed);
+                cores_by_work_.store(
+                    costs.cores_by_work, std::memory_order_relaxed);
                 generation_.store(generation, std::memory_order_relaxed);
                 key_.store(key, std::memory_order_relaxed);
                 sequence_.store(sequence + 2, std::memory_order_release);
@@ -144,6 +148,11 @@ namespace hpx::execution::experimental::detail {
         mutable std::atomic<rep> core_cost_{0};
         mutable std::atomic<rep> start_cost_{0};
         mutable std::atomic<rep> continuation_cost_{0};
+        // the table of the cores by work, which lives as long as the
+        // configured values it belongs to (a change of them is a new
+        // generation)
+        mutable std::atomic<std::vector<cores_by_work_entry> const*>
+            cores_by_work_{nullptr};
     };
 
     // The number of caches of the costs of the parallel_executors: those of
