@@ -7,10 +7,12 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/io_service.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/runtime_local/pool_timer.hpp>
 #include <hpx/runtime_local/runtime_local.hpp>
 #include <hpx/runtime_local/shutdown_function.hpp>
@@ -23,8 +25,40 @@
 #include <mutex>
 #include <string>
 #include <system_error>
+#include <thread>
+#include <vector>
 
 namespace hpx::util::detail {
+
+    namespace {
+
+        // Identifies the thread that runs a callback of a timer: the HPX
+        // thread if there is one (it may move to another OS thread while it
+        // is suspended), the OS thread otherwise.
+        struct callback_caller
+        {
+            callback_caller()
+            {
+                if (threads::get_self_ptr() != nullptr)
+                {
+                    hpx_id = threads::get_self_id();
+                }
+                else
+                {
+                    os_id = std::this_thread::get_id();
+                }
+            }
+
+            friend bool operator==(
+                callback_caller const& lhs, callback_caller const& rhs) noexcept
+            {
+                return lhs.hpx_id == rhs.hpx_id && lhs.os_id == rhs.os_id;
+            }
+
+            threads::thread_id_type hpx_id;
+            std::thread::id os_id;
+        };
+    }    // namespace
 
     ///////////////////////////////////////////////////////////////////////////
     class pool_timer : public std::enable_shared_from_this<pool_timer>
@@ -66,6 +100,10 @@ namespace hpx::util::detail {
         void terminate();    // handle system shutdown
         bool stop_locked();
 
+        // Terminate the timer and wait for the callbacks that are still
+        // running on other threads, for the owner that is about to go away
+        void terminate_and_wait();
+
     private:
         using deadline_timer =
             ::asio::basic_waitable_timer<std::chrono::steady_clock>;
@@ -84,6 +122,32 @@ namespace hpx::util::detail {
         bool is_stopped_ = false;
         std::uint64_t generation_ = 0;
         deadline_timer* timer_ = nullptr;
+
+        // The threads that run f_ or on_term_ right now. Both are called
+        // without holding mtx_, so the owner of the callbacks must not go
+        // away while they run (see terminate_and_wait).
+        std::vector<callback_caller> running_callbacks_;
+
+        void begin_callback_locked()
+        {
+            running_callbacks_.emplace_back();
+        }
+
+        void end_callback()
+        {
+            std::lock_guard<mutex_type> l(mtx_);
+            callback_caller const self;
+            for (auto it = running_callbacks_.begin();
+                it != running_callbacks_.end(); ++it)
+            {
+                if (*it == self)
+                {
+                    running_callbacks_.erase(it);
+                    return;
+                }
+            }
+            HPX_ASSERT(false);
+        }
     };
 
     ///////////////////////////////////////////////////////////////////////////
@@ -116,10 +180,16 @@ namespace hpx::util::detail {
 
             is_started_ = false;
             call_callback = !err;
+            if (call_callback)
+            {
+                begin_callback_locked();
+            }
         }
 
         if (call_callback)
         {
+            auto const on_exit =
+                hpx::experimental::scope_exit([this] { end_callback(); });
             [[maybe_unused]] auto _ = f_();
         }
     }
@@ -210,11 +280,57 @@ namespace hpx::util::detail {
 
             timer = timer_;
             timer_ = nullptr;
+
+            if (on_term_)
+            {
+                begin_callback_locked();
+            }
         }
 
         std::unique_ptr<deadline_timer> timer_guard(timer);
         if (on_term_)
+        {
+            auto const on_exit =
+                hpx::experimental::scope_exit([this] { end_callback(); });
             on_term_();
+        }
+    }
+
+    void pool_timer::terminate_and_wait()
+    {
+        terminate();
+
+        // Another thread may have called terminate (the timer's shutdown
+        // function) or timer_handler just before, and may still run, or be
+        // about to run, the owner's callback. Wait for it, unless that
+        // callback is the one destroying the owner.
+        callback_caller const self;
+        auto const callback_runs_elsewhere = [&] {
+            std::lock_guard<mutex_type> l(mtx_);
+            for (auto const& caller : running_callbacks_)
+            {
+                if (!(caller == self))
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        // The callback may run on an HPX thread of lower priority on this
+        // core: suspend for short times instead of only yielding. A
+        // destructor can't let an aborted suspension escape, keep spinning
+        // instead.
+        try
+        {
+            hpx::util::yield_while(
+                callback_runs_elsewhere, "pool_timer::terminate_and_wait");
+        }
+        catch (...)
+        {
+            hpx::util::yield_while<true>(
+                callback_runs_elsewhere, "pool_timer::terminate_and_wait");
+        }
     }
 
     pool_timer::~pool_timer()
@@ -257,8 +373,10 @@ namespace hpx::util {
 
     pool_timer::~pool_timer()
     {
+        // The callbacks refer to the owner of this timer, which goes away
+        // next: don't leave one running.
         if (timer_ != nullptr)
-            timer_->terminate();
+            timer_->terminate_and_wait();
     }
 
     bool pool_timer::start(
