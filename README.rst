@@ -176,6 +176,6 @@ Copyright © 2026 HPX Project a Series of LF Projects, LLC
     :target: http://hpx.dev/
     :alt: HPX Logo
 
-.. |deepwiki| image:: https://deepwiki.com/badge.svg
+.. |deepwiki| image:: https://img.shields.io/badge/Ask-DeepWiki-blue.svg
     :target: https://deepwiki.com/TheHPXProject/hpx
     :alt: Ask DeepWiki
