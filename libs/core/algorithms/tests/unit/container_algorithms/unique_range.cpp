@@ -17,10 +17,12 @@
 #include <iterator>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "test_utils.hpp"
@@ -345,6 +347,32 @@ void test_unique()
     test_unique<user_defined_type>();
 }
 
+void test_unique_uncached_projections()
+{
+    int values[] = {1, 1, 2};
+    auto equal = [](std::unique_ptr<int> const& lhs, std::unique_ptr<int> rhs) {
+        return *lhs == *rhs;
+    };
+    auto project = [](int value) { return std::make_unique<int>(value); };
+    int output[3] = {};
+    auto copied =
+        hpx::ranges::unique_copy(values, values + 3, output, equal, project);
+    HPX_TEST(copied.out == output + 2);
+    HPX_TEST_EQ(output[1], 2);
+    auto tail = hpx::ranges::unique(values, values + 3, equal, project);
+    HPX_TEST(tail.begin() == values + 2);
+    HPX_TEST_EQ(values[1], 2);
+
+    auto same = [](auto const&, auto const&) { return true; };
+    auto check_tag = [&](auto tag) {
+        auto result = hpx::ranges::unique(
+            values, values + 3, same, [tag](int) { return tag; });
+        HPX_TEST(result.begin() == values + 1);
+    };
+    check_tag(std::nullopt);
+    check_tag(std::in_place);
+}
+
 void test_unique_projection_count()
 {
     auto check_case = [](std::vector<int> values, std::vector<int> expected) {
@@ -389,6 +417,7 @@ void test_unique_projection_count()
 
 int hpx_main(hpx::program_options::variables_map& vm)
 {
+    test_unique_uncached_projections();
     test_unique_projection_count();
 
     unsigned int seed = (unsigned int) std::time(nullptr);

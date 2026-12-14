@@ -46,7 +46,13 @@ namespace hpx::parallel::detail {
         {
             using reference = std::iter_reference_t<Iter>;
             using key_type = std::invoke_result_t<Proj&, reference>;
+            // A cached key must be a valid optional payload, and both
+            // arguments must be usable as lvalues without consuming them.
+            using value_type = std::remove_cv_t<key_type>;
             if constexpr (!std::is_reference_v<key_type> &&
+                !std::is_same_v<value_type, std::nullopt_t> &&
+                !std::is_same_v<value_type, std::in_place_t> &&
+                std::is_invocable_v<Pred&, key_type&, key_type&> &&
                 std::is_move_constructible_v<key_type> &&
                 std::is_lvalue_reference_v<reference>)
             {
