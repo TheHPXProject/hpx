@@ -44,7 +44,7 @@ function(hpx_check_eve_supported result)
     hpx_info("EVE supports this target, it is the datapar backend")
   else()
     hpx_info(
-      "EVE doesn't support this target (it knows no instruction set for it, or this machine doesn't have it), the data-parallel algorithms are built without a backend (HPX_WITH_DATAPAR_BACKEND=NONE)"
+      "EVE doesn't support this target (it lacks the API HPX uses, knows no instruction set for it, or this machine doesn't have it), the data-parallel algorithms are built without a backend (HPX_WITH_DATAPAR_BACKEND=NONE)"
     )
     set(HPX_WITH_DATAPAR_BACKEND
         "NONE"
@@ -56,6 +56,28 @@ function(hpx_check_eve_supported result)
       PARENT_SCOPE
   )
 endfunction()
+
+# Whether HPX defines and installs the target eve::eve (HPXEveTarget.cmake, see
+# HPXConfig.cmake): only for an EVE it fetches itself, not for one a parent
+# project or find_package defined already.
+if(NOT HPX_FIND_PACKAGE AND NOT TARGET eve::eve)
+  set(HPX_WITH_EVE_TARGET_EXPORTED
+      OFF
+      CACHE INTERNAL ""
+  )
+endif()
+
+# a parent project's eve::eve, taken where HPX would fetch EVE as the default
+# backend: checked as an EVE found by find_package is (see HPX_SetupDatapar)
+if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
+   AND TARGET eve::eve
+   AND _hpx_datapar_eve_default
+   AND HPX_WITH_FETCH_EVE
+   AND NOT HPX_WITH_EVE_TARGET_EXPORTED
+   AND NOT HPX_FIND_PACKAGE
+)
+  hpx_check_eve_supported(_hpx_eve_default_supported LINK_LIBRARIES eve::eve)
+endif()
 
 if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND NOT TARGET eve::eve)
 
@@ -168,6 +190,10 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND NOT TARGET eve::eve)
     )
 
     add_library(eve::eve ALIAS eve)
+    set(HPX_WITH_EVE_TARGET_EXPORTED
+        ON
+        CACHE INTERNAL ""
+    )
 
   else()
     # Eve_ROOT as a CMake or environment variable, or the prefix paths
