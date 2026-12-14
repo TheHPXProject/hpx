@@ -174,7 +174,7 @@ void transform_reduce_binary_bool()
     hpx::partitioned_vector<int> second(
         6, 1, hpx::explicit_container_layout({4, 2}, owners));
 
-    auto check = [&](auto policy, bool expected) {
+    auto check_bool_reduction = [&](auto policy, bool expected) {
         auto result = hpx::transform_reduce(policy, first.begin(), first.end(),
             second.begin(), true, std::logical_and<>(), std::equal_to<>());
         if constexpr (hpx::is_async_execution_policy_v<decltype(policy)>)
@@ -185,10 +185,10 @@ void transform_reduce_binary_bool()
 
     for (bool expected : {true, false})
     {
-        check(hpx::execution::seq, expected);
-        check(hpx::execution::par, expected);
-        check(hpx::execution::seq(hpx::execution::task), expected);
-        check(hpx::execution::par(hpx::execution::task), expected);
+        check_bool_reduction(hpx::execution::seq, expected);
+        check_bool_reduction(hpx::execution::par, expected);
+        check_bool_reduction(hpx::execution::seq(hpx::execution::task), expected);
+        check_bool_reduction(hpx::execution::par(hpx::execution::task), expected);
         second[3] = 0;
     }
 }
