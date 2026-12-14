@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstddef>
 #include <deque>
+#include <forward_list>
 #include <list>
 #include <memory>
 #include <string>
@@ -743,6 +744,32 @@ void test_when_any_index_across_ranges()
     }
 }
 
+void test_when_any_from_forward_list()
+{
+    hpx::promise<int> p1;
+    hpx::promise<int> p3;
+
+    std::forward_list<hpx::future<int>> futures;
+    futures.push_front(p3.get_future());
+    futures.push_front(hpx::make_ready_future(2));
+    futures.push_front(p1.get_future());
+
+    auto raw = hpx::when_any(std::move(futures)).get();
+    HPX_TEST_EQ(raw.index, static_cast<std::size_t>(1));
+
+    auto it = raw.futures.begin();
+    HPX_TEST(it != raw.futures.end() && !it->is_ready());
+    ++it;
+    HPX_TEST(it != raw.futures.end() && it->is_ready());
+    ++it;
+    HPX_TEST(it != raw.futures.end() && !it->is_ready());
+    ++it;
+    HPX_TEST(it == raw.futures.end());
+
+    p1.set_value(1);
+    p3.set_value(3);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 using hpx::program_options::options_description;
 using hpx::program_options::variables_map;
@@ -776,6 +803,7 @@ int hpx_main(variables_map&)
         test_wait_for_either_of_two_deferred_futures();
         test_when_any_empty();
         test_when_any_index_across_ranges();
+        test_when_any_from_forward_list();
     }
 
     hpx::local::finalize();
