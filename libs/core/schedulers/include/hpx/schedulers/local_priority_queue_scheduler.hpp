@@ -79,7 +79,7 @@
 //    The worker is chosen from the schedule hint:
 //    - hint mode thread: the given worker (modulo the number of workers),
 //    - hint mode numa: the next worker in round-robin order on the given NUMA
-//      domain (create_thread only, schedule_thread ignores NUMA hints),
+//      domain,
 //    - no hint: the next worker in round-robin order (curr_queue_).
 //    With elasticity enabled, select_active_pu moves the thread to a worker
 //    that is not suspended.
@@ -304,7 +304,6 @@ namespace hpx::threads::policies {
           , num_queues_(init.num_queues_)
           , num_high_priority_queues_(init.num_high_priority_queues_)
           , queues_(num_queues_)
-          , thread_numa_domain_(num_queues_, 0)
           , victims_(num_queues_)
           , low_priority_queue_(thread_queue_init_)
           , curr_queue_(0)
@@ -804,7 +803,8 @@ namespace hpx::threads::policies {
             // the caller chose the worker (as opposed to round-robin or NUMA
             // placement), see wake_up_for_small
             [[maybe_unused]] bool const placed_by_caller =
-                data.schedulehint.mode() == thread_schedule_hint_mode::thread;
+                data.schedulehint.mode() == thread_schedule_hint_mode::thread &&
+                data.schedulehint.hint >= 0;
 
             // If the initial priority is initially_bound, promote it to
             // bound for the first scheduling step, regardless of hint mode.
@@ -816,35 +816,20 @@ namespace hpx::threads::policies {
 
             if (data.schedulehint.mode() == thread_schedule_hint_mode::thread)
             {
-                HPX_ASSERT(data.schedulehint.hint >= 0);
-                num_thread = data.schedulehint.hint;
+                HPX_ASSERT(data.schedulehint.hint >= -1);
+                if (data.schedulehint.hint >= 0)
+                {
+                    num_thread =
+                        static_cast<std::size_t>(data.schedulehint.hint);
+                }
             }
             else if (data.schedulehint.mode() ==
                 thread_schedule_hint_mode::numa)
             {
                 // Route to a worker thread on the requested NUMA domain.
                 // Fall back to round-robin if the domain has no threads.
-                HPX_ASSERT(data.schedulehint.hint >= 0);
-                auto const& topo = create_topology();
-                std::size_t num_nodes = topo.get_number_of_numa_nodes();
-                if (num_nodes == 0)
-                    num_nodes = 1;
-                std::size_t const requested_domain =
-                    static_cast<std::size_t>(data.schedulehint.hint) %
-                    num_nodes;
-
-                std::size_t const start =
-                    curr_queue_.data_.fetch_add(1, std::memory_order_relaxed) %
-                    num_queues_;
-                for (std::size_t i = 0; i < num_queues_; ++i)
-                {
-                    std::size_t const idx = (start + i) % num_queues_;
-                    if (thread_numa_domain_[idx] == requested_domain)
-                    {
-                        num_thread = idx;
-                        break;
-                    }
-                }
+                num_thread = detail::select_numa_domain_worker(
+                    numa_routing_, data.schedulehint.hint);
                 data.schedulehint.mode(thread_schedule_hint_mode::thread);
             }
             else
@@ -1503,7 +1488,8 @@ namespace hpx::threads::policies {
                     // the caller chose the worker (as opposed to round-robin
                     // placement), as in create_thread
                     bool const placed_by_caller = schedulehint.mode() ==
-                        thread_schedule_hint_mode::thread;
+                            thread_schedule_hint_mode::thread &&
+                        schedulehint.hint >= 0;
                     std::size_t const caller = calling_worker();
                     std::size_t const target = schedule_thread_impl(
                         HPX_MOVE(thrd), schedulehint, allow_fallback, priority);
@@ -1523,11 +1509,16 @@ namespace hpx::threads::policies {
             threads::thread_schedule_hint const schedulehint,
             bool allow_fallback, thread_priority const priority)
         {
-            // NOTE: This scheduler ignores NUMA hints.
             auto num_thread = static_cast<std::size_t>(-1);
             if (schedulehint.mode() == thread_schedule_hint_mode::thread)
             {
                 num_thread = schedulehint.hint;
+            }
+            else if (schedulehint.mode() == thread_schedule_hint_mode::numa)
+            {
+                num_thread = detail::select_numa_domain_worker(
+                    numa_routing_, schedulehint.hint);
+                allow_fallback = false;
             }
             else
             {
@@ -1638,7 +1629,6 @@ namespace hpx::threads::policies {
             bool allow_fallback = false,
             thread_priority priority = thread_priority::default_) override
         {
-            // NOTE: This scheduler ignores NUMA hints.
             std::size_t num_thread = static_cast<std::size_t>(-1);
 
             // If the user specified a concrete thread to use, and the initial
@@ -1647,13 +1637,22 @@ namespace hpx::threads::policies {
             // specified core.
             if (schedulehint.mode() == thread_schedule_hint_mode::thread)
             {
-                HPX_ASSERT(schedulehint.hint >= 0);
-                num_thread = schedulehint.hint;
+                HPX_ASSERT(schedulehint.hint >= -1);
+                if (schedulehint.hint >= 0)
+                {
+                    num_thread = static_cast<std::size_t>(schedulehint.hint);
+                }
 
                 if (priority == thread_priority::initially_bound)
                 {
                     priority = thread_priority::bound;
                 }
+            }
+            else if (schedulehint.mode() == thread_schedule_hint_mode::numa)
+            {
+                num_thread = detail::select_numa_domain_worker(
+                    numa_routing_, schedulehint.hint);
+                allow_fallback = false;
             }
             else
             {
@@ -2486,9 +2485,13 @@ namespace hpx::threads::policies {
             victim_threads.reserve(num_threads);
             victims_[num_thread].data_.looks_.assign(num_threads, 0);
 
-            // Record this thread's NUMA domain for use in create_thread().
-            thread_numa_domain_[num_thread] =
-                static_cast<std::size_t>(numa_domains[num_thread]);
+            // Record all threads' NUMA domains once so create_thread() /
+            // schedule_thread() see every worker's domain before all workers
+            // finish starting.
+            detail::init_numa_domain_routing(numa_routing_, num_queues_,
+                affinity_data_, [this](std::size_t i) {
+                    return local_to_global_thread_index(i);
+                });
 
             std::size_t const num_pu = affinity_data_.get_pu_num(
                 local_to_global_thread_index(num_thread));
@@ -2654,8 +2657,8 @@ namespace hpx::threads::policies {
 
         // NUMA domain index for each worker thread, indexed by thread number.
         // Populated during on_start_thread(); used for NUMA-hint routing in
-        // create_thread().
-        std::vector<std::size_t> thread_numa_domain_;
+        // create_thread() and schedule_thread().
+        detail::numa_domain_routing numa_routing_;
 
         // Written by the owning worker on every attempt to steal.
         struct victims
