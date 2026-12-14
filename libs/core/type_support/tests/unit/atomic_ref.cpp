@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -75,6 +76,19 @@ void test_integral()
     HPX_TEST_EQ(ref |= T(5), T(7));
     HPX_TEST_EQ(ref ^= T(1), T(6));
     HPX_TEST_EQ(value, T(6));
+}
+
+// the operators wrap as the atomic operations do, without signed overflow
+void test_wrap()
+{
+    alignas(hpx::atomic_ref<int>::required_alignment) int value =
+        (std::numeric_limits<int>::max)();
+    hpx::atomic_ref<int> const ref(value);
+
+    HPX_TEST_EQ(++ref, (std::numeric_limits<int>::min)());
+    HPX_TEST_EQ(--ref, (std::numeric_limits<int>::max)());
+    HPX_TEST_EQ(ref += 1, (std::numeric_limits<int>::min)());
+    HPX_TEST_EQ(ref -= 1, (std::numeric_limits<int>::max)());
 }
 
 void test_pointer()
@@ -171,6 +185,17 @@ void test_padding()
     }
     HPX_TEST_EQ(value.a, 7);
 
+    // a successful exchange leaves expected as it was, padding included
+    std::memset(&value, 0xff, sizeof(value));
+    value.a = 1;
+    value.b = 2;
+    std::memset(&expected, 0, sizeof(expected));
+    expected.a = 1;
+    expected.b = 2;
+    padded const before = expected;
+    HPX_TEST(ref.compare_exchange_strong(expected, padded{7, 8}));
+    HPX_TEST(std::memcmp(&expected, &before, sizeof(padded)) == 0);
+
     // a different value still fails, and expected gets the stored value
     padded other{9, 9};
     HPX_TEST(!ref.compare_exchange_strong(other, padded{0, 0}));
@@ -235,6 +260,7 @@ int main()
     test_integral<std::uint16_t>();
     test_integral<int>();
     test_integral<std::int64_t>();
+    test_wrap();
     test_pointer();
     test_floating_point<float>();
     test_floating_point<double>();

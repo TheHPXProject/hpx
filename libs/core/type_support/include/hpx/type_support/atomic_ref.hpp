@@ -17,6 +17,7 @@
 #include <cstring>
 #include <memory>
 #include <type_traits>
+#include <utility>
 #endif
 
 #if !defined(HPX_HAVE_CXX20_ATOMIC_REF) &&                                     \
@@ -245,22 +246,25 @@ namespace hpx {
                 ptr_, arg, detail::atomic_ref_order(order));
         }
 
+        // the operators return the new value from the builtins that compute
+        // it (wrapping as the atomic operation does), not by repeating the
+        // operation on the old value, which could overflow
         T operator&=(T arg) const noexcept
             requires(is_integral)
         {
-            return static_cast<T>(fetch_and(arg) & arg);
+            return __atomic_and_fetch(ptr_, arg, __ATOMIC_SEQ_CST);
         }
 
         T operator|=(T arg) const noexcept
             requires(is_integral)
         {
-            return static_cast<T>(fetch_or(arg) | arg);
+            return __atomic_or_fetch(ptr_, arg, __ATOMIC_SEQ_CST);
         }
 
         T operator^=(T arg) const noexcept
             requires(is_integral)
         {
-            return static_cast<T>(fetch_xor(arg) ^ arg);
+            return __atomic_xor_fetch(ptr_, arg, __ATOMIC_SEQ_CST);
         }
 
         // pointers to objects: in units of the object, as for std::atomic_ref
@@ -269,11 +273,8 @@ namespace hpx {
                 std::memory_order_seq_cst) const noexcept
             requires(is_object_pointer)
         {
-            return __atomic_fetch_add(ptr_,
-                arg *
-                    static_cast<std::ptrdiff_t>(
-                        sizeof(std::remove_pointer_t<T>)),
-                detail::atomic_ref_order(order));
+            return __atomic_fetch_add(
+                ptr_, byte_offset(arg), detail::atomic_ref_order(order));
         }
 
         T fetch_sub(std::ptrdiff_t const arg,
@@ -281,23 +282,20 @@ namespace hpx {
                 std::memory_order_seq_cst) const noexcept
             requires(is_object_pointer)
         {
-            return __atomic_fetch_sub(ptr_,
-                arg *
-                    static_cast<std::ptrdiff_t>(
-                        sizeof(std::remove_pointer_t<T>)),
-                detail::atomic_ref_order(order));
+            return __atomic_fetch_sub(
+                ptr_, byte_offset(arg), detail::atomic_ref_order(order));
         }
 
         T operator+=(std::ptrdiff_t const arg) const noexcept
             requires(is_object_pointer)
         {
-            return fetch_add(arg) + arg;
+            return __atomic_add_fetch(ptr_, byte_offset(arg), __ATOMIC_SEQ_CST);
         }
 
         T operator-=(std::ptrdiff_t const arg) const noexcept
             requires(is_object_pointer)
         {
-            return fetch_sub(arg) - arg;
+            return __atomic_sub_fetch(ptr_, byte_offset(arg), __ATOMIC_SEQ_CST);
         }
 
         // floating point types: through compare-exchange
@@ -306,12 +304,7 @@ namespace hpx {
                 std::memory_order_seq_cst) const noexcept
             requires(std::is_floating_point_v<T>)
         {
-            T old = load(std::memory_order_relaxed);
-            while (!compare_exchange_weak(
-                old, old + arg, order, std::memory_order_relaxed))
-            {
-            }
-            return old;
+            return update_floating_point(arg, order).first;
         }
 
         T fetch_sub(T arg,
@@ -319,32 +312,42 @@ namespace hpx {
                 std::memory_order_seq_cst) const noexcept
             requires(std::is_floating_point_v<T>)
         {
-            T old = load(std::memory_order_relaxed);
-            while (!compare_exchange_weak(
-                old, old - arg, order, std::memory_order_relaxed))
-            {
-            }
-            return old;
+            return update_floating_point(-arg, order).first;
         }
 
-        // integral and floating point types
         T operator+=(T arg) const noexcept
             requires(is_integral || std::is_floating_point_v<T>)
         {
-            return static_cast<T>(fetch_add(arg) + arg);
+            if constexpr (is_integral)
+            {
+                return __atomic_add_fetch(ptr_, arg, __ATOMIC_SEQ_CST);
+            }
+            else
+            {
+                return update_floating_point(arg, std::memory_order_seq_cst)
+                    .second;
+            }
         }
 
         T operator-=(T arg) const noexcept
             requires(is_integral || std::is_floating_point_v<T>)
         {
-            return static_cast<T>(fetch_sub(arg) - arg);
+            if constexpr (is_integral)
+            {
+                return __atomic_sub_fetch(ptr_, arg, __ATOMIC_SEQ_CST);
+            }
+            else
+            {
+                return update_floating_point(-arg, std::memory_order_seq_cst)
+                    .second;
+            }
         }
 
         // integral types and pointers to objects
         T operator++() const noexcept
             requires(is_integral || is_object_pointer)
         {
-            return static_cast<T>(fetch_add(1) + 1);
+            return __atomic_add_fetch(ptr_, one(), __ATOMIC_SEQ_CST);
         }
 
         T operator++(int) const noexcept
@@ -356,7 +359,7 @@ namespace hpx {
         T operator--() const noexcept
             requires(is_integral || is_object_pointer)
         {
-            return static_cast<T>(fetch_sub(1) - 1);
+            return __atomic_sub_fetch(ptr_, one(), __ATOMIC_SEQ_CST);
         }
 
         T operator--(int) const noexcept
@@ -366,6 +369,42 @@ namespace hpx {
         }
 
     private:
+        // the offset in bytes of arg objects, for the builtins on pointers:
+        // computed without signed overflow (the address it gives may be
+        // undefined, as for std::atomic_ref, the multiplication not)
+        static std::ptrdiff_t byte_offset(std::ptrdiff_t const arg) noexcept
+        {
+            return static_cast<std::ptrdiff_t>(static_cast<std::size_t>(arg) *
+                sizeof(std::remove_pointer_t<T>));
+        }
+
+        // the step of ++ and --: 1, or one object for a pointer
+        static auto one() noexcept
+        {
+            if constexpr (is_object_pointer)
+            {
+                return byte_offset(1);
+            }
+            else
+            {
+                return T(1);
+            }
+        }
+
+        // adds arg through compare-exchange, gives the old and the new value
+        std::pair<T, T> update_floating_point(
+            T const arg, std::memory_order const order) const noexcept
+        {
+            T old = load(std::memory_order_relaxed);
+            T desired = old + arg;
+            while (!compare_exchange_weak(
+                old, desired, order, std::memory_order_relaxed))
+            {
+                desired = old + arg;
+            }
+            return {old, desired};
+        }
+
         // a type whose object representation holds more than its value
         // (padding bits): compare-exchange compares value representations,
         // as std::atomic_ref does
@@ -406,28 +445,30 @@ namespace hpx {
             }
             else
             {
-                // compare without the padding: retry with the stored bits
-                // while the stored value differs from expected only in its
-                // padding
-                clear_padding(expected);
-                T const value = expected;
+                // compare without the padding, on a copy of expected: retry
+                // with the stored bits while the stored object differs from
+                // expected only in its padding. expected is written only on
+                // failure, with the stored object
+                T value = expected;
+                clear_padding(value);
+                T compared = value;
                 for (;;)
                 {
                     if (__atomic_compare_exchange(ptr_,
-                            std::addressof(expected), std::addressof(desired),
+                            std::addressof(compared), std::addressof(desired),
                             weak, detail::atomic_ref_order(success),
                             detail::atomic_ref_order(failure)))
                     {
                         return true;
                     }
 
-                    // expected now holds the stored object representation
-                    T current = expected;
+                    // compared now holds the stored object representation
+                    T current = compared;
                     clear_padding(current);
                     if (std::memcmp(std::addressof(current),
                             std::addressof(value), sizeof(T)) != 0)
                     {
-                        expected = current;
+                        expected = compared;
                         return false;
                     }
                 }
