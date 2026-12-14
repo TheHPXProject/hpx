@@ -187,8 +187,10 @@ void transform_reduce_binary_bool()
     {
         check_bool_reduction(hpx::execution::seq, expected);
         check_bool_reduction(hpx::execution::par, expected);
-        check_bool_reduction(hpx::execution::seq(hpx::execution::task), expected);
-        check_bool_reduction(hpx::execution::par(hpx::execution::task), expected);
+        check_bool_reduction(
+            hpx::execution::seq(hpx::execution::task), expected);
+        check_bool_reduction(
+            hpx::execution::par(hpx::execution::task), expected);
         second[3] = 0;
     }
 }
