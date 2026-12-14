@@ -492,10 +492,8 @@ namespace hpx::threads::detail {
 #ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
                         // A queue may still contain another entry for this
                         // thread. Count only the entry that executed it.
-                        if ((state_val == thread_schedule_state::deleted ||
-                                state_val ==
-                                    thread_schedule_state::terminated) &&
-                            !thrdptr->runs_as_child())
+                        if (state_val == thread_schedule_state::deleted ||
+                            state_val == thread_schedule_state::terminated)
                         {
                             ++counters.executed_threads_;
                         }
