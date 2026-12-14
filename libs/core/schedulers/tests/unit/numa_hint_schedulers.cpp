@@ -41,6 +41,20 @@ void test_select_numa_domain_worker()
         hpx::threads::policies::detail::select_numa_domain_worker(routing, 1);
     HPX_TEST_EQ(w2, std::size_t(1));
 
+    // When the round-robin worker in the requested domain is inactive, select
+    // the next active worker in that same domain.
+    std::size_t const w3 =
+        hpx::threads::policies::detail::select_numa_domain_worker(
+            routing, 0, [](std::size_t worker) { return worker != 0; });
+    HPX_TEST_EQ(w3, std::size_t(2));
+
+    // When no worker in the requested domain is active, preserve the original
+    // round-robin candidate in that domain.
+    std::size_t const w4 =
+        hpx::threads::policies::detail::select_numa_domain_worker(
+            routing, 0, [](std::size_t) { return false; });
+    HPX_TEST_EQ(w4, std::size_t(2));
+
     // Negative hint falls back to -1.
     HPX_TEST_EQ(
         hpx::threads::policies::detail::select_numa_domain_worker(routing, -1),
