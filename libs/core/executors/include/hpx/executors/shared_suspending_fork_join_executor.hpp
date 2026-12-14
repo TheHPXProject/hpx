@@ -58,7 +58,13 @@ namespace hpx::execution::experimental {
     /// with_annotation) give a shared_suspending_fork_join_executor and
     /// apply to its worker threads (except for the hint) and to that
     /// parallel_executor, which also runs the regions that fall back and is
-    /// the executor of the task policies. The worker threads get
+    /// the executor of the task policies. A region claims the calling
+    /// thread's slot first and fills up from the slots that hold it and
+    /// span the fewest sockets, NUMA nodes and shared caches, so that
+    /// concurrent regions started on different cores take different slots
+    /// and each stays near its caller; the first core is only where a
+    /// calling thread that runs on none of the executor's PUs starts to
+    /// look. The worker threads get
     /// thread_priority::bound if the priority is thread_priority::default_
     /// (as it is by default), so that they stay on their cores, while the
     /// tasks of the parallel_executor can be stolen.

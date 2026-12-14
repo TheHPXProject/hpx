@@ -18,6 +18,7 @@
 #include <hpx/modules/topology.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -26,8 +27,10 @@
 #include <cstdint>
 #include <exception>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -82,46 +85,49 @@ namespace hpx::execution::experimental::detail {
                 << (slot % suspending_fork_join_shared_data::slots_per_mask);
         }
 
-        // A suspended thread that is woken up is scheduled on the worker of
-        // the thread that wakes it, unless it has bound priority. The worker
-        // threads and the calling thread are woken by threads that are
-        // about to spin on their own cores, so they keep bound priority
-        // while suspended: they are then resumed on the worker they ran on.
-        class bind_while_suspended
+        // The calling thread takes the priority of the worker threads while
+        // it takes part in a region as one of them (see run_claimed_region),
+        // and its own priority again after: with bound priority (the
+        // worker threads' with the default priority) it can't be stolen,
+        // and it is resumed on its own worker if it suspends meanwhile.
+        class worker_priority_scope
         {
         public:
-            bind_while_suspended() noexcept
+            explicit worker_priority_scope(
+                threads::thread_priority const priority) noexcept
               : self_(threads::get_self_id_data())
             {
                 if (self_ != nullptr)
                 {
-                    priority_ = self_->get_priority();
-                    if (priority_ != threads::thread_priority::bound)
+                    own_ = self_->get_priority();
+                    if (own_ != priority)
                     {
-                        self_->set_priority(threads::thread_priority::bound);
+                        self_->set_priority(priority);
+                    }
+                    else
+                    {
+                        self_ = nullptr;
                     }
                 }
             }
 
-            bind_while_suspended(bind_while_suspended const&) = delete;
-            bind_while_suspended(bind_while_suspended&&) = delete;
-            bind_while_suspended& operator=(
-                bind_while_suspended const&) = delete;
-            bind_while_suspended& operator=(bind_while_suspended&&) = delete;
+            worker_priority_scope(worker_priority_scope const&) = delete;
+            worker_priority_scope(worker_priority_scope&&) = delete;
+            worker_priority_scope& operator=(
+                worker_priority_scope const&) = delete;
+            worker_priority_scope& operator=(worker_priority_scope&&) = delete;
 
-            ~bind_while_suspended()
+            ~worker_priority_scope()
             {
-                if (self_ != nullptr &&
-                    priority_ != threads::thread_priority::bound)
+                if (self_ != nullptr)
                 {
-                    self_->set_priority(priority_);
+                    self_->set_priority(own_);
                 }
             }
 
         private:
             threads::thread_data* self_;
-            threads::thread_priority priority_ =
-                threads::thread_priority::bound;
+            threads::thread_priority own_ = threads::thread_priority::default_;
         };
 
         hpx::threads::mask_type full_pu_mask(
@@ -290,18 +296,21 @@ namespace hpx::execution::experimental::detail {
                 static_cast<std::uint32_t>(slot);
         }
 
+        std::vector<std::size_t> slot_pus(num_threads_);
+        for (std::size_t slot = 0; slot != num_threads_; ++slot)
+        {
+            slot_pus[slot] = rp.get_pu_num(offset + slot_workers[slot]);
+        }
+        init_domains(slot_pus);
+
         if (schedule_ == loop_schedule::dynamic && num_threads_ > 1)
         {
             queues_.resize(num_threads_);
         }
 
-        // Create a worker thread for every slot. They start bound to the
-        // worker of their slot, and take the given priority once they run
-        // (see worker_main): the core of the calling thread, which has a
-        // slot as well, is busy until the calling thread suspends, and a
-        // thread with another priority that waits there would be stolen by
-        // the next idle core, whose own worker thread it would then share
-        // that core with.
+        // Create a worker thread for every slot, on the worker of its slot,
+        // with the priority it keeps (priority_: bound with the default
+        // priority, so that it stays on its core).
         // free_masks_ first: slots_ stays null (no worker thread to stop)
         // until both exist
         num_masks_ = (num_threads_ + slots_per_mask - 1) / slots_per_mask;
@@ -329,7 +338,7 @@ namespace hpx::execution::experimental::detail {
                             annotation ? annotation :
                                          "suspending_fork_join_executor",
                             rp.get_pu_num(offset + worker))),
-                    threads::thread_priority::bound,
+                    priority_,
                     threads::thread_schedule_hint(
                         static_cast<std::int16_t>(worker)),
                     stacksize_, threads::thread_schedule_state::pending, false,
@@ -628,6 +637,307 @@ namespace hpx::execution::experimental::detail {
             span_bits(base, 0, end - num_threads_);
     }
 
+    namespace {
+
+        // Without the domains of the slots (see region_start): the first of
+        // the count slots of the block of bit_ceil(count) slots, aligned to
+        // its size, that holds the caller's slot, moved inside that block
+        // as little as needed to hold it, and not past the last slot.
+        constexpr std::size_t aligned_start(std::size_t const caller,
+            std::size_t const count, std::size_t const num_slots) noexcept
+        {
+            if (count == 0 || count >= num_slots)
+            {
+                return 0;
+            }
+            std::size_t const block = std::bit_ceil(count);
+            std::size_t start = caller - caller % block;
+            if (caller - start >= count)
+            {
+                start = caller + 1 - count;
+            }
+            return (std::min) (start, num_slots - count);
+        }
+
+        static_assert(aligned_start(62, 4, 128) == 60);
+        static_assert(aligned_start(63, 2, 128) == 62);
+        static_assert(aligned_start(54, 64, 128) == 0);
+        static_assert(aligned_start(70, 64, 128) == 64);
+        static_assert(aligned_start(14, 6, 128) == 9);
+        static_assert(aligned_start(35, 16, 40) == 24);
+        static_assert(aligned_start(5, 40, 40) == 0);
+    }    // namespace
+
+    // A region that starts at the calling thread's slot spans more caches
+    // and sockets than one from slot 0 where the caller's slot is not at
+    // the start of a domain, and runs slower (2 or 4 slots across two L3s up
+    // to 3.6 times on kamand); a region from slot 0 leaves the caller out if
+    // its slot is further on. So a region holds the caller's slot and spans
+    // the fewest domains it can.
+    void suspending_fork_join_shared_data::init_domains(
+        std::vector<std::size_t> const& slot_pus)
+    {
+        auto const& topo = hpx::threads::get_topology();
+        std::size_t const n = slot_pus.size();
+
+        std::vector<std::vector<std::size_t>> levels;
+        std::vector<std::size_t> ids(n);
+        for (std::size_t slot = 0; slot != n; ++slot)
+        {
+            ids[slot] = topo.get_socket_number(slot_pus[slot]);
+        }
+        levels.push_back(ids);
+        for (std::size_t slot = 0; slot != n; ++slot)
+        {
+            ids[slot] = topo.get_numa_node_number(slot_pus[slot]);
+        }
+        levels.push_back(ids);
+        for (int level = hpx::threads::topology::max_cache_level; level >= 2;
+            --level)
+        {
+            for (std::size_t slot = 0; slot != n; ++slot)
+            {
+                std::size_t const cache =
+                    topo.get_cache_number(slot_pus[slot], level);
+                // a PU without a cache of the level shares none
+                ids[slot] = cache != hpx::threads::topology::no_cache ?
+                    cache :
+                    hpx::threads::topology::no_cache - 1 - slot;
+            }
+            levels.push_back(ids);
+        }
+        domains_.init(HPX_MOVE(levels), n);
+    }
+
+    void slot_domains::init(
+        std::vector<std::vector<std::size_t>> levels, std::size_t const n)
+    {
+        n_ = n;
+
+        // the levels with more than one domain but fewer than the slots,
+        // with their number of domains, coarsest first
+        std::vector<std::pair<std::size_t, std::vector<std::size_t>>> kept;
+        for (std::vector<std::size_t>& ids : levels)
+        {
+            std::vector<std::size_t> distinct = ids;
+            std::sort(distinct.begin(), distinct.end());
+            std::size_t const domains = static_cast<std::size_t>(
+                std::unique(distinct.begin(), distinct.end()) -
+                distinct.begin());
+            if (domains > 1 && domains < n)
+            {
+                kept.emplace_back(domains, HPX_MOVE(ids));
+            }
+        }
+        std::stable_sort(kept.begin(), kept.end(),
+            [](auto const& a, auto const& b) { return a.first < b.first; });
+        if (kept.size() > max_levels)
+        {
+            kept.resize(max_levels);
+        }
+
+        num_levels_ = kept.size();
+        contiguous_.assign(num_levels_, 0);
+        all_contiguous_ = true;
+        per_slot_.assign(num_levels_ * n, 0);
+        next_slot_.assign(num_levels_ * n, no_next);
+        next_boundary_.assign(n + 2, static_cast<std::uint32_t>(n));
+        next_boundary_[n + 1] = static_cast<std::uint32_t>(n + 1);
+        std::vector<bool> boundary(n, false);
+        if (n != 0)
+        {
+            boundary[0] = true;
+        }
+        for (std::size_t l = 0; l != num_levels_; ++l)
+        {
+            auto const& [domains, id] = kept[l];
+            std::uint32_t* const slots = &per_slot_[l * n];
+
+            // its domains are next to each other in slot order if the
+            // domain changes once less often than there are domains
+            std::size_t runs = n != 0 ? 1 : 0;
+            for (std::size_t slot = 1; slot < n; ++slot)
+            {
+                if (id[slot] != id[slot - 1])
+                {
+                    ++runs;
+                    // a region that starts or ends here may span fewer
+                    // domains (see region_start), on any level
+                    boundary[slot] = true;
+                }
+            }
+            contiguous_[l] = runs == domains ? 1 : 0;
+            all_contiguous_ = all_contiguous_ && contiguous_[l] != 0;
+
+            if (contiguous_[l])
+            {
+                for (std::size_t slot = 1; slot < n; ++slot)
+                {
+                    slots[slot] =
+                        slots[slot - 1] + (id[slot] != id[slot - 1] ? 1 : 0);
+                }
+            }
+            else
+            {
+                std::uint32_t* const next = &next_slot_[l * n];
+                std::map<std::size_t, std::uint32_t> last;
+                for (std::size_t slot = 0; slot != n; ++slot)
+                {
+                    auto const it = last.find(id[slot]);
+                    slots[slot] = it != last.end() ? it->second : no_previous;
+                    if (it != last.end())
+                    {
+                        next[it->second] = static_cast<std::uint32_t>(slot);
+                    }
+                    last[id[slot]] = static_cast<std::uint32_t>(slot);
+                }
+            }
+        }
+        for (std::size_t slot = n; slot-- != 0;)
+        {
+            next_boundary_[slot] = boundary[slot] ?
+                static_cast<std::uint32_t>(slot) :
+                next_boundary_[slot + 1];
+        }
+    }
+
+    std::size_t slot_domains::domains(std::size_t const level,
+        std::size_t const start, std::size_t const count) const noexcept
+    {
+        if (count == 0)
+        {
+            return 0;
+        }
+        std::uint32_t const* const slots = &per_slot_[level * n_];
+        if (contiguous_[level])
+        {
+            return 1 + slots[start + count - 1] - slots[start];
+        }
+
+        // the slots whose domain doesn't occur earlier in the region
+        std::size_t result = 0;
+        for (std::size_t slot = start; slot != start + count; ++slot)
+        {
+            if (slots[slot] == no_previous || slots[slot] < start)
+            {
+                ++result;
+            }
+        }
+        return result;
+    }
+
+    // The domains a region spans don't grow, on any level, if its start
+    // moves one slot down where no level's domain changes at its start, or
+    // one slot up where none changes after its end: the slot it takes in
+    // is of a domain it already spans. So the fewest are spanned by a
+    // region that starts or ends at a change of domain of some level, or by
+    // one of the extremes.
+    std::size_t slot_domains::region_start(
+        std::size_t const caller, std::size_t const count) const noexcept
+    {
+        std::size_t const n = n_;
+        if (count == 0 || count >= n)
+        {
+            return 0;
+        }
+        if (num_levels_ == 0)
+        {
+            return aligned_start(caller, count, n);
+        }
+
+        // the starts whose regions hold the caller's slot and don't wrap
+        std::size_t const lo = caller + 1 >= count ? caller + 1 - count : 0;
+        std::size_t const hi = (std::min) (caller, n - count);
+
+        // Where the slot order comes back to a domain on some level, a
+        // region at a change of domain may span as many domains as any
+        // other: every start is considered, the first that spans the fewest
+        // taken. The domains of each level are carried from one start to
+        // the next (the slot that leaves and the one that comes in), so the
+        // cost grows with the slots of the region, not their square.
+        if (!all_contiguous_)
+        {
+            std::array<std::size_t, max_levels> current{};
+            std::array<std::size_t, max_levels> fewest{};
+            for (std::size_t l = 0; l != num_levels_; ++l)
+            {
+                current[l] = domains(l, lo, count);
+            }
+            fewest = current;
+            std::size_t best = lo;
+            for (std::size_t start = lo; start != hi; ++start)
+            {
+                std::size_t const in = start + count;
+                for (std::size_t l = 0; l != num_levels_; ++l)
+                {
+                    if (contiguous_[l])
+                    {
+                        current[l] = domains(l, start + 1, count);
+                        continue;
+                    }
+                    std::uint32_t const* const prev = &per_slot_[l * n];
+                    std::uint32_t const* const next = &next_slot_[l * n];
+                    // the slot that leaves was the first of its domain; the
+                    // next one of that domain, if in the region, is now
+                    --current[l];
+                    if (next[start] != no_next && next[start] < in)
+                    {
+                        ++current[l];
+                    }
+                    // the slot that comes in is the first of its domain
+                    // unless an earlier one is in the region
+                    if (prev[in] == no_previous || prev[in] <= start)
+                    {
+                        ++current[l];
+                    }
+                }
+                if (std::lexicographical_compare(current.begin(),
+                        current.begin() + num_levels_, fewest.begin(),
+                        fewest.begin() + num_levels_))
+                {
+                    fewest = current;
+                    best = start + 1;
+                }
+            }
+            return best;
+        }
+
+        // whether the region from a spans fewer domains than the one from
+        // b, level by level from the coarsest
+        auto const fewer = [&](std::size_t const a, std::size_t const b) {
+            for (std::size_t l = 0; l != num_levels_; ++l)
+            {
+                std::size_t const da = domains(l, a, count);
+                std::size_t const db = domains(l, b, count);
+                if (da != db)
+                {
+                    return da < db;
+                }
+            }
+            return false;
+        };
+
+        std::size_t best = lo;
+        auto const consider = [&](std::size_t const start) {
+            if (fewer(start, best))
+            {
+                best = start;
+            }
+        };
+        for (std::size_t b = next_boundary_[lo]; b <= hi;
+            b = next_boundary_[b + 1])
+        {
+            consider(b);
+        }
+        for (std::size_t b = next_boundary_[lo + count]; b <= hi + count;
+            b = next_boundary_[b + 1])
+        {
+            consider(b - count);
+        }
+        consider(hi);
+        return best;
+    }
+
     bool suspending_fork_join_shared_data::claim_range(region& r,
         std::size_t const start, std::size_t const count,
         std::uint32_t const caller) noexcept
@@ -784,10 +1094,12 @@ namespace hpx::execution::experimental::detail {
             return false;
         }
 
-        // the slots in the same order
+        // the slots in the same order, the calling thread's in its place:
+        // the shares of a dynamic region take the items of the next shares
+        // after their own (see take_chunks), so neighbouring shares are best
+        // on neighbouring slots, as those of claim_range are
         if (caller_claimed)
         {
-            r.caller_share = 0;
             r.slots.push_back(caller);
         }
         visit([&](std::size_t const w, std::uint64_t const allowed) {
@@ -802,6 +1114,22 @@ namespace hpx::execution::experimental::detail {
                 own &= own - 1;
             }
         });
+        if (caller_claimed)
+        {
+            // the others are listed in the order from slot start on
+            auto const rank = [&](std::uint32_t const slot) {
+                return slot >= start ? slot - start :
+                                       slot + num_threads_ - start;
+            };
+            std::size_t const caller_rank = rank(caller);
+            auto const first = r.slots.begin();
+            auto const place = std::partition_point(
+                first + 1, r.slots.end(), [&](std::uint32_t const slot) {
+                    return rank(slot) < caller_rank;
+                });
+            std::rotate(first, first + 1, place);
+            r.caller_share = static_cast<std::size_t>(place - first) - 1;
+        }
         r.num_shares = r.slots.size();
         return true;
     }
@@ -812,8 +1140,7 @@ namespace hpx::execution::experimental::detail {
     {
         // nothing is allocated here: the bits of a range are computed per
         // word, those of a list are collected while its slots stay in one
-        // word (claim_any lists them word by word, the calling thread's
-        // first)
+        // word (claim_any lists them word by word from its start on)
         if (r.slots.empty())
         {
             for (std::size_t w = 0; w != num_masks_; ++w)
@@ -1017,7 +1344,6 @@ namespace hpx::execution::experimental::detail {
 
         // then suspend
         suspended = true;
-        bind_while_suspended bind;
 
         std::unique_lock<hpx::spinlock> l(s.mtx);
         s.parked.store(true, std::memory_order_seq_cst);
@@ -1173,7 +1499,6 @@ namespace hpx::execution::experimental::detail {
         }
 
         // then suspend
-        bind_while_suspended bind;
 
         {
             std::unique_lock<hpx::spinlock> l(r.caller_mtx);
@@ -1225,7 +1550,6 @@ namespace hpx::execution::experimental::detail {
         hpx::threads::policies::scheduler_base* const scheduler =
             self->get_scheduler_base();
         self->set_is_background();
-        self->set_priority(priority_);
         scheduler->increment_background_thread_count();
         auto on_exit = hpx::experimental::scope_exit(
             [scheduler] { scheduler->decrement_background_thread_count(); });
@@ -1370,8 +1694,15 @@ namespace hpx::execution::experimental::detail {
 
         std::size_t const n = region_shares(num_threads_, size, count);
 
-        // claim the slots of the region
-        if (!claim_range(r, first % num_threads_, n, caller_slot()))
+        // claim the slots of the region: from the given first slot on, or
+        // if none was given, the slots that hold the slot of the calling
+        // thread and span the fewest domains (see region_start), so that
+        // the calling thread takes part wherever it runs
+        std::uint32_t const caller = caller_slot();
+        std::size_t const start = first != caller_first ?
+            first % num_threads_ :
+            (caller != no_slot ? region_start(caller, n) : 0);
+        if (!claim_range(r, start, n, caller))
         {
             if (stopped_.load(std::memory_order_relaxed))
             {
@@ -1414,8 +1745,14 @@ namespace hpx::execution::experimental::detail {
         r.size = size;
         r.slots.reserve(n);
 
-        // the slot of the calling thread first, then any free ones
-        if (!claim_any(r, first % num_threads_, n, caller_slot()))
+        // the slot of the calling thread first, then any free ones: from
+        // the start of the slots that hold the caller's slot and span the
+        // fewest domains on (see region_start), or from the first slot on
+        // for a calling thread that has no slot
+        std::uint32_t const caller = caller_slot();
+        std::size_t const start =
+            caller != no_slot ? region_start(caller, n) : first % num_threads_;
+        if (!claim_any(r, start, n, caller))
         {
             return false;
         }
@@ -1444,6 +1781,15 @@ namespace hpx::execution::experimental::detail {
         // calling thread would have to take the cache line back from it.
         bool const caller_takes_part =
             r.caller_share != static_cast<std::size_t>(-1);
+
+        // the calling thread is one of the region's workers until the
+        // region is done (see worker_priority_scope)
+        std::optional<worker_priority_scope> caller_priority;
+        if (caller_takes_part)
+        {
+            caller_priority.emplace(priority_);
+        }
+
         if (r.dynamic)
         {
             for (std::size_t share = 0; share != n; ++share)
@@ -1485,6 +1831,15 @@ namespace hpx::execution::experimental::detail {
 
         if (workers != 0)
         {
+            // A calling thread that takes no share is bound while it waits:
+            // a woken thread that isn't bound runs on the worker of the
+            // thread that woke it, a worker thread of the region, so the
+            // calling thread would take part in the next regions there
+            // (and run outside the executor's PU mask if it ran outside).
+            if (!caller_priority)
+            {
+                caller_priority.emplace(threads::thread_priority::bound);
+            }
             wait_for_workers(r);
         }
 

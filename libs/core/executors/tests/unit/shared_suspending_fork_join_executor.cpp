@@ -415,12 +415,21 @@ void test_algorithms()
         expected);
 }
 
-// A region runs on num_cores worker threads only, starting at first_core: the
-// worker threads (other than the calling thread) that take part are in that
-// window.
+// A region runs on num_cores worker threads only: the worker threads (other
+// than the calling thread) that take part are in a window of num_cores. For a
+// suspending_fork_join_executor the window starts at first_core. A
+// shared_suspending_fork_join_executor fills a region from the slots that
+// hold the calling thread's slot and span the fewest domains of the topology,
+// whatever the first core (it is only where a calling thread without a slot
+// starts): with no other region running these slots are free, so the calling
+// thread and the worker threads are within num_cores slots that don't wrap
+// around.
 template <typename Executor>
 void test_cores(Executor const& exec)
 {
+    constexpr bool shared = std::is_same_v<Executor,
+        hpx::execution::experimental::shared_suspending_fork_join_executor>;
+
     std::size_t const num_threads = hpx::get_num_worker_threads();
 
     std::vector<std::size_t> indices(1000);
@@ -443,6 +452,7 @@ void test_cores(Executor const& exec)
             std::vector<std::atomic<int>> visited(indices.size());
             std::vector<std::atomic<bool>> used(num_threads);
             auto const caller = hpx::threads::get_self_id();
+            std::size_t const caller_worker = hpx::get_worker_thread_num();
             hpx::parallel::execution::bulk_sync_execute(
                 e,
                 [&](std::size_t const i) {
@@ -460,16 +470,31 @@ void test_cores(Executor const& exec)
             }
 
             std::size_t num_used = 0;
+            std::size_t lowest = caller_worker;
+            std::size_t highest = caller_worker;
             for (std::size_t w = 0; w != num_threads; ++w)
             {
                 if (used[w].load())
                 {
                     ++num_used;
-                    HPX_TEST_LT((w + num_threads - first_core) % num_threads,
-                        num_cores);
+                    if constexpr (shared)
+                    {
+                        lowest = (std::min) (lowest, w);
+                        highest = (std::max) (highest, w);
+                    }
+                    else
+                    {
+                        HPX_TEST_LT(
+                            (w + num_threads - first_core) % num_threads,
+                            num_cores);
+                    }
                 }
             }
             HPX_TEST_LTE(num_used, num_cores);
+            if constexpr (shared)
+            {
+                HPX_TEST_LT(highest - lowest, num_cores);
+            }
         }
     }
 }
