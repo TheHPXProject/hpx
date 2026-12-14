@@ -107,6 +107,12 @@ namespace hpx::util {
 
     namespace detail {
 
+        // The yield of the waits for locks (yield_while<Yield>): with the
+        // spinlock deadlock detection enabled, a wait that takes more rounds
+        // than its limit throws hpx::error::deadlock. The waits for an event
+        // (yield_while(predicate, name), yield_while_count) don't use it:
+        // they may wait far longer than any lock is held, for the runtime to
+        // start or the threads of a pool to end, without a deadlock.
         HPX_CXX_CORE_EXPORT inline bool yield_k(
             std::size_t k, char const* thread_name)
         {
@@ -166,18 +172,12 @@ namespace hpx::util {
             {
                 if (k < yield_while_suspend_after)
                 {
-                    detail::yield_k(k, thread_name);
+                    // a wait for an event: no deadlock detection (see
+                    // detail::yield_k)
+                    hpx::execution_base::this_thread::yield_k(k, thread_name);
                 }
                 else
                 {
-#ifdef HPX_HAVE_SPINLOCK_DEADLOCK_DETECTION
-                    if (get_spinlock_break_on_deadlock_enabled() &&
-                        k > get_spinlock_deadlock_detection_limit())
-                    {
-                        HPX_THROW_EXCEPTION(hpx::error::deadlock, thread_name,
-                            "possible deadlock detected");
-                    }
-#endif
                     // an aborted suspension ends the wait as an aborted
                     // yield does (execution_agent::do_yield)
                     char const* const desc =
@@ -241,7 +241,7 @@ namespace hpx::util {
                 else
                 {
                     count = 0;
-                    detail::yield_k(
+                    hpx::execution_base::this_thread::yield_k(
                         allow_timed_suspension ? k : k % 16, thread_name);
                 }
             }
@@ -283,7 +283,7 @@ namespace hpx::util {
                 else
                 {
                     count = 0;
-                    detail::yield_k(
+                    hpx::execution_base::this_thread::yield_k(
                         allow_timed_suspension ? k : k % 16, thread_name);
                 }
             }
@@ -330,7 +330,7 @@ namespace hpx::util {
                 else
                 {
                     count = 0;
-                    detail::yield_k(
+                    hpx::execution_base::this_thread::yield_k(
                         allow_timed_suspension ? k : k % 16, thread_name);
                 }
             }
