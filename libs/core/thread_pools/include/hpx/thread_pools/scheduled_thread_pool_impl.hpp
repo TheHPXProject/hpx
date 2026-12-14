@@ -832,9 +832,7 @@ namespace hpx::threads::detail {
     ///////////////////////////////////////////////////////////////////////////
     // performance counters
 
-    // The value of a counter of a worker: the counters the workers write are
-    // atomics read with relaxed loads, the reset values are plain integers
-    // that only the threads reading the counters write.
+    // the value of a worker's counter, or of a plain reset value
     constexpr std::int64_t counter_value(std::int64_t const value) noexcept
     {
         return value;
@@ -1997,8 +1995,6 @@ namespace hpx::threads::detail {
     fast_idle_runs scheduled_thread_pool<Scheduler>::get_fast_idle_runs(
         std::size_t num_thread) const
     {
-        // the runs, rounds and time of one worker come from one moment; the
-        // sum over all workers adds up snapshots taken one after another
         if (num_thread == static_cast<std::size_t>(-1))
         {
             fast_idle_runs result;
@@ -2083,10 +2079,8 @@ namespace hpx::threads::detail {
     void scheduled_thread_pool<Scheduler>::init_perf_counter_data(
         std::size_t pool_threads)
     {
-        // The workers write their counters while other threads read them, so
-        // the counters are atomics, which can't be moved. The storage is
-        // replaced only before the workers start, and a pool that restarts
-        // with the same number of threads keeps its counts.
+        // the counters are atomics, which can't be moved, so the storage is
+        // replaced (before the workers start) only when its size changes
         if (counter_data_.size() != pool_threads)
         {
             counter_data_ = std::vector<scheduling_counter_data>(pool_threads);

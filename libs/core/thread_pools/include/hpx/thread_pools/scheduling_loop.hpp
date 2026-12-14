@@ -232,10 +232,9 @@ namespace hpx::threads::detail {
         std::atomic<hpx::state>& this_state = scheduler.get_state(num_thread);
         hpx::tracing::loop_context trace_ctx;
 
-        // The loop counts in its own copies of the idle and busy loop counts
-        // and publishes them to the worker's counters once per iteration and
-        // when it exits, so that other threads can read the counters while
-        // the loop runs.
+        // the loop counts in local copies (it passes idle_loop_count to the
+        // background thread functions by reference) and publishes them to the
+        // counters once per iteration
         std::int64_t idle_loop_count = counters.idle_loop_count_.load();
         std::int64_t busy_loop_count = counters.busy_loop_count_.load();
         auto const publish_loop_counts = [&]() noexcept {

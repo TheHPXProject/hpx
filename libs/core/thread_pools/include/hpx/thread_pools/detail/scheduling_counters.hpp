@@ -20,16 +20,12 @@
 namespace hpx::threads::detail {
 
     ///////////////////////////////////////////////////////////////////////////
-    // A counter of a worker that only the worker's own OS thread writes while
-    // other threads may read it at any time. The writer updates it with a
-    // relaxed load and a relaxed store instead of a read-modify-write, which
-    // costs the same as the plain increment it replaces. A reader gets some
-    // value the counter had, with no ordering relative to other counters.
+    // A counter only the worker's own OS thread writes, while other threads
+    // may read it. A relaxed load and store is enough for a single writer and
+    // costs the same as the plain increment it replaces.
     HPX_CXX_CORE_EXPORT class single_writer_counter
     {
     public:
-        constexpr single_writer_counter() noexcept = default;
-
         [[nodiscard]] std::int64_t load() const noexcept
         {
             return value_.load(std::memory_order_relaxed);
@@ -50,28 +46,20 @@ namespace hpx::threads::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    // The runs of fast idle rounds a worker measured (see fast_idle_runs). Only
-    // the worker's own OS thread adds runs. A reader on another thread gets
-    // the three values of one moment: the writer makes the sequence number
-    // odd while it updates them, and a reader retries if the number was odd
-    // or changed while it read them.
+    // The runs of fast idle rounds a worker measured, behind a seqlock so that
+    // a reader gets the three values of one moment. Only the worker adds runs.
     HPX_CXX_CORE_EXPORT class fast_idle_counters
     {
     public:
-        constexpr fast_idle_counters() noexcept = default;
-
         void add_run(std::int64_t const rounds, std::int64_t const ns) noexcept
         {
             std::uint64_t const seq = seq_.load(std::memory_order_relaxed);
             seq_.store(seq + 1, std::memory_order_relaxed);
             std::atomic_thread_fence(std::memory_order_release);
 
-            runs_.store(runs_.load(std::memory_order_relaxed) + 1,
-                std::memory_order_relaxed);
-            rounds_.store(rounds_.load(std::memory_order_relaxed) + rounds,
-                std::memory_order_relaxed);
-            run_time_.store(run_time_.load(std::memory_order_relaxed) + ns,
-                std::memory_order_relaxed);
+            runs_.add(1);
+            rounds_.add(rounds);
+            run_time_.add(ns);
 
             seq_.store(seq + 2, std::memory_order_release);
         }
@@ -85,9 +73,7 @@ namespace hpx::threads::detail {
                 if ((before & 1) == 0)
                 {
                     fast_idle_runs const result{
-                        runs_.load(std::memory_order_relaxed),
-                        rounds_.load(std::memory_order_relaxed),
-                        run_time_.load(std::memory_order_relaxed)};
+                        runs_.load(), rounds_.load(), run_time_.load()};
                     std::atomic_thread_fence(std::memory_order_acquire);
                     if (seq_.load(std::memory_order_relaxed) == before)
                     {
@@ -100,9 +86,9 @@ namespace hpx::threads::detail {
 
     private:
         std::atomic<std::uint64_t> seq_{0};
-        std::atomic<std::int64_t> runs_{0};
-        std::atomic<std::int64_t> rounds_{0};
-        std::atomic<std::int64_t> run_time_{0};
+        single_writer_counter runs_;
+        single_writer_counter rounds_;
+        single_writer_counter run_time_;
     };
 
     ///////////////////////////////////////////////////////////////////////////

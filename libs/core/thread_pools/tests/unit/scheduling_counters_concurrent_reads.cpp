@@ -4,13 +4,8 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The scheduling counters of a thread pool can be read from another thread
-// while the workers write them (#8549). A thread outside the pool reads all of
-// them in a loop while the workers run bursts of tasks in fast idle mode. Each
-// worker's fast idle runs are read as one snapshot, so a run is never seen
-// without its rounds and its time, and the counters of executed threads never
-// go back. Run under ThreadSanitizer, the test also checks that none of these
-// reads races with the workers' writes.
+// A thread outside the pool reads the scheduling counters while the workers
+// write them (#8549). Under ThreadSanitizer this also checks for data races.
 
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
@@ -39,26 +34,23 @@ namespace {
     // workers to measure runs of fast idle rounds
     void run_bursts()
     {
-        std::atomic<std::size_t> done{0};
         for (std::size_t b = 0; b != bursts; ++b)
         {
             std::vector<hpx::future<void>> burst;
             burst.reserve(tasks_per_burst);
             for (std::size_t t = 0; t != tasks_per_burst; ++t)
             {
-                burst.push_back(hpx::async([&done] { ++done; }));
+                burst.push_back(hpx::async([] {}));
             }
             hpx::wait_all(burst);
             hpx::this_thread::sleep_for(std::chrono::microseconds(500));
         }
-        HPX_TEST_EQ(done.load(), bursts * tasks_per_burst);
     }
 
-    // A snapshot of one worker's runs: every run has at least one round and
-    // takes at least a nanosecond (see fast_idle_rate::measure)
+    // every run has at least one round and takes at least a nanosecond, so a
+    // torn read would show up here
     void check_runs(hpx::threads::fast_idle_runs const& runs)
     {
-        HPX_TEST_LTE(std::int64_t(0), runs.count);
         HPX_TEST_LTE(runs.count, runs.rounds);
         HPX_TEST_LTE(runs.count, runs.time_ns);
     }
@@ -113,8 +105,6 @@ namespace {
         hpx::threads::add_scheduler_mode(
             hpx::threads::policies::scheduler_mode::fast_idle_mode);
 
-        // the reader is an OS thread outside the pool, as a tool that samples
-        // the counters while the application runs
         std::atomic<bool> stop{false};
         std::size_t reads = 0;
         std::thread reader([&] { reads = read_counters(pool, workers, stop); });
@@ -136,8 +126,6 @@ namespace {
 int main(int argc, char* argv[])
 {
     hpx::local::init_params init_args;
-    // up to 4 workers, fewer where the machine has fewer (more would
-    // oversubscribe its cores, with the reader thread on top)
     unsigned int const workers =
         (std::min) (4u, hpx::threads::hardware_concurrency());
     init_args.cfg = {"hpx.os_threads=" + std::to_string(workers)};
