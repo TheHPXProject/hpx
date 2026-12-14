@@ -311,10 +311,6 @@ namespace hpx::parcelset {
                         archive_flags, &buffer.chunks_, filter.get(),
                         pp.get_zero_copy_serialization_threshold());
 
-                    auto& credit_data = archive.get_extra_data<
-                        serialization::detail::preprocess_gid_types>();
-                    credit_data.track_taken_gids();
-
                     // the conduit keeps the parcels (and the memory they
                     // refer to) alive until it has sent their data, and the
                     // parcels' write handlers wait for it (call_for_each)
@@ -354,10 +350,10 @@ namespace hpx::parcelset {
                             archive.try_get_extra_data<
                                 serialization::detail::preprocess_gid_types>())
                         {
-                            archive
-                                .get_extra_data<serialization::detail::
-                                        preprocess_gid_types>()
-                                .set_split_gids(HPX_MOVE(split_gids));
+                            auto& credit_data = archive.get_extra_data<
+                                serialization::detail::preprocess_gid_types>();
+                            credit_data.set_split_gids(HPX_MOVE(split_gids));
+                            credit_data.track_taken_gids();
                         }
 
                         // The keep-alive buffers of this parcel, matched to
@@ -391,11 +387,13 @@ namespace hpx::parcelset {
 #endif
                     }
                     archive.flush();
-                    if (credit_data.has_taken_gids())
+                    if (auto* credit_data = archive.try_get_extra_data<
+                            serialization::detail::preprocess_gid_types>();
+                        credit_data != nullptr && credit_data->has_taken_gids())
                     {
                         auto credits =
                             std::make_shared<detail::message_credits>();
-                        credits->gids_ = credit_data.move_taken_gids();
+                        credits->gids_ = credit_data->move_taken_gids();
                         buffer.message_credits_ = HPX_MOVE(credits);
                     }
                     arg_size = archive.bytes_written();

@@ -54,6 +54,9 @@ namespace hpx::parcelset {
     ///    the statistics (or taking a further std::shared_ptr<void>, which
     ///    keeps the message's objects alive: a conduit that fails a send
     ///    while the network may still read its memory keeps it until then)
+    ///    If it throws, no transfer may still be reading the data: this base
+    ///    reports the exception through 'sent' and continues with other
+    ///    queued chunks.
     ///  - void recv_impl(
     ///        serialization::detail::device_chunk_descriptor const& d,
     ///        void* p, std::size_t size,
@@ -259,12 +262,32 @@ namespace hpx::parcelset {
                 return d;
             }
 
-            void start_sends() override
+            void start_sends() noexcept override
             {
                 auto pending = HPX_MOVE(pending_sends_);
                 for (auto const& chunk : pending)
                 {
-                    start_send(chunk);
+                    std::exception_ptr error;
+                    try
+                    {
+                        start_send(chunk);
+                    }
+                    catch (...)
+                    {
+                        error = std::current_exception();
+                    }
+                    if (error)
+                    {
+                        // An allocation can fail before the send callback is
+                        // created. Continue starting the other chunks.
+                        try
+                        {
+                            hpx::report_error(HPX_MOVE(error));
+                        }
+                        catch (...)
+                        {
+                        }
+                    }
                 }
             }
 
@@ -291,9 +314,22 @@ namespace hpx::parcelset {
             void start_send(pending_send const& chunk)
             {
                 device_conduit_impl& b = base(conduit_);
-                auto d = chunk.descriptor;
+                auto const& d = chunk.descriptor;
                 void const* p = chunk.address;
                 std::size_t const size = chunk.size;
+
+                using sent_type =
+                    hpx::move_only_function<void(std::exception_ptr)>;
+                static_assert(
+                    requires {
+                        conduit_.send_impl(locality_id_, d, p, size,
+                            std::declval<sent_type>(), keep_alive_);
+                    } ||
+                        requires {
+                            conduit_.send_impl(locality_id_, d, p, size,
+                                std::declval<sent_type>());
+                        },
+                    "send_impl must accept a const device chunk descriptor");
 
                 // the message's objects stay alive until the data is sent;
                 // the transfer is counted until it finishes, once: through
@@ -301,60 +337,55 @@ namespace hpx::parcelset {
                 // or because send_impl threw
                 auto const once = std::make_shared<std::atomic<bool>>(false);
                 b.in_flight_.fetch_add(1, std::memory_order_relaxed);
-                try
-                {
-                    auto sent = [&b, locality_id = locality_id_, size, once,
-                                    keep_alive = keep_alive_](
-                                    std::exception_ptr error) mutable {
-                        if (once->exchange(true))
-                        {
-                            return;
-                        }
-                        auto const finished =
-                            hpx::experimental::scope_exit([&b] {
-                                b.in_flight_.fetch_sub(
-                                    1, std::memory_order_release);
-                            });
+                auto sent = [&b, locality_id = locality_id_, size, once,
+                                keep_alive = keep_alive_](
+                                std::exception_ptr error) mutable {
+                    if (once->exchange(true))
+                    {
+                        return;
+                    }
+                    auto const finished = hpx::experimental::scope_exit([&b] {
+                        b.in_flight_.fetch_sub(1, std::memory_order_release);
+                    });
 
-                        if (error)
+                    if (error)
+                    {
+                        if (b.draining_.load(std::memory_order_acquire))
                         {
-                            if (b.draining_.load(std::memory_order_acquire))
-                            {
-                                LPT_(warning).format(
-                                    "device conduit: a send failed during "
-                                    "shutdown: {}",
-                                    hpx::get_error_what(error));
-                            }
-                            else if (parcelset::locality_was_disconnected(
-                                         locality_id) ||
-                                hpx::tolerate_node_faults())
-                            {
-                                // like parcels to it (the destination
-                                // has left, was disconnected, or failed
-                                // while node faults are tolerated)
-                                LPT_(warning).format(
-                                    "device conduit: a send to locality "
-                                    "{} failed: {}",
-                                    locality_id, hpx::get_error_what(error));
-                            }
-                            else
-                            {
-                                hpx::report_error(HPX_MOVE(error));
-                            }
+                            LPT_(warning).format(
+                                "device conduit: a send failed during "
+                                "shutdown: {}",
+                                hpx::get_error_what(error));
+                        }
+                        else if (parcelset::locality_was_disconnected(
+                                     locality_id) ||
+                            hpx::tolerate_node_faults())
+                        {
+                            LPT_(warning).format(
+                                "device conduit: a send to locality "
+                                "{} failed: {}",
+                                locality_id, hpx::get_error_what(error));
                         }
                         else
                         {
-                            b.chunks_sent_.fetch_add(
-                                1, std::memory_order_relaxed);
-                            b.bytes_sent_.fetch_add(
-                                size, std::memory_order_relaxed);
+                            hpx::report_error(HPX_MOVE(error));
                         }
+                    }
+                    else
+                    {
+                        b.chunks_sent_.fetch_add(1, std::memory_order_relaxed);
+                        b.bytes_sent_.fetch_add(
+                            size, std::memory_order_relaxed);
+                    }
 
-                        // the parcel referring to the data has left: the
-                        // last send of a message lets its write handlers
-                        // run (they see this send counted)
-                        keep_alive.reset();
-                    };
+                    // The parcel referring to the data has left: the last
+                    // send of a message lets its write handlers run.
+                    keep_alive.reset();
+                };
+                auto report_failure = sent;
+                std::exception_ptr error;
+                try
+                {
                     if constexpr (requires {
                                       conduit_.send_impl(locality_id_, d, p,
                                           size, HPX_MOVE(sent), keep_alive_);
@@ -371,11 +402,11 @@ namespace hpx::parcelset {
                 }
                 catch (...)
                 {
-                    if (!once->exchange(true))
-                    {
-                        b.in_flight_.fetch_sub(1, std::memory_order_release);
-                    }
-                    throw;
+                    error = std::current_exception();
+                }
+                if (error)
+                {
+                    report_failure(HPX_MOVE(error));
                 }
             }
 

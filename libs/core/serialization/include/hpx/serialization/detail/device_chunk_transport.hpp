@@ -59,7 +59,7 @@ namespace hpx::serialization::detail {
         // Commit any deferred sends after the archive and its message header
         // have been completed. Other transports send in send() and need no
         // separate step.
-        virtual void start_sends() {}
+        virtual void start_sends() noexcept {}
 
         // Sending side: the archive has a chunk of host memory the transport
         // would move if it were ready to for the destination

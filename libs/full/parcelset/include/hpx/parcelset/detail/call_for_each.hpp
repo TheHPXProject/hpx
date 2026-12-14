@@ -34,7 +34,10 @@ namespace hpx::parcelset::detail {
     using written_parcels_type = std::vector<parcelset::parcel>;
 
     // Credits already written to a message are no longer owned by its
-    // parcels. Return them if encoding or writing that message fails.
+    // parcels. Return them if encoding or writing that message fails. A
+    // parcelport reporting a write error must guarantee that the receiver
+    // will not decode the message; otherwise returning its credits here
+    // could release a component that the receiver still uses.
     struct message_credits
     {
         using split_gids_type =

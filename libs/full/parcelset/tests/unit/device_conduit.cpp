@@ -209,6 +209,59 @@ void test_deferred_send()
     HPX_TEST_EQ(conduit.sends.load(), std::size_t(1));
 }
 
+// A failed chunk must not prevent later chunks of the committed message
+// from starting, even if the conduit throws instead of calling sent.
+class throwing_conduit
+  : public hpx::parcelset::device_conduit_impl<throwing_conduit>
+{
+public:
+    static std::string name_impl()
+    {
+        return "throwing";
+    }
+
+    bool can_reach_impl(std::uint32_t) const noexcept
+    {
+        return true;
+    }
+
+    void send_impl(std::uint32_t, detail::device_chunk_descriptor const&,
+        void const*, std::size_t,
+        hpx::move_only_function<void(std::exception_ptr)> sent)
+    {
+        if (++sends == 1)
+        {
+            throw std::runtime_error("first send failed");
+        }
+        sent(nullptr);
+    }
+
+    void recv_impl(detail::device_chunk_descriptor const&, void*, std::size_t,
+        std::function<void(std::exception_ptr)> done)
+    {
+        done(nullptr);
+    }
+
+    std::size_t sends = 0;
+};
+
+void test_throwing_send_does_not_skip_chunks()
+{
+    throwing_conduit conduit;
+    char data = 0;
+    auto transport = conduit.sender(hpx::get_locality_id(), nullptr);
+    [[maybe_unused]] auto first = transport->send(&data, 1);
+    [[maybe_unused]] auto second = transport->send(&data, 1);
+    // Drain marks conduit errors as reportable during shutdown without
+    // terminating this test runtime. There are no active sends yet.
+    HPX_TEST(conduit.drain(std::chrono::steady_clock::duration::zero()));
+    transport->start_sends();
+
+    HPX_TEST_EQ(conduit.sends, std::size_t(2));
+    HPX_TEST_EQ(conduit.statistics().chunks_sent, std::uint64_t(1));
+    HPX_TEST(conduit.drain(std::chrono::steady_clock::duration::zero()));
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // data whose zero-copy chunk is marked as device memory
 struct device_like
@@ -309,6 +362,7 @@ hpx::parcelset::device_conduit_statistics wait_for_sends(
 int hpx_main()
 {
     test_deferred_send();
+    test_throwing_send_does_not_skip_chunks();
     hpx::parcelset::device_conduit const* conduit =
         hpx::parcelset::get_device_conduit();
     HPX_TEST(conduit != nullptr);

@@ -619,6 +619,9 @@ namespace {
         HPX_TEST_EQ(servers_alive.load(), alive_before);
     }
 
+#if !defined(HPX_HAVE_CXX_MODULES)
+    // call_for_each and message_credits are implementation details that are
+    // intentionally not exported by the parcelset C++ module.
     void test_failed_write_returns_encoded_credit()
     {
         std::size_t const alive_before = servers_alive;
@@ -639,6 +642,7 @@ namespace {
         }
         HPX_TEST_EQ(servers_alive.load(), alive_before);
     }
+#endif
 
     // A parcel that is dropped after its preprocessing (as a parcelport does
     // that can't connect to the destination) returns the credit split for
@@ -733,7 +737,9 @@ int hpx_main(hpx::program_options::variables_map&)
     test_failed_real_pass_returns_taken_credit();
     test_failed_real_pass_returns_moved_credit();
     test_failed_real_pass_skips_empty_moved_credit();
+#if !defined(HPX_HAVE_CXX_MODULES)
     test_failed_write_returns_encoded_credit();
+#endif
     test_dropped_parcel();
 
     // every credit came back: the components go away with their last id

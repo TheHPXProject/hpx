@@ -662,10 +662,12 @@ namespace hpx::naming {
             {
                 // Reserve before removing the credit from the id so a failed
                 // archive can return it with the other consumed credits.
-                preprocess_gid_types* split_gids =
-                    ar.try_get_extra_data<preprocess_gid_types>();
-                if (split_gids != nullptr)
+                preprocess_gid_types* split_gids = nullptr;
+                if (naming::detail::has_credits(
+                        static_cast<gid_type const&>(id_impl)))
                 {
+                    split_gids = &ar.get_extra_data<preprocess_gid_types>();
+                    split_gids->track_taken_gids();
                     split_gids->reserve_moved_gid();
                 }
                 // all credits will be moved to the returned gid
