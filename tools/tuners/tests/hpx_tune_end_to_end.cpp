@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <iterator>
@@ -682,6 +683,16 @@ int main(int argc, char* argv[])
                     " --output \"" +
                     areas_file + "\""),
         0);
+
+    // the chunk area ran after the memory area, its children with the
+    // memory area's values (it stops if they don't have them)
+    {
+        std::ifstream in(areas_file);
+        std::string const text((std::istreambuf_iterator<char>(in)),
+            std::istreambuf_iterator<char>());
+        HPX_TEST(text.find("chunk: measured with the ") != std::string::npos);
+        HPX_TEST(text.find("[hpx.task_size_chunk_size]") != std::string::npos);
+    }
 
     // the runtime started with the file, on pool_size workers unless the
     // command line (CTest's) already says how many: HPX refuses the option

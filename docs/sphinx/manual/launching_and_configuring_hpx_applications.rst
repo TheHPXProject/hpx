@@ -1270,7 +1270,9 @@ defaults compiled into |hpx|.
        for the minimal run time of a chunk, the cost of a core or the cost
        of starting the cores, these executors use defaults of their own,
        measured on Linux, each in place of the general property only while
-       that is not set: ``parallel_executor`` a core cost of ``710`` and a
+       that is not set (the general core and start costs count as not set
+       when they are empty or ``0``; an explicit minimal run time of ``0``
+       counts as set): ``parallel_executor`` a core cost of ``710`` and a
        start cost of ``12000`` nanoseconds, the suspending fork-join
        executors a minimal run time of ``1`` microsecond, a core cost of
        ``230`` and a start cost of ``3000`` nanoseconds. The worker threads

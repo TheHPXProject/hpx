@@ -328,8 +328,10 @@ int main(int argc, char* argv[])
     // therefore runs first; an area that starts processes or a runtime comes
     // after it (area::order). An area that can't measure (an invalid option,
     // a child that fails) throws; the tool then writes no file.
+    // what the areas that ran wrote, for the ones after them
+    std::vector<hpx_tune::earlier_area> earlier;
     hpx_tune::area_context const context{
-        vm, machine, options, verbose, argv[0], fingerprint};
+        vm, machine, options, verbose, argv[0], fingerprint, earlier};
 
     // a written file to check instead of measuring
     if (vm.count("check"))
@@ -347,7 +349,11 @@ int main(int argc, char* argv[])
     try
     {
         for (area const& a : selected)
-            add(a.name, a.tune(context));
+        {
+            area_result result = a.tune(context);
+            earlier.push_back(hpx_tune::earlier_area{a.name, result.sections});
+            add(a.name, HPX_MOVE(result));
+        }
     }
     catch (std::exception const& e)
     {
