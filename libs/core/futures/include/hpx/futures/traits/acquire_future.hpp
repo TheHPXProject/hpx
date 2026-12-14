@@ -128,6 +128,10 @@ namespace hpx::traits {
                 }
                 else
                 {
+                    if constexpr (requires { values.resize(std::size_t()); })
+                    {
+                        values.resize(util::size(futures));
+                    }
                     std::transform(util::begin(futures), util::end(futures),
                         util::begin(values), acquire_future_disp());
                 }
