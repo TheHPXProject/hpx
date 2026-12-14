@@ -812,7 +812,7 @@ namespace hpx::threads::detail {
 
                 scheduler.SchedulingPolicy::cleanup_terminated(true);
 
-#ifdef HPX_HAVE_THREAD_IDLE_RATES
+#if defined(HPX_HAVE_THREAD_IDLE_RATES)
                 // Otherwise an idle worker's tfunc time moves only when its
                 // next thread returns. Taken after each backoff step (a sleep
                 // or a spin), the idle time shows up while the worker is idle,
