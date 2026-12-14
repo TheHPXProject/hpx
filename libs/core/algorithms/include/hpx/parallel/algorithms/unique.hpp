@@ -325,6 +325,7 @@ namespace hpx {
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <limits>
 #include <memory>
