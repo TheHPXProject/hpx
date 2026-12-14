@@ -319,17 +319,30 @@ namespace hpx::util::detail {
 
         // The callback may run on an HPX thread of lower priority on this
         // core: suspend for short times instead of only yielding. A
-        // destructor can't let an aborted suspension escape, keep spinning
-        // instead.
+        // destructor can't let an exception escape (an aborted suspension,
+        // or the deadlock detection of the spinlocks, if enabled): keep
+        // waiting instead, spinning, until the callback is done.
         try
         {
             hpx::util::yield_while(
                 callback_runs_elsewhere, "pool_timer::terminate_and_wait");
+            return;
         }
         catch (...)
         {
-            hpx::util::yield_while<true>(
-                callback_runs_elsewhere, "pool_timer::terminate_and_wait");
+        }
+
+        while (true)
+        {
+            try
+            {
+                hpx::util::yield_while<true>(
+                    callback_runs_elsewhere, "pool_timer::terminate_and_wait");
+                return;
+            }
+            catch (...)
+            {
+            }
         }
     }
 
