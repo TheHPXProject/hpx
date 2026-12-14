@@ -313,6 +313,7 @@ void uninitialized_copy_n_bad_alloc_test()
 
 int hpx_main(hpx::program_options::variables_map& vm)
 {
+    test::uninitialized_n_unbounded(hpx::uninitialized_copy_n);
     test::uninitialized_n_single_pass(hpx::ranges::uninitialized_copy_n);
 
     unsigned int seed = (unsigned int) std::time(nullptr);
