@@ -47,6 +47,10 @@
 #include <utility>
 #endif
 
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+#include <sanitizer/tsan_interface.h>
+#endif
+
 namespace hpx::threads::coroutines::detail {
 
     /////////////////////////////////////////////////////////////////////////////
@@ -171,6 +175,12 @@ namespace hpx::threads::coroutines::detail {
 
             if (m_exit_status != context_exit_status::not_exited)
             {
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+                // A recycled coroutine starts again at the trampoline, the
+                // frames left on this fiber's shadow stack are never popped.
+                // Give every run a fresh fiber instead.
+                destroy_tsan_fiber();
+#endif
                 // Function and thread-local destructors have finished, including
                 // any yields. Recycle only after leaving the coroutine stack.
                 // Direct execution uses coroutine_impl::invoke_directly(),
@@ -224,6 +234,9 @@ namespace hpx::threads::coroutines::detail {
             HPX_ASSERT(exited() || (is_ready() && m_phase == 0));
 #else
             HPX_ASSERT(exited() || is_ready());
+#endif
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+            destroy_tsan_fiber();
 #endif
             m_thread_id.reset();
 #if defined(HPX_HAVE_THREAD_LOCAL_STORAGE)
@@ -393,6 +406,10 @@ namespace hpx::threads::coroutines::detail {
         // Nothrow.
         void do_yield() noexcept
         {
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+            // must be the last call before the stack switch
+            __tsan_switch_to_fiber(m_tsan_caller_fiber, 0);
+#endif
             swap_context(*this, m_caller, detail::yield_hint());
         }
 
@@ -410,6 +427,20 @@ namespace hpx::threads::coroutines::detail {
             this->start_switch_fiber(&m_caller.asan_fake_stack);
 #endif
 
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+            if (m_tsan_fiber == nullptr)
+            {
+                m_tsan_fiber = __tsan_create_fiber(0);
+            }
+
+            // A coroutine can be resumed by any worker thread, so the caller
+            // has to be looked up every time. The fiber of the caller belongs
+            // to TSan (or to the invoking coroutine) and is never destroyed
+            // here. This must be the last call before the stack switch.
+            m_tsan_caller_fiber = __tsan_get_current_fiber();
+            __tsan_switch_to_fiber(m_tsan_fiber, 0);
+#endif
+
             swap_context(m_caller, *this, detail::invoke_hint());
 
 #if defined(HPX_HAVE_ADDRESS_SANITIZER)
@@ -418,8 +449,27 @@ namespace hpx::threads::coroutines::detail {
 #endif
         }
 
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+        // Only called while running on another fiber.
+        void destroy_tsan_fiber() noexcept
+        {
+            if (m_tsan_fiber != nullptr)
+            {
+                __tsan_destroy_fiber(m_tsan_fiber);
+                m_tsan_fiber = nullptr;
+            }
+        }
+#endif
+
         using ctx_type = typename base_type::context_impl_base;
         ctx_type m_caller;
+
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+        // The ThreadSanitizer fiber this coroutine runs on, and the one it
+        // switches back to when it yields.
+        void* m_tsan_fiber = nullptr;
+        void* m_tsan_caller_fiber = nullptr;
+#endif
 
         context_state m_state;
         context_exit_state m_exit_state;
