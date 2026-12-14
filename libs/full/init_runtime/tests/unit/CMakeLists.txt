@@ -15,9 +15,9 @@ endif()
 
 if(HPX_WITH_SUPERVISION)
   if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
-    set(tests ${tests} force_disconnect)
+    set(tests ${tests} force_disconnect force_disconnect_late_locality)
 
-    # add executable needed for the force_disconnect test
+    # add executable needed for the force_disconnect tests
     add_hpx_executable(
       force_disconnect_worker INTERNAL_FLAGS
       SOURCES force_disconnect_worker.cpp
@@ -40,6 +40,17 @@ if(HPX_WITH_SUPERVISION)
     )
     set(force_disconnect_FLAGS
         DEPENDENCIES process_component supervision_dispatch_component
+    )
+
+    set(force_disconnect_late_locality_PARAMETERS
+        RUN_SERIAL
+        --launch=$<TARGET_FILE:force_disconnect_worker>
+        # Force use of the TCP parcelport
+        --hpx:ini=hpx.parcel.tcp.priority=1000
+        --hpx:ini=hpx.parcel.bootstrap=tcp
+    )
+    set(force_disconnect_late_locality_FLAGS
+        DEPENDENCIES process_component
     )
     # cmake-format: on
   endif()
@@ -82,9 +93,16 @@ if(HPX_WITH_SUPERVISION
     target_compile_definitions(
       force_disconnect_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
     )
+    target_compile_definitions(
+      force_disconnect_late_locality_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
   endif()
 
   add_hpx_pseudo_dependencies(
     tests.unit.modules.init_runtime.force_disconnect force_disconnect_worker
+  )
+  add_hpx_pseudo_dependencies(
+    tests.unit.modules.init_runtime.force_disconnect_late_locality
+    force_disconnect_worker
   )
 endif()
