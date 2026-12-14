@@ -133,9 +133,30 @@ namespace hpx::util::detail {
             running_callbacks_.emplace_back();
         }
 
+        // Locks mtx_ for the code that can't let an exception escape (the
+        // end of a callback, run by a scope_exit, and the destructor's
+        // wait): the deadlock detection of the spinlocks, if enabled, throws
+        // from a lock that waits too long, and the lock is tried again then.
+        void lock_retrying() const
+        {
+            for (bool locked = false; !locked;)
+            {
+                try
+                {
+                    mtx_.lock();
+                    locked = true;
+                }
+                catch (...)
+                {
+                    locked = false;
+                }
+            }
+        }
+
         void end_callback()
         {
-            std::lock_guard<mutex_type> l(mtx_);
+            lock_retrying();
+            std::lock_guard<mutex_type> l(mtx_, std::adopt_lock);
             callback_caller const self;
             for (auto it = running_callbacks_.begin();
                 it != running_callbacks_.end(); ++it)
@@ -306,7 +327,8 @@ namespace hpx::util::detail {
         // callback is the one destroying the owner.
         callback_caller const self;
         auto const callback_runs_elsewhere = [&] {
-            std::lock_guard<mutex_type> l(mtx_);
+            lock_retrying();
+            std::lock_guard<mutex_type> l(mtx_, std::adopt_lock);
             for (auto const& caller : running_callbacks_)
             {
                 if (!(caller == self))
@@ -322,26 +344,29 @@ namespace hpx::util::detail {
         // destructor can't let an exception escape (an aborted suspension,
         // or the deadlock detection of the spinlocks, if enabled): keep
         // waiting instead, spinning, until the callback is done.
+        bool done = false;
         try
         {
             hpx::util::yield_while(
                 callback_runs_elsewhere, "pool_timer::terminate_and_wait");
-            return;
+            done = true;
         }
         catch (...)
         {
+            done = false;
         }
 
-        while (true)
+        while (!done)
         {
             try
             {
                 hpx::util::yield_while<true>(
                     callback_runs_elsewhere, "pool_timer::terminate_and_wait");
-                return;
+                done = true;
             }
             catch (...)
             {
+                done = false;
             }
         }
     }
