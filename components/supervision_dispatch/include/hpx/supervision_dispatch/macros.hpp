@@ -80,6 +80,7 @@
 #if defined(HPX_COMPUTE_DEVICE_CODE)
 #define HPX_REGISTER_FENCED_ACTION_2(action, actionname) /**/
 #elif defined(HPX_HAVE_CXX26_REFLECTION)
+#if defined(HPX_HAVE_NETWORKING)
 #if defined(HPX_MSVC) || defined(HPX_MINGW)
 #define HPX_REGISTER_FENCED_ACTION_2(action, actionname)                       \
     namespace hpx::actions {                                                   \
@@ -98,6 +99,9 @@
             ::hpx::supervision::make_fenced_action_t<action>>;                 \
     }                                                                          \
     /**/
+#endif
+#else
+#define HPX_REGISTER_FENCED_ACTION_2(action, actionname) /**/
 #endif
 #else
 #define HPX_REGISTER_FENCED_ACTION_2(action, actionname)                       \

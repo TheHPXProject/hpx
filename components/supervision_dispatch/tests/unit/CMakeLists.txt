@@ -21,7 +21,7 @@ set(tests
     registry_snapshot
 )
 
-if(NOT HPX_WITH_CXX26_REFLECTION AND HPX_WITH_NETWORKING)
+if(HPX_WITH_NETWORKING)
   list(APPEND tests register_fenced_action)
 endif()
 
