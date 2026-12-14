@@ -57,12 +57,11 @@ namespace hpx::execution::experimental {
         struct throttling_wrapper
         {
         private:
-            // The tasks in flight a bulk launch counted up for invocations
-            // that haven't started yet. Shared by the copies of the wrapper;
-            // when the last one is gone (the launch completed, threw, or
-            // skipped elements after one of them threw), the invocations
-            // that never started can't start anymore, and their count is
-            // released.
+            // Single-task and bulk submissions reserve slots for invocations
+            // that have not started yet. The reservation state is shared by
+            // copies of the wrapper. When the last copy is destroyed, any
+            // invocations that never started can no longer start, and their
+            // reservations are released.
             struct pending_reservations
             {
                 pending_reservations(
