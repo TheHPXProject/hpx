@@ -8,9 +8,11 @@
 
 #include <hpx/config.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
 #include <ratio>
 #include <type_traits>
+#endif
 
 // The factors of the iterations of the algorithms: what an iteration takes on
 // one core over the run time of the bytes of the elements it reads and writes
