@@ -10,6 +10,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
+#include <forward_list>
 #include <ios>
 #include <iterator>
 #include <memory>
@@ -97,14 +98,40 @@ namespace test {
         struct throwing_value : count_instances
         {
             explicit throwing_value(int value)
+              : number(value)
             {
                 if (value == 2)
                     throw std::runtime_error("construction failed");
             }
+            ~throwing_value() noexcept(false) {}
+
+            int number;
         };
 
         std::allocator<throwing_value> values;
         auto* storage = values.allocate(3);
+        // An unsized forward range also uses the bounded construction loop.
+        std::forward_list<int> source{3, 4, 5};
+        auto empty = transfer(source.begin(), source.end(), storage, storage);
+        HPX_TEST(empty.in == source.begin());
+        HPX_TEST(empty.out == storage);
+        HPX_TEST_EQ(count_instances::instance_count.load(), std::size_t(0));
+
+        auto result =
+            transfer(source.begin(), source.end(), storage, storage + 2);
+        HPX_TEST(result.in == std::next(source.begin(), 2));
+        HPX_TEST(result.out == storage + 2);
+        HPX_TEST_EQ(storage[0].number, 3);
+        HPX_TEST_EQ(storage[1].number, 4);
+        std::destroy(storage, result.out);
+
+        std::istringstream broken("1 invalid");
+        broken.exceptions(std::ios::failbit);
+        HPX_TEST_THROW(
+            transfer(iterator(broken), iterator{}, storage, storage + 3),
+            hpx::exception_list);
+        HPX_TEST_EQ(count_instances::instance_count.load(), std::size_t(0));
+
         std::istringstream stream("1 2 3");
         HPX_TEST_THROW(
             transfer(iterator(stream), iterator{}, storage, storage + 3),
