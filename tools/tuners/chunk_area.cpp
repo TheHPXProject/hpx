@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <optional>
 #include <sstream>
@@ -106,10 +107,18 @@ namespace hpx_tune {
             std::vector<core_probe> probes{{1, 1}};
             if (start >= 4)
                 probes.push_back({start / 2, 1});
-            std::size_t const huge = 4 *
-                (std::max) ({max_cores * max_cores * core, max_cores * start,
-                    max_cores * per_core, std::size_t(1000000)});
-            probes.push_back({huge, max_cores});
+            // the bound in double, as it wraps in std::size_t on 32-bit
+            // builds for large costs; a bound std::size_t can't hold has no
+            // probe
+            auto const d = [](std::size_t const v) {
+                return static_cast<double>(v);
+            };
+            double const huge = 4.0 *
+                (std::max) ({d(max_cores) * d(max_cores) * d(core),
+                    d(max_cores) * d(start), d(max_cores) * d(per_core),
+                    1000000.0});
+            if (huge < d((std::numeric_limits<std::size_t>::max)()))
+                probes.push_back({static_cast<std::size_t>(huge), max_cores});
             return probes;
         }
 

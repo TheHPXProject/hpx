@@ -42,6 +42,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -254,11 +255,21 @@ namespace {
         auto const costs = ex::get_chunking_costs(exec);
         auto const core = static_cast<std::size_t>(costs.core_cost.count());
         auto const start = static_cast<std::size_t>(costs.start_cost.count());
-        std::size_t const huge = 4 *
-            (std::max) ({available * available * core, available * start,
-                available * per_core, std::size_t(1000000)});
-        HPX_TEST_EQ_MSG(tscs.processing_units_count(exec, iteration, huge),
-            available, executor.c_str());
+        // (in double, as it wraps in std::size_t on 32-bit builds for large
+        // costs; a bound std::size_t can't hold isn't checked)
+        auto const d = [](std::size_t const v) {
+            return static_cast<double>(v);
+        };
+        double const huge = 4.0 *
+            (std::max) ({d(available) * d(available) * d(core),
+                d(available) * d(start), d(available) * d(per_core),
+                1000000.0});
+        if (huge < d((std::numeric_limits<std::size_t>::max)()))
+        {
+            HPX_TEST_EQ_MSG(tscs.processing_units_count(exec, iteration,
+                                static_cast<std::size_t>(huge)),
+                available, executor.c_str());
+        }
 
         // on two cores, a loop of one core's work has chunks of the value
         HPX_TEST_EQ_MSG(tscs.get_chunk_size(exec, iteration, 2, per_core),
