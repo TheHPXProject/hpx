@@ -82,8 +82,7 @@ int ping_from_here(hpx::id_type const& target, int const timeout_ms)
 
     try
     {
-        return f.get() == hpx::naming::get_locality_id_from_id(target) ? 0 :
-                                                                         -2;
+        return f.get() == hpx::naming::get_locality_id_from_id(target) ? 0 : -2;
     }
     catch (hpx::exception const& e)
     {
