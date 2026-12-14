@@ -590,12 +590,17 @@ namespace hpx::parcelset {
 
     void parcelhandler::remove_handler(locality const& dest)
     {
+        // Release the handlers after unlocking: destroying one waits for its
+        // flush timer callbacks, which send parcels.
+        std::vector<std::shared_ptr<policies::message_handler>> removed;
+
         std::scoped_lock<mutex_type> l(handlers_mtx_);
         auto const end = handlers_.end();
         for (auto it = handlers_.begin(); it != end; /**/)
         {
             if (it->first.first == dest)
             {
+                removed.push_back(HPX_MOVE(it->second));
                 it = handlers_.erase(it);
             }
             else
@@ -708,6 +713,10 @@ namespace hpx::parcelset {
                             did_some_work;
                     }
                 }
+
+                // a handler removed meanwhile is released here, before the
+                // lock is taken again
+                handlers.clear();
             }
         }
 
