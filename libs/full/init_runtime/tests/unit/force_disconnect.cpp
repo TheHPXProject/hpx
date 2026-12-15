@@ -203,6 +203,13 @@ std::uint32_t sleep_locality(int const ms)
 }
 HPX_PLAIN_ACTION(sleep_locality, sleep_locality_action)
 
+// Ends the process of the locality it runs on, so its result never arrives.
+std::uint32_t exit_locality()
+{
+    std::_Exit(0);
+}
+HPX_PLAIN_ACTION(exit_locality, exit_locality_action)
+
 // Calls hpx::force_disconnect on the locality this action runs on. Returns the
 // error it reported, or zero if it succeeded.
 int force_disconnect_from_here(hpx::id_type const& locality)
@@ -449,6 +456,41 @@ void test_disconnect_with_inflight_parcel(hpx::id_type const& target)
         HPX_TEST(false);
     }
     HPX_TEST_MSG(outcome_is_acceptable, error_message);
+}
+
+// Calls whose results never arrive must complete once their locality has been
+// disconnected: the process of the locality ends while it runs them.
+void test_disconnect_with_lost_results(
+    process::child& worker, hpx::id_type const& target)
+{
+    if (!target)
+    {
+        return;
+    }
+
+    std::vector<hpx::future<std::uint32_t>> calls;
+    for (int i = 0; i != 10; ++i)
+    {
+        calls.push_back(hpx::async<sleep_locality_action>(target, 100000));
+    }
+    calls.push_back(hpx::async<exit_locality_action>(target));
+    HPX_TEST_EQ(worker.wait_for_exit(hpx::launch::sync), 0);
+
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    HPX_TEST_EQ(hpx::force_disconnect(target, ec), 0);
+    HPX_TEST(!ec);
+
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    for (auto& f : calls)
+    {
+        bool const ready = f.wait_until(deadline) == hpx::future_status::ready;
+        HPX_TEST(ready);
+        if (ready)
+        {
+            HPX_TEST(f.has_exception());
+        }
+    }
 }
 
 // Repeatedly launching and force-disconnecting distinct worker localities
@@ -934,6 +976,12 @@ int hpx_main(hpx::program_options::variables_map& vm)
     {
         auto [w7, id7] = launch_worker(exe, 7);
         test_disconnect_unreachable_locality(w7, id7);
+    }
+
+    enter_phase("Disconnecting a locality that lost the results of calls.");
+    {
+        auto [w10, id10] = launch_worker(exe, 10);
+        test_disconnect_with_lost_results(w10, id10);
     }
 
     enter_phase("Shutting down.");

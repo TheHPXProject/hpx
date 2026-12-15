@@ -436,6 +436,11 @@ namespace hpx {
     /// bounded time for the locality to acknowledge its shutdown, so an
     /// unreachable locality does not block the caller indefinitely.
     ///
+    /// Calls of actions on the removed locality whose results have not arrived
+    /// yet (on any of the remaining localities) fail with
+    /// \a hpx::error::locality_was_disconnected. Results that arrive later
+    /// are dropped.
+    ///
     HPX_CXX_EXPORT HPX_EXPORT int force_disconnect(
         hpx::id_type const& locality, hpx::error_code& ec = throws);
 #endif

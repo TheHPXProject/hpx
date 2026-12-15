@@ -22,6 +22,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 
 // A trivial action used to probe whether a given locality is still reachable,
 // i.e. still registered with AGAS and present in the connection caches.
@@ -45,6 +46,13 @@ std::uint32_t sleep_locality(int const ms)
     return hpx::get_locality_id();
 }
 HPX_PLAIN_ACTION(sleep_locality, sleep_locality_action)
+
+// Ends the process of the locality it runs on, so its result never arrives.
+std::uint32_t exit_locality()
+{
+    std::_Exit(0);
+}
+HPX_PLAIN_ACTION(exit_locality, exit_locality_action)
 
 // Used to call hpx::force_disconnect from this locality instead of the console.
 // Returns the error it reported, or zero if it succeeded.
