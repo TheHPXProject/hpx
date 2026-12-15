@@ -136,6 +136,9 @@ namespace {
                 }
                 catch (hpx::thread_interrupted const&)
                 {
+                    // The interruption may surface after all worker shares
+                    // complete. The completed count is checked below.
+                    return;
                 }
                 catch (...)
                 {
