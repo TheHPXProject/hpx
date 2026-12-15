@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstddef>
 #include <exception>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -97,11 +98,74 @@ namespace {
         HPX_TEST(interrupted.load(std::memory_order_acquire));
         HPX_TEST_EQ(completed.load(std::memory_order_acquire), shape.size());
     }
+
+    void test_busy_region()
+    {
+        using hpx::execution::experimental::suspending_fork_join_executor;
+
+        if (hpx::get_num_worker_threads() < 2)
+        {
+            return;
+        }
+
+        // Match the issue's busy body and default spin duration. The body has
+        // no HPX interruption point; a separate OS thread releases it so an
+        // HPX worker cannot starve the controller while all workers are busy.
+        suspending_fork_join_executor const exec;
+        std::vector<int> const shape(hpx::get_num_worker_threads());
+        for (int round = 0; round != 12; ++round)
+        {
+            std::atomic<bool> entered{false};
+            std::atomic<bool> release{false};
+            std::atomic<std::size_t> completed{0};
+            std::exception_ptr unexpected;
+
+            hpx::thread caller([&] {
+                try
+                {
+                    hpx::parallel::execution::bulk_sync_execute(
+                        exec,
+                        [&](int) {
+                            entered.store(true, std::memory_order_release);
+                            while (!release.load(std::memory_order_acquire))
+                            {
+                            }
+                            completed.fetch_add(1, std::memory_order_relaxed);
+                        },
+                        shape);
+                }
+                catch (hpx::thread_interrupted const&)
+                {
+                }
+                catch (...)
+                {
+                    unexpected = std::current_exception();
+                }
+            });
+
+            std::thread controller([&] {
+                while (!entered.load(std::memory_order_acquire))
+                {
+                    std::this_thread::yield();
+                }
+                caller.interrupt();
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                release.store(true, std::memory_order_release);
+            });
+
+            caller.join();
+            controller.join();
+            HPX_TEST(!unexpected);
+            HPX_TEST_EQ(
+                completed.load(std::memory_order_acquire), shape.size());
+        }
+    }
 }    // namespace
 
 int hpx_main()
 {
     test_interrupted_region();
+    test_busy_region();
     return hpx::local::finalize();
 }
 

@@ -1479,8 +1479,7 @@ namespace hpx::execution::experimental::detail {
         return revoked;
     }
 
-    void suspending_fork_join_shared_data::wait_for_workers(
-        region& r, bool& wait_for_notifier)
+    void suspending_fork_join_shared_data::wait_for_workers(region& r)
     {
         // spin first, giving way to other work
         if (spin_rounds_ != 0)
@@ -1512,7 +1511,6 @@ namespace hpx::execution::experimental::detail {
                 // done before this was parked: nobody wakes it
                 return;
             }
-            wait_for_notifier = true;
             while (!r.caller_notified)
             {
                 // The worker threads use data on the stack of this thread, so
@@ -1867,11 +1865,25 @@ namespace hpx::execution::experimental::detail {
             {
                 caller_priority.emplace(threads::thread_priority::bound);
             }
-            bool wait_for_notifier = false;
-            hpx::detail::try_catch_exception_ptr(
-                [&] { wait_for_workers(r, wait_for_notifier); },
+            hpx::detail::try_catch_exception_ptr([&] { wait_for_workers(r); },
                 [&](std::exception_ptr error) {
-                    wait_error = HPX_MOVE(error);
+                    // An aborted suspension was ignored before this fix.
+                    // Preserve that behavior after the region has finished.
+                    try
+                    {
+                        std::rethrow_exception(error);
+                    }
+                    catch (hpx::exception const& e)
+                    {
+                        if (e.get_error() != hpx::error::yield_aborted)
+                        {
+                            wait_error = error;
+                        }
+                    }
+                    catch (...)
+                    {
+                        wait_error = error;
+                    }
                     hpx::this_thread::disable_interruption disable;
 
                     // An aborted condition-variable wait can miss its one
@@ -1885,7 +1897,8 @@ namespace hpx::execution::experimental::detail {
                                        region::count_mask) != 0;
                         },
                         "suspending_fork_join_executor::wait_for_workers");
-                    if (wait_for_notifier)
+                    if ((r.remaining.load(std::memory_order_acquire) &
+                            region::caller_parked_bit) != 0)
                     {
                         wait_to_completion(
                             [&] {
@@ -1905,6 +1918,7 @@ namespace hpx::execution::experimental::detail {
 
         if (wait_error)
         {
+            // A wait failure takes precedence if the body also failed.
             std::rethrow_exception(wait_error);
         }
 
