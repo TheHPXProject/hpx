@@ -180,11 +180,17 @@ namespace hpx::util {
         int* argc, char*** argv, util::runtime_configuration& cfg)
     {
         scoped_lock l(mtx_);
-        if (enabled_)
-            return;    // don't call twice
 
-        has_called_init_ = false;
+        // called twice for each runtime, the first call has selected this
+        // parcelport already (see below)
+        if (enabled_ && cfg.has_entry("hpx.parcel.gasnet.rank"))
+        {
+            return;
+        }
 
+        // An earlier runtime of this process may have used GASNet: whether
+        // this one does depends on its own configuration. GASNet itself
+        // stays initialized until the process ends.
         enabled_ = check_gasnet_environment(cfg);
         if (!enabled_)
         {
@@ -194,130 +200,136 @@ namespace hpx::util {
 
         cfg.add_entry("hpx.parcel.bootstrap", "gasnet");
 
-        // Create the GASNet-EX client, primordial endpoint and team.  This
-        // is collective over the whole job and carries an implicit barrier.
-        // The optional GEX_FLAG_USES_GASNET1 legacy support is deliberately
-        // NOT requested: we only need gex_* calls plus the restricted-context
-        // helpers gasnet_exit() and gasnet_getMaxLocalSegmentSize(), which
-        // are available without it.
-        //
-        // AMMPI's default network depth (4 outstanding messages per peer)
-        // starves the page pipeline; 64 is ~1.7x faster on all-to-all
-        // traffic.  An explicit GASNET_NETWORKDEPTH always wins.
-        ::setenv("GASNET_NETWORKDEPTH", "64", 0);
-
-        if (gex_Client_Init(&client_, &ep_, &tm_, "HPX", argc, argv, 0) !=
-            GASNET_OK)
+        if (!has_called_init_)
         {
-            // explicitly disable gasnet if not run by a GASNet job launcher
-            cfg.add_entry("hpx.parcel.gasnet.enable", "0");
-            enabled_ = false;
+            // Create the GASNet-EX client, primordial endpoint and team.  This
+            // is collective over the whole job and carries an implicit barrier.
+            // The optional GEX_FLAG_USES_GASNET1 legacy support is deliberately
+            // NOT requested: we only need gex_* calls plus the restricted-context
+            // helpers gasnet_exit() and gasnet_getMaxLocalSegmentSize(), which
+            // are available without it.
+            //
+            // AMMPI's default network depth (4 outstanding messages per peer)
+            // starves the page pipeline; 64 is ~1.7x faster on all-to-all
+            // traffic.  An explicit GASNET_NETWORKDEPTH always wins.
+            ::setenv("GASNET_NETWORKDEPTH", "64", 0);
 
-            throw std::runtime_error(
-                "gasnet_environment::init: gex_Client_Init failed (is the "
-                "application launched under a GASNet job launcher such as "
-                "gasnetrun_*?)");
-        }
-
-        // The parcelport issues GASNet-EX calls concurrently from the parcels
-        // io driver strands, which requires a thread-multiple (PAR/PARSYNC)
-        // build of GASNet.  QueryMaxThreads() reports the number of threads
-        // that may call the GASNet API inside this process (1 in a SEQ build),
-        // so refuse to run under a single-threaded build, where concurrent
-        // io-driver RMA would be undefined behavior.
-        std::uint64_t const max_threads = gex_System_QueryMaxThreads();
-        if (max_threads < 2)
-        {
-            cfg.add_entry("hpx.parcel.gasnet.enable", "0");
-            enabled_ = false;
-            throw std::runtime_error(
-                "gasnet_environment::init: GASNet build does not support "
-                "thread-multiple mode (gex_System_QueryMaxThreads() == " +
-                std::to_string(max_threads) + "); a PAR gex build is required");
-        }
-
-        // Size of the single registered segment this locality attaches.  The
-        // parcelport mailbox carves its tx/rx pools and credit matrices out
-        // of the first bytes of this segment.  Attaching the largest segment
-        // the runtime permits would pin almost all physical memory of a big
-        // node, so attach only what the mailbox needs (it reports a clear
-        // error if that exceeds what the runtime permits).
-        max_local_segment_size_ =
-            static_cast<std::size_t>(gasnet_getMaxLocalSegmentSize());
-        if (max_local_segment_size_ == 0)
-        {
-            // Some conduits may conservatively disallow segment attachment.
-            cfg.add_entry("hpx.parcel.gasnet.enable", "0");
-            enabled_ = false;
-            throw std::runtime_error(
-                "gasnet_environment::init: no usable registered segment "
-                "(gasnet_getMaxLocalSegmentSize() == 0); the gasnet "
-                "parcelport requires a registered segment for RMA");
-        }
-
-        std::size_t const num_pes = static_cast<std::size_t>(size());
-        std::size_t const slots_per_dst = slots(cfg);
-        // gex_Segment_Attach() wants a whole number of pages
-        std::size_t const needed = symmetric_bytes(
-            num_pes, slots_per_dst, mtu(cfg, num_pes, slots_per_dst));
-        std::size_t const page = static_cast<std::size_t>(GASNET_PAGESIZE);
-        std::size_t const attach_size = (std::min) (max_local_segment_size_,
-            (needed + page - 1) / page * page);
-
-        // Collective attach of our (zero-initialized by the runtime, but we
-        // still zero the mailbox carve later) segment, bound to the
-        // primordial endpoint.  Implicit barrier on return.
-        if (gex_Segment_Attach(&segment_, tm_, attach_size) != GASNET_OK)
-        {
-            cfg.add_entry("hpx.parcel.gasnet.enable", "0");
-            enabled_ = false;
-            throw std::runtime_error(
-                "gasnet_environment::init: gex_Segment_Attach failed");
-        }
-        HPX_ASSERT(segment_ != GEX_SEGMENT_INVALID);
-
-        segment_addr_ = gex_Segment_QueryAddr(segment_);
-        segment_size_ =
-            static_cast<std::size_t>(gex_Segment_QuerySize(segment_));
-        HPX_ASSERT(segment_addr_ != nullptr);
-        HPX_ASSERT(segment_size_ >= attach_size);
-
-        // Discover the base address of every peer's segment in that peer's
-        // own address space.  After the collective attach every primordial
-        // segment is implicitly 'published', so the non-blocking query below
-        // succeeds for every rank.  Each query event is waited before the
-        // next query re-uses its OUT arguments.
-        std::size_t const npes = static_cast<std::size_t>(size());
-        remote_segment_addrs_.clear();
-        remote_segment_addrs_.reserve(npes);
-        for (std::size_t r = 0; r < npes; ++r)
-        {
-            void* owneraddr = nullptr;
-            void* localaddr = nullptr;
-            std::uintptr_t len = 0;
-            gex_Event_t const ev = gex_EP_QueryBoundSegmentNB(tm_,
-                static_cast<gex_Rank_t>(r), &owneraddr, &localaddr, &len, 0);
-            gex_Event_Wait(ev);
-            if (gex_Event_Test(ev) != GASNET_OK || owneraddr == nullptr)
+            if (gex_Client_Init(&client_, &ep_, &tm_, "HPX", argc, argv, 0) !=
+                GASNET_OK)
             {
+                // explicitly disable gasnet if not run by a GASNet job launcher
+                cfg.add_entry("hpx.parcel.gasnet.enable", "0");
+                enabled_ = false;
+
                 throw std::runtime_error(
-                    std::string("gasnet_environment::init: "
-                                "gex_EP_QueryBoundSegmentNB failed for rank ") +
-                    std::to_string(r) + " (result " +
-                    std::to_string(gex_Event_Test(ev)) + ")");
+                    "gasnet_environment::init: gex_Client_Init failed (is the "
+                    "application launched under a GASNet job launcher such as "
+                    "gasnetrun_*?)");
             }
-            remote_segment_addrs_.push_back(owneraddr);
+
+            // The parcelport issues GASNet-EX calls concurrently from the parcels
+            // io driver strands, which requires a thread-multiple (PAR/PARSYNC)
+            // build of GASNet.  QueryMaxThreads() reports the number of threads
+            // that may call the GASNet API inside this process (1 in a SEQ build),
+            // so refuse to run under a single-threaded build, where concurrent
+            // io-driver RMA would be undefined behavior.
+            std::uint64_t const max_threads = gex_System_QueryMaxThreads();
+            if (max_threads < 2)
+            {
+                cfg.add_entry("hpx.parcel.gasnet.enable", "0");
+                enabled_ = false;
+                throw std::runtime_error(
+                    "gasnet_environment::init: GASNet build does not support "
+                    "thread-multiple mode (gex_System_QueryMaxThreads() == " +
+                    std::to_string(max_threads) +
+                    "); a PAR gex build is required");
+            }
+
+            // Size of the single registered segment this locality attaches.  The
+            // parcelport mailbox carves its tx/rx pools and credit matrices out
+            // of the first bytes of this segment.  Attaching the largest segment
+            // the runtime permits would pin almost all physical memory of a big
+            // node, so attach only what the mailbox needs (it reports a clear
+            // error if that exceeds what the runtime permits).
+            max_local_segment_size_ =
+                static_cast<std::size_t>(gasnet_getMaxLocalSegmentSize());
+            if (max_local_segment_size_ == 0)
+            {
+                // Some conduits may conservatively disallow segment attachment.
+                cfg.add_entry("hpx.parcel.gasnet.enable", "0");
+                enabled_ = false;
+                throw std::runtime_error(
+                    "gasnet_environment::init: no usable registered segment "
+                    "(gasnet_getMaxLocalSegmentSize() == 0); the gasnet "
+                    "parcelport requires a registered segment for RMA");
+            }
+
+            std::size_t const num_pes = static_cast<std::size_t>(size());
+            std::size_t const slots_per_dst = slots(cfg);
+            // gex_Segment_Attach() wants a whole number of pages
+            std::size_t const needed = symmetric_bytes(
+                num_pes, slots_per_dst, mtu(cfg, num_pes, slots_per_dst));
+            std::size_t const page = static_cast<std::size_t>(GASNET_PAGESIZE);
+            std::size_t const attach_size = (std::min) (max_local_segment_size_,
+                (needed + page - 1) / page * page);
+
+            // Collective attach of our (zero-initialized by the runtime, but we
+            // still zero the mailbox carve later) segment, bound to the
+            // primordial endpoint.  Implicit barrier on return.
+            if (gex_Segment_Attach(&segment_, tm_, attach_size) != GASNET_OK)
+            {
+                cfg.add_entry("hpx.parcel.gasnet.enable", "0");
+                enabled_ = false;
+                throw std::runtime_error(
+                    "gasnet_environment::init: gex_Segment_Attach failed");
+            }
+            HPX_ASSERT(segment_ != GEX_SEGMENT_INVALID);
+
+            segment_addr_ = gex_Segment_QueryAddr(segment_);
+            segment_size_ =
+                static_cast<std::size_t>(gex_Segment_QuerySize(segment_));
+            HPX_ASSERT(segment_addr_ != nullptr);
+            HPX_ASSERT(segment_size_ >= attach_size);
+
+            // Discover the base address of every peer's segment in that peer's
+            // own address space.  After the collective attach every primordial
+            // segment is implicitly 'published', so the non-blocking query below
+            // succeeds for every rank.  Each query event is waited before the
+            // next query re-uses its OUT arguments.
+            std::size_t const npes = static_cast<std::size_t>(size());
+            remote_segment_addrs_.clear();
+            remote_segment_addrs_.reserve(npes);
+            for (std::size_t r = 0; r < npes; ++r)
+            {
+                void* owneraddr = nullptr;
+                void* localaddr = nullptr;
+                std::uintptr_t len = 0;
+                gex_Event_t const ev =
+                    gex_EP_QueryBoundSegmentNB(tm_, static_cast<gex_Rank_t>(r),
+                        &owneraddr, &localaddr, &len, 0);
+                gex_Event_Wait(ev);
+                if (gex_Event_Test(ev) != GASNET_OK || owneraddr == nullptr)
+                {
+                    throw std::runtime_error(
+                        std::string(
+                            "gasnet_environment::init: "
+                            "gex_EP_QueryBoundSegmentNB failed for rank ") +
+                        std::to_string(r) + " (result " +
+                        std::to_string(gex_Event_Test(ev)) + ")");
+                }
+                remote_segment_addrs_.push_back(owneraddr);
+            }
+
+            // Make sure every PE has finished attaching its segment, discovered
+            // the peer addresses and zeroed its carve before any parcel traffic
+            // is allowed to start (the parcelport re-uses this barrier in
+            // do_run()).
+            barrier();
+
+            has_called_init_ = true;
         }
 
-        // Make sure every PE has finished attaching its segment, discovered
-        // the peer addresses and zeroed its carve before any parcel traffic
-        // is allowed to start (the parcelport re-uses this barrier in
-        // do_run()).
-        barrier();
-
-        has_called_init_ = true;
-
-        cfg.set_num_localities(static_cast<std::uint32_t>(npes));
+        cfg.set_num_localities(static_cast<std::uint32_t>(size()));
 
         int const this_rank = rank();
         if (this_rank == 0)
@@ -345,7 +357,7 @@ namespace hpx::util {
             return;
         }
 
-        if (enabled_ && has_called_init_)
+        if (has_called_init_)
         {
             has_called_init_ = false;
 

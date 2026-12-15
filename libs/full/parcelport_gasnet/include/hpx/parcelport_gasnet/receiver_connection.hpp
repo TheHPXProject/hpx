@@ -197,7 +197,7 @@ namespace hpx::parcelset::policies::gasnet {
                     chunk_size, mailboxes_.checksum_enabled()))
             {
                 mailboxes_.release_page(src_pe);
-                return handle_malformed_header(header);
+                return handle_malformed_page(header, false);
             }
 
             // Sequence cross-checks: every continuation chunk must belong to
@@ -208,7 +208,7 @@ namespace hpx::parcelset::policies::gasnet {
                 header.chunk_index != received_chunks_)
             {
                 mailboxes_.release_page(src_pe);
-                return handle_malformed_header(header);
+                return handle_malformed_page(header, true);
             }
 
             std::size_t const header_size = detail::header_size;
@@ -216,7 +216,7 @@ namespace hpx::parcelset::policies::gasnet {
             if (!consume(page + header_size, chunk_size))
             {
                 mailboxes_.release_page(src_pe);
-                return handle_malformed_header(header);
+                return handle_malformed_page(header, true);
             }
             mailboxes_.release_page(src_pe);
             received_chunks_++;
@@ -246,6 +246,28 @@ namespace hpx::parcelset::policies::gasnet {
                 remaining = header.num_chunks - header.chunk_index - 1;
             }
 
+            return drop_message(header, remaining);
+        }
+
+        // The same for a page that should have continued the message being
+        // collected. Pages are neither lost nor reordered, so the number of
+        // pages left is known from the message's first page, the header of this
+        // one can be wrong. Only a valid page of another message (the sender
+        // has given up on this one) tells what to skip itself.
+        bool handle_malformed_page(
+            detail::message_header const& header, bool page_ok) noexcept
+        {
+            if (page_ok && header.message_id != expected_message_id_)
+            {
+                return handle_malformed_header(header);
+            }
+            return drop_message(
+                header, expected_chunks_ - received_chunks_ - 1);
+        }
+
+        bool drop_message(detail::message_header const& header,
+            std::size_t const remaining) noexcept
+        {
             std::fprintf(stderr,
                 "gasnet: PE %zu: dropping malformed message from src %d "
                 "(num_chunks=%u chunk_index=%u message_id=%llu "

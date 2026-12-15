@@ -4,9 +4,10 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests gasnet_remote_action)
+set(tests gasnet_remote_action gasnet_several_runtimes)
 
 set(gasnet_remote_action_PARAMETERS LOCALITIES 2 PARCELPORTS gasnet)
+set(gasnet_several_runtimes_PARAMETERS LOCALITIES 2 PARCELPORTS gasnet)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)
