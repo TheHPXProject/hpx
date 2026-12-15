@@ -52,6 +52,7 @@ namespace hpx::threads::policies {
                 "steal_request_forwarded",
                 "steal_request_failed",
                 "steal_request_withdrawn",
+                "steal_request_woke_sleeper",
                 "steal_tasks_sent",
                 "steal_tasks_received",
                 "steal_answers_received",
