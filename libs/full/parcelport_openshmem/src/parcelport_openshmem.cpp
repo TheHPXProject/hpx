@@ -40,6 +40,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -243,78 +244,136 @@ namespace hpx::parcelset {
             }
 
             // Whether to compare the settings below across all PEs at startup.
-            // Has to be the same on every PE, the comparison is collective.
             static bool uniform_check(util::runtime_configuration const& ini)
             {
                 return hpx::util::get_entry_as<bool>(
-                    ini, "hpx.parcel.openshmem.uniform_check", false);
+                    ini, "hpx.parcel.openshmem.uniform_check", true);
             }
 
-            // Every PE must use the same mtu, slots and checksum: the size of
-            // the rings, the position of a page in them and its layout depend
-            // on these values, a mismatch corrupts transfers silently.  Compare
-            // them with the values of PE 0 and end the job if they differ.
+            struct page_settings
+            {
+                std::size_t mtu = 0;
+                std::size_t slots = 1;
+            };
+
+            // Read the settings of the pages and make sure that all PEs can use
+            // them. Every PE must use the same mtu, slots and checksum: the
+            // size of the rings, the position of a page in them and its layout
+            // depend on these values, a mismatch corrupts transfers silently.
             //
             // Collective.  This runs before the rings are allocated, as
-            // shmem_calloc() needs the same size on every PE.  The memory used
-            // here has a fixed size.
-            static void check_uniform_settings(std::size_t my_pe,
-                std::size_t mtu, std::size_t slots, bool checksum)
+            // shmem_calloc() needs the same size on every PE and waits for all
+            // of them.  If the settings can't be used on one PE, all PEs throw:
+            // the others would wait for it forever otherwise.
+            static page_settings get_page_settings(
+                util::runtime_configuration const& ini, std::size_t num_pes,
+                std::size_t my_pe)
             {
-                constexpr std::size_t count = 3;
+                // a parcelport that is compiled in but not selected for this
+                // run (another one is) has no OpenSHMEM runtime to carve from,
+                // and its settings don't matter
+                page_settings settings;
+                if (!util::openshmem_environment::enabled())
+                {
+                    return settings;
+                }
+
+                std::exception_ptr error;
+                try
+                {
+                    settings.slots = slots(ini);
+                    settings.mtu = mtu(ini, num_pes, settings.slots);
+                    mailbox_array::check_geometry(num_pes, settings.slots,
+                        settings.mtu, symmetric_memory_size(ini));
+                }
+                catch (...)
+                {
+                    error = std::current_exception();
+                }
+
+                // mtu, slots, checksum, whether this PE has valid settings, and
+                // whether any PE has failed; the memory has a fixed size
+                constexpr std::size_t count = 5;
+                constexpr std::size_t valid = 3;
+                constexpr std::size_t failed = 4;
                 auto* const shared = static_cast<std::uint64_t*>(
                     shmem_malloc(count * sizeof(std::uint64_t)));
                 if (!shared)
                 {
                     HPX_THROW_EXCEPTION(hpx::error::out_of_memory,
-                        "openshmem::parcelport::check_uniform_settings",
+                        "openshmem::parcelport::get_page_settings",
                         "shmem_malloc failed on PE {}", my_pe);
                 }
 
-                shared[0] = mtu;
-                shared[1] = slots;
-                shared[2] = checksum ? 1 : 0;
+                shared[0] = settings.mtu;
+                shared[1] = settings.slots;
+                shared[2] = checksum(ini) ? 1 : 0;
+                shared[valid] = error ? 0 : 1;
+                shared[failed] = 0;
                 shmem_barrier_all();
 
-                std::uint64_t root[count] = {};
-                shmem_getmem(root, shared, sizeof(root), 0);
-                if (!std::equal(root, root + count, shared))
+                if (!error && uniform_check(ini))
                 {
-                    std::cerr
-                        << "openshmem: PE " << my_pe
-                        << ": the settings differ from those of PE 0: "
-                           "hpx.parcel.openshmem.mtu="
-                        << shared[0] << " (PE 0: " << root[0]
-                        << "), hpx.parcel.openshmem.slots=" << shared[1]
-                        << " (PE 0: " << root[1]
-                        << "), hpx.parcel.openshmem.checksum=" << shared[2]
-                        << " (PE 0: " << root[2]
-                        << "); all PEs must use the same values" << std::endl;
-
-                    // ends all PEs, the others may be waiting in a collective
-                    // operation already
-                    shmem_global_exit(EXIT_FAILURE);
+                    std::uint64_t root[valid + 1] = {};
+                    shmem_getmem(root, shared, sizeof(root), 0);
+                    if (root[valid] != 0 &&
+                        !std::equal(root, root + valid, shared))
+                    {
+                        error = HPX_GET_EXCEPTION(hpx::error::bad_parameter,
+                            "openshmem::parcelport::get_page_settings",
+                            hpx::util::format(
+                                "the settings of PE {} differ from those of PE "
+                                "0: hpx.parcel.openshmem.mtu={} (PE 0: {}), "
+                                "hpx.parcel.openshmem.slots={} (PE 0: {}), "
+                                "hpx.parcel.openshmem.checksum={} (PE 0: {}); "
+                                "all PEs must use the same values",
+                                my_pe, shared[0], root[0], shared[1], root[1],
+                                shared[2], root[2]));
+                    }
                 }
 
-                // don't release the memory while others still read it
+                if (error)
+                {
+                    for (std::size_t pe = 0; pe != num_pes; ++pe)
+                    {
+                        shmem_uint64_atomic_set(
+                            shared + failed, 1, static_cast<int>(pe));
+                    }
+                }
+
+                // completes the updates above on all PEs
                 shmem_barrier_all();
+                bool const any_failed =
+                    shmem_uint64_atomic_fetch(
+                        shared + failed, static_cast<int>(my_pe)) != 0;
                 shmem_free(shared);
+
+                if (error)
+                {
+                    std::rethrow_exception(error);
+                }
+                if (any_failed)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "openshmem::parcelport::get_page_settings",
+                        "the settings of the OpenSHMEM parcelport (mtu, slots, "
+                        "checksum, or the size of the symmetric heap) are "
+                        "invalid on another locality or differ between the "
+                        "localities");
+                }
+                return settings;
             }
 
             static mailbox_array create_mailboxes(
                 util::runtime_configuration const& ini, std::size_t num_pes,
-                std::size_t my_pe, std::size_t mtu, std::size_t slots)
+                std::size_t my_pe, page_settings const& settings)
             {
                 if (!util::openshmem_environment::enabled())
                 {
                     return mailbox_array();
                 }
-                if (uniform_check(ini))
-                {
-                    check_uniform_settings(my_pe, mtu, slots, checksum(ini));
-                }
-                return mailbox_array(num_pes, my_pe, mtu, slots,
-                    symmetric_memory_size(ini), checksum(ini),
+                return mailbox_array(num_pes, my_pe, settings.mtu,
+                    settings.slots, symmetric_memory_size(ini), checksum(ini),
                     scan_window(ini));
             }
 
@@ -328,16 +387,9 @@ namespace hpx::parcelset {
                     util::openshmem_environment::enabled() ? shmem_n_pes() : 1))
               , my_pe_(static_cast<std::size_t>(
                     util::openshmem_environment::enabled() ? shmem_my_pe() : 0))
-              // a parcelport that is compiled in but not selected for this
-              // run (another one is) has no OpenSHMEM runtime to carve from,
-              // and its settings don't matter
-              , mtu_(util::openshmem_environment::enabled() ?
-                        mtu(ini, num_pes_, slots(ini)) :
-                        0)
-              , slots_(util::openshmem_environment::enabled() ? slots(ini) : 1)
+              , settings_(get_page_settings(ini, num_pes_, my_pe_))
               , stop_timeout_(stop_timeout(ini))
-              , mailboxes_(
-                    create_mailboxes(ini, num_pes_, my_pe_, mtu_, slots_))
+              , mailboxes_(create_mailboxes(ini, num_pes_, my_pe_, settings_))
               , sender_(&mailboxes_)
               , receiver_(*this)
             {
@@ -693,7 +745,7 @@ namespace hpx::parcelset {
 
             constexpr std::size_t mtu() const noexcept
             {
-                return mtu_;
+                return settings_.mtu;
             }
 
             bool send_immediate(parcelset::parcelport* pp,
@@ -780,8 +832,7 @@ namespace hpx::parcelset {
 
             std::size_t num_pes_;
             std::size_t my_pe_;
-            std::size_t mtu_;
-            std::size_t slots_;
+            page_settings settings_;
             std::size_t stop_timeout_ = 30;
             std::size_t arena_count_ = 1;
             mailbox_array mailboxes_;
@@ -860,8 +911,7 @@ struct hpx::traits::plugin_config_data<
                // tripwire and must be identical on every PE.
                "checksum = 1\n"
                // Compare mtu, slots and checksum across all PEs at startup.
-               // Has to be the same on every PE itself.
-               "uniform_check = 0\n"
+               "uniform_check = 1\n"
                // Max source PEs probed per receive-scan pass (0 = all).
                // Bounds the per-pass remote round-trip cost at large n.
                "scan_window = 8\n"

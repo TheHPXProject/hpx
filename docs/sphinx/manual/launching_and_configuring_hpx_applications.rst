@@ -1781,7 +1781,7 @@ set to ``ON``). See :ref:`openshmem_pp_settings` for their description.
    symmetric_memory_size = 268435456
    stop_timeout = 30
    checksum = 1
-   uniform_check = 0
+   uniform_check = 1
    scan_window = 8
    worker_progress = 1
    sendimm = 1

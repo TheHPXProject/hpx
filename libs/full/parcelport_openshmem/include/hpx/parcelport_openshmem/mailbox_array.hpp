@@ -343,50 +343,32 @@ namespace hpx::parcelset::policies::openshmem {
                 2 * npes * npes * sizeof(std::uint32_t);
         }
 
-        mailbox_array() = default;
-
-        mailbox_array(std::size_t num_pes, std::size_t my_pe, std::size_t mtu,
-            std::size_t slots_per_dst,
-            std::size_t symmetric_memory_size = default_symmetric_memory_size,
-            bool checksum = true,
-            std::size_t probe_window = default_probe_window)
-          : num_pes_(num_pes)
-          , my_pe_(my_pe)
-          , mtu_(mtu)
-          , slots_per_dst_(slots_per_dst)
-          , symmetric_memory_size_(symmetric_memory_size)
-          , checksum_(checksum)
-          , probe_window_(probe_window)
+        // Throws if the mailbox for the given geometry can't be allocated,
+        // returns the size of the symmetric heap. The settings may differ
+        // between the PEs: call this before anything collective.
+        static std::size_t check_geometry(std::size_t num_pes,
+            std::size_t slots_per_dst, std::size_t mtu,
+            std::size_t symmetric_memory_size)
         {
-            HPX_ASSERT(slots_per_dst_ > 0);
-            // The 32-bit counters wrap; 'counter % slots_per_dst_' stays
-            // consecutive across the wrap only for a power of two.
-            HPX_ASSERT(std::has_single_bit(slots_per_dst_));
-
             // symmetric_bytes() must not overflow; half of the address space
             // leaves ample room for the rows besides the pages
-            if (mtu_ > (std::numeric_limits<std::size_t>::max)() / 4 /
-                    num_pes_ / slots_per_dst_)
+            if (mtu > (std::numeric_limits<std::size_t>::max)() / 4 / num_pes /
+                    slots_per_dst)
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "openshmem::mailbox_array::mailbox_array",
+                    "openshmem::mailbox_array::check_geometry",
                     "hpx.parcel.openshmem.slots ({}) and "
                     "hpx.parcel.openshmem.mtu ({}) are too large",
-                    slots_per_dst_, mtu_);
+                    slots_per_dst, mtu);
             }
 
-            std::size_t const pages = num_pes_ * slots_per_dst_ * mtu_;
-
-            // one zeroed allocation; zeroed produced/consumed = correct
-            // monotonic start state (0 pages produced/consumed).
             std::size_t const bytes =
-                symmetric_bytes(num_pes_, slots_per_dst_, mtu_);
+                symmetric_bytes(num_pes, slots_per_dst, mtu);
 
             // The runtime's real symmetric heap size (SMA_SYMMETRIC_SIZE, as
             // understood by OpenMPI's oshmem) takes precedence over the
             // configured expectation.  Overflowing it is fatal inside
-            // shmem_calloc, so reject the geometry up front, identically on
-            // every PE (the inputs are identical), before any collective call.
+            // shmem_calloc, so reject the geometry up front.
             if (char const* env = std::getenv("SMA_SYMMETRIC_SIZE"))
             {
                 char* end = nullptr;
@@ -422,24 +404,56 @@ namespace hpx::parcelset::policies::openshmem {
                             (std::numeric_limits<std::size_t>::max)() / 2 + 1);
                     if (v < limit)
                     {
-                        symmetric_memory_size_ = static_cast<std::size_t>(v);
+                        symmetric_memory_size = static_cast<std::size_t>(v);
                     }
                 }
             }
-            if (symmetric_memory_size_ > 0 && bytes > symmetric_memory_size_)
+            if (symmetric_memory_size > 0 && bytes > symmetric_memory_size)
             {
                 HPX_THROW_EXCEPTION(hpx::error::out_of_memory,
-                    "openshmem::mailbox_array::mailbox_array",
+                    "openshmem::mailbox_array::check_geometry",
                     "mailbox geometry needs " + std::to_string(bytes) +
                         " bytes of symmetric memory (npes=" +
-                        std::to_string(num_pes_) +
-                        " slots=" + std::to_string(slots_per_dst_) +
-                        " mtu=" + std::to_string(mtu_) +
+                        std::to_string(num_pes) +
+                        " slots=" + std::to_string(slots_per_dst) +
+                        " mtu=" + std::to_string(mtu) +
                         ") but the symmetric heap is only " +
-                        std::to_string(symmetric_memory_size_) +
+                        std::to_string(symmetric_memory_size) +
                         " bytes; lower hpx.parcel.openshmem.slots/mtu or "
                         "raise it with SMA_SYMMETRIC_SIZE");
             }
+            return symmetric_memory_size;
+        }
+
+        mailbox_array() = default;
+
+        mailbox_array(std::size_t num_pes, std::size_t my_pe, std::size_t mtu,
+            std::size_t slots_per_dst,
+            std::size_t symmetric_memory_size = default_symmetric_memory_size,
+            bool checksum = true,
+            std::size_t probe_window = default_probe_window)
+          : num_pes_(num_pes)
+          , my_pe_(my_pe)
+          , mtu_(mtu)
+          , slots_per_dst_(slots_per_dst)
+          , symmetric_memory_size_(symmetric_memory_size)
+          , checksum_(checksum)
+          , probe_window_(probe_window)
+        {
+            HPX_ASSERT(slots_per_dst_ > 0);
+            // The 32-bit counters wrap; 'counter % slots_per_dst_' stays
+            // consecutive across the wrap only for a power of two.
+            HPX_ASSERT(std::has_single_bit(slots_per_dst_));
+
+            symmetric_memory_size_ = check_geometry(
+                num_pes_, slots_per_dst_, mtu_, symmetric_memory_size_);
+
+            std::size_t const pages = num_pes_ * slots_per_dst_ * mtu_;
+
+            // one zeroed allocation; zeroed produced/consumed = correct
+            // monotonic start state (0 pages produced/consumed).
+            std::size_t const bytes =
+                symmetric_bytes(num_pes_, slots_per_dst_, mtu_);
 
             // Advisory warning (PE 0 only) when the mapping grows large
             // relative to the symmetric segment the runtime was actually
