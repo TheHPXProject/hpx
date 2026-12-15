@@ -92,10 +92,12 @@ namespace hpx::util::detail {
 
     bool interval_timer::restart(bool evaluate_)
     {
-        if (!is_started_)
-            return start(evaluate_);
-
         std::unique_lock<mutex_type> l(mtx_);
+        if (!is_started_)
+        {
+            l.unlock();
+            return start(evaluate_);
+        }
 
         if (is_terminated_)
             return false;
