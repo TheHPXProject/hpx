@@ -1144,7 +1144,7 @@ namespace hpx::performance_counters {
                 &locality_counter_discoverer, ""},
 #endif
 #endif
-#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
             {"/threads/count/stack-allocations",
                 counter_type::monotonically_increasing,
                 "returns the number of HPX-thread objects with their own stack "
