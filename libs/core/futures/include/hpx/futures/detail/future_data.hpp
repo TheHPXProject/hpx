@@ -15,6 +15,7 @@
 #include <hpx/modules/async_base.hpp>
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/lock_registration.hpp>
 #include <hpx/modules/memory.hpp>
@@ -450,6 +451,34 @@ namespace hpx::lcos::detail {
             return base_type::get_result_void(&storage_, ec);
         }
 
+    private:
+        // Move the shared state from 'empty' to 'constructing'. While another
+        // setter is constructing, wait for it: its constructor may throw and
+        // leave the state 'empty' again, in which case this setter has to
+        // store its result. Throw only if the state is ready.
+        void claim_shared_state(char const* func)
+        {
+            state expected = empty;
+            while (!state_.compare_exchange_strong(expected, constructing,
+                std::memory_order_acq_rel, std::memory_order_acquire))
+            {
+                if (expected != constructing)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::promise_already_satisfied,
+                        func, "data has already been set for this future");
+                }
+
+                util::yield_while(
+                    [this] {
+                        return state_.load(std::memory_order_acquire) ==
+                            constructing;
+                    },
+                    func);
+                expected = empty;
+            }
+        }
+
+    public:
         // Set the result of the requested action.
         template <typename... Ts>
         void set_value(Ts&&... ts)
@@ -457,17 +486,10 @@ namespace hpx::lcos::detail {
             hpx::intrusive_ptr<future_data_base> this_(this);    // keep alive
 
             // Claim the shared state before constructing the result, so a
-            // second setter is rejected instead of constructing into storage_
-            // as well. 'constructing' does not have the 'ready' bit set, so
-            // readers still treat the shared state as not ready.
-            state expected = empty;
-            if (!state_.compare_exchange_strong(expected, constructing,
-                    std::memory_order_acq_rel, std::memory_order_acquire))
-            {
-                HPX_THROW_EXCEPTION(hpx::error::promise_already_satisfied,
-                    "future_data_base::set_value",
-                    "data has already been set for this future");
-            }
+            // second setter can't construct into storage_ as well.
+            // 'constructing' does not have the 'ready' bit set, so readers
+            // still treat the shared state as not ready.
+            claim_shared_state("future_data_base::set_value");
 
             // set the data, mtx_ is not held as the constructor runs user code
             auto* value_ptr = reinterpret_cast<result_type*>(&storage_);
@@ -554,14 +576,7 @@ namespace hpx::lcos::detail {
             hpx::intrusive_ptr<future_data_base> this_(this);    // keep alive
 
             // See set_value(), claim the shared state before constructing.
-            state expected = empty;
-            if (!state_.compare_exchange_strong(expected, constructing,
-                    std::memory_order_acq_rel, std::memory_order_acquire))
-            {
-                HPX_THROW_EXCEPTION(hpx::error::promise_already_satisfied,
-                    "future_data_base::set_exception",
-                    "data has already been set for this future");
-            }
+            claim_shared_state("future_data_base::set_exception");
 
             // set the data
             auto* exception_ptr =
