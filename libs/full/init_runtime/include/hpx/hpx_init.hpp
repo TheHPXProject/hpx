@@ -23,7 +23,9 @@
 #include <hpx/modules/init_runtime.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \namespace hpx

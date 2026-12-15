@@ -8,24 +8,27 @@
 #pragma once
 
 #include <hpx/assert.hpp>
-#include <hpx/async_base/query_dispatch.hpp>
 #include <hpx/execution/algorithms/detail/inject_scheduler.hpp>
 #include <hpx/execution/algorithms/detail/partial_algorithm.hpp>
 #include <hpx/execution/algorithms/detail/single_result.hpp>
 #include <hpx/execution/algorithms/run_loop.hpp>
-#include <hpx/execution_base/stdexec_forward.hpp>
 #include <hpx/modules/allocator_support.hpp>
+#include <hpx/modules/async_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/memory.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <system_error>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::execution::experimental {
 

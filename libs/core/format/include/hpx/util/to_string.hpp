@@ -12,8 +12,10 @@
 #include <hpx/format/api.hpp>
 #include <hpx/util/bad_lexical_cast.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <type_traits>
+#endif
 
 namespace hpx::util {
 

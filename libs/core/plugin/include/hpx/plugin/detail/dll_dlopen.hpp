@@ -14,11 +14,15 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <mutex>
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
 #if !defined(__ANDROID__) && !defined(ANDROID) && !defined(__APPLE__)
 #include <link.h>

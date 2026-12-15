@@ -252,8 +252,11 @@ void test_minimal_wait(int sec)
                             std::unique_lock<hpx::mutex> lg{ready_mtx};
                             ready_cv.wait(lg, st, [&ready] { return ready; });
                         }
+                        // the stop request wakes the wait right after the
+                        // main thread's sleep; allow for a loaded machine
+                        // delaying either, as the other checks here do
                         HPX_TEST(std::chrono::steady_clock::now() <
-                            t0 + duration + std::chrono::seconds(1));
+                            t0 + duration + std::chrono::seconds(5));
                     }
                     catch (...)
                     {

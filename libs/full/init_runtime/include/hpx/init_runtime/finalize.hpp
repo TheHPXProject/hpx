@@ -19,7 +19,9 @@
 
 #include <hpx/config/warnings_prefix.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
+#endif
 
 /// \namespace hpx
 namespace hpx {

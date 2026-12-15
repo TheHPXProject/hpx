@@ -30,11 +30,32 @@ namespace {
     hpx::condition_variable multiple_wake_cond;
     unsigned multiple_wake_count = 0;
 
+    // number of threads that have entered multiple_wake_cond.wait()
+    unsigned multiple_wake_entered = 0;
+
     void wait_for_condvar_and_increase_count()
     {
         std::unique_lock<hpx::mutex> lk(multiple_wake_mutex);
+        ++multiple_wake_entered;
         multiple_wake_cond.wait(lk);
         ++multiple_wake_count;
+    }
+
+    // A notification reaches only threads that are waiting already. Wait
+    // until 'count' threads have entered the wait: a thread releases the
+    // mutex only once it is queued on the condition variable, so all of them
+    // are queued (or were woken by an earlier notification) when this returns.
+    void wait_for_entered_waiters(unsigned const count)
+    {
+        for (;;)
+        {
+            {
+                std::unique_lock<hpx::mutex> lk(multiple_wake_mutex);
+                if (multiple_wake_entered >= count)
+                    return;
+            }
+            hpx::this_thread::yield();
+        }
     }
 
     void join_all(std::vector<hpx::thread>& group)
@@ -224,28 +245,25 @@ void test_condition_notify_one_wakes_from_relative_wait_until_with_predicate()
 void test_multiple_notify_one_calls_wakes_multiple_threads()
 {
     multiple_wake_count = 0;
+    multiple_wake_entered = 0;
 
     hpx::thread thread1(wait_for_condvar_and_increase_count);
     hpx::thread thread2(wait_for_condvar_and_increase_count);
 
-    hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
+    wait_for_entered_waiters(2);
     multiple_wake_cond.notify_one();
 
     hpx::thread thread3(wait_for_condvar_and_increase_count);
 
-    hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
+    wait_for_entered_waiters(3);
     multiple_wake_cond.notify_one();
     multiple_wake_cond.notify_one();
-    hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
-
-    {
-        std::unique_lock<hpx::mutex> lk(multiple_wake_mutex);
-        HPX_TEST(multiple_wake_count == 3);
-    }
 
     thread1.join();
     thread2.join();
     thread3.join();
+
+    HPX_TEST_EQ(multiple_wake_count, 3u);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -404,28 +422,25 @@ void test_condition_notify_all_wakes_from_relative_wait_until_with_predicate()
 void test_notify_all_following_notify_one_wakes_all_threads()
 {
     multiple_wake_count = 0;
+    multiple_wake_entered = 0;
 
     hpx::thread thread1(wait_for_condvar_and_increase_count);
     hpx::thread thread2(wait_for_condvar_and_increase_count);
 
-    hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
+    wait_for_entered_waiters(2);
     multiple_wake_cond.notify_one();
 
     hpx::thread thread3(wait_for_condvar_and_increase_count);
 
-    hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
+    wait_for_entered_waiters(3);
     multiple_wake_cond.notify_one();
     multiple_wake_cond.notify_all();
-    hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
-
-    {
-        std::unique_lock<hpx::mutex> lk(multiple_wake_mutex);
-        HPX_TEST(multiple_wake_count == 3);
-    }
 
     thread1.join();
     thread2.join();
     thread3.join();
+
+    HPX_TEST_EQ(multiple_wake_count, 3u);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -470,6 +485,12 @@ struct cond_predicate
     int _val;
 };
 
+// Upper bound for the timed waits below. The notifying thread wakes the
+// waiter right away, the bound only keeps a lost wakeup from hanging the test.
+// It is generous, as a loaded machine may not run the notifying thread for a
+// while.
+constexpr std::chrono::seconds condition_test_timeout(10);
+
 void condition_test_waits(condition_test_data* data)
 {
     std::unique_lock<hpx::mutex> lock(data->mutex);
@@ -492,7 +513,7 @@ void condition_test_waits(condition_test_data* data)
 
     // Test wait_until.
     std::chrono::system_clock::time_point xt =
-        std::chrono::system_clock::now() + std::chrono::milliseconds(100);
+        std::chrono::system_clock::now() + condition_test_timeout;
     while (data->notified != 3)
         data->condition.wait_until(lock, xt);
     HPX_TEST(lock ? true : false);
@@ -501,7 +522,7 @@ void condition_test_waits(condition_test_data* data)
     data->condition.notify_one();
 
     // Test predicate wait_until.
-    xt = std::chrono::system_clock::now() + std::chrono::milliseconds(100);
+    xt = std::chrono::system_clock::now() + condition_test_timeout;
     cond_predicate pred(data->notified, 4);
     HPX_TEST(data->condition.wait_until(lock, xt, pred));
     HPX_TEST(lock ? true : false);
@@ -512,8 +533,7 @@ void condition_test_waits(condition_test_data* data)
 
     // Test predicate wait_for
     cond_predicate pred_rel(data->notified, 5);
-    HPX_TEST(data->condition.wait_for(
-        lock, std::chrono::milliseconds(100), pred_rel));
+    HPX_TEST(data->condition.wait_for(lock, condition_test_timeout, pred_rel));
     HPX_TEST(lock ? true : false);
     HPX_TEST(pred_rel());
     HPX_TEST_EQ(data->notified, 5);

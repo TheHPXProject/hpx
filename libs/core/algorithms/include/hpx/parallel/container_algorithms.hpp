@@ -36,6 +36,9 @@
 #include <hpx/parallel/container_algorithms/partial_sort.hpp>
 #include <hpx/parallel/container_algorithms/partial_sort_copy.hpp>
 #include <hpx/parallel/container_algorithms/partition.hpp>
+#include <hpx/parallel/container_algorithms/pop_heap.hpp>
+#include <hpx/parallel/container_algorithms/push_heap.hpp>
+#include <hpx/parallel/container_algorithms/radix_sort.hpp>
 #include <hpx/parallel/container_algorithms/reduce.hpp>
 #include <hpx/parallel/container_algorithms/remove.hpp>
 #include <hpx/parallel/container_algorithms/remove_copy.hpp>
@@ -50,6 +53,7 @@
 #include <hpx/parallel/container_algorithms/shift_left.hpp>
 #include <hpx/parallel/container_algorithms/shift_right.hpp>
 #include <hpx/parallel/container_algorithms/sort.hpp>
+#include <hpx/parallel/container_algorithms/sort_heap.hpp>
 #include <hpx/parallel/container_algorithms/stable_sort.hpp>
 #include <hpx/parallel/container_algorithms/starts_with.hpp>
 #include <hpx/parallel/container_algorithms/swap_ranges.hpp>

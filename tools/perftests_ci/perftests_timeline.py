@@ -6,16 +6,22 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-# Plots the performance of every benchmark over time from timeline.csv of the
-# performance data repository (see perftests_history.py and
+# Plots the performance of every benchmark over time from the time line of the
+# performance data repository (the directory timeline-csv/, split by month, or
+# a single file; see perftests_history.py and
 # .jenkins/lsu-perftests/upload_history.sh): one graph per benchmark, with
 # the median time of each of its measurements (one line per measurement and
-# executor) for every run, over the master commits in their order (evenly
-# spaced, labeled with their pull request or commit). The graphs are written
-# as <output directory>/<benchmark>.svg, and the part of the README.md of the
-# repository that shows them to <output directory>/README-timeline.md. Its
-# links are relative to the output directory, so that it shows the graphs on
-# its own as well; upload_history.sh adjusts them for the README.md.
+# executor) for every run, over the master commits in their order (labeled
+# with their pull request or commit). The x axis is logarithmic in the age of
+# a commit (the time between it and the newest commit, plus a day), so that
+# the recent commits are spread out and the older ones are denser. The graphs
+# are written as <output directory>/<benchmark>.svg, a page for each
+# benchmark with its graph and the table of its changes as
+# <output directory>/<benchmark>.md, and the part of the README.md of the
+# repository that shows the graphs and links to the pages to
+# <output directory>/README-timeline.md. Its links are relative to the output
+# directory, so that it shows the graphs on its own as well;
+# upload_history.sh adjusts them for the README.md.
 #
 # Right of each graph, a panel shows where the change of each measurement
 # since its first runs came from: its lasting steps, changes of the median of
@@ -26,25 +32,32 @@
 # all measurements since their first runs (overview-start.svg) and since the
 # last release (overview-<release>.svg), and the pull requests that changed a
 # measurement for good, since the last release and at least the last 20
-# (pull-requests.svg, with a table of the changes).
+# (pull-requests.svg, linked to its page with a table of the changes,
+# pull-requests.md).
 #
-# Below each graph, a table lists the commits after which a median moved by
-# more than --threshold percent (default 5) against the median of the runs of
-# the --window commits before it (default 3), so that a single noisy run
-# doesn't count as a change. The window doesn't reach back before the last
-# change of the same measurement, so that a step is listed once. On the graph,
-# the points that moved are ringed (red slower, green faster), and the
-# --labels commits with the largest changes (default 8) are marked with a
-# dashed line and the number of their rows in the table. A solid line marks
-# each release (see releases below) before the first commit that has it.
+# On the page of each benchmark, below its graph, a table lists the commits
+# after which a median moved by more than --threshold percent (default 5)
+# against the median of the runs of the --window commits before it (default 3),
+# so that a single noisy run doesn't count as a change. The window doesn't
+# reach back before the last change of the same measurement, so that a step is
+# listed once. On the graph, the points that moved are ringed (red slower,
+# green faster), and the --labels commits with the largest changes (default 8)
+# are marked with a dashed line and the number of their rows in the table. A
+# solid line marks each release (see releases below) before the first commit
+# that has it. On the README, each graph links to the page of its benchmark.
+#
+# With --arguments <arguments.csv> (see perftests_arguments.py), each graph
+# has the arguments its benchmark ran with as its title (shown when hovering
+# over it), and the page of each benchmark lists them, with the commits that
+# changed them.
 #
 # The graphs are SVG, so that the repository, which gets new versions of all of
 # them with every run, stores only their differences. They are reproducible:
 # the same data gives the same files.
 #
 # Usage: perftests_timeline.py [--threshold <percent>] [--window <runs>]
-#            [--runs <runs>] [--labels <commits>] <timeline.csv>
-#            <output directory>
+#            [--runs <runs>] [--labels <commits>] [--arguments <file.csv>]
+#            <time line directory or file> <output directory>
 
 import argparse
 import csv
@@ -53,6 +66,8 @@ import math
 import os
 import statistics
 import sys
+
+from perftests_history import read_timeline_rows
 
 import matplotlib
 matplotlib.use('Agg')
@@ -102,23 +117,51 @@ def read_timeline(path):
     # parent count, date, pull request)
     benchmarks = {}
     commits = {}
-    with open(path, newline='') as f:
-        for row in csv.DictReader(f):
-            try:
-                median = float(row['median'])
-                when = datetime.datetime.fromisoformat(row['commit_date'])
-                count = int(row['first_parent_count'])
-            except (KeyError, ValueError):
-                continue
-            commit = row['commit']
-            commits.setdefault(commit, (count, when,
-                row.get('pull_request', '')))
-            series = benchmarks.setdefault(row['benchmark'], {})
-            # Several nodes only get a line of their own if there are several
-            key = (row['name'], row['executor'], row['node'])
-            series.setdefault(key, []).append(
-                (commit, median, row.get('directory', '')))
+    for row in read_timeline_rows(path):
+        try:
+            median = float(row['median'])
+            when = datetime.datetime.fromisoformat(row['commit_date'])
+            count = int(row['first_parent_count'])
+        except (KeyError, ValueError):
+            continue
+        commit = row['commit']
+        commits.setdefault(commit, (count, when,
+            row.get('pull_request', '')))
+        series = benchmarks.setdefault(row['benchmark'], {})
+        # Several nodes only get a line of their own if there are several
+        key = (row['name'], row['executor'], row['node'])
+        series.setdefault(key, []).append(
+            (commit, median, row.get('directory', '')))
     return benchmarks, commits
+
+
+def time_positions(ordered, commits):
+    # The x of each commit: minus the logarithm of its age in days (the time
+    # between it and the newest commit, plus a day), so that the recent
+    # commits are spread out and the older ones are denser. The newest commit,
+    # not the current time, is the reference, so that the same data gives the
+    # same graphs. A commit dated before the one before it (the dates of
+    # master's commits aren't always in order) is put at the same x.
+    newest = max(commits[commit][1] for commit in ordered)
+    positions = {}
+    last = None
+    for commit in ordered:
+        age = (newest - commits[commit][1]).total_seconds() / 86400
+        x = -math.log10(1 + max(age, 0))
+        if last is not None and x < last:
+            x = last
+        positions[commit] = last = x
+    return positions
+
+
+def spread(commits, xs, distance):
+    # Of the commits (newest first), those at least distance apart on the x
+    # axis from the one kept before, so that their labels don't overlap
+    kept = []
+    for commit in commits:
+        if not kept or xs[kept[-1]] - xs[commit] >= distance:
+            kept.append(commit)
+    return kept
 
 
 def commit_label(commit, commits):
@@ -267,7 +310,7 @@ def shared_prefix(names):
     return prefix.rfind(' - ') + 3 if ' - ' in prefix else 0
 
 
-def plot(benchmark, series, analyzed, commits, position, args, path):
+def plot(benchmark, series, analyzed, commits, position, xs, args, path):
     nodes = {node for _, _, node in series}
     medians = [median for points in series.values() for _, median, _ in points]
     unit, factor = time_unit(min(medians))
@@ -290,7 +333,7 @@ def plot(benchmark, series, analyzed, commits, position, args, path):
         label = f"{name[cut:]} ({executor})"
         if len(nodes) > 1:
             label += f", {node}"
-        lines += ax.plot([position[commit] for commit, _, _ in points],
+        lines += ax.plot([xs[commit] for commit, _, _ in points],
             [median * factor for _, median, _ in points],
             marker='o', markersize=3, linewidth=1, label=label)
         colors[(name, executor, node)] = lines[-1].get_color()
@@ -300,8 +343,10 @@ def plot(benchmark, series, analyzed, commits, position, args, path):
     # The points that moved, and the commits with the largest changes, numbered
     # from left to right
     moved = changes(series, position, args.threshold / 100, args.window)
+    ordered = sorted(commits, key=lambda commit: position[commit])
     for x, _, median, change, _ in moved:
-        ax.scatter([x], [median * factor], s=60, facecolors='none',
+        ax.scatter([xs[ordered[x]]], [median * factor], s=60,
+            facecolors='none',
             edgecolors='tab:red' if change > 0 else 'tab:green',
             linewidths=1.2, zorder=3)
     largest = {}
@@ -311,45 +356,68 @@ def plot(benchmark, series, analyzed, commits, position, args, path):
         [:args.labels])
     numbers = {x: i + 1 for i, x in enumerate(labeled)}
     top = transforms.blended_transform_factory(ax.transData, ax.transAxes)
-    for x, number in numbers.items():
-        ax.axvline(x, color='0.4', linestyle='--', linewidth=0.8, zorder=1)
-        ax.text(x, 1.0, str(number), transform=top, ha='center', va='center',
-            fontsize=7, bbox={'boxstyle': 'circle,pad=0.2', 'fc': 'white',
-                'ec': '0.4', 'lw': 0.8})
+    # numbers closer together than a circle (the older commits are dense)
+    # are staggered downwards, so that each stays readable
+    span = (xs[ordered[-1]] - xs[ordered[0]]) or 1
+    previous, row = None, 0
+    for x, number in sorted(numbers.items()):
+        row = (row + 1) % 4 if previous is not None and \
+            xs[ordered[x]] - previous < span / 50 else 0
+        previous = xs[ordered[x]]
+        ax.axvline(xs[ordered[x]], color='0.4', linestyle='--',
+            linewidth=0.8, zorder=1)
+        # above the releases' labels
+        ax.text(xs[ordered[x]], 1.0 - 0.06 * row, str(number),
+            transform=top, ha='center', va='center', fontsize=7, zorder=5,
+            bbox={'boxstyle': 'circle,pad=0.2', 'fc': 'white', 'ec': '0.4',
+                'lw': 0.8})
 
-    # The releases, between the last commit without and the first with them
-    ordered = sorted(commits, key=lambda commit: position[commit])
+    # The releases, between the last commit without and the first with them;
+    # their names are among the dates above the graph (see below), where they
+    # overlap neither the numbers nor the data
+    marked = []
     for name, count in releases:
         first = next((i for i, commit in enumerate(ordered)
             if commits[commit][0] >= count), None)
         if not first:
             continue
-        ax.axvline(first - 0.5, color='tab:purple', linewidth=1, zorder=1)
-        ax.text(first - 0.5, 0.97, name, transform=top, rotation=90,
-            ha='center', va='top', fontsize=7, color='tab:purple', zorder=4,
-            bbox={'boxstyle': 'square,pad=0.15', 'fc': 'white', 'ec': 'none'})
+        x = (xs[ordered[first - 1]] + xs[ordered[first]]) / 2
+        ax.axvline(x, color='tab:purple', linewidth=1, zorder=1)
+        marked.append((x, name))
 
     # Measurements of very different sizes share the graph on a log scale
     if max(medians) > 10 * min(medians):
         ax.set_yscale('log')
-    # The commits on the x axis, the dates of some of them above the graph
-    step = math.ceil(len(ordered) / max_commit_labels)
-    shown = ordered[::step]
-    ax.set_xticks([position[commit] for commit in shown])
+    # The commits on the x axis, the dates of some of them above the graph,
+    # spaced evenly on the axis from the newest commit on (the older commits
+    # are denser, only some of them get a label)
+    newest_first = ordered[::-1]
+    shown = spread(newest_first, xs, span / max_commit_labels)
+    ax.set_xticks([xs[commit] for commit in shown])
     ax.set_xticklabels([commit_label(commit, commits) for commit in shown],
         rotation=90, fontsize=label_size)
-    ax.set_xlim(-0.5, len(ordered) - 0.5)
+    ax.set_xlim(xs[ordered[0]] - span / 100, xs[ordered[-1]] + span / 100)
     dates = ax.secondary_xaxis('top')
-    # the first commit of each day
-    dated = [commit for i, commit in enumerate(ordered) if i == 0 or
-        commits[commit][1].date() != commits[ordered[i - 1]][1].date()]
-    dated = dated[::math.ceil(len(dated) / max_date_labels)]
-    dates.set_xticks([position[commit] for commit in dated])
-    dates.set_xticklabels(
-        [f"{commits[commit][1]:%Y-%m-%d}" for commit in dated],
+    # the last commit of each day
+    dated = [commit for i, commit in enumerate(newest_first) if i == 0 or
+        commits[commit][1].date() !=
+        commits[newest_first[i - 1]][1].date()]
+    dated = spread(dated, xs, span / max_date_labels)
+    # the releases' names in place of the dates too close to them
+    dated = [commit for commit in dated if all(abs(xs[commit] - x) >=
+        span / max_date_labels for x, _ in marked)]
+    top_ticks = sorted([(xs[commit], f"{commits[commit][1]:%Y-%m-%d}", False)
+        for commit in dated] + [(x, name, True) for x, name in marked])
+    dates.set_xticks([x for x, _, _ in top_ticks])
+    texts = dates.set_xticklabels([text for _, text, _ in top_ticks],
         fontsize=label_size)
+    for text, (_, _, release) in zip(texts, top_ticks):
+        if release:
+            text.set_color('tab:purple')
+            text.set_fontweight('bold')
     dates.tick_params(pad=8)
-    ax.set_xlabel("master commit (pull request, or the commit without one)")
+    ax.set_xlabel("master commit (pull request, or the commit without one), "
+        "on a log scale of its age")
     ax.set_ylabel(f"median time [{unit}]")
     ax.set_title(benchmark, fontsize=10, pad=18)
     # The legend is centered below the image (the graph and the labels on its
@@ -643,14 +711,116 @@ def overview(benchmarks, analyzed, commits, ordered, position, args):
     if by_commit:
         plot_pull_requests(by_commit, commits,
             os.path.join(args.output_dir, "pull-requests.svg"))
-        sections += ["The commits after which a measurement changed for good"
+        which = ("The commits after which a measurement changed for good"
             + (f" since {release[0]}, and at least the last 20" if release
-                else ", the last 20") + ".", "",
-            "![pull requests](pull-requests.svg)", "",
-            pull_request_table(by_commit, commits)]
+                else ", the last 20") + ".")
+        write_page(args.output_dir, "pull-requests",
+            "Pull requests that changed performance", "pull-requests.svg",
+            which + "\n\n" + pull_request_table(by_commit, commits))
+        sections += [which, "", linked_graph("pull-requests", "pull requests",
+            "pull-requests.svg", "The table of these changes"), ""]
     else:
         sections += ["None.", ""]
     return '\n'.join(sections)
+
+
+def read_arguments(path):
+    # The changes of the arguments of every benchmark (arguments.csv, see
+    # perftests_arguments.py), oldest first
+    changes = {}
+    if not path:
+        return changes
+    try:
+        with open(path, newline='') as f:
+            for row in csv.DictReader(f):
+                changes.setdefault(row['benchmark'], []).append(row)
+    except OSError as e:
+        print(f"No arguments: {e}", file=sys.stderr)
+    for rows in changes.values():
+        rows.sort(key=lambda row: int(row['first_parent_count']))
+    return changes
+
+
+def describe_arguments(row):
+    # The settings of one change of the arguments, in one line
+    parts = []
+    if row['threads']:
+        plural = '' if row['threads'] == '1' else 's'
+        parts.append(f"{row['threads']} thread{plural}")
+    if row['localities']:
+        plural = 'y' if row['localities'] == '1' else 'ies'
+        parts.append(f"{row['localities']} localit{plural}")
+    parts.append(f"{row['executions']} executions")
+    if row['arguments']:
+        parts.append(row['arguments'])
+    if row['hpx_options']:
+        parts.append(' '.join(f"--{o}" for o in row['hpx_options'].split()))
+    return ', '.join(parts)
+
+
+def change_label(row):
+    return (f"#{row['pull_request']}" if row['pull_request']
+        else row['commit'][:12])
+
+
+def arguments_title(rows):
+    # The title of a graph: the arguments of its newest runs, and those
+    # before each change
+    if not rows:
+        return None
+    text = f"Ran with {describe_arguments(rows[-1])}"
+    if len(rows) > 1:
+        text += "; before " + "; before ".join(
+            f"{change_label(new)}: {describe_arguments(old)}"
+            for old, new in zip(reversed(rows[:-1]), reversed(rows[1:])))
+    # a Markdown title can't hold a double quote
+    return text.replace('"', "'")
+
+
+def arguments_table(rows):
+    # The arguments on the page of a benchmark, the newest first
+    if not rows:
+        return ""
+    lines = ["## Arguments", "",
+        "The arguments the benchmark ran with (from the HPX tree at each "
+        "commit: the threads, localities, executions and arguments of its "
+        "performance test in CMake, and the default values of the options "
+        "it declares), from the commit of each row on; executions is how "
+        "often the benchmark ran for each run. Some of the runs added by hand "
+        "were built with a patch, see "
+        "[backfill/README.md](../backfill/README.md).", "",
+        "| From | Pull request | Threads | Executions | Arguments | "
+        "HPX options |",
+        "| --- | --- | --- | --- | --- | --- |"]
+    for row in reversed(rows):
+        pull_request = (f"[#{row['pull_request']}]"
+            f"({pull_request_url.format(row['pull_request'])})"
+            if row['pull_request'] else "")
+        options = ' '.join(f"`--{o}`" for o in row['hpx_options'].split())
+        arguments = ' '.join(f"`{a}`" for a in row['arguments'].split())
+        lines.append(f"| {row['commit'][:12]} | {pull_request} | "
+            f"{row['threads']} | {row['executions']} | {arguments} | "
+            f"{options} |")
+    return '\n'.join(lines) + '\n\n'
+
+
+def image(title, path, tooltip=None):
+    return (f'![{title}]({path} "{tooltip}")' if tooltip
+        else f"![{title}]({path})")
+
+
+def write_page(output_dir, name, title, image_path, text, tooltip=None):
+    # A page of its own for a graph and its table, next to the graph; the
+    # links of the table are relative to the output directory (timeline/)
+    with open(os.path.join(output_dir, f"{name}.md"), 'w', newline='') as f:
+        f.write(f"# {title}\n\n[Performance history](../README.md)\n\n"
+            f"{image(title, image_path, tooltip)}\n\n{text}")
+
+
+def linked_graph(name, title, image_path, what, tooltip=None):
+    # A graph on the README that links to its page, and a line that does
+    return (f"[{image(title, image_path, tooltip)}]({name}.md)\n\n"
+        f"[{what}]({name}.md)\n")
 
 
 def changes_table(moved, numbers, commits, by_position, several_nodes, args):
@@ -699,6 +869,9 @@ def main():
         help="commits numbered on a graph (default 8)")
     parser.add_argument('--runs', type=int, default=5,
         help="runs on each side of a lasting change (default 5)")
+    parser.add_argument('--arguments', default=None,
+        help="arguments.csv: the arguments of the benchmarks, shown with "
+            "their graphs")
     parser.add_argument('timeline')
     parser.add_argument('output_dir')
     args = parser.parse_args()
@@ -716,18 +889,26 @@ def main():
     # The commits in the order of the master branch, evenly spaced
     ordered = sorted(commits, key=lambda commit: commits[commit][:2])
     position = {commit: i for i, commit in enumerate(ordered)}
+    xs = time_positions(ordered, commits)
 
     analyzed = {benchmark: analyze(series, position, args.threshold / 100,
         args.runs) for benchmark, series in benchmarks.items()}
     sections = [overview(benchmarks, analyzed, commits, ordered, position,
         args)]
+    arguments = read_arguments(args.arguments)
     for benchmark in sorted(benchmarks):
         moved, numbers, several_nodes = plot(benchmark,
-            benchmarks[benchmark], analyzed[benchmark], commits, position, args,
-            os.path.join(args.output_dir, f"{benchmark}.svg"))
-        sections.append(f"### {benchmark}\n\n"
-            f"![{benchmark}]({benchmark}.svg)\n\n" + changes_table(moved,
-                numbers, commits, ordered, several_nodes, args))
+            benchmarks[benchmark], analyzed[benchmark], commits, position, xs,
+            args, os.path.join(args.output_dir, f"{benchmark}.svg"))
+        rows = arguments.get(benchmark, [])
+        tooltip = arguments_title(rows)
+        write_page(args.output_dir, benchmark, benchmark, f"{benchmark}.svg",
+            arguments_table(rows) + changes_table(moved, numbers, commits,
+                ordered, several_nodes, args), tooltip)
+        what = (f"The changes of {benchmark}" if moved else
+            f"{benchmark} has no changes above {args.threshold:g}%")
+        sections.append(f"### {benchmark}\n\n" + linked_graph(benchmark,
+            benchmark, f"{benchmark}.svg", what, tooltip))
     with open(os.path.join(args.output_dir, 'README-timeline.md'), 'w',
             newline='') as f:
         f.write('\n'.join(sections))

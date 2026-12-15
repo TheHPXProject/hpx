@@ -10,8 +10,10 @@
 #include <hpx/config.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <system_error>
+#endif
 
 #include <asio/io_context.hpp>
 #include <asio/ip/tcp.hpp>

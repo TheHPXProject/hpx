@@ -12,8 +12,10 @@
 #include <hpx/synchronization/spinlock.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <mutex>
 #include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

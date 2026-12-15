@@ -1,4 +1,4 @@
-//  Copyright (c) 2014-2025 Hartmut Kaiser
+//  Copyright (c) 2014-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -14,6 +14,7 @@
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_init.hpp>
 #include <hpx/modules/collectives.hpp>
+#include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/serialization.hpp>
 
@@ -41,6 +42,12 @@ char const* stepper_basename = "/1d_stencil_8/stepper/";
 char const* gather_basename = "/1d_stencil_8/gather/";
 
 ///////////////////////////////////////////////////////////////////////////////
+// The partitions' data lives in host memory, and the algorithms run on the
+// CPU, each on one core (a partition already is one HPX thread).
+using vector_type = std::vector<double>;
+inline constexpr auto policy = hpx::execution::seq;
+
+///////////////////////////////////////////////////////////////////////////////
 // Use a special allocator for the partition data to remove a major contention
 // point - the constant allocation and deallocation of the data arrays.
 template <typename T>
@@ -62,7 +69,7 @@ public:
         {
             T* p = heap_.top();
             heap_.pop();
-            delete[] p;
+            delete p;
         }
     }
 
@@ -71,7 +78,7 @@ public:
         std::lock_guard<mutex_type> l(mtx_);
         if (heap_.empty())
         {
-            return new T[n];
+            return new T(n);
         }
 
         T* next = heap_.top();
@@ -86,7 +93,7 @@ public:
             heap_.size() < max_size_)
             heap_.push(p);
         else
-            delete[] p;
+            delete p;
     }
 
 private:
@@ -96,29 +103,30 @@ private:
 };
 
 ///////////////////////////////////////////////////////////////////////////////
+// The initial values of a partition, run for each of its elements
+struct initial_value_operator
+{
+    double* data;
+    double base;
+
+    HPX_HOST_DEVICE void operator()(std::size_t i) const
+    {
+        data[i] = base + double(i);
+    }
+};
+
+///////////////////////////////////////////////////////////////////////////////
 struct partition_data
 {
 private:
-    typedef hpx::serialization::serialize_buffer<double> buffer_type;
+    typedef vector_type buffer_type;
 
-    struct hold_reference
-    {
-        explicit hold_reference(buffer_type const& data)
-          : data_(data)
-        {
-        }
-
-        void operator()(double const*) const {}    // no deletion necessary
-
-        buffer_type data_;
-    };
-
-    static void deallocate(double* p) noexcept
+    static void deallocate(buffer_type* p) noexcept
     {
         alloc_.deallocate(p);
     }
 
-    static partition_allocator<double> alloc_;
+    static partition_allocator<buffer_type> alloc_;
 
 public:
     partition_data()
@@ -129,45 +137,47 @@ public:
 
     // Create a new (uninitialized) partition of the given size.
     explicit partition_data(std::size_t size)
-      : data_(alloc_.allocate(size), size, buffer_type::take,
-            &partition_data::deallocate)
+      : data_(alloc_.allocate(size), &partition_data::deallocate)
+      , count_(size)
       , size_(size)
       , min_index_(0)
     {
     }
 
-    // Create a new (initialized) partition of the given size.
+    // Create a new (initialized) partition of the given size (the policy waits
+    // for the algorithm).
     partition_data(std::size_t size, double initial_value)
-      : data_(alloc_.allocate(size), size, buffer_type::take,
-            &partition_data::deallocate)
+      : data_(alloc_.allocate(size), &partition_data::deallocate)
+      , count_(size)
       , size_(size)
       , min_index_(0)
     {
         double base_value = initial_value * double(size);
-        for (std::ptrdiff_t i = 0; i != static_cast<std::ptrdiff_t>(size); ++i)
-            data_[i] = base_value + double(i);
+        hpx::for_each_n(policy, hpx::util::counting_iterator<std::size_t>(0),
+            size, hpx::nano_task(initial_value_operator{data(), base_value}));
     }
 
     // Create a partition which acts as a proxy to a part of the embedded array.
     // The proxy is assumed to refer to either the left or the right boundary
     // element.
     partition_data(partition_data const& base, std::size_t min_index)
-      : data_(base.data_.data() + min_index, 1, buffer_type::reference,
-            hold_reference(base.data_))
-      ,    // keep referenced partition alive
-      size_(base.size())
+      : data_(base.data_)    // keep referenced partition alive
+      , first_(base.first_ + min_index)
+      , count_(1)
+      , size_(base.size())
       , min_index_(min_index)
     {
         HPX_ASSERT(min_index < base.size());
     }
 
-    double& operator[](std::size_t idx)
+    // the address of element idx
+    double* data(std::size_t idx = 0)
     {
-        return data_[index(idx)];
+        return data_->data() + index(idx);
     }
-    double operator[](std::size_t idx) const
+    double const* data(std::size_t idx = 0) const
     {
-        return data_[index(idx)];
+        return data_->data() + index(idx);
     }
 
     std::size_t size() const
@@ -175,43 +185,76 @@ public:
         return size_;
     }
 
+    // Copies the data.
+    std::vector<double> host_data() const
+    {
+        return std::vector<double>(
+            data_->begin() + first_, data_->begin() + first_ + count_);
+    }
+
 private:
     std::size_t index(std::size_t idx) const
     {
-        HPX_ASSERT(idx >= min_index_ && idx < size_);
-        return idx - min_index_;
+        HPX_ASSERT(idx >= min_index_ && idx - min_index_ < count_);
+        return first_ + idx - min_index_;
     }
 
 private:
-    // Serialization support: even if all of the code below runs on one
-    // locality only, we need to provide an (empty) implementation for the
-    // serialization as all arguments passed to actions have to support this.
+    // Serialization support: only the elements a partition_data refers to go
+    // over the wire. For a proxy, its element is copied into a vector of its
+    // own first (small enough to go into the parcel itself).
     friend class hpx::serialization::access;
 
     template <typename Archive>
-    void serialize(Archive& ar, unsigned int const)
+    void save(Archive& ar, unsigned int const) const
     {
         // clang-format off
-        ar & data_ & size_ & min_index_;
+        ar & size_ & min_index_;
         // clang-format on
+        if (first_ == 0 && count_ == data_->size())
+        {
+            ar << *data_;
+        }
+        else
+        {
+            buffer_type const part(
+                data_->begin() + first_, data_->begin() + first_ + count_);
+            ar << part;
+        }
     }
 
+    template <typename Archive>
+    void load(Archive& ar, unsigned int const)
+    {
+        data_ = std::make_shared<buffer_type>();
+        // clang-format off
+        ar & size_ & min_index_ & *data_;
+        // clang-format on
+        first_ = 0;
+        count_ = data_->size();
+    }
+
+    HPX_SERIALIZATION_SPLIT_MEMBER()
+
 private:
-    buffer_type data_;
+    std::shared_ptr<buffer_type> data_;
+    std::size_t first_ = 0;    // the index of element min_index_ in *data_
+    std::size_t count_ = 0;    // the number of elements referred to
     std::size_t size_;
     std::size_t min_index_;
 };
 
-partition_allocator<double> partition_data::alloc_;
+partition_allocator<partition_data::buffer_type> partition_data::alloc_;
 
 std::ostream& operator<<(std::ostream& os, partition_data const& c)
 {
+    auto const h = c.host_data();
     os << "{";
-    for (std::size_t i = 0; i != c.size(); ++i)
+    for (std::size_t i = 0; i != h.size(); ++i)
     {
         if (i != 0)
             os << ", ";
-        os << c[i];
+        os << h[i];
     }
     os << "}";
     return os;
@@ -351,6 +394,42 @@ struct partition : hpx::components::client_base<partition, partition_server>
 };
 
 ///////////////////////////////////////////////////////////////////////////////
+// Our operators, run for each element of a partition: the interior
+// elements, which need nothing but the partition itself, and the two elements
+// at its ends, which take their outer neighbor from the neighbors' boundary
+// elements.
+struct heat_interior
+{
+    double const* middle;
+    double* next;
+    double factor;    // k * dt / (dx * dx)
+
+    HPX_HOST_DEVICE void operator()(std::size_t i) const
+    {
+        next[i] = middle[i] +
+            factor * (middle[i - 1] - 2 * middle[i] + middle[i + 1]);
+    }
+};
+
+struct heat_boundary
+{
+    double const* left;    // the last element of the left neighbor
+    double const* middle;
+    double const* right;    // the first element of the right neighbor
+    double* next;
+    std::size_t size;
+    double factor;    // k * dt / (dx * dx)
+
+    HPX_HOST_DEVICE void operator()(std::size_t j) const
+    {
+        std::size_t const i = j == 0 ? 0 : size - 1;
+        double const l = i == 0 ? *left : middle[i - 1];
+        double const r = i == size - 1 ? *right : middle[i + 1];
+        next[i] = middle[i] + factor * (l - 2 * middle[i] + r);
+    }
+};
+
+///////////////////////////////////////////////////////////////////////////////
 // Data for one time step on one locality
 struct stepper_server : hpx::components::component_base<stepper_server>
 {
@@ -401,13 +480,7 @@ struct stepper_server : hpx::components::component_base<stepper_server>
         stepper_server, release_dependencies, release_dependencies_action)
 
 protected:
-    // Our operator
-    static double heat(double left, double middle, double right)
-    {
-        return middle + (k * dt / (dx * dx)) * (left - 2 * middle + right);
-    }
-
-    // The partitioned operator, it invokes the heat operator above on all
+    // The partitioned operator, it invokes the heat operators above on all
     // elements of a partition.
     static partition heat_part(
         partition const& left, partition const& middle, partition const& right);
@@ -507,7 +580,7 @@ struct stepper : hpx::components::client_base<stepper, stepper_server>
 };
 
 ///////////////////////////////////////////////////////////////////////////////
-// The partitioned operator, it invokes the heat operator above on all elements
+// The partitioned operator, it invokes the heat operators above on all elements
 // of a partition.
 partition stepper_server::heat_part(
     partition const& left, partition const& middle, partition const& right)
@@ -523,8 +596,11 @@ partition stepper_server::heat_part(
             // the previous time step becomes available.
             std::size_t size = m.size();
             partition_data next(size);
-            for (std::size_t i = 1; i != size - 1; ++i)
-                next[i] = heat(m[i - 1], m[i], m[i + 1]);
+
+            hpx::for_each_n(policy,
+                hpx::util::counting_iterator<std::size_t>(1), size - 2,
+                hpx::nano_task(
+                    heat_interior{m.data(), next.data(), k * dt / (dx * dx)}));
             return next;
         }));
 
@@ -538,8 +614,10 @@ partition stepper_server::heat_part(
                 // Calculate the missing boundary elements once the
                 // corresponding data has become available.
                 std::size_t size = m.size();
-                next[0] = heat(l[size - 1], m[0], m[1]);
-                next[size - 1] = heat(m[size - 2], m[size - 1], r[0]);
+                hpx::for_each_n(policy,
+                    hpx::util::counting_iterator<std::size_t>(0), 2,
+                    hpx::nano_task(heat_boundary{l.data(size - 1), m.data(),
+                        r.data(0), next.data(), size, k * dt / (dx * dx)}));
 
                 // The new partition_data will be allocated on the same locality
                 // as 'middle'.

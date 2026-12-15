@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2022 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -14,12 +14,14 @@
 
 #include <hpx/execution/algorithms/detail/is_negative.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdlib>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -300,8 +302,8 @@ namespace hpx::parallel::detail {
         template <typename T>
         HPX_HOST_DEVICE HPX_FORCEINLINE constexpr auto operator()(
             T const& t) const
-            noexcept(noexcept(std::declval<Value>() == std::declval<T>()))
-                -> decltype(std::declval<Value>() == t)
+            noexcept(noexcept(std::declval<Value const&>() == t))
+                -> decltype(std::declval<Value const&>() == t)
         {
             return value_ == t;
         }
@@ -422,7 +424,9 @@ namespace hpx::parallel::detail {
     };
 }    // namespace hpx::parallel::detail
 
-// The operations above run for about a nanosecond on builtin types.
+// The operations above run for about a nanosecond on builtin types. All but
+// division cost about the bytes of their operands (see
+// hpx::traits::is_memory_bound_builtin_operation).
 #define HPX_TASK_SIZE_BUILTIN_OPERATION(op)                                    \
     template <>                                                                \
     struct hpx::traits::is_transparent_builtin_operation<                      \
@@ -443,6 +447,93 @@ HPX_TASK_SIZE_BUILTIN_OPERATION(divides);
 
 #undef HPX_TASK_SIZE_BUILTIN_OPERATION
 
+#define HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(op)                               \
+    template <>                                                                \
+    struct hpx::traits::is_memory_bound_builtin_operation<                     \
+        ::hpx::parallel::detail::op> : std::true_type                          \
+    {                                                                          \
+    } /**/
+
+HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(equal_to);
+HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(not_equal_to);
+HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(less);
+HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(greater);
+HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(greater_equal);
+HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(less_equal);
+HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(plus);
+HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(minus);
+HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(multiplies);
+
+#undef HPX_TASK_SIZE_MEMORY_BOUND_OPERATION
+
+// less and greater compare any two values with < and >, equal_to with ==.
+template <typename T>
+struct hpx::traits::comparator_order<hpx::parallel::detail::less, T>
+  : std::integral_constant<hpx::traits::comparison_order,
+        hpx::traits::comparison_order::ascending>
+{
+};
+
+template <typename T>
+struct hpx::traits::comparator_order<hpx::parallel::detail::greater, T>
+  : std::integral_constant<hpx::traits::comparison_order,
+        hpx::traits::comparison_order::descending>
+{
+};
+
+template <typename T>
+struct hpx::traits::is_equality_predicate<hpx::parallel::detail::equal_to, T>
+  : std::true_type
+{
+};
+
+// not_equal_to, less_equal and greater_equal compare any two values with !=,
+// <= and >=.
+#define HPX_TRAITS_DETAIL_COMPARISON(op)                                       \
+    template <typename T>                                                      \
+    struct hpx::traits::comparison_of<::hpx::parallel::detail::op, T>          \
+      : std::integral_constant<hpx::traits::comparison_kind,                   \
+            hpx::traits::comparison_kind::op>                                  \
+    {                                                                          \
+    } /**/
+
+HPX_TRAITS_DETAIL_COMPARISON(not_equal_to);
+HPX_TRAITS_DETAIL_COMPARISON(less_equal);
+HPX_TRAITS_DETAIL_COMPARISON(greater_equal);
+
+#undef HPX_TRAITS_DETAIL_COMPARISON
+
+// plus, minus, multiplies and divides apply their operation to any two
+// values, min_of<T> and max_of<T> to values of type T.
+#define HPX_TRAITS_DETAIL_BINARY_OPERATION(op)                                 \
+    template <typename T>                                                      \
+    struct hpx::traits::binary_operation_of<::hpx::parallel::detail::op, T>    \
+      : std::integral_constant<hpx::traits::binary_operation,                  \
+            hpx::traits::binary_operation::op>                                 \
+    {                                                                          \
+    } /**/
+
+HPX_TRAITS_DETAIL_BINARY_OPERATION(plus);
+HPX_TRAITS_DETAIL_BINARY_OPERATION(minus);
+HPX_TRAITS_DETAIL_BINARY_OPERATION(multiplies);
+HPX_TRAITS_DETAIL_BINARY_OPERATION(divides);
+
+#undef HPX_TRAITS_DETAIL_BINARY_OPERATION
+
+template <typename T>
+struct hpx::traits::binary_operation_of<hpx::parallel::detail::min_of<T>, T>
+  : std::integral_constant<hpx::traits::binary_operation,
+        hpx::traits::binary_operation::minimum>
+{
+};
+
+template <typename T>
+struct hpx::traits::binary_operation_of<hpx::parallel::detail::max_of<T>, T>
+  : std::integral_constant<hpx::traits::binary_operation,
+        hpx::traits::binary_operation::maximum>
+{
+};
+
 // min_of and max_of name the type of their operands.
 template <typename T>
 struct hpx::traits::is_typed_builtin_operation<hpx::parallel::detail::min_of<T>>
@@ -453,6 +544,29 @@ struct hpx::traits::is_typed_builtin_operation<hpx::parallel::detail::min_of<T>>
 template <typename T>
 struct hpx::traits::is_typed_builtin_operation<hpx::parallel::detail::max_of<T>>
   : std::bool_constant<hpx::traits::detail::builtin_operand<T>>
+{
+};
+
+// min_of and max_of compare, compare_to compares with its value: on builtin
+// types they cost about the bytes of their operands.
+template <typename T>
+struct hpx::traits::is_memory_bound_builtin_operation<
+    hpx::parallel::detail::min_of<T>>
+  : std::bool_constant<hpx::traits::detail::builtin_operand<T>>
+{
+};
+
+template <typename T>
+struct hpx::traits::is_memory_bound_builtin_operation<
+    hpx::parallel::detail::max_of<T>>
+  : std::bool_constant<hpx::traits::detail::builtin_operand<T>>
+{
+};
+
+template <typename Value>
+struct hpx::traits::is_memory_bound_builtin_operation<
+    hpx::parallel::detail::compare_to<Value>>
+  : std::bool_constant<hpx::traits::detail::builtin_operand<Value>>
 {
 };
 

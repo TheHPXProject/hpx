@@ -11,8 +11,10 @@
 #if defined(HPX_HAVE_CXX17_COPY_ELISION) &&                                    \
     defined(HPX_HAVE_CXX17_OPTIONAL_COPY_ELISION)
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>    // for std::hash<std::optional<T>>
 #include <optional>
+#endif
 
 namespace hpx {
 

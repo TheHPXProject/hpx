@@ -18,10 +18,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -44,6 +46,17 @@
 
 #if defined(HPX_HAVE_UNISTD_H)
 #include <unistd.h>
+#endif
+
+#if defined(HPX_WINDOWS)
+#include <windows.h>
+
+// Name Advapi32 (RegGetValueA in get_cpu_model) in this object file so that
+// linking against a static hpx_core.lib does not need advapi32.lib on the
+// link line as well. MSVC's pragma; MinGW links advapi32 by default.
+#if defined(HPX_MSVC)
+#pragma comment(lib, "advapi32.lib")
+#endif
 #endif
 
 #if defined(_POSIX_VERSION)
@@ -124,25 +137,7 @@ namespace hpx::threads::detail {
 #endif
         return node;
     }
-
-    ///////////////////////////////////////////////////////////////////////////
-    // abstract away memory page size
-    std::size_t get_memory_page_size_impl()
-    {
-#if defined(HPX_WINDOWS)
-        SYSTEM_INFO systemInfo;
-        GetSystemInfo(&systemInfo);
-        return static_cast<std::size_t>(systemInfo.dwPageSize);
-#elif defined(HPX_HAVE_UNISTD_H)
-        return sysconf(_SC_PAGE_SIZE);
-#else
-        return 4096;
-#endif
-    }
 }    // namespace hpx::threads::detail
-
-std::size_t hpx::threads::topology::memory_page_size_ =
-    hpx::threads::detail::get_memory_page_size_impl();
 
 namespace hpx::threads {
 
@@ -283,6 +278,17 @@ namespace hpx::threads {
             std::size_t core_number = init_core_number(i);
             HPX_ASSERT(core_number < num_of_cores);
             core_numbers_.push_back(core_number);
+        }
+
+        for (int level = 1; level <= max_cache_level; ++level)
+        {
+            auto& numbers = cache_numbers_[static_cast<std::size_t>(level - 1)];
+            numbers.reserve(num_of_pus_);
+            for (std::size_t i = 0; i < num_of_pus_; ++i)
+            {
+                cache_info const info = get_cache_info(i, level);
+                numbers.push_back(info.size != 0 ? info.index : no_cache);
+            }
         }
 
         machine_affinity_mask_ = init_machine_affinity_mask();
@@ -781,6 +787,15 @@ namespace hpx::threads {
     std::size_t topology::extract_node_count(
         hwloc_obj_t parent, hwloc_obj_type_t type, std::size_t count) const
     {
+        // an object of the type itself, for instance a core that a NUMA
+        // domain was adjusted to (hwloc 2 attaches NUMA domains to the
+        // object they belong to, which can be a single core), holds one;
+        // extract_node_count_locked counts the children of an object only
+        if (parent != nullptr && hwloc_compare_types(type, parent->type) == 0)
+        {
+            return count + 1;
+        }
+
         std::unique_lock<mutex_type> lk(topo_mtx);
         return extract_node_count_locked(parent, type, count);
     }
@@ -795,6 +810,145 @@ namespace hpx::threads {
                 "hwloc_get_nbobjs_by_type failed");
         }
         return static_cast<std::size_t>(nobjs);
+    }
+
+    namespace {
+
+        // the value of the given info attribute of an hwloc object, empty if
+        // the object doesn't have it
+        std::string object_info(hwloc_obj_t const obj, char const* name)
+        {
+            if (obj == nullptr)
+                return {};
+            char const* value = hwloc_obj_get_info_by_name(obj, name);
+            return value != nullptr ? std::string(value) : std::string();
+        }
+
+#if defined(__linux__)
+        // The processor as /proc/cpuinfo identifies it where it gives no
+        // model name (aarch64 lists each core's "CPU implementer" and "CPU
+        // part" instead): "implementer 0x41 part 0xd85 0xd87", the parts of
+        // all cores, sorted (a machine can mix core types); empty unless
+        // both are listed.
+        std::string cpuinfo_implementer_and_parts()
+        {
+            std::ifstream cpuinfo("/proc/cpuinfo");
+            std::string implementer;
+            std::set<std::string> parts;
+            std::string line;
+            while (std::getline(cpuinfo, line))
+            {
+                std::size_t const colon = line.find(':');
+                if (colon == std::string::npos)
+                    continue;
+                std::string const key = line.substr(0, colon);
+                std::size_t const first =
+                    line.find_first_not_of(" \t", colon + 1);
+                if (first == std::string::npos)
+                    continue;
+                std::string const value = line.substr(
+                    first, line.find_last_not_of(" \t\r") + 1 - first);
+                if (key.rfind("CPU implementer", 0) == 0 && implementer.empty())
+                    implementer = value;
+                else if (key.rfind("CPU part", 0) == 0)
+                    parts.insert(value);
+            }
+            if (implementer.empty() || parts.empty())
+                return {};
+
+            std::string result = "implementer " + implementer + " part";
+            for (std::string const& part : parts)
+                result += " " + part;
+            return result;
+        }
+#endif
+    }    // namespace
+
+    std::string topology::get_cpu_model() const
+    {
+        std::string model;
+        {
+            std::unique_lock<mutex_type> lk(topo_mtx);
+            model = object_info(
+                hwloc_get_obj_by_type(topo, HWLOC_OBJ_SOCKET, 0), "CPUModel");
+            if (model.empty())
+                model = object_info(hwloc_get_root_obj(topo), "CPUModel");
+        }
+#if defined(HPX_WINDOWS)
+        // hwloc's Windows backend doesn't report the model; the registry
+        // does, for every kind of processor
+        if (model.empty())
+        {
+            char name[256] = {'\0'};
+            DWORD size = sizeof(name);
+            if (RegGetValueA(HKEY_LOCAL_MACHINE,
+                    R"(HARDWARE\DESCRIPTION\System\CentralProcessor\0)",
+                    "ProcessorNameString", RRF_RT_REG_SZ, nullptr, name,
+                    &size) == ERROR_SUCCESS)
+            {
+                model = name;
+            }
+        }
+#elif defined(__linux__)
+        // hwloc takes the model from /proc/cpuinfo's "model name", which
+        // aarch64 doesn't have
+        if (model.empty())
+            model = cpuinfo_implementer_and_parts();
+#endif
+        // the registry's name may be padded with blanks
+        auto const first = model.find_first_not_of(' ');
+        if (first == std::string::npos)
+            return {};
+        return model.substr(first, model.find_last_not_of(' ') - first + 1);
+    }
+
+    std::string topology::get_host_name() const
+    {
+        std::string name;
+        {
+            std::unique_lock<mutex_type> lk(topo_mtx);
+            name = object_info(hwloc_get_root_obj(topo), "HostName");
+        }
+        if (!name.empty())
+            return name;
+
+#if defined(HPX_WINDOWS)
+        // gethostname needs an initialized Winsock; the DNS host name of the
+        // computer is the same name without that
+        char buffer[256] = {'\0'};
+        DWORD size = sizeof(buffer);
+        if (GetComputerNameExA(ComputerNameDnsHostname, buffer, &size))
+            name.assign(buffer, size);
+#elif defined(HPX_HAVE_UNISTD_H)
+        char buffer[256] = {'\0'};
+        if (gethostname(buffer, sizeof(buffer) - 1) == 0)
+            name = buffer;
+#endif
+        return name;
+    }
+
+    std::string topology::get_os_name() const
+    {
+        std::unique_lock<mutex_type> lk(topo_mtx);
+        return object_info(hwloc_get_root_obj(topo), "OSName");
+    }
+
+    std::string topology::get_os_release() const
+    {
+        std::unique_lock<mutex_type> lk(topo_mtx);
+        return object_info(hwloc_get_root_obj(topo), "OSRelease");
+    }
+
+    std::string topology::get_os_version() const
+    {
+        std::unique_lock<mutex_type> lk(topo_mtx);
+        return object_info(hwloc_get_root_obj(topo), "OSVersion");
+    }
+
+    std::string topology::get_architecture() const
+    {
+        std::unique_lock<mutex_type> lk(topo_mtx);
+        return object_info(hwloc_get_root_obj(topo), "Architecture");
     }
 
     std::size_t topology::get_number_of_numa_nodes() const
@@ -1586,22 +1740,193 @@ namespace hpx::threads {
                 static_cast<std::size_t>(cache_obj->attr->cache.size) /
                 cpuset_size;
 #else
-            // traverse up until found the requested cache level
-            int levels = 0;
-            for (hwloc_obj_t obj = pu_obj; obj != nullptr && levels < level;
-                 obj = obj->parent)
+            // traverse up until a cache of the requested level is found (by
+            // its depth, as in get_cache_info: a level may be missing)
+            for (hwloc_obj_t obj = pu_obj; obj != nullptr; obj = obj->parent)
             {
-                if (obj->type != HWLOC_OBJ_CACHE || ++levels != level)
+                if (obj->type != HWLOC_OBJ_CACHE || obj->attr == nullptr ||
+                    obj->attr->cache.depth != static_cast<unsigned>(level))
                     continue;
 
                 cache_size += std::size_t(obj->attr->cache.size) /
                     cpuset_size;
+                break;
             }
 #endif
         });
 
         hwloc_bitmap_free(cpuset);
         return cache_size;
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    cache_info topology::get_cache_info(
+        std::size_t const num_pu, int const level) const
+    {
+        cache_info info;
+        if (level < 1 || level > 5)
+        {
+            return info;
+        }
+
+        std::unique_lock<mutex_type> lk(topo_mtx);
+
+        hwloc_obj_t const pu_obj = hwloc_get_obj_by_type(
+            topo, HWLOC_OBJ_PU, static_cast<unsigned>(num_pu));
+        if (pu_obj == nullptr)
+        {
+            return info;
+        }
+
+        hwloc_obj_t cache_obj = nullptr;
+#if HWLOC_API_VERSION >= 0x00020000
+        hwloc_obj_type_t type = HWLOC_OBJ_L1CACHE;
+        switch (level)
+        {
+        case 2:
+            type = HWLOC_OBJ_L2CACHE;
+            break;
+
+        case 3:
+            type = HWLOC_OBJ_L3CACHE;
+            break;
+
+        case 4:
+            type = HWLOC_OBJ_L4CACHE;
+            break;
+
+        case 5:
+            type = HWLOC_OBJ_L5CACHE;
+            break;
+
+        default:
+            break;
+        }
+        cache_obj = hwloc_get_ancestor_obj_by_type(topo, type, pu_obj);
+#else
+        // traverse up until a cache of the requested level is found (by its
+        // depth, not by counting caches: a level may be missing, and the
+        // logical index of a cache is unique only among those of its level)
+        for (hwloc_obj_t obj = pu_obj; obj != nullptr; obj = obj->parent)
+        {
+            if (obj->type == HWLOC_OBJ_CACHE && obj->attr != nullptr &&
+                obj->attr->cache.depth == static_cast<unsigned>(level))
+            {
+                cache_obj = obj;
+                break;
+            }
+        }
+#endif
+        if (cache_obj == nullptr || cache_obj->attr == nullptr)
+        {
+            return info;
+        }
+
+        info.size = static_cast<std::size_t>(cache_obj->attr->cache.size);
+        info.index = static_cast<std::size_t>(cache_obj->logical_index);
+        info.line_size =
+            static_cast<std::size_t>(cache_obj->attr->cache.linesize);
+        if (cache_obj->cpuset != nullptr)
+        {
+            int const pus = hwloc_bitmap_weight(cache_obj->cpuset);
+            info.pus = pus > 0 ? static_cast<std::size_t>(pus) : 0;
+            int const cores = hwloc_get_nbobjs_inside_cpuset_by_type(
+                topo, cache_obj->cpuset, HWLOC_OBJ_CORE);
+            info.cores = cores > 0 ? static_cast<std::size_t>(cores) : 0;
+        }
+        return info;
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The kinds of cores come from hwloc's cpukinds (hwloc 2.4 and later). If
+    // hwloc has no information about them, all cores are of one kind.
+    std::size_t topology::get_number_of_core_kinds() const
+    {
+#if HWLOC_API_VERSION >= 0x00020400
+        std::unique_lock<mutex_type> lk(topo_mtx);
+        int const kinds = hwloc_cpukinds_get_nr(topo, 0);
+        if (kinds > 0)
+        {
+            return static_cast<std::size_t>(kinds);
+        }
+#endif
+        return 1;
+    }
+
+    std::size_t topology::get_core_kind(
+        [[maybe_unused]] std::size_t const num_pu) const
+    {
+#if HWLOC_API_VERSION >= 0x00020400
+        std::unique_lock<mutex_type> lk(topo_mtx);
+        if (hwloc_cpukinds_get_nr(topo, 0) <= 0)
+        {
+            return 0;
+        }
+
+        hwloc_obj_t const pu_obj = hwloc_get_obj_by_type(
+            topo, HWLOC_OBJ_PU, static_cast<unsigned>(num_pu));
+        if (pu_obj == nullptr || pu_obj->cpuset == nullptr)
+        {
+            return 0;
+        }
+
+        int const kind = hwloc_cpukinds_get_by_cpuset(topo, pu_obj->cpuset, 0);
+        return kind > 0 ? static_cast<std::size_t>(kind) : 0;
+#else
+        return 0;
+#endif
+    }
+
+    core_kind topology::get_core_kind_info(std::size_t const kind) const
+    {
+        core_kind info;
+        info.index = kind;
+
+#if HWLOC_API_VERSION >= 0x00020400
+        {
+            std::unique_lock<mutex_type> lk(topo_mtx);
+            int const kinds = hwloc_cpukinds_get_nr(topo, 0);
+            if (kinds > 0)
+            {
+                if (kind >= static_cast<std::size_t>(kinds))
+                {
+                    return info;
+                }
+
+                hwloc_bitmap_t cpuset = hwloc_bitmap_alloc();
+                if (cpuset == nullptr)
+                {
+                    return info;
+                }
+
+                int efficiency = -1;
+                unsigned nr_infos = 0;
+                hwloc_info_s* infos = nullptr;
+                if (hwloc_cpukinds_get_info(topo, static_cast<unsigned>(kind),
+                        cpuset, &efficiency, &nr_infos, &infos, 0) == 0)
+                {
+                    info.efficiency = efficiency;
+                    int const pus = hwloc_bitmap_weight(cpuset);
+                    info.pus = pus > 0 ? static_cast<std::size_t>(pus) : 0;
+                    for (unsigned i = 0; i != nr_infos; ++i)
+                    {
+                        info.infos.emplace_back(
+                            infos[i].name != nullptr ? infos[i].name : "",
+                            infos[i].value != nullptr ? infos[i].value : "");
+                    }
+                }
+                hwloc_bitmap_free(cpuset);
+                return info;
+            }
+        }
+#endif
+        // hwloc doesn't know the kinds: one kind of all processing units,
+        // whose efficiency is unknown
+        if (kind == 0)
+        {
+            info.pus = get_number_of_pus();
+        }
+        return info;
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -1729,6 +2054,12 @@ namespace hpx::threads {
         print_vector(os, numa_node_numbers_);
         os << "core                  : \n";
         print_vector(os, core_numbers_);
+        for (int level = 1; level <= max_cache_level; ++level)
+        {
+            os << "L" << level << " cache              : \n";
+            print_vector(
+                os, cache_numbers_[static_cast<std::size_t>(level - 1)]);
+        }
         //os << "PUs (/threads)        : \n";
         //print_vector(os, pu_numbers_);
     }

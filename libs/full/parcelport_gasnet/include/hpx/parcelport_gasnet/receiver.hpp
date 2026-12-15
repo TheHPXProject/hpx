@@ -14,14 +14,18 @@
 #include <hpx/parcelport_gasnet/mailbox_array.hpp>
 #include <hpx/parcelport_gasnet/receiver_connection.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <deque>
 #include <memory>
 #include <mutex>
 #include <set>
+#endif
 
 namespace hpx::parcelset::policies::gasnet {
 

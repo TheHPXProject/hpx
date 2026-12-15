@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     /// The function \a wait_some is an operator allowing to join on the result
@@ -150,13 +152,15 @@ namespace hpx {
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cstddef>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx {
@@ -218,7 +222,10 @@ namespace hpx {
                         }
                     }
 
-                    wait_.on_future_ready(shared_state->has_exception());
+                    // an invalid future (no shared state) counts as ready
+                    // without an exception, as in when_some
+                    wait_.on_future_ready(
+                        shared_state && shared_state->has_exception());
                 }
             }
 #if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 140000

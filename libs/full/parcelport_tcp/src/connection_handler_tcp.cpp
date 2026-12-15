@@ -293,12 +293,18 @@ namespace hpx::parcelset::policies::tcp {
 #if defined(HPX_DEBUG)
         HPX_ASSERT(l == sender_connection->destination());
 
-        std::string const connection_addr =
-            s.remote_endpoint().address().to_string();
-        std::uint16_t const connection_port = s.remote_endpoint().port();
-        HPX_ASSERT(hpx::util::cleanup_ip_address(l.get<locality>().address()) ==
-            hpx::util::cleanup_ip_address(connection_addr));
-        HPX_ASSERT(l.get<locality>().port() == connection_port);
+        // The peer may have reset the connection already (a locality that
+        // exits or is disconnected): the first write reports that, so skip
+        // the check instead of throwing.
+        std::error_code endpoint_ec;
+        ::asio::ip::tcp::endpoint const remote = s.remote_endpoint(endpoint_ec);
+        if (!endpoint_ec)
+        {
+            HPX_ASSERT(
+                hpx::util::cleanup_ip_address(l.get<locality>().address()) ==
+                hpx::util::cleanup_ip_address(remote.address().to_string()));
+            HPX_ASSERT(l.get<locality>().port() == remote.port());
+        }
 #endif
 
         if (&ec != &throws)

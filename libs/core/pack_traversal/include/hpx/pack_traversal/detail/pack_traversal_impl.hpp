@@ -15,10 +15,12 @@
 #include <hpx/pack_traversal/traits/pack_traversal_rebind_container.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::util::detail {
 
@@ -663,8 +665,8 @@ namespace hpx::util::detail {
             M mapper_;
 
             template <typename... Args>
-            auto operator()(Args&&... args) -> hpx::util::invoke_result_t<
-                hpx::util::invoke_result_t<M, OldArg>>
+            auto operator()(Args&&... args)
+                -> std::void_t<hpx::util::invoke_result_t<M, OldArg>>
             {
                 (mapper_(HPX_FORWARD(Args, args)), ...);
             }

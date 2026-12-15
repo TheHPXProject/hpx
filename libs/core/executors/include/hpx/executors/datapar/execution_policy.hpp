@@ -22,8 +22,10 @@
 #include <hpx/modules/serialization.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::execution {
 
@@ -444,6 +446,38 @@ namespace hpx::execution {
         template <typename Executor, typename Parameters>
         constexpr auto
         parallel_task_policy_shim<Executor, Parameters>::to_simd() const
+        {
+            return map_execution_policy<par_simd_task_policy>(
+                *this, hpx::execution::experimental::to_simd);
+        }
+
+        template <typename Executor, typename Parameters>
+        constexpr auto unsequenced_policy_shim<Executor, Parameters>::to_simd()
+            const
+        {
+            return map_execution_policy<simd_policy>(
+                *this, hpx::execution::experimental::to_simd);
+        }
+
+        template <typename Executor, typename Parameters>
+        constexpr auto
+        unsequenced_task_policy_shim<Executor, Parameters>::to_simd() const
+        {
+            return map_execution_policy<simd_task_policy>(
+                *this, hpx::execution::experimental::to_simd);
+        }
+
+        template <typename Executor, typename Parameters>
+        constexpr auto
+        parallel_unsequenced_policy_shim<Executor, Parameters>::to_simd() const
+        {
+            return map_execution_policy<par_simd_policy>(
+                *this, hpx::execution::experimental::to_simd);
+        }
+
+        template <typename Executor, typename Parameters>
+        constexpr auto parallel_unsequenced_task_policy_shim<Executor,
+            Parameters>::to_simd() const
         {
             return map_execution_policy<par_simd_task_policy>(
                 *this, hpx::execution::experimental::to_simd);

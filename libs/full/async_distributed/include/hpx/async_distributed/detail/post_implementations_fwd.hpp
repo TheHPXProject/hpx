@@ -14,8 +14,10 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <system_error>
 #include <type_traits>
+#endif
 
 namespace hpx::detail {
 
@@ -100,7 +102,8 @@ namespace hpx::detail {
     }
 
     template <typename Callback>
-    void invoke_callback(Callback&& cb, std::error_code const& ec)
+    void invoke_callback(
+        Callback&& cb, [[maybe_unused]] std::error_code const& ec)
     {
         // invoke callback
 #if defined(HPX_HAVE_NETWORKING)

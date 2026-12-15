@@ -12,7 +12,9 @@
 #include <hpx/config.hpp>
 #include <hpx/iterator_support/iterator_facade.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
+#endif
 
 namespace hpx::util {
 

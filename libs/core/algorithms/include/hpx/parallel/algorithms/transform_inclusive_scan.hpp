@@ -451,13 +451,14 @@ namespace hpx::parallel {
                 using hpx::get;
                 using hpx::threads::detail::with_task_size;
 
-                // an iteration of step 1 has the size of the transformation,
-                // one of step 3 that of op called with the result so far and
-                // an element
-                auto const size1 =
-                    task_size_of_iteration<task_size_argument_t<FwdIter1>>(
-                        conv, first);
-                auto const size3 = task_size_of_iteration<T const&,
+                // an iteration of step 1 has the size of the transformation
+                // of an element read and written, one of step 3 that of op
+                // called with the result so far and an element of dest, which
+                // it updates
+                auto const size1 = task_size_of_iteration_into<FwdIter2,
+                    task_size_argument_t<FwdIter1>>(
+                    conv, dest, first, count != 0);
+                auto const size3 = task_size_of_iteration_updating<T const&,
                     task_size_argument_t<FwdIter2>>(op, dest);
 
                 // step 1 performs first part of scan algorithm
@@ -531,14 +532,16 @@ namespace hpx::parallel {
                 using hpx::get;
                 using hpx::threads::detail::with_task_size;
 
-                // an iteration of step 1 has the size of the transformation,
-                // one of step 3 that of op called with the result so far and
-                // an element
-                auto const size1 =
-                    task_size_of_iteration<task_size_argument_t<FwdIter1>>(
-                        conv, initial_first);
-                auto const size3 = task_size_of_iteration<value_type const&,
-                    task_size_argument_t<FwdIter2>>(op, initial_dest);
+                // an iteration of step 1 has the size of the transformation
+                // of an element read and written, one of step 3 that of op
+                // called with the result so far and an element of dest, which
+                // it updates
+                auto const size1 = task_size_of_iteration_into<FwdIter2,
+                    task_size_argument_t<FwdIter1>>(
+                    conv, initial_dest, initial_first, count != 0);
+                auto const size3 =
+                    task_size_of_iteration_updating<value_type const&,
+                        task_size_argument_t<FwdIter2>>(op, initial_dest);
 
                 auto f1 = [op, conv](zip_iterator part_begin,
                               std::size_t part_size) mutable -> value_type {

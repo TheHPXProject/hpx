@@ -61,7 +61,9 @@ namespace hpx {
 #include <hpx/modules/assertion.hpp>
 #include <hpx/modules/format.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 ////////////////////////////////////////////////////////////////////////////////
 // clang-format off

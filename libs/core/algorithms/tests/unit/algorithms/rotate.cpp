@@ -140,10 +140,49 @@ void test_rotate()
     test_rotate_async(par_unseq(task), IteratorTag());
 }
 
+template <typename ExPolicy, typename IteratorTag>
+void test_rotate_small_sizes(ExPolicy policy, IteratorTag)
+{
+    using base_iterator = std::vector<std::size_t>::iterator;
+    using iterator = test::test_iterator<base_iterator, IteratorTag>;
+
+    for (std::size_t size = 0; size <= 33; ++size)
+    {
+        for (std::size_t mid_pos = 0; mid_pos <= size; ++mid_pos)
+        {
+            std::vector<std::size_t> c(size);
+            std::iota(std::begin(c), std::end(c), std::size_t(1));
+            std::vector<std::size_t> d1 = c;
+
+            auto const offset = static_cast<std::ptrdiff_t>(mid_pos);
+            iterator result = hpx::rotate(policy, iterator(std::begin(c)),
+                iterator(std::begin(c) + offset), iterator(std::end(c)));
+            auto expected = std::rotate(
+                std::begin(d1), std::begin(d1) + offset, std::end(d1));
+
+            HPX_TEST_EQ(std::distance(std::begin(c), result.base()),
+                std::distance(std::begin(d1), expected));
+            HPX_TEST(c == d1);
+        }
+    }
+}
+
+template <typename IteratorTag>
+void test_rotate_small_sizes()
+{
+    using namespace hpx::execution;
+    test_rotate_small_sizes(seq, IteratorTag());
+    test_rotate_small_sizes(par, IteratorTag());
+}
+
 void rotate_test()
 {
     test_rotate<std::random_access_iterator_tag>();
     test_rotate<std::forward_iterator_tag>();
+
+    test_rotate_small_sizes<std::random_access_iterator_tag>();
+    test_rotate_small_sizes<std::bidirectional_iterator_tag>();
+    test_rotate_small_sizes<std::forward_iterator_tag>();
 }
 
 ///////////////////////////////////////////////////////////////////////////////

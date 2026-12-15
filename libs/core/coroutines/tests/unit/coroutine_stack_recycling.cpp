@@ -214,6 +214,29 @@ int main()
         for (int mode = 0; mode != 3; ++mode)
         {
             posix::unbind_on_reset = mode;
+#if defined(HPX_HAVE_COROUTINE_COUNTERS) &&                                    \
+    defined(HPX_HAVE_THREAD_STACK_MMAP) &&                                     \
+    !defined(HPX_HAVE_ADDRESS_SANITIZER)
+#if defined(MADV_FREE)
+            if (mode != 0)
+#else
+            if (mode == 2)
+#endif
+            {
+                coroutine fresh(
+                    [](coroutine::arg_type) {
+                        return coroutine::result_type{
+                            thread_schedule_state::terminated,
+                            invalid_thread_id};
+                    },
+                    invalid_thread_id, coroutine_stack_size);
+                auto const unbinds =
+                    fresh.impl()->get_stack_unbind_count(false);
+                HPX_TEST_EQ(fresh().first, thread_schedule_state::terminated);
+                HPX_TEST_EQ(
+                    fresh.impl()->get_stack_unbind_count(false), unbinds);
+            }
+#endif
             test_recycling();
             test_exception_and_direct_execution();
         }

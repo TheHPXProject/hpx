@@ -22,19 +22,25 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/serialization.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#endif
 #include <climits>    // for CHAR_BIT
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>    // used to implement append(Iter, Iter)
 #include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <istream>
 #include <ostream>
+#endif
 
 #if ((defined(HPX_MSVC) || (defined(__clang__) && defined(__c2__)) ||          \
          (defined(HPX_INTEL_VERSION) && defined(_MSC_VER))) &&                 \
@@ -2013,7 +2019,9 @@ namespace hpx::detail {
 }    // namespace hpx::detail
 
 // std::hash support
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
+#endif
 
 template <typename Block, typename Allocator>
 struct std::hash<::hpx::detail::dynamic_bitset<Block, Allocator>>

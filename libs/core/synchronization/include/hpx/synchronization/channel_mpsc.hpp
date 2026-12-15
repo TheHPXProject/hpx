@@ -16,15 +16,17 @@
 #include <hpx/synchronization/channel_spsc.hpp>
 #include <hpx/synchronization/spinlock.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <atomic>
 #include <bit>
-#include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::lcos::local {
 
@@ -200,7 +202,7 @@ namespace hpx::lcos::local {
         std::size_t close()
         {
             bool expected = false;
-            if (!closed_.compare_exchange_weak(expected, true))
+            if (!closed_.compare_exchange_strong(expected, true))
             {
                 HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                     "hpx::lcos::local::base_channel_mpsc::close",

@@ -13,7 +13,10 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/parallel/algorithms/detail/adjacent_find.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
+#include <hpx/parallel/datapar/iteration_factors.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
+#include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/datapar/loop.hpp>
 #include <hpx/parallel/datapar/zip_iterator.hpp>
 #include <hpx/parallel/util/cancellation_token.hpp>
@@ -32,7 +35,7 @@ namespace hpx::parallel::detail {
         static InIter call(InIter first, Sent_ last, PredProj&& pred_projected)
         {
             if (first == last)
-                return last;
+                return first;
 
             InIter next = first;
             ++next;
@@ -45,12 +48,8 @@ namespace hpx::parallel::detail {
             call(0, zip_iter, count - 1, tok,
                 std::forward<PredProj>(pred_projected));
 
-            std::size_t adj_find_res = tok.get_data();
-            if (adj_find_res != count)
-                std::advance(first, adj_find_res);
-            else
-                first = last;
-
+            // (count if nothing was found, the end of the range)
+            std::advance(first, tok.get_data());
             return first;
         }
 
@@ -58,41 +57,40 @@ namespace hpx::parallel::detail {
         static constexpr void call(std::size_t base_idx, ZipIter part_begin,
             std::size_t part_count, Token& tok, PredProj&& pred_projected)
         {
-            bool cancelled = false;
-            std::size_t cancel_pos = 0;
-            util::loop_idx_n<ExPolicy>(base_idx, part_begin, part_count, tok,
-                [&pred_projected, &cancelled, &cancel_pos](
-                    auto&& t, std::size_t i) {
-                    if (!cancelled)
-                    {
-                        using hpx::get;
-                        auto msk = pred_projected(get<0>(t), get<1>(t));
-                        int const offset =
-                            hpx::parallel::traits::find_first_of(msk);
-                        if (offset != -1)
-                        {
-                            cancelled = true;
-                            cancel_pos = i + offset;
-                        }
-                    }
+            if (tok.was_cancelled(base_idx))
+                return;
+
+            // stops at the first pair of equal elements
+            std::size_t const pos = util::const_loop_find_n<ExPolicy>(
+                part_begin, part_count, [&pred_projected](auto const& t) {
+                    using hpx::get;
+                    return pred_projected(get<0>(t), get<1>(t));
                 });
-            if (cancelled)
-                tok.cancel(cancel_pos);
+            if (pos != part_count)
+                tok.cancel(base_idx + pos);
         }
     };
 
+    // The vectorpack policies take the kernel where the iterators and the
+    // predicate allow it (datapar_zip_predicate_applies). The other policies
+    // take it, with datapar_kernel_policy_t<ExPolicy>, where
+    // datapar_equality_applies accepts the call; the predicate is then
+    // replaced by hpx::parallel::detail::equal_to.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
         typename Sent_, typename PredProj>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_equality_applies<ExPolicy, InIter, InIter, PredProj>())
     constexpr InIter hpx_invoke(sequential_adjacent_find_t<ExPolicy>,
         InIter first, Sent_ last, PredProj&& pred_projected)
     {
-        constexpr bool datapar_compatible =
-            hpx::parallel::util::detail::iterator_datapar_compatible_v<InIter>;
-        if constexpr (datapar_compatible)
+        using zip_iterator = hpx::util::zip_iterator<InIter, InIter>;
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, zip_iterator,
+                          PredProj>())
         {
-            return datapar_adjacent_find<ExPolicy>::call(
-                first, last, std::forward<PredProj>(pred_projected));
+            return datapar_adjacent_find<
+                datapar_kernel_policy_t<ExPolicy>>::call(first, last,
+                datapar_zip_predicate_of<zip_iterator>(
+                    std::forward<PredProj>(pred_projected)));
         }
         else
         {
@@ -105,19 +103,37 @@ namespace hpx::parallel::detail {
         }
     }
 
+    // Where the parts take the kernel, an iteration has the kernel's factor
+    // (iteration_factors::adjacent_find_kernel) instead of that of the
+    // element-wise loop (iteration_factors::adjacent_find; see
+    // parts_iteration_factor).
+    template <typename ExPolicy, typename ZipIter, typename PredProj>
+        requires(
+            (hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+                datapar_equality_applies_zip_v<ExPolicy, ZipIter, PredProj>) &&
+            datapar_zip_predicate_applies<ExPolicy, ZipIter, PredProj>())
+    struct parts_iteration_factor<sequential_adjacent_find_t<ExPolicy>, ZipIter,
+        PredProj>
+    {
+        using factor = iteration_factors::adjacent_find_kernel;
+    };
+
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIter,
         typename Token, typename PredProj>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_equality_applies_zip_v<ExPolicy, ZipIter, PredProj>)
     constexpr void hpx_invoke(sequential_adjacent_find_t<ExPolicy>,
         std::size_t base_idx, ZipIter part_begin, std::size_t part_count,
         Token& tok, PredProj&& pred_projected)
     {
-        constexpr bool datapar_compatible =
-            hpx::parallel::util::detail::iterator_datapar_compatible_v<ZipIter>;
-        if constexpr (datapar_compatible)
+        if constexpr (datapar_zip_predicate_applies<ExPolicy, ZipIter,
+                          PredProj>())
         {
-            return datapar_adjacent_find<ExPolicy>::call(base_idx, part_begin,
-                part_count, tok, std::forward<PredProj>(pred_projected));
+            return datapar_adjacent_find<
+                datapar_kernel_policy_t<ExPolicy>>::call(base_idx, part_begin,
+                part_count, tok,
+                datapar_zip_predicate_of<ZipIter>(
+                    std::forward<PredProj>(pred_projected)));
         }
         else
         {

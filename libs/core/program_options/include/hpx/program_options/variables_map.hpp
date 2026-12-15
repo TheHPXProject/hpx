@@ -9,10 +9,14 @@
 #include <hpx/program_options/config.hpp>
 #include <hpx/modules/datastructures.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

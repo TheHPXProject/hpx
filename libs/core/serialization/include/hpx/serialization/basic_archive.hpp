@@ -12,10 +12,14 @@
 #include <hpx/serialization/config/defines.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#endif
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -42,9 +46,28 @@ namespace hpx::serialization {
         archive_is_preprocessing = 0x00100000,
         enable_type_checking = 0x00200000,
         // zero-copy chunks may refer to device memory: the parcelport that
-        // sends (and receives) the archive moves device memory itself
+        // sends the archive sends device memory itself (the receiving
+        // locality decides itself where it receives them, see
+        // detail::allow_device_receive)
         enable_device_chunks = 0x00400000,
-        all_archive_flags = 0x006fe000    // all of the above
+        // the data of zero-copy chunks of device memory is moved by a
+        // detail::device_chunk_transport, the archive carries a marker for
+        // each zero-copy chunk and a descriptor for each of those
+        enable_device_transport = 0x00800000,
+        // with enable_device_transport: the transport also moves the data
+        // of large zero-copy chunks of host memory whose objects allow it
+        // (see detail::host_transport_threshold)
+        enable_host_transport = 0x01000000,
+        // with enable_device_transport: the transport would move large
+        // zero-copy chunks of host memory, but isn't ready to yet; the
+        // output archive tells it when it has one (see
+        // detail::device_chunk_transport::host_chunk_waiting)
+        host_transport_pending = 0x02000000,
+        // with enable_host_transport or host_transport_pending: the
+        // destination is on the sender's node, the threshold for such
+        // destinations applies (see detail::host_transport_threshold)
+        host_transport_same_node = 0x04000000,
+        all_archive_flags = 0x07efe000    // all of the above
     };
 
     HPX_CXX_CORE_EXPORT constexpr archive_flags operator|(
@@ -295,6 +318,38 @@ namespace hpx::serialization {
                 flags_ & archive_flags::enable_device_chunks);
         }
 
+        // A detail::device_chunk_transport moves the data of the zero-copy
+        // chunks of device memory (an input archive has the sender's flags).
+        [[nodiscard]] constexpr bool enable_device_transport() const noexcept
+        {
+            return static_cast<bool>(
+                flags_ & archive_flags::enable_device_transport);
+        }
+
+        // The transport also moves large chunks of host memory (with
+        // enable_device_transport).
+        [[nodiscard]] constexpr bool enable_host_transport() const noexcept
+        {
+            return static_cast<bool>(
+                flags_ & archive_flags::enable_host_transport);
+        }
+
+        // The transport would move large chunks of host memory once it is
+        // ready to (with enable_device_transport).
+        [[nodiscard]] constexpr bool host_transport_pending() const noexcept
+        {
+            return static_cast<bool>(
+                flags_ & archive_flags::host_transport_pending);
+        }
+
+        // The destination of the archive is on the sender's node (with
+        // enable_host_transport or host_transport_pending).
+        [[nodiscard]] constexpr bool host_transport_same_node() const noexcept
+        {
+            return static_cast<bool>(
+                flags_ & archive_flags::host_transport_same_node);
+        }
+
         [[nodiscard]] constexpr std::uint32_t flags() const noexcept
         {
             return flags_;
@@ -333,6 +388,7 @@ namespace hpx::serialization {
         void reset()
         {
             size_ = 0;
+            needs_await_ = false;
             extra_data_.reset();
         }
 
@@ -351,14 +407,54 @@ namespace hpx::serialization {
         }
 
         /// Take over the extra data of another archive. The data items are
-        /// allocated separately, so they keep their addresses.
+        /// allocated separately, so they keep their addresses. The old extra
+        /// data of this archive is destroyed, and references to it become
+        /// invalid.
         void move_extra_data_from(basic_archive& rhs) noexcept
         {
             extra_data_ = HPX_MOVE(rhs.extra_data_);
         }
 
+        /// Save without the preprocessing pass. A save function that needs
+        /// that pass (an id_type that is not unmanaged, a future or
+        /// task_group that is not ready, a zero-copy chunk a device
+        /// transport moves or would move once it is ready to, see
+        /// enable_device_transport) then saves nothing, with no side
+        /// effect, and needs_await() returns true. The caller must then
+        /// discard the output and run the preprocessing pass on a new
+        /// archive. The archive does not write the mode to its output. The
+        /// mode cannot be turned off, reset() keeps it, and
+        /// move_extra_data_from() does not move it.
+        void enable_optimistic_save() noexcept
+        {
+            optimistic_save_ = true;
+        }
+
+        /// True if a save function asked for the preprocessing pass since
+        /// the archive was created or reset.
+        [[nodiscard]] constexpr bool needs_await() const noexcept
+        {
+            return needs_await_;
+        }
+
+        /// A save function that needs the preprocessing pass calls this
+        /// before any side effect. In optimistic mode, this records the
+        /// request and returns true, and the save function must then save
+        /// nothing.
+        [[nodiscard]] bool defer_to_preprocessing() noexcept
+        {
+            if (!optimistic_save_)
+            {
+                return false;
+            }
+            needs_await_ = true;
+            return true;
+        }
+
     protected:
         std::uint32_t flags_;
+        bool optimistic_save_ = false;
+        bool needs_await_ = false;
         std::size_t size_;
         util::extra_data extra_data_;
     };

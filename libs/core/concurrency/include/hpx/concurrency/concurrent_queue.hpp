@@ -9,7 +9,9 @@
 #include <hpx/config.hpp>
 #include <hpx/concurrency/queue.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#endif
 
 namespace hpx::concurrent {
 

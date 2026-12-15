@@ -104,7 +104,10 @@ void run_benchmark(
 
     // initialize data
     using namespace hpx::execution;
-    hpx::generate(par, std::begin(v), std::end(v), random_fill());
+    // generate sequentially: a parallel generate copies random_fill for
+    // each worker, the copies repeat the same numbers, and the input would
+    // depend on which worker fills which part
+    hpx::generate(seq, std::begin(v), std::end(v), random_fill());
     org_v = v;
 
     auto org_first = std::begin(org_v);

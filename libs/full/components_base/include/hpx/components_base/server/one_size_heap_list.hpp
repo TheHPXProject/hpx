@@ -11,11 +11,13 @@
 #include <hpx/components_base/server/wrapper_heap_base.hpp>
 #include <hpx/modules/synchronization.hpp>
 
-#include <atomic>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <list>
 #include <memory>
 #include <string>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

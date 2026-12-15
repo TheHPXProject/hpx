@@ -9,18 +9,21 @@
 #include <hpx/config.hpp>
 #include <hpx/concurrency/detail/concurrent_accessor.hpp>
 #include <hpx/concurrency/spinlock.hpp>
-#include <hpx/errors/exception.hpp>
 #include <hpx/modules/errors.hpp>
-#include <hpx/type_support/assert_owns_lock.hpp>
+#include <hpx/modules/type_support.hpp>
 
-#include <concepts>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <iterator>
 #include <mutex>
+#endif
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::concurrent {
 
@@ -59,15 +62,19 @@ namespace hpx::concurrent {
         }
 
         concurrent_vector(concurrent_vector const& other)
+          : data_([&other] {
+              std::lock_guard<hpx::util::spinlock> lock(other.mutex_);
+              return other.data_;
+          }())
         {
-            std::lock_guard<hpx::util::spinlock> lock(other.mutex_);
-            data_ = other.data_;
         }
 
         concurrent_vector(concurrent_vector&& other) noexcept
+          : data_([&other] {
+              std::lock_guard<hpx::util::spinlock> lock(other.mutex_);
+              return HPX_MOVE(other.data_);
+          }())
         {
-            std::lock_guard<hpx::util::spinlock> lock(other.mutex_);
-            data_ = HPX_MOVE(other.data_);
         }
 
         concurrent_vector& operator=(concurrent_vector const& other)
@@ -80,7 +87,8 @@ namespace hpx::concurrent {
             return *this;
         }
 
-        concurrent_vector& operator=(concurrent_vector&& other) noexcept
+        concurrent_vector& operator=(concurrent_vector&& other) noexcept(
+            std::is_nothrow_move_assignable_v<decltype(data_)>)
         {
             if (this != &other)
             {

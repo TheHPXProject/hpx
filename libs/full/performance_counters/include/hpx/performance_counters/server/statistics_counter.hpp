@@ -16,8 +16,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <string>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -92,6 +94,12 @@ namespace hpx::performance_counters::server {
 
         // base time interval in milliseconds
         hpx::util::interval_timer timer_;
+
+        // whether this counter runs: the timer can't tell, it doesn't count
+        // as started while it evaluates (guarded by start_stop_mtx_, held
+        // by start() and stop() throughout)
+        hpx::mutex start_stop_mtx_;
+        bool running_ = false;
 
         // name of base counter to be queried
         std::string base_counter_name_;

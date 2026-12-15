@@ -26,15 +26,17 @@
 #include <hpx/parcelset_base/parcel_interface.hpp>
 #include <hpx/parcelset_base/parcelset_base_fwd.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
 #include <system_error>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -94,6 +96,20 @@ namespace hpx::parcelset {
         /// globally. This function is being called after the early parcels have
         /// been processed and normal operation is about to start.
         virtual void initialized();
+
+        /// Called on each OS thread the runtime starts (worker, I/O, timer
+        /// and parcel threads) before the thread runs any work, with the
+        /// arguments of callback_notifier::on_start_thread. Parcelports may
+        /// prepare per-thread state of the network library here. If the
+        /// parcelport sends device memory (see use_device_memory), this makes
+        /// the device's primary CUDA (HIP) context current. This runs before
+        /// the user's thread-start hook (register_thread_on_start_func): a
+        /// device the hook selects stays current on the thread, the
+        /// parcelport's device is only the default. Overrides should call this
+        /// base implementation.
+        virtual void on_start_thread(std::size_t local_thread_num,
+            std::size_t global_thread_num, char const* pool_name,
+            char const* postfix);
 
         virtual void flush_parcels() = 0;
 
@@ -334,6 +350,16 @@ namespace hpx::parcelset {
         /// receiving end
         bool allow_zero_copy_receive_optimizations() const noexcept;
 
+        /// Return whether host chunks of at least
+        /// hpx.parcel.conduit_host_threshold bytes may go through the device
+        /// conduit, to destinations of the given class (whose endpoint for
+        /// this parcelport receives them that way, see
+        /// locality_capabilities::conduit_host_chunks):
+        /// hpx.parcel.<parcelport>.same_node.conduit_host_chunks and
+        /// .other_nodes.conduit_host_chunks, both by default
+        /// hpx.parcel.<parcelport>.conduit_host_chunks
+        bool conduit_host_chunks(destination_class c) const noexcept;
+
         bool async_serialization() const noexcept;
 
         // callback while bootstrap the parcel layer
@@ -341,6 +367,14 @@ namespace hpx::parcelset {
             std::error_code const& ec, parcel const& p);
 
     protected:
+        /// Called by a parcelport that hands device memory to its network
+        /// library (zero-copy device chunks). Records the device current on
+        /// the calling thread (the thread creating the runtime; one GPU per
+        /// locality), which on_start_thread makes current on every thread.
+        /// Returns false if no device is usable, device memory is not sent
+        /// directly then.
+        bool use_device_memory();
+
         // mutex for all the member data
         mutable hpx::spinlock mtx_;
 
@@ -377,6 +411,8 @@ namespace hpx::parcelset {
         bool allow_array_optimizations_;
         bool allow_zero_copy_optimizations_;
         bool allow_zero_copy_receive_optimizations_;
+        bool conduit_host_chunks_same_node_ = false;
+        bool conduit_host_chunks_other_nodes_ = false;
 
         /// async serialization of parcels
         bool async_serialization_;
@@ -386,6 +422,9 @@ namespace hpx::parcelset {
         std::string type_;
 
         std::size_t zero_copy_serialization_threshold_;
+
+        /// the device whose memory is sent directly, -1 if none
+        int device_ = -1;
     };
 }    // namespace hpx::parcelset
 

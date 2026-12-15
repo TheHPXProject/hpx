@@ -12,7 +12,9 @@
 
 #if defined(__has_include)
 #if __has_include(<coroutine>)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <coroutine>
+#endif
 
 namespace hpx {
 

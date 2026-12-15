@@ -16,7 +16,9 @@
 #include <hpx/serialization/serialize_buffer_fwd.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#endif
 
 namespace hpx::serialization {
 

@@ -19,6 +19,26 @@
 using hpx::threads::task_size;
 using task_size_checks::check_only_size;
 
+// The size of the task of a merge of 16 ints under par(task) with the given
+// comparator: small with merge's iteration factor (21: which input the next
+// element comes from depends on each comparison), nano where a datapar
+// backend's vector kernel merges the ints (see datapar_merge_applies), as it
+// handles a pack of output elements in a step of the size of a comparison.
+template <typename Comp>
+constexpr task_size merge_of_16_ints_size()
+{
+#if defined(HPX_HAVE_DATAPAR)
+    using iter = std::vector<int>::iterator;
+    if constexpr (hpx::parallel::detail::datapar_merge_applies<
+                      hpx::execution::parallel_task_policy, iter, iter, iter,
+                      Comp, hpx::identity, hpx::identity>())
+    {
+        return task_size::nano;
+    }
+#endif
+    return task_size::small_;
+}
+
 // The worker tasks of reduce, transform_reduce and merge have the size of the
 // reduction, the transformation and the comparison.
 //
@@ -104,9 +124,13 @@ void test_algorithm_sizes()
         },
         task_size::unknown);
 
-    // Builtin operations on builtin types are nano without being given a
-    // size: as for the nano reduction above, 100 chunks of 100 iterations
-    // make a medium task.
+    // Builtin arithmetic operations on builtin types have the run time of the
+    // bytes they read and write, at copy_bytes_per_ns (16 by default: a
+    // nanosecond for 32 bytes): reducing an int reads 4 bytes (0.125 ns),
+    // multiplying two ints reads 8 (0.25 ns), so 100 chunks of 100 iterations
+    // of transform_reduce make a small task, not a medium one as for the nano
+    // reduction above. reduce's iteration factor (9: each addition waits for
+    // the one before) makes its task medium.
     auto const by_100 =
         policy.with(hpx::execution::experimental::static_chunk_size(100));
     check_only_size(
@@ -120,24 +144,24 @@ void test_algorithm_sizes()
                 std::plus<>(), std::multiplies<>())
                 .get();
         },
-        task_size::medium);
+        task_size::small_);
 
-    // the 16 iterations of a merge with a builtin comparison, given or not,
-    // make a nano task
+    // the 16 iterations of a merge with a builtin comparison, given or not
+    // (see merge_of_16_ints_size)
     check_only_size(
         [&] {
             hpx::merge(policy, v.begin(), v.end(), v.begin(), v.end(),
                 merged.begin(), std::less{})
                 .get();
         },
-        task_size::nano);
+        merge_of_16_ints_size<std::less<>>());
     check_only_size(
         [&] {
             hpx::merge(
                 policy, v.begin(), v.end(), v.begin(), v.end(), merged.begin())
                 .get();
         },
-        task_size::nano);
+        merge_of_16_ints_size<hpx::parallel::detail::less>());
 
     // a projection hides the type the comparison is called with
     check_only_size(
@@ -169,20 +193,20 @@ void test_algorithm_sizes()
                 by_100, w.begin(), w.end(), out.begin(), std::negate<>())
                 .get();
         },
-        task_size::medium);
+        task_size::small_);
     check_only_size(
         [&] {
             hpx::transform(by_100, w.begin(), w.end(), w.begin(), out.begin(),
                 std::plus<>())
                 .get();
         },
-        task_size::medium);
+        task_size::small_);
     check_only_size(
         [&] {
             hpx::ranges::transform(by_100, w, w, out.begin(), std::plus<>())
                 .get();
         },
-        task_size::medium);
+        task_size::small_);
     check_only_size(
         [&] {
             hpx::ranges::transform(

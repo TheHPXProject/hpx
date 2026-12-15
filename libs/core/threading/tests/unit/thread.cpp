@@ -12,6 +12,7 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/thread.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -357,6 +358,61 @@ void test_double_join()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// The future of a thread becomes ready when the thread exits (its exit
+// callback used to deadlock on the future's lock).
+void test_get_future_of_running_thread()
+{
+    std::atomic<bool> go(false);
+    hpx::thread t([&] {
+        while (!go)
+            hpx::this_thread::yield();
+    });
+
+    hpx::future<void> f = t.get_future();
+    HPX_TEST(f.valid());
+    go = true;
+
+    HPX_TEST(f.wait_for(std::chrono::seconds(10)) == hpx::future_status::ready);
+    f.get();
+    t.join();
+}
+
+// The thread exits also if its future is gone (the exit callback still holds
+// the future's state).
+void test_get_future_dropped()
+{
+    std::atomic<bool> go(false);
+    hpx::thread t([&] {
+        while (!go)
+            hpx::this_thread::yield();
+    });
+
+    {
+        hpx::future<void> f = t.get_future();
+    }
+    go = true;
+    t.join();
+}
+
+// A thread that has exited, but was not joined yet, has a ready future (its
+// state used to be released while it was being created).
+void test_get_future_of_exited_thread()
+{
+    hpx::thread t([] {});
+    while (hpx::threads::get_thread_state(t.native_handle()).state() !=
+        hpx::threads::thread_schedule_state::terminated)
+    {
+        hpx::this_thread::yield();
+    }
+
+    hpx::future<void> f = t.get_future();
+    HPX_TEST(f.valid());
+    HPX_TEST(f.is_ready());
+    f.get();
+    t.join();
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main(variables_map&)
 {
     {
@@ -368,6 +424,9 @@ int hpx_main(variables_map&)
         test_creation_through_reference_wrapper();
         test_swap();
         test_double_join();
+        test_get_future_of_running_thread();
+        test_get_future_dropped();
+        test_get_future_of_exited_thread();
     }
 
     hpx::local::finalize();

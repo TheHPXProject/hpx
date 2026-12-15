@@ -295,12 +295,14 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/rotate.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/detail/upper_lower_bound.hpp>
 #include <hpx/parallel/util/compare_projected.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
+#include <hpx/parallel/util/detail/elements_per_task_size.hpp>
 #include <hpx/parallel/util/detail/handle_local_exceptions.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/foreach_partitioner.hpp>
@@ -310,8 +312,10 @@ namespace hpx {
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <iterator>
 #include <list>
+#include <ratio>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -392,6 +396,22 @@ namespace hpx::parallel {
             }
         }
 
+        // The fast loops of the sequential merge copy elements into local
+        // values before they know which one is written next. That is correct
+        // only if reading an element doesn't modify it: an iterator whose
+        // reference is an rvalue (std::move_iterator) moves the element out on
+        // every read. It is fast only if the copies are cheap. Other element
+        // types are compared through the iterators' references and written
+        // exactly once.
+        HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2>
+        constexpr bool merge_copies_values() noexcept
+        {
+            return std::is_lvalue_reference_v<std::iter_reference_t<Iter1>> &&
+                std::is_lvalue_reference_v<std::iter_reference_t<Iter2>> &&
+                std::is_trivially_copyable_v<std::iter_value_t<Iter1>> &&
+                std::is_trivially_copyable_v<std::iter_value_t<Iter2>>;
+        }
+
         // sequential merge helper with projection function.
         HPX_CXX_CORE_EXPORT template <typename Iter1, typename Sent1,
             typename Iter2, typename Sent2, typename OutIter, typename Comp,
@@ -406,7 +426,27 @@ namespace hpx::parallel {
             using value_type2 =
                 typename std::iterator_traits<Iter2>::value_type;
 
-            if (first1 != last1 && first2 != last2)
+            if constexpr (!merge_copies_values<Iter1, Iter2>())
+            {
+                // compare through the references, write each element once
+                while (first1 != last1 && first2 != last2)
+                {
+                    if (static_cast<bool>(
+                            HPX_INVOKE(comp, HPX_INVOKE(proj2, *first2),
+                                HPX_INVOKE(proj1, *first1))))
+                    {
+                        *dest = *first2;
+                        ++first2;
+                    }
+                    else
+                    {
+                        *dest = *first1;
+                        ++first1;
+                    }
+                    ++dest;
+                }
+            }
+            else if (first1 != last1 && first2 != last2)
             {
                 auto val1 = HPX_INVOKE(proj1, *first1);
                 auto val2 = init_value(HPX_INVOKE(proj2, *first2));
@@ -469,13 +509,69 @@ namespace hpx::parallel {
             using value_type2 =
                 typename std::iterator_traits<Iter2>::value_type;
 
-#if !defined(HPX_MSVC)
-            if constexpr (std::is_same_v<value_type1, value_type2>)
+#if defined(HPX_MSVC)
+            constexpr bool branch_free = false;
+#else
+            constexpr bool branch_free =
+                std::is_same_v<value_type1, value_type2>;
+#endif
+
+            if constexpr (!merge_copies_values<Iter1, Iter2>())
+            {
+                // compare through the references, write each element once
+                while (first1 != last1 && first2 != last2)
+                {
+                    if (static_cast<bool>(HPX_INVOKE(comp, *first2, *first1)))
+                    {
+                        *dest = *first2;
+                        ++first2;
+                    }
+                    else
+                    {
+                        *dest = *first1;
+                        ++first1;
+                    }
+                    ++dest;
+                }
+            }
+            else if constexpr (branch_free)
             {
                 while (HPX_LIKELY(first1 != last1 && first2 != last2))
                 {
                     // This code enables the compiler to generate conditional
                     // mov operations instead of branches
+#if defined(HPX_CLANG_VERSION)
+                    Iter1 next1 = std::next(first1);
+                    Iter2 next2 = std::next(first2);
+
+                    // Hide that next1 and next2 are first1 + 1 and first2 + 1.
+                    // Otherwise clang turns the selects below into
+                    // first + flag, a lea on the loop-carried dependency, and
+                    // such a lea takes 3 cycles instead of 1 on many x86 cores
+                    // when the pointer ends up in rbp or r13. Constant
+                    // evaluation can't evaluate asm, so it skips them.
+                    if constexpr (std::is_pointer_v<Iter1> &&
+                        std::is_pointer_v<Iter2>)
+                    {
+                        if (!std::is_constant_evaluated())
+                        {
+                            __asm__("" : "+r"(next1));
+                            __asm__("" : "+r"(next2));
+                        }
+                    }
+
+                    value_type1 val1 = *first1;
+                    value_type2 const val2 = *first2;
+
+                    bool const take2 =
+                        static_cast<bool>(HPX_INVOKE(comp, val2, val1));
+                    if (take2)
+                    {
+                        val1 = val2;
+                    }
+                    first1 = take2 ? first1 : next1;
+                    first2 = take2 ? next2 : first2;
+#else
                     Iter1 const next1 = std::next(first1);
                     Iter2 const next2 = std::next(first2);
 
@@ -484,20 +580,20 @@ namespace hpx::parallel {
 
                     if (static_cast<bool>(HPX_INVOKE(comp, val2, val1)))
                     {
-                        val1 = HPX_MOVE(val2);
+                        val1 = val2;
                         first2 = next2;
                     }
                     else
                     {
                         first1 = next1;
                     }
+#endif
 
                     *dest = HPX_MOVE(val1);
                     ++dest;
                 }
             }
             else
-#endif
             {
                 if (HPX_LIKELY(first1 != last1 && first2 != last2))
                 {
@@ -658,6 +754,65 @@ namespace hpx::parallel {
                 return {copy_result1.in, copy_result2.in, copy_result2.out};
             }
         }
+
+        // The sequential merge of one range (all of it, or one chunk of the
+        // parallel merge) under the given execution policy. The vector kernel
+        // customizes it (hpx_invoke, datapar/merge.hpp) for the vectorpack
+        // policies and for all merges datapar_merge_applies accepts.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+        struct sequential_merge_t final
+          : hpx::detail::tag_dispatch<sequential_merge_t<ExPolicy>,
+                hpx::detail::no_base>
+        {
+            template <typename Iter1, typename Sent1, typename Iter2,
+                typename Sent2, typename OutIter, typename Comp, typename Proj1,
+                typename Proj2>
+            static constexpr util::in_in_out_result<Iter1, Iter2, OutIter>
+            invoke_default(Iter1 first1, Sent1 last1, Iter2 first2, Sent2 last2,
+                OutIter dest, Comp&& comp, Proj1&& proj1, Proj2&& proj2)
+            {
+                return sequential_merge(first1, last1, first2, last2, dest,
+                    HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj1, proj1),
+                    HPX_FORWARD(Proj2, proj2));
+            }
+        };
+
+        // The number of output elements sequential_merge_t of the same
+        // policy (kind) handles in one step of the size of a comparison:
+        // one, unless the vector kernel merges the ranges (hpx_invoke,
+        // datapar/merge.hpp), which handles a pack of them.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+        struct merge_elements_per_step_t final
+          : hpx::detail::tag_dispatch<merge_elements_per_step_t<ExPolicy>,
+                hpx::detail::no_base>
+        {
+            template <typename Iter1, typename Iter2, typename OutIter,
+                typename Comp, typename Proj1, typename Proj2>
+            static constexpr std::size_t invoke_default(
+                std::type_identity<Iter1>, std::type_identity<Iter2>,
+                std::type_identity<OutIter>, std::type_identity<Comp>,
+                std::type_identity<Proj1>, std::type_identity<Proj2>) noexcept
+            {
+                return 1;
+            }
+        };
+
+        // The function the chunks of parallel_merge run. It handles
+        // ElementsPerStep output elements in the time of the size it is
+        // given (see the specialization of elements_per_call at the end of
+        // this file).
+        HPX_CXX_CORE_EXPORT template <std::size_t ElementsPerStep, typename F>
+        struct merge_chunk_function
+        {
+            F f;
+
+            template <typename... Ts>
+                requires(hpx::is_invocable_v<F const&, Ts...>)
+            decltype(auto) operator()(Ts&&... ts) const
+            {
+                return HPX_INVOKE(f, HPX_FORWARD(Ts, ts)...);
+            }
+        };
 
         class const_index_value_iterator
           : public hpx::util::iterator_facade<const_index_value_iterator,
@@ -870,8 +1025,28 @@ namespace hpx::parallel {
 
             using result_type = util::in_in_out_result<Iter1, Iter2, Iter3>;
 
-            auto params = policy.parameters();
-            auto exec = policy.executor();
+            // The chunks use the parameters and the executor only to mark
+            // their partitions. Those of a synchronous policy run before this
+            // function returns: they refer to the policy's (copying an
+            // executor may cost a reference count), and the policy stays
+            // here instead of being moved to the partitioner. Those of an
+            // asynchronous policy get copies.
+            constexpr bool is_async =
+                hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>;
+            // (not a reference to const: the parameters' mark_partition may
+            // change them)
+            auto const for_chunks = [](auto& t) {
+                if constexpr (is_async)
+                {
+                    return t;
+                }
+                else
+                {
+                    return std::ref(t);
+                }
+            };
+            auto params = for_chunks(policy.parameters());
+            auto exec = for_chunks(policy.executor());
 
             auto merge_chunk = [dest, comp, proj1, proj2, first1, first2, len1,
                                    len2, params,
@@ -888,21 +1063,49 @@ namespace hpx::parallel {
                         first1, len1, first2, len2, k1, comp, proj1, proj2);
 
                     hpx::execution::experimental::mark_partition(
-                        params, exec, idx, partition_phase::start, chunk);
-                    sequential_merge(std::next(first1, a0),
-                        std::next(first1, a1), std::next(first2, b0),
-                        std::next(first2, b1), std::next(dest, k0), comp, proj1,
-                        proj2);
+                        hpx::util::unwrap_ref(params),
+                        hpx::util::unwrap_ref(exec), idx,
+                        partition_phase::start, chunk);
+                    sequential_merge_t<policy_kind_t<ExPolicy>>{}(
+                        std::next(first1, a0), std::next(first1, a1),
+                        std::next(first2, b0), std::next(first2, b1),
+                        std::next(dest, k0), comp, proj1, proj2);
                     hpx::execution::experimental::mark_partition(
-                        params, exec, idx, partition_phase::end);
+                        hpx::util::unwrap_ref(params),
+                        hpx::util::unwrap_ref(exec), idx, partition_phase::end);
                 }
             };
 
-            // an iteration has the size of the comparison of two elements
+            // an iteration (an output element) has the size of the
+            // comparison of two elements (see iteration_factors::merge)
+            hpx::threads::task_size_and_time step =
+                task_size_of_iteration_with<Iter3, iteration_factors::merge,
+                    task_size_argument_t<Iter1, Proj1>,
+                    task_size_argument_t<Iter2, Proj2>>(comp, first1);
+
+            // The vector kernel handles a pack of output elements in such a
+            // step: the run time of an element (from its time, or from its
+            // bytes and their factor) is that of a step divided by the width
+            // of the pack, and the partitioner is told so for a step of a
+            // known size only (see elements_per_call).
+            constexpr std::size_t elements_per_step =
+                merge_elements_per_step_t<policy_kind_t<ExPolicy>>{}(
+                    std::type_identity<Iter1>{}, std::type_identity<Iter2>{},
+                    std::type_identity<Iter3>{},
+                    std::type_identity<std::decay_t<Comp>>{},
+                    std::type_identity<std::decay_t<Proj1>>{},
+                    std::type_identity<std::decay_t<Proj2>>{});
+            if constexpr (elements_per_step > 1)
+            {
+                step.time /= static_cast<hpx::chrono::picoseconds::rep>(
+                    elements_per_step);
+                step.factor /= static_cast<float>(elements_per_step);
+            }
+
             auto f1 = hpx::threads::detail::with_task_size(
-                HPX_MOVE(merge_chunk),
-                task_size_of_iteration<task_size_argument_t<Iter1, Proj1>,
-                    task_size_argument_t<Iter2, Proj2>>(comp, first1, first2));
+                merge_chunk_function<elements_per_step, decltype(merge_chunk)>{
+                    HPX_MOVE(merge_chunk)},
+                step);
 
             auto f2 = [end1, end2, len1, len2, dest](auto&&) {
                 return result_type{end1, end2, std::next(dest, len1 + len2)};
@@ -915,9 +1118,18 @@ namespace hpx::parallel {
             std::size_t const len = len1 + len2;
             hpx::util::counting_iterator<std::size_t> first(std::size_t{0});
 
-            return util::foreach_partitioner<std::decay_t<ExPolicy>>::call(
-                HPX_FORWARD(ExPolicy, policy), first, len, HPX_MOVE(f1),
-                HPX_MOVE(f2), get_diagonal_index(len));
+            if constexpr (is_async)
+            {
+                return util::foreach_partitioner<std::decay_t<ExPolicy>>::call(
+                    HPX_FORWARD(ExPolicy, policy), first, len, HPX_MOVE(f1),
+                    HPX_MOVE(f2), get_diagonal_index(len));
+            }
+            else
+            {
+                return util::foreach_partitioner<std::decay_t<ExPolicy>>::call(
+                    policy, first, len, HPX_MOVE(f1), HPX_MOVE(f2),
+                    get_diagonal_index(len));
+            }
         }
 
         ///////////////////////////////////////////////////////////////////////
@@ -939,9 +1151,9 @@ namespace hpx::parallel {
                 Sent2 last2, Iter3 dest, Comp&& comp, Proj1&& proj1,
                 Proj2&& proj2)
             {
-                return sequential_merge(first1, last1, first2, last2, dest,
-                    HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj1, proj1),
-                    HPX_FORWARD(Proj2, proj2));
+                return sequential_merge_t<policy_kind_t<ExPolicy>>{}(first1,
+                    last1, first2, last2, dest, HPX_FORWARD(Comp, comp),
+                    HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
             }
 
             template <typename ExPolicy, typename Iter1, typename Sent1,
@@ -954,6 +1166,29 @@ namespace hpx::parallel {
                 using result_type = util::in_in_out_result<Iter1, Iter2, Iter3>;
                 using algorithm_result =
                     util::detail::algorithm_result<ExPolicy, result_type>;
+
+                // Each chunk of the parallel merge searches both inputs for
+                // its bounds while other chunks write their elements. Reading
+                // through an rvalue reference (std::move_iterator) moves the
+                // elements out, so such inputs are merged sequentially.
+                if constexpr (std::is_rvalue_reference_v<
+                                  std::iter_reference_t<Iter1>> ||
+                    std::is_rvalue_reference_v<std::iter_reference_t<Iter2>>)
+                {
+                    try
+                    {
+                        return algorithm_result::get(sequential_merge(first1,
+                            last1, first2, last2, dest, HPX_FORWARD(Comp, comp),
+                            HPX_FORWARD(Proj1, proj1),
+                            HPX_FORWARD(Proj2, proj2)));
+                    }
+                    catch (...)
+                    {
+                        return algorithm_result::get(
+                            detail::handle_exception<ExPolicy,
+                                result_type>::call(std::current_exception()));
+                    }
+                }
 
                 try
                 {
@@ -1335,5 +1570,21 @@ namespace hpx {
         }
     } inplace_merge{};
 }    // namespace hpx
+
+// A chunk of the parallel merge handles as many output elements in the time
+// of the size of a step as sequential_merge_t of its policy kind does (see
+// merge_elements_per_step_t), whatever the partitioner's own iterator is.
+template <typename ExPolicy, typename Iter, std::size_t ElementsPerStep,
+    typename F>
+struct hpx::parallel::util::detail::elements_per_call<ExPolicy, Iter,
+    hpx::parallel::detail::merge_chunk_function<ElementsPerStep, F>>
+{
+    [[nodiscard]] static constexpr std::size_t call(
+        hpx::parallel::detail::merge_chunk_function<ElementsPerStep, F> const&,
+        hpx::threads::task_size) noexcept
+    {
+        return ElementsPerStep;
+    }
+};
 
 #endif    // DOXYGEN

@@ -11,6 +11,15 @@
 |hpx| V2.1.0 (TBD)
 ==================
 
+Heap algorithms
+===============
+
+The sequential ``hpx::push_heap``, ``hpx::pop_heap``, and ``hpx::sort_heap``
+algorithms are available without execution policies (:hpx-issue:`8333`).
+Their ``hpx::ranges`` counterparts accept iterator/sentinel pairs or ranges,
+with optional comparators and projections. The range overloads return a
+``std::ranges::dangling`` result for non-borrowed temporary ranges.
+
 Breaking changes
 ================
 
@@ -83,6 +92,48 @@ Breaking changes
   ``hpx/hpx_main.hpp`` has to link ``HPX::wrap_main`` (or
   ``HPX::auto_wrap_main``), which was previously avoidable by setting the
   option to ``OFF``.
+- Every binary built against |hpx| now refers to the symbol
+  ``hpx_check_version_2_1_0`` of the core library, on all platforms. On
+  platforms with SONAMEs (not Windows and Android), the SONAME of the |hpx|
+  libraries now holds the full version as well (for instance
+  ``libhpx.so.2.1.0`` instead of ``libhpx.so.2``); ``libhpx_core`` had no
+  version in its SONAME before. |hpx| keeps no ABI compatibility between
+  releases: a binary built against one release no longer starts with the
+  libraries of another one, instead of running with a mismatched ABI.
+  Binaries built against earlier releases don't carry this check, and the
+  libraries of those releases still find the new core library under its
+  unversioned name: remove an earlier installation before installing this
+  release into the same location, and rebuild the binaries built against it.
+  Defining ``HPX_NO_VERSION_CHECK`` before including any |hpx| header leaves
+  out the reference to the symbol.
+- The deprecated Vc backend of the data-parallel algorithms has been removed
+  (``HPX_WITH_DATAPAR_BACKEND=VC``, ``HPX_WITH_DATAPAR_VC_NO_LIBRARY``,
+  ``HPX_HAVE_DATAPAR_VC``). Use ``EVE``, which supports MSVC now, or
+  ``STD_EXPERIMENTAL_SIMD`` instead. ``hpx/serialization/datapar.hpp`` is
+  still there, but empty: Vc's packs were the only ones it could serialize.
+- The data-parallel algorithms have a backend for the C++26 ``std::simd``
+  (``HPX_WITH_DATAPAR_BACKEND=STD_SIMD``, ``HPX_HAVE_DATAPAR_STD_SIMD``), so
+  far available with libstdc++ 16 and later on x86. It is the default backend
+  when |hpx| is built with C++26 (``HPX_WITH_CXX_STANDARD=26``) and the
+  standard library has ``<simd>``; such builds had no data-parallel support
+  before unless a backend was chosen. Set ``HPX_WITH_DATAPAR_BACKEND=NONE``
+  to keep that.
+- ``hpx::supervision::check_admission()`` now rejects an epoch older than the
+  target's current one (see "Supervision Module" below). In particular,
+  ``check_admission(target)`` with the default epoch ``0`` now returns
+  ``dispatch_outcome::rejected_fenced`` for every target that has moved past
+  epoch 0, for instance any locality once its ``hpx::supervision::init()``
+  has completed. ``hpx::supervision::dispatch_work()`` checks
+  the epoch it is given against the current epoch of the target's locality
+  (not against the epoch of a component it targets). Under an outdated epoch,
+  such as a ``join_epoch`` from before the peer started a newer epoch, it now
+  fails with ``hpx::error::target_fenced`` instead of running the action. Pass
+  the current epoch of the target's locality instead. Note that a
+  ``join_epoch`` is the epoch last observed for a peer: ``registry::join()``
+  for a peer that is already joined returns that same value without asking
+  the peer, while ``query_state(locality, locality)`` asks the locality for
+  its current state. The locality can still move on to a newer epoch before
+  the dispatch arrives, in which case the dispatch is fenced.
 
 Supervision Module
 ==================
@@ -97,3 +148,15 @@ Supervision Module
   its local state before the registry was notified of it, as for a registry
   that joined its own locality, as long as that happened before the removal's
   final check of the local state (:hpx-issue:`8030`).
+- ``hpx::supervision::check_admission()`` returns
+  ``dispatch_outcome::rejected_fenced`` for an epoch older than the target's
+  current one, whether or not that epoch latched a terminal event, instead of
+  admitting it. ``hpx::supervision::dispatch_work()`` and
+  ``hpx::supervision::invoke_fenced_action()``, which check the epoch against
+  the target's locality, therefore fail with ``hpx::error::target_fenced`` for
+  such an epoch, on the caller's and on the target's locality alike. This
+  matches the rest of the module: ``publish_event()`` already rejected such an
+  epoch as stale, and ``await_terminal()`` waiters for it failed with
+  ``hpx::error::stale_state``. An epoch newer than the current one, and a
+  target that is unknown locally, are still admitted (:hpx-issue:`7834`,
+  :hpx-pr:`8439`).

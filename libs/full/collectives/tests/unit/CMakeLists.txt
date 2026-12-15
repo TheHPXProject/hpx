@@ -48,6 +48,7 @@ if(HPX_WITH_NETWORKING)
       gather
       gather_hierarchical
       gather_sync
+      hierarchical_async_nonblocking
       hierarchical_flat_fallback
       inclusive_scan_
       inclusive_scan_hierarchical
@@ -75,6 +76,7 @@ if(HPX_WITH_NETWORKING)
     broadcast_hierarchical
     exclusive_scan_hierarchical
     gather_hierarchical
+    hierarchical_async_nonblocking
     inclusive_scan_hierarchical
     reduce_hierarchical
     scatter_hierarchical

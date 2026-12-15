@@ -12,14 +12,6 @@ if(HPX_WITH_TESTS_UNIT)
   add_subdirectory(unit)
 endif()
 
-if(HPX_WITH_TESTS_REGRESSIONS)
-  add_hpx_pseudo_target(tests.regressions.components.process)
-  add_hpx_pseudo_dependencies(
-    tests.regressions.components tests.regressions.components.process
-  )
-  add_subdirectory(regressions)
-endif()
-
 if(HPX_WITH_TESTS_BENCHMARKS)
   add_hpx_pseudo_target(tests.performance.components.process)
   add_hpx_pseudo_dependencies(

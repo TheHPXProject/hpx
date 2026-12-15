@@ -11,8 +11,12 @@
 #include <hpx/modules/concepts.hpp>
 #include <hpx/modules/execution_base.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::execution::experimental {
 
@@ -87,6 +91,21 @@ namespace hpx::execution::experimental {
         }
 
         policy_type policy;
+
+        // The operations of this scheduler complete on it, as those of the
+        // scheduler it wraps do. The forwarding queries below hide the
+        // scheduler's own query, and they aren't noexcept.
+        [[nodiscard]] scheduler_and_policy query(
+            hpx::execution::experimental::get_completion_scheduler_t<
+                hpx::execution::experimental::set_value_t>) const noexcept
+            requires requires(base_scheduler_type const& sched) {
+                sched.query(
+                    hpx::execution::experimental::get_completion_scheduler_t<
+                        hpx::execution::experimental::set_value_t>{});
+            }
+        {
+            return *this;
+        }
 
         template <typename Tag, typename Property>
             requires(

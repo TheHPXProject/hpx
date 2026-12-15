@@ -9,8 +9,12 @@
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/pack_traversal/detail/pack_traversal_impl.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 #if defined(DOXYGEN)
 namespace hpx::util {

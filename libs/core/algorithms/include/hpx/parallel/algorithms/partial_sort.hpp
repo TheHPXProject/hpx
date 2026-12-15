@@ -420,8 +420,15 @@ namespace hpx::parallel {
                     HPX_MOVE(left), HPX_MOVE(right));
             }
 
+            // The range was narrowed to [first, c_last). The caller expects
+            // the end of the whole range, as in the cases above, not the end
+            // of the part that was sorted.
             return parallel_partial_sort(HPX_FORWARD(ExPolicy, policy), first,
-                middle, c_last, level - 1, HPX_FORWARD(Comp, comp));
+                middle, c_last, level - 1, HPX_FORWARD(Comp, comp))
+                .then(hpx::launch::sync, [last](hpx::future<Iter>&& f) -> Iter {
+                    f.get();
+                    return last;
+                });
         }
         /// \endcond NOINTERNAL
     }    // end namespace detail
@@ -529,10 +536,15 @@ namespace hpx::parallel {
             try
             {
                 // call the sort routine and return the right type,
-                // depending on execution policy
+                // depending on execution policy. Its tasks hold copies of
+                // the comparator and the projection: with a task policy
+                // they run after this returns, when the caller's arguments
+                // are gone.
                 return algorithm_result::get(parallel_partial_sort(
                     HPX_FORWARD(ExPolicy, policy), first, middle, last,
-                    util::compare_projected<Comp&, Proj&>(comp, proj)));
+                    util::compare_projected<std::decay_t<Comp>,
+                        std::decay_t<Proj>>(
+                        HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj))));
             }
             catch (...)
             {

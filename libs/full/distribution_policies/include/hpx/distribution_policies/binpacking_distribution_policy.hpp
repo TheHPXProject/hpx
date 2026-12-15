@@ -21,14 +21,17 @@
 #include <hpx/modules/runtime_components.hpp>
 #include <hpx/modules/serialization.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::components {
 
@@ -57,8 +60,9 @@ namespace hpx::components {
         template <typename Component>
         struct create_helper
         {
-            explicit create_helper(std::vector<hpx::id_type> const& localities)
-              : localities_(localities)
+            explicit create_helper(
+                std::shared_ptr<std::vector<hpx::id_type> const> localities)
+              : localities_(HPX_MOVE(localities))
             {
             }
 
@@ -68,13 +72,13 @@ namespace hpx::components {
                 Ts&&... vs) const
             {
                 hpx::id_type const& best_locality =
-                    get_best_locality(HPX_MOVE(values), localities_);
+                    get_best_locality(HPX_MOVE(values), *localities_);
 
                 return create_async<Component>(
                     best_locality, HPX_FORWARD(Ts, vs)...);
             }
 
-            std::vector<hpx::id_type> const& localities_;
+            std::shared_ptr<std::vector<hpx::id_type> const> localities_;
         };
 
         template <bool WithCount, typename Component>
@@ -84,8 +88,8 @@ namespace hpx::components {
                 std::pair<hpx::id_type, std::vector<hpx::id_type>>;
 
             explicit create_bulk_helper(
-                std::vector<hpx::id_type> const& localities)
-              : localities_(localities)
+                std::shared_ptr<std::vector<hpx::id_type> const> localities)
+              : localities_(HPX_MOVE(localities))
             {
             }
 
@@ -98,7 +102,7 @@ namespace hpx::components {
                     detail::get_items_count(count, values.get());
 
                 std::vector<hpx::future<std::vector<hpx::id_type>>> objs;
-                objs.reserve(localities_.size());
+                objs.reserve(localities_->size());
 
                 [[maybe_unused]] std::size_t first = 0;
                 for (std::size_t i = 0; i != to_create.size(); ++i)
@@ -108,39 +112,38 @@ namespace hpx::components {
                         std::size_t const local_count = to_create[i];
                         objs.emplace_back(
                             bulk_create_async<WithCount, Component>(
-                                localities_[i], local_count, vs...));
+                                (*localities_)[i], local_count, first, vs...));
                         first += local_count;
                     }
                     else
                     {
                         objs.emplace_back(
                             bulk_create_async<WithCount, Component>(
-                                localities_[i], to_create[i], vs...));
+                                (*localities_)[i], to_create[i], vs...));
                     }
                 }
 
                 // consolidate all results
                 return hpx::dataflow(
                     hpx::launch::sync,
-                    [=, this](
+                    [localities = localities_](
                         std::vector<hpx::future<std::vector<hpx::id_type>>>&&
                             v) mutable -> std::vector<bulk_locality_result> {
-                        HPX_ASSERT(localities_.size() == v.size());
+                        HPX_ASSERT(localities->size() == v.size());
 
                         std::vector<bulk_locality_result> result;
                         result.reserve(v.size());
 
                         for (std::size_t i = 0; i != v.size(); ++i)
                         {
-                            result.emplace_back(
-                                HPX_MOVE(localities_[i]), v[i].get());
+                            result.emplace_back((*localities)[i], v[i].get());
                         }
                         return result;
                     },
                     HPX_MOVE(objs));
             }
 
-            std::vector<hpx::id_type> const& localities_;
+            std::shared_ptr<std::vector<hpx::id_type> const> localities_;
         };
         /// \endcond
     }    // namespace detail
@@ -157,8 +160,30 @@ namespace hpx::components {
         /// Default-construct a new instance of a \a binpacking_distribution_policy.
         /// This policy will represent one locality (the local locality).
         binpacking_distribution_policy()
-          : counter_name_(default_binpacking_counter_name)
+          : localities_(std::make_shared<std::vector<id_type> const>())
+          , counter_name_(default_binpacking_counter_name)
         {
+        }
+
+        binpacking_distribution_policy(
+            binpacking_distribution_policy const&) = default;
+        binpacking_distribution_policy& operator=(
+            binpacking_distribution_policy const&) = default;
+
+        // Keep the locality list valid on both sides of a move.
+        binpacking_distribution_policy(
+            binpacking_distribution_policy&& other) noexcept
+          : localities_(other.localities_)
+          , counter_name_(HPX_MOVE(other.counter_name_))
+        {
+        }
+
+        binpacking_distribution_policy& operator=(
+            binpacking_distribution_policy&& other) noexcept
+        {
+            localities_ = other.localities_;
+            counter_name_ = HPX_MOVE(other.counter_name_);
+            return *this;
         }
 
         /// Create a new \a default_distribution policy representing the given
@@ -243,26 +268,23 @@ namespace hpx::components {
         hpx::future<hpx::id_type> create(Ts&&... vs) const
         {
             // handle special cases
-            if (localities_.size() == 0)
+            auto const& localities = get_localities();
+            if (localities.empty())
             {
                 return create_async<Component>(
                     naming::get_id_from_locality_id(agas::get_locality_id()),
                     HPX_FORWARD(Ts, vs)...);
             }
-            if (localities_.size() == 1)
+            if (localities.size() == 1)
             {
                 return create_async<Component>(
-                    localities_.front(), HPX_FORWARD(Ts, vs)...);
+                    localities.front(), HPX_FORWARD(Ts, vs)...);
             }
 
-            // schedule creation of all objects across given localities
-            hpx::future<std::vector<std::uint64_t>> values =
-                detail::get_counter_values(get_component_name<Component>(),
-                    counter_name_, localities_);
-
-            return values.then(
-                hpx::bind_back(detail::create_helper<Component>(localities_),
-                    HPX_FORWARD(Ts, vs)...));
+            return create_from_counters<Component>(
+                detail::get_counter_values(
+                    get_component_name<Component>(), counter_name_, localities),
+                HPX_FORWARD(Ts, vs)...);
         }
 
         /// \cond NOINTERNAL
@@ -284,27 +306,31 @@ namespace hpx::components {
         hpx::future<std::vector<bulk_locality_result>> bulk_create(
             std::size_t count, Ts&&... vs) const
         {
-            if (localities_.size() > 1)
+            auto const& localities = get_localities();
+            if (localities.size() > 1)
             {
-                // schedule creation of all objects across given localities
-                hpx::future<std::vector<std::uint64_t>> values =
+                return bulk_create_from_counters<WithCount, Component>(
                     detail::get_counter_values(get_component_name<Component>(),
-                        counter_name_, localities_);
-
-                return values.then(hpx::bind_back(
-                    detail::create_bulk_helper<WithCount, Component>(
-                        localities_),
-                    count, HPX_FORWARD(Ts, vs)...));
+                        counter_name_, localities),
+                    count, HPX_FORWARD(Ts, vs)...);
             }
 
             // handle special cases
-            hpx::id_type id = localities_.empty() ?
+            hpx::id_type id = localities.empty() ?
                 naming::get_id_from_locality_id(agas::get_locality_id()) :
-                localities_.front();
+                localities.front();
 
-            hpx::future<std::vector<hpx::id_type>> f =
-                bulk_create_async<WithCount, Component>(
+            hpx::future<std::vector<hpx::id_type>> f;
+            if constexpr (WithCount)
+            {
+                f = bulk_create_async<true, Component>(
+                    id, count, 0, HPX_FORWARD(Ts, vs)...);
+            }
+            else
+            {
+                f = bulk_create_async<false, Component>(
                     id, count, HPX_FORWARD(Ts, vs)...);
+            }
 
             return f.then(hpx::launch::sync,
                 [id = HPX_MOVE(id)](hpx::future<std::vector<hpx::id_type>>&& f)
@@ -330,43 +356,70 @@ namespace hpx::components {
         ///
         std::size_t get_num_localities() const
         {
-            return localities_.size();
+            return get_localities().size();
         }
 
     protected:
         /// \cond NOINTERNAL
-        binpacking_distribution_policy(std::vector<id_type> const& localities,
-            char const* perf_counter_name)
-          : localities_(localities)
-          , counter_name_(perf_counter_name)
-        {
-        }
-
         binpacking_distribution_policy(
-            std::vector<id_type>&& localities, char const* perf_counter_name)
-          : localities_(HPX_MOVE(localities))
+            std::vector<id_type> localities, char const* perf_counter_name)
+          : localities_(std::make_shared<std::vector<id_type> const>(
+                HPX_MOVE(localities)))
           , counter_name_(perf_counter_name)
         {
         }
 
         binpacking_distribution_policy(
             id_type const& locality, char const* perf_counter_name)
-          : counter_name_(perf_counter_name)
+          : localities_(
+                std::make_shared<std::vector<id_type> const>(1, locality))
+          , counter_name_(perf_counter_name)
         {
-            localities_.push_back(locality);
+        }
+
+        std::vector<id_type> const& get_localities() const
+        {
+            return *localities_;
+        }
+
+        template <typename Component, typename... Ts>
+        hpx::future<hpx::id_type> create_from_counters(
+            hpx::future<std::vector<std::uint64_t>> values, Ts&&... vs) const
+        {
+            return values.then(
+                hpx::bind_back(detail::create_helper<Component>(localities_),
+                    HPX_FORWARD(Ts, vs)...));
+        }
+
+        template <bool WithCount, typename Component, typename... Ts>
+        hpx::future<std::vector<bulk_locality_result>>
+        bulk_create_from_counters(
+            hpx::future<std::vector<std::uint64_t>> values, std::size_t count,
+            Ts&&... vs) const
+        {
+            return values.then(hpx::bind_back(
+                detail::create_bulk_helper<WithCount, Component>(localities_),
+                count, HPX_FORWARD(Ts, vs)...));
         }
 
         friend class hpx::serialization::access;
 
-        template <typename Archive>
-        void serialize(Archive& ar, unsigned int const)
+        void serialize(serialization::output_archive& ar, unsigned int) const
         {
-            // clang-format off
-            ar & counter_name_ & localities_;
-            // clang-format on
+            ar & counter_name_;
+            ar& get_localities();
         }
 
-        std::vector<id_type> localities_;    // localities to create things on
+        void serialize(serialization::input_archive& ar, unsigned int)
+        {
+            std::vector<id_type> localities;
+            ar & counter_name_;
+            ar & localities;
+            localities_ = std::make_shared<std::vector<id_type> const>(
+                HPX_MOVE(localities));
+        }
+
+        std::shared_ptr<std::vector<id_type> const> localities_;
         std::string counter_name_;    // name of counter to use as criteria
         /// \endcond
     };

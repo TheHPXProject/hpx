@@ -17,10 +17,12 @@
 #include <hpx/iostream/read.hpp>
 #include <hpx/iostream/traits.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ios>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::iostream::detail {
 

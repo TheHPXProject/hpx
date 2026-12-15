@@ -7,11 +7,12 @@
 #pragma once
 
 #include <hpx/config.hpp>
-#include <hpx/async_base/detail/query_first_fallback.hpp>
 #include <hpx/modules/async_base.hpp>
 #include <hpx/topology/detail/mask_fallback.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 namespace hpx::execution::experimental {
 

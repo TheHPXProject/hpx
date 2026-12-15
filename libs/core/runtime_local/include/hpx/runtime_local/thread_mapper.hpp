@@ -15,10 +15,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <string>
 #include <thread>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

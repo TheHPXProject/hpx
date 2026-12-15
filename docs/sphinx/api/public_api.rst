@@ -89,6 +89,8 @@ Functions
    :hpx:func:`hpx::partial_sort_copy`                 :cppreference-generic:`algorithm,partial_sort_copy`
    :hpx:func:`hpx::partition`                         :cppreference-generic:`algorithm,partition`
    :hpx:func:`hpx::partition_copy`                    :cppreference-generic:`algorithm,partition_copy`
+   :hpx:func:`hpx::pop_heap`                          :cppreference-generic:`algorithm,pop_heap`
+   :hpx:func:`hpx::push_heap`                         :cppreference-generic:`algorithm,push_heap`
    :hpx:func:`hpx::experimental::reduce_by_key`       `reduce_by_key <https://thrust.github.io/doc/group__reductions_gad5623f203f9b3fdcab72481c3913f0e0.html>`_
    :hpx:func:`hpx::remove`                            :cppreference-generic:`algorithm,remove`
    :hpx:func:`hpx::remove_copy`                       :cppreference-generic:`algorithm,remove_copy`
@@ -112,6 +114,8 @@ Functions
    :hpx:func:`hpx::shift_right`                       :cppreference-generic:`algorithm,shift,shift_right`
    :hpx:func:`hpx::sort`                              :cppreference-generic:`algorithm,sort`
    :hpx:func:`hpx::experimental::sort_by_key`         `sort_by_key <https://thrust.github.io/doc/group__sorting_gabe038d6107f7c824cf74120500ef45ea.html>`_
+   :hpx:func:`hpx::sort_heap`                         :cppreference-generic:`algorithm,sort_heap`
+   :hpx:func:`hpx::radix_sort`                        `IPS2Ra <https://arxiv.org/abs/2009.13569>`_
    :hpx:func:`hpx::stable_partition`                  :cppreference-generic:`algorithm,stable_partition`
    :hpx:func:`hpx::stable_sort`                       :cppreference-generic:`algorithm,stable_sort`
    :hpx:func:`hpx::starts_with`                       :cppreference-generic:`algorithm/ranges,starts_with`
@@ -171,6 +175,9 @@ Functions
    :hpx:func:`hpx::ranges::partial_sort_copy`               :cppreference-generic:`algorithm/ranges,partial_sort_copy`
    :hpx:func:`hpx::ranges::partition`                       :cppreference-generic:`algorithm/ranges,partition`
    :hpx:func:`hpx::ranges::partition_copy`                  :cppreference-generic:`algorithm/ranges,partition_copy`
+   :hpx:func:`hpx::ranges::pop_heap`                        :cppreference-generic:`algorithm/ranges,pop_heap`
+   :hpx:func:`hpx::ranges::push_heap`                       :cppreference-generic:`algorithm/ranges,push_heap`
+   :hpx:func:`hpx::ranges::radix_sort`                      `IPS2Ra <https://arxiv.org/abs/2009.13569>`_
    :hpx:func:`hpx::ranges::set_difference`                  :cppreference-generic:`algorithm/ranges,set_difference`
    :hpx:func:`hpx::ranges::set_intersection`                :cppreference-generic:`algorithm/ranges,set_intersection`
    :hpx:func:`hpx::ranges::set_symmetric_difference`        :cppreference-generic:`algorithm/ranges,set_symmetric_difference`
@@ -178,6 +185,7 @@ Functions
    :hpx:func:`hpx::ranges::shift_left`                      |p2440|_
    :hpx:func:`hpx::ranges::shift_right`                     |p2440|_
    :hpx:func:`hpx::ranges::sort`                            :cppreference-generic:`algorithm/ranges,sort`
+   :hpx:func:`hpx::ranges::sort_heap`                       :cppreference-generic:`algorithm/ranges,sort_heap`
    :hpx:func:`hpx::ranges::stable_partition`                :cppreference-generic:`algorithm/ranges,stable_partition`
    :hpx:func:`hpx::ranges::stable_sort`                     :cppreference-generic:`algorithm/ranges,stable_sort`
    :hpx:func:`hpx::ranges::starts_with`                     :cppreference-generic:`algorithm/ranges,starts_with`

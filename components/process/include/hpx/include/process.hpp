@@ -7,4 +7,4 @@
 #pragma once
 
 #include <hpx/components/process/process.hpp>
-#include <hpx/components/process/util/initializers.hpp>
+#include <hpx/components/process/wait_on_latch.hpp>

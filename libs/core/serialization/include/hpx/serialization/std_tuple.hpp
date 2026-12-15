@@ -14,9 +14,13 @@
 #include <hpx/serialization/traits/is_bitwise_serializable.hpp>
 #include <hpx/serialization/traits/is_not_bitwise_serializable.hpp>
 
+#include <hpx/config.hpp>
 #include <cstddef>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <tuple>
 #include <type_traits>
+#endif
 
 namespace hpx::traits {
 

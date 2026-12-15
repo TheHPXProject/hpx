@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 // clang-format off
 namespace hpx { namespace collectives {
@@ -234,9 +236,11 @@ namespace hpx { namespace collectives {
 #include <hpx/collectives/scatter.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::traits {
 
@@ -418,16 +422,18 @@ namespace hpx::collectives {
         return detail::hierarchical_scan<arg_type>(
             operation, communicators, HPX_FORWARD(T, local_result), this_site,
             generation, root_site,
-            [&op](std::vector<arg_type>&& gathered) {
-                return detail::make_inclusive_scan_results(
-                    HPX_MOVE(gathered), HPX_FORWARD(F, op));
+            [](std::vector<arg_type>&& gathered, auto&& scan_op) {
+                return detail::make_inclusive_scan_results(HPX_MOVE(gathered),
+                    HPX_FORWARD(decltype(scan_op), scan_op));
             },
-            [&op](communicator const& comm, T&& result,
-                this_site_arg const flat_site, generation_arg const flat_gen) {
+            [](communicator const& comm, T&& result,
+                this_site_arg const flat_site, generation_arg const flat_gen,
+                auto&& scan_op) {
                 return detail::inclusive_scan(comm, HPX_FORWARD(T, result),
-                    HPX_FORWARD(F, op), flat_site, flat_gen,
-                    detail::generation_mode::double_step);
-            });
+                    HPX_FORWARD(decltype(scan_op), scan_op), flat_site,
+                    flat_gen, detail::generation_mode::double_step);
+            },
+            HPX_FORWARD(F, op));
     }
 
     ////////////////////////////////////////////////////////////////////////////

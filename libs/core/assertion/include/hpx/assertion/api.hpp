@@ -10,7 +10,9 @@
 #include <hpx/config.hpp>
 #include <hpx/assertion/source_location.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 namespace hpx::assertion {
 

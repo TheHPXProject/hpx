@@ -15,9 +15,11 @@
 #include <hpx/serialization/macros.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <string>
 #include <unordered_map>
+#endif
 
 namespace hpx::serialization::detail {
 

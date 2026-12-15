@@ -9,19 +9,19 @@
 #include <hpx/config.hpp>
 
 #include <hpx/assert.hpp>
-#include <hpx/functional/invoke.hpp>
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/futures.hpp>
+#include <hpx/modules/tag_invoke.hpp>
 #include <hpx/modules/tracing.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/capture_dispatch.hpp>
-#include <hpx/parallel/util/detail/handle_local_exceptions.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <exception>
 #include <iterator>
 #include <limits>
@@ -31,6 +31,7 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -1669,15 +1670,18 @@ namespace hpx::segmented {
 
     namespace detail {
 
+        // Built from hpx::segmented_iterator (not the equivalent traits), so
+        // that an overload for a specific execution policy requiring
+        // hpx::segmented_iterator and std::random_access_iterator is more
+        // constrained than the overloads below.
         template <typename Iter>
-        concept segmented_merge_iterator = hpx::traits::is_iterator_v<Iter> &&
-            hpx::traits::is_segmented_iterator_v<Iter> &&
-            std::random_access_iterator<Iter>;
+        concept segmented_merge_iterator =
+            hpx::segmented_iterator<Iter> && std::random_access_iterator<Iter>;
     }    // namespace detail
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename Iter1, typename Iter2,
         typename Iter3, typename Comp = hpx::parallel::detail::less>
-        requires(hpx::is_execution_policy_v<ExPolicy> &&
+        requires(hpx::execution_policy<ExPolicy> &&
             detail::segmented_merge_iterator<Iter1> &&
             detail::segmented_merge_iterator<Iter2> &&
             detail::segmented_merge_iterator<Iter3>)

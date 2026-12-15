@@ -12,7 +12,9 @@
 #include <hpx/config.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 namespace hpx::memory::detail {
 

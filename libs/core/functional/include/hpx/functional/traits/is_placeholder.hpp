@@ -19,8 +19,10 @@
 #include <boost/bind/arg.hpp>
 #endif
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <type_traits>
+#endif
 
 namespace hpx {
 #if defined(DOXYGEN)

@@ -18,7 +18,7 @@ namespace hpx::parallel::traits {
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE std::size_t all_of(
-        datapar::experimental::simd_mask<T, Abi> const& msk) noexcept
+        datapar::experimental::simd_mask<T, Abi> msk) noexcept
     {
         return datapar::experimental::all_of(msk);
     }
@@ -26,7 +26,7 @@ namespace hpx::parallel::traits {
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE std::size_t any_of(
-        datapar::experimental::simd_mask<T, Abi> const& msk) noexcept
+        datapar::experimental::simd_mask<T, Abi> msk) noexcept
     {
         return datapar::experimental::any_of(msk);
     }
@@ -34,7 +34,7 @@ namespace hpx::parallel::traits {
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE std::size_t none_of(
-        datapar::experimental::simd_mask<T, Abi> const& msk) noexcept
+        datapar::experimental::simd_mask<T, Abi> msk) noexcept
     {
         return datapar::experimental::none_of(msk);
     }

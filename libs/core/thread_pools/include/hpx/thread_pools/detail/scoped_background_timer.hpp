@@ -7,7 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
-#include <hpx/hardware/timestamp.hpp>
+#include <hpx/modules/hardware.hpp>
 
 #include <cstdint>
 
@@ -18,7 +18,7 @@
 namespace hpx::threads::detail {
 
     ////////////////////////////////////////////////////////////////////////////
-    struct background_work_duration_counter
+    HPX_CXX_CORE_EXPORT struct background_work_duration_counter
     {
         explicit background_work_duration_counter(
             std::int64_t& background_exec_time) noexcept
@@ -38,7 +38,7 @@ namespace hpx::threads::detail {
         std::int64_t& background_exec_time_;
     };
 
-    struct background_exec_time_wrapper
+    HPX_CXX_CORE_EXPORT struct background_exec_time_wrapper
     {
         explicit background_exec_time_wrapper(
             background_work_duration_counter& background_work_duration) noexcept

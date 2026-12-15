@@ -141,6 +141,7 @@ add_hpx_module(
     hpx_errors
     hpx_format
     hpx_functional
+    hpx_hardware
     hpx_memory
     hpx_thread_support
     hpx_type_support

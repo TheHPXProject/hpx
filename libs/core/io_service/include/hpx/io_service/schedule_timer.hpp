@@ -9,6 +9,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/execution_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
 #include <exception>
 #include <functional>
@@ -18,6 +19,9 @@
 #include <system_error>
 #include <type_traits>
 #include <utility>
+#endif
+
+#include <hpx/config/warnings_prefix.hpp>
 
 namespace hpx::io::experimental {
 
@@ -322,3 +326,5 @@ namespace hpx::io::experimental {
             context, time_point);
     }
 }    // namespace hpx::io::experimental
+
+#include <hpx/config/warnings_suffix.hpp>

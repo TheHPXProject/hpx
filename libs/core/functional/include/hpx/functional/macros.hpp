@@ -11,7 +11,9 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 ////////////////////////////////////////////////////////////////////////////////
 // From hpx/functional/function.hpp

@@ -11,6 +11,7 @@
 #include <hpx/modules/async_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
@@ -46,6 +47,7 @@
 #include <hpx/runtime_distributed/server/runtime_support.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -58,6 +60,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -217,19 +220,69 @@ namespace hpx {
         runtime::init();
 
         init_global_data();
-        util::reinit_construct();
 
-        LPROGRESS_;
+        // If the rest fails (for instance, the bootstrap parcelport can't
+        // start), the destructor of this class doesn't run: don't leave the
+        // global runtime pointers referring to this object.
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                util::reinit_construct();
 
-        components::server::get_error_dispatcher().set_error_sink(
-            &runtime_distributed::default_errorsink);
+                LPROGRESS_;
 
-        // now, launch AGAS and register all nodes, launch all other components
-        initialize_agas();
+                components::server::get_error_dispatcher().set_error_sink(
+                    &runtime_distributed::default_errorsink);
 
-        applier_.initialize(
-            reinterpret_cast<std::uint64_t>(runtime_support_.get()));
+                // now, launch AGAS and register all nodes, launch all other
+                // components
+                initialize_agas();
+
+                applier_.initialize(
+                    reinterpret_cast<std::uint64_t>(runtime_support_.get()));
+            },
+            [&](std::exception_ptr e) {
+                deinit_global_data();
+                std::rethrow_exception(HPX_MOVE(e));
+            });
     }
+
+#if defined(HPX_HAVE_NETWORKING)
+    namespace {
+
+        // Starts the bootstrap parcelport. One that fails is stopped, which
+        // joins the I/O threads run() may have started, and its error is
+        // rethrown: the construction of the runtime fails, and hpx::init
+        // reports the error.
+        void run_bootstrap_parcelport(parcelset::parcelport& pp)
+        {
+            std::exception_ptr error;
+            try
+            {
+                pp.run(false);
+                return;
+            }
+            catch (...)
+            {
+                error = std::current_exception();
+            }
+
+            // the parcelport's own error is the one reported
+            try
+            {
+                pp.stop(true);
+            }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
+            catch (...)
+            {
+            }
+
+            HPX_THROW_EXCEPTION(hpx::error::network_error,
+                "hpx::runtime_distributed::initialize_agas",
+                "the bootstrap parcelport ({}) has failed to start: {}",
+                pp.type(), hpx::get_error_what(error));
+        }
+    }    // namespace
+#endif
 
     void runtime_distributed::initialize_agas()
     {
@@ -261,20 +314,8 @@ namespace hpx {
             parcelset::locality const published =
                 pp ? pp->here() : parcelset::locality();
 
-            hpx::detail::try_catch_exception_ptr(
-                [&]() {
-                    if (pp)
-                        pp->run(false);
-                },
-                [&](std::exception_ptr const& e) {
-                    std::cerr << hpx::util::format(
-                        "the bootstrap parcelport ({}) has failed to "
-                        "initialize on locality {}:\n{},\n"
-                        "bailing out\n",
-                        pp->type(), hpx::get_locality_id(),
-                        hpx::get_error_what(e));
-                    std::terminate();
-                });
+            if (pp)
+                run_bootstrap_parcelport(*pp);
 
             // Binding may settle an endpoint that was left open in the
             // configuration, which every other locality is free to do. The
@@ -287,6 +328,16 @@ namespace hpx {
             // condition and is left alone.
             if (pp && pp->here() != published)
             {
+                // the parcelport runs: stop it (joining its I/O threads)
+                // before the runtime's construction fails
+                try
+                {
+                    pp->stop(true);
+                }
+                // NOLINTNEXTLINE(bugprone-empty-catch)
+                catch (...)
+                {
+                }
                 HPX_THROW_EXCEPTION(hpx::error::network_error,
                     "runtime_distributed::initialize_agas",
                     "the AGAS root locality published {} and then bound {}; "
@@ -300,20 +351,8 @@ namespace hpx {
         }
         else
         {
-            hpx::detail::try_catch_exception_ptr(
-                [&]() {
-                    if (pp)
-                        pp->run(false);
-                },
-                [&](std::exception_ptr const& e) {
-                    std::cerr << hpx::util::format(
-                        "the bootstrap parcelport ({}) has failed to "
-                        "initialize on locality {}:\n{},\n"
-                        "bailing out\n",
-                        pp->type(), hpx::get_locality_id(),
-                        hpx::get_error_what(e));
-                    std::terminate();
-                });
+            if (pp)
+                run_bootstrap_parcelport(*pp);
 
             // The parcelport has bound by now, so its endpoint is final. It
             // was recorded when the parcelport was attached, which is before
@@ -482,10 +521,19 @@ namespace hpx {
                 "runtime_support component";
 
 #ifdef HPX_HAVE_IO_POOL
-        // start the io pool
-        io_pool_->run(false);
-        lbt_ << "(1st stage) runtime_distributed::start: started the "
-                "application I/O service pool";
+        {
+            // start the io pool and wait for all of its threads to have
+            // started (and to have called the thread start callbacks)
+            auto const p =
+                std::make_shared<util::barrier>(io_pool_->size() + 1);
+            if (io_pool_->run(false, p))
+            {
+                p->wait();
+            }
+
+            lbt_ << "(1st stage) runtime_distributed::start: started the "
+                    "application I/O service pool";
+        }
 #endif
         // start the thread manager
         thread_manager_->run();
@@ -625,6 +673,9 @@ namespace hpx {
     // schedule a task managed by timer_pool to initiate second part
     void runtime_distributed::stop(bool blocking)
     {
+        if (is_current_on_exit_functions_owner())
+            return;
+
         LRT_(warning).format("runtime_distributed: about to stop services");
 
         // flush all parcel buffers, stop buffering parcels at this point
@@ -749,6 +800,111 @@ namespace hpx {
         return runtime::resume();
     }
 
+#if defined(HPX_HAVE_NETWORKING)
+    namespace {
+
+        // A fatal error on a running locality ends the other localities as
+        // well: the root (which knows all localities) terminates the others,
+        // any other locality asks the root to terminate all of them. Without
+        // this, the other localities keep waiting for a shutdown that never
+        // comes once this locality has stopped.
+        //
+        // The threads of this locality don't run anymore (see
+        // scheduled_thread_pool::report_error), so nothing here waits on a
+        // future: each parcel gets a callback, which the parcelport calls
+        // once the parcel was sent, and this waits for those callbacks for a
+        // limited time only (a parcelport that needs this locality's threads
+        // to send doesn't get them).
+        void end_other_localities_after_fatal_error() noexcept
+        {
+            try
+            {
+                std::uint32_t const here = hpx::get_locality_id();
+                bool const is_root = here == agas::booststrap_prefix;
+
+                std::vector<hpx::id_type> targets;
+                if (is_root)
+                {
+                    std::vector<naming::gid_type> localities;
+                    naming::get_agas_client().get_localities(localities);
+                    for (naming::gid_type const& gid : localities)
+                    {
+                        if (naming::get_locality_id_from_gid(gid) != here)
+                        {
+                            targets.emplace_back(
+                                gid, hpx::id_type::management_type::unmanaged);
+                        }
+                    }
+                }
+                else
+                {
+                    targets.emplace_back(naming::get_id_from_locality_id(
+                        agas::booststrap_prefix));
+                }
+
+                if (targets.empty())
+                {
+                    return;
+                }
+
+                struct pending_sends
+                {
+                    std::mutex mtx;
+                    std::condition_variable cond;
+                    std::size_t count = 0;
+
+                    void done()
+                    {
+                        std::lock_guard<std::mutex> l(mtx);
+                        --count;
+                        cond.notify_all();
+                    }
+                };
+
+                // shared with the callbacks, which may run after the wait
+                // below gave up
+                auto const pending = std::make_shared<pending_sends>();
+                pending->count = targets.size();
+
+                auto sent = [pending](std::error_code const&,
+                                parcelset::parcel const&) { pending->done(); };
+
+                for (hpx::id_type const& target : targets)
+                {
+                    try
+                    {
+                        if (is_root)
+                        {
+                            hpx::post_cb<components::server::runtime_support::
+                                    terminate_action>(
+                                target, sent, hpx::invalid_id);
+                        }
+                        else
+                        {
+                            hpx::post_cb<components::server::runtime_support::
+                                    terminate_all_action>(target, sent);
+                        }
+                    }
+                    catch (...)
+                    {
+                        // nothing was sent, don't wait for it
+                        pending->done();
+                    }
+                }
+
+                std::unique_lock<std::mutex> l(pending->mtx);
+                pending->cond.wait_for(l, std::chrono::seconds(2),
+                    [&] { return pending->count == 0; });
+            }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
+            catch (...)
+            {
+                // this runs while reporting an error, don't add another
+            }
+        }
+    }    // namespace
+#endif
+
     ///////////////////////////////////////////////////////////////////////////
     bool runtime_distributed::report_error(
         std::size_t num_thread, std::exception_ptr const& e, bool terminate_all)
@@ -776,9 +932,28 @@ namespace hpx {
                 exception_ = e;
             }
 
+#if defined(HPX_HAVE_NETWORKING)
+            // a fatal error while the application runs (not an early or late
+            // one) ends the other localities too
+            if (terminate_all && get_state() == hpx::state::running &&
+                is_networking_enabled())
+            {
+                end_other_localities_after_fatal_error();
+            }
+#endif
+
             // initiate stopping the runtime system
             runtime_support_->notify_waiting_main();
-            stop(false);
+
+            // Once the runtime runs, the main thread waits for this (in
+            // run(), or the application in hpx::stop) or already stops the
+            // runtime (an error during the shutdown): it stops the runtime,
+            // stopping it here as well would run the shutdown twice. Only an
+            // error before that stops it here.
+            if (get_state() < hpx::state::running)
+            {
+                stop(false);
+            }
 
             return report_exception;
         }
@@ -1366,6 +1541,16 @@ namespace hpx {
 
         notification_policy_type notifier;
 
+#if defined(HPX_HAVE_NETWORKING)
+        // lets the parcelports prepare each thread, which may run their
+        // background work. This runs before init_tss_helper, which calls the
+        // user's thread-start hook (register_thread_on_start_func): a device
+        // the parcelport makes current is only the default, a device the hook
+        // selects stays current on the thread.
+        notifier.add_on_start_thread_callback(
+            hpx::bind(&parcelset::parcelhandler::on_start_thread,
+                &parcel_handler_, _1, _2, _3, _4));
+#endif
         notifier.add_on_start_thread_callback(
             hpx::bind(&runtime_distributed::init_tss_helper, this, prefix, type,
                 _1, _2, _3, _4, false));

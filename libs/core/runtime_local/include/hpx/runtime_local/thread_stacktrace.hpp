@@ -10,8 +10,10 @@
 #include <hpx/modules/coroutines.hpp>
 #include <hpx/modules/threading_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx::util::debug {
 

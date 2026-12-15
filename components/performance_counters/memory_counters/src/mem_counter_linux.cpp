@@ -14,13 +14,9 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-// Fix for musl. Use linux/param.h for EXEC_PAGESIZE
-#ifdef __linux__
-#include <linux/param.h>
-#endif
-
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/hardware.hpp>
 
 #include <boost/fusion/include/define_struct.hpp>
 #include <boost/fusion/include/io.hpp>
@@ -111,7 +107,7 @@ namespace hpx { namespace performance_counters { namespace memory {
         }
 
         // ps.size is in pages, but we need to return the number of bytes.
-        return ps.size * EXEC_PAGESIZE;
+        return ps.size * hpx::util::hardware::page_size();
     }
 
     // Returns resident memory usage.
@@ -128,7 +124,7 @@ namespace hpx { namespace performance_counters { namespace memory {
         }
 
         // ps.resident is in pages, but we need to return the number of bytes.
-        return ps.resident * EXEC_PAGESIZE;
+        return ps.resident * hpx::util::hardware::page_size();
     }
 
     // Returns total available memory

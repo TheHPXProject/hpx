@@ -16,8 +16,8 @@ Additional material
   * `Recorded lectures <https://www.youtube.com/playlist?list=PL1tk5lGm7zvSXfS-sqOOmIJ0lFNjKze18>`_
   * `Slides <https://github.com/STEllAR-GROUP/tutorials/tree/master/cscs2016>`_
 * `Tutorials repository <https://github.com/STEllAR-GROUP/tutorials>`_
-* `C++ Lectures <https://www.youtube.com/playlist?list=PL7vEgTL3FalY2eBxud1wsfz8OKvE9sd_z>`
-* `Parallel C++ for Scientific Applications Lectures <https://www.youtube.com/watch?v=RdmXiIilArM&list=PL7vEgTL3Falab59uJoOb7AtFQKVuL0MV->`
+* `C++ Lectures <https://www.youtube.com/playlist?list=PL7vEgTL3FalY2eBxud1wsfz8OKvE9sd_z>`_
+* `Parallel C++ for Scientific Applications Lectures <https://www.youtube.com/watch?v=RdmXiIilArM&list=PL7vEgTL3Falab59uJoOb7AtFQKVuL0MV->`_
 * `HPX blog posts <http://hpx.dev/blog/>`_
 * Basic |hpx| recipes
 

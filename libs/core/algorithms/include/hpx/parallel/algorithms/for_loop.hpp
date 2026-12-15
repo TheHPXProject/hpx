@@ -1061,7 +1061,7 @@ namespace hpx::parallel {
             template <typename B, typename E>
             HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void loop_iter_impl(
                 B part_begin, E part_end, std::size_t part_index,
-                std::uint32_t current_thread, hpx::tuple<Ts...>& args)
+                std::size_t current_thread, hpx::tuple<Ts...>& args)
             {
                 auto pack = hpx::util::make_index_pack_t<sizeof...(Ts)>();
                 detail::init_iteration(args, pack, part_index, current_thread);
@@ -1077,7 +1077,7 @@ namespace hpx::parallel {
             template <typename B, typename E>
             HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void loop_iter(
                 B part_begin, E part_end, std::size_t part_index,
-                std::uint32_t current_thread)
+                std::size_t current_thread)
             {
                 if constexpr (hpx::execution_policy_has_scheduler_executor_v<
                                   ExPolicy>)
@@ -1096,15 +1096,33 @@ namespace hpx::parallel {
             template <typename B>
             HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void loop_n_impl(
                 B part_begin, std::size_t part_steps, std::size_t part_index,
-                std::uint32_t current_thread, hpx::tuple<Ts...>& args)
+                std::size_t current_thread, hpx::tuple<Ts...>& args)
             {
                 auto pack = hpx::util::make_index_pack_t<sizeof...(Ts)>();
                 detail::init_iteration(args, pack, part_index, current_thread);
 
-                parallel::util::const_loop_n<std::decay_t<ExPolicy>>(
+                // the induction and reduction objects step once per call;
+                // with packs of indices they would step once per pack, so
+                // integral loops with such objects stay scalar
+                constexpr bool scalar_fallback = std::is_integral_v<B> &&
+                    hpx::is_vectorpack_execution_policy_v<ExPolicy>;
+                using loop_policy = std::conditional_t<scalar_fallback,
+                    hpx::execution::sequenced_policy, std::decay_t<ExPolicy>>;
+
+                parallel::util::const_loop_n<loop_policy>(
                     part_begin, part_steps, [&](auto it) {
-                        detail::invoke_iteration(
-                            args, pack, f_, it, current_thread);
+                        // the scalar loop's indices of a narrow type B are
+                        // promoted (it + 1 is an int); the function gets B
+                        if constexpr (scalar_fallback)
+                        {
+                            detail::invoke_iteration(args, pack, f_,
+                                static_cast<B>(it), current_thread);
+                        }
+                        else
+                        {
+                            detail::invoke_iteration(
+                                args, pack, f_, it, current_thread);
+                        }
                         detail::next_iteration(args, pack, current_thread);
                     });
             }
@@ -1112,7 +1130,7 @@ namespace hpx::parallel {
             template <typename B>
             HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void const_loop_n(
                 B part_begin, std::size_t part_steps, std::size_t part_index,
-                std::uint32_t current_thread)
+                std::size_t current_thread)
             {
                 if constexpr (hpx::execution_policy_has_scheduler_executor_v<
                                   ExPolicy>)
@@ -1873,6 +1891,54 @@ struct hpx::traits::get_task_size<
             f) noexcept
     {
         return get_task_size<std::decay_t<F>, Size>::call(f.f_);
+    }
+};
+
+template <typename ExPolicy, typename F, typename S, typename Tuple>
+struct hpx::traits::get_task_time<
+    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
+{
+    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
+            f) noexcept
+    {
+        return get_task_time<std::decay_t<F>>::call(f.f_);
+    }
+};
+
+template <typename ExPolicy, typename F, typename S, typename Tuple>
+struct hpx::traits::get_task_bytes<
+    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
+{
+    [[nodiscard]] static constexpr std::size_t call(
+        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
+            f) noexcept
+    {
+        return get_task_bytes<std::decay_t<F>>::call(f.f_);
+    }
+};
+
+template <typename ExPolicy, typename F, typename S, typename Tuple>
+struct hpx::traits::get_task_bytes_factor<
+    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
+{
+    [[nodiscard]] static constexpr float call(
+        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
+            f) noexcept
+    {
+        return get_task_bytes_factor<std::decay_t<F>>::call(f.f_);
+    }
+};
+
+template <typename ExPolicy, typename F, typename S, typename Tuple>
+struct hpx::traits::get_task_footprint<
+    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
+{
+    [[nodiscard]] static constexpr std::size_t call(
+        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
+            f) noexcept
+    {
+        return get_task_footprint<std::decay_t<F>>::call(f.f_);
     }
 };
 

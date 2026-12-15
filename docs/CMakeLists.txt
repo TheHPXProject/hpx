@@ -92,6 +92,15 @@ else()
   # HPX_VERSION is always available, use as fallback
   set(HPX_CONF_DOCUMENTATION_VERSION "${HPX_VERSION_FULL}")
 endif()
+# The sidebar shows the version of a release only (a tag vX.Y.Z, not a release
+# candidate or a branch). A build of a release-X.Y.X branch also has a tag
+# vX.Y.Z (see the top-level CMakeLists.txt), but has its branch too.
+set(HPX_CONF_DOCUMENTATION_RELEASE "")
+if(NOT HPX_WITH_GIT_BRANCH AND "${HPX_WITH_GIT_TAG}" MATCHES
+                               "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+)
+  set(HPX_CONF_DOCUMENTATION_RELEASE "${HPX_WITH_GIT_TAG}")
+endif()
 
 set(SPHINX_CONF_PY_DEST "${CMAKE_CURRENT_BINARY_DIR}/sphinx/conf.py")
 configure_file(

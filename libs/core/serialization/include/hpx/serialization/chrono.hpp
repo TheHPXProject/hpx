@@ -9,7 +9,9 @@
 #include <hpx/config.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
+#endif
 
 namespace hpx::serialization {
 

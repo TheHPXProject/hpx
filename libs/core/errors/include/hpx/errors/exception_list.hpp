@@ -13,11 +13,13 @@
 #include <hpx/modules/thread_support.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <list>
 #include <mutex>
 #include <string>
 #include <system_error>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

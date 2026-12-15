@@ -11,10 +11,12 @@
 #include <hpx/synchronization/detail/condition_variable.hpp>
 #include <hpx/synchronization/spinlock.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <mutex>
+#endif
 
 #if defined(HPX_MSVC_WARNING_PRAGMA)
 #pragma warning(push)
@@ -54,6 +56,13 @@ namespace hpx::lcos::local::detail {
 
     private:
         std::ptrdiff_t value_;
+
+        // Number of threads currently blocked in wait() or wait_until() that
+        // asked for more than one credit. While there are any, signal() has to
+        // wake up all waiters: the first waiter in the queue may need more
+        // credits than are available while another one could proceed.
+        std::ptrdiff_t multi_credit_waiters_ = 0;
+
         local::detail::condition_variable cond_;
     };
 

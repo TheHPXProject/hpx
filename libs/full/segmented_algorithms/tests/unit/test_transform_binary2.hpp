@@ -84,9 +84,9 @@ void verify_values_count(
     ExPolicy&& policy, hpx::partitioned_vector<T> const& v, U const& val)
 {
     HPX_TEST_EQ(
-        std::size_t(hpx::count(policy, v.begin(), v.end(), val)), v.size());
+        std::size_t(hpx::count(policy, v.begin(), v.end(), T(val))), v.size());
     HPX_TEST_EQ(
-        std::size_t(hpx::count_if(policy, v.begin(), v.end(), cmp<T>(val))),
+        std::size_t(hpx::count_if(policy, v.begin(), v.end(), cmp<T>(T(val)))),
         v.size());
 }
 
@@ -94,11 +94,12 @@ template <typename ExPolicy, typename T, typename U = T>
 void verify_values_count_async(
     ExPolicy&& policy, hpx::partitioned_vector<T> const& v, U const& val)
 {
-    HPX_TEST_EQ(std::size_t(hpx::count(policy, v.begin(), v.end(), val).get()),
+    HPX_TEST_EQ(
+        std::size_t(hpx::count(policy, v.begin(), v.end(), T(val)).get()),
         v.size());
     HPX_TEST_EQ(
         std::size_t(
-            hpx::count_if(policy, v.begin(), v.end(), cmp<T>(val)).get()),
+            hpx::count_if(policy, v.begin(), v.end(), cmp<T>(T(val))).get()),
         v.size());
 }
 
@@ -154,6 +155,30 @@ void transform_binary2_tests(std::vector<hpx::id_type>& localities)
         hpx::ranges::transform(hpx::execution::par(hpx::execution::task),
             v.begin(), v.end(), w.begin(), w.end(), x.begin(), add<V>())
             .get();
+    }
+
+    {
+        // an empty second range: nothing is transformed
+        hpx::partitioned_vector<T> v(
+            length, T(1), hpx::container_layout(localities));
+        hpx::partitioned_vector<U> w;
+        hpx::partitioned_vector<V> x(length, hpx::container_layout(localities));
+
+        auto check_result = [&](auto const& result) {
+            HPX_TEST(result.in1 == v.begin());
+            HPX_TEST(result.in2 == w.begin());
+            HPX_TEST(result.out == x.begin());
+        };
+        check_result(hpx::ranges::transform(
+            v.begin(), v.end(), w.begin(), w.end(), x.begin(), add<V>()));
+        check_result(hpx::ranges::transform(hpx::execution::seq, v.begin(),
+            v.end(), w.begin(), w.end(), x.begin(), add<V>()));
+        check_result(hpx::ranges::transform(hpx::execution::par, v.begin(),
+            v.end(), w.begin(), w.end(), x.begin(), add<V>()));
+        check_result(
+            hpx::ranges::transform(hpx::execution::par(hpx::execution::task),
+                v.begin(), v.end(), w.begin(), w.end(), x.begin(), add<V>())
+                .get());
     }
 
     {

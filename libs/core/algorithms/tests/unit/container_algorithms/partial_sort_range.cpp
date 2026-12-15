@@ -200,6 +200,69 @@ void test_partial_sort_range_async(ExPolicy p, IteratorTag)
     }
 }
 
+// A task policy with a projection that holds data (a member pointer): the
+// returned future must not depend on the comparator and the projection
+// passed in, which are gone when it is waited for. The range is large
+// enough for the parallel partial sort to spawn tasks.
+struct record
+{
+    std::uint64_t key;
+    std::uint64_t payload;
+};
+
+template <typename ExPolicy>
+void test_partial_sort_range_async_projection(ExPolicy p)
+{
+    std::size_t const size = 100000;
+    std::vector<record> A(size);
+    for (std::size_t i = 0; i != size; ++i)
+    {
+        A[i] = record{static_cast<std::uint64_t>(gen() % 1000),
+            static_cast<std::uint64_t>(i)};
+    }
+
+    std::size_t const middle = size / 2;
+    auto const middle_offset = static_cast<std::ptrdiff_t>(middle);
+
+    auto check_prefix = [&](std::vector<record> const& B) {
+        std::vector<record> expected = A;
+        std::partial_sort(expected.begin(), expected.begin() + middle_offset,
+            expected.end(),
+            [](record const& a, record const& b) { return a.key < b.key; });
+        bool ok = true;
+        for (std::size_t j = 0; j != middle; ++j)
+        {
+            ok = ok && B[j].key == expected[j].key;
+        }
+        std::vector<std::uint64_t> payloads(size);
+        for (std::size_t i = 0; i != size; ++i)
+        {
+            payloads[i] = B[i].payload;
+        }
+        std::sort(payloads.begin(), payloads.end());
+        for (std::size_t i = 0; i != size; ++i)
+        {
+            ok = ok && payloads[i] == i;
+        }
+        HPX_TEST(ok);
+    };
+
+    {
+        std::vector<record> B = A;
+        auto result = hpx::ranges::partial_sort(p, B.begin(),
+            B.begin() + middle_offset, B.end(), std::less<>(), &record::key);
+        result.get();
+        check_prefix(B);
+    }
+    {
+        std::vector<record> B = A;
+        auto result = hpx::ranges::partial_sort(
+            p, B, B.begin() + middle_offset, std::less<>(), &record::key);
+        result.get();
+        check_prefix(B);
+    }
+}
+
 template <typename IteratorTag>
 void test_partial_sort_range()
 {
@@ -226,6 +289,9 @@ void partial_sort_range_test()
 {
     test_partial_sort_range<std::random_access_iterator_tag>();
     test_partial_sort_range<std::forward_iterator_tag>();
+
+    test_partial_sort_range_async_projection(
+        hpx::execution::par(hpx::execution::task));
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)

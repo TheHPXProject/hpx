@@ -21,8 +21,10 @@
 #include <hpx/logging/level.hpp>
 #include <hpx/modules/format.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::util::logging {
 
@@ -96,11 +98,20 @@ namespace hpx::util::logging {
             {
             }
 
+            // Writing the message never throws (see message): if a writer
+            // fails, the message is dropped.
             ~gather_holder()
             {
                 if (!empty())
                 {
-                    m_this.write(HPX_MOVE(static_cast<message&&>(*this)));
+                    try
+                    {
+                        m_this.write(HPX_MOVE(static_cast<message&&>(*this)));
+                    }
+                    // NOLINTNEXTLINE(bugprone-empty-catch)
+                    catch (...)
+                    {
+                    }
                 }
             }
 

@@ -8,9 +8,9 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
-#include <hpx/hardware/timestamp.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/hardware.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/tracing.hpp>
 #include <hpx/thread_pools/detail/background_thread.hpp>
@@ -18,12 +18,15 @@
 #include <hpx/thread_pools/detail/scheduling_counters.hpp>
 #include <hpx/thread_pools/detail/scheduling_log.hpp>
 
-#include <algorithm>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <memory>
 #include <utility>
+#endif
 
 namespace hpx::threads::detail {
 
@@ -76,6 +79,151 @@ namespace hpx::threads::detail {
         }
     };
 #endif
+
+    ///////////////////////////////////////////////////////////////////////////
+    // In fast idle mode the empty rounds of the scheduling loop before a
+    // backoff step last about as long as the step, at most
+    // hpx.fast_idle_cap_time (see scheduler_base::idle_round_limit). A round
+    // reads the queues of the other workers and gets slower when many of them
+    // are awake; a fixed count of rounds then keeps a worker awake longer, so
+    // more workers are still awake at the next burst of work and the rounds
+    // stay slow (two stable states, one with most workers awake). The
+    // scheduler turns the time into a number of rounds with the worker's rate
+    // of rounds, which the loop measures here on every run of rounds that
+    // starts after a step and ends in the next one, with one clock read
+    // before and one after the step, none in the rounds: when the rounds get
+    // slower, the next runs have fewer of them. All of it runs out of line,
+    // in step(), entered in fast idle mode only, so that the loop's code is
+    // unchanged in normal mode, where the worker that creates threads is
+    // sensitive to the loop's code.
+    class fast_idle_rate
+    {
+        using clock = std::chrono::steady_clock;
+
+        // runs of fewer rounds give the rate too coarsely (the two clock
+        // reads and the step's own work weigh in): they are added up until
+        // they have this many, and the rate is taken over them together.
+        // So a rate that is too low (from a run that had threads in it, see
+        // step) makes its limits short, but not for good: the short runs
+        // still give a new rate.
+        static constexpr std::int64_t min_measured_rounds = 8;
+
+    public:
+        // A backoff step in fast idle mode: measure the run of rounds before
+        // it (if it started after the previous step and no thread was run
+        // since, busy_loop_count unchanged) and hand its rate to the
+        // scheduler, take the step (outer), and start the next run. Returns
+        // where idle_loop_count starts (0), or -1 if no step was taken. The
+        // state is per worker thread, so that the scheduling loop holds none
+        // of it. busy_loop_count wraps after max_busy_loop_count + 1 threads,
+        // so after exactly that many between two steps a run with threads in
+        // it is measured: its rate is too low, the next run is shorter, and
+        // the step after it measures a run of empty rounds again. Detecting
+        // the wrap would take code in the loop, which this stays out of.
+        template <typename Outer, typename SchedulingPolicy>
+        HPX_NOINLINE static std::int64_t step(Outer& outer,
+            SchedulingPolicy& scheduler, std::size_t num_thread,
+            scheduling_callbacks const& params, std::int64_t idle_loop_count,
+            std::int64_t busy_loop_count)
+        {
+            static thread_local fast_idle_rate rate;
+            return rate.step_impl(outer, scheduler, num_thread, params,
+                idle_loop_count, busy_loop_count);
+        }
+
+    private:
+        template <typename Outer, typename SchedulingPolicy>
+        std::int64_t step_impl(Outer& outer, SchedulingPolicy& scheduler,
+            std::size_t num_thread, scheduling_callbacks const& params,
+            std::int64_t idle_loop_count, std::int64_t busy_loop_count)
+        {
+            if (timed_ && busy_loop_count == busy_loop_count_ &&
+                &scheduler == scheduler_)
+            {
+                measure(scheduler, num_thread, params, idle_loop_count);
+            }
+            timed_ = false;
+
+            if (!outer())
+            {
+                return -1;
+            }
+
+            start_time_ = clock::now();
+            busy_loop_count_ = busy_loop_count;
+            scheduler_ = &scheduler;
+            timed_ = true;
+            return 0;
+        }
+
+        template <typename SchedulingPolicy>
+        void measure(SchedulingPolicy& scheduler, std::size_t num_thread,
+            scheduling_callbacks const& params,
+            std::int64_t const rounds) noexcept
+        {
+            auto const ns =
+                std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    clock::now() - start_time_)
+                    .count();
+            if (ns <= 0 || rounds <= 0)
+            {
+                return;
+            }
+
+            // the worker's counters of the measured runs
+            if (params.fast_idle_runs_ != nullptr)
+            {
+                ++*params.fast_idle_runs_;
+                *params.fast_idle_rounds_ += rounds;
+                *params.fast_idle_run_time_ += static_cast<std::int64_t>(ns);
+            }
+
+            // the rate over the last run of rounds, or over the last short
+            // runs together once they have enough rounds
+            short_rounds_ += rounds;
+            short_ns_ += ns;
+            if (short_rounds_ >= min_measured_rounds)
+            {
+                scheduler.set_idle_rounds_rate(num_thread,
+                    static_cast<double>(short_rounds_) * 1000.0 /
+                        static_cast<double>(short_ns_));
+                short_rounds_ = 0;
+                short_ns_ = 0;
+            }
+        }
+
+        // the runs since the rate was last measured (see min_measured_rounds)
+        std::int64_t short_rounds_ = 0;
+        std::int64_t short_ns_ = 0;
+        std::int64_t busy_loop_count_ = 0;
+        clock::time_point start_time_{};
+        void const* scheduler_ = nullptr;
+        bool timed_ = false;
+    };
+
+    // The idle callback (params.outer_) after a run of empty rounds: returns
+    // where idle_loop_count starts after it, or -1 if it didn't take a step.
+    // In fast idle mode through the measurement of the rate of the rounds.
+    // Out of line, so that the scheduling loop's code stays as small as
+    // before the measurement.
+    template <typename SchedulingPolicy>
+    HPX_NOINLINE std::int64_t call_outer(scheduling_callbacks& params,
+        SchedulingPolicy& scheduler, std::size_t num_thread, bool may_exit,
+        std::int64_t idle_loop_count, std::int64_t busy_loop_count)
+    {
+        if (params.outer_.empty())
+        {
+            return -1;
+        }
+        if (!may_exit &&
+            scheduler.has_scheduler_mode(
+                policies::scheduler_mode::fast_idle_mode, num_thread))
+        {
+            return fast_idle_rate::step(params.outer_, scheduler, num_thread,
+                params, idle_loop_count, busy_loop_count);
+        }
+        return params.outer_() ? 0 : -1;
+    }
 
     ///////////////////////////////////////////////////////////////////////////
     template <typename SchedulingPolicy>
@@ -217,6 +365,9 @@ namespace hpx::threads::detail {
                 HPX_ASSERT(get_thread_id_data(thrd)->get_scheduler_base() ==
                     &scheduler);
 
+                // a tuner may count where the idle period ended (before the
+                // backoff count is reset)
+                scheduler.on_found_work(num_thread, idle_loop_count);
                 idle_loop_count = 0;
                 ++busy_loop_count;
 
@@ -340,6 +491,16 @@ namespace hpx::threads::detail {
 
                         state_val = state.state();
 
+#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
+                        // A queue may still contain another entry for this
+                        // thread. Count only the entry that executed it.
+                        if (state_val == thread_schedule_state::deleted ||
+                            state_val == thread_schedule_state::terminated)
+                        {
+                            ++counters.executed_threads_;
+                        }
+#endif
+
                         // any exception thrown from the thread will reset its
                         // state at this point
 
@@ -456,15 +617,6 @@ namespace hpx::threads::detail {
                 if (HPX_LIKELY(state_val == thread_schedule_state::deleted ||
                         state_val == thread_schedule_state::terminated))
                 {
-                    // A thread still marked as a child here was run directly
-                    // by its parent while it sat in the queue. Only its queue
-                    // entry is left, so it is released without being counted.
-#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
-                    if (!thrdptr->runs_as_child())
-                    {
-                        ++counters.executed_threads_;
-                    }
-#endif
                     thrd = thread_id_type();
                 }
             }
@@ -474,6 +626,9 @@ namespace hpx::threads::detail {
             {
                 ++idle_loop_count;
 
+                // a scheduler that converts no threads may leave added as it
+                // was (background_scheduler): this round then counts as empty
+                added = 0;
                 next_thrd = thread_id_ref_type();
                 if (scheduler.wait_or_add_new(num_thread, running,
                         idle_loop_count, enable_stealing_staged, added,
@@ -538,13 +693,16 @@ namespace hpx::threads::detail {
                         }
                     }
                 }
-                else if (!may_exit && added == 0 &&
-                    (scheduler.has_scheduler_mode(
-                        policies::scheduler_mode::fast_idle_mode, num_thread)))
+                else if (!may_exit && added != 0 &&
+                    scheduler.has_scheduler_mode(
+                        policies::scheduler_mode::fast_idle_mode, num_thread))
                 {
-                    // speed up idle suspend if no work was stolen
-                    idle_loop_count += params.max_idle_loop_count_ / 1024;
-                    added = static_cast<std::size_t>(-1);
+                    // In fast idle mode a round that converted staged threads
+                    // doesn't count towards the next backoff step: the work
+                    // shows up in the next round (it counted 1 of the
+                    // 1 + max_idle_loop_count / 1024 of an empty round when
+                    // fast idle mode added that to the count instead).
+                    --idle_loop_count;
                 }
 
                 // if stealing yielded a new task, run it first
@@ -620,12 +778,22 @@ namespace hpx::threads::detail {
                         background_running, idle_loop_count);
                 }
             }
-            else if (idle_loop_count > params.max_idle_loop_count_)
+            // fast idle mode takes the next backoff step sooner (see
+            // scheduler_base::idle_round_limit), but not while the worker is
+            // about to exit: the checks below run in every round until then
+            else if (idle_loop_count >
+                (may_exit ? params.max_idle_loop_count_ :
+                            scheduler.idle_round_limit(
+                                num_thread, params.max_idle_loop_count_)))
             {
-                // call back into invoking context
-                if (!params.outer_.empty() && params.outer_())
+                // call back into invoking context (out of line, in fast idle
+                // mode through the budget, which chooses where the count of
+                // the next run of rounds starts)
+                if (std::int64_t const start = call_outer(params, scheduler,
+                        num_thread, may_exit, idle_loop_count, busy_loop_count);
+                    start >= 0)
                 {
-                    idle_loop_count = 0;
+                    idle_loop_count = start;
                     context_storage = hpx::execution_base::this_thread::detail::
                         get_agent_storage();
                 }
@@ -680,14 +848,13 @@ namespace hpx::threads::detail {
                 may_exit = false;
             }
 
-#if defined(HPX_HAVE_MODULE_ASYNC_MPI) ||                                      \
-    defined(HPX_HAVE_MODULE_ASYNC_CUDA) || defined(HPX_HAVE_MODULE_ASYNC_SYCL)
+            // the registered polling functions (one load and a branch if
+            // there are none)
             if (scheduler.custom_polling_function() ==
                 policies::detail::polling_status::busy)
             {
                 idle_loop_count = 0;
             }
-#endif
         }
     }
 }    // namespace hpx::threads::detail

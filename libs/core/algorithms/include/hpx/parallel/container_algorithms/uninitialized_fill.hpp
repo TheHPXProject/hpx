@@ -352,6 +352,45 @@ namespace hpx::ranges {
                 .call(HPX_FORWARD(ExPolicy, policy), std::begin(rng),
                     std::end(rng), value);
         }
+
+        using base_type = hpx::detail::tag_dispatch<uninitialized_fill_t,
+            hpx::detail::tag_parallel_algorithm<uninitialized_fill_t>>;
+        using base_type::operator();
+
+        /// \brief Supports list-initialized values in policy iterator calls.
+        template <typename ExPolicy, typename FwdIter, typename Sent,
+            typename T = std::remove_cvref_t<std::iter_reference_t<FwdIter>>>
+            requires(hpx::is_execution_policy_v<ExPolicy> &&
+                std::forward_iterator<FwdIter> &&
+                std::sentinel_for<Sent, FwdIter> &&
+                requires(ExPolicy&& policy, FwdIter first, Sent last,
+                    T const& value) {
+                    invoke_default(
+                        HPX_FORWARD(ExPolicy, policy), first, last, value);
+                })
+        decltype(auto) operator()(
+            ExPolicy&& policy, FwdIter first, Sent last, T const& value) const
+        {
+            return base_type::operator()(
+                HPX_FORWARD(ExPolicy, policy), first, last, value);
+        }
+
+        /// \brief Supports list-initialized values in policy range calls.
+        template <typename ExPolicy, typename Rng,
+            typename T = std::remove_cvref_t<
+                std::iter_reference_t<std::ranges::iterator_t<Rng>>>>
+            requires(hpx::is_execution_policy_v<ExPolicy> &&
+                std::ranges::forward_range<Rng> &&
+                requires(ExPolicy&& policy, Rng&& rng, T const& value) {
+                    invoke_default(HPX_FORWARD(ExPolicy, policy),
+                        HPX_FORWARD(Rng, rng), value);
+                })
+        decltype(auto) operator()(
+            ExPolicy&& policy, Rng&& rng, T const& value) const
+        {
+            return base_type::operator()(
+                HPX_FORWARD(ExPolicy, policy), HPX_FORWARD(Rng, rng), value);
+        }
     } uninitialized_fill{};
 
     HPX_CXX_CORE_EXPORT inline constexpr struct uninitialized_fill_n_t final
@@ -391,6 +430,27 @@ namespace hpx::ranges {
                 "Requires at least forward iterator.");
 
             return hpx::parallel::detail::uninitialized_fill_n<FwdIter>().call(
+                HPX_FORWARD(ExPolicy, policy), first, count, value);
+        }
+
+        using base_type = hpx::detail::tag_dispatch<uninitialized_fill_n_t,
+            hpx::detail::tag_parallel_algorithm<uninitialized_fill_n_t>>;
+        using base_type::operator();
+
+        /// \brief Supports list-initialized values in policy iterator calls.
+        template <typename ExPolicy, typename FwdIter, typename Size,
+            typename T = std::remove_cvref_t<std::iter_reference_t<FwdIter>>>
+            requires(hpx::is_execution_policy_v<ExPolicy> &&
+                std::forward_iterator<FwdIter> && std::is_integral_v<Size> &&
+                requires(ExPolicy&& policy, FwdIter first, Size count,
+                    T const& value) {
+                    invoke_default(
+                        HPX_FORWARD(ExPolicy, policy), first, count, value);
+                })
+        decltype(auto) operator()(
+            ExPolicy&& policy, FwdIter first, Size count, T const& value) const
+        {
+            return base_type::operator()(
                 HPX_FORWARD(ExPolicy, policy), first, count, value);
         }
     } uninitialized_fill_n{};

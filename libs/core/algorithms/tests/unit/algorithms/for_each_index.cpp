@@ -18,6 +18,7 @@
 #include <iostream>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -456,12 +457,44 @@ void test_rank3_left_par(ExPolicy&& policy, std::mt19937& gen)
     HPX_TEST_EQ(static_cast<std::size_t>(count.load()), D0 * D1 * D2);
 }
 
+// rank-3 sequential, column-major: the indices are visited in memory order
+// (the first index varies fastest).
+template <typename... ExPolicy>
+void test_rank3_left_seq_order(std::mt19937& gen, ExPolicy&&... policy)
+{
+    std::uniform_int_distribution<std::size_t> dist(2, 20);
+    std::size_t const D0 = dist(gen);
+    std::size_t const D1 = dist(gen);
+    std::size_t const D2 = dist(gen);
+    std::size_t dims[3] = {D0, D1, D2};
+    simple_mapping_left<3> m(dims);
+
+    std::size_t next = 0;
+    std::size_t out_of_order = 0;
+    hpx::experimental::for_each_index(
+        std::forward<ExPolicy>(policy)..., m, [&, D0, D1](int i, int j, int k) {
+            std::size_t const offset = static_cast<std::size_t>(i) +
+                D0 *
+                    (static_cast<std::size_t>(j) +
+                        D1 * static_cast<std::size_t>(k));
+            if (offset != next++)
+                ++out_of_order;
+        });
+
+    HPX_TEST_EQ(next, D0 * D1 * D2);
+    HPX_TEST_EQ(out_of_order, static_cast<std::size_t>(0));
+}
+
 void for_each_index_test_left(std::mt19937& gen)
 {
     using namespace hpx::execution;
 
     test_rank2_left_seq(gen);
     test_rank3_left_seq(gen);
+
+    test_rank3_left_seq_order(gen);
+    test_rank3_left_seq_order(gen, seq);
+    test_rank3_left_seq_order(gen, unseq);
 
     test_rank2_left_par(par, gen);
     test_rank2_left_par(par_unseq, gen);

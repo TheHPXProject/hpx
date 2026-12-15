@@ -15,6 +15,7 @@ set(tests
     local_dataflow_std_array
     run_guarded
     split_future
+    trigger
 )
 
 set(and_gate_PARAMETERS THREADS_PER_LOCALITY 4)

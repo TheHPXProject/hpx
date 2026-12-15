@@ -19,8 +19,10 @@
 #include <hpx/config.hpp>
 #include <hpx/logging/manipulator.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <string>
+#endif
 
 namespace hpx::util::logging::formatter {
 

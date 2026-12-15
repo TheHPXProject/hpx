@@ -412,10 +412,12 @@ namespace hpx::parallel {
                 using hpx::threads::detail::with_task_size;
 
                 // an iteration of steps 1 and 3 has the size of op called with
-                // the result so far and an element
-                auto const size1 = task_size_of_iteration<T const&,
-                    task_size_argument_t<FwdIter1>>(op, first);
-                auto const size3 = task_size_of_iteration<T const&,
+                // the result so far and an element; step 1 reads an element
+                // and writes one, step 3 updates an element of dest
+                auto const size1 = task_size_of_iteration_into<FwdIter2,
+                    T const&, task_size_argument_t<FwdIter1>>(
+                    op, dest, first, count != 0);
+                auto const size3 = task_size_of_iteration_updating<T const&,
                     task_size_argument_t<FwdIter2>>(op, dest);
 
                 // step 1 performs first part of scan algorithm
@@ -432,14 +434,22 @@ namespace hpx::parallel {
                     return part_init;
                 };
 
+#if defined(HPX_HAVE_DATAPAR)
+                using loop_policy_type =
+                    decltype(hpx::execution::experimental::to_non_simd(
+                        std::declval<ExPolicy>()));
+#else
+                using loop_policy_type = std::decay_t<ExPolicy>;
+#endif
+
                 auto f3 = [op](zip_iterator part_begin, std::size_t part_size,
                               T val) mutable -> void {
                     FwdIter2 dst = get<1>(part_begin.get_iterator_tuple());
                     *dst++ = val;
 
                     // MSVC 2015 fails if op is captured by reference
-                    util::const_loop_n<std::decay_t<ExPolicy>>(dst,
-                        part_size - 1, [=, &val](FwdIter2 it) mutable -> void {
+                    util::const_loop_n<loop_policy_type>(dst, part_size - 1,
+                        [=, &val](FwdIter2 it) mutable -> void {
                             *it = HPX_INVOKE(op, val, *it);
                         });
                 };

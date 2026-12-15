@@ -8,12 +8,16 @@
 
 #include <hpx/command_line_handling_local/config/defines.hpp>
 
+#include <hpx/config.hpp>
+
 #if defined(HPX_COMMAND_LINE_HANDLING_HAVE_JSON_CONFIGURATION_FILES)
 
 #include <hpx/command_line_handling_local/parse_command_line_local.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx::local::detail {
 

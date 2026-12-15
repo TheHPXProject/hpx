@@ -28,15 +28,17 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
-#include <hpx/modules/functional.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::execution::experimental::detail {
 
@@ -123,20 +125,30 @@ namespace hpx::execution::experimental::detail {
             // the error path below holding a moved-from receiver whenever
             // execute() throws, because the task is constructed before
             // execute() runs. Park the receiver in state that outlives both
-            // paths and let whichever one runs consume it exactly once. Use
-            // hpx::bind_back to safely capture the forwarded values by value
-            // instead of C++20 pack init-capture.
+            // paths and let whichever one runs consume it exactly once. The
+            // forwarded values are captured by value in a tuple instead of
+            // with a C++20 pack init-capture.
             auto r = std::make_shared<std::optional<std::decay_t<Receiver>>>(
                 std::in_place, HPX_MOVE(receiver_));
 
             hpx::detail::try_catch_exception_ptr(
                 [&]() {
+                    // The values are sent as rvalues only. A bound function
+                    // object would also find out whether they can be sent as
+                    // const lvalues, which instantiates the receiver (for
+                    // instance that of a bulk algorithm) with arguments it
+                    // doesn't take.
                     scheduler_.execute(
                         [r,
-                            f = hpx::bind_back(
-                                hpx::execution::experimental::set_value,
+                            values = std::tuple<std::decay_t<Ts>...>(
                                 HPX_FORWARD(Ts, ts)...)]() mutable {
-                            HPX_MOVE(f)(HPX_MOVE(**r));
+                            std::apply(
+                                [&r](auto&&... vs) {
+                                    hpx::execution::experimental::set_value(
+                                        HPX_MOVE(**r),
+                                        HPX_FORWARD(decltype(vs), vs)...);
+                                },
+                                HPX_MOVE(values));
                         });
                 },
                 [&](std::exception_ptr ep) {
@@ -153,11 +165,14 @@ namespace hpx::execution::experimental::detail {
 
         // set_error: Forward errors directly. Errors are delivered on
         // whichever context the source sender completed -- this matches
-        // stdexec semantics (errors bypass the scheduling hop).
-        void set_error(std::exception_ptr ep) && noexcept
+        // stdexec semantics (errors bypass the scheduling hop). Any error
+        // type of the source sender is forwarded unchanged, not only
+        // std::exception_ptr.
+        template <typename E>
+        void set_error(E&& e) && noexcept
         {
             hpx::execution::experimental::set_error(
-                HPX_MOVE(receiver_), HPX_MOVE(ep));
+                HPX_MOVE(receiver_), HPX_FORWARD(E, e));
         }
 
         // set_stopped: Forward the stopped signal directly.

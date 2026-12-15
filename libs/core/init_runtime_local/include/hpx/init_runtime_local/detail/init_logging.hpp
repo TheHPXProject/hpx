@@ -11,7 +11,9 @@
 #include <hpx/modules/logging.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 #if defined(HPX_HAVE_LOGGING)
 ///////////////////////////////////////////////////////////////////////////////

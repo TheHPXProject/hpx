@@ -187,7 +187,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
                         for (std::uint64_t j = 0; j < num_ops / num_threads;
                             ++j)
                         {
-                            vec.push_back(j);
+                            vec.push_back(static_cast<int>(j));
                         }
                     });
                 }
@@ -244,7 +244,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
                       << (static_cast<double>(num_ops) / avg_push / 1e6)
                       << " Mops/s)\n";
             std::cout << name << " Random Access: " << avg_read << " s ("
-                      << (static_cast<double>(num_ops) / avg_push / 1e6)
+                      << (static_cast<double>(num_ops) / avg_read / 1e6)
                       << " Mops/s)\n";
         };
 

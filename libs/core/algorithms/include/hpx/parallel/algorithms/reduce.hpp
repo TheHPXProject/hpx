@@ -375,6 +375,7 @@ namespace hpx {
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
+#include <ratio>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -433,11 +434,14 @@ namespace hpx::parallel {
                     auto f1 = hpx::threads::detail::with_task_size(
                         [r](FwdIterB part_begin,
                             std::size_t part_size) mutable -> T {
+                            // sign extension into T is intended
+                            // NOLINTNEXTLINE(bugprone-signed-char-misuse)
                             T val = *part_begin;
                             return detail::sequential_reduce<ExPolicy>(
                                 ++part_begin, --part_size, HPX_MOVE(val), r);
                         },
-                        task_size_of_iteration<T const&,
+                        task_size_of_iteration_with<void,
+                            iteration_factors::reduce, T const&,
                             std::iter_reference_t<FwdIterB>>(r, first));
 
                     return util::partitioner<ExPolicy, T>::call(
@@ -470,7 +474,8 @@ namespace hpx::parallel {
                                 std::next(part_begin, 2), part_size - 2,
                                 HPX_MOVE(val), r);
                         },
-                        task_size_of_iteration<T const&,
+                        task_size_of_iteration_with<void,
+                            iteration_factors::reduce, T const&,
                             std::iter_reference_t<FwdIterB>>(r, first));
 
                     return util::partitioner<ExPolicy, T, part_result>::call(

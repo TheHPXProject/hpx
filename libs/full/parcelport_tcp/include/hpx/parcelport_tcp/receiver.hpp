@@ -41,11 +41,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <mutex>
 #include <system_error>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::tcp {
 
@@ -331,6 +333,18 @@ namespace hpx::parcelset::policies::tcp {
                         auto const chunk_size = static_cast<std::size_t>(
                             buffer_.transmission_chunks_[zero_copy_chunks++]
                                 .second);
+
+                        // A failed decode leaves this address null. Reading it
+                        // is undefined, so close the connection instead.
+                        if (chunk_size != 0 && c.data() == nullptr)
+                        {
+                            handler(::asio::error::make_error_code(
+                                ::asio::error::fault));
+                            --operation_in_flight_;
+                            buffer_ = parcel_buffer_type();
+                            parcels_.clear();
+                            return;
+                        }
 
                         HPX_ASSERT_MSG(
                             c.data() != nullptr && c.size() == chunk_size,

@@ -15,14 +15,19 @@
 # repository.
 #
 # The runs are in <year>/<node>/<commit date>-<commit>-b<build>. The CSV has
-# the same columns as timeline.csv in the repository, which upload_history.sh
-# extends with the rows of every new run (using --run and --no-header), and
-# which perftests_timeline.py plots.
+# the same columns as the time line in the repository, which is split by the
+# month of the commit date into timeline-csv/<year>-<month>.csv to keep the
+# files small. With --split <directory>, the rows are appended to the files of
+# their months in the directory (a new file gets the header); upload_history.sh
+# adds the rows of every new run that way (using --run), and
+# perftests_timeline.py plots them. --from <file.csv> takes the rows from a
+# time line in a single file instead of the runs, to split it.
 #
 # Usage: perftests_history.py <clone of the data repository>
 #            [--node <node>] [--benchmark <name>] [--since <date>]
 #            [--until <date>] [--run <directory>] [--no-header]
-#            [--output <file.csv>]
+#            [--output <file.csv> | --split <directory>]
+#        perftests_history.py --from <timeline.csv> --split <directory>
 
 import argparse
 import csv
@@ -60,10 +65,58 @@ def runs(repository, node, run):
         yield run_dir, metadata, summary
 
 
+FIELDS = ['node', 'commit_date', 'first_parent_count', 'commit',
+    'pull_request', 'build', 'run_started', 'status', 'benchmark', 'name',
+    'executor', 'median', 'executions', 'execution_median_min',
+    'execution_median_max', 'directory']
+
+
+def month_of(row):
+    """The name of the file of the time line a row is in: the month of the
+    commit date (in UTC)."""
+    return row['commit_date'][:7] if row['commit_date'] else 'undated'
+
+
+def timeline_files(path):
+    """The files of a time line: those of a directory split by month, in
+    their order, or a single file."""
+    if os.path.isdir(path):
+        return sorted(glob.glob(os.path.join(path, '*.csv')))
+    return [path]
+
+
+def read_timeline_rows(path):
+    """The rows of a time line, a directory split by month or a single
+    file."""
+    for name in timeline_files(path):
+        with open(name, newline='') as f:
+            yield from csv.DictReader(f)
+
+
+def split(rows, directory):
+    """Appends the rows to the files of their months in the directory."""
+    os.makedirs(directory, exist_ok=True)
+    by_month = {}
+    for row in rows:
+        by_month.setdefault(month_of(row), []).append(row)
+    for month, month_rows in sorted(by_month.items()):
+        path = os.path.join(directory, f'{month}.csv')
+        new = not os.path.exists(path)
+        with open(path, 'a', newline='') as f:
+            writer = csv.DictWriter(f, fieldnames=FIELDS,
+                lineterminator='\n')
+            if new:
+                writer.writeheader()
+            writer.writerows(month_rows)
+    files = 'file' if len(by_month) == 1 else 'files'
+    print(f'{sum(len(r) for r in by_month.values())} rows in '
+        f'{len(by_month)} {files} of {directory}', file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='time line of the performance history')
-    parser.add_argument('repository')
+    parser.add_argument('repository', nargs='?')
     parser.add_argument('--node', default=None)
     parser.add_argument('--benchmark', default=None)
     parser.add_argument('--since', type=parse_date, default=None)
@@ -72,7 +125,20 @@ def main():
         help='only the run in this directory (relative to the repository)')
     parser.add_argument('--no-header', action='store_true')
     parser.add_argument('--output', default=None)
+    parser.add_argument('--split', default=None,
+        help='append the rows to the files of their months in this directory')
+    parser.add_argument('--from', dest='source', default=None,
+        help='the rows of this time line instead of those of the runs')
     args = parser.parse_args()
+    if args.output and args.split:
+        parser.error('--output and --split exclude each other')
+    if args.source:
+        if not args.split:
+            parser.error('--from needs --split')
+        split(read_timeline_rows(args.source), args.split)
+        return
+    if not args.repository:
+        parser.error('the clone of the data repository is needed')
 
     rows = []
     for run_dir, metadata, summary in runs(args.repository, args.node,
@@ -120,13 +186,12 @@ def main():
         build_number(row), row['benchmark'], row['name'] or '',
         row['executor'] or ''))
 
-    fields = ['node', 'commit_date', 'first_parent_count', 'commit',
-        'pull_request', 'build', 'run_started', 'status', 'benchmark', 'name',
-        'executor', 'median', 'executions', 'execution_median_min',
-        'execution_median_max', 'directory']
+    if args.split:
+        split(rows, args.split)
+        return
     output = open(args.output, 'w', newline='') if args.output else sys.stdout
     try:
-        writer = csv.DictWriter(output, fieldnames=fields, lineterminator='\n')
+        writer = csv.DictWriter(output, fieldnames=FIELDS, lineterminator='\n')
         if not args.no_header:
             writer.writeheader()
         writer.writerows(rows)

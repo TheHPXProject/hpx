@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
 
 #include <hpx/threading_base/detail/idle_callback.hpp>
@@ -100,12 +101,6 @@ namespace hpx::threads::policies {
       , thread_queue_init_(thread_queue_init)
       , parent_pool_(nullptr)
       , background_thread_count_(0)
-      , polling_function_mpi_(&null_polling_function)
-      , polling_function_cuda_(&null_polling_function)
-      , polling_function_sycl_(&null_polling_function)
-      , polling_work_count_function_mpi_(&null_polling_work_count_function)
-      , polling_work_count_function_cuda_(&null_polling_work_count_function)
-      , polling_work_count_function_sycl_(&null_polling_work_count_function)
     {
         for (std::size_t i = 0; i != num_threads; ++i)
         {
@@ -235,7 +230,7 @@ namespace hpx::threads::policies {
     // microseconds). A thread queued while this worker becomes the sentinel
     // may not be counted; it is found at the next of these regular looks.
     // Out of line, so that idle_callback keeps its size.
-    HPX_NOINLINE void scheduler_base::spin_as_sentinel(
+    HPX_NOINLINE bool scheduler_base::spin_as_sentinel(
         std::size_t const num_thread, idle_step const& step)
     {
         HPX_ASSERT(step.pauses_per_round != 0 && step.steal_check_rounds != 0);
@@ -251,6 +246,7 @@ namespace hpx::threads::policies {
         bool const calibration_round = step.pauses_per_round ==
             scheduling_policy::calibration_pauses_per_round;
 
+        bool found = false;
         std::uint64_t seen = data.new_threads.load(std::memory_order_relaxed);
         for (std::uint64_t round = 1; round <= rounds; ++round)
         {
@@ -264,6 +260,7 @@ namespace hpx::threads::policies {
             }
             if (get_queue_length(num_thread) != 0)
             {
+                found = true;
                 break;
             }
             std::uint64_t const now =
@@ -271,11 +268,79 @@ namespace hpx::threads::policies {
             if ((now != seen || round % step.steal_check_rounds == 0) &&
                 has_visible_work(num_thread))
             {
+                found = true;
                 break;
             }
             seen = now;
         }
         data.worker.store(0, std::memory_order_relaxed);
+        return found;
+    }
+#endif
+
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+    // In fast idle mode a worker runs as many empty rounds of the scheduling
+    // loop before every backoff step as it always did (fast_idle_round_cap),
+    // unless a scale ties them to the length of the step (see
+    // idle_round_limit). A round of the loop looks at the worker's own
+    // queues and at the queues of every victim, so it lasts from a fraction
+    // of a microsecond to several, and longer the more other workers are
+    // awake and write what it reads: the old count lasts from a few hundred
+    // microseconds to milliseconds before every step, so that a worker with
+    // the default spin sleeps only after several milliseconds without work.
+    // That keeps the workers of a program with short gaps between its tasks
+    // awake. A scale (hpx.idle_backoff_rounds_scale, set by a tuner or the
+    // configuration) makes the rounds before a step last about as long as
+    // the step times the scale, so that a worker gets to sleep within about
+    // a millisecond. The limits are made from the rate the scheduling loop
+    // measures over each run of rounds (see set_idle_rounds_rate), so that
+    // they follow the rounds when these get slower or faster with the
+    // number of workers awake, and the cap (hpx.fast_idle_cap_time) bounds
+    // the time of the rounds before every step, with a scale or without.
+    void scheduler_base::refresh_idle_round_limits(idle_backoff_data& data,
+        float const scale, double const max_period,
+        double const cap) const noexcept
+    {
+        double const rate = data.rounds_per_us;
+        if (rate <= 0.0)
+        {
+            // not measured yet: fast_idle_round_cap until then
+            return;
+        }
+        if (scale == data.rounds_scale &&
+            max_period == data.limits_max_period && cap == data.limits_cap &&
+            data.limits_rate > 0.0 &&
+            std::abs(rate - data.limits_rate) <= data.limits_rate / 16.0)
+        {
+            return;
+        }
+
+        auto const most = (std::max) (static_cast<double>(fast_idle_round_cap(
+                                          max_idle_loop_count_)),
+            1.0);
+        double period = 1.0;
+        for (auto& limit : data.round_limits)
+        {
+            // without a scale the old count, at most the cap
+            double rounds = most;
+            if (scale > 0.0f || cap > 0.0)
+            {
+                double us = scale > 0.0f ? (std::min) (period, max_period) *
+                        static_cast<double>(scale) :
+                                           cap;
+                if (cap > 0.0)
+                {
+                    us = (std::min) (us, cap);
+                }
+                rounds = (std::clamp) (us * rate, 1.0, most);
+            }
+            limit = static_cast<std::int32_t>(std::lround(rounds));
+            period *= 2.0;
+        }
+        data.limits_rate = rate;
+        data.rounds_scale = scale;
+        data.limits_max_period = max_period;
+        data.limits_cap = cap;
     }
 #endif
 
@@ -389,6 +454,20 @@ namespace hpx::threads::policies {
             }
         }
 #endif
+    }
+
+    // by default a thread made pending again wakes up workers through
+    // do_some_work (see set_thread_state)
+    void scheduler_base::schedule_thread_and_wake(
+        threads::thread_id_ref_type thrd,
+        threads::thread_schedule_hint const schedulehint,
+        bool const allow_fallback, thread_priority const priority)
+    {
+        schedule_thread(HPX_MOVE(thrd), schedulehint, allow_fallback, priority);
+        do_some_work(schedulehint.mode() ==
+                    hpx::threads::thread_schedule_hint_mode::numa ?
+                static_cast<std::size_t>(-1) :
+                schedulehint.hint);
     }
 
     void scheduler_base::suspend(std::size_t num_thread)
@@ -645,9 +724,24 @@ namespace hpx::threads::policies {
     }
 
     // get/set scheduler mode
+    // Fast idle mode switched on (or set again): counted before the modes
+    // change, so that a worker that sees the new mode sees the count too
+    // (see fast_idle_mode_entered).
+    void scheduler_base::count_fast_idle_entry(
+        [[maybe_unused]] scheduler_mode const mode) noexcept
+    {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+        if ((mode & scheduler_mode::fast_idle_mode) != 0)
+        {
+            fast_idle_entries_.fetch_add(1, std::memory_order_acq_rel);
+        }
+#endif
+    }
+
     void scheduler_base::set_scheduler_mode(
         scheduler_mode mode, hpx::threads::mask_cref_type pu_mask) noexcept
     {
+        count_fast_idle_entry(mode);
         apply_to_matching_modes(pu_mask, [this, mode](auto& mode_atomic) {
             mode_atomic.store(
                 adjust_scheduler_mode(mode), std::memory_order_release);
@@ -658,6 +752,7 @@ namespace hpx::threads::policies {
     void scheduler_base::add_scheduler_mode(
         scheduler_mode mode, hpx::threads::mask_cref_type pu_mask) noexcept
     {
+        count_fast_idle_entry(mode);
         apply_to_matching_modes(pu_mask, [this, mode](auto& mode_atomic) {
             auto old_mode = mode_atomic.load(std::memory_order_relaxed);
             while (!mode_atomic.compare_exchange_weak(old_mode,
@@ -686,6 +781,7 @@ namespace hpx::threads::policies {
         scheduler_mode to_remove_mode,
         hpx::threads::mask_cref_type pu_mask) noexcept
     {
+        count_fast_idle_entry(to_add_mode);
         apply_to_matching_modes(
             pu_mask, [this, to_add_mode, to_remove_mode](auto& mode_atomic) {
                 auto old_mode = mode_atomic.load(std::memory_order_relaxed);
@@ -768,9 +864,14 @@ namespace hpx::threads::policies {
     {
         // The creations and the workers are counted in the same atomic, so
         // either this comes first and the last worker to leave waits for it,
-        // or the last worker has left before and this gives up
+        // or the last worker has left before and this gives up. Acquire:
+        // each worker saw its state stopping before its decrement (a
+        // release), and the decrements form one release sequence, so if this
+        // reads the count the last worker left, the check below sees the
+        // states stopping as well. A relaxed increment would allow it to see
+        // an earlier state and create a thread that no worker runs.
         std::uint64_t const before = workers_in_loop_.fetch_add(
-            outside_creation_unit, std::memory_order_relaxed);
+            outside_creation_unit, std::memory_order_acq_rel);
         if ((before & workers_in_loop_mask) == 0 &&
             has_reached_state(hpx::state::stopping))
         {
@@ -889,99 +990,100 @@ namespace hpx::threads::policies {
         return thread_queue_init_.small_stacksize_;
     }
 
-    void scheduler_base::set_mpi_polling_functions(
-        polling_function_ptr mpi_func,
-        polling_work_count_function_ptr mpi_work_count_func)
+    void scheduler_base::add_polling_function(detail::polling_function const* f)
     {
-        polling_function_mpi_.store(mpi_func, std::memory_order_relaxed);
-        polling_work_count_function_mpi_.store(
-            mpi_work_count_func, std::memory_order_relaxed);
+        HPX_ASSERT(f != nullptr && f->poll != nullptr);
+
+        std::lock_guard<std::mutex> l(polling_mtx_);
+        auto& registry = polling_.data_;
+        std::uint32_t const active =
+            registry.active.load(std::memory_order_relaxed);
+
+        std::size_t free_id = max_polling_functions;
+        for (std::size_t id = 0; id != max_polling_functions; ++id)
+        {
+            if ((active & (std::uint32_t(1) << id)) == 0)
+            {
+                if (free_id == max_polling_functions)
+                    free_id = id;
+            }
+            else if (registry.functions[id].load(std::memory_order_relaxed) ==
+                f)
+            {
+                return;    // registered already
+            }
+        }
+
+        if (free_id == max_polling_functions)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "scheduler_base::add_polling_function",
+                "no more than {} polling functions can be registered",
+                max_polling_functions);
+        }
+
+        // a worker that sees the bit before the function skips it
+        registry.functions[free_id].store(f, std::memory_order_release);
+        registry.active.fetch_or(
+            std::uint32_t(1) << free_id, std::memory_order_relaxed);
     }
 
-    void scheduler_base::clear_mpi_polling_function()
+    void scheduler_base::remove_polling_function(
+        detail::polling_function const* f)
     {
-        polling_function_mpi_.store(
-            &null_polling_function, std::memory_order_relaxed);
-        polling_work_count_function_mpi_.store(
-            &null_polling_work_count_function, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> l(polling_mtx_);
+        auto& registry = polling_.data_;
+        std::uint32_t const active =
+            registry.active.load(std::memory_order_relaxed);
+        for (std::size_t id = 0; id != max_polling_functions; ++id)
+        {
+            std::uint32_t const bit = std::uint32_t(1) << id;
+            if ((active & bit) != 0 &&
+                registry.functions[id].load(std::memory_order_relaxed) == f)
+            {
+                registry.active.fetch_and(~bit, std::memory_order_relaxed);
+                registry.functions[id].store(
+                    nullptr, std::memory_order_release);
+                return;
+            }
+        }
     }
 
-    void scheduler_base::set_cuda_polling_functions(
-        polling_function_ptr cuda_func,
-        polling_work_count_function_ptr cuda_work_count_func)
-    {
-        polling_function_cuda_.store(cuda_func, std::memory_order_relaxed);
-        polling_work_count_function_cuda_.store(
-            cuda_work_count_func, std::memory_order_relaxed);
-    }
-
-    void scheduler_base::clear_cuda_polling_function()
-    {
-        polling_function_cuda_.store(
-            &null_polling_function, std::memory_order_relaxed);
-        polling_work_count_function_cuda_.store(
-            &null_polling_work_count_function, std::memory_order_relaxed);
-    }
-
-    void scheduler_base::set_sycl_polling_functions(
-        polling_function_ptr sycl_func,
-        polling_work_count_function_ptr sycl_work_count_func)
-    {
-        polling_function_sycl_.store(sycl_func, std::memory_order_relaxed);
-        polling_work_count_function_sycl_.store(
-            sycl_work_count_func, std::memory_order_relaxed);
-    }
-
-    void scheduler_base::clear_sycl_polling_function()
-    {
-        polling_function_sycl_.store(
-            &null_polling_function, std::memory_order_relaxed);
-        polling_work_count_function_sycl_.store(
-            &null_polling_work_count_function, std::memory_order_relaxed);
-    }
-
-    detail::polling_status scheduler_base::custom_polling_function() const
+    detail::polling_status scheduler_base::call_polling_functions(
+        std::uint32_t active) const
     {
         detail::polling_status status = detail::polling_status::idle;
-#if defined(HPX_HAVE_MODULE_ASYNC_MPI)
-        if ((*polling_function_mpi_.load(std::memory_order_relaxed))() ==
-            detail::polling_status::busy)
+        while (active != 0)
         {
-            status = detail::polling_status::busy;
+            auto const id = static_cast<std::size_t>(std::countr_zero(active));
+            active &= active - 1;
+
+            detail::polling_function const* f =
+                polling_.data_.functions[id].load(std::memory_order_acquire);
+            if (f != nullptr &&
+                f->poll(f->context) == detail::polling_status::busy)
+            {
+                status = detail::polling_status::busy;
+            }
         }
-#endif
-#if defined(HPX_HAVE_MODULE_ASYNC_CUDA)
-        if ((*polling_function_cuda_.load(std::memory_order_relaxed))() ==
-            detail::polling_status::busy)
-        {
-            status = detail::polling_status::busy;
-        }
-#endif
-#if defined(HPX_HAVE_MODULE_ASYNC_SYCL)
-        if ((*polling_function_sycl_.load(std::memory_order_relaxed))() ==
-            detail::polling_status::busy)
-        {
-            status = detail::polling_status::busy;
-        }
-#endif
         return status;
     }
 
-    std::size_t scheduler_base::get_polling_work_count() const
+    std::size_t scheduler_base::count_polling_work(std::uint32_t active) const
     {
         std::size_t work_count = 0;
-#if defined(HPX_HAVE_MODULE_ASYNC_MPI)
-        work_count +=
-            polling_work_count_function_mpi_.load(std::memory_order_relaxed)();
-#endif
-#if defined(HPX_HAVE_MODULE_ASYNC_CUDA)
-        work_count +=
-            polling_work_count_function_cuda_.load(std::memory_order_relaxed)();
-#endif
-#if defined(HPX_HAVE_MODULE_ASYNC_SYCL)
-        work_count +=
-            polling_work_count_function_sycl_.load(std::memory_order_relaxed)();
-#endif
+        while (active != 0)
+        {
+            auto const id = static_cast<std::size_t>(std::countr_zero(active));
+            active &= active - 1;
+
+            detail::polling_function const* f =
+                polling_.data_.functions[id].load(std::memory_order_acquire);
+            if (f != nullptr && f->work_count != nullptr)
+            {
+                work_count += f->work_count(f->context);
+            }
+        }
         return work_count;
     }
 

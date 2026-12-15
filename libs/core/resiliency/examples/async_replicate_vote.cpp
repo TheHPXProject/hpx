@@ -11,15 +11,16 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/resiliency.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <iostream>
-#include <random>
 #include <unordered_map>
 #include <vector>
 
-std::random_device rd;
-std::mt19937 mt(rd());
-std::uniform_real_distribution<double> dist(1.0, 10.0);
+// Every third call gives the wrong answer. Chosen at random, all the calls
+// of a replication could give it, and the validating replication below
+// would then have no result to vote on and abort.
+std::atomic<std::size_t> calls(0);
 
 int vote(std::vector<int> vect)
 {
@@ -28,7 +29,7 @@ int vote(std::vector<int> vect)
 
 int universal_ans()
 {
-    if (dist(mt) > 5)
+    if (++calls % 3 != 0)
         return 42;
     return 84;
 }

@@ -19,10 +19,12 @@
 #include <hpx/parallel/segmented_algorithms/detail/scan.hpp>
 #include <hpx/parallel/segmented_algorithms/inclusive_scan.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 // The segmented iterators we support all live in namespace hpx::segmented
 namespace hpx::segmented {
@@ -57,11 +59,9 @@ namespace hpx::segmented {
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename FwdIter1,
         typename FwdIter2, typename Op, typename Conv>
-        requires(hpx::is_execution_policy_v<ExPolicy> &&
-            hpx::traits::is_iterator_v<FwdIter1> &&
-            hpx::traits::is_segmented_iterator_v<FwdIter1> &&
-            hpx::traits::is_iterator_v<FwdIter2> &&
-            hpx::traits::is_segmented_iterator_v<FwdIter2>)
+        requires(hpx::execution_policy<ExPolicy> &&
+            hpx::segmented_iterator<FwdIter1> &&
+            hpx::segmented_iterator<FwdIter2>)
     parallel::util::detail::algorithm_result_t<ExPolicy, FwdIter2> hpx_invoke(
         hpx::transform_inclusive_scan_t, ExPolicy&& policy, FwdIter1 first,
         FwdIter1 last, FwdIter2 dest, Op&& op, Conv&& conv)
@@ -110,11 +110,9 @@ namespace hpx::segmented {
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename FwdIter1,
         typename FwdIter2, typename T, typename Op, typename Conv>
-        requires(hpx::is_execution_policy_v<ExPolicy> &&
-            hpx::traits::is_iterator_v<FwdIter1> &&
-            hpx::traits::is_segmented_iterator_v<FwdIter1> &&
-            hpx::traits::is_iterator_v<FwdIter2> &&
-            hpx::traits::is_segmented_iterator_v<FwdIter2>)
+        requires(hpx::execution_policy<ExPolicy> &&
+            hpx::segmented_iterator<FwdIter1> &&
+            hpx::segmented_iterator<FwdIter2>)
     parallel::util::detail::algorithm_result_t<ExPolicy, FwdIter2> hpx_invoke(
         hpx::transform_inclusive_scan_t, ExPolicy&& policy, FwdIter1 first,
         FwdIter1 last, FwdIter2 dest, Op&& op, Conv&& conv, T init)

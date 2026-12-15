@@ -14,8 +14,12 @@
 #include <hpx/serialization/access.hpp>
 #include <hpx/serialization/detail/polymorphic_nonintrusive_factory.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <type_traits>
+#endif
 
 namespace hpx::serialization::detail {
     template <typename Derived>

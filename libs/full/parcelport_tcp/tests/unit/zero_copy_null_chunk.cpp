@@ -1,0 +1,159 @@
+////////////////////////////////////////////////////////////////////////////////
+//  Copyright (c) 2026 Aneek Das
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+////////////////////////////////////////////////////////////////////////////////
+
+#include <hpx/config/endian.hpp>
+#include <hpx/modules/prefix.hpp>
+#include <hpx/modules/runtime_configuration.hpp>
+#include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading_base.hpp>
+#include <hpx/parcelport_tcp/receiver.hpp>
+
+#include <asio/error.hpp>
+#include <asio/io_context.hpp>
+#include <asio/ip/tcp.hpp>
+#include <asio/steady_timer.hpp>
+#include <asio/write.hpp>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <system_error>
+#include <type_traits>
+#include <vector>
+
+namespace {
+
+    // Native endianness, type checking off, flags 0, no zero-copy threshold,
+    // and no filter. The parcel count is absent, so decode throws
+    // hpx::exception before it can replace the null zero-copy chunk.
+    constexpr char archive_prologue[] = {
+        static_cast<char>(hpx::endian::native == hpx::endian::big), 0, 0, 0, 0,
+        0, 0, 0};
+
+    // Larger than the prologue, so chunk accounting in the archive constructor
+    // stays on this chunk. Zero would not take the null-buffer path.
+    constexpr std::uint64_t zero_copy_chunk_size = 64;
+
+    static_assert(zero_copy_chunk_size > sizeof(archive_prologue));
+
+    template <typename T>
+    void append_bytes(std::vector<char>& out, T const& value)
+    {
+        static_assert(std::is_trivially_copyable_v<T>);
+        char const* const first = reinterpret_cast<char const*>(&value);
+        out.insert(out.end(), first, first + sizeof(T));
+    }
+
+    std::vector<char> null_chunk_message()
+    {
+        std::uint64_t const archive_size = sizeof(archive_prologue);
+        std::uint32_t const num_zero_copy_chunks = 1;
+        std::uint32_t const num_non_zero_copy_chunks = 0;
+        std::uint64_t const chunk_index = 0;
+
+        std::vector<char> message;
+        message.reserve((2 * sizeof(std::uint64_t)) +
+            (2 * sizeof(std::uint32_t)) + (2 * sizeof(std::uint64_t)) +
+            archive_size);
+        append_bytes(message, archive_size);
+        append_bytes(message, archive_size);
+        append_bytes(message, num_zero_copy_chunks);
+        append_bytes(message, num_non_zero_copy_chunks);
+        append_bytes(message, chunk_index);
+        append_bytes(message, zero_copy_chunk_size);
+        message.insert(message.end(), archive_prologue,
+            archive_prologue + sizeof(archive_prologue));
+        return message;
+    }
+
+}    // namespace
+
+int main(int argc, char** argv)
+{
+    char const* const argv0 = argc > 0 ? argv[0] : "";
+    // The ini prefix falls back to this pointer when the loader cannot find
+    // libhpx. It stays null until something sets it, which hpx::init does.
+    hpx::util::set_hpx_prefix("/");
+    // get_max_inbound_message_size() looks up this section and throws if it
+    // is missing. hpx::init normally creates it from the parcelport ini.
+    std::vector<std::string> const tcp_section{"[hpx.parcel.tcp]"};
+    hpx::util::runtime_configuration const ini(
+        argv0, hpx::runtime_mode::console, tcp_section);
+    hpx::threads::policies::callback_notifier const notifier;
+    hpx::parcelset::policies::tcp::connection_handler parcelport(ini, notifier);
+
+    ::asio::io_context io;
+    ::asio::ip::tcp::acceptor acceptor(
+        io, ::asio::ip::tcp::endpoint(::asio::ip::address_v4::loopback(), 0));
+    auto connection = std::make_shared<hpx::parcelset::policies::tcp::receiver>(
+        io, static_cast<std::uint64_t>(0), parcelport);
+
+    std::error_code received;
+    bool called = false;
+    ::asio::steady_timer timer(io);
+    timer.expires_after(std::chrono::seconds(2));
+    timer.async_wait([&io](std::error_code const&) { io.stop(); });
+
+    acceptor.async_accept(connection->socket(), [&](std::error_code const& ec) {
+        if (ec)
+        {
+            received = ec;
+            called = true;
+            timer.cancel();
+            return;
+        }
+
+        connection->async_read([&](std::error_code const& read_ec) {
+            received = read_ec;
+            called = true;
+            timer.cancel();
+        });
+    });
+
+    ::asio::ip::tcp::socket client(io);
+    auto const payload =
+        std::make_shared<std::vector<char>>(null_chunk_message());
+    client.async_connect(
+        acceptor.local_endpoint(), [&, payload](std::error_code const& ec) {
+            if (ec)
+            {
+                received = ec;
+                called = true;
+                timer.cancel();
+                return;
+            }
+
+            ::asio::async_write(client, ::asio::buffer(*payload),
+                [&, payload](std::error_code const& write_ec, std::size_t) {
+                    if (write_ec && !called)
+                    {
+                        received = write_ec;
+                        called = true;
+                        timer.cancel();
+                    }
+                });
+        });
+
+    io.run();
+
+    HPX_TEST(called);
+    if (called)
+    {
+        auto const expected =
+            ::asio::error::make_error_code(::asio::error::fault);
+        HPX_TEST_EQ(received.value(), expected.value());
+        HPX_TEST(received.category() == expected.category());
+    }
+
+    client.close();
+    acceptor.close();
+    connection.reset();
+    return hpx::util::report_errors();
+}

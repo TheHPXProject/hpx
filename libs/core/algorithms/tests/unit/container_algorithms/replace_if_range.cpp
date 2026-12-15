@@ -448,6 +448,69 @@ void replace_if_bad_alloc_test()
     test_replace_if_bad_alloc<std::forward_iterator_tag>();
 }
 
+////////////////////////////////////////////////////////////////////////////
+// The projection may yield a type other than the element type. The predicate
+// then applies to what the projection yields, as in std::ranges::replace_if.
+struct projected_item
+{
+    int id;
+    double weight;
+};
+
+std::vector<projected_item> make_projected_items()
+{
+    return {{1, 1.0}, {2, 2.0}, {3, 3.0}, {2, 4.0}, {5, 5.0}};
+}
+
+void test_replace_if_projection()
+{
+    auto is_two = [](int id) { return id == 2; };
+    projected_item const new_item{7, 7.0};
+    auto check_items = [](std::vector<projected_item> const& c) {
+        HPX_TEST_EQ(c[0].id, 1);
+        HPX_TEST_EQ(c[1].id, 7);
+        HPX_TEST_EQ(c[2].id, 3);
+        HPX_TEST_EQ(c[3].id, 7);
+        HPX_TEST_EQ(c[4].id, 5);
+    };
+
+    {
+        std::vector<projected_item> c = make_projected_items();
+        auto result = hpx::ranges::replace_if(
+            c.begin(), c.end(), is_two, new_item, &projected_item::id);
+        HPX_TEST(result == c.end());
+        check_items(c);
+    }
+    {
+        std::vector<projected_item> c = make_projected_items();
+        auto result =
+            hpx::ranges::replace_if(c, is_two, new_item, &projected_item::id);
+        HPX_TEST(result == c.end());
+        check_items(c);
+    }
+    {
+        std::vector<projected_item> c = make_projected_items();
+        auto result = hpx::ranges::replace_if(hpx::execution::seq, c.begin(),
+            c.end(), is_two, new_item, &projected_item::id);
+        HPX_TEST(result == c.end());
+        check_items(c);
+    }
+    {
+        std::vector<projected_item> c = make_projected_items();
+        auto result = hpx::ranges::replace_if(hpx::execution::par, c.begin(),
+            c.end(), is_two, new_item, &projected_item::id);
+        HPX_TEST(result == c.end());
+        check_items(c);
+    }
+    {
+        std::vector<projected_item> c = make_projected_items();
+        auto result = hpx::ranges::replace_if(
+            hpx::execution::par, c, is_two, new_item, &projected_item::id);
+        HPX_TEST(result == c.end());
+        check_items(c);
+    }
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -460,6 +523,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     replace_if_test();
     replace_if_exception_test();
     replace_if_bad_alloc_test();
+    test_replace_if_projection();
     return hpx::local::finalize();
 }
 

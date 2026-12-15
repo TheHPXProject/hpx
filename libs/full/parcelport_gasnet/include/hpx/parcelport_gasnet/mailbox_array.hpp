@@ -13,21 +13,27 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/gasnet_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
 #include <atomic>
+#endif
 #if defined(__x86_64__)
 #include <immintrin.h>
 #endif
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <bit>
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 // Only the smp conduit performs puts in issue order (they are local memcpy's).
 // On every network conduit two puts to one target may complete in any order,

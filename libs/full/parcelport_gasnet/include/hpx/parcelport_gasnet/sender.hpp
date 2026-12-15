@@ -17,10 +17,13 @@
 #include <hpx/parcelport_gasnet/sender_connection.hpp>
 #include <hpx/parcelset/parcelset_fwd.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <atomic>
+#endif
 #include <cstddef>
 #include <cstdio>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <deque>
 #include <iterator>
 #include <list>
@@ -30,6 +33,7 @@
 #include <set>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::gasnet {
 

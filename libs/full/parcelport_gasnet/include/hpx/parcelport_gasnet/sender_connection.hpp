@@ -18,10 +18,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <system_error>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/parcelport_gasnet/mailbox_array.hpp>
 

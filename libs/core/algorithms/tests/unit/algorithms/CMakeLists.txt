@@ -1,4 +1,4 @@
-# Copyright (c) 2014-2022 Hartmut Kaiser
+# Copyright (c) 2014-2026 Hartmut Kaiser
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -42,6 +42,7 @@ set(tests
     exclusive_scan_bad_alloc
     exclusive_scan_validate
     fill
+    fill_memset
     filln
     find
     find_last
@@ -71,6 +72,7 @@ set(tests
     for_loop_strided
     generate
     generaten
+    heap_operations
     is_heap
     is_heap_until
     iota
@@ -85,6 +87,7 @@ set(tests
     make_heap
     max_element
     merge
+    merge_move_iterator
     min_element
     minmax_element
     mismatch
@@ -97,6 +100,7 @@ set(tests
     partial_sort_copy
     partition
     partition_copy
+    radix_sort
     reduce_
     reduce_by_key
     reduce_deterministic
@@ -125,6 +129,7 @@ set(tests
     shift_right
     sort
     sort_by_key
+    sort_paths
     sort_exceptions
     stable_partition
     stable_sort
@@ -272,12 +277,6 @@ set(sender_tests
     unique_sender
 )
 
-# MSVC needs more than 30 GB of memory to compile these (the sender path of the
-# scan partitioner they instantiate many times), more than CI machines have
-if(MSVC)
-  list(REMOVE_ITEM sender_tests copy_if_sender remove_copy_sender)
-endif()
-
 set(tests ${tests} ${sender_tests})
 
 foreach(test ${tests})
@@ -308,15 +307,18 @@ foreach(test ${tests})
 endforeach()
 
 if(HPX_WITH_CXX_MODULES AND (CMAKE_CXX_COMPILER_ID STREQUAL "Clang"))
-  # Clang (last tested version is v22.1.8) crashes compiling the following tests
+  # Clang (last tested version is v23.1.6) crashes compiling the following tests
   # when C++ module support is enabled.
   set(failing_clang_tests
+      copy_if_sender
       foreach_sender
       lexicographical_compare_sender
       max_element_sender
+      merge_sender
       min_element_sender
       move_sender
       partial_sort_sender
+      partition_copy_sender
       replace_if_sender
       search_sender
       set_difference_sender

@@ -17,7 +17,9 @@
 #include <hpx/modules/coroutines.hpp>
 #include <hpx/threading_base/thread_data.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#endif
 
 namespace hpx::threads {
 

@@ -54,6 +54,8 @@
 #include <unistd.h>
 #endif
 
+#include <hpx/config.hpp>
+
 #if defined(__FreeBSD__) ||                                                    \
     (defined(_XOPEN_UNIX) && defined(_XOPEN_VERSION) &&                        \
         _XOPEN_VERSION >= 500) ||                                              \
@@ -66,8 +68,10 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <limits>
+#endif
 
 #include "pth/pth.h"
 
@@ -119,19 +123,25 @@ namespace hpx::threads::coroutines::detail ::posix::pth {
 
 #if defined(HPX_HAVE_STACKOVERFLOW_DETECTION)
 
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <signal.h>
 #include <strings.h>
 
+// The SIGSEGV handler prints a stack trace, which took about 16 KB of the
+// alternate stack in a GCC debug build; MINSIGSTKSZ + 4096 can be less than
+// that. SIGSTKSZ is used instead if it is larger.
 #if !defined(SEGV_STACK_SIZE)
-#define SEGV_STACK_SIZE MINSIGSTKSZ + 4096
+#define SEGV_STACK_SIZE (static_cast<std::size_t>(64) * 1024)
 #endif
 
 #endif
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iomanip>
 #include <iostream>
+#endif
 
 namespace hpx::threads::coroutines::detail::posix::ucontext {
 
@@ -170,7 +180,9 @@ namespace hpx::threads::coroutines::detail::posix::ucontext {
 #include <hpx/coroutines/detail/posix_utility.hpp>
 #include <hpx/coroutines/detail/swap_context.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
+#endif
 #include <signal.h>    // SIGSTKSZ
 
 namespace hpx::threads::coroutines {
@@ -258,6 +270,9 @@ namespace hpx::threads::coroutines {
                         "could not allocate memory for stack");
                 }
 
+                posix::watermark_stack(
+                    m_stack, static_cast<std::size_t>(m_stack_size));
+
                 [[maybe_unused]] int error = HPX_COROUTINE_MAKE_CONTEXT(
                     &m_ctx, m_stack, m_stack_size, funp_, this, nullptr);
 
@@ -271,16 +286,63 @@ namespace hpx::threads::coroutines {
                 //
                 if (register_signal_handler)
                 {
-                    segv_stack.ss_sp = valloc(SEGV_STACK_SIZE);
-                    segv_stack.ss_flags = 0;
-                    segv_stack.ss_size = SEGV_STACK_SIZE;
+                    // sigaltstack is per OS thread: one alternate stack serves
+                    // every coroutine the thread runs, instead of leaking one
+                    // per context. At thread exit it is disabled if still
+                    // installed and freed, unless the thread still runs on it.
+                    struct alt_stack
+                    {
+                        void install() noexcept
+                        {
+                            // allocated once per thread; after a failed mapping
+                            // the next context on this thread tries again
+                            if (stack.ss_sp != nullptr)
+                                return;
 
+                            std::size_t size = SEGV_STACK_SIZE;
+                            if (size < static_cast<std::size_t>(SIGSTKSZ))
+                                size = static_cast<std::size_t>(SIGSTKSZ);
+                            stack.ss_sp =
+                                coroutines::detail::posix::alloc_signal_stack(
+                                    size);
+                            stack.ss_flags = 0;
+                            stack.ss_size = size;
+                            if (stack.ss_sp != nullptr)
+                                sigaltstack(&stack, nullptr);
+                        }
+
+                        ~alt_stack()
+                        {
+                            stack_t current{};
+                            if (sigaltstack(nullptr, &current) == 0 &&
+                                current.ss_sp == stack.ss_sp)
+                            {
+                                stack_t disable{};
+                                disable.ss_flags = SS_DISABLE;
+                                if (sigaltstack(&disable, nullptr) != 0)
+                                    return;
+                            }
+                            if (stack.ss_sp != nullptr)
+                            {
+                                coroutines::detail::posix::free_signal_stack(
+                                    stack.ss_sp, stack.ss_size);
+                            }
+                        }
+
+                        stack_t stack{};
+                    };
+                    thread_local alt_stack segv_stack;
+                    segv_stack.install();
+
+                    // The handler returns from faults it doesn't report, and
+                    // the faulting instruction runs again. With SA_RESETHAND it
+                    // then gets the default action and ends the process,
+                    // instead of entering the handler forever.
                     std::memset(&action, '\0', sizeof(action));
-                    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+                    action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
                     action.sa_sigaction =
                         &ucontext_context_impl::sigsegv_handler;
 
-                    sigaltstack(&segv_stack, nullptr);
                     sigemptyset(&action.sa_mask);
                     sigaddset(&action.sa_mask, SIGSEGV);
                     sigaction(SIGSEGV, &action, nullptr);
@@ -295,25 +357,44 @@ namespace hpx::threads::coroutines {
                 ucontext_t* uc_ctx = static_cast<ucontext_t*>(ctxptr);
                 char* sigsegv_ptr = static_cast<char*>(infoptr->si_addr);
 
-                // https://www.gnu.org/software/libc/manual/html_node/Signal-Stack.html
-                //
-                char* stk_ptr = static_cast<char*>(uc_ctx->uc_stack.ss_sp);
+                // As in context_linux_x86.hpp, compare with the stack pointer
+                // of the faulting code, not uc_stack, which is the signal
+                // stack. Untested: the register names are those of Linux ppc64
+                // and s390x, every other target reports no overflow.
+#if defined(__linux__) && defined(__powerpc64__)
+                auto const sp = uc_ctx->uc_mcontext.gp_regs[1];
+#elif defined(__linux__) && defined(__s390x__)
+                auto const sp = uc_ctx->uc_mcontext.gregs[15];
+#else
+                (void) uc_ctx;
+                std::uintptr_t const sp = 0;
+#endif
+                char* stk_ptr =
+                    reinterpret_cast<char*>(static_cast<std::uintptr_t>(sp));
 
                 std::ptrdiff_t addr_delta = (sigsegv_ptr > stk_ptr) ?
                     (sigsegv_ptr - stk_ptr) :
                     (stk_ptr - sigsegv_ptr);
 
-                // check the stack addresses, if they're < 10 apart, terminate
-                // program should filter segmentation faults caused by coroutine
-                // stack overflows from 'genuine' stack overflows
-                //
-                if (static_cast<size_t>(addr_delta) <
-                    coroutine_stackoverflow_addr_epsilon)
+                // faults that are not close to the stack pointer, like a null
+                // pointer dereference, are not reported as a stack overflow
+                if (stk_ptr != nullptr &&
+                    static_cast<size_t>(addr_delta) <
+                        coroutine_stackoverflow_addr_epsilon)
                 {
+                    // As in context_linux_x86.hpp: the output below may block
+                    // on a lock held by the faulting thread, end the process
+                    // anyway
+                    start_signal_handler_watchdog();
+
+                    // streamed as a char* the address would be printed as a
+                    // C string, reading the memory that just faulted
                     std::cerr << "Stack overflow in coroutine at address "
                               << std::internal << std::hex
                               << std::setw(sizeof(sigsegv_ptr) * 2 + 2)
-                              << std::setfill('0') << sigsegv_ptr << ".\n\n";
+                              << std::setfill('0')
+                              << static_cast<void const*>(sigsegv_ptr)
+                              << ".\n\n";
 
                     std::cerr
                         << "Configure the hpx runtime to allocate a larger "
@@ -434,7 +515,6 @@ namespace hpx::threads::coroutines {
 
 #if defined(HPX_HAVE_STACKOVERFLOW_DETECTION)
             struct sigaction action;
-            stack_t segv_stack;
 #endif
         };
     }    // namespace detail::posix

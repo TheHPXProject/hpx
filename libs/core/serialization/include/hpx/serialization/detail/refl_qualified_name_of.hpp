@@ -10,15 +10,19 @@
 
 #if defined(HPX_HAVE_CXX26_REFLECTION)
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#endif
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <meta>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::serialization::detail {
 

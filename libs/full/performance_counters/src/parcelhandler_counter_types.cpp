@@ -17,6 +17,8 @@
 #include <hpx/performance_counters/parcelhandler_counter_types.hpp>
 
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 
 namespace hpx::performance_counters {
@@ -674,6 +676,120 @@ namespace hpx::performance_counters {
                 connection_cache_types, std::size(connection_cache_types));
         }
     }    // namespace
+
+    ///////////////////////////////////////////////////////////////////////////
+    // the statistics of the device conduit
+    namespace {
+
+        // the value of an entry at its last reset, shared by the counters
+        // of the entry (a reset applies to all of them, as with the
+        // parcelport counters); created when the counter types are
+        // registered, so each runtime starts from zero
+        struct device_conduit_baseline
+        {
+            std::mutex mtx;
+            std::uint64_t at_reset = 0;
+        };
+
+        // one entry of hpx::parcelset::device_conduit_statistics, counted
+        // from the last reset; the sample and the baseline under one lock,
+        // so that a reset between them can't make a reading negative
+        template <std::uint64_t parcelset::device_conduit_statistics::* Entry>
+        hpx::function<std::int64_t(bool)> device_conduit_statistic()
+        {
+            return [baseline = std::make_shared<device_conduit_baseline>()](
+                       bool const reset) -> std::int64_t {
+                parcelset::device_conduit const* conduit =
+                    parcelset::get_device_conduit();
+                std::lock_guard<std::mutex> l(baseline->mtx);
+                std::uint64_t const value =
+                    conduit != nullptr ? conduit->statistics().*Entry : 0;
+                std::uint64_t const start = baseline->at_reset;
+                if (reset)
+                {
+                    baseline->at_reset = value;
+                }
+                return static_cast<std::int64_t>(value - start);
+            };
+        }
+
+        void register_device_conduit_counter_types(
+            std::string const& conduit_name)
+        {
+            using placeholders::_1;
+            using placeholders::_2;
+
+            using statistics = parcelset::device_conduit_statistics;
+
+            hpx::function<std::int64_t(bool)> chunks_sent =
+                device_conduit_statistic<&statistics::chunks_sent>();
+            hpx::function<std::int64_t(bool)> chunks_received =
+                device_conduit_statistic<&statistics::chunks_received>();
+            hpx::function<std::int64_t(bool)> bytes_sent =
+                device_conduit_statistic<&statistics::bytes_sent>();
+            hpx::function<std::int64_t(bool)> bytes_received =
+                device_conduit_statistic<&statistics::bytes_received>();
+
+            performance_counters::generic_counter_type_data const
+                counter_types[] = {
+                    {hpx::util::format(
+                         "/device_conduit/count/{}/sent", conduit_name),
+                        performance_counters::counter_type::
+                            monotonically_increasing,
+                        hpx::util::format(
+                            "returns the number of chunks the {} device "
+                            "conduit has sent (device memory, and host memory "
+                            "where it moves it, see "
+                            "hpx.parcel.conduit_host_chunks)",
+                            conduit_name),
+                        HPX_PERFORMANCE_COUNTER_V1,
+                        hpx::bind(
+                            &performance_counters::locality_raw_counter_creator,
+                            _1, HPX_MOVE(chunks_sent), _2),
+                        &performance_counters::locality_counter_discoverer, ""},
+                    {hpx::util::format(
+                         "/device_conduit/count/{}/received", conduit_name),
+                        performance_counters::counter_type::
+                            monotonically_increasing,
+                        hpx::util::format("returns the number of chunks the {} "
+                                          "device conduit has received",
+                            conduit_name),
+                        HPX_PERFORMANCE_COUNTER_V1,
+                        hpx::bind(
+                            &performance_counters::locality_raw_counter_creator,
+                            _1, HPX_MOVE(chunks_received), _2),
+                        &performance_counters::locality_counter_discoverer, ""},
+                    {hpx::util::format(
+                         "/device_conduit/data/{}/sent", conduit_name),
+                        performance_counters::counter_type::
+                            monotonically_increasing,
+                        hpx::util::format("returns the number of bytes the {} "
+                                          "device conduit has sent",
+                            conduit_name),
+                        HPX_PERFORMANCE_COUNTER_V1,
+                        hpx::bind(
+                            &performance_counters::locality_raw_counter_creator,
+                            _1, HPX_MOVE(bytes_sent), _2),
+                        &performance_counters::locality_counter_discoverer,
+                        "bytes"},
+                    {hpx::util::format(
+                         "/device_conduit/data/{}/received", conduit_name),
+                        performance_counters::counter_type::
+                            monotonically_increasing,
+                        hpx::util::format("returns the number of bytes the {} "
+                                          "device conduit has received",
+                            conduit_name),
+                        HPX_PERFORMANCE_COUNTER_V1,
+                        hpx::bind(
+                            &performance_counters::locality_raw_counter_creator,
+                            _1, HPX_MOVE(bytes_received), _2),
+                        &performance_counters::locality_counter_discoverer,
+                        "bytes"}};
+
+            performance_counters::install_counter_types(
+                counter_types, std::size(counter_types));
+        }
+    }    // namespace
 #endif
 
     ///////////////////////////////////////////////////////////////////////////
@@ -684,6 +800,14 @@ namespace hpx::performance_counters {
         if (!ph.is_networking_enabled())
         {
             return;
+        }
+
+        // the conduit is created with the parcelports, before this runs; a
+        // locality uses one conduit at a time, its counters carry its name
+        if (parcelset::device_conduit const* conduit =
+                parcelset::get_device_conduit())
+        {
+            register_device_conduit_counter_types(conduit->name());
         }
 
         // register connection specific counters

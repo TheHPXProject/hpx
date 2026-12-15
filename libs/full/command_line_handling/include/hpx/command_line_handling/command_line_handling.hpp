@@ -14,9 +14,11 @@
 #include <hpx/modules/util.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <string>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

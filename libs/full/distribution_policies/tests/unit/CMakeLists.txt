@@ -10,6 +10,11 @@ set(tests colocating_policy new_binpacking)
 set(new_binpacking_PARAMETERS LOCALITIES 2)
 set(colocating_policy_PARAMETERS LOCALITIES 2)
 
+if(HPX_WITH_NETWORKING)
+  list(APPEND tests new_default_distribution)
+  set(new_default_distribution_PARAMETERS LOCALITIES 5)
+endif()
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 

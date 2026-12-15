@@ -18,7 +18,9 @@
 
 // We use std::tuple instead of hpx::tuple to avoid circular dependencies
 // between the serialization and datastructure modules.
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <tuple>
+#endif
 
 namespace hpx::serialization {
 

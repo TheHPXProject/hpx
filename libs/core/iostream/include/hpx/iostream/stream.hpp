@@ -17,6 +17,7 @@
 #include <hpx/iostream/traits.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <concepts>
 #include <functional>
 #include <istream>
@@ -24,6 +25,7 @@
 #include <ostream>
 #include <string>
 #include <type_traits>
+#endif
 
 namespace hpx::iostream {
     namespace detail {

@@ -17,11 +17,13 @@
 #include <hpx/iostream/detail/wrap_unwrap.hpp>
 #include <hpx/iostream/traits.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <concepts>
 #include <functional>
 #include <ios>
 #include <memory>
 #include <type_traits>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

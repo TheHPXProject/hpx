@@ -13,13 +13,17 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 #ifdef HPX_HAVE_VERIFY_LOCKS_BACKTRACE
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 #endif
 
 #include <hpx/config/warnings_prefix.hpp>

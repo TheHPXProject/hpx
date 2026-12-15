@@ -32,15 +32,17 @@
 #include <hpx/iostream/traits.hpp>
 #include <hpx/modules/datastructures.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <exception>
 #include <iosfwd>
 #include <locale>
 #include <streambuf>
 #include <type_traits>
 #include <typeinfo>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

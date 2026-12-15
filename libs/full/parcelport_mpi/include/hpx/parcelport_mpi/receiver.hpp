@@ -17,14 +17,16 @@
 #include <hpx/parcelport_mpi/header.hpp>
 #include <hpx/parcelport_mpi/receiver_connection.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <deque>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::mpi {
 

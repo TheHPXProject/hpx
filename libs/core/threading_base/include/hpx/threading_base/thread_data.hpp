@@ -23,19 +23,23 @@
 #include <hpx/threading_base/thread_init_data.hpp>
 #include <hpx/threading_base/threading_base_fwd.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <type_traits>
 #include <utility>
+#endif
 
 #if defined(HPX_HAVE_THREAD_BACKTRACE_ON_SUSPENSION)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 #endif
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -341,12 +345,17 @@ namespace hpx::threads {
 
 #if defined(HPX_HAVE_TRACY)
     private:
-        mutable char fiber_name_[64];
+        // Tracy keeps reading a fiber name after this object is reused for
+        // another task, so the name lives in a set that is never freed.
+        mutable char const* fiber_name_ = nullptr;
         // 1-in-N tracing sample decision, set at ctor/rebind_base only.
         bool emit_lifecycle_ = false;
 #endif
 
     public:
+        // With Tracy, this is nullptr until the task first runs while a
+        // profiler is connected, and always for stackless tasks, which don't
+        // get a fiber.
         char const* get_fiber_name() const noexcept;
 
 #if !defined(HPX_HAVE_THREAD_PARENT_REFERENCE)
@@ -480,6 +489,12 @@ namespace hpx::threads {
         void set_priority(thread_priority const priority) noexcept
         {
             priority_ = priority;
+        }
+
+        // the size of the thread, as given by the hint it was created with
+        constexpr threads::task_size get_task_size() const noexcept
+        {
+            return task_size_;
         }
 
         bool is_background() const noexcept
@@ -739,6 +754,7 @@ namespace hpx::threads {
 
         std::uint16_t last_worker_thread_num_;
         thread_priority priority_;
+        threads::task_size task_size_;
 
         HPX_NO_UNIQUE_ADDRESS hpx::tracing::task_timer_data timer_data_;
 

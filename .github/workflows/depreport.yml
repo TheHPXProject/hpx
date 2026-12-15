@@ -12,6 +12,8 @@ on:
     branches:
       - master
       - 'release**'
+    tags:
+      - 'v[0-9]*'
   workflow_dispatch:
 
 concurrency:
@@ -47,9 +49,6 @@ jobs:
                     DOCUMENTATION_OUTPUT_FORMATS="html"
                   fi
 
-                  # Disable Vc for now as otherwise we need to reconfigure during the
-                  # install step, which in turn forces everything to be rebuilt.
-                  # -DHPX_WITH_DATAPAR_VC=On
                   cmake \
                     /hpx/source \
                     -G "Ninja" \

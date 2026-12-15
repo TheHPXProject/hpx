@@ -13,11 +13,13 @@
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/errors.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <utility>
+#endif
 
 namespace hpx::lcos::local {
 
@@ -205,7 +207,7 @@ namespace hpx::lcos::local {
         std::size_t close()
         {
             bool expected = false;
-            if (!closed_.compare_exchange_weak(expected, true))
+            if (!closed_.compare_exchange_strong(expected, true))
             {
                 HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                     "hpx::lcos::local::channel_spsc::close",

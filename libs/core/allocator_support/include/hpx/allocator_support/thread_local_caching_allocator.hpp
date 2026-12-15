@@ -9,14 +9,18 @@
 #include <hpx/config.hpp>
 #include <hpx/allocator_support/config/defines.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
+#endif
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <new>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 #if defined(HPX_ALLOCATOR_SUPPORT_HAVE_CACHING) &&                             \
     !((defined(HPX_HAVE_CUDA) && defined(__CUDACC__)) ||                       \
@@ -32,7 +36,9 @@
 #define HPX_ALLOCATOR_SUPPORT_VERIFY_CACHE_OWNER
 #include <hpx/assert.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <thread>
+#endif
 #endif
 #endif
 

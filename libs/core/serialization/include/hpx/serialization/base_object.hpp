@@ -18,14 +18,20 @@
 #include <hpx/serialization/serialize.hpp>
 #include <hpx/serialization/traits/polymorphic_traits.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 #if defined(HPX_HAVE_CXX26_REFLECTION)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <bit>
+#endif
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <meta>
 #include <optional>
+#endif
 #endif
 
 namespace hpx::serialization {

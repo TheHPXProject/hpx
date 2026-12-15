@@ -9,7 +9,9 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/errors.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 namespace hpx::util {
 

@@ -75,7 +75,11 @@ set(HPX_VERSION_FULL
 )
 
 set(HPX_LIBRARY_VERSION "${HPX_VERSION}")
-set(HPX_SOVERSION ${HPX_VERSION_MAJOR})
+# HPX does not keep its ABI stable between any two releases, so the SONAME of
+# its libraries holds the full version: a binary built against one release
+# doesn't start with the libraries of another, instead of silently using a
+# mismatched ABI
+set(HPX_SOVERSION "${HPX_VERSION}")
 set(HPX_PACKAGE_NAME HPX)
 # To keep track of the hpx_root when other subprojects are declared
 set(HPX_SOURCE_DIR "${PROJECT_SOURCE_DIR}")
@@ -138,6 +142,7 @@ unset(HPX_ENABLED_MODULES CACHE)
 unset(HPX_CORE_ENABLED_MODULES CACHE)
 unset(HPX_FULL_ENABLED_MODULES CACHE)
 unset(HPX_STATIC_PARCELPORT_PLUGINS CACHE)
+unset(HPX_STATIC_DEVICE_CONDUIT_PLUGINS CACHE)
 
 # ##############################################################################
 # Set up dummy compiler flags targets
@@ -349,6 +354,13 @@ hpx_option(
   HPX_WITH_CXX_MODULES BOOL "Enable exposing C++20 modules (default: OFF)." OFF
   ADVANCED
 )
+hpx_option(
+  HPX_WITH_CXX_MODULE_STD
+  BOOL
+  "Enable 'import std;' for C++ module interface units (experimental until all core modules are converted, default: OFF)."
+  OFF
+  ADVANCED
+)
 if(HPX_WITH_CXX_MODULES)
   include(HPX_CXXModules)
   hpx_check_cxx_modules_support()
@@ -358,8 +370,15 @@ if(HPX_WITH_CXX_MODULES)
   )
   hpx_add_config_define(HPX_HAVE_CXX_MODULES)
 
+  if(HPX_WITH_CXX_MODULE_STD)
+    hpx_add_config_define(HPX_HAVE_CXX_MODULE_STD)
+  endif()
+
   set(HPX_WITH_CXX_MODULES_OPTION SCAN_FOR_MODULES ON)
 else()
+  if(HPX_WITH_CXX_MODULE_STD)
+    hpx_error("HPX_WITH_CXX_MODULE_STD requires HPX_WITH_CXX_MODULES=ON")
+  endif()
   hpx_info("HPX will be built and used with traditional headers only.")
 endif()
 
@@ -500,6 +519,14 @@ hpx_option(
 )
 hpx_option(
   HPX_WITH_TOOLS BOOL "Build HPX tools (default: OFF)" OFF ADVANCED
+  CATEGORY "Build Targets"
+)
+hpx_option(
+  HPX_WITH_TUNING_TOOL
+  BOOL
+  "Build hpx_tune, the tool that measures the machine and writes HPX settings for it, and with HPX_WITH_TESTS_UNIT its tests, independently of HPX_WITH_TOOLS (default: OFF)"
+  OFF
+  ADVANCED
   CATEGORY "Build Targets"
 )
 
@@ -998,14 +1025,27 @@ endif()
 hpx_option(
   HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS
   BOOL
-  "Chunk parallel loops based on the task size of the loop body by default, deriving default_parameters from task_size_chunk_size (default: OFF)"
-  OFF
+  "Chunk parallel loops based on the task size of the loop body by default, deriving default_parameters from task_size_chunk_size (default: ON)"
+  ON
   CATEGORY "Thread Manager"
   ADVANCED
 )
 
 if(HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS)
   hpx_add_config_define(HPX_HAVE_TASK_SIZE_DEFAULT_PARAMETERS)
+endif()
+
+hpx_option(
+  HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT
+  BOOL
+  "Use a shared_suspending_fork_join_executor as the executor of the parallel execution policies par and par_unseq (default: ON)"
+  ON
+  CATEGORY "Thread Manager"
+  ADVANCED
+)
+
+if(HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT)
+  hpx_add_config_define(HPX_HAVE_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT)
 endif()
 
 hpx_option(
@@ -1518,6 +1558,34 @@ if(HPX_WITH_NETWORKING)
   )
   if(HPX_WITH_PARCELPORT_TCP)
     hpx_add_config_define(HPX_HAVE_PARCELPORT_TCP)
+  endif()
+
+  # device conduits move device memory between localities below the parcelports
+  # (hpx::parcelset::device_conduit)
+  hpx_option(
+    HPX_WITH_DEVICE_CONDUIT_UCX
+    BOOL
+    "Enable the UCX based device conduit (uses the UCX of the MPI library if it is UCX based; set UCX_ROOT otherwise)."
+    OFF
+    CATEGORY "Parcelport"
+  )
+  if(HPX_WITH_DEVICE_CONDUIT_UCX)
+    hpx_add_config_define(HPX_HAVE_DEVICE_CONDUIT_UCX)
+  endif()
+  hpx_option(
+    HPX_WITH_DEVICE_CONDUIT_NCCL
+    BOOL
+    "Enable the NCCL based device conduit (NCCL with CUDA, RCCL with HIP; set NCCL_ROOT or RCCL_ROOT if they aren't found)."
+    OFF
+    CATEGORY "Parcelport"
+  )
+  if(HPX_WITH_DEVICE_CONDUIT_NCCL)
+    if(NOT (HPX_WITH_CUDA OR HPX_WITH_HIP))
+      hpx_error(
+        "HPX_WITH_DEVICE_CONDUIT_NCCL=ON requires HPX_WITH_CUDA=ON or HPX_WITH_HIP=ON"
+      )
+    endif()
+    hpx_add_config_define(HPX_HAVE_DEVICE_CONDUIT_NCCL)
   endif()
   hpx_option(
     HPX_WITH_PARCELPORT_COUNTERS BOOL
@@ -2156,10 +2224,6 @@ if(WIN32)
       -Gw PUBLIC CONFIGURATIONS Release RelWithDebInfo MinSizeRel
     )
     hpx_add_target_compile_option(-Zo PUBLIC CONFIGURATIONS RelWithDebInfo)
-    if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
-      hpx_add_target_compile_option(-std:c++latest PUBLIC)
-      hpx_add_config_cond_define(_HAS_AUTO_PTR_ETC 1)
-    endif()
 
     # Exceptions
     hpx_add_target_compile_option(-EHsc)
@@ -2287,18 +2351,6 @@ if(HPX_WITH_COMPILER_WARNINGS)
     # is illegal in the current source character set
     hpx_add_compile_flag(-wd4828)
 
-    if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
-      # unary minus operator applied to unsigned type, result still unsigned
-      hpx_add_compile_flag(-wd4146)
-
-      # '<=': signed/unsigned mismatch
-      hpx_add_compile_flag(-wd4018)
-
-      # 'return': conversion from 'short' to 'Vc_1::schar', possible loss of
-      # data
-      hpx_add_compile_flag(-wd4244)
-    endif()
-
     # when compiling with modules enabled, the following warning can't be
     # disabled inline
     if(HPX_WITH_CXX_MODULES)
@@ -2357,12 +2409,7 @@ if(HPX_WITH_COMPILER_WARNINGS)
       hpx_add_compile_flag_if_available(-Wcast-align)
     endif()
 
-    # False positive when build with Vc and Clang
-    if(NOT (("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
-            AND "${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang")
-    )
-      hpx_add_compile_flag_if_available(-Werror=trampolines)
-    endif()
+    hpx_add_compile_flag_if_available(-Werror=trampolines)
     hpx_add_compile_flag_if_available(-Werror=parentheses)
     hpx_add_compile_flag_if_available(-Werror=reorder)
     hpx_add_compile_flag_if_available(-Werror=return-type)
@@ -2417,13 +2464,8 @@ else()
     hpx_add_compile_flag_if_available(-Wno-maybe-uninitialized)
   endif()
 
-  # False positive when building with Vc and Clang
-  if(NOT (("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
-          AND "${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang")
-  )
-    # Silence warning about __sync_fetch_and_nand changing semantics
-    hpx_add_compile_flag_if_available(-Wno-sync-nand)
-  endif()
+  # Silence warning about __sync_fetch_and_nand changing semantics
+  hpx_add_compile_flag_if_available(-Wno-sync-nand)
 
   # Silence warnings about deleting polymorphic objects with non-virtual dtors.
   # These come from within Boost.
@@ -2844,6 +2886,11 @@ set(HPX_STATIC_PARCELPORT_PLUGINS
     ""
     CACHE INTERNAL "" FORCE
 )
+# collect names of the device conduits compiled into HPX
+set(HPX_STATIC_DEVICE_CONDUIT_PLUGINS
+    ""
+    CACHE INTERNAL "" FORCE
+)
 
 # Locate Python before adding libraries. Module tests and examples are
 # registered from libs/ via add_hpx_test, which prefixes hpxrun.py with
@@ -2914,7 +2961,10 @@ if(HPX_WITH_DOCUMENTATION)
 endif()
 
 # this must come after docs as it creates a dependency on the target git_docs
-if(HPX_WITH_TOOLS OR HPX_WITH_TESTS_BENCHMARKS)
+if(HPX_WITH_TOOLS
+   OR HPX_WITH_TUNING_TOOL
+   OR HPX_WITH_TESTS_BENCHMARKS
+)
   add_hpx_pseudo_target(tools)
   add_subdirectory(tools)
 endif()

@@ -8,9 +8,11 @@
 
 #include <hpx/config.hpp>
 
-#include <atomic>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <vector>
+#endif
 
 namespace hpx::util {
 

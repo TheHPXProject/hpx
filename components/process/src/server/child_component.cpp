@@ -5,15 +5,30 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/config.hpp>
+#include <hpx/modules/async_combinators.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/runtime_local.hpp>
+#include <hpx/modules/synchronization.hpp>
 
 #include <hpx/components/process/child.hpp>
 #include <hpx/components/process/server/child.hpp>
 
-#include <hpx/components/process/util/terminate.hpp>
-#include <hpx/components/process/util/wait_for_exit.hpp>
+#include <hpx/modules/process_local.hpp>
 
 #include <functional>
+#include <mutex>
+#include <utility>
+
+#if !defined(HPX_WINDOWS)
+#include <cerrno>
+#include <chrono>
+#include <thread>
+
+#include <sys/types.h>
+#include <sys/wait.h>
+#endif
+#include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
 HPX_REGISTER_ACTION(hpx::components::process::server::child::terminate_action,
@@ -25,15 +40,121 @@ HPX_REGISTER_ACTION(
 
 namespace hpx::components::process::server {
 
+    hpx::shared_future<void> child::all_forwarded(
+        std::vector<hpx::future<void>>&& forwardings)
+    {
+        return hpx::when_all(HPX_MOVE(forwardings))
+            .then(hpx::launch::sync,
+                [](hpx::future<std::vector<hpx::future<void>>> all) {
+                    std::vector<hpx::future<void>> ended = all.get();
+                    for (auto& forwarding : ended)
+                    {
+                        // the first error is reported
+                        if (forwarding.has_exception())
+                            forwarding.get();
+                    }
+                })
+            .share();
+    }
+
     void child::terminate()
     {
-        process::util::terminate(child_);
+        // a child whose exit was collected is gone (on POSIX systems its pid
+        // may already be another process's); the exit is collected under
+        // the same lock, so it can't be collected between the check and the
+        // signal
+        std::lock_guard<hpx::spinlock> l(reap_mtx_);
+        if (!exited_)
+            hpx::process::terminate(child_);
+    }
+
+    int child::collect_exit()
+    {
+#if !defined(HPX_WINDOWS)
+        // Waits for the child's end without collecting it: until it is
+        // collected (below, under the lock terminate takes) its pid can't
+        // be reused, and collecting an ended child doesn't block.
+        siginfo_t info{};
+        int ret;
+        do
+        {
+            ret = ::waitid(P_PID, static_cast<id_t>(child_.pid), &info,
+                WEXITED | WNOWAIT);
+        } while (ret == -1 && errno == EINTR);
+        if (ret != -1)
+        {
+            std::lock_guard<hpx::spinlock> l(reap_mtx_);
+            int const code = hpx::process::wait_for_exit(child_);
+            exited_ = true;
+            return code;
+        }
+        // The wait failed: the child is polled for instead, each time under
+        // the lock, so that it is still collected under it, and terminate
+        // can signal it in between.
+        while (true)
+        {
+            {
+                std::lock_guard<hpx::spinlock> l(reap_mtx_);
+                int status = 0;
+                pid_t const pid = ::waitpid(child_.pid, &status, WNOHANG);
+                if (pid == -1 && errno != EINTR)
+                {
+                    // it can't be collected here: its pid isn't signaled
+                    // any more either
+                    int const error = errno;
+                    exited_ = true;
+                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                        "process::server::child::collect_exit",
+                        "waitpid(2) failed with error {}", error);
+                }
+                // as hpx::process::wait_for_exit: a child ended by a signal
+                // exits with 128 + the signal's number
+                if (pid == child_.pid && WIFEXITED(status))
+                {
+                    exited_ = true;
+                    return WEXITSTATUS(status);
+                }
+                if (pid == child_.pid && WIFSIGNALED(status))
+                {
+                    exited_ = true;
+                    return 128 + WTERMSIG(status);
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+#else
+        // on Windows the child's handle keeps its id from being reused
+        // until the handle is closed, so no lock is needed
+        int const code = hpx::process::wait_for_exit(child_);
+        exited_ = true;
+        return code;
+#endif
     }
 
     int child::wait_for_exit()
     {
-        int (*f)(process::util::child const&) =
-            &process::util::wait_for_exit<process::util::child>;
-        return hpx::run_as_os_thread(f, std::ref(child_)).get();
+        // the child's exit can be collected only once (on POSIX systems a
+        // second waitpid fails): the first call waits for it, the others
+        // share its result
+        hpx::shared_future<int> exit_code;
+        {
+            std::lock_guard<hpx::mutex> l(exit_mtx_);
+            if (!exit_code_.valid())
+            {
+                exit_code_ =
+                    hpx::run_as_os_thread([this]() { return collect_exit(); })
+                        .share();
+            }
+            exit_code = exit_code_;
+        }
+
+        // all of the child's redirected output has been written once its
+        // forwardings have ended (at the end of their pipes); that is
+        // waited for also if the exit couldn't be collected
+        exit_code.wait();
+        forwarded_.wait();
+        int const code = exit_code.get();
+        forwarded_.get();
+        return code;
     }
 }    // namespace hpx::components::process::server

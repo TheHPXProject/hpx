@@ -36,11 +36,14 @@
 #include <hpx/contracts.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <initializer_list>
 #include <iterator>
 #include <limits>
@@ -49,6 +52,7 @@
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::detail {
 

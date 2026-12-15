@@ -32,15 +32,19 @@
 
 #include <boost/context/detail/fcontext.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <stdexcept>
 #include <utility>
+#endif
 
 #if !defined(HPX_HAVE_THREADS_GET_STACK_POINTER)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <limits>
+#endif
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////

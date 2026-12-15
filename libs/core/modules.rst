@@ -58,6 +58,7 @@ Core modules
    /libs/core/itt_notify/docs/index.rst
    /libs/core/lci_base/docs/index.rst
    /libs/core/lcos_local/docs/index.rst
+   /libs/core/lcw_base/docs/index.rst
    /libs/core/likwid/docs/index.rst
    /libs/core/lock_registration/docs/index.rst
    /libs/core/logging/docs/index.rst
@@ -67,6 +68,7 @@ Core modules
    /libs/core/plugin/docs/index.rst
    /libs/core/prefix/docs/index.rst
    /libs/core/preprocessor/docs/index.rst
+   /libs/core/process_local/docs/index.rst
    /libs/core/program_options/docs/index.rst
    /libs/core/properties/docs/index.rst
    /libs/core/resiliency/docs/index.rst
@@ -92,6 +94,7 @@ Core modules
    /libs/core/topology/docs/index.rst
    /libs/core/tracing/docs/index.rst
    /libs/core/tracy/docs/index.rst
+   /libs/core/tuning/docs/index.rst
    /libs/core/type_support/docs/index.rst
    /libs/core/util/docs/index.rst
    /libs/core/version/docs/index.rst

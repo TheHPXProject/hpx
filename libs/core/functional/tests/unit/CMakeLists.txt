@@ -39,6 +39,7 @@ set(function_tests
     scope
     stateless_test
     sum_avg
+    wrapped_function_annotation
 )
 
 foreach(test ${function_tests})

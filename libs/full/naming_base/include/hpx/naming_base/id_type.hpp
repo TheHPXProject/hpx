@@ -21,11 +21,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <iosfwd>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -147,6 +149,14 @@ namespace hpx {
 
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT inline id_type const invalid_id = id_type();
+
+    namespace lcos::detail {
+
+        // The definition lives in the components module. Declare it before
+        // future<id_type> can instantiate the primary shared-state template.
+        template <>
+        struct HPX_EXPORT future_data<hpx::id_type>;
+    }    // namespace lcos::detail
 
     namespace naming {
 

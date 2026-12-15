@@ -10,7 +10,11 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_components.hpp>
 
+#include <hpx/modules/process_local.hpp>
+
 #include <hpx/components/process/child.hpp>
+#include <hpx/components/process/redirect_streams.hpp>
+#include <hpx/components/process/wait_on_latch.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -20,6 +24,10 @@
 #include <vector>
 
 namespace hpx::components::process {
+
+    // the initializers of hpx::process::execute (run_exe, set_args, ...),
+    // used with execute below as process::run_exe and so on
+    using namespace hpx::process::initializers;
 
     ///////////////////////////////////////////////////////////////////////////
     template <typename... Ts>
@@ -82,4 +90,63 @@ namespace hpx::components::process {
         std::vector<std::string> const& outer_args = {},
         std::vector<std::string> const& outer_env = {},
         std::optional<std::uint64_t> spawn_id = nullopt);
+
+    namespace detail {
+
+        // what launch_connecting_locality starts: the executable, the
+        // directory it runs in, its arguments and environment, and the name
+        // of the startup latch it waits for
+        struct connecting_locality_launch
+        {
+            std::string executable;
+            std::string directory;
+            std::vector<std::string> args;
+            std::vector<std::string> env;
+            std::string latch;
+        };
+
+        HPX_PROCESS_EXPORT connecting_locality_launch
+        prepare_connecting_locality(std::string const& to_launch,
+            std::vector<std::string> const& outer_args,
+            std::vector<std::string> const& outer_env,
+            std::optional<std::uint64_t> spawn_id);
+    }    // namespace detail
+
+    /// \brief Launch an executable as a new HPX locality that connects to the
+    ///        currently running (bootstrap) locality via TCP, with further
+    ///        initializers of the child process.
+    ///
+    /// The same as the overload above, with the given initializers added to
+    /// those of the child process, for instance \a redirect_stdout,
+    /// \a redirect_stderr or \a redirect_stdin to connect the new locality's
+    /// standard streams to those of the calling locality.
+    ///
+    /// \param to_launch    Path to the executable to launch.
+    /// \param outer_args   Additional command-line arguments (see above).
+    /// \param outer_env    Additional environment entries (see above).
+    /// \param spawn_id     Optional identifier of the startup latch (see
+    ///                     above).
+    /// \param initializer  The first of the further initializers.
+    /// \param initializers The others.
+    ///
+    /// \returns A \c child object representing the launched connecting-locality
+    ///          process, once it has signaled startup completion.
+    template <typename Initializer, typename... Initializers>
+    child launch_connecting_locality(std::string const& to_launch,
+        std::vector<std::string> const& outer_args,
+        std::vector<std::string> const& outer_env,
+        std::optional<std::uint64_t> spawn_id, Initializer&& initializer,
+        Initializers&&... initializers)
+    {
+        detail::connecting_locality_launch const launch =
+            detail::prepare_connecting_locality(
+                to_launch, outer_args, outer_env, spawn_id);
+
+        return execute(hpx::find_here(), run_exe(launch.executable),
+            set_args(launch.args), set_env(launch.env),
+            start_in_dir(launch.directory),
+            HPX_FORWARD(Initializer, initializer),
+            HPX_FORWARD(Initializers, initializers)..., throw_on_error(),
+            wait_on_latch(launch.latch));
+    }
 }    // namespace hpx::components::process

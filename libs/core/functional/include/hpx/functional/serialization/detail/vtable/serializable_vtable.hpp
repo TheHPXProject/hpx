@@ -13,7 +13,9 @@
 #include <hpx/modules/serialization.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <new>
+#endif
 
 namespace hpx::util::detail {
 

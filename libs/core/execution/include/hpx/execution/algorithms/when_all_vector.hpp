@@ -9,9 +9,6 @@
 #pragma once
 
 #include <hpx/config.hpp>
-
-#include <hpx/execution_base/stdexec_forward.hpp>
-
 #include <hpx/assert.hpp>
 #include <hpx/execution/algorithms/detail/single_result.hpp>
 #include <hpx/modules/concepts.hpp>
@@ -20,8 +17,9 @@
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <atomic>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -29,6 +27,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::when_all_vector_detail {
 

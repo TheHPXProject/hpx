@@ -10,11 +10,13 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <iostream>
 #include <numeric>
 #include <random>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -69,6 +71,82 @@ void test_for_loop_idx_async(ExPolicy&& p)
     HPX_TEST_EQ(count, c.size());
 }
 
+// the loop over integral bounds calls the function with packs of indices
+// (one index each only for the elements that don't fill a pack); the lanes
+// of the packs are those the backend gives the policy's lane count, which
+// may differ from it (SVE, for instance)
+template <typename ExPolicy>
+void test_for_loop_idx_lanes(ExPolicy&& policy)
+{
+    constexpr std::size_t expected_lanes = hpx::parallel::traits::
+        vector_pack_size_v<hpx::parallel::traits::vector_pack_type_t<int,
+            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes>>;
+
+    std::atomic<std::size_t> widest(0);
+    std::atomic<std::size_t> covered(0);
+
+    // chunks of a fixed size: with the default chunk size the parts get
+    // shorter than one pack on machines with many cores
+    hpx::execution::experimental::static_chunk_size const chunk(1000);
+
+    constexpr int size = 10007;
+    hpx::experimental::for_loop(
+        std::forward<ExPolicy>(policy).with(chunk), 0, size, [&](auto i) {
+            std::size_t const lanes = hpx::parallel::traits::size(i);
+            covered += lanes;
+            std::size_t current = widest.load();
+            while (lanes > current &&
+                !widest.compare_exchange_weak(current, lanes))
+            {
+            }
+        });
+
+    HPX_TEST_EQ(covered.load(), static_cast<std::size_t>(size));
+    HPX_TEST_EQ(widest.load(), expected_lanes);
+}
+
+// induction and reduction objects step once per call, so the loops with
+// them call the function with one index at a time
+template <typename ExPolicy>
+void test_for_loop_idx_induction(ExPolicy&& policy)
+{
+    constexpr int size = 10007;
+    std::vector<int> c(size, -1);
+    long long sum = 0;
+
+    hpx::experimental::for_loop(policy, 0, size,
+        hpx::experimental::induction(0), hpx::experimental::reduction_plus(sum),
+        [&c](int i, int ind, long long& s) {
+            c[i] = ind;
+            s += i;
+        });
+
+    for (int i = 0; i != size; ++i)
+    {
+        HPX_TEST_EQ(c[i], i);
+    }
+    HPX_TEST_EQ(sum, static_cast<long long>(size) * (size - 1) / 2);
+
+    // the function gets indices of the type of the bounds, also for types
+    // narrower than int
+    std::vector<int> d(1000, -1);
+    std::atomic<bool> other_type(false);
+    hpx::experimental::for_loop(std::forward<ExPolicy>(policy), short(0),
+        short(1000), hpx::experimental::induction(0),
+        [&d, &other_type](auto i, int ind) {
+            if constexpr (!std::is_same_v<decltype(i), short>)
+            {
+                other_type = true;
+            }
+            d[static_cast<std::size_t>(i)] = ind;
+        });
+    HPX_TEST(!other_type);
+    for (int i = 0; i != 1000; ++i)
+    {
+        HPX_TEST_EQ(d[static_cast<std::size_t>(i)], i);
+    }
+}
+
 void for_loop_test_idx()
 {
     using namespace hpx::execution;
@@ -84,6 +162,16 @@ void for_loop_test_idx()
 
     test_for_loop_idx_async(fixed_size_simd<4>(task));
     test_for_loop_idx_async(par_fixed_size_simd<4>(task));
+
+    test_for_loop_idx_lanes(simd);
+    test_for_loop_idx_lanes(par_simd);
+    test_for_loop_idx_lanes(fixed_size_simd<4>);
+    test_for_loop_idx_lanes(par_fixed_size_simd<4>);
+
+    test_for_loop_idx_induction(simd);
+    test_for_loop_idx_induction(par_simd);
+    test_for_loop_idx_induction(fixed_size_simd<4>);
+    test_for_loop_idx_induction(par_fixed_size_simd<4>);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

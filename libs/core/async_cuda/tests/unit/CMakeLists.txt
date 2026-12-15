@@ -4,7 +4,9 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests cuda_future cuda_multi_device_polling transform_stream)
+set(tests cuda_future cuda_multi_device_polling cuda_polling_auto
+          transform_stream
+)
 if(HPX_WITH_GPUBLAS)
   set(benchmarks ${benchmarks} cublas_matmul)
 endif()
@@ -12,6 +14,7 @@ endif()
 set(cublas_matmul_PARAMETERS THREADS_PER_LOCALITY 4)
 set(cuda_future_PARAMETERS THREADS_PER_LOCALITY 4)
 set(cuda_multi_device_polling_PARAMETERS THREADS_PER_LOCALITY 4)
+set(cuda_polling_auto_PARAMETERS THREADS_PER_LOCALITY 4)
 set(transform_stream_PARAMETERS THREADS_PER_LOCALITY 4)
 
 set(cuda_future_CUDA_SOURCE saxpy trivial_demo)

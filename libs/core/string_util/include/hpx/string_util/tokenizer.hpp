@@ -20,9 +20,11 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/string_util/token_iterator.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ranges>
 #include <string>
 #include <type_traits>
+#endif
 
 namespace hpx::string_util {
 

@@ -22,12 +22,14 @@ namespace hpx {
     /// \note   Complexity: Linear: at most min(N1, N2) applications of the
     ///                     predicate.
     ///
-    /// \tparam InIter1     The type of the begin source iterators used
+    /// \tparam InIter1     The type of the source iterators used (deduced).
+    ///                     This iterator type must meet the requirements of
+    ///                     an input iterator and either a forward iterator
+    ///                     or a sized sentinel for itself.
+    /// \tparam InIter2     The type of the destination iterators used
     ///                     (deduced). This iterator type must meet the
-    ///                     requirements of an input iterator.
-    /// \tparam InIter2     The type of the begin destination iterators used
-    ///                     (deduced). This iterator type must meet the
-    ///                     requirements of a input iterator.
+    ///                     requirements of an input iterator and either a
+    ///                     forward iterator or a sized sentinel for itself.
     /// \tparam Pred        The binary predicate that compares the elements.
     ///                     This defaults to \a hpx::parallel::detail::equal_to.
     ///
@@ -150,8 +152,10 @@ namespace hpx::parallel {
                 Sent1 last1, Iter2 first2, Sent2 last2, Pred&& pred,
                 Proj1&& proj1, Proj2&& proj2)
             {
-                auto distance1 = detail::distance(first1, last1);
-                auto distance2 = detail::distance(first2, last2);
+                // Explicit template arguments avoid selecting the distance overload
+                // from predicates.hpp, which returns std::size_t.
+                auto distance1 = detail::distance<Iter1, Sent1>(first1, last1);
+                auto distance2 = detail::distance<Iter2, Sent2>(first2, last2);
 
                 if (distance1 < distance2)
                     return false;
@@ -217,7 +221,13 @@ namespace hpx {
         // clang-format off
             requires (
                 hpx::traits::is_iterator_v<InIter1> &&
+                std::input_iterator<InIter1> &&
+                (std::forward_iterator<InIter1> ||
+                    std::sized_sentinel_for<InIter1, InIter1>) &&
                 hpx::traits::is_iterator_v<InIter2> &&
+                std::input_iterator<InIter2> &&
+                (std::forward_iterator<InIter2> ||
+                    std::sized_sentinel_for<InIter2, InIter2>) &&
                 hpx::is_invocable_v<Pred,
                     hpx::traits::iter_value_t<InIter1>,
                     hpx::traits::iter_value_t<InIter2>
@@ -227,12 +237,6 @@ namespace hpx {
         static bool invoke_default(InIter1 first1, InIter1 last1,
             InIter2 first2, InIter2 last2, Pred pred = Pred())
         {
-            static_assert(std::input_iterator<InIter1>,
-                "Required at least input iterator.");
-
-            static_assert(std::input_iterator<InIter2>,
-                "Required at least input iterator.");
-
             return hpx::parallel::detail::ends_with().call(hpx::execution::seq,
                 first1, last1, first2, last2, HPX_MOVE(pred), hpx::identity_v,
                 hpx::identity_v);
