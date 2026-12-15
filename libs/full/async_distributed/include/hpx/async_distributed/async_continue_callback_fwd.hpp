@@ -6,12 +6,15 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
 #include <hpx/async_distributed/async_continue_fwd.hpp>
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/futures.hpp>
 
 #ifndef HPX_MSVC
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 #endif
 
 namespace hpx {

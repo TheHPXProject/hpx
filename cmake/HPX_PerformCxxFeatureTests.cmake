@@ -14,21 +14,21 @@
 function(hpx_perform_cxx_feature_tests)
 
   set(atomics_additional_flags COMPILE_DEFINITIONS
-                               HPX_HAVE_CXX11_ATOMIC_FLAG_INIT
+                               HPX_HAVE_CXX11_ATOMIC_INIT_FLAG
   )
   if(HPX_WITH_CXX_STANDARD GREATER_EQUAL 20)
     # ATOMIC_FLAG_INIT is deprecated starting C++20. Here we check whether using
     # it will cause failures (-Werror,-Wdeprecated-pragma), so we can disable
     # its use in the test for C++11 atomics below.
     hpx_check_for_cxx11_atomic_init_flag(
-      DEFINITIONS HPX_HAVE_CXX11_ATOMIC_FLAG_INIT
+      DEFINITIONS HPX_HAVE_CXX11_ATOMIC_INIT_FLAG
     )
-    if(NOT HPX_WITH_CXX11_ATOMIC_FLAG_INIT)
+    if(NOT HPX_WITH_CXX11_ATOMIC_INIT_FLAG)
       set(atomics_additional_flags)
     endif()
   else()
     # for anything between C++11 and C++17, ATOMIC_FLAG_INIT should be used.
-    hpx_add_config_define(HPX_HAVE_CXX11_ATOMIC_FLAG_INIT)
+    hpx_add_config_define(HPX_HAVE_CXX11_ATOMIC_INIT_FLAG)
   endif()
 
   hpx_check_for_cxx11_std_atomic(
@@ -103,8 +103,22 @@ function(hpx_perform_cxx_feature_tests)
     hpx_check_for_cxx20_std_execution_policies(
       DEFINITIONS HPX_HAVE_CXX20_STD_EXECUTION_POLICES
     )
+
+    hpx_check_for_cxx20_atomic_ref(DEFINITIONS HPX_HAVE_CXX20_ATOMIC_REF)
     # hpx_check_for_cxx20_trivial_virtual_destructor was deleted
 
+  endif()
+
+  # hpx::atomic_ref is std::atomic_ref or, where the standard library has none,
+  # a class on the compiler's __atomic builtins
+  if(NOT HPX_WITH_CXX20_ATOMIC_REF)
+    hpx_check_for_cxx_atomic_builtins(DEFINITIONS HPX_HAVE_CXX_ATOMIC_BUILTINS)
+    if(NOT HPX_WITH_CXX_ATOMIC_BUILTINS)
+      hpx_error(
+        "HPX needs std::atomic_ref or the compiler's __atomic builtins, "
+        "neither is available"
+      )
+    endif()
   endif()
 
   if(HPX_WITH_CXX20_COROUTINES)

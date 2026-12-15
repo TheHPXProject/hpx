@@ -15,10 +15,11 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
 
-#include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
+#include <chrono>
 #include <exception>
 #include <functional>
 #include <map>
@@ -26,6 +27,7 @@
 #include <string>
 #include <tuple>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::device_conduits {
 

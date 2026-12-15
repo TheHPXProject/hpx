@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <new>
@@ -26,6 +27,7 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#endif
 
 namespace hpx::execution::experimental {
 

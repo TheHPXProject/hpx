@@ -25,3 +25,10 @@ configure_extra_options+=" -DHPX_WITH_DISTRIBUTED_RUNTIME=OFF"
 configure_extra_options+=" -DHPX_WITH_ASYNC_MPI=OFF"
 configure_extra_options+=" -DCMAKE_CUDA_ARCHITECTURES='80'"
 configure_extra_options+=" -DHPX_WITH_MAX_CPU_COUNT=256"
+
+# The debug build tests the default executor and chunking, the release build
+# the parallel_executor and the chunking without task sizes
+if [[ "${build_type}" != "Debug" ]]; then
+    configure_extra_options+=" -DHPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=OFF"
+    configure_extra_options+=" -DHPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=OFF"
+fi

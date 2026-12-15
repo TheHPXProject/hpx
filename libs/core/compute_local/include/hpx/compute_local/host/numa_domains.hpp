@@ -11,7 +11,9 @@
 #include <hpx/config.hpp>
 #include <hpx/compute_local/host/target.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <vector>
+#endif
 
 namespace hpx::compute::host {
 

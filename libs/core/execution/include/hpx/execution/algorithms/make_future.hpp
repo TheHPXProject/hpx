@@ -20,11 +20,15 @@
 #include <hpx/modules/memory.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <system_error>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::execution::experimental {
 

@@ -1121,6 +1121,15 @@ The entries of this section replace the defaults of the executor parameters
 :ref:`hpx_tune_memory`). They are empty by default, which stands for the
 defaults compiled into |hpx|.
 
+Their numbers are read like all numbers of the configuration, with the
+conversions of the C library, which follow the locale set for numbers
+(``LC_NUMERIC``), the C locale unless the application sets another. A
+fraction is written with a decimal point, as in the C locale (``2.5``). An
+application that sets a locale whose decimal separator is not a point (for
+instance with ``std::setlocale``) before |hpx| reads its configuration has
+the entries with a fraction ignored, as values that are not numbers; it
+should set that locale only after |hpx| has started.
+
 .. code-block:: ini
 
    [hpx.task_size_chunk_size]
@@ -1148,7 +1157,9 @@ defaults compiled into |hpx|.
      * Description
    * * ``hpx.task_size_chunk_size.min_chunk_time_us``
      * The value of this property defines the minimal run time of a chunk, in
-       microseconds, up to ``1000000`` (one second). The default is ``2.5``.
+       microseconds, up to ``1000000`` (one second). The default is ``2.5``,
+       and ``1`` for the suspending fork-join executors (see
+       ``hpx.task_size_chunk_size.<executor>.core_cost_ns`` below).
    * * ``hpx.task_size_chunk_size.chunks_per_core``
      * The value of this property defines the number of chunks each core gets
        for load balancing, from ``1`` up to ``1024``. The default is ``8``.
@@ -1210,12 +1221,18 @@ defaults compiled into |hpx|.
        on as many cores as the square root of its run time on one core over
        this cost (up to all of them); the minimal run time of a chunk then
        only limits the size of the chunks. Empty by default: a loop gets a
-       core for each ``chunks_per_core`` chunks of the minimal run time.
+       core for each ``chunks_per_core`` chunks of the minimal run time,
+       except on ``parallel_executor``, which uses ``710``, and on the
+       suspending fork-join executors, which use ``230`` (see
+       ``hpx.task_size_chunk_size.<executor>.core_cost_ns`` below).
    * * ``hpx.task_size_chunk_size.start_cost_ns``
      * The value of this property defines what starting the cores of a loop
        costs it (waking the workers, starting the parallel region), in
        nanoseconds, up to ``1000000``. A loop whose run time on one core is
-       shorter runs on the calling thread. Empty by default: no such limit.
+       shorter runs on the calling thread. Empty by default: no such limit,
+       except on ``parallel_executor``, which uses ``12000``, and on the
+       suspending fork-join executors, which use ``3000`` (see
+       ``hpx.task_size_chunk_size.<executor>.core_cost_ns`` below).
    * * ``hpx.task_size_chunk_size.continuation_cost_ns``
      * The value of this property defines what a task that waits for another
        one costs beyond its work, in nanoseconds, up to ``1000000``: the time
@@ -1258,7 +1275,21 @@ defaults compiled into |hpx|.
        ``hpx.task_size_chunk_size.continuation_cost_ns``. They depend on the
        executor, the number of its worker threads and the operating system;
        ``hpx_tune`` measures them (see :ref:`hpx_tune_chunk`). Not set by
-       default.
+       default. Without any entry of ``parallel`` or ``suspending_fork_join``
+       for the minimal run time of a chunk, the cost of a core or the cost
+       of starting the cores, these executors use defaults of their own,
+       measured on Linux, each in place of the general property only while
+       that is not set (the general core and start costs count as not set
+       when they are empty or ``0``; an explicit minimal run time of ``0``
+       counts as set): ``parallel_executor`` a core cost of ``710`` and a
+       start cost of ``12000`` nanoseconds, the suspending fork-join
+       executors a minimal run time of ``1`` microsecond, a core cost of
+       ``230`` and a start cost of ``3000`` nanoseconds. The worker threads
+       of the suspending fork-join executors wait for the next loop, so
+       starting them costs less than starting the tasks of
+       ``parallel_executor``. With one of these entries
+       (as ``hpx_tune`` writes them), the general properties and their
+       defaults apply to the values it doesn't set.
    * * ``hpx.task_size_chunk_size.<executor>.<pool size>.core_cost_ns``,
        ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``,
        ``hpx.task_size_chunk_size.<executor>.<pool size>.continuation_cost_ns``
@@ -1284,6 +1315,21 @@ defaults compiled into |hpx|.
        are all of one kind, no ``<composition>`` is written: such values
        are given as the entries for ``<pool size>``, and entries for a
        ``<composition>`` are ignored there. Not set by default.
+   * * ``hpx.task_size_chunk_size.<executor>.cores_by_work_us``,
+       ``hpx.task_size_chunk_size.<executor>.<pool size>.cores_by_work_us``,
+       ``hpx.task_size_chunk_size.<executor>.<composition>.cores_by_work_us``
+     * The value of these properties is a table of the number of cores a
+       loop gets on one executor by its work, the run time of the loop on
+       one core: ``<work in us>:<cores>`` breakpoints separated by commas,
+       in strictly increasing work, taken in whole picoseconds. A loop gets
+       the cores of the last breakpoint at or below its work, one core below
+       the first, at most as many as the executor has. For instance, ``2:2,8:4,32:16`` runs a
+       loop of less than 2 us on one core, one of 2 to 8 us on two cores,
+       one of 8 to 32 us on four and longer ones on 16. The table replaces
+       the number of cores computed from the costs above; it is looked up
+       like them, for the executor's composition, else its number of worker
+       threads, else for all numbers. A value that is not such a table is
+       ignored. Not set by default.
 
 The ``hpx.components`` configuration section
 ............................................

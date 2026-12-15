@@ -17,6 +17,7 @@
 #include <hpx/executors/parallel_scheduler_backend.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <new>
@@ -25,6 +26,7 @@
 #include <type_traits>
 #include <typeinfo>
 #include <utility>
+#endif
 
 namespace hpx::execution::experimental {
 

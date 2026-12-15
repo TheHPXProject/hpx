@@ -19,10 +19,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
 #include <map>
 #include <memory>
 #include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

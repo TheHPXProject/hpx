@@ -53,24 +53,24 @@ namespace hpx::serialization {
         template <typename T, typename... Ts>
         struct std_variant_impl<T, Ts...>
         {
-            template <typename V>
+            template <std::size_t I = 0, typename V>
             static void load(input_archive& ar, std::size_t which, V& v)
             {
                 if (which == 0)
                 {
                     T value;
                     ar >> value;
-                    v.template emplace<T>(HPX_MOVE(value));
+                    v.template emplace<I>(HPX_MOVE(value));
                     return;
                 }
-                std_variant_impl<Ts...>::load(ar, which - 1, v);
+                std_variant_impl<Ts...>::template load<I + 1>(ar, which - 1, v);
             }
         };
 
         template <>
         struct std_variant_impl<>
         {
-            template <typename V>
+            template <std::size_t I, typename V>
             static constexpr void load(input_archive&, std::size_t, V&) noexcept
             {
             }

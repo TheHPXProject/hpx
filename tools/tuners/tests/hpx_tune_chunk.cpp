@@ -33,6 +33,7 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -41,6 +42,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -244,16 +246,29 @@ namespace {
             static_cast<std::size_t>(value.count()) * chunks_per_core;
         std::size_t const available = ex::processing_units_count(exec);
 
-        // one core short of two cores' work stays on one, two cores' work
-        // takes two
-        HPX_TEST_EQ_MSG(
-            tscs.processing_units_count(exec, iteration, 2 * per_core - 1),
+        // the loops every rule of task_size_chunk_size agrees on (the rule
+        // itself is checked by task_size_chunk_size_configuration): a loop of
+        // one iteration stays on one core, and one of four times the work
+        // all cores need to break even, by any of the costs, takes them all
+        HPX_TEST_EQ_MSG(tscs.processing_units_count(exec, iteration, 1),
             std::size_t(1), executor.c_str());
-        if (available >= 2)
+        auto const costs = ex::get_chunking_costs(exec);
+        auto const core = static_cast<std::size_t>(costs.core_cost.count());
+        auto const start = static_cast<std::size_t>(costs.start_cost.count());
+        // (in double, as it wraps in std::size_t on 32-bit builds for large
+        // costs; a bound std::size_t can't hold isn't checked)
+        auto const d = [](std::size_t const v) {
+            return static_cast<double>(v);
+        };
+        double const huge = 4.0 *
+            (std::max) ({d(available) * d(available) * d(core),
+                d(available) * d(start), d(available) * d(per_core),
+                1000000.0});
+        if (huge < d((std::numeric_limits<std::size_t>::max)()))
         {
-            HPX_TEST_EQ_MSG(
-                tscs.processing_units_count(exec, iteration, 2 * per_core),
-                std::size_t(2), executor.c_str());
+            HPX_TEST_EQ_MSG(tscs.processing_units_count(exec, iteration,
+                                static_cast<std::size_t>(huge)),
+                available, executor.c_str());
         }
 
         // on two cores, a loop of one core's work has chunks of the value

@@ -14,7 +14,9 @@
 #include <hpx/modules/threading_base.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 namespace hpx::detail {
 

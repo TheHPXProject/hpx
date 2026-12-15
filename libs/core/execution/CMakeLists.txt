@@ -25,6 +25,7 @@ set(execution_headers
     hpx/execution/algorithms/when_all.hpp
     hpx/execution/algorithms/when_all_vector.hpp
     hpx/execution/detail/async_launch_policy_dispatch.hpp
+    hpx/execution/detail/chunking_costs_cache.hpp
     hpx/execution/detail/execution_parameter_callbacks.hpp
     hpx/execution/detail/future_exec.hpp
     hpx/execution/detail/post_policy_dispatch.hpp
@@ -56,33 +57,39 @@ set(execution_headers
     hpx/execution/executors/task_size_chunk_size.hpp
     hpx/execution/traits/detail/eve/vector_pack_alignment_size.hpp
     hpx/execution/traits/detail/eve/vector_pack_all_any_none.hpp
+    hpx/execution/traits/detail/eve/vector_pack_compress.hpp
     hpx/execution/traits/detail/eve/vector_pack_conditionals.hpp
     hpx/execution/traits/detail/eve/vector_pack_count_bits.hpp
     hpx/execution/traits/detail/eve/vector_pack_find.hpp
     hpx/execution/traits/detail/eve/vector_pack_get_set.hpp
     hpx/execution/traits/detail/eve/vector_pack_load_store.hpp
+    hpx/execution/traits/detail/eve/vector_pack_mask_bits.hpp
     hpx/execution/traits/detail/eve/vector_pack_permute.hpp
     hpx/execution/traits/detail/eve/vector_pack_reduce.hpp
     hpx/execution/traits/detail/eve/vector_pack_simd.hpp
     hpx/execution/traits/detail/eve/vector_pack_type.hpp
     hpx/execution/traits/detail/simd/vector_pack_alignment_size.hpp
     hpx/execution/traits/detail/simd/vector_pack_all_any_none.hpp
+    hpx/execution/traits/detail/simd/vector_pack_compress.hpp
     hpx/execution/traits/detail/simd/vector_pack_conditionals.hpp
     hpx/execution/traits/detail/simd/vector_pack_count_bits.hpp
     hpx/execution/traits/detail/simd/vector_pack_find.hpp
     hpx/execution/traits/detail/simd/vector_pack_get_set.hpp
     hpx/execution/traits/detail/simd/vector_pack_load_store.hpp
+    hpx/execution/traits/detail/simd/vector_pack_mask_bits.hpp
     hpx/execution/traits/detail/simd/vector_pack_permute.hpp
     hpx/execution/traits/detail/simd/vector_pack_reduce.hpp
     hpx/execution/traits/detail/simd/vector_pack_simd.hpp
     hpx/execution/traits/detail/simd/vector_pack_type.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_alignment_size.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_all_any_none.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_compress.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_conditionals.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_count_bits.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_find.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_get_set.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_load_store.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_mask_bits.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_permute.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_reduce.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_simd.hpp
@@ -93,11 +100,13 @@ set(execution_headers
     hpx/execution/traits/policy_traits.hpp
     hpx/execution/traits/vector_pack_alignment_size.hpp
     hpx/execution/traits/vector_pack_all_any_none.hpp
+    hpx/execution/traits/vector_pack_compress.hpp
     hpx/execution/traits/vector_pack_conditionals.hpp
     hpx/execution/traits/vector_pack_count_bits.hpp
     hpx/execution/traits/vector_pack_find.hpp
     hpx/execution/traits/vector_pack_get_set.hpp
     hpx/execution/traits/vector_pack_load_store.hpp
+    hpx/execution/traits/vector_pack_mask_bits.hpp
     hpx/execution/traits/vector_pack_permute.hpp
     hpx/execution/traits/vector_pack_reduce.hpp
     hpx/execution/traits/vector_pack_type.hpp
@@ -169,6 +178,7 @@ add_hpx_module(
     "hpx/execution/algorithms/detail/single_result.hpp"
     "hpx/execution/algorithms/detail/sync_wait_domain.hpp"
     "hpx/execution/detail/async_launch_policy_dispatch.hpp"
+    "hpx/execution/detail/chunking_costs_cache.hpp"
     "hpx/execution/detail/execution_parameter_callbacks.hpp"
     "hpx/execution/detail/future_exec.hpp"
     "hpx/execution/detail/post_policy_dispatch.hpp"
@@ -186,6 +196,7 @@ add_hpx_module(
     hpx_datastructures
     hpx_errors
     hpx_execution_base
+    hpx_format
     hpx_functional
     hpx_futures
     hpx_iterator_support

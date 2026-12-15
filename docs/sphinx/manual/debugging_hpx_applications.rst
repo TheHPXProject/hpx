@@ -168,6 +168,19 @@ appending ``-fsanitize=address -fno-omit-frame-pointer`` to ``CMAKE_CXX_FLAGS``
 and ``-fsanitize=address`` to ``CMAKE_EXE_LINKER_FLAGS``. Replace ``address``
 with the sanitizer that you want to use.
 
+|hpx| threads run on their own stacks, and a worker thread switches between
+them. For ThreadSanitizer (``-fsanitize=thread``), |hpx| tells the sanitizer
+about each switch: every |hpx| thread runs on its own ThreadSanitizer fiber, and
+a recycled thread gets a new one. Races are then reported with the stacks of
+the |hpx| threads involved, also when a suspended thread resumes on another
+worker thread. Use ``-fsanitize=thread`` for the linker flags as well, including
+``CMAKE_SHARED_LINKER_FLAGS``, and ``HPX_WITH_MALLOC=system``. A switch between
+fibers adds a happens-before edge, so ThreadSanitizer does not see a race
+between two |hpx| threads that only run one after the other on the same
+worker thread. Some synchronization in the |hpx| scheduler (its lock-free queues
+and fences) is not visible to ThreadSanitizer yet, so programs that start the
+|hpx| runtime still get reports from |hpx| itself.
+
 .. _debugging_core:
 
 Debugging applications using core files

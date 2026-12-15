@@ -23,12 +23,14 @@
 #include <hpx/compute/detail/target_distribution_policy.hpp>
 #include <hpx/compute/host/distributed_target.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <map>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::compute::host {
 

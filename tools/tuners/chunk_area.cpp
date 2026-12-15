@@ -10,6 +10,7 @@
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/init_runtime_local.hpp>
 #include <hpx/modules/program_options.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/tuning.hpp>
 
 #include "area.hpp"
@@ -18,12 +19,12 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <optional>
 #include <sstream>
@@ -75,40 +76,50 @@ namespace hpx_tune {
             return desc;
         }
 
-        // The cores task_size_chunk_size gives a loop of work nanoseconds on
-        // one core with an executor's costs: one if the loop is shorter than
-        // starting the cores costs; with a cost per core, the square root of
-        // the work over that cost (the cores that make the loop shortest);
-        // else the cores that get chunks_per_core chunks of the minimal chunk
-        // time each, for the probe of verify_executor two (one if the
-        // minimal chunk time is zero). At least one, at most the available
-        // ones.
-        std::size_t expected_cores(
-            hpx::execution::experimental::chunking_costs const& costs,
-            std::size_t const work, std::size_t const available)
+        // The loops whose cores every rule of task_size_chunk_size agrees
+        // on, in nanoseconds of work on one core: one core for a loop that
+        // takes no longer than an iteration, or than half of starting the
+        // cores; every available core for a loop that takes four times as
+        // long as all of them would need, by any of the costs, to break even
+        // (the cost of a core over the square of the cores, the start, and
+        // chunks_per_core chunks of the minimal chunk time on each core).
+        // The check then holds for whichever rule the runtime has, and
+        // doesn't copy one.
+        struct core_probe
         {
-            // in picoseconds and in double, as the runtime computes it
-            double const work_ps = static_cast<double>(work) * 1000.0;
-            double const core_ps =
-                static_cast<double>(costs.core_cost.count()) * 1000.0;
-            double const start_ps =
-                static_cast<double>(costs.start_cost.count()) * 1000.0;
+            std::size_t work = 0;
+            std::size_t cores = 0;
+        };
+
+        std::vector<core_probe> core_probes(
+            hpx::execution::experimental::chunking_costs const& costs,
+            std::size_t const per_core, std::size_t const available)
+        {
             std::size_t const max_cores =
                 (std::max) (available, std::size_t(1));
+            auto const ns = [](auto const d) {
+                return static_cast<std::size_t>(
+                    (std::max) (d.count(), decltype(d.count())(0)));
+            };
+            std::size_t const core = ns(costs.core_cost);
+            std::size_t const start = ns(costs.start_cost);
 
-            if (start_ps > 0.0 && work_ps < start_ps)
-            {
-                return 1;
-            }
-            if (core_ps > 0.0)
-            {
-                double const cores = std::sqrt(work_ps / core_ps);
-                return cores >= static_cast<double>(max_cores) ?
-                    max_cores :
-                    (std::max) (static_cast<std::size_t>(cores),
-                        std::size_t(1));
-            }
-            return work == 0 ? 1 : (std::min) (std::size_t(2), max_cores);
+            std::vector<core_probe> probes{{1, 1}};
+            if (start >= 4)
+                probes.push_back({start / 2, 1});
+            // the bound in double, as it wraps in std::size_t on 32-bit
+            // builds for large costs; a bound std::size_t can't hold has no
+            // probe
+            auto const d = [](std::size_t const v) {
+                return static_cast<double>(v);
+            };
+            double const huge = 4.0 *
+                (std::max) ({d(max_cores) * d(max_cores) * d(core),
+                    d(max_cores) * d(start), d(max_cores) * d(per_core),
+                    1000000.0});
+            if (huge < d((std::numeric_limits<std::size_t>::max)()))
+                probes.push_back({static_cast<std::size_t>(huge), max_cores});
+            return probes;
         }
 
         // A child's line for hpx_tune --check: an executor's minimal chunk
@@ -123,19 +134,25 @@ namespace hpx_tune {
             auto const costs = ex::get_chunking_costs(exec);
             auto const value = costs.min_chunk_time;
 
-            // a nano body (1 ns per iteration): two cores' work takes the
-            // cores the executor's costs give it, a core's work has chunks of
-            // the value on two cores
+            // a nano body (1 ns per iteration): the loops every rule agrees
+            // on take the cores it agrees on, a core's work has chunks of the
+            // value on two cores
             ex::task_size_chunk_size const tscs;
             auto const iteration = std::chrono::nanoseconds(1);
             std::size_t const per_core =
                 static_cast<std::size_t>(value.count()) *
                 ex::detail::get_task_size_chunk_size_defaults().chunks_per_core;
-            std::size_t const available =
-                ex::processing_units_count(exec, iteration, 2 * per_core);
-            bool const cores_follow =
-                tscs.processing_units_count(exec, iteration, 2 * per_core) ==
-                expected_cores(costs, 2 * per_core, available);
+            bool cores_follow = true;
+            // the child runs one pool, of every worker: every executor has
+            // them all (the count of the executor itself can come from its
+            // default parameters, which apply the rule)
+            for (core_probe const& p :
+                core_probes(costs, per_core, hpx::get_num_worker_threads()))
+            {
+                cores_follow = cores_follow &&
+                    tscs.processing_units_count(exec, iteration, p.work) ==
+                        p.cores;
+            }
             bool const chunks_follow =
                 tscs.get_chunk_size(exec, iteration, 2, per_core) ==
                 static_cast<std::size_t>(value.count());
@@ -521,6 +538,14 @@ namespace hpx_tune {
         if (runs == 0)
             throw std::invalid_argument("--chunk-runs: must be at least 1");
 
+        // The children measure with the values of the areas that feed the
+        // time of a loop, if they ran before this one (area::order), as an
+        // application started with the file would run; the costs are times
+        // of regions, but the table of cores by work and the check of the
+        // cores of loops depend on that time.
+        std::vector<std::string> const earlier =
+            earlier_settings(context, {"memory", "algorithms"});
+
         // The runs differ more than the samples of one run do (a child's
         // workers, the other processes on the machine), so each pool size
         // is timed by several children, one after the other, and the
@@ -536,9 +561,21 @@ namespace hpx_tune {
                 args.push_back("--chunk-regions=" + std::to_string(regions));
                 args.push_back("--chunk-chains=" + std::to_string(chains));
                 args.push_back("--repeats=" + std::to_string(repeats));
+                args.insert(args.end(), earlier.begin(), earlier.end());
                 for (std::size_t run = 0; run != runs; ++run)
                 {
-                    for (std::string const& line : run_child("chunk", args))
+                    std::vector<std::string> const lines =
+                        run_child("chunk", args);
+                    if (std::vector<std::string> const missing =
+                            missing_earlier_settings(earlier, lines);
+                        !missing.empty())
+                    {
+                        throw std::runtime_error(
+                            "a child of the chunk area doesn't run with the "
+                            "value of " +
+                            missing.front());
+                    }
+                    for (std::string const& line : lines)
                     {
                         if (auto const time = tuning::from_line(line))
                         {
@@ -590,6 +627,12 @@ namespace hpx_tune {
 
         std::vector<std::string> comments;
         comments.push_back("chunk: " + applies_note());
+        if (!earlier.empty())
+        {
+            comments.push_back("chunk: measured with the " +
+                std::to_string(earlier.size()) +
+                " values of the memory and algorithms areas above");
+        }
         for (tuning::chunk_cost const& c : costs)
         {
             comments.push_back("chunk: " + c.executor + " on " +
@@ -650,6 +693,11 @@ namespace hpx_tune {
             }
         }
         std::cout << "chunk: " << applies_note() << "\n";
+        if (verbose)
+        {
+            for (std::string const& setting : earlier)
+                std::cout << "chunk: measured with " << setting << "\n";
+        }
 
         std::string json = report(pool_sizes, regions, runs, *rule, default_us,
             chunks_per_core, measured, run_of, times, costs, measured_chains,
@@ -665,7 +713,7 @@ namespace hpx_tune {
         params.desc_cmdline = desc;
 
         return hpx::local::init(
-            [](po::variables_map& vm) {
+            [argc, argv](po::variables_map& vm) {
                 if (vm.count("chunk-verify"))
                 {
                     namespace ex = hpx::execution::experimental;
@@ -693,6 +741,7 @@ namespace hpx_tune {
                 options.repeats = vm["repeats"].as<std::size_t>();
 
                 std::string const prefix = child_line_prefix("chunk");
+                print_earlier_settings(argc, argv, prefix);
                 for (tuning::region_time const& t :
                     tuning::measure_region_times(options))
                 {

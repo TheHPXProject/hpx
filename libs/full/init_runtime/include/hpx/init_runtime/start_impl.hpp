@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/modules/debugging.hpp>
 #include <hpx/modules/functional.hpp>
@@ -21,14 +22,19 @@
 #include <hpx/init_runtime/detail/run_or_start.hpp>
 
 #include <cstddef>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 #if defined(__FreeBSD__)
 extern char** environ;    // available in executables only
 #endif
 
 #if defined(HPX_WINDOWS) && defined(HPX_HAVE_APEX)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 namespace apex {
 

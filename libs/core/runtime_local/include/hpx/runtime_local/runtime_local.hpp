@@ -23,10 +23,11 @@
 #include <hpx/runtime_local/state.hpp>
 #include <hpx/runtime_local/thread_mapper.hpp>
 
-#include <atomic>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
+#include <condition_variable>
 #include <exception>
 #include <list>
 #include <memory>
@@ -35,6 +36,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

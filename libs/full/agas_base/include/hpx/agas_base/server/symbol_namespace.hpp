@@ -19,12 +19,14 @@
 
 #include <hpx/agas_base/agas_fwd.hpp>
 
-#include <atomic>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <map>
 #include <memory>
 #include <string>
 #include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

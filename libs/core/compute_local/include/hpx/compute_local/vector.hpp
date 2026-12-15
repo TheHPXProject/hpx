@@ -19,6 +19,7 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <initializer_list>
 #include <iterator>
@@ -26,6 +27,7 @@
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::compute {
 

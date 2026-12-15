@@ -311,10 +311,8 @@ namespace hpx::parallel {
                 // an iteration has the size of the predicate called with an
                 // element
                 auto const size =
-                    // (a builtin comparison on builtin elements 3 times the
-                    // run time of the element it reads: the comparison
-                    // decides whether the element is moved)
-                    task_size_of_iteration_with<void, std::ratio<3>,
+                    // (see iteration_factors::remove)
+                    task_size_of_iteration_with<void, iteration_factors::remove,
                         task_size_argument_t<Iter, Proj>>(pred, first);
                 // Note: replacing the invoke() with HPX_INVOKE()
                 // below makes gcc generate errors

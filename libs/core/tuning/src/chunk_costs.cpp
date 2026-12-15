@@ -515,6 +515,47 @@ namespace hpx::tuning {
             by_section[name] = HPX_MOVE(settings);
         }
 
+        // An executor whose kind has defaults of its own (the
+        // parallel_executor and the suspending fork-join executors) loses
+        // them with any value of its own, as the minimal run time these
+        // sections give it: where its costs weren't measured (no pool size
+        // larger than two) or no cost of a core was found, its section for
+        // all pool sizes gets those defaults instead of falling back to the
+        // global ones, which don't suit it.
+        std::string const prefix = "hpx.task_size_chunk_size.";
+        for (ini_section const& s : sections)
+        {
+            if (s.name.compare(0, prefix.size(), prefix) != 0)
+                continue;
+            std::string const executor = s.name.substr(prefix.size());
+            if (executor.find('.') != std::string::npos)
+                continue;
+
+            auto const defaults = hpx::execution::experimental::detail::
+                get_kind_default_chunking_costs(executor);
+            std::vector<tuned_setting>& settings = by_section[s.name];
+            auto const add = [&](char const* const key,
+                                 std::chrono::nanoseconds const value) {
+                std::string const full_key = s.name + "." + key;
+                if (value.count() == 0 ||
+                    std::any_of(settings.begin(), settings.end(),
+                        [&](tuned_setting const& t) {
+                            return t.key == full_key;
+                        }))
+                {
+                    return;
+                }
+                settings.push_back(
+                    tuned_setting{full_key, std::to_string(value.count()),
+                        "the default of " + executor +
+                            " in HPX, not measured; the minimal run time "
+                            "written for it turns that default off",
+                        false});
+            };
+            add("start_cost_ns", defaults.start_cost);
+            add("core_cost_ns", defaults.core_cost);
+        }
+
         for (ini_section& s : sections)
         {
             auto const it = by_section.find(s.name);

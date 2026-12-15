@@ -25,13 +25,14 @@
 #include <hpx/modules/coroutines.hpp>
 #endif
 
+#include <cstddef>
+#include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <cstddef>
-#include <cstdint>
 #include <exception>
 #include <iosfwd>
 #include <limits>
@@ -39,6 +40,7 @@
 #include <mutex>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

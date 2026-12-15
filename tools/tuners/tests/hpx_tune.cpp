@@ -20,6 +20,7 @@
 // HPX_TUNE_EXECUTABLE and HPX_TUNE_TEST_DIRECTORY are set by CMake.
 
 #include <hpx/init.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
@@ -62,13 +63,14 @@ namespace {
     // run hpx_tune with the given arguments, return its exit code
     int run_tool(std::string const& arguments)
     {
-        std::string command = in_quotes(HPX_TUNE_EXECUTABLE) + ' ' + arguments;
+        std::string command = hpx::util::format(
+            "{} {}", in_quotes(HPX_TUNE_EXECUTABLE), arguments);
 #if defined(_WIN32)
         // cmd.exe drops the first and the last quote of a command that
         // starts with one
         command = in_quotes(command);
 #endif
-        std::cout << "running: " << command << std::endl;
+        hpx::util::format_to(std::cout, "running: {}\n", command) << std::flush;
         return std::system(command.c_str());
     }
 
@@ -93,7 +95,8 @@ namespace {
     // number
     double backoff_time(std::string const& section, char const* key)
     {
-        std::string const value = entry(section + "." + key);
+        std::string const value =
+            entry(hpx::util::format("{}.{}", section, key));
         if (value.empty())
             return -1.0;
         try
@@ -112,10 +115,12 @@ namespace {
     {
         double const spin = backoff_time(section, "min_idle_backoff_time");
         double const longest = backoff_time(section, "max_idle_backoff_time");
-        HPX_TEST_MSG(spin > 0.0, (section + ": min_idle_backoff_time").c_str());
+        HPX_TEST_MSG(spin > 0.0,
+            hpx::util::format("{}: min_idle_backoff_time", section));
+        HPX_TEST_MSG(longest > 0.0,
+            hpx::util::format("{}: max_idle_backoff_time", section));
         HPX_TEST_MSG(
-            longest > 0.0, (section + ": max_idle_backoff_time").c_str());
-        HPX_TEST_MSG(spin <= longest, (section + ": spin > longest").c_str());
+            spin <= longest, hpx::util::format("{}: spin > longest", section));
     }
 
     void check_fingerprint()
@@ -144,8 +149,10 @@ namespace {
             hpx::tuning::describe_machine(hpx::threads::get_topology());
         for (std::size_t const size : machine.pool_sizes)
         {
-            HPX_TEST_EQ(entry("hpx.idle_tuning.local-priority-fifo.none." +
-                            std::to_string(size) + ".min_idle_backoff_time"),
+            HPX_TEST_EQ(entry(hpx::util::format(
+                            "hpx.idle_tuning.local-priority-fifo.none.{}."
+                            "min_idle_backoff_time",
+                            size)),
                 std::string());
         }
     }
@@ -291,7 +298,8 @@ void test_run_program()
         try
         {
             found = hpx_tune::run_program(
-                {"cmd", "/c", "echo", hpx_tune::child_line_prefix("test") + "x"},
+                {"cmd", "/c", "echo",
+                    hpx_tune::child_line_prefix("test") + "x"},
                 "test");
         }
         catch (std::runtime_error const&)
@@ -322,8 +330,8 @@ void test_run_program()
                                      std::string const& which) {
             {
                 std::ofstream out(file);
-                out << "#!/bin/sh\necho " << hpx_tune::child_line_prefix("test")
-                    << which << "\n";
+                hpx::util::format_to(out, "#!/bin/sh\necho {}{}\n",
+                    hpx_tune::child_line_prefix("test"), which);
             }
             std::filesystem::permissions(file,
                 std::filesystem::perms::owner_all |
@@ -378,8 +386,8 @@ int main(int argc, char* argv[])
     // whole-domain pool sizes (the parcel area, which starts localities of
     // its own, has a test of its own)
     HPX_TEST_EQ(
-        run_tool("--idle --repeats 3 --output " + in_quotes(default_file) +
-            " --report " + in_quotes(report_file)),
+        run_tool(hpx::util::format("--idle --repeats 3 --output {} --report {}",
+            in_quotes(default_file), in_quotes(report_file))),
         0);
     std::string const text = read_file(default_file);
     HPX_TEST_EQ(text.find("# Copyright (c) "), std::string::size_type(0));
@@ -417,8 +425,8 @@ int main(int argc, char* argv[])
     // --check: the first file holds (the idle area's check, its cases are
     // tests.unit.tools.tuners.hpx_tune_idle_end_to_end), its report has the
     // check's form; a file that doesn't exist and --check with --output fail
-    HPX_TEST_EQ(run_tool("--idle --check " + in_quotes(default_file) +
-                    " --report " + in_quotes(check_report_file)),
+    HPX_TEST_EQ(run_tool(hpx::util::format("--idle --check {} --report {}",
+                    in_quotes(default_file), in_quotes(check_report_file))),
         0);
     {
         std::string const json = read_file(check_report_file);
@@ -429,25 +437,26 @@ int main(int argc, char* argv[])
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
         }
         // the version the tool writes
-        HPX_TEST(json.find(R"("file_version": ")" +
-                     std::to_string(hpx::tuning::file_version) + "\"") !=
-            std::string::npos);
+        HPX_TEST(json.find(hpx::util::format(R"("file_version": "{}")",
+                     hpx::tuning::file_version)) != std::string::npos);
     }
     // a file written by hand, without a fingerprint and of a version newer
     // than this HPX knows, holds as well (the runtime only warns about the
     // version, and so does the check)
     {
         std::ofstream out(hand_written_file);
-        out << "[hpx.tuning]\nfile_version = " << hpx::tuning::file_version + 1
-            << "\n\n[hpx]\nmax_idle_backoff_time = 1000\n";
+        hpx::util::format_to(out,
+            "[hpx.tuning]\nfile_version = {}\n\n[hpx]\n"
+            "max_idle_backoff_time = 1000\n",
+            hpx::tuning::file_version + 1);
     }
     HPX_TEST_EQ(run_tool("--idle --check " + in_quotes(hand_written_file)), 0);
     HPX_TEST_NEQ(run_tool("--check " +
                      in_quotes(std::string(HPX_TUNE_TEST_DIRECTORY) +
                          "/no_such_file.ini")),
         0);
-    HPX_TEST_NEQ(run_tool("--check " + in_quotes(default_file) + " --output " +
-                     in_quotes(explicit_file)),
+    HPX_TEST_NEQ(run_tool(hpx::util::format("--check {} --output {}",
+                     in_quotes(default_file), in_quotes(explicit_file))),
         0);
 
     test_run_program();

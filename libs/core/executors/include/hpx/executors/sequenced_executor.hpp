@@ -26,11 +26,13 @@
 #include <hpx/modules/topology.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::execution {
 
@@ -162,7 +164,8 @@ namespace hpx::execution {
                 desc, HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...);
         }
 
-        // NonBlockingOneWayExecutor (adapted) interface
+        // NonBlockingOneWayExecutor (adapted) interface: f runs on the
+        // calling thread, so post() returns only after f has finished
         template <typename F, typename... Ts>
         void post(F&& f, Ts&&... ts) const
         {

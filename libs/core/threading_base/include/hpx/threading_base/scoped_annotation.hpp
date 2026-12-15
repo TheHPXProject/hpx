@@ -19,8 +19,10 @@
 #include <hpx/threading_base/thread_helpers.hpp>
 #endif
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <type_traits>
+#endif
 
 namespace hpx {
 
@@ -123,6 +125,22 @@ namespace hpx {
             {
                 threads::get_thread_id_data(self->get_thread_id())
                     ->set_description(desc_);
+
+                // the timer gets its name back as well: a thread that lives
+                // on (a fork-join executor's worker) would otherwise report
+                // the code after this scope under this scope's name. A
+                // description by address has no name to give back.
+                if (char const* name =
+                        threads::detail::get_description_or(desc_, nullptr);
+                    name != nullptr)
+                {
+                    if (auto timer_data = threads::get_self_timer_data();
+                        timer_data.valid())
+                    {
+                        hpx::tracing::update_task_timer(timer_data, name);
+                        threads::set_self_timer_data(HPX_MOVE(timer_data));
+                    }
+                }
             }
         }
 

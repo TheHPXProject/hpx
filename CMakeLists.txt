@@ -1025,8 +1025,8 @@ endif()
 hpx_option(
   HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS
   BOOL
-  "Chunk parallel loops based on the task size of the loop body by default, deriving default_parameters from task_size_chunk_size (default: OFF)"
-  OFF
+  "Chunk parallel loops based on the task size of the loop body by default, deriving default_parameters from task_size_chunk_size (default: ON)"
+  ON
   CATEGORY "Thread Manager"
   ADVANCED
 )
@@ -1038,8 +1038,8 @@ endif()
 hpx_option(
   HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT
   BOOL
-  "Use a shared_suspending_fork_join_executor as the executor of the parallel execution policies par and par_unseq (default: OFF)"
-  OFF
+  "Use a shared_suspending_fork_join_executor as the executor of the parallel execution policies par and par_unseq (default: ON)"
+  ON
   CATEGORY "Thread Manager"
   ADVANCED
 )

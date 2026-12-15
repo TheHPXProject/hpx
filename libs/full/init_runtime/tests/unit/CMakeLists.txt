@@ -27,8 +27,12 @@ if(HPX_WITH_SUPERVISION)
     )
 
     # cmake-format: off
+    # (TIMEOUT: longer than the test's own watchdog, which aborts a step
+    # that makes no progress for 300 s and the whole test after 400 s, and
+    # than CI's default of 180 s)
     set(force_disconnect_PARAMETERS
         RUN_SERIAL
+        TIMEOUT 420
         --launch=$<TARGET_FILE:force_disconnect_worker>
         # Force use of the TCP parcelport
         --hpx:ini=hpx.parcel.tcp.priority=1000

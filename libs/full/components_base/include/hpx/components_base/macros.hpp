@@ -10,7 +10,9 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // from hpx/component_base/component_commandline.hpp

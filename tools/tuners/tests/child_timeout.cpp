@@ -18,6 +18,7 @@
 // ending after the stop. A child that closes its output and goes on running is
 // stopped at its limit as well. The test doesn't start the runtime.
 
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/prefix.hpp>
 #include <hpx/modules/testing.hpp>
 
@@ -58,9 +59,9 @@ namespace {
 #if defined(_WIN32)
     std::string const long_command =
         "echo hpx_tune_timeout:started& "
-        "start /b cmd /c \"echo hpx_tune_timeout:ready& "
+        R"(start /b cmd /c "echo hpx_tune_timeout:ready& )"
         "ping -n 5 127.0.0.1 > nul & echo x> hpx_tune_child_timeout.marker & "
-        "ping -n 57 127.0.0.1 > nul\"& "
+        R"(ping -n 57 127.0.0.1 > nul"& )"
         "ping -n 61 127.0.0.1";
     std::string const short_command = "echo hpx_tune_timeout:done& exit 3";
 #else
@@ -121,8 +122,8 @@ int main(int argc, char* argv[])
             {hpx::util::get_executable_filename(), linger_option}, "timeout",
             {}, std::chrono::seconds(2));
         double const took = seconds_since(start);
-        std::cout << "a child without output was stopped after " << took
-                  << " s\n";
+        hpx::util::format_to(std::cout,
+            "a child without output was stopped after {:g} s\n", took);
         HPX_TEST(out.timed_out);
         HPX_TEST_EQ(out.exit_code, 124);
         HPX_TEST_LT(took, 15.0);
@@ -135,7 +136,7 @@ int main(int argc, char* argv[])
             long_command, "timeout", {}, std::chrono::seconds(2));
         double const took =
             std::chrono::duration<double>(clock::now() - start).count();
-        std::cout << "stopped after " << took << " s\n";
+        hpx::util::format_to(std::cout, "stopped after {:g} s\n", took);
 
         HPX_TEST(out.timed_out);
         HPX_TEST_EQ(out.exit_code, 124);
@@ -190,8 +191,8 @@ int main(int argc, char* argv[])
             thrown = true;
         }
         double const took = seconds_since(start);
-        std::cout << "a failed on_line ended the command after " << took
-                  << " s\n";
+        hpx::util::format_to(std::cout,
+            "a failed on_line ended the command after {:g} s\n", took);
         HPX_TEST(thrown);
         HPX_TEST_LT(took, 10.0);
     }
@@ -212,8 +213,8 @@ int main(int argc, char* argv[])
             "done' < /dev/null 2> /dev/null & sleep 60",
             "timeout", {}, std::chrono::seconds(2));
         double const took = seconds_since(start);
-        std::cout << "the output of an escaped writer was taken after " << took
-                  << " s\n";
+        hpx::util::format_to(std::cout,
+            "the output of an escaped writer was taken after {:g} s\n", took);
         HPX_TEST(out.timed_out);
         // the collection was cut off
         HPX_TEST(!out.output_complete);
