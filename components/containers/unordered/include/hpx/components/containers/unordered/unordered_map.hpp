@@ -396,10 +396,6 @@ namespace hpx {
 
         void init(std::vector<bulk_locality_result> const& ids)
         {
-            std::uint32_t this_locality = get_locality_id();
-            std::vector<future<void>> ptrs;
-
-            std::size_t l = 0;
             for (bulk_locality_result const& r : ids)
             {
                 using naming::get_locality_id_from_id;
@@ -408,13 +404,21 @@ namespace hpx {
                 for (hpx::id_type const& id : r.second)
                 {
                     partitions_.push_back(partition_data(id, locality));
-                    if (locality == this_locality)
-                    {
-                        ptrs.push_back(
-                            get_ptr<partition_unordered_map_server>(id).then(
-                                get_ptr_helper{l, partitions_}));
-                    }
-                    ++l;
+                }
+            }
+
+            // The continuations access partitions_ concurrently, it must not
+            // change anymore once the first of them was attached.
+            std::uint32_t this_locality = get_locality_id();
+            std::vector<future<void>> ptrs;
+
+            for (std::size_t i = 0; i != partitions_.size(); ++i)
+            {
+                if (partitions_[i].locality_id_ == this_locality)
+                {
+                    ptrs.push_back(get_ptr<partition_unordered_map_server>(
+                        partitions_[i].partition_.get())
+                            .then(get_ptr_helper{i, partitions_}));
                 }
             }
 
