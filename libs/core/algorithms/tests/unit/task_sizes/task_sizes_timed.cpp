@@ -215,8 +215,32 @@ namespace {
         };
     }
 
-    // The size of the last cache above the first processing unit if more
-    // than one core shares it, else 0.
+    // The caches a pool shares: those of at least half of the cores its
+    // workers run on, and of more than one.
+    constexpr bool shared_by_pool(std::size_t const cache_cores,
+        std::size_t const workers, std::size_t const machine_cores)
+    {
+        return hpx::execution::experimental::detail::is_cache_shared_by_pool(
+            cache_cores, workers, machine_cores);
+    }
+
+    // a last level per socket, of 20 cores: all pools of two sockets share it
+    static_assert(shared_by_pool(20, 1, 40));
+    static_assert(shared_by_pool(20, 20, 40));
+    static_assert(shared_by_pool(20, 40, 40));
+    // two workers per core
+    static_assert(shared_by_pool(20, 80, 40));
+    // a last level per 4 cores: only the small pools do
+    static_assert(shared_by_pool(4, 4, 128));
+    static_assert(shared_by_pool(4, 8, 128));
+    static_assert(!shared_by_pool(4, 9, 128));
+    static_assert(!shared_by_pool(4, 128, 128));
+    // a core's own cache
+    static_assert(!shared_by_pool(1, 1, 8));
+    static_assert(!shared_by_pool(1, 2, 8));
+
+    // The size of the last cache above the first processing unit if the
+    // cores of the workers share it, else 0.
     std::size_t shared_cache_size()
     {
         auto const& topo = hpx::threads::get_topology();
@@ -224,7 +248,12 @@ namespace {
         {
             hpx::threads::cache_info const info = topo.get_cache_info(0, level);
             if (info.size != 0 && info.cores != 0)
-                return info.cores > 1 ? info.size : 0;
+            {
+                return shared_by_pool(info.cores, hpx::get_os_thread_count(),
+                           topo.get_number_of_cores()) ?
+                    info.size :
+                    0;
+            }
         }
         return 0;
     }

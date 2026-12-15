@@ -858,24 +858,25 @@ namespace hpx {
                     0));
         }
 
-        // The rates from which a loop's run time and so its cores follow:
-        // that of the last cache level above the first processing unit, if
-        // more than one core shares it, for loops whose whole footprint fits
-        // that cache, and that of memory for the others; a level without a
-        // configured rate takes copy_bytes_per_ns. The rates of the levels a
-        // core has to itself (L1 and L2 on most machines) don't take part: a
-        // loop's data is in them only if the same cores touched it last,
-        // which a loop doesn't know, and with their rate a loop over data
-        // that other cores wrote would run on too few cores. The two errors
-        // cost very differently: a core too many costs about a quarter to
-        // half a microsecond to start, while too few cores for data that
-        // other cores wrote can make the loop two to five times slower. So a
-        // loop's rate is never one that only data in a core's own caches
-        // reaches. Each level and memory also has a rate for loops that
-        // change their data in place (in_place_bytes_per_ns_<level>), which
-        // takes that level's copy rate where it isn't configured. Without a
-        // rate for the last level and memory, copy_bytes_per_ns is the only
-        // rate.
+        // The rates from which a loop's run time and so its cores follow: that
+        // of the last cache level above the first processing unit, if the
+        // cores of the workers share it (is_cache_shared_by_pool), for loops
+        // whose whole footprint fits that cache, and that of memory for the
+        // others; a level without a configured rate takes copy_bytes_per_ns.
+        // The rates of the levels a core has to itself (L1 and L2 on most
+        // machines) don't take part: a loop's data is in them only if the same
+        // cores touched it last, which a loop doesn't know, and with their
+        // rate a loop over data that other cores wrote would run on too few
+        // cores. The two errors cost very differently: a core too many costs
+        // about a quarter to half a microsecond to start, while too few cores
+        // for data that other cores wrote can make the loop two to five times
+        // slower. So a loop's rate is never one that only data in a core's own
+        // caches reaches, nor one that only data in the cache of a few of the
+        // pool's cores does. Each level and memory also has a rate for loops
+        // that change their data in place (in_place_bytes_per_ns_<level>),
+        // which takes that level's copy rate where it isn't configured.
+        // Without a rate for the last level and memory, copy_bytes_per_ns is
+        // the only rate.
         void configure_memory_rates(hpx::util::runtime_configuration const& cfg)
         {
             auto const level_rate = [&](std::string const& key) {
@@ -888,8 +889,10 @@ namespace hpx {
             std::string const in_place_prefix =
                 "hpx.task_size_chunk_size.in_place_bytes_per_ns_";
 
-            // the last level, if it is shared
+            // the last level, if the workers' cores share it
             auto const& topo = threads::get_topology();
+            std::size_t const workers =
+                hpx::util::get_entry_as<std::size_t>(cfg, "hpx.os_threads", 1);
             threads::cache_info shared;
             int shared_level = 0;
             for (int level = 3; level >= 1; --level)
@@ -897,7 +900,8 @@ namespace hpx {
                 threads::cache_info const info = topo.get_cache_info(0, level);
                 if (info.size != 0 && info.cores != 0)
                 {
-                    if (info.cores > 1)
+                    if (ex::detail::is_cache_shared_by_pool(
+                            info.cores, workers, topo.get_number_of_cores()))
                     {
                         shared = info;
                         shared_level = level;
