@@ -230,12 +230,8 @@ namespace hpx::parcelset {
             // runtime_mode::console and the others in runtime_mode::worker.
             //
             // It now publishes into the mailbox_array's own symmetric carve
-            // (see mailbox_array::config_words()), which is allocated and
-            // published behind a barrier that already completes on every PE.
-            // It stays off by default until that path is confirmed on a real
-            // oshrun job.  When enabling it, make sure every PE is launched
-            // with identical hpx.parcel.openshmem.mtu, .slots and .checksum
-            // values.
+            // (see mailbox_array::config_words()), whose allocation ends with
+            // a barrier on every PE.  The check itself doesn't synchronize.
             static bool uniform_check(util::runtime_configuration const& ini)
             {
                 return util::openshmem_environment::enabled() &&
@@ -302,18 +298,17 @@ namespace hpx::parcelset {
             // checksum): the rx-ring modulo, the page geometry and the
             // checksum agreement are all part of the wire format, so a
             // mismatch corrupts transfers silently.  Each PE publishes a
-            // fingerprint of the trio into its own word of a collective
-            // scratch allocation, then reads every PE's fingerprint and aborts
-            // loudly on any mismatch.  Called from do_run() while the transport
-            // is still single-threaded and no parcel traffic exists.
+            // fingerprint of the trio into its own word of the symmetric carve
+            // (publish_protocol_fingerprint(), called from the constructor) and
+            // later reads the words of the other PEs
+            // (check_protocol_config_uniformity(), called from do_run()).  The
+            // words are at the start of the carve: their offset doesn't depend
+            // on the values that are compared.
             //
-            // The publish is a plain local store into symmetric memory:
-            // OpenSHMEM peers address a common address space directly, so no
-            // flush is needed to make the word visible.  The shmem_fence()
-            // orders that store before the following shmem_barrier_all(), and
-            // because barriers order prior operations, the remote
-            // shmem_uint32_atomic_fetch() reads below are guaranteed to observe
-            // every completed publish.
+            // The publish is a plain store into this PE's own symmetric memory,
+            // the others read it with shmem_uint32_atomic_fetch().  There is no
+            // fence or barrier between the two, so a PE may find words that
+            // are not published yet (zero) and skips those.
             std::uint32_t protocol_fingerprint() const noexcept
             {
                 return (static_cast<std::uint32_t>(mtu_) * 31u +
@@ -372,8 +367,8 @@ namespace hpx::parcelset {
 
                 if (mismatch)
                 {
-                    // All PEs converge on the same mismatch, so every PE
-                    // aborts here: no single-PE hang.
+                    // Not every PE has to see the mismatch (see above), but
+                    // the launcher ends the whole job once one PE aborts.
                     std::cerr << "openshmem: PE " << my_pe_
                               << ": wire-protocol parameter mismatch across "
                                  "PEs (mtu="
@@ -396,8 +391,8 @@ namespace hpx::parcelset {
                 receiver_.run();
 
                 // Every PE must run the same wire-protocol parameters; a
-                // mismatch corrupts transfers silently.  Disable only via
-                // hpx.parcel.openshmem.uniform_check=0.
+                // mismatch corrupts transfers silently.  Enabled with
+                // hpx.parcel.openshmem.uniform_check=1.
                 if (uniform_check(ini_))
                 {
                     check_protocol_config_uniformity();
@@ -889,12 +884,8 @@ struct hpx::traits::plugin_config_data<
                // shows the pass; setting it to 0 removes the corruption
                // tripwire and must be identical on every PE.
                "checksum = 1\n"
-               // Cross-PE wire-protocol uniformity check at startup.  Off by
-               // default until the symmetric-fingerprint rework is validated
-               // on a real oshrun job: it now reuses the mailbox_array carve
-               // (no collective shmem_malloc in do_run()), but the check still
-               // costs one barrier on every launch.  Enable with
-               // uniform_check=1 when launching a homogeneous job.
+               // Compare mtu, slots and checksum across all PEs at startup.
+               // Off by default: every PE reads one word from each other PE.
                "uniform_check = 0\n"
                // Max source PEs probed per receive-scan pass (0 = all).
                // Bounds the per-pass remote round-trip cost at large n.

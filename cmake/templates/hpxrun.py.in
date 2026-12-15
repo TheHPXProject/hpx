@@ -353,7 +353,10 @@ def build_cmd(options, args):
     for arg in args:
         cmd += [arg]
 
-    if options.localities > 1:
+    # A single locality started with oshrun needs the settings as well, it uses
+    # the parcelport with hpx.loopback_network=1.
+    if options.localities > 1 or \
+            (options.parcelport == 'openshmem' and options.runwrapper == 'oshrun'):
         # Selecting the parcelport for hpx via hpx ini configuration
         select_parcelport = (lambda pp:
             ['--hpx:ini=hpx.parcel.mpi.priority=1000', '--hpx:ini=hpx.parcel.mpi.enable=1', '--hpx:ini=hpx.parcel.bootstrap=mpi'] if pp == 'mpi'
