@@ -316,8 +316,8 @@ for all the future or shared_future arguments to be ready before executing the c
 ``hpx::split_future()`` function is used to split a future of a tuple into a tuple of futures. The last
 line retrieves the value of the second future in the tuple using ``hpx::get()`` and prints it to the console.
 
-Common pitfalls with futures
-............................
+Common future call shapes
+........................
 
 The following call shapes show the types a callable receives and the result
 of each operation. Here ``F<T>`` means ``hpx::future<T>``, ``g`` is a callable,
@@ -335,20 +335,28 @@ appropriate.
      * Calls ``g(args...)`` asynchronously and stores its return value (or
        exception) in the returned future. A callable returning ``void`` gives
        ``F<void>``.
-   * * ``hpx::apply(g, args...) -> bool``
-     * Starts ``g(args...)`` without returning a future. ``apply`` is
-       deprecated; use ``hpx::post`` for this behavior.
+   * * ``hpx::post(g, args...) -> bool``
+     * Starts ``g(args...)`` without returning a future. ``hpx::apply`` is a
+       deprecated alias for ``hpx::post``.
    * * ``F<T>::then(g: F<T> -> U) -> F<U>``
      * Calls ``g`` after the predecessor is ready. ``g`` receives the
        predecessor future, not its unwrapped ``T`` value; call ``get()`` to
-       retrieve that value. The new future holds the continuation's result.
+       retrieve that value. For a ``shared_future<T>``, the continuation
+       receives a ``shared_future<T>`` instead.
+   * * ``F<T>::then(g: F<T> -> F<U>) -> F<U>``
+     * Unwraps a future returned by the continuation, so the result holds
+       ``U`` rather than ``F<U>``.
    * * ``F<T>::wait() -> void``
      * Waits for readiness without retrieving the value. Use ``get()`` to
        obtain the value or rethrow a stored exception.
    * * ``hpx::wait_all(f1, f2, ...) -> void``
      * Waits for all supplied futures. It also accepts an iterator pair or a
        vector or array of futures and rethrows stored exceptions after all
-       inputs are ready.
+       inputs are ready. ``hpx::wait_all_nothrow`` waits without rethrowing
+       stored exceptions.
+
+Common pitfalls with futures
+............................
 
 A few behaviors of :hpx:class:`hpx::future`, :hpx:func:`hpx::async`, and the
 future combinators can be surprising when first using |hpx|:
