@@ -1924,9 +1924,18 @@ namespace hpx {
             return hpx::invalid_id;
         }
 
-        static hpx::id_type here =
-            naming::get_id_from_locality_id(rt->get_locality_id(ec));
-        return here;
+        std::uint32_t const locality_id = rt->get_locality_id(ec);
+
+        // Creating the id allocates memory, so keep the one of the first
+        // runtime. A later runtime in the same process may be a different
+        // locality.
+        static hpx::id_type const here =
+            naming::get_id_from_locality_id(locality_id);
+        if (naming::get_locality_id_from_id(here) == locality_id)
+        {
+            return here;
+        }
+        return naming::get_id_from_locality_id(locality_id);
     }
 
     hpx::id_type find_root_locality(error_code& ec)
