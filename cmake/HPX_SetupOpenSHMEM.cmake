@@ -14,8 +14,14 @@ macro(hpx_setup_openshmem)
     # through pkg-config (oshmem-c/oshmem/oshmem-cxx) and the resulting values
     # are cached.  When it runs on a consumer (find_package(HPX)) the cached
     # values are reused as-is, so the consumer needs neither pkg-config nor the
-    # oshmem module files themselves.
-    if(NOT HPX_OPENSHMEM_LIBRARIES)
+    # oshmem module files themselves. HPX_OPENSHMEM_REQUIRE_UCX may have been
+    # turned on after the detection: it runs again then, and reports an error if
+    # there is no UCX.
+    if(NOT HPX_OPENSHMEM_LIBRARIES
+       OR (COMMAND hpx_add_config_define
+           AND HPX_OPENSHMEM_REQUIRE_UCX
+           AND NOT HPX_OPENSHMEM_UCX_FOUND)
+    )
 
       find_openshmem()
 
@@ -35,7 +41,7 @@ macro(hpx_setup_openshmem)
       # be satisfied by a different UCX on the default search path. Use the full
       # paths: OSHMEM_LIBRARIES has only the names, without directories.
       set(_oshmem_link_libraries "${OSHMEM_LINK_LIBRARIES}")
-      if(HPX_OPENSHMEM_REQUIRE_UCX AND OpenSHMEM_UCX_LIBRARIES)
+      if(OpenSHMEM_UCX_LIBRARIES)
         list(APPEND _oshmem_link_libraries ${OpenSHMEM_UCX_LIBRARIES})
       endif()
 
@@ -51,6 +57,10 @@ macro(hpx_setup_openshmem)
           "${OpenSHMEM_UCX_LIBRARIES}"
           CACHE INTERNAL "UCX libraries backing this OpenSHMEM installation"
                 FORCE
+      )
+      set(HPX_OPENSHMEM_UCX_FOUND
+          "${OpenSHMEM_UCX_FOUND}"
+          CACHE INTERNAL "This OpenSHMEM installation uses UCX" FORCE
       )
     endif()
 

@@ -100,13 +100,9 @@ namespace hpx::parcelset::policies::openshmem {
             return busy_dsts_.count(dst) != 0;
         }
 
-        // True if the progress thread still has queued work to empty (used
-        // by do_stop()).  A connection that is in flight is always re-queued
-        // after each poll, so the queue plus the set of destinations with an
-        // in-flight (reserved) connection fully covers "work remaining".
-        // Called only from do_stop() (never from the progress thread), so a
-        // blocking lock is safe and avoids spurious "empty" results under
-        // contention.
+        // True while a connection that was added has not finished yet: queued,
+        // waiting for its destination, being polled, or running its callbacks
+        // (used by do_stop()).
         bool has_pending() noexcept
         {
             // Lock-free, see receiver::has_pending().  Counts connections that

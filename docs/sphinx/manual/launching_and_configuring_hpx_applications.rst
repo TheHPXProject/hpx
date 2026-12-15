@@ -1775,7 +1775,7 @@ set to ``ON``). See :ref:`openshmem_pp_settings` for their description.
 .. code-block:: ini
 
    [hpx.parcel.openshmem]
-   enable = 0
+   enable = $[hpx.parcel.enable]
    mtu = ${HPX_HAVE_PARCELPORT_OPENSHMEM_MTU:<hpx_with_parcelport_openshmem_mtu>}
    slots = ${HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS:<hpx_with_parcelport_openshmem_slots>}
    symmetric_memory_size = 268435456

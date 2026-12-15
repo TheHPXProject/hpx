@@ -1580,6 +1580,15 @@ if(HPX_WITH_NETWORKING)
       HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS
       ${HPX_WITH_PARCELPORT_OPENSHMEM_SLOTS}
     )
+
+    hpx_option(
+      HPX_OPENSHMEM_REQUIRE_UCX
+      BOOL
+      "Fail the configuration if OpenSHMEM was built without UCX (default: OFF)."
+      OFF
+      CATEGORY "Parcelport"
+      ADVANCED
+    )
   endif()
 
   hpx_option(

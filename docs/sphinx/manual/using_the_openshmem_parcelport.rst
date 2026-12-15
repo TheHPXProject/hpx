@@ -213,7 +213,8 @@ localities.
 .. option:: --hpx:ini=hpx.parcel.openshmem.enable=<0|1>
 
    Allow using the OpenSHMEM parcelport. It also has to bootstrap the localities
-   (``hpx.parcel.bootstrap=openshmem``). The default value is ``1``.
+   (``hpx.parcel.bootstrap=openshmem``). The default value is the one of
+   ``hpx.parcel.enable``.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.mtu=<bytes>
 
@@ -243,11 +244,12 @@ localities.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.symmetric_memory_size=<bytes>
 
-   The symmetric heap size the job is started with. Startup fails with an
-   error if the ring buffers don't fit into it, and locality 0 prints a warning
+   The size the symmetric heap is expected to have. This setting doesn't change
+   the heap, the environment variable ``SMA_SYMMETRIC_SIZE`` does; if that is
+   set, its value is used instead of this one. Startup fails with an error if the
+   ring buffers don't fit into the expected size, and locality 0 prints a warning
    if they take more than three quarters of it. The default value is
-   ``268435456`` (256 MiB); ``SMA_SYMMETRIC_SIZE`` takes precedence when it is
-   set.
+   ``268435456`` (256 MiB).
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.scan_window=<n>
 

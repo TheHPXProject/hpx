@@ -34,10 +34,20 @@ macro(find_openshmem)
     )
   endif()
 
-  if(NOT OSHMEM_INCLUDE_DIRS OR NOT (OSHMEM_LIBRARY_DIRS OR OSHMEM_LIBRARIES))
-    hpx_error(
-      "Could not find OSHMEM_INCLUDE_DIRS or OSHMEM_LIBRARIES/OSHMEM_LIBRARY_DIRS"
-    )
+  if(NOT (OSHMEM_LIBRARY_DIRS OR OSHMEM_LIBRARIES))
+    hpx_error("Could not find OSHMEM_LIBRARIES/OSHMEM_LIBRARY_DIRS")
+  endif()
+
+  # pkg-config doesn't list directories the compiler searches anyway
+  if(NOT OSHMEM_INCLUDE_DIRS)
+    include(CheckIncludeFileCXX)
+    check_include_file_cxx("shmem.h" HPX_OPENSHMEM_HAVE_SHMEM_H)
+    if(NOT HPX_OPENSHMEM_HAVE_SHMEM_H)
+      hpx_error(
+        "Could not find shmem.h: OSHMEM_INCLUDE_DIRS is empty, and the header is "
+        "not in the default include directories of the compiler"
+      )
+    endif()
   endif()
 
   # Open MPI's oshmem moves data through its `spml/ucx` component, so a
@@ -48,14 +58,6 @@ macro(find_openshmem)
   # link line derived from the static query is intentionally not used: it drags
   # in Open MPI's own private dependencies (libevent, hwloc, pmix) that would
   # clash with HPX's copies.
-  if(NOT DEFINED HPX_OPENSHMEM_REQUIRE_UCX)
-    set(HPX_OPENSHMEM_REQUIRE_UCX
-        FALSE
-        CACHE BOOL
-              "Fail the OpenSHMEM detection if UCX was not enabled in Open MPI"
-    )
-  endif()
-
   set(OpenSHMEM_UCX_FOUND FALSE)
   set(OpenSHMEM_UCX_LIBRARIES "")
   set(OpenSHMEM_UCX_LIBRARY_DIRS "")
@@ -79,9 +81,15 @@ macro(find_openshmem)
     foreach(_lib IN LISTS _oshmem_ucx_libs)
       set(_ucx_lib "")
       foreach(_dir IN LISTS OSHMEM_STATIC_LIBRARY_DIRS)
-        if(EXISTS "${_dir}/lib${_lib}${CMAKE_SHARED_LIBRARY_SUFFIX}")
-          set(_ucx_lib "${_dir}/lib${_lib}${CMAKE_SHARED_LIBRARY_SUFFIX}")
-          list(APPEND OpenSHMEM_UCX_LIBRARY_DIRS "${_dir}")
+        foreach(_suffix ${CMAKE_SHARED_LIBRARY_SUFFIX}
+                        ${CMAKE_STATIC_LIBRARY_SUFFIX}
+        )
+          if(NOT _ucx_lib AND EXISTS "${_dir}/lib${_lib}${_suffix}")
+            set(_ucx_lib "${_dir}/lib${_lib}${_suffix}")
+            list(APPEND OpenSHMEM_UCX_LIBRARY_DIRS "${_dir}")
+          endif()
+        endforeach()
+        if(_ucx_lib)
           break()
         endif()
       endforeach()
