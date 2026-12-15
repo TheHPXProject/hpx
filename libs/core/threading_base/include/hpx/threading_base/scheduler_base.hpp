@@ -469,7 +469,7 @@ namespace hpx::threads::policies {
             std::size_t num_thread, bool reset) = 0;
 #endif
 
-#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
         // Not pure: only schedulers that keep their thread objects in a
         // thread_queue count these, the others (and user schedulers) report 0.
         virtual std::int64_t get_num_stack_allocations(

@@ -149,7 +149,7 @@ namespace hpx::threads::policies {
             {
                 p = threads::thread_data_stackful::create(
                     data, this, stacksize);
-#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
                 stack_allocations_.fetch_add(1, std::memory_order_relaxed);
 #endif
             }
@@ -456,7 +456,7 @@ namespace hpx::threads::policies {
                 return;
             }
 
-#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
             // The heap for this size was full. A stackless object has no
             // stack of its own, so it is not counted, the same as in
             // allocate_thread_object.
@@ -677,7 +677,7 @@ namespace hpx::threads::policies {
           , stolen_to_pending_(0)
           , stolen_to_staged_(0)
 #endif
-#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
           , stack_allocations_(0)
           , stack_cache_overflows_(0)
 #endif
@@ -878,7 +878,7 @@ namespace hpx::threads::policies {
         }
 #endif
 
-#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
         std::int64_t get_num_stack_allocations(bool reset) noexcept
         {
             return util::get_and_reset_value(stack_allocations_, reset);
@@ -1564,7 +1564,7 @@ namespace hpx::threads::policies {
                     threads::thread_data_stackful::create(init_data, this,
                         parameters_.small_stacksize_, thread_id_addref::no);
                 HPX_ASSERT(p);
-#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
                 stack_allocations_.fetch_add(1, std::memory_order_relaxed);
 #endif
 
@@ -1669,7 +1669,7 @@ namespace hpx::threads::policies {
         std::atomic<std::int64_t> stolen_to_staged_;
 #endif
 
-#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
         // Atomic since thread objects are created with the queue unlocked
         // (create_thread_object) and the counters are read without the lock.
         // The overflows are counted under the lock but read without it.

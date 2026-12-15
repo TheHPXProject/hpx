@@ -724,7 +724,7 @@ namespace hpx::threads::policies {
         }
 #endif
 
-#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
         std::int64_t get_num_stack_allocations(
             std::size_t num_thread, bool reset) override
         {
