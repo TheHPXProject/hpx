@@ -8,6 +8,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/config_registry.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/gasnet_base.hpp>
 #include <hpx/modules/logging.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
@@ -22,6 +23,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -91,9 +93,34 @@ namespace hpx::util {
 #endif
     }
 
+    namespace {
+
+        // Unlike get_entry_as(), this doesn't replace a value that is not a
+        // number by the default.
+        std::size_t get_size_setting(runtime_configuration const& cfg,
+            std::string const& key, std::size_t const dflt)
+        {
+            std::string const entry = cfg.get_entry(key, "");
+            if (entry.empty())
+            {
+                return dflt;
+            }
+            try
+            {
+                return from_string<std::size_t>(entry);
+            }
+            catch (bad_lexical_cast const&)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "hpx::util::gasnet_environment",
+                    "{} must be a number (is '{}')", key, entry);
+            }
+        }
+    }    // namespace
+
     std::size_t gasnet_environment::slots(runtime_configuration const& cfg)
     {
-        std::size_t const configured = get_entry_as<std::size_t>(
+        std::size_t const configured = get_size_setting(
             cfg, "hpx.parcel.gasnet.slots", default_slots_per_dst);
         if (configured == 0)
         {
@@ -118,7 +145,7 @@ namespace hpx::util {
         std::size_t num_pes, std::size_t slots)
     {
         std::size_t const configured =
-            get_entry_as<std::size_t>(cfg, "hpx.parcel.gasnet.mtu", 0);
+            get_size_setting(cfg, "hpx.parcel.gasnet.mtu", 0);
 
         constexpr std::size_t budget = std::size_t(256) << 20;
         constexpr std::size_t max_mtu = std::size_t(1) << 20;
@@ -126,8 +153,9 @@ namespace hpx::util {
 
         // symmetric_bytes() must not overflow (nor the product below); half
         // of the address space leaves ample room for the rows besides the
-        // pages
-        if ((std::max) (configured, max_mtu) >
+        // pages. Pages larger than min_auto_mtu are selected below only if
+        // they fit into the budget.
+        if ((configured != 0 ? configured : min_auto_mtu) >
             (std::numeric_limits<std::size_t>::max)() / 4 / num_pes / slots)
         {
             HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
@@ -135,6 +163,18 @@ namespace hpx::util {
                 "hpx.parcel.gasnet.slots ({}) and hpx.parcel.gasnet.mtu ({}) "
                 "are too large",
                 slots, configured);
+        }
+
+        // nor must the credit matrices, they take at most another quarter of
+        // the address space
+        if (num_pes > (std::numeric_limits<std::size_t>::max)() / 4 /
+                (2 * sizeof(std::uint32_t)) / num_pes)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "hpx::util::gasnet_environment::mtu",
+                "the GASNet parcelport can't address the memory needed for {} "
+                "localities",
+                num_pes);
         }
 
         if (configured != 0)
@@ -202,6 +242,16 @@ namespace hpx::util {
 
         if (!has_called_init_)
         {
+            // gex_Client_Init() can be called once only
+            if (client_ != GEX_CLIENT_INVALID)
+            {
+                cfg.add_entry("hpx.parcel.gasnet.enable", "0");
+                enabled_ = false;
+                throw std::runtime_error(
+                    "gasnet_environment::init: an earlier attempt to "
+                    "initialize GASNet in this process has failed");
+            }
+
             // Create the GASNet-EX client, primordial endpoint and team.  This
             // is collective over the whole job and carries an implicit barrier.
             // The optional GEX_FLAG_USES_GASNET1 legacy support is deliberately
@@ -263,12 +313,58 @@ namespace hpx::util {
                     "(gasnet_getMaxLocalSegmentSize() == 0); the gasnet "
                     "parcelport requires a registered segment for RMA");
             }
+        }
 
-            std::size_t const num_pes = static_cast<std::size_t>(size());
+        std::size_t const num_pes = static_cast<std::size_t>(size());
+        std::size_t needed = 0;
+        std::exception_ptr error;
+        try
+        {
             std::size_t const slots_per_dst = slots(cfg);
-            // gex_Segment_Attach() wants a whole number of pages
-            std::size_t const needed = symmetric_bytes(
+            needed = symmetric_bytes(
                 num_pes, slots_per_dst, mtu(cfg, num_pes, slots_per_dst));
+
+            // the segment of the first runtime can't be enlarged
+            if (has_called_init_ && needed > segment_size_)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "hpx::util::gasnet_environment",
+                    "hpx.parcel.gasnet.mtu and hpx.parcel.gasnet.slots need {} "
+                    "bytes, the first runtime of this process has attached {} "
+                    "bytes only",
+                    needed, segment_size_);
+            }
+        }
+        catch (...)
+        {
+            error = std::current_exception();
+        }
+
+        // The settings may be invalid on some of the localities only. The
+        // others would wait for those in gex_Segment_Attach(), or in the
+        // barrier at the start of a later runtime of this process, thus all
+        // localities have to agree on giving up for each runtime
+        // (gasnet_exit() may wait for the other localities as well).
+        std::uint32_t const invalid = error ? 1 : 0;
+        std::uint32_t any_invalid = 0;
+        gex_Event_Wait(gex_Coll_ReduceToAllNB(tm_, &any_invalid, &invalid,
+            GEX_DT_U32, sizeof(invalid), 1, GEX_OP_MAX, nullptr, nullptr, 0));
+
+        if (error)
+        {
+            std::rethrow_exception(error);
+        }
+        if (any_invalid != 0)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "hpx::util::gasnet_environment",
+                "hpx.parcel.gasnet.mtu or hpx.parcel.gasnet.slots are "
+                "invalid on another locality");
+        }
+
+        if (!has_called_init_)
+        {
+            // gex_Segment_Attach() wants a whole number of pages
             std::size_t const page = static_cast<std::size_t>(GASNET_PAGESIZE);
             std::size_t const attach_size = (std::min) (max_local_segment_size_,
                 (needed + page - 1) / page * page);

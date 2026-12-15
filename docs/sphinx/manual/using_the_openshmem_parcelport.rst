@@ -208,7 +208,9 @@ Runtime settings
 
 The following settings configure the parcelport at runtime. ``mtu``, ``slots``
 and ``checksum`` are part of the wire protocol and must be the same on all
-localities.
+localities; at startup the parcelport compares them across all localities
+unless ``hpx.parcel.openshmem.uniform_check`` is ``0``. Startup fails on all
+localities if ``mtu`` or ``slots`` are invalid on any of them.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.enable=<0|1>
 
@@ -238,9 +240,8 @@ localities.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.uniform_check=<0|1>
 
-   Compare ``mtu``, ``slots`` and ``checksum`` across all localities at startup
-   and end the job if they differ. Use the same value on all localities. The
-   default value is ``0``.
+   Compare ``mtu``, ``slots`` and ``checksum`` across all localities at startup,
+   which fails on all localities if they differ. The default value is ``1``.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.symmetric_memory_size=<bytes>
 
