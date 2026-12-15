@@ -81,10 +81,10 @@
 //    - hint mode numa: the next worker in round-robin order on the given NUMA
 //      domain (create_thread only, schedule_thread ignores NUMA hints),
 //    - no hint: the next worker in round-robin order (curr_queue_). A
-//      thread created right away (run_now, e.g. the continuation of a
-//      future) goes to the creating worker instead if the queue picked holds
-//      cached_threads_count threads or more and the creating worker's queue
-//      fewer (see avoid_full_queue).
+//      normal priority thread created right away (run_now, e.g. the
+//      continuation of a future) goes to the creating worker instead if the
+//      queue picked holds cached_threads_count threads or more and the
+//      creating worker's queue fewer (see avoid_full_queue).
 //    With elasticity enabled, select_active_pu moves the thread to a worker
 //    that is not suspended.
 //
@@ -898,7 +898,11 @@ namespace hpx::threads::policies {
                 num_thread =
                     curr_queue_.data_.fetch_add(1, std::memory_order_relaxed) %
                     num_queues_;
-                if (no_hint && data.run_now)
+                // avoid_full_queue counts the normal queues only, so other
+                // priorities keep plain round-robin placement
+                if (no_hint && data.run_now &&
+                    (priority == thread_priority::default_ ||
+                        priority == thread_priority::normal))
                 {
                     num_thread = avoid_full_queue(num_thread);
                 }
