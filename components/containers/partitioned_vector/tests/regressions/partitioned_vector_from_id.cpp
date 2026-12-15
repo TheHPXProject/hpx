@@ -21,6 +21,11 @@
 #include <stdexcept>
 #include <utility>
 
+// partitioned_vector<int> is predefined in the partitioned_vector module
+#if defined(HPX_HAVE_STATIC_LINKING)
+HPX_REGISTER_PARTITIONED_VECTOR(int)
+#endif
+
 void test_construct_from_id(hpx::id_type const& id, std::size_t size)
 {
     // the id becomes available only after the constructor was called
