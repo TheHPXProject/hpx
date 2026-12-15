@@ -446,7 +446,7 @@ namespace hpx::util::detail { namespace {
 
     void io_service_pool::wait_locked()
     {
-        if (!stopped_)
+        if (!stopped_ && !threads_.empty())
         {
             // Clear work so that the run functions return when all work is done
             waiting_ = true;

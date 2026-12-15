@@ -239,9 +239,38 @@ namespace hpx {
 
                 applier_.initialize(
                     reinterpret_cast<std::uint64_t>(runtime_support_.get()));
+
+                std::exception_ptr startup_error;
+                {
+                    std::lock_guard<std::mutex> l(mtx_);
+                    constructor_can_consume_error_ = false;
+                    startup_error = exception_;
+                }
+                if (startup_error)
+                {
+                    std::rethrow_exception(startup_error);
+                }
             },
             [&](std::exception_ptr e) {
+                std::exception_ptr cleanup_error;
+#if defined(HPX_HAVE_NETWORKING)
+                try
+                {
+                    parcel_handler_.stop(true);
+                }
+                catch (...)
+                {
+                    cleanup_error = std::current_exception();
+                }
+#endif
                 deinit_global_data();
+                if (cleanup_error)
+                {
+                    LERR_(always).format(
+                        "failed to stop parcelports while unwinding runtime "
+                        "construction: {}",
+                        hpx::get_error_what(cleanup_error));
+                }
                 std::rethrow_exception(HPX_MOVE(e));
             });
     }
@@ -368,6 +397,34 @@ namespace hpx {
                 agas_client_.get_symbol_ns_lva(), agas_client_.is_connecting());
         }
 
+        // A startup error may have aborted the barrier while we
+        // waited above; stop the bootstrap parcelport (its acceptor
+        // must be closed before connection handlers are destroyed),
+        // then fail construction before bringing AGAS up.
+        std::exception_ptr startup_error;
+        {
+            std::lock_guard<std::mutex> l(mtx_);
+            if (exception_)
+            {
+                startup_error = exception_;
+            }
+        }
+        if (startup_error)
+        {
+            if (pp)
+            {
+                try
+                {
+                    pp->stop(true);
+                }
+                // NOLINTNEXTLINE(bugprone-empty-catch)
+                catch (...)
+                {
+                }
+            }
+            std::rethrow_exception(startup_error);
+        }
+
         agas_client_.initialize(
             reinterpret_cast<std::uint64_t>(runtime_support_.get()));
         parcel_handler_.initialize();
@@ -417,11 +474,27 @@ namespace hpx {
             // Change our thread description, as we're about to call pre_main
             threads::set_thread_description(threads::get_self_id(), "pre_main");
 
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                if (exception_)
+                {
+                    std::rethrow_exception(exception_);
+                }
+            }
+
             // Finish the bootstrap
             result = 0;
             if (pre_main_ != nullptr)
             {
                 result = pre_main_(mode_);
+            }
+
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                if (exception_)
+                {
+                    std::rethrow_exception(exception_);
+                }
             }
 
             if (result)
@@ -435,7 +508,14 @@ namespace hpx {
 
             lbt_ << "(4th stage) runtime_distributed::run_helper: bootstrap "
                     "complete";
-            set_state(hpx::state::running);
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                if (exception_)
+                {
+                    std::rethrow_exception(exception_);
+                }
+                set_state(hpx::state::running);
+            }
 
 #if defined(HPX_HAVE_NETWORKING)
             parcel_handler_.enable_alternative_parcelports();
@@ -560,7 +640,22 @@ namespace hpx {
             threads::thread_priority::normal, threads::thread_schedule_hint(0),
             threads::thread_stacksize::large);
 
-        this->runtime::starting();
+        {
+            std::exception_ptr startup_error;
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                startup_error = exception_;
+                if (!startup_error)
+                {
+                    this->runtime::starting();
+                }
+            }
+            if (startup_error)
+            {
+                stop(true);
+                std::rethrow_exception(startup_error);
+            }
+        }
         threads::thread_id_ref_type id = threads::invalid_thread_id;
         thread_manager_->register_thread(data, id);
         // }}}
@@ -689,6 +784,7 @@ namespace hpx {
 
         hpx::tracing::tracing_finalize();
 
+        std::exception_ptr stop_error;
         if (threads::get_self_ptr())
         {
             // schedule task on separate thread to execute stop_helper() below
@@ -700,7 +796,7 @@ namespace hpx {
             std::unique_lock<std::mutex> l(mtx);
 
             std::thread t(hpx::bind(&runtime_distributed::stop_helper, this,
-                blocking, std::ref(cond), std::ref(mtx)));
+                blocking, std::ref(cond), std::ref(mtx), std::ref(stop_error)));
             cond.wait(l);    //-V1089
 
             t.join();
@@ -710,7 +806,14 @@ namespace hpx {
             runtime_support_->stopped();    // re-activate shutdown HPX-thread
             thread_manager_->stop(blocking);    // wait for thread manager
 
-            stop_parcel_handler(blocking);
+            try
+            {
+                stop_parcel_handler(blocking);
+            }
+            catch (...)
+            {
+                stop_error = std::current_exception();
+            }
 
             deinit_global_data();
 
@@ -739,6 +842,10 @@ namespace hpx {
             io_pool_->clear();
         }
 #endif
+        if (stop_error)
+        {
+            std::rethrow_exception(stop_error);
+        }
     }
 
     int runtime_distributed::finalize(double shutdown_timeout)
@@ -770,14 +877,22 @@ namespace hpx {
     // Second step in termination: shut down all services.
     // This gets executed as a task in the timer_pool io_service and not as
     // a HPX thread!
-    void runtime_distributed::stop_helper(
-        bool blocking, std::condition_variable& cond, std::mutex& mtx)
+    void runtime_distributed::stop_helper(bool blocking,
+        std::condition_variable& cond, std::mutex& mtx,
+        std::exception_ptr& stop_error)
     {
         // wait for thread manager to exit
         runtime_support_->stopped();        // re-activate shutdown HPX-thread
         thread_manager_->stop(blocking);    // wait for thread manager
 
-        stop_parcel_handler(blocking);
+        try
+        {
+            stop_parcel_handler(blocking);
+        }
+        catch (...)
+        {
+            stop_error = std::current_exception();
+        }
 
         deinit_global_data();
 
@@ -927,9 +1042,11 @@ namespace hpx {
             }
 
             // store the exception to be able to rethrow it later
+            [[maybe_unused]] bool constructor_can_consume_error = false;
             {
                 std::lock_guard<std::mutex> l(mtx_);
                 exception_ = e;
+                constructor_can_consume_error = constructor_can_consume_error_;
             }
 
 #if defined(HPX_HAVE_NETWORKING)
@@ -943,6 +1060,33 @@ namespace hpx {
 #endif
 
             // initiate stopping the runtime system
+#if defined(HPX_HAVE_NETWORKING)
+            // Startup failure (before running): release main from
+            // big_boot_barrier::spin() so initialize_agas can rethrow
+            // and fail construction. Do not block this I/O thread in
+            // notify_waiting_main() waiting for stopped() because stop()
+            // cannot run until this handler returns.
+            if (constructor_can_consume_error)
+            {
+                try
+                {
+                    agas::abort_big_boot_barrier();
+                }
+                // NOLINTNEXTLINE(bugprone-empty-catch)
+                catch (...)
+                {
+                }
+                // Construction failure path owns teardown on main.
+                return report_exception;
+            }
+            if (get_state() == hpx::state::initialized)
+            {
+                // start() checks constructor-time asynchronous errors while
+                // transitioning to starting, before application entry.
+                return report_exception;
+            }
+#endif
+
             runtime_support_->notify_waiting_main();
 
             // Once the runtime runs, the main thread waits for this (in
