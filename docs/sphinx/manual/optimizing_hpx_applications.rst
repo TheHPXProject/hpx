@@ -2353,9 +2353,14 @@ system and application performance.
        (``hpx.thread_queue.init_threads_count`` per queue). Stackless threads
        are not counted. All schedulers of |hpx| count these except
        ``shared-priority``, which reports 0, as do schedulers defined by the
-       user. This counter is available only if the configuration time constant
-       ``HPX_WITH_THREAD_CUMULATIVE_COUNTS`` is set to ``ON`` (default:
-       ``ON``).
+       user. The counts are kept per queue, and a reset sets the counts of all
+       queues of the instance to 0, also for the other instances that include
+       them: a worker thread's queues are part of its pool's and the
+       locality's ``total``, and in the schedulers with priority queues the
+       instance of a pool's last worker thread includes the pool's one low
+       priority queue. This counter is available only if the configuration
+       time constant ``HPX_WITH_THREAD_CUMULATIVE_COUNTS`` is set to ``ON``
+       (default: ``ON``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/stack-cache-overflows``
    :widths: 20 80
@@ -2382,9 +2387,9 @@ system and application performance.
        runtime shuts down are not counted. A large value means that more
        threads end at once than the cache holds, and the stacks of the others
        have to be created again. The same schedulers count these as
-       ``/threads/count/stack-allocations``, and it is available only if
-       ``HPX_WITH_THREAD_CUMULATIVE_COUNTS`` is set to ``ON`` (default:
-       ``ON``).
+       ``/threads/count/stack-allocations``, a reset affects the same queues,
+       and it is available only if ``HPX_WITH_THREAD_CUMULATIVE_COUNTS`` is set
+       to ``ON`` (default: ``ON``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/stolen-from-pending``
    :widths: 20 80
