@@ -300,7 +300,13 @@ before and after an :hpx:func:`await_terminal() <hpx::supervision::await_termina
   and the failure-detection loop fences the peer locally by publishing
   ``event::failed`` against its shadow (never against the peer's own,
   remote, authoritative state - see "Shadow state versus the authoritative
-  registry" above).
+  registry" above). Calls to that peer that still wait for a result at this
+  point, supervised or not, fail with
+  ``hpx::error::locality_was_disconnected``, as a crashed peer will never
+  send it. If the peer is alive after all, its late results are dropped.
+  This doesn't cover ``hpx::async_continue``, nor calls to an object
+  that supports migration if the caller didn't know the object's current
+  locality when it made the call: these may still wait forever.
 
 Operational properties
 ----------------------

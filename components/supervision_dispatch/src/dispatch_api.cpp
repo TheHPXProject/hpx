@@ -14,6 +14,7 @@
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/synchronization.hpp>
@@ -250,6 +251,9 @@ namespace {
     //     reports itself. The next sweep finds its local copy terminal and
     //     evicts it via registry::evict_fenced(), keeping the fence as a
     //     tombstone. The probe itself never does this, see below.
+    //   - Calls to the peer that still wait for a reply when it is fenced are
+    //     completed with hpx::error::locality_was_disconnected, see
+    //     fence_unresponsive_peer().
     //   - check_admission() itself is never called from this loop; it remains
     //     exclusively the caller-side gate inside dispatch_work.hpp.
     //
@@ -437,6 +441,27 @@ namespace {
         return final_status == silence_status::still_silent;
     }
 
+    // Fence an unresponsive peer locally, and complete the calls that still
+    // wait for a reply from it: if the peer crashed, nothing else would. Must
+    // be used only if this locality found the peer to be unresponsive. A peer
+    // that reports event::failed itself is alive and may still reply.
+    void fence_unresponsive_peer(
+        hpx::id_type const& peer_locality, std::uint64_t const epoch)
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        [[maybe_unused]] auto const result = hpx::supervision::publish_event(
+            peer_locality, hpx::supervision::event::failed, epoch, ec);
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // Not applied: the peer has completed or entered a new epoch meanwhile.
+        if (!ec && result == hpx::supervision::publish_result::applied)
+        {
+            hpx::parcelset::detail::abandon_outstanding_calls(
+                hpx::naming::get_locality_id_from_id(peer_locality));
+        }
+#endif
+    }
+
     void failure_detection_loop()
     {
         constexpr std::chrono::milliseconds poll_interval{200};
@@ -518,10 +543,11 @@ namespace {
                         // an invalid transition anyway.
                         if (last_lifecycle_epoch.has_value())
                         {
-                            hpx::error_code ec1(hpx::throwmode::lightweight);
-                            hpx::supervision::publish_event(peer.peer_locality,
-                                hpx::supervision::event::failed,
-                                *last_lifecycle_epoch, ec1);
+                            // On a thread of its own: completing the calls may
+                            // run arbitrary continuations.
+                            checks.push_back(
+                                hpx::async(&fence_unresponsive_peer,
+                                    peer.peer_locality, *last_lifecycle_epoch));
                         }
                         query_failures.erase(peer.peer_locality);
                     }
@@ -582,9 +608,7 @@ namespace {
                         // No progress since the wait started: genuine
                         // stall. Fence locally only, never touch the peer's
                         // own registry.
-                        hpx::error_code ec3(hpx::throwmode::lightweight);
-                        hpx::supervision::publish_event(peer_locality,
-                            hpx::supervision::event::failed, epoch, ec3);
+                        fence_unresponsive_peer(peer_locality, epoch);
                     };
 
                 auto cont = [publish_failed_event, peer, epoch = state.epoch,

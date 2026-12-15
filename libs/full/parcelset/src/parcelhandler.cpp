@@ -661,6 +661,17 @@ namespace hpx::parcelset {
         }
 
         agas::remove_resolved_locality(gid);
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // The locality may be gone without having sent the results of the
+        // calls it received. A locality that leaves by itself finishes them
+        // first.
+        if (forced)
+        {
+            detail::abandon_outstanding_calls(
+                naming::get_locality_id_from_gid(gid));
+        }
+#endif
     }
 
     bool parcelhandler::locality_was_disconnected(std::uint32_t const id) const

@@ -212,6 +212,9 @@ namespace hpx::supervision {
     ///               returns \c publish_result::already_terminal.
     /// \note         Local observers of \a target are notified
     ///               synchronously as part of this call.
+    /// \note         The futures returned from \a await_terminal() are made
+    ///               ready on a separate HPX thread, possibly only after this
+    ///               call has returned.
     HPX_CXX_EXPORT HPX_EXPORT publish_result publish_event(
         hpx::id_type const& target, hpx::supervision::event ev,
         std::uint64_t epoch = 0, hpx::error_code& ec = throws);
