@@ -10,12 +10,20 @@
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
 #include <hpx/hpx_main.hpp>
-#include <hpx/include/partitioned_vector_predef.hpp>
+#include <hpx/include/partitioned_vector.hpp>
 #include <hpx/include/runtime.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
 #include <vector>
+
+///////////////////////////////////////////////////////////////////////////////
+// partitioned_vector<int> and partitioned_vector<double> are predefined in the
+// partitioned_vector module
+#if defined(HPX_HAVE_STATIC_LINKING)
+HPX_REGISTER_PARTITIONED_VECTOR(int)
+HPX_REGISTER_PARTITIONED_VECTOR(double)
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 template <typename T, typename InIter>
