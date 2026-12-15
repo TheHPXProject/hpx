@@ -814,6 +814,7 @@ void test_concurrent_set_value_does_not_overlap_construction()
 
     std::atomic<int> successes{0};
     std::atomic<int> already_satisfied{0};
+    std::atomic<int> unexpected{0};
     std::atomic<bool> second_reached_set{false};
 
     std::thread first([&] {
@@ -828,9 +829,14 @@ void test_concurrent_set_value_does_not_overlap_construction()
             {
                 already_satisfied.fetch_add(1, std::memory_order_relaxed);
             }
+            else
+            {
+                unexpected.fetch_add(1, std::memory_order_relaxed);
+            }
         }
         catch (...)
         {
+            unexpected.fetch_add(1, std::memory_order_relaxed);
         }
     });
 
@@ -855,9 +861,14 @@ void test_concurrent_set_value_does_not_overlap_construction()
             {
                 already_satisfied.fetch_add(1, std::memory_order_relaxed);
             }
+            else
+            {
+                unexpected.fetch_add(1, std::memory_order_relaxed);
+            }
         }
         catch (...)
         {
+            unexpected.fetch_add(1, std::memory_order_relaxed);
         }
     });
 
@@ -885,6 +896,7 @@ void test_concurrent_set_value_does_not_overlap_construction()
     HPX_TEST_EQ(overlap_value::max_in_move.load(), 1);
     HPX_TEST_EQ(successes.load(), 1);
     HPX_TEST_EQ(already_satisfied.load(), 1);
+    HPX_TEST_EQ(unexpected.load(), 0);
 
     overlap_value result = f.get();
     HPX_TEST(result.id == 1 || result.id == 2);

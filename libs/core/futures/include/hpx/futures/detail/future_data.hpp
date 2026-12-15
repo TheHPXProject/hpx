@@ -524,7 +524,7 @@ namespace hpx::lcos::detail {
             this->base_type::runs_child_.reset();
 
             // --- CAUSAL TRACING SIGNAL --------------------------------------
-            // Emitted after the CAS sets state to `value` (so any newly-woken
+            // Emitted after the store sets state to `value` (so any newly-woken
             // consumer observes a ready future) and before notify_one() (so
             // the producer message precedes the consumer wake in Tracy).
             // The `this` pointer is the stable future_data correlation key.
@@ -603,7 +603,7 @@ namespace hpx::lcos::detail {
 
             // --- CAUSAL TRACING SIGNAL --------------------------------------
             // Mirrors the set_value() placement: after state is set to
-            // `exception` (atomic CAS), before notify_one() wakes consumers.
+            // `exception` (atomic store), before notify_one() wakes consumers.
             // Emits a bright-red Tracy message so exception propagation paths
             // are visually distinct from value-fulfillment paths.
             hpx::tracing::future_exception_set(this);

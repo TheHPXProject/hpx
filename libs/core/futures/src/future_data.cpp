@@ -196,7 +196,7 @@ namespace hpx::lcos::detail {
         // it again.
         if ((s & ready) == 0)
         {
-            // acquire: pairs with the release CAS in set_value/set_exception,
+            // acquire: pairs with the release store in set_value/set_exception,
             // so the storage read below is synchronized
             s = state_.load(std::memory_order_acquire);
         }
@@ -406,7 +406,7 @@ namespace hpx::lcos::detail {
                 //
                 // Use memory_order_acquire (not relaxed) to establish a
                 // happens-before relationship with the memory_order_release
-                // CAS in set_value() / set_exception().  Without an acquire
+                // store in set_value() / set_exception().  Without an acquire
                 // here, weakly-ordered CPUs (ARM, POWER) are permitted to
                 // reorder the subsequent read of storage_ before the release
                 // store of state_ has been observed, which would silently
