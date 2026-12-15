@@ -1248,6 +1248,15 @@ namespace hpx::threads::policies {
         }
 
         ///////////////////////////////////////////////////////////////////////
+        // The thread objects of this queue that are not in its caches:
+        // pending, active, suspended and terminated ones. A cheap read for
+        // placement decisions, it may be stale.
+        std::int64_t get_thread_map_count() const noexcept
+        {
+            return thread_map_count_.load(std::memory_order_relaxed);
+        }
+
+        ///////////////////////////////////////////////////////////////////////
         // Return the number of existing threads with the given state.
         std::int64_t get_thread_count(
             thread_schedule_state state = thread_schedule_state::unknown) const

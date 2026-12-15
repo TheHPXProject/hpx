@@ -80,7 +80,11 @@
 //    - hint mode thread: the given worker (modulo the number of workers),
 //    - hint mode numa: the next worker in round-robin order on the given NUMA
 //      domain (create_thread only, schedule_thread ignores NUMA hints),
-//    - no hint: the next worker in round-robin order (curr_queue_).
+//    - no hint: the next worker in round-robin order (curr_queue_). A
+//      thread created right away (run_now, e.g. the continuation of a
+//      future) goes to the creating worker instead if the queue picked holds
+//      cached_threads_count threads or more and the creating worker's queue
+//      fewer (see avoid_full_queue).
 //    With elasticity enabled, select_active_pu moves the thread to a worker
 //    that is not suspended.
 //
@@ -792,6 +796,39 @@ namespace hpx::threads::policies {
         }
 
         ///////////////////////////////////////////////////////////////////////
+        // Threads created right away are not limited by max_thread_count. A
+        // queue holding as many as it can cache may belong to a worker busy
+        // with one long thread; the threads piling up there would be freed,
+        // not recycled. Use the creating worker's queue then, unless fuller.
+        std::size_t avoid_full_queue(std::size_t const target) const noexcept
+        {
+            std::size_t const self = hpx::get_local_worker_thread_num();
+            if (self >= num_queues_ || self == target ||
+                hpx::threads::detail::get_thread_pool_num_tss() !=
+                    this->get_parent_pool()->get_pool_id().index())
+            {
+                return target;
+            }
+
+            // a queue is created when its worker starts
+            thread_queue_type const* target_queue = queues_[target].queue_;
+            thread_queue_type const* self_queue = queues_[self].queue_;
+            if (target_queue == nullptr || self_queue == nullptr)
+            {
+                return target;
+            }
+
+            std::int64_t const held = target_queue->get_thread_map_count();
+            if (held < static_cast<std::int64_t>(
+                           thread_queue_init_.cached_threads_count_) ||
+                self_queue->get_thread_map_count() >= held)
+            {
+                return target;
+            }
+            return self;
+        }
+
+        ///////////////////////////////////////////////////////////////////////
         // create a new thread and schedule it if the initial state is equal to
         // pending
         void create_thread(thread_init_data& data, thread_id_ref_type* id,
@@ -801,6 +838,8 @@ namespace hpx::threads::policies {
             thread_priority priority = data.priority;
             [[maybe_unused]] threads::task_size const size =
                 data.schedulehint.task_size();
+            bool const no_hint =
+                data.schedulehint.mode() == thread_schedule_hint_mode::none;
             // the caller chose the worker (as opposed to round-robin or NUMA
             // placement), see wake_up_for_small
             [[maybe_unused]] bool const placed_by_caller =
@@ -857,6 +896,10 @@ namespace hpx::threads::policies {
                 num_thread =
                     curr_queue_.data_.fetch_add(1, std::memory_order_relaxed) %
                     num_queues_;
+                if (no_hint && data.run_now)
+                {
+                    num_thread = avoid_full_queue(num_thread);
+                }
             }
             else if (num_thread >= num_queues_)
             {
