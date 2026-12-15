@@ -1021,6 +1021,9 @@ namespace hpx::threads::policies {
             }
             else if (schedulehint.mode() == thread_schedule_hint_mode::numa)
             {
+                // Note: unlike local_priority_queue_scheduler, this does not
+                // search for an active worker within the domain, so with
+                // elasticity a suspended worker can send the thread elsewhere.
                 num_thread = detail::select_numa_domain_worker(
                     numa_routing_, schedulehint.hint);
             }

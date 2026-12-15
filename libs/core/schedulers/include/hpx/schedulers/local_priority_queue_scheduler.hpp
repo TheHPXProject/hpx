@@ -2782,8 +2782,8 @@ namespace hpx::threads::policies {
             return select_active_pu(num_thread, allow_fallback);
         }
 
-        // NUMA domain index for each worker thread, indexed by thread number.
-        // Populated during on_start_thread(); used for NUMA-hint routing in
+        // Per-NUMA-domain worker lists and round-robin counters.
+        // Populated once via on_start_thread(); used for NUMA-hint routing in
         // create_thread() and schedule_thread().
         detail::numa_domain_routing numa_routing_;
 
