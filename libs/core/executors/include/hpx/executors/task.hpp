@@ -79,9 +79,22 @@ namespace hpx::execution::experimental {
 
     ///////////////////////////////////////////////////////////////////////////
     // change_coroutine_scheduler: P3552R3 scheduler migration type
+    //
+    // Like with_error, it has a constructor so that it is not aggregate
+    // initialized, which GCC 11 and 12 get wrong in the operand of co_await.
     HPX_CXX_CORE_EXPORT template <typename Scheduler>
     struct change_coroutine_scheduler
     {
+        template <typename S>
+            requires(!std::is_same_v<std::remove_cvref_t<S>,
+                         change_coroutine_scheduler> &&
+                std::is_constructible_v<Scheduler, S>)
+        constexpr change_coroutine_scheduler(S&& s) noexcept(
+            std::is_nothrow_constructible_v<Scheduler, S>)
+          : scheduler(HPX_FORWARD(S, s))
+        {
+        }
+
         Scheduler scheduler;
     };
 
