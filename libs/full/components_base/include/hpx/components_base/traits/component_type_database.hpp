@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/components_base/macros.hpp>
 #include <hpx/components_base/traits/component_registers_itself.hpp>
 
 #include <cstdint>
@@ -38,8 +39,9 @@ namespace hpx::traits {
     // id, which needs the component class itself to be exported too when
     // building with hidden visibility.
     template <typename Component>
-    struct HPX_ALWAYS_EXPORT component_type_database<Component,
-        std::enable_if_t<component_registers_itself_v<Component>>>
+    struct HPX_COMPONENT_REGISTERS_ITSELF_EXPORT
+        component_type_database<Component,
+            std::enable_if_t<component_registers_itself_v<Component>>>
     {
         // components::component_invalid is defined as -1
         inline static components::component_type value = -1;

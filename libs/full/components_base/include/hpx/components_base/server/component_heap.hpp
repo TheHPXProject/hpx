@@ -44,7 +44,7 @@ namespace hpx::components {
         // component class (which is needed for its type id to be shared,
         // see traits::component_type_database) makes this one shared, too.
         template <typename Component>
-        struct HPX_ALWAYS_EXPORT component_heap_storage
+        struct HPX_COMPONENT_REGISTERS_ITSELF_EXPORT component_heap_storage
         {
             inline static std::atomic<void*> heap = nullptr;
         };
@@ -59,7 +59,8 @@ namespace hpx::components {
         template <typename Component>
             requires(traits::component_registers_itself_v<
                 typename Component::type_holder>)
-        struct HPX_ALWAYS_EXPORT component_heap_impl<Component>
+        struct HPX_COMPONENT_REGISTERS_ITSELF_EXPORT
+            component_heap_impl<Component>
         {
             using valid = void;
 
