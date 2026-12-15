@@ -19,12 +19,14 @@
 #include <hpx/resource_partitioner/detail/partitioner.hpp>
 #include <hpx/resource_partitioner/partitioner.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -947,6 +949,22 @@ namespace hpx::resource::detail {
             return affinity_data_.get_pu_num(global_thread_num);
         }
         return global_thread_num;
+    }
+
+    std::size_t partitioner::get_num_worker_cores() const
+    {
+        std::size_t const num_threads = affinity_data_.get_num_threads();
+        if (is_initialized_ && !affinity_data_.affinities_disabled())
+        {
+            std::set<std::size_t> cores;
+            for (std::size_t i = 0; i != num_threads; ++i)
+            {
+                cores.insert(
+                    topo_.get_core_number(affinity_data_.get_pu_num(i)));
+            }
+            return cores.size();
+        }
+        return (std::min) (num_threads, topo_.get_number_of_cores());
     }
 
     std::size_t partitioner::get_thread_occupancy(std::size_t pu_num) const

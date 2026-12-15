@@ -89,12 +89,8 @@ namespace hpx::execution::experimental::detail {
     // complexes of AMD's processors), most of the data that other cores of a
     // large pool wrote is in other caches, as slow to reach as memory.
     HPX_CXX_CORE_EXPORT constexpr bool is_cache_shared_by_pool(
-        std::size_t const cache_cores, std::size_t const workers,
-        std::size_t const machine_cores) noexcept
+        std::size_t const cache_cores, std::size_t const pool_cores) noexcept
     {
-        // with more than one worker per core: the cores
-        std::size_t const pool_cores =
-            workers < machine_cores ? workers : machine_cores;
         return cache_cores > 1 && 2 * cache_cores >= pool_cores;
     }
 

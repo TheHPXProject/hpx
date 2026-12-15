@@ -23,6 +23,7 @@
 #include <hpx/execution.hpp>
 #include <hpx/functional.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/topology.hpp>
@@ -217,27 +218,25 @@ namespace {
 
     // The caches a pool shares: those of at least half of the cores its
     // workers run on, and of more than one.
-    constexpr bool shared_by_pool(std::size_t const cache_cores,
-        std::size_t const workers, std::size_t const machine_cores)
+    constexpr bool shared_by_pool(
+        std::size_t const cache_cores, std::size_t const pool_cores)
     {
         return hpx::execution::experimental::detail::is_cache_shared_by_pool(
-            cache_cores, workers, machine_cores);
+            cache_cores, pool_cores);
     }
 
     // a last level per socket, of 20 cores: all pools of two sockets share it
-    static_assert(shared_by_pool(20, 1, 40));
-    static_assert(shared_by_pool(20, 20, 40));
-    static_assert(shared_by_pool(20, 40, 40));
-    // two workers per core
-    static_assert(shared_by_pool(20, 80, 40));
+    static_assert(shared_by_pool(20, 1));
+    static_assert(shared_by_pool(20, 20));
+    static_assert(shared_by_pool(20, 40));
     // a last level per 4 cores: only the small pools do
-    static_assert(shared_by_pool(4, 4, 128));
-    static_assert(shared_by_pool(4, 8, 128));
-    static_assert(!shared_by_pool(4, 9, 128));
-    static_assert(!shared_by_pool(4, 128, 128));
+    static_assert(shared_by_pool(4, 4));
+    static_assert(shared_by_pool(4, 8));
+    static_assert(!shared_by_pool(4, 9));
+    static_assert(!shared_by_pool(4, 128));
     // a core's own cache
-    static_assert(!shared_by_pool(1, 1, 8));
-    static_assert(!shared_by_pool(1, 2, 8));
+    static_assert(!shared_by_pool(1, 1));
+    static_assert(!shared_by_pool(1, 2));
 
     // The size of the last cache above the first processing unit if the
     // cores of the workers share it, else 0.
@@ -249,8 +248,9 @@ namespace {
             hpx::threads::cache_info const info = topo.get_cache_info(0, level);
             if (info.size != 0 && info.cores != 0)
             {
-                return shared_by_pool(info.cores, hpx::get_os_thread_count(),
-                           topo.get_number_of_cores()) ?
+                return shared_by_pool(info.cores,
+                           hpx::resource::get_partitioner()
+                               .get_num_worker_cores()) ?
                     info.size :
                     0;
             }
@@ -334,7 +334,8 @@ namespace {
         // loop doesn't: 100000 doubles (1.6 MB) at 8 bytes per ns (1 ns per
         // element) need 100 cores of 1000 (1 us). The rate is that of the
         // whole footprint, not of a core's share (4096 bytes per ns, which
-        // would give one core), so the loop runs on all available cores.
+        // would give one core), so the loop runs on all available
+        // cores up to 100.
         exd::set_memory_rates(
             {{std::size_t(1) << 20, 4096}, {any_footprint, 8}});
         {
@@ -348,7 +349,7 @@ namespace {
             std::size_t const available = (std::max) (std::size_t(1),
                 hpx::execution::experimental::processing_units_count(
                     hpx::execution::parallel_executor()));
-            HPX_TEST_EQ(result.cores, available);
+            HPX_TEST_EQ(result.cores, (std::min) (available, std::size_t(100)));
             HPX_TEST_EQ(result.chunk_size,
                 available <= 1 ?
                     large :

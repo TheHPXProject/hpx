@@ -26,6 +26,7 @@
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/topology.hpp>
@@ -210,7 +211,8 @@ namespace {
             {
                 bool const shared = hpx::execution::experimental::detail::
                     is_cache_shared_by_pool(info.cores,
-                        hpx::get_os_thread_count(), topo.get_number_of_cores());
+                        hpx::resource::get_partitioner()
+                            .get_num_worker_cores());
                 return shared ? std::make_pair(level, info.size) :
                                 std::make_pair(0, std::size_t(0));
             }

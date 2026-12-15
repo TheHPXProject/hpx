@@ -891,8 +891,8 @@ namespace hpx {
 
             // the last level, if the workers' cores share it
             auto const& topo = threads::get_topology();
-            std::size_t const workers =
-                hpx::util::get_entry_as<std::size_t>(cfg, "hpx.os_threads", 1);
+            std::size_t const pool_cores =
+                resource::get_partitioner().get_num_worker_cores();
             threads::cache_info shared;
             int shared_level = 0;
             for (int level = 3; level >= 1; --level)
@@ -901,7 +901,7 @@ namespace hpx {
                 if (info.size != 0 && info.cores != 0)
                 {
                     if (ex::detail::is_cache_shared_by_pool(
-                            info.cores, workers, topo.get_number_of_cores()))
+                            info.cores, pool_cores))
                     {
                         shared = info;
                         shared_level = level;
