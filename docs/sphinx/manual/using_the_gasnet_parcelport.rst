@@ -222,7 +222,8 @@ Runtime settings
 The following settings configure the parcelport at runtime. ``mtu``, ``slots``
 and ``checksum`` are part of the wire protocol and must be the same on all
 localities; at startup the parcelport compares them across all localities
-unless ``hpx.parcel.gasnet.uniform_check`` is ``0``.
+unless ``hpx.parcel.gasnet.uniform_check`` is ``0``. Invalid values of ``mtu`` and
+``slots`` on any locality end the whole job.
 
 .. option:: --hpx:ini=hpx.parcel.gasnet.mtu=<bytes>
 
