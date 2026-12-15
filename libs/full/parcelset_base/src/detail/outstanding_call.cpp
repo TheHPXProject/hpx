@@ -120,8 +120,9 @@ namespace hpx::parcelset::detail {
 
         std::exception_ptr const e = HPX_GET_EXCEPTION(
             hpx::error::locality_was_disconnected, "abandon_outstanding_calls",
-            hpx::util::format("locality {} was disconnected before the result "
-                              "of a call to it arrived",
+            hpx::util::format("locality {} was disconnected or stopped "
+                              "responding before the result of a call to it "
+                              "arrived",
                 locality_id));
 
         while (abandoned != nullptr)
