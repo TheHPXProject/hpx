@@ -126,9 +126,17 @@ int main(int argc, char* argv[])
 {
     // one worker, so that all tasks share a queue, and a small cache
     hpx::init_params init_args;
-    init_args.cfg = {"--hpx:queuing=local-priority-tuned-fifo",
-        "hpx.os_threads!=1", "hpx.thread_queue.init_threads_count!=10",
+    init_args.cfg = {"hpx.os_threads!=1",
+        "hpx.thread_queue.init_threads_count!=10",
         "hpx.thread_queue.cached_threads_count!=4"};
+
+    // pick the scheduler here rather than with --hpx:queuing, which may be
+    // given on the command line as well (HPX_WITH_TESTS_COMMAND_LINE)
+    init_args.rp_callback = [](hpx::resource::partitioner& rp,
+                                hpx::program_options::variables_map const&) {
+        rp.create_thread_pool("default",
+            hpx::resource::scheduling_policy::local_priority_tuned_fifo);
+    };
 
     HPX_TEST_EQ(hpx::init(argc, argv, init_args), 0);
     return hpx::util::report_errors();
