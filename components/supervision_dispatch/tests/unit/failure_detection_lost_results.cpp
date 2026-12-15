@@ -83,10 +83,21 @@ namespace {
                     target, peer->join_epoch));
         }
 
+        // Code that runs inline once the peer is fenced and waits for one of
+        // the calls must not keep them from being completed.
+        hpx::shared_future<int> const call =
+            hpx::async<wait_forever_action>(target).share();
+        hpx::future<bool> waiter =
+            hpx::supervision::await_terminal(target, peer->join_epoch)
+                .then(hpx::launch::sync, [call](auto&&) {
+                    return call.wait_for(test_deadline) ==
+                        hpx::future_status::ready;
+                });
+
         // all of them arrived, so sending them can't report an error anymore
         HPX_TEST(wait_until([&] {
             return hpx::async<get_calls_started_action>(target).get() ==
-                results.size();
+                results.size() + 1;
         }));
         HPX_TEST(std::ranges::none_of(
             results, [](auto const& f) { return f.is_ready(); }));
@@ -116,6 +127,10 @@ namespace {
             }
             HPX_TEST_EQ(error, hpx::error::locality_was_disconnected);
         }
+
+        HPX_TEST(waiter.wait_until(deadline + test_deadline) ==
+            hpx::future_status::ready);
+        HPX_TEST(waiter.is_ready() && waiter.get());
 
         // new supervised calls are rejected
         HPX_TEST(hpx::supervision::check_admission(target, peer->join_epoch) ==
