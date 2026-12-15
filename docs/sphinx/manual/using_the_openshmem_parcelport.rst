@@ -122,8 +122,10 @@ with many round trips.
 binding, ``-x`` to forward environment variables). The size of the symmetric
 heap of every PE is set with the environment variable ``SMA_SYMMETRIC_SIZE``
 (for example ``-x SMA_SYMMETRIC_SIZE=1G``); Open MPI's default is 256 MiB.
-The parcelport's ring buffers take about ``2 * slots * mtu`` bytes per PE in the
-job from that heap, so large jobs or a large ``mtu`` need a larger heap.
+In a job of ``n`` PEs, the parcelport takes ``2 * n * slots * mtu`` bytes for its
+ring buffers and ``8 * n * n`` bytes for counters from the heap of every PE, so
+large jobs or a large ``mtu`` need a larger heap. For example, two PEs with 8
+slots and an ``mtu`` of 1 MiB need slightly more than 32 MiB.
 
 ``hpxrun.py`` supports the parcelport with ``-p openshmem -r oshrun``:
 
