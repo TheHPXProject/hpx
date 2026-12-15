@@ -2351,10 +2351,9 @@ system and application performance.
        thread object of the requested stack size could be reused. This
        includes the objects created when a worker thread starts
        (``hpx.thread_queue.init_threads_count`` per queue). Stackless threads
-       are not counted. Only the ``local-priority-*`` (including
-       ``local-priority-tuned-fifo``), ``static-priority`` and
-       ``abp-priority-*`` schedulers count these, the others report 0. This
-       counter is available only if the configuration time constant
+       are not counted. All schedulers of |hpx| count these except
+       ``shared-priority``, which reports 0, as do schedulers defined by the
+       user. This counter is available only if the configuration time constant
        ``HPX_WITH_THREAD_CUMULATIVE_COUNTS`` is set to ``ON`` (default:
        ``ON``).
 

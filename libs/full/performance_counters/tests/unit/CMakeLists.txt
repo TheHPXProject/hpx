@@ -40,3 +40,21 @@ foreach(test ${tests})
   )
 
 endforeach()
+
+# the same checks with the other schedulers that count (the default is
+# local-priority-tuned-fifo)
+add_hpx_unit_test(
+  "modules.performance_counters" stack_counters_local
+  EXECUTABLE stack_counters
+  PSEUDO_DEPS_NAME stack_counters ${stack_counters_PARAMETERS}
+  ARGS --scheduler=local
+)
+
+if(HPX_WITH_WORK_REQUESTING_SCHEDULERS)
+  add_hpx_unit_test(
+    "modules.performance_counters" stack_counters_workrequesting
+    EXECUTABLE stack_counters
+    PSEUDO_DEPS_NAME stack_counters ${stack_counters_PARAMETERS}
+    ARGS --scheduler=workrequesting
+  )
+endif()
