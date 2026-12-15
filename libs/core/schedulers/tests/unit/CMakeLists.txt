@@ -107,6 +107,15 @@ add_hpx_unit_test(
   ARGS --scheduler=tuned
 )
 
+# with no thread cache the normal priority threads keep round-robin placement
+add_hpx_unit_test(
+  "modules.schedulers" run_now_placement_no_cache
+  EXECUTABLE run_now_placement
+  PSEUDO_DEPS_NAME run_now_placement
+  THREADS_PER_LOCALITY 2
+  ARGS --hpx:ini=hpx.thread_queue.cached_threads_count=0
+)
+
 # with a single worker nobody else could convert the staged tasks
 add_hpx_unit_test(
   "modules.schedulers" min_tasks_to_steal_staged_single_worker

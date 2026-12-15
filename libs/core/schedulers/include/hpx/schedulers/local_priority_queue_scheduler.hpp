@@ -84,7 +84,8 @@
 //      normal priority thread created right away (run_now, e.g. the
 //      continuation of a future) goes to the creating worker instead if the
 //      queue picked holds cached_threads_count threads or more and the
-//      creating worker's queue fewer (see avoid_full_queue).
+//      creating worker's queue fewer (see avoid_full_queue). With
+//      cached_threads_count 0 the round-robin choice is kept.
 //    With elasticity enabled, select_active_pu moves the thread to a worker
 //    that is not suspended.
 //
@@ -805,6 +806,12 @@ namespace hpx::threads::policies {
             // a queue is created when its worker starts
             thread_queue_type const* target_queue = queues_[target].queue_;
             if (target_queue == nullptr || !target_queue->holds_cache_size())
+            {
+                return target;
+            }
+
+            // with no cache every stack is freed, so moving saves none
+            if (thread_queue_init_.cached_threads_count_ == 0)
             {
                 return target;
             }

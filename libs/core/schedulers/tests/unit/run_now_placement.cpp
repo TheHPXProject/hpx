@@ -8,7 +8,8 @@
 // continuation) without a hint goes to a queue picked round-robin, but not to
 // one that already holds hpx.thread_queue.cached_threads_count threads while
 // the creating worker's queue holds fewer. A bound thread created the same way
-// keeps round-robin placement.
+// keeps round-robin placement, and so does a normal priority one when
+// cached_threads_count is 0.
 //
 // Worker 0 is kept busy while short tasks on worker 1 each create such a
 // thread; the busy thread then counts the pending threads on its own queues.
@@ -17,6 +18,7 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/program_options.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/thread.hpp>
@@ -30,8 +32,8 @@
 #include <string>
 #include <thread>
 
-// hpx.thread_queue.cached_threads_count, see main
-constexpr std::int64_t cached_threads = 64;
+// hpx.thread_queue.cached_threads_count unless given on the command line
+constexpr std::int64_t default_cached_threads = 64;
 constexpr std::int64_t num_tasks = 1000;
 // tasks creating a bound thread instead, staged after the num_tasks ones
 constexpr std::int64_t num_bound_tasks = 100;
@@ -80,6 +82,9 @@ void run_case_impl()
 {
     HPX_TEST_EQ(hpx::get_worker_thread_num(), std::size_t(1));
 
+    std::int64_t const cached_threads = std::stoll(
+        hpx::get_config_entry("hpx.thread_queue.cached_threads_count", "-1"));
+
     auto state = std::make_shared<shared_state>();
     hpx::threads::thread_pool_base* pool = hpx::this_thread::get_pool();
 
@@ -127,9 +132,18 @@ void run_case_impl()
               << "), bound: " << state->pending_bound_on_busy << " (of "
               << num_bound_tasks << " created)\n";
 
-    // without the fix about half of them are on worker 0's queue
-    HPX_TEST_LTE(std::int64_t(0), state->pending_on_busy);
-    HPX_TEST_LTE(state->pending_on_busy, cached_threads);
+    if (cached_threads != 0)
+    {
+        // without the fix about half of them are on worker 0's queue
+        HPX_TEST_LTE(std::int64_t(0), state->pending_on_busy);
+        HPX_TEST_LTE(state->pending_on_busy, cached_threads);
+    }
+    else
+    {
+        // with no cache every stack is freed, so round-robin is kept
+        HPX_TEST_LTE(num_tasks / 4, state->pending_on_busy);
+        HPX_TEST_LTE(state->pending_on_busy, num_tasks);
+    }
 
     // round-robin puts about half of the bound threads there
     HPX_TEST_LTE(num_bound_tasks / 4, state->pending_bound_on_busy);
@@ -173,7 +187,7 @@ int main(int argc, char* argv[])
     hpx::local::init_params init_args;
     init_args.desc_cmdline = desc;
     init_args.cfg = {"hpx.thread_queue.cached_threads_count!=" +
-        std::to_string(cached_threads)};
+        std::to_string(default_cached_threads)};
     init_args.rp_callback = [](hpx::resource::partitioner& rp,
                                 hpx::program_options::variables_map const& vm) {
         rp.create_thread_pool("default",
