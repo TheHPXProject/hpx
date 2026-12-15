@@ -46,6 +46,14 @@ namespace hpx::actions::detail {
             std::string const& type_name, ctor_t ctor, ctor_t ctor_cont);
         HPX_EXPORT void register_typename(
             std::string const& type_name, std::uint32_t id);
+
+        // Registers an id that is valid for the current runtime only.
+        HPX_EXPORT void assign_id(
+            std::string const& type_name, std::uint32_t id);
+        // Forgets all ids registered by assign_id, the next runtime has to
+        // agree on new ones with its other localities.
+        HPX_EXPORT void reset_assigned_ids();
+
         HPX_EXPORT void fill_missing_typenames();
         HPX_EXPORT std::uint32_t try_get_id(std::string const& type_name) const;
         HPX_EXPORT std::vector<std::string> get_unassigned_typenames() const;
@@ -62,6 +70,7 @@ namespace hpx::actions::detail {
         std::uint32_t max_id_;
         typename_to_ctor_t typename_to_ctor_;
         typename_to_id_t typename_to_id_;
+        std::vector<std::string> assigned_;
         cache_t cache_;
     };
 

@@ -15,8 +15,10 @@
 #include <hpx/actions_base/actions_base_support.hpp>
 #include <hpx/actions_base/traits/action_remote_result.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/static_reinit.hpp>
 #include <hpx/modules/threading_base.hpp>
 
+#include <atomic>
 #include <cstdint>
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -88,11 +90,27 @@ namespace hpx::actions::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
+    // The ids of the actions are valid for one runtime only: the stored id is
+    // constructed anew for each runtime and looked up when it is first needed.
+    HPX_CXX_EXPORT struct cached_action_id
+    {
+        static constexpr std::uint32_t invalid_id = ~0u;
+
+        std::atomic<std::uint32_t> value{invalid_id};
+    };
+
     HPX_CXX_EXPORT template <typename Action>
     std::uint32_t get_action_id()
     {
-        static std::uint32_t id =
-            get_action_id_from_name(get_action_name<Action>());
+        hpx::util::reinitializable_static<cached_action_id, Action> cached;
+        std::atomic<std::uint32_t>& value = cached.get().value;
+
+        std::uint32_t id = value.load(std::memory_order_relaxed);
+        if (id == cached_action_id::invalid_id)
+        {
+            id = get_action_id_from_name(get_action_name<Action>());
+            value.store(id, std::memory_order_relaxed);
+        }
         return id;
     }
     /// \endcond

@@ -400,6 +400,14 @@ namespace hpx {
         // unload libraries
         runtime_support_->tidy();
 
+#if defined(HPX_HAVE_NETWORKING)
+        // The ids were agreed on with the localities of this runtime, the next
+        // one in this process may have others.
+        hpx::actions::detail::action_registry::instance().reset_assigned_ids();
+        hpx::serialization::detail::id_registry::instance()
+            .reset_assigned_ids();
+#endif
+
         LRT_(debug).format("~runtime_distributed(finished)");
 
         LPROGRESS_;

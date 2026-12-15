@@ -10,6 +10,13 @@ set(tests multiple_init multiple_init_2918 reentrant_stop shutdown_hang_6699
 
 set(unhandled_exception_582_PARAMETERS THREADS_PER_LOCALITY 1)
 
+if(HPX_WITH_NETWORKING)
+  set(tests ${tests} multiple_init_distributed)
+  # MPI can't be initialized again after it was finalized, which rules out the
+  # MPI, LCI, and LCW parcelports
+  set(multiple_init_distributed_PARAMETERS LOCALITIES 2 PARCELPORTS gasnet tcp)
+endif()
+
 if(HPX_WITH_FORCE_DISCONNECT)
   set(tests ${tests} dijkstra_termination_disconnected_locality_7474
             dijkstra_termination_disconnected_localities_7474
