@@ -82,6 +82,13 @@ namespace hpx::threads::policies {
             count(worker, scheduler_counter::steal_request_withdrawn);
         }
 
+        /// The worker sent or passed on a steal request to a sleeping worker
+        /// and woke it up for it.
+        void on_request_woke_sleeper(std::size_t const worker) const noexcept
+        {
+            count(worker, scheduler_counter::steal_request_woke_sleeper);
+        }
+
         /// The worker received the answer to its steal request.
         void on_tasks_received(
             std::size_t const worker, std::uint32_t const tasks) const noexcept

@@ -911,12 +911,15 @@ performance counters too, see :ref:`scheduler_tuning_performance_counters`):
      * Steals from the staged queues of other worker threads that got tasks.
    * * ``steal_request_sent``, ``steal_request_answered``,
        ``steal_request_forwarded``, ``steal_request_failed``,
-       ``steal_request_withdrawn``
+       ``steal_request_withdrawn``, ``steal_request_woke_sleeper``
      * The steal requests of the ``local-workrequesting-tuned-fifo`` scheduler
        (``0`` for other schedulers): new ones sent, answered with tasks, and
-       passed on (or restarted with other victims), and those that came back to
+       passed on (or restarted with other victims), those that came back to
        their sender while it had no work (``failed``) or had work again
-       (``withdrawn``).
+       (``withdrawn``), and those sent or passed on to a sleeping worker
+       thread, which was woken up for them (``woke_sleeper``, counted by the
+       worker thread that sent or passed them on; it is woken up only while
+       there is work in the pool).
    * * ``steal_tasks_sent``, ``steal_tasks_received``,
        ``steal_answers_received``
      * The tasks in the answers to steal requests, counted by the sender and the

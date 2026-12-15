@@ -76,6 +76,11 @@ void check_requests(policies::scheduler_tuning_counters const& counters)
     HPX_TEST_EQ(total(counters, counter::steal_tasks_sent), received);
     HPX_TEST_EQ(total(counters, counter::steal_request_answered),
         total(counters, counter::steal_answers_received));
+
+    // each request sent or passed on woke up at most one sleeping worker
+    HPX_TEST_LTE(total(counters, counter::steal_request_woke_sleeper),
+        total(counters, counter::steal_request_sent) +
+            total(counters, counter::steal_request_forwarded));
     HPX_TEST_LTE(total(counters, counter::steal_answers_received), received);
 
     // each task received is a thread stolen of some size
@@ -182,6 +187,47 @@ void test_steal(policies::scheduler_tuning_counters const& counters)
     HPX_TEST_LTE(run_small + num_tasks, total(counters, counter::run_small));
     HPX_TEST_LTE(
         run_unknown + num_tasks, total(counters, counter::run_unknown));
+}
+
+// A steal request sent or passed on to a sleeping worker while the pool has
+// work wakes that worker up, which the sender counts. The calling worker
+// queues tasks for itself and stays busy, the woken up workers ask the others
+// for work: with three workers or more, some of them ask a sleeping one.
+void test_steal_request_wakes_sleeper(
+    [[maybe_unused]] policies::scheduler_tuning_counters const& counters)
+{
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+    HPX_TEST_EQ(std::string(policies::get_scheduler_counter_name(
+                    counter::steal_request_woke_sleeper)),
+        std::string("steal_request_woke_sleeper"));
+
+    if (hpx::get_os_thread_count() < 3)
+    {
+        return;
+    }
+
+    repeat_until(
+        [] {
+            // let the idle workers go to sleep
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
+
+            hpx::latch done(static_cast<std::ptrdiff_t>(num_tasks + 1));
+            std::size_t const self = hpx::get_worker_thread_num();
+            for (std::size_t i = 0; i != num_tasks; ++i)
+            {
+                post_to(self, hpx::threads::small_task([&done] {
+                    busy(std::chrono::microseconds(20));
+                    done.count_down(1);
+                }));
+            }
+            // keep the tasks queued for a while
+            busy(std::chrono::milliseconds(1));
+            done.arrive_and_wait();
+        },
+        [&] {
+            return total(counters, counter::steal_request_woke_sleeper) != 0;
+        });
+#endif
 }
 
 void test_wake(
@@ -297,6 +343,7 @@ int hpx_main()
         {
             test_steal(*counters);
             test_wake(*counters);
+            test_steal_request_wakes_sleeper(*counters);
         }
     }
     return hpx::local::finalize();

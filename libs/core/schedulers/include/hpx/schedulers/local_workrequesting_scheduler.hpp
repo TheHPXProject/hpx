@@ -1105,17 +1105,23 @@ namespace hpx::threads::policies {
         // its thief can't send another one, so that worker is woken up, but
         // only if there is work: otherwise the requests of the last awake
         // workers, which get all of them back and send them again, would keep
-        // the others from sleeping.
-        void post_steal_request(std::size_t const victim, steal_request&& req)
+        // the others from sleeping. sender is the calling worker, which
+        // counts the wake ups.
+        void post_steal_request([[maybe_unused]] std::size_t const sender,
+            std::size_t const victim, steal_request&& req)
         {
             data_[victim].data_.requests_->set(HPX_MOVE(req));
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
             if constexpr (Rules::tunes_wake)
             {
                 if (this->is_sleeping(victim) &&
-                    get_queue_length(static_cast<std::size_t>(-1)) != 0)
+                    get_queue_length(static_cast<std::size_t>(-1)) != 0 &&
+                    this->wake_if_sleeping(victim))
                 {
-                    this->wake_if_sleeping(victim);
+                    if constexpr (Rules::counts)
+                    {
+                        rules_.on_request_woke_sleeper(sender);
+                    }
                 }
             }
 #endif
@@ -1180,7 +1186,7 @@ namespace hpx::threads::policies {
                     {
                         rules_.on_request_forwarded(d.num_thread_);
                     }
-                    post_steal_request(victim, HPX_MOVE(req));
+                    post_steal_request(d.num_thread_, victim, HPX_MOVE(req));
 #if defined(HPX_HAVE_WORKREQUESTING_STEAL_STATISTICS)
                     ++d.steal_requests_sent_;
 #endif
@@ -1237,7 +1243,7 @@ namespace hpx::threads::policies {
                     {
                         rules_.on_request_forwarded(d.num_thread_);
                     }
-                    post_steal_request(victim, HPX_MOVE(req));
+                    post_steal_request(d.num_thread_, victim, HPX_MOVE(req));
 #if defined(HPX_HAVE_WORKREQUESTING_STEAL_STATISTICS)
                     ++d.steal_requests_sent_;
 #endif
@@ -1257,7 +1263,7 @@ namespace hpx::threads::policies {
             {
                 rules_.on_request_forwarded(d.num_thread_);
             }
-            post_steal_request(victim, HPX_MOVE(req));
+            post_steal_request(d.num_thread_, victim, HPX_MOVE(req));
 #if defined(HPX_HAVE_WORKREQUESTING_STEAL_STATISTICS)
             ++d.steal_requests_sent_;
 #endif
@@ -2373,7 +2379,7 @@ namespace hpx::threads::policies {
                 {
                     rules_.on_request_sent(d.num_thread_);
                 }
-                post_steal_request(victim, HPX_MOVE(req));
+                post_steal_request(d.num_thread_, victim, HPX_MOVE(req));
 #if defined(HPX_HAVE_WORKREQUESTING_STEAL_STATISTICS)
                 ++d.steal_requests_sent_;
 #endif

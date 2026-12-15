@@ -133,6 +133,11 @@ namespace hpx::threads::policies {
         steal_request_failed,
         steal_request_withdrawn,
 
+        /// a steal request that was sent or passed on to a sleeping worker,
+        /// which was woken up for it (counted by the worker that sent or
+        /// passed it on)
+        steal_request_woke_sleeper,
+
         /// the tasks in those answers, counted by the victim and by the thief,
         /// and the answers the thief got
         steal_tasks_sent,
