@@ -6,6 +6,7 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 set(tests
+    bulk_execution_8403
     bulk_then_execute_3182
     bulk_sync_wait
     fork_from_other_context
@@ -16,6 +17,10 @@ set(tests
     pu_count_6184
     wrapping_executor
 )
+
+# The executor asks for more processing units than the pool has, which makes the
+# index queue spawning wrap around the worker threads.
+set(bulk_execution_8403_PARAMETERS THREADS_PER_LOCALITY 2)
 
 # parts must be larger than the hierarchical threshold (7) for the tasks that
 # capture the launch policy to be posted: the 16 elements of the test give parts
