@@ -61,6 +61,9 @@ namespace hpx::agas {
         std::mutex mtx;
         std::size_t connected;
 
+        // set by abort() to release spin() on startup failure
+        bool aborted_;
+
         std::vector<parcelset::endpoints_type> localities;
 
         // root locality: ids of all registrations handled so far
@@ -187,6 +190,9 @@ namespace hpx::agas {
             naming::address::address_type const& symbol_ns_ptr,
             bool is_connecting);
 
+        // Release all waiters in spin() after a startup failure.
+        void abort();
+
         void add_locality_endpoints(std::uint32_t locality_id,
             parcelset::endpoints_type const& endpoints);
     };
@@ -196,6 +202,8 @@ namespace hpx::agas {
         util::runtime_configuration const& ini_);
 
     HPX_CXX_EXPORT HPX_EXPORT void destroy_big_boot_barrier();
+
+    HPX_CXX_EXPORT HPX_EXPORT void abort_big_boot_barrier();
 
     HPX_CXX_EXPORT HPX_EXPORT big_boot_barrier& get_big_boot_barrier();
 }    // namespace hpx::agas

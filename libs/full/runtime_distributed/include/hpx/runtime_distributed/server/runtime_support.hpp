@@ -505,12 +505,10 @@ namespace hpx::components::server {
         bool stop_called_;
         bool stop_done_;
         bool terminated_;
-
         // Set (under mtx_) once another locality has removed this one with
         // hpx::force_disconnect(), see shutdown(). stop() then stops this
         // locality as removed, whichever path calls it first.
         bool force_disconnected_;
-
         std::thread::id main_thread_id_;
         std::atomic<bool> shutdown_all_invoked_;
 
