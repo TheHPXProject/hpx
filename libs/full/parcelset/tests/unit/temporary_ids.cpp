@@ -685,6 +685,57 @@ namespace {
         }
         HPX_TEST_EQ(servers_alive.load(), alive_before);
     }
+
+    void test_failed_chunk_write_keeps_decoded_credit()
+    {
+        std::size_t const alive_before = servers_alive;
+        hpx::id_type held = hpx::new_<server>(hpx::find_here()).get();
+        hpx::id_type received;
+        {
+            auto credits =
+                std::make_shared<hpx::parcelset::detail::message_credits>();
+            auto transferred_gid = split_credit(held);
+            credits->gids_.emplace_back(stripped(held), transferred_gid);
+            received = hpx::id_type(
+                transferred_gid, hpx::id_type::management_type::managed);
+
+            hpx::parcelset::parcel_buffer<> buffer;
+            buffer.data_.resize(4);
+            buffer.transmission_chunks_.emplace_back(0, 4);
+            buffer.message_credits_transferred_ = credits->receiver_may_own_;
+            std::size_t const archive_end = sizeof(buffer.size_) +
+                sizeof(buffer.data_size_) + sizeof(buffer.num_chunks_) +
+                sizeof(
+                    hpx::parcelset::parcel_buffer<>::transmission_chunk_type) +
+                buffer.data_.size();
+
+            buffer.note_failed_write(archive_end - 1);
+            HPX_TEST(
+                !credits->receiver_may_own_->load(std::memory_order_acquire));
+            buffer.note_failed_write(archive_end);
+            HPX_TEST(
+                credits->receiver_may_own_->load(std::memory_order_acquire));
+
+            hpx::parcelset::detail::call_for_each callback(
+                {}, {}, nullptr, HPX_MOVE(credits));
+            callback(std::make_error_code(std::errc::connection_reset));
+        }
+
+        // The receiver has decoded the ID. A later chunk failure must not
+        // return its credit on the sender as well.
+        held = hpx::invalid_id;
+        for (int i = 0; i != 50; ++i)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+            HPX_TEST_EQ(servers_alive.load(), alive_before + 1);
+        }
+        received = hpx::invalid_id;
+        for (int i = 0; i != 500 && servers_alive != alive_before; ++i)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        HPX_TEST_EQ(servers_alive.load(), alive_before);
+    }
 #endif
 
     // A parcel that is dropped after its preprocessing (as a parcelport does
@@ -783,6 +834,7 @@ int hpx_main(hpx::program_options::variables_map&)
     test_failed_real_pass_skips_empty_moved_credit();
 #if !defined(HPX_HAVE_CXX_MODULES)
     test_failed_write_returns_encoded_credit();
+    test_failed_chunk_write_keeps_decoded_credit();
 #endif
     test_dropped_parcel();
 

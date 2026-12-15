@@ -395,6 +395,8 @@ namespace hpx::parcelset {
                         auto credits =
                             std::make_shared<detail::message_credits>();
                         credits->gids_ = credit_data->move_taken_gids();
+                        buffer.message_credits_transferred_ =
+                            credits->receiver_may_own_;
                         buffer.message_credits_ = HPX_MOVE(credits);
                     }
                     arg_size = archive.bytes_written();
