@@ -16,16 +16,64 @@ endif()
 
 # C++26 std::simd is the default where the standard library has it (the C++
 # standard is checked as well: HPX_WITH_CXX26_SIMD stays in the cache when it is
-# lowered)
+# lowered). Otherwise EVE is, if nothing else was given (neither a backend nor
+# HPX_WITH_DATAPAR=OFF) and EVE is at hand: found by find_package (Eve_ROOT as a
+# CMake or environment variable, or the prefix paths) or fetched
+# (HPX_WITH_FETCH_EVE=ON), and EVE supports the target (see
+# hpx_check_eve_supported in HPX_SetupEve: an EVE found here is checked here, a
+# fetched one once it is fetched); where it doesn't, the backend is NONE.
+set(_hpx_datapar_backend_doc
+    "Define which vectorization library should be used. Options are: EVE, STD_SIMD (C++26 std::simd), STD_EXPERIMENTAL_SIMD, SVE, EMULATE, NONE (default: STD_SIMD if the standard library has <simd> with C++26, otherwise EVE if it is found or fetched and supports the target, NONE otherwise)"
+)
+set(_hpx_datapar_eve_default OFF)
 if(HPX_WITH_CXX26_SIMD AND HPX_WITH_CXX_STANDARD GREATER_EQUAL 26)
   set(DATAPAR_BACKEND "STD_SIMD")
 else()
   set(DATAPAR_BACKEND "NONE")
+  if(NOT DEFINED HPX_WITH_DATAPAR_BACKEND AND (NOT DEFINED HPX_WITH_DATAPAR
+                                               OR HPX_WITH_DATAPAR)
+  )
+    if(EVE_ROOT AND NOT Eve_ROOT)
+      set(Eve_ROOT ${EVE_ROOT})
+    endif()
+    # (find_package reads only eve_ROOT and EVE_ROOT from the environment, and
+    # EVE_ROOT only from CMake 3.27 on)
+    if(NOT Eve_ROOT AND DEFINED ENV{Eve_ROOT})
+      set(Eve_ROOT $ENV{Eve_ROOT})
+    elseif(NOT Eve_ROOT AND DEFINED ENV{EVE_ROOT})
+      set(Eve_ROOT $ENV{EVE_ROOT})
+    endif()
+    if(HPX_WITH_FETCH_EVE)
+      set(_hpx_datapar_eve_default ON)
+    else()
+      find_package(eve CONFIG QUIET PATHS ${Eve_ROOT})
+      if(eve_FOUND)
+        # (HPX_SetupEve finds the target eve::eve already defined: the check of
+        # a fetched EVE is there, before EVE is installed with HPX)
+        include(HPX_SetupEve)
+        hpx_check_eve_supported(
+          _hpx_datapar_eve_default LINK_LIBRARIES eve::eve
+        )
+        # where it was found, for the code using HPX (see HPXConfig.cmake)
+        if(_hpx_datapar_eve_default AND NOT Eve_ROOT)
+          set(Eve_ROOT
+              ${eve_DIR}
+              CACHE PATH "Eve base directory"
+          )
+        endif()
+      else()
+        hpx_info(
+          "No datapar backend was given and EVE wasn't found, the data-parallel algorithms are built without one (HPX_WITH_DATAPAR_BACKEND=NONE). Set Eve_ROOT as a CMake or environment variable to point to an installed EVE, or HPX_WITH_FETCH_EVE=ON to fetch EVE, to use EVE; set HPX_WITH_DATAPAR_BACKEND (NONE included) to choose a backend without this message."
+        )
+      endif()
+    endif()
+    if(_hpx_datapar_eve_default)
+      set(DATAPAR_BACKEND "EVE")
+    endif()
+  endif()
 endif()
 hpx_option(
-  HPX_WITH_DATAPAR_BACKEND
-  STRING
-  "Define which vectorization library should be used. Options are: EVE, STD_SIMD (C++26 std::simd), STD_EXPERIMENTAL_SIMD, SVE, EMULATE, NONE (default: STD_SIMD if the standard library has <simd> with C++26, NONE otherwise)"
+  HPX_WITH_DATAPAR_BACKEND STRING "${_hpx_datapar_backend_doc}"
   ${DATAPAR_BACKEND}
   STRINGS "EVE;STD_SIMD;STD_EXPERIMENTAL_SIMD;SVE;EMULATE;NONE"
 )
@@ -53,6 +101,12 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
   )
 
   include(HPX_SetupEve)
+
+  # (as the default backend, EVE is checked there and may have been replaced by
+  # NONE)
+endif()
+
+if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
   if(HPX_WITH_FETCH_EVE AND NOT FETCHCONTENT_SOURCE_DIR_EVE)
     # for the version registry (EVE_VERSION isn't maintained); a local source
     # (FETCHCONTENT_SOURCE_DIR_EVE) isn't the tag, its version isn't known
