@@ -59,7 +59,7 @@ int main()
         scheduler_mode::default_, num_threads, 0, notifier, ad,
         network_callback, 0, 1000, (std::numeric_limits<std::int64_t>::max)());
 
-    std::unique_ptr<sched_type> scheduler{new sched_type(scheduler_init)};
+    auto scheduler = std::make_unique<sched_type>(scheduler_init);
 
     // The modes the thread manager sets (with the idle backoff), but without
     // stealing, so that the threads posted to worker 0 below run there.
