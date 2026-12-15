@@ -170,7 +170,7 @@ namespace hpx::traits {
     //
     //      [hpx.parcel.lci]
     //      ...
-    //      priority = 200
+    //      priority = 50
     //
     template <>
     struct plugin_config_data<hpx::parcelset::policies::lci::parcelport>
