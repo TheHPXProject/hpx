@@ -277,7 +277,8 @@ with ``hpx::async<&f>``, such a component needs no macros at all::
 Every module (the executable or a shared library) that creates the component
 registers it. This needs ``hpx/modules/runtime_components.hpp``, which
 ``hpx/include/components.hpp`` includes: creating the component where it isn't
-included fails to compile. Components based on
+included fails to compile. When |hpx| is used as a C++ module, importing it
+always makes the registration available. Components based on
 ``hpx::components::component_base`` and on
 ``hpx::components::managed_component_base`` can register themselves.
 
@@ -289,14 +290,15 @@ executable. A component can also name itself with a static data member::
 
 If two different component types register themselves under the same name (for
 instance two types with the same name in anonymous namespaces), the runtime
-fails to start with ``hpx::error::duplicate_component_id``.
+fails to start with ``hpx::error::duplicate_component_id``. Names that differ
+in letter case only count as the same name.
 
 A few limitations apply:
 
 * A component that is used by more than one module, such as a component that
   is defined in a shared library and created by the executable as well, has to
   be exported using ``HPX_COMPONENT_EXPORT``, so that all modules share its
-  type id. On Windows, a component that registers itself can't be used by more
+  type id (and the heap of a managed component). On Windows, a component that registers itself can't be used by more
   than one module (executable or DLL) yet.
 * The component has to be in the executable or in a library that is loaded
   together with it. A component in a library that is loaded after the runtime

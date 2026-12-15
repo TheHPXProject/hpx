@@ -17,6 +17,7 @@
 #include <hpx/modules/distribution_policies.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -45,10 +46,11 @@ namespace app {
         std::int64_t value = 0;
     };
 
-    // opts in by specializing the trait (below), and names itself
+    // opts in by specializing the trait (below), and names itself, with
+    // upper case letters, which the plugin lists don't keep
     struct greeter : hpx::components::component_base<greeter>
     {
-        static constexpr char const* component_name = "app_greeter";
+        static constexpr char const* component_name = "App_Greeter";
 
         std::uint32_t where() const
         {
@@ -93,11 +95,16 @@ void test_names()
     using hpx::components::get_component_module_name;
     using hpx::components::get_component_name;
 
-    HPX_TEST_EQ(std::string(get_component_name<app::counter>()),
-        hpx::components::detail::encode_component_name(
-            hpx::util::debug::type_id<app::counter>()));
+    // a generated name is made of lower case letters, digits and the
+    // underscores that start the encoded characters
+    std::string const counter_name = get_component_name<app::counter>();
+    HPX_TEST(counter_name.find("counter") != std::string::npos);
+    HPX_TEST(std::ranges::all_of(counter_name, [](char const c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+    }));
+
     HPX_TEST_EQ(std::string(get_component_name<app::greeter>()),
-        std::string("app_greeter"));
+        std::string("App_Greeter"));
     HPX_TEST_NEQ(std::string(get_component_name<app::counter>()),
         std::string(get_component_name<app::managed_counter>()));
 

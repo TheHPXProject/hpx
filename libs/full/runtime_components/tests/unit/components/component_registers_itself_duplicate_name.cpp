@@ -5,7 +5,9 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // Two different component types that register themselves under the same name
-// make the runtime fail to start, instead of one of them being dropped.
+// make the runtime fail to start, instead of one of them being dropped. The
+// plugin lists ignore letter case, so names that differ in case only are the
+// same name.
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -28,7 +30,7 @@ namespace second {
     struct counter : hpx::components::component_base<counter>
     {
         using component_registers_itself = counter;
-        static constexpr char const* component_name = "duplicate_counter";
+        static constexpr char const* component_name = "Duplicate_Counter";
     };
 }    // namespace second
 
