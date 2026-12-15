@@ -318,6 +318,11 @@ namespace hpx::parcelset {
               , sender_(&mailboxes_)
               , receiver_(*this)
             {
+                // The flag is process-global, do_stop() of an earlier runtime
+                // of this process has set it.
+                detail::g_discard_received.store(
+                    false, std::memory_order_release);
+
                 here_ = here(my_pe_);
                 mailboxes_.set_progress_interval(
                     static_cast<std::uint32_t>(hpx::util::get_entry_as<int>(
