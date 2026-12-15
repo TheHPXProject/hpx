@@ -24,7 +24,10 @@ parcelport's own thread pool, ``parcel-pool-tcp``.
 
 The TCP parcelport has priority 1, lower than the MPI (100), LCI and LCW (50)
 parcelports, so if one of those is enabled as well, parcels go through that
-one. TCP is still the default bootstrap parcelport (``hpx.parcel.bootstrap``).
+one. TCP is also the default bootstrap parcelport (``hpx.parcel.bootstrap``),
+but only as long as none of the MPI, LCI, LCW or GASNet parcelports detects at
+startup that it is running. Those set ``hpx.parcel.bootstrap`` to themselves,
+so with ``mpirun`` and the MPI parcelport built, MPI is used for bootstrapping.
 Its settings are described in
 :ref:`the hpx.parcel.tcp section <ini_hpx_parcel_tcp>`.
 

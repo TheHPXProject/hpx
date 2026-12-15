@@ -16,8 +16,9 @@ component and AGAS modules need. It is separate from :ref:`modules_parcelset`
 because that module depends on actions and components in turn. It defines the
 abstract base classes ``hpx::parcelset::parcelport`` and
 ``hpx::parcelset::detail::parcel_base``, and ``hpx::parcelset::locality``, the
-address of a locality as one parcelport sees it, with an implementation for
-each parcelport type. It also defines ``hpx::parcelset::device_conduit``, the
+address of a locality as one parcelport sees it. The ``locality``
+implementations themselves are in the parcelport modules, one for each
+parcelport type. It also defines ``hpx::parcelset::device_conduit``, the
 interface of the device conduits that move device memory between localities
 below the parcelports (see :ref:`modules_device_conduit_ucx` and
 :ref:`modules_device_conduit_nccl`).
