@@ -13,6 +13,7 @@
 #include <hpx/modules/errors.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -98,6 +99,9 @@ namespace hpx::actions::detail {
                 cache_id(id, it->second.first, it->second.second);
             }
         }
+
+        // invalidate the ids stored by get_action_id()
+        action_id_generation.fetch_add(1, std::memory_order_release);
     }
 
     // This makes sure that the registries are consistent.
@@ -258,6 +262,9 @@ namespace hpx::actions::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // starts at one: get_action_id() has nothing stored for generation zero
+    std::atomic<std::uint32_t> action_id_generation(1);
+
     std::uint32_t get_action_id_from_name(char const* action_name)
     {
         using hpx::actions::detail::action_registry;

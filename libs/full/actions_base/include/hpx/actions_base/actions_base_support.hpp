@@ -15,11 +15,12 @@
 #include <hpx/actions_base/actions_base_support.hpp>
 #include <hpx/actions_base/traits/action_remote_result.hpp>
 #include <hpx/modules/functional.hpp>
-#include <hpx/modules/static_reinit.hpp>
 #include <hpx/modules/threading_base.hpp>
 
-#include <atomic>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -90,28 +91,26 @@ namespace hpx::actions::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    // The ids of the actions are valid for one runtime only: the stored id is
-    // constructed anew for each runtime and looked up when it is first needed.
-    HPX_CXX_EXPORT struct cached_action_id
-    {
-        static constexpr std::uint32_t invalid_id = ~0u;
-
-        std::atomic<std::uint32_t> value{invalid_id};
-    };
-
+    // The id of an action is valid for one runtime only, it is stored together
+    // with the generation it belongs to and looked up again for the next runtime.
+    // This doesn't use a reinitializable_static: the functions that registers
+    // may be part of a component library, which is unloaded before they run.
     HPX_CXX_EXPORT template <typename Action>
     std::uint32_t get_action_id()
     {
-        hpx::util::reinitializable_static<cached_action_id, Action> cached;
-        std::atomic<std::uint32_t>& value = cached.get().value;
+        static std::atomic<std::uint64_t> cached(0);    // generation | id
 
-        std::uint32_t id = value.load(std::memory_order_relaxed);
-        if (id == cached_action_id::invalid_id)
+        std::uint64_t const generation =
+            action_id_generation.load(std::memory_order_acquire);
+
+        std::uint64_t value = cached.load(std::memory_order_relaxed);
+        if ((value >> 32) != generation)
         {
-            id = get_action_id_from_name(get_action_name<Action>());
-            value.store(id, std::memory_order_relaxed);
+            value = (generation << 32) |
+                get_action_id_from_name(get_action_name<Action>());
+            cached.store(value, std::memory_order_relaxed);
         }
-        return id;
+        return static_cast<std::uint32_t>(value);
     }
     /// \endcond
 }    // namespace hpx::actions::detail
