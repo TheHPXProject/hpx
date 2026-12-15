@@ -177,4 +177,14 @@ if(HPX_WITH_COMPILE_ONLY_TESTS)
       FOLDER "Tests/Unit/Modules/Full/Components/CompileOnly"
     )
   endforeach()
+
+  # Importing the HPX C++ module makes the registrar available everywhere, so a
+  # component that registers itself always gets registered there. The check for
+  # a missing registrar applies to the headers, so test it with those.
+  if(HPX_WITH_FAIL_COMPILE_TESTS AND HPX_WITH_CXX_MODULES)
+    target_compile_definitions(
+      tests_unit_modules_runtime_components_fail_compile_component_registers_itself_registrar_missing
+      PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+  endif()
 endif()

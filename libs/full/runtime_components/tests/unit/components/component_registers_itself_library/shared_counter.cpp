@@ -15,9 +15,20 @@ namespace app {
         return hpx::new_<shared_counter>(locality).get();
     }
 
+    hpx::id_type create_shared_managed_counter(hpx::id_type const& locality)
+    {
+        return hpx::new_<shared_managed_counter>(locality).get();
+    }
+
     hpx::components::component_type shared_counter_type()
     {
         return hpx::components::get_component_type<shared_counter>();
+    }
+
+    void const* shared_managed_counter_heap()
+    {
+        return &hpx::components::component_heap<
+            shared_managed_counter::wrapping_type>();
     }
 }    // namespace app
 #endif

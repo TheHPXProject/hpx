@@ -10,7 +10,9 @@
 #include <hpx/components_base/traits/component_registers_itself.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 namespace hpx::components {
 

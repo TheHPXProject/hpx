@@ -20,9 +20,9 @@
 #include <hpx/modules/preprocessor.hpp>
 #include <hpx/modules/thread_support.hpp>
 
-#include <concepts>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <string>
 #endif
 
@@ -309,12 +309,11 @@ namespace hpx::components {
         // Turns a type name into a component name: plugin and ini names are
         // lower case, so every character other than [a-z0-9] is hex encoded,
         // which keeps different type names apart.
-        HPX_CXX_EXPORT HPX_EXPORT std::string encode_component_name(
-            char const* type_name);
+        HPX_EXPORT std::string encode_component_name(char const* type_name);
 
         // A component instance type (component<T>, managed_component<T>)
         // wrapping a component that registers itself.
-        HPX_CXX_EXPORT template <typename Component>
+        template <typename Component>
         concept wraps_component_registering_itself =
             requires { typename Component::type_holder; } &&
             traits::component_registers_itself_v<
