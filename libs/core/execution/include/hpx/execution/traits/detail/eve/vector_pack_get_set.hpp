@@ -14,6 +14,8 @@
 #include <hpx/execution/traits/detail/eve/vector_pack_simd.hpp>
 #include <hpx/execution/traits/vector_pack_alignment_size.hpp>
 
+#include <eve/module/core.hpp>
+
 #include <cstddef>
 
 namespace hpx::parallel::traits {
@@ -61,6 +63,14 @@ namespace hpx::parallel::traits {
     {
         HPX_ASSERT(index == 0);
         sc = val;
+    }
+
+    ///////////////////////////////////////////////////////////////////////
+    HPX_CXX_CORE_EXPORT template <typename Vector>
+        requires(is_vector_pack_v<Vector>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_iota() noexcept
+    {
+        return eve::iota(eve::as<Vector>{});
     }
 }    // namespace hpx::parallel::traits
 

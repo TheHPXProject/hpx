@@ -11,10 +11,14 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/program_options/errors.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <limits>
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx::program_options {
 

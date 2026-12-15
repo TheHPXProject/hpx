@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/loop.hpp>
 
@@ -47,15 +48,15 @@ namespace hpx::parallel::detail {
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_equal_t<ExPolicy> sequential_equal =
-        sequential_equal_t<ExPolicy>{};
+    inline constexpr sequential_equal_t<policy_kind_t<ExPolicy>>
+        sequential_equal = sequential_equal_t<policy_kind_t<ExPolicy>>{};
 #else
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter1,
         typename InIter2, typename F>
     HPX_HOST_DEVICE HPX_FORCEINLINE bool sequential_equal(
         InIter1 first1, InIter1 last1, InIter2 first2, F&& f)
     {
-        return sequential_equal_t<ExPolicy>{}(
+        return sequential_equal_t<policy_kind_t<ExPolicy>>{}(
             first1, last1, first2, HPX_FORWARD(F, f));
     }
 
@@ -64,7 +65,7 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE void sequential_equal(
         ZipIterator it, std::size_t part_count, Token& tok, F&& f)
     {
-        return sequential_equal_t<ExPolicy>{}(
+        return sequential_equal_t<policy_kind_t<ExPolicy>>{}(
             it, part_count, tok, HPX_FORWARD(F, f));
     }
 #endif
@@ -110,8 +111,9 @@ namespace hpx::parallel::detail {
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_equal_binary_t<ExPolicy>
-        sequential_equal_binary = sequential_equal_binary_t<ExPolicy>{};
+    inline constexpr sequential_equal_binary_t<policy_kind_t<ExPolicy>>
+        sequential_equal_binary =
+            sequential_equal_binary_t<policy_kind_t<ExPolicy>>{};
 #else
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter1,
         typename Sent1, typename InIter2, typename Sent2, typename F,
@@ -120,8 +122,8 @@ namespace hpx::parallel::detail {
         Sent1 last1, InIter2 first2, Sent2 last2, F&& f, Proj1&& proj1,
         Proj2&& proj2)
     {
-        return sequential_equal_binary_t<ExPolicy>{}(first1, last1, first2,
-            last2, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
+        return sequential_equal_binary_t<policy_kind_t<ExPolicy>>{}(first1,
+            last1, first2, last2, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
             HPX_FORWARD(Proj2, proj2));
     }
 
@@ -130,8 +132,8 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE void sequential_equal_binary(ZipIterator it,
         std::size_t part_count, Token& tok, F&& f, Proj1&& proj1, Proj2&& proj2)
     {
-        return sequential_equal_binary_t<ExPolicy>{}(it, part_count, tok,
-            HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
+        return sequential_equal_binary_t<policy_kind_t<ExPolicy>>{}(it,
+            part_count, tok, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
             HPX_FORWARD(Proj2, proj2));
     }
 #endif

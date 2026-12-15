@@ -5,6 +5,9 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 set(tests
+    adaptive_spin_tuner
+    idle_round_limit
+    idle_tuning_table
     lockfree_fifo_double_backend
     min_tasks_to_steal_staged
     numa_stealing_domains
@@ -13,7 +16,9 @@ set(tests
     schedule_hint_none_stale_queue_6978
     scheduler_mode_overrides
     scheduler_tuning
+    scheduler_tuning_update
     shared_priority_queue_external_cleanup
+    shared_priority_queue_thread_creation
     steal_pending_early
     steal_staged_early
     thread_queue_get_next_threads
@@ -25,8 +30,10 @@ if(HPX_WITH_WORK_REQUESTING_SCHEDULERS)
   list(
     APPEND
     tests
+    workrequesting_has_work_for
     workrequesting_numa
     workrequesting_numa_hint
+    workrequesting_pending_boost
     workrequesting_random_victim
     workrequesting_run_as_child
     workrequesting_steal
@@ -34,21 +41,27 @@ if(HPX_WITH_WORK_REQUESTING_SCHEDULERS)
     workrequesting_staged_stealing
     workrequesting_suspend_resume
   )
+  set(workrequesting_has_work_for_PARAMETERS THREADS_PER_LOCALITY 1)
   set(workrequesting_staged_stealing_PARAMETERS THREADS_PER_LOCALITY 4)
+  set(workrequesting_pending_boost_PARAMETERS THREADS_PER_LOCALITY 1)
 endif()
 
 set(workrequesting_numa_hint_PARAMETERS THREADS_PER_LOCALITY 4)
 
 set(min_tasks_to_steal_staged_PARAMETERS THREADS_PER_LOCALITY 4)
 set(queue_length_all_threads_PARAMETERS THREADS_PER_LOCALITY 1)
+set(idle_tuning_table_PARAMETERS THREADS_PER_LOCALITY 2)
 
 # with a single worker the task's last reference is dropped by the external
 # thread, see the test
 set(shared_priority_queue_external_cleanup_PARAMETERS THREADS_PER_LOCALITY 1)
+set(shared_priority_queue_thread_creation_PARAMETERS THREADS_PER_LOCALITY 2)
 
 set(steal_staged_early_PARAMETERS THREADS_PER_LOCALITY 4)
 set(steal_pending_early_PARAMETERS THREADS_PER_LOCALITY 4)
 set(wake_by_task_size_PARAMETERS THREADS_PER_LOCALITY 4)
+# the stop of a suspended pool needs a second pool, see the test
+set(scheduler_tuning_update_PARAMETERS THREADS_PER_LOCALITY 2)
 
 # ##############################################################################
 foreach(test ${tests})
@@ -67,6 +80,22 @@ foreach(test ${tests})
 
   add_hpx_unit_test("modules.schedulers" ${test} ${${test}_PARAMETERS})
 endforeach()
+
+add_hpx_unit_test(
+  "modules.schedulers" shared_priority_queue_thread_creation_shared_queue
+  EXECUTABLE shared_priority_queue_thread_creation
+  PSEUDO_DEPS_NAME shared_priority_queue_thread_creation
+  THREADS_PER_LOCALITY 2
+  ARGS --shared-normal-queue --hpx:ini=hpx.thread_queue.cached_threads_count=8
+)
+
+add_hpx_unit_test(
+  "modules.schedulers" shared_priority_queue_thread_creation_shared_high_queue
+  EXECUTABLE shared_priority_queue_thread_creation
+  PSEUDO_DEPS_NAME shared_priority_queue_thread_creation
+  THREADS_PER_LOCALITY 2
+  ARGS --shared-high-queue --hpx:ini=hpx.thread_queue.cached_threads_count=8
+)
 
 # with a single worker nobody else could convert the staged tasks
 add_hpx_unit_test(

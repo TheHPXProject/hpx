@@ -11,7 +11,9 @@
 
 #if defined(HPX_HAVE_CXX26_CONTRACTS)
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <contracts>
+#endif
 
 namespace hpx::contracts {
 

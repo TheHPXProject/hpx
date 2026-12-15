@@ -9,6 +9,7 @@ set(tests
     annotation_property
     async_scope
     bulk_completion
+    bulk_execute_dependent
     bulk_completion_scheduler
     created_executor
     execution_policy_mappings
@@ -17,6 +18,8 @@ set(tests
     explicit_scheduler_executor
     fork_join_executor
     fork_join_executor_from
+    fork_join_executor_pools
+    fork_join_executor_single_task
     limiting_executor
     parallel_executor
     parallel_executor_parameters
@@ -31,7 +34,11 @@ set(tests
     sequenced_executor
     service_executors
     shared_parallel_executor
+    shared_suspending_fork_join_executor
+    slot_domains
     standalone_thread_pool_executor
+    suspending_fork_join_executor
+    suspending_fork_join_executor_shutdown
     task_scheduler
     thread_pool_scheduler
 )
@@ -52,6 +59,9 @@ foreach(test ${tests})
   set(sources ${test}.cpp)
 
   set(${test}_PARAMETERS THREADS_PER_LOCALITY 4)
+  if(test STREQUAL "limiting_executor")
+    list(APPEND limiting_executor_PARAMETERS TIMEOUT 45)
+  endif()
 
   source_group("Source Files" FILES ${sources})
 
@@ -71,3 +81,26 @@ foreach(test ${tests})
   add_hpx_unit_test("modules.executors" ${test} ${${test}_PARAMETERS})
 
 endforeach()
+
+# fork_join_executor on a thread pool that doesn't start at worker thread 0
+add_hpx_unit_test(
+  "modules.executors" fork_join_executor_pools_offset
+  EXECUTABLE fork_join_executor_pools
+  PSEUDO_DEPS_NAME fork_join_executor_pools
+  THREADS_PER_LOCALITY 4
+  ARGS --pool-offset
+)
+
+if(HPX_WITH_CXX_MODULES
+   AND HPX_WITH_CXX20_COROUTINES
+   AND (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+)
+  # Clang (last tested version is v23.1.6) crashes compiling the following tests
+  # when C++ module support is enabled.
+  set(failing_clang_tests coroutine_task)
+  foreach(test ${failing_clang_tests})
+    target_compile_definitions(
+      ${test}_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+  endforeach()
+endif()

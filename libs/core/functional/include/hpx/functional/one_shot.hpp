@@ -9,15 +9,17 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
-#include <hpx/functional/invoke.hpp>
 #include <hpx/functional/traits/get_function_address.hpp>
 #include <hpx/functional/traits/get_function_annotation.hpp>
+#include <hpx/modules/tag_invoke.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/tracing.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::util {
 
@@ -124,6 +126,20 @@ namespace hpx::util {
                 return traits::get_task_size<F, Size>::call(_f);
             }
 
+            [[nodiscard]] constexpr hpx::chrono::picoseconds get_task_time()
+                const noexcept
+            {
+                return traits::get_task_time<F>::call(_f);
+            }
+
+            template <threads::thread_stacksize Default =
+                          threads::thread_stacksize::unknown>
+            [[nodiscard]] constexpr threads::thread_stacksize get_stack_size()
+                const noexcept
+            {
+                return traits::get_stack_size<F, Default>::call(_f);
+            }
+
         public:    // exposition-only
             F _f;
 #if defined(HPX_DEBUG)
@@ -190,6 +206,28 @@ namespace hpx::traits {
             util::detail::one_shot_wrapper<F> const& f) noexcept
         {
             return f.template get_task_size<Size>();
+        }
+    };
+
+    template <typename F>
+    struct get_task_time<util::detail::one_shot_wrapper<F>>
+    {
+        [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+            util::detail::one_shot_wrapper<F> const& f) noexcept
+        {
+            return f.get_task_time();
+        }
+    };
+
+    // the stack size is the one of the function it calls
+    template <threads::thread_stacksize Default, typename F>
+    struct get_stack_size<util::detail::one_shot_wrapper<F>, Default>
+      : get_stack_size<F, Default>
+    {
+        [[nodiscard]] static constexpr threads::thread_stacksize call(
+            util::detail::one_shot_wrapper<F> const& f) noexcept
+        {
+            return f.template get_stack_size<Default>();
         }
     };
 }    // namespace hpx::traits

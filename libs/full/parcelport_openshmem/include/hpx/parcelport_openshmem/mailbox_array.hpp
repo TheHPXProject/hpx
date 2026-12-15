@@ -12,20 +12,26 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/errors.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
 #include <atomic>
+#endif
 #if defined(__x86_64__)
 #include <immintrin.h>
 #endif
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <bit>
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <utility>
+#endif
 
 #include <shmem.h>
 

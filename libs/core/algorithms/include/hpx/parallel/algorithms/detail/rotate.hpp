@@ -21,17 +21,38 @@ namespace hpx::parallel::detail {
     constexpr void sequential_rotate_helper(
         Iter first, Iter new_first, Sent last)
     {
-        Iter next = new_first;
-        while (first != next)
+        if constexpr (std::random_access_iterator<Iter> &&
+            std::permutable<Iter> && std::sentinel_for<Sent, Iter>)
         {
-            std::ranges::iter_swap(first++, next++);
-            if (next == last)
+            Iter const last_it = std::ranges::next(new_first, last);
+            auto const left = new_first - first;
+            // GCC doesn't vectorize std::ranges::rotate for equal halves
+            if (left == last_it - new_first)
             {
-                next = new_first;
+                for (auto n = left; n > 0; --n)
+                {
+                    std::ranges::iter_swap(first++, new_first++);
+                }
             }
-            else if (first == new_first)
+            else
             {
-                new_first = next;
+                std::ranges::rotate(first, new_first, last_it);
+            }
+        }
+        else
+        {
+            Iter next = new_first;
+            while (first != next)
+            {
+                std::ranges::iter_swap(first++, next++);
+                if (next == last)
+                {
+                    next = new_first;
+                }
+                else if (first == new_first)
+                {
+                    new_first = next;
+                }
             }
         }
     }

@@ -336,22 +336,8 @@ namespace hpx::resource::detail {
         }
 #endif
 
-        std::string const default_scheduler_mode_str =
-            rtcfg_.get_entry("hpx.default_scheduler_mode", std::string());
-        if (!default_scheduler_mode_str.empty())
-        {
-            default_scheduler_mode_ =
-                static_cast<threads::policies::scheduler_mode>(
-                    hpx::util::from_string<std::size_t>(
-                        default_scheduler_mode_str));
-            HPX_ASSERT_MSG(
-                (default_scheduler_mode_ &
-                    ~threads::policies::scheduler_mode::all_flags) == 0,
-                "hpx.default_scheduler_mode contains unknown scheduler "
-                "modes");
-        }
-
-        // Create the default pool
+        // Create the default pool (its mode is set from the configuration in
+        // init, which has it)
         initial_thread_pools_.emplace_back(
             "default", scheduling_policy::unspecified, default_scheduler_mode_);
     }
@@ -1011,6 +997,42 @@ namespace hpx::resource::detail {
         mode_ = rpmode;
         rtcfg_ = rtcfg;
         affinity_data_ = affinity_data;
+
+        // The mode of the default pool, and of the pools created later with
+        // a scheduler function. Read here, as the configuration is not known
+        // before (the pools a user creates are created after this).
+        std::string const default_scheduler_mode_str =
+            rtcfg_.get_entry("hpx.default_scheduler_mode", std::string());
+        if (!default_scheduler_mode_str.empty())
+        {
+            // checked before it is narrowed to a scheduler_mode, so that no
+            // bit is lost
+            std::uint64_t mode = 0;
+            try
+            {
+                mode = hpx::util::from_string<std::uint64_t>(
+                    default_scheduler_mode_str);
+            }
+            catch (hpx::util::bad_lexical_cast const&)
+            {
+                throw_invalid_argument("partitioner::init",
+                    hpx::util::format("hpx.default_scheduler_mode ({1}) is "
+                                      "not a number",
+                        default_scheduler_mode_str));
+            }
+            if ((mode &
+                    ~static_cast<std::uint64_t>(
+                        threads::policies::scheduler_mode::all_flags)) != 0)
+            {
+                throw_invalid_argument("partitioner::init",
+                    hpx::util::format("hpx.default_scheduler_mode ({1}) "
+                                      "contains unknown scheduler modes",
+                        default_scheduler_mode_str));
+            }
+            default_scheduler_mode_ =
+                static_cast<threads::policies::scheduler_mode>(mode);
+            initial_thread_pools_[0].mode_ = default_scheduler_mode_;
+        }
 
         fill_topology_vectors();
 

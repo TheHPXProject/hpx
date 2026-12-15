@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <ctime>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ios>
 #include <ostream>
 #include <stdexcept>
@@ -20,6 +21,7 @@
 #include <string_view>
 #include <type_traits>
 #include <vector>
+#endif
 
 namespace hpx::util {
 

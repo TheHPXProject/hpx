@@ -7,10 +7,14 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/tracing.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#include <type_traits>
+#endif
 
 namespace hpx::traits {
 
@@ -33,6 +37,29 @@ namespace hpx::traits {
                 hpx::tracing::create_annotation_handle(
                     get_function_annotation<F>::call(f));
             return sh;
+        }
+    };
+
+    // A wrapper of a function (see wrapped_function_traits) has the
+    // annotation of the function it wraps.
+    template <typename F>
+    struct get_function_annotation<F, std::enable_if_t<wrapping_function<F>>>
+    {
+        static constexpr char const* call(F const& f) noexcept
+        {
+            return get_function_annotation<wrapped_function_t<F>>::call(
+                unwrap_function(f));
+        }
+    };
+
+    template <typename F>
+    struct get_function_annotation_tracing<F,
+        std::enable_if_t<wrapping_function<F>>>
+    {
+        static hpx::tracing::annotation_handle call(F const& f)
+        {
+            return get_function_annotation_tracing<wrapped_function_t<F>>::call(
+                unwrap_function(f));
         }
     };
 }    // namespace hpx::traits

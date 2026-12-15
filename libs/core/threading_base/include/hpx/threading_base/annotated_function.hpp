@@ -21,9 +21,11 @@
 #endif
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx {
 
@@ -173,6 +175,54 @@ struct hpx::traits::get_task_size<hpx::detail::annotated_function<F>, Size>
     {
         return get_task_size<
             typename hpx::detail::annotated_function<F>::fun_type, Size>::call(f
+                .get_bound_function());
+    }
+};
+
+template <typename F>
+struct hpx::traits::get_task_time<hpx::detail::annotated_function<F>>
+{
+    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+        hpx::detail::annotated_function<F> const& f) noexcept
+    {
+        return get_task_time<
+            typename hpx::detail::annotated_function<F>::fun_type>::call(f
+                .get_bound_function());
+    }
+};
+
+template <typename F>
+struct hpx::traits::get_task_bytes<hpx::detail::annotated_function<F>>
+{
+    [[nodiscard]] static constexpr std::size_t call(
+        hpx::detail::annotated_function<F> const& f) noexcept
+    {
+        return get_task_bytes<
+            typename hpx::detail::annotated_function<F>::fun_type>::call(f
+                .get_bound_function());
+    }
+};
+
+template <typename F>
+struct hpx::traits::get_task_bytes_factor<hpx::detail::annotated_function<F>>
+{
+    [[nodiscard]] static constexpr float call(
+        hpx::detail::annotated_function<F> const& f) noexcept
+    {
+        return get_task_bytes_factor<
+            typename hpx::detail::annotated_function<F>::fun_type>::call(f
+                .get_bound_function());
+    }
+};
+
+template <typename F>
+struct hpx::traits::get_task_footprint<hpx::detail::annotated_function<F>>
+{
+    [[nodiscard]] static constexpr std::size_t call(
+        hpx::detail::annotated_function<F> const& f) noexcept
+    {
+        return get_task_footprint<
+            typename hpx::detail::annotated_function<F>::fun_type>::call(f
                 .get_bound_function());
     }
 };

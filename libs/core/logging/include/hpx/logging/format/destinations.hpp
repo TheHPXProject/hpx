@@ -19,11 +19,13 @@
 #include <hpx/config.hpp>
 #include <hpx/logging/manipulator.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ios>
 #include <iosfwd>
 #include <memory>
 #include <ostream>
 #include <string>
+#endif
 
 namespace hpx::util::logging::destination {
 

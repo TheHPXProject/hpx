@@ -543,18 +543,28 @@ namespace hpx::performance_counters::server {
 
     ///////////////////////////////////////////////////////////////////////////
     // Start and stop this counter. We dispatch the calls to the base counter
-    // and control our own interval_timer.
+    // and control our own interval_timer. Whether the counter runs is kept in
+    // running_: the timer doesn't count as started while it evaluates, so a
+    // stop that asked it would then do nothing, and the timer would go on
+    // (keeping the runtime from shutting down). start() and stop() hold
+    // start_stop_mtx_ throughout (both suspend in calls of the base counter),
+    // so neither sees the other half done.
     template <typename Statistic>
     bool statistics_counter<Statistic>::start()
     {
-        if (!timer_.is_started())
+        std::lock_guard<hpx::mutex> l(start_stop_mtx_);
+        if (running_)
+            return false;
+
+        bool result = false;
+        try
         {
             // start base counter
             if (!base_counter_id_ && !ensure_base_counter())
                 return false;
 
             performance_counters::performance_counter c(base_counter_id_);
-            bool result = c.start(launch::sync);
+            result = c.start(launch::sync);
             if (result)
             {
                 // acquire the current value of the base counter
@@ -575,16 +585,29 @@ namespace hpx::performance_counters::server {
                 // start/stop operations
                 timer_.start(true);
             }
-            return result;
         }
-        return false;
+        catch (...)
+        {
+            // a start that failed leaves the counter stopped, so that it can
+            // be started again (the base counter may have been started)
+            timer_.stop();
+            throw;
+        }
+
+        running_ = true;
+        return result;
     }
 
     template <typename Statistic>
     bool statistics_counter<Statistic>::stop()
     {
-        if (timer_.is_started())
+        std::lock_guard<hpx::mutex> l(start_stop_mtx_);
+        if (running_)
         {
+            running_ = false;
+
+            // also ends a timer that evaluates right now (see
+            // interval_timer::evaluate)
             timer_.stop();
 
             if (!base_counter_id_ && !ensure_base_counter())

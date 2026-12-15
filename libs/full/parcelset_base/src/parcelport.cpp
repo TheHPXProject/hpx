@@ -17,6 +17,10 @@
 #include <hpx/modules/threading.hpp>
 #include <hpx/modules/tracing.hpp>
 #include <hpx/modules/util.hpp>
+#if defined(HPX_HAVE_PARCELPORT_CUDA_SUPPORT) ||                               \
+    defined(HPX_HAVE_PARCELPORT_HIP_SUPPORT)
+#include <hpx/modules/async_cuda.hpp>
+#endif
 
 #include <hpx/parcelset_base/parcelport.hpp>
 
@@ -80,6 +84,17 @@ namespace hpx::parcelset {
         {
             async_serialization_ = true;
         }
+
+        // host chunks through the device conduit need the chunks; a value
+        // per destination class, by default the parcelport's one
+        int const host_chunks =
+            hpx::util::get_entry_as<int>(ini, key + ".conduit_host_chunks", 0);
+        conduit_host_chunks_same_node_ = allow_zero_copy_optimizations_ &&
+            hpx::util::get_entry_as<int>(
+                ini, key + ".same_node.conduit_host_chunks", host_chunks) != 0;
+        conduit_host_chunks_other_nodes_ = allow_zero_copy_optimizations_ &&
+            hpx::util::get_entry_as<int>(ini,
+                key + ".other_nodes.conduit_host_chunks", host_chunks) != 0;
     }
 
     int parcelport::priority() const noexcept
@@ -104,6 +119,42 @@ namespace hpx::parcelset {
     }
 
     void parcelport::initialized() {}
+
+    // A network library that is handed device memory calls the CUDA (HIP)
+    // driver API on the thread that calls it, e.g. UCX (CUDA-aware MPI)
+    // exports a dma-buf handle of device memory to register it with the
+    // network card, which fails without a current context. Parcelports are
+    // called from background work, which runs on any of the runtime's
+    // threads, so each of them gets the device's primary context current when
+    // it starts.
+    void parcelport::on_start_thread(
+        std::size_t, std::size_t, char const*, char const*)
+    {
+#if defined(HPX_HAVE_PARCELPORT_CUDA_SUPPORT) ||                               \
+    defined(HPX_HAVE_PARCELPORT_HIP_SUPPORT)
+        if (device_ >= 0 && cudaSetDevice(device_) != cudaSuccess)
+        {
+            // the network calls with device memory will report it
+            (void) cudaGetLastError();
+        }
+#endif
+    }
+
+    bool parcelport::use_device_memory()
+    {
+#if defined(HPX_HAVE_PARCELPORT_CUDA_SUPPORT) ||                               \
+    defined(HPX_HAVE_PARCELPORT_HIP_SUPPORT)
+        int device = -1;
+        if (cudaGetDevice(&device) == cudaSuccess)
+        {
+            device_ = device;
+            return true;
+        }
+        // no usable device on this locality (e.g. none visible)
+        (void) cudaGetLastError();
+#endif
+        return false;
+    }
 
     bool parcelport::can_connect(
         locality const&, bool use_alternative_parcelport)
@@ -377,6 +428,14 @@ namespace hpx::parcelset {
     bool parcelport::allow_zero_copy_receive_optimizations() const noexcept
     {
         return allow_zero_copy_receive_optimizations_;
+    }
+
+    bool parcelport::conduit_host_chunks(
+        destination_class const c) const noexcept
+    {
+        return c == destination_class::same_node ?
+            conduit_host_chunks_same_node_ :
+            conduit_host_chunks_other_nodes_;
     }
 
     bool parcelport::async_serialization() const noexcept

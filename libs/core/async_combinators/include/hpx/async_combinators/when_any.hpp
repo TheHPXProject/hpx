@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 /// Top level HPX namespace
 namespace hpx {
@@ -47,6 +49,10 @@ namespace hpx {
     ///             are all have the same type. The order of the futures in the
     ///             output container will be the same as given by the input
     ///             iterator.
+    ///
+    /// \note Calling this version of \a when_any where first == last, returns
+    ///       a future with an empty container that is immediately ready, its
+    ///       index is when_any_result<>::index_error().
     template <typename InputIter,
         typename Container = vector<
             future<typename std::iterator_traits<InputIter>::value_type>>>
@@ -67,6 +73,10 @@ namespace hpx {
     ///             are all have the same type. The order of the futures in the
     ///             output container will be the same as given by the input
     ///             iterator.
+    ///
+    /// \note Calling this version of \a when_any where the input container is
+    ///       empty, returns a future with an empty container that is
+    ///       immediately ready, its index is when_any_result<>::index_error().
     template <typename Range>
     future<when_any_result<Range>> when_any(Range& values);
 
@@ -74,7 +84,8 @@ namespace hpx {
     ///
     /// \param futures  [in] An arbitrary number of \a future or \a shared_future
     ///                 objects, possibly holding different types for which
-    ///                 \a when_any should wait.
+    ///                 \a when_any should wait. An argument can also be a
+    ///                 range of \a future or \a shared_future objects.
     ///
     /// \return   Returns a when_any_result holding the same list of futures
     ///           as has been passed to when_any and an index pointing to a
@@ -86,6 +97,12 @@ namespace hpx {
     ///           - future<when_any_result<tuple<>>> if \a when_any is called
     ///             with zero arguments.
     ///             The returned future will be initially ready.
+    ///
+    /// \note The index counts the futures of all arguments in order,
+    ///       including the futures held by ranges. Calling this version of
+    ///       \a when_any where all arguments are empty ranges, returns a
+    ///       future that is immediately ready, its index is
+    ///       when_any_result<>::index_error().
     template <typename... T>
     future<when_any_result<tuple<future<T>...>>> when_any(T&&... futures);
 
@@ -112,6 +129,9 @@ namespace hpx {
     ///             iterator.
     ///
     /// \note     None of the futures in the input sequence are invalidated.
+    ///           Calling \a when_any_n where count == 0, returns a future with
+    ///           an empty container that is immediately ready, its index is
+    ///           when_any_result<>::index_error().
     template <typename InputIter,
         typename Container = vector<
             future<typename std::iterator_traits<InputIter>::value_type>>>
@@ -131,14 +151,17 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/modules/util.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <atomic>
-#include <cstddef>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx {
@@ -282,7 +305,8 @@ namespace hpx::lcos::detail {
         template <typename Sequence_>
         HPX_FORCEINLINE void apply(Sequence_& sequence) const
         {
-            std::for_each(sequence.begin(), sequence.end(), *this);
+            // std::cref: idx_ has to count on across all ranges
+            std::for_each(sequence.begin(), sequence.end(), std::cref(*this));
         }
 
         detail::when_any<Sequence>& when_;
@@ -381,8 +405,19 @@ namespace hpx {
         {
             using result_type = std::decay_t<Range>;
 
+            result_type acquired =
+                hpx::traits::acquire_future<result_type>()(values);
+
+            // there is nothing to wait for, return an immediately ready
+            // future (index == when_any_result<>::index_error())
+            if (std::begin(acquired) == std::end(acquired))
+            {
+                return hpx::make_ready_future(
+                    hpx::when_any_result<result_type>(HPX_MOVE(acquired)));
+            }
+
             auto f = std::make_shared<lcos::detail::when_any<result_type>>(
-                hpx::traits::acquire_future<result_type>()(values));
+                HPX_MOVE(acquired));
 
             lcos::local::futures_factory<hpx::when_any_result<result_type>()> p(
                 [f = HPX_MOVE(f)]() -> hpx::when_any_result<result_type> {
@@ -425,9 +460,26 @@ namespace hpx {
             using result_type = hpx::tuple<hpx::traits::acquire_future_t<T>,
                 hpx::traits::acquire_future_t<Ts>...>;
 
+            // there is nothing to wait for if all arguments are empty ranges,
+            // return an immediately ready future (index ==
+            // when_any_result<>::index_error())
+            bool all_empty = false;
+            if constexpr (hpx::traits::is_future_range_v<T> &&
+                (hpx::traits::is_future_range_v<Ts> && ...))
+            {
+                all_empty = hpx::util::begin(t) == hpx::util::end(t) &&
+                    ((hpx::util::begin(ts) == hpx::util::end(ts)) && ...);
+            }
+
             hpx::traits::acquire_future_disp func;
             result_type values(
                 func(HPX_FORWARD(T, t)), func(HPX_FORWARD(Ts, ts))...);
+
+            if (all_empty)
+            {
+                return hpx::make_ready_future(
+                    hpx::when_any_result<result_type>(HPX_MOVE(values)));
+            }
 
             auto f = std::make_shared<lcos::detail::when_any<result_type>>(
                 HPX_MOVE(values));

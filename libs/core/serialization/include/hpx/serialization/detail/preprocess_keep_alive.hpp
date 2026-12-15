@@ -11,12 +11,16 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#endif
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::serialization::detail {
 

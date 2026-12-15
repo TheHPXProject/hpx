@@ -69,6 +69,10 @@ on:
         description: "Number of test shards"
         type: number
         default: 25
+      test-build-jobs:
+        description: "Parallelism of ninja in the test shards (empty: the number of online processors), lower for compilers that run out of memory"
+        type: string
+        default: ""
       exclude-files:
         description: "Whitespace-separated files (relative to the repository) listing tests to leave out (if this and exclude-regex-files are empty: .github/workflows/exclude.targets)"
         type: string
@@ -99,7 +103,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: lukka/get-cmake@v4.5.0
+      - uses: lukka/get-cmake@v4.5.1
         if: inputs.get-cmake
 
       - uses: ./.github/actions/setup-vcpkg
@@ -179,7 +183,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: lukka/get-cmake@v4.5.0
+      - uses: lukka/get-cmake@v4.5.1
         if: inputs.get-cmake
 
       - uses: ./.github/actions/setup-vcpkg
@@ -244,7 +248,7 @@ jobs:
       # .github
       - uses: actions/checkout@v7
 
-      - uses: lukka/get-cmake@v4.5.0
+      - uses: lukka/get-cmake@v4.5.1
         if: inputs.get-cmake
 
       - uses: ./.github/actions/setup-vcpkg
@@ -279,6 +283,7 @@ jobs:
         with:
           build-artifact-name: ${{ inputs.artifact-prefix }}-${{ github.sha }}
           build-targets: ${{ matrix.targets }}
+          build-jobs: ${{ inputs.test-build-jobs }}
           ctest-regex: ${{ matrix.tests }}
           ctest-timeout: ${{ inputs.ctest-timeout }}
           artifact-job-name: ${{ matrix.name }}

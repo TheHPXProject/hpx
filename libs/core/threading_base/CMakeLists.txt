@@ -14,6 +14,8 @@ set(threading_base_headers
     hpx/threading_base/detail/reset_backtrace.hpp
     hpx/threading_base/detail/reset_lco_description.hpp
     hpx/threading_base/detail/get_default_pool.hpp
+    hpx/threading_base/detail/register_pre_shutdown.hpp
+    hpx/threading_base/detail/get_default_io_service.hpp
     hpx/threading_base/detail/get_default_timer_service.hpp
     hpx/threading_base/detail/idle_callback.hpp
     hpx/threading_base/detail/switch_status.hpp
@@ -27,6 +29,7 @@ set(threading_base_headers
     hpx/threading_base/scheduler_mode.hpp
     hpx/threading_base/scheduler_state.hpp
     hpx/threading_base/scheduler_tuning.hpp
+    hpx/threading_base/scheduler_tuning_counters.hpp
     hpx/threading_base/scheduling_policy.hpp
     hpx/threading_base/scoped_annotation.hpp
     hpx/threading_base/set_thread_affinity.hpp
@@ -46,6 +49,9 @@ set(threading_base_headers
     hpx/threading_base/thread_specific_ptr.hpp
     hpx/threading_base/threading_base_fwd.hpp
     hpx/threading_base/tracing_sample_rate.hpp
+    hpx/threading_base/tuners/adaptive_spin_tuner.hpp
+    hpx/threading_base/tuners/recording_tuner.hpp
+    hpx/threading_base/with_annotations.hpp
 )
 
 if(HPX_WITH_APEX)
@@ -85,13 +91,16 @@ set(threading_base_sources
     detail/task_sampling.cpp
     execution_agent.cpp
     external_timer.cpp
+    get_default_io_service.cpp
     get_default_pool.cpp
     get_default_timer_service.cpp
     print.cpp
+    register_pre_shutdown.cpp
     register_thread.cpp
     scheduler_base.cpp
     scheduler_base_tuned.cpp
     scheduler_tuning.cpp
+    scheduler_tuning_counters.cpp
     scheduling_policy.cpp
     set_thread_affinity.cpp
     set_thread_state.cpp
@@ -103,6 +112,8 @@ set(threading_base_sources
     thread_helpers.cpp
     thread_num_tss.cpp
     thread_pool_base.cpp
+    tuners/adaptive_spin_tuner.cpp
+    tuners/recording_tuner.cpp
 )
 
 if(HPX_WITH_THREAD_BACKTRACE_ON_SUSPENSION)
@@ -125,7 +136,9 @@ add_hpx_module(
   ADD_TO_GLOBAL_HEADER
     "hpx/threading_base/detail/switch_status.hpp"
     "hpx/threading_base/detail/get_default_pool.hpp"
+    "hpx/threading_base/detail/get_default_io_service.hpp"
     "hpx/threading_base/detail/get_default_timer_service.hpp"
+    "hpx/threading_base/detail/register_pre_shutdown.hpp"
     "hpx/threading_base/detail/reset_backtrace.hpp"
     "hpx/threading_base/detail/reset_lco_description.hpp"
     "hpx/threading_base/detail/switch_status.hpp"

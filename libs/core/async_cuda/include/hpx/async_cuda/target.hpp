@@ -22,11 +22,13 @@
 #include <hpx/async_cuda/custom_gpu_api.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

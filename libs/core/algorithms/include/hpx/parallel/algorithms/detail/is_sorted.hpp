@@ -10,8 +10,71 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/util/loop.hpp>
+
+#include <cstddef>
 
 namespace hpx::parallel::detail {
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    struct sequential_is_sorted_t final
+      : hpx::detail::tag_dispatch<sequential_is_sorted_t<ExPolicy>,
+            hpx::detail::no_base>
+    {
+        template <typename Iter, typename Sent, typename PredProj>
+        static constexpr bool invoke_default(
+            Iter first, Sent last, PredProj&& pred_projected)
+        {
+            if (first == last)
+                return true;
+
+            Iter previous = first;
+            while (++first != last)
+            {
+                if (HPX_INVOKE(pred_projected, *first, *previous))
+                    return false;
+                previous = first;
+            }
+            return true;
+        }
+
+        template <typename Iter, typename Token, typename PredProj>
+        static Iter invoke_default(Iter part_begin, std::size_t part_size,
+            Token& tok, PredProj& pred_projected)
+        {
+            if (part_size == 0)
+                return part_begin;
+
+            Iter previous = part_begin;
+            Iter current = part_begin;
+            ++current;
+            util::const_loop_n<ExPolicy>(current, part_size - 1, tok,
+                [&previous, &tok, &pred_projected](Iter it) {
+                    if (HPX_INVOKE(pred_projected, *it, *previous++))
+                        tok.cancel();
+                });
+            return previous;
+        }
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Sent, typename PredProj>
+    constexpr bool sequential_is_sorted(
+        Iter first, Sent last, PredProj&& pred_projected)
+    {
+        return sequential_is_sorted_t<ExPolicy>{}(
+            first, last, HPX_FORWARD(PredProj, pred_projected));
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Token, typename PredProj>
+    Iter sequential_is_sorted(Iter part_begin, std::size_t part_size,
+        Token& tok, PredProj& pred_projected)
+    {
+        return sequential_is_sorted_t<ExPolicy>{}(
+            part_begin, part_size, tok, pred_projected);
+    }
 
     HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent,
         typename Compare, typename Proj = hpx::identity>

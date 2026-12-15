@@ -10,9 +10,12 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <concepts>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <list>
+#include <ranges>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -39,6 +42,191 @@ void category_test()
 }
 //
 
+// A random access iterator in the C++17 sense only: its operator[] (from
+// iterator_facade) returns a proxy, so it isn't a C++20
+// std::random_access_iterator.
+template <typename Iter>
+struct legacy_iterator
+  : hpx::util::iterator_adaptor<legacy_iterator<Iter>, Iter>
+{
+    using base_type = hpx::util::iterator_adaptor<legacy_iterator<Iter>, Iter>;
+
+    legacy_iterator() = default;
+
+    explicit legacy_iterator(Iter it)
+      : base_type(it)
+    {
+    }
+};
+
+static_assert(!std::random_access_iterator<legacy_iterator<int*>>);
+
+template <typename Iter>
+concept indexable = requires(Iter const& it) { it[0]; };
+
+// A random access iterator in the C++17 sense only (operator[] returns a
+// value), whose category is derived from std::random_access_iterator_tag.
+struct derived_random_access_tag : std::random_access_iterator_tag
+{
+};
+
+struct derived_category_iterator
+{
+    using iterator_category = derived_random_access_tag;
+    using value_type = int;
+    using difference_type = std::ptrdiff_t;
+    using pointer = int*;
+    using reference = int&;
+
+    int* p = nullptr;
+
+    reference operator*() const
+    {
+        return *p;
+    }
+    int operator[](difference_type n) const
+    {
+        return p[n];
+    }
+
+    derived_category_iterator& operator++()
+    {
+        ++p;
+        return *this;
+    }
+    derived_category_iterator operator++(int)
+    {
+        return {p++};
+    }
+    derived_category_iterator& operator--()
+    {
+        --p;
+        return *this;
+    }
+    derived_category_iterator operator--(int)
+    {
+        return {p--};
+    }
+    derived_category_iterator& operator+=(difference_type n)
+    {
+        p += n;
+        return *this;
+    }
+    derived_category_iterator& operator-=(difference_type n)
+    {
+        p -= n;
+        return *this;
+    }
+    friend derived_category_iterator operator+(
+        derived_category_iterator it, difference_type n)
+    {
+        return {it.p + n};
+    }
+    friend derived_category_iterator operator-(
+        derived_category_iterator it, difference_type n)
+    {
+        return {it.p - n};
+    }
+    friend difference_type operator-(
+        derived_category_iterator a, derived_category_iterator b)
+    {
+        return a.p - b.p;
+    }
+    friend bool operator==(
+        derived_category_iterator, derived_category_iterator) = default;
+    friend auto operator<=>(
+        derived_category_iterator, derived_category_iterator) = default;
+};
+
+static_assert(!std::random_access_iterator<derived_category_iterator>);
+
+// A zip_iterator of C++20 random access iterators is one too: its operator[]
+// returns its reference type, the tuple of the references of the zipped
+// iterators.
+void random_access_test()
+{
+    using zip_ptr = hpx::util::zip_iterator<int*, char*>;
+    static_assert(std::random_access_iterator<zip_ptr>);
+    static_assert(std::same_as<decltype(std::declval<zip_ptr const&>()[0]),
+        std::iter_reference_t<zip_ptr>>);
+    static_assert(
+        std::same_as<std::iter_reference_t<zip_ptr>, hpx::tuple<int&, char&>>);
+
+    using zip_vec = hpx::util::zip_iterator<std::vector<int>::iterator,
+        std::vector<char>::const_iterator>;
+    static_assert(std::random_access_iterator<zip_vec>);
+    static_assert(std::same_as<std::iter_reference_t<zip_vec>,
+        hpx::tuple<int&, char const&>>);
+
+    static_assert(std::random_access_iterator<hpx::util::zip_iterator<int*>>);
+    static_assert(
+        std::random_access_iterator<hpx::util::zip_iterator<zip_ptr, double*>>);
+
+    // a zipped iterator that isn't random access (in the C++20 sense) keeps
+    // the zip_iterator from being one
+    using zip_list = hpx::util::zip_iterator<std::list<int>::iterator, int*>;
+    static_assert(std::bidirectional_iterator<zip_list>);
+    static_assert(!std::random_access_iterator<zip_list>);
+
+    // and it can't be indexed (the check is false, not an error)
+    static_assert(!indexable<zip_list>);
+
+    // nor can a zip whose category is below random access although its
+    // iterators are C++20 random access iterators (iota_view's iterator has
+    // the input category, its reference is a value)
+    using iota_iterator = std::ranges::iterator_t<std::ranges::iota_view<int>>;
+    static_assert(std::random_access_iterator<iota_iterator>);
+    using zip_iota = hpx::util::zip_iterator<iota_iterator, int*>;
+    static_assert(!indexable<zip_iota>);
+    static_assert(!indexable<hpx::util::zip_iterator<iota_iterator>>);
+
+    // a category derived from std::random_access_iterator_tag is random
+    // access (the zip of one iterator keeps the iterator's category)
+    static_assert(
+        indexable<hpx::util::zip_iterator<derived_category_iterator>>);
+    static_assert(
+        indexable<hpx::util::zip_iterator<derived_category_iterator, int*>>);
+
+    using zip_legacy = hpx::util::zip_iterator<legacy_iterator<int*>, int*>;
+    static_assert(!std::random_access_iterator<zip_legacy>);
+    static_assert(!std::same_as<decltype(std::declval<zip_legacy const&>()[0]),
+        std::iter_reference_t<zip_legacy>>);
+
+    // a sentinel isn't an iterator (zip_iterator<int*, default_sentinel_t>
+    // can't be checked against the concept, its reference type is ill-formed)
+    static_assert(!hpx::util::detail::all_random_access_iterators_v<
+        hpx::tuple<int*, hpx::default_sentinel_t>>);
+
+    std::vector<int> keys = {4, 2, 7, 1};
+    std::vector<char> vals = {'d', 'b', 'g', 'a'};
+
+    auto const first = hpx::util::zip_iterator(keys.begin(), vals.begin());
+    auto const last = hpx::util::zip_iterator(keys.end(), vals.end());
+    static_assert(std::random_access_iterator<std::decay_t<decltype(first)>>);
+    static_assert(std::ranges::random_access_range<
+        std::ranges::subrange<std::decay_t<decltype(first)>>>);
+
+    HPX_TEST_EQ(std::ranges::distance(first, last), 4);
+    HPX_TEST_EQ(hpx::get<0>(first[2]), 7);
+    HPX_TEST_EQ(hpx::get<1>(first[2]), 'g');
+    HPX_TEST(first[3] == *(first + 3));
+
+    // the references refer to the elements of the zipped ranges
+    HPX_TEST_EQ(&hpx::get<0>(first[1]), &keys[1]);
+    HPX_TEST_EQ(&hpx::get<1>(first[1]), &vals[1]);
+
+    // writes through operator[]
+    first[0] = hpx::make_tuple(9, 'z');
+    HPX_TEST(keys[0] == 9 && vals[0] == 'z');
+    hpx::get<0>(first[3]) = 5;
+    HPX_TEST_EQ(keys[3], 5);
+
+    // negative indices
+    auto const it = first + 2;
+    HPX_TEST_EQ(hpx::get<0>(it[-1]), 2);
+    HPX_TEST_EQ(hpx::get<1>(it[-2]), 'z');
+}
+
 /// Deduces to the result of tuple_cat when it's invoked with the given
 /// parameters Ts.
 template <typename... Ts>
@@ -47,6 +235,7 @@ using tuple_cat_result_of_t = decltype(hpx::tuple_cat(std::declval<Ts>()...));
 int main(void)
 {
     category_test();
+    random_access_test();
 
     //     size_t num_successful_tests = 0;
     //     size_t num_failed_tests = 0;
@@ -446,17 +635,19 @@ int main(void)
     // hpx::get<I> on operator[] of a zip_iterator (operator_brackets_proxy)
     // Regression test for #7557: projections rely on hpx::get<I> being
     // applicable to the result of iterator indexing (as done by
-    // libc++'s std::sort implementation).
+    // libc++'s std::sort implementation). A zip_iterator of C++20 random
+    // access iterators returns a tuple of references instead of the proxy
+    // (see random_access_test), so the proxy needs a legacy iterator here.
     //
     /////////////////////////////////////////////////////////////////////////////
 
     std::vector<int> keys = {4, 2, 7, 1};
     std::vector<char> vals = {'d', 'b', 'g', 'a'};
 
-    auto zip_begin =
-        hpx::util::zip_iterator(hpx::make_tuple(keys.begin(), vals.begin()));
-    [[maybe_unused]] auto zip_end =
-        hpx::util::zip_iterator(hpx::make_tuple(keys.end(), vals.end()));
+    auto zip_begin = hpx::util::zip_iterator(
+        hpx::make_tuple(legacy_iterator(keys.begin()), vals.begin()));
+    [[maybe_unused]] auto zip_end = hpx::util::zip_iterator(
+        hpx::make_tuple(legacy_iterator(keys.end()), vals.end()));
 
     // hpx::get<I> through the proxy returned by operator[] (non-const)
     HPX_TEST(4 == hpx::get<0>(zip_begin[0]));
@@ -497,7 +688,7 @@ int main(void)
     {
         std::vector<bool> flags = {true, false, true};
         auto zip_flags = hpx::util::zip_iterator(
-            hpx::make_tuple(flags.begin(), vals.begin()));
+            hpx::make_tuple(legacy_iterator(flags.begin()), vals.begin()));
 
         static_assert(
             !hpx::traits::is_tuple_like_v<std::decay_t<decltype(zip_flags[0])>>,

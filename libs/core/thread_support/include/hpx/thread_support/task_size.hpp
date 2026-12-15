@@ -7,17 +7,25 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/timing.hpp>
+#include <hpx/thread_support/wrapped_function_traits.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
+#endif
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <initializer_list>
 #include <type_traits>
+#endif
 
 #if defined(HPX_HAVE_CXX26_REFLECTION) &&                                      \
     defined(HPX_HAVE_CXX26_REFLECTION_ANNOTATIONS)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <meta>
+#endif
 #endif
 
 namespace hpx::threads {
@@ -125,6 +133,69 @@ namespace hpx::threads {
             return task_size::unknown;
         return first < second ? second : first;
     }
+
+    /// The size of a function together with the run time of one of its
+    /// calls, for a function whose run time is known more precisely than its
+    /// size (see hpx::timed_task). time is zero if the function says nothing
+    /// finer than its size. bytes is the number of bytes a call reads and
+    /// writes if its time follows from them (the library's operations on
+    /// builtin elements), zero otherwise: task_size_chunk_size then takes the
+    /// time from the rate at which a core moves the loop's data (see
+    /// get_copy_bytes_per_ns). An aggregate: the members not given keep
+    /// their defaults (task_size_and_time{size, time}).
+    HPX_CXX_CORE_EXPORT struct task_size_and_time
+    {
+        task_size size = task_size::unknown;
+        hpx::chrono::picoseconds time = hpx::chrono::picoseconds(0);
+        std::size_t bytes = 0;
+
+        // For an iteration that calls a function on elements it reads and
+        // writes (see hpx::parallel::detail::task_size_of_iteration_with): the
+        // time of the iteration over that of its bytes, which it takes at least
+        // the minimal time of an iteration for. Zero for bytes that are moved
+        // without calling a function (a copy of trivially copyable elements),
+        // whose time is that of their bytes alone.
+        float factor = 0.f;
+
+        // The bytes of the data a call touches, if it touches fewer than it
+        // reads and writes (bytes): a loop that writes the elements it reads
+        // (replace, reverse, swap_ranges, transform into its input) moves an
+        // element's bytes twice but holds them once. task_size_chunk_size
+        // picks the cache the loop's data fits by them and takes that
+        // cache's rate for data changed in place (see
+        // get_in_place_bytes_per_ns), the time still follows from bytes.
+        // Zero if it is the same as bytes.
+        std::size_t footprint = 0;
+
+        // where only the size is needed
+        constexpr operator task_size() const noexcept
+        {
+            return size;
+        }
+    };
+
+    /// The size of a function whose calls each run for about \p time: the
+    /// largest size whose run time it reaches, as for bulk_task_size, and
+    /// nano below a nanosecond (a call of 0.25 ns or of 30 ns is a nano call,
+    /// one of 100 ns a small one). A time of zero or less has no size.
+    HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr task_size task_size_of_duration(
+        hpx::chrono::picoseconds const time) noexcept
+    {
+        if (time.count() <= 0)
+        {
+            return task_size::unknown;
+        }
+        task_size result = task_size::nano;
+        for (task_size const size :
+            {task_size::small_, task_size::medium, task_size::large})
+        {
+            if (time >= hpx::chrono::picoseconds(task_size_duration(size)))
+            {
+                result = size;
+            }
+        }
+        return result;
+    }
 }    // namespace hpx::threads
 
 namespace hpx {
@@ -134,6 +205,8 @@ namespace hpx {
     HPX_CXX_CORE_EXPORT using threads::task_size_duration;
     HPX_CXX_CORE_EXPORT using threads::bulk_task_size;
     HPX_CXX_CORE_EXPORT using threads::combined_task_size;
+    HPX_CXX_CORE_EXPORT using threads::task_size_and_time;
+    HPX_CXX_CORE_EXPORT using threads::task_size_of_duration;
 }    // namespace hpx
 
 namespace hpx::traits {
@@ -261,6 +334,84 @@ namespace hpx::traits {
     inline constexpr threads::task_size get_task_size_v =
         get_task_size<F, Size>::value;
 
+    // The run time of one call of F, for a function whose run time was given
+    // as a time (see hpx::timed_task), zero for a function that says nothing
+    // finer than its size. For a loop body it is the time of one element of
+    // the loop, whatever the execution policy. Wrappers forward it as they
+    // forward get_task_size. task_size_chunk_size chunks a loop by it (see
+    // measure_iteration).
+    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
+    struct get_task_time
+    {
+        [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+            F const&) noexcept
+        {
+            return hpx::chrono::picoseconds(0);
+        }
+    };
+
+    // A qualified function has the time of the unqualified one.
+    template <typename F>
+        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
+    struct get_task_time<F> : get_task_time<std::remove_cvref_t<F>>
+    {
+    };
+
+    // The bytes a call of F reads and writes, for a function whose run time
+    // follows from them (the library's operations on builtin elements, see
+    // task_size_and_time); zero for all others, user functions among them.
+    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
+    struct get_task_bytes
+    {
+        [[nodiscard]] static constexpr std::size_t call(F const&) noexcept
+        {
+            return 0;
+        }
+    };
+
+    // A qualified function has the bytes of the unqualified one.
+    template <typename F>
+        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
+    struct get_task_bytes<F> : get_task_bytes<std::remove_cvref_t<F>>
+    {
+    };
+
+    // The factor of the bytes of F (see task_size_and_time::factor), zero
+    // for all functions that don't give one.
+    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
+    struct get_task_bytes_factor
+    {
+        [[nodiscard]] static constexpr float call(F const&) noexcept
+        {
+            return 0.f;
+        }
+    };
+
+    template <typename F>
+        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
+    struct get_task_bytes_factor<F>
+      : get_task_bytes_factor<std::remove_cvref_t<F>>
+    {
+    };
+
+    // The footprint of a call of F (see task_size_and_time::footprint), zero
+    // for all functions that don't give one: their data is as large as the
+    // bytes they read and write.
+    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
+    struct get_task_footprint
+    {
+        [[nodiscard]] static constexpr std::size_t call(F const&) noexcept
+        {
+            return 0;
+        }
+    };
+
+    template <typename F>
+        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
+    struct get_task_footprint<F> : get_task_footprint<std::remove_cvref_t<F>>
+    {
+    };
+
 #if defined(HPX_HAVE_CXX26_REFLECTION) &&                                      \
     defined(HPX_HAVE_CXX26_REFLECTION_ANNOTATIONS)
     namespace detail {
@@ -364,10 +515,12 @@ namespace hpx::traits {
     }    // namespace detail
 
     // A builtin operation called with builtin types is a nano task. Without
-    // arguments, the size stays unknown.
+    // arguments, the size stays unknown. (A wrapper of one has the size of
+    // the function it wraps, see below.)
     template <typename F, typename... Args>
-        requires((is_transparent_builtin_operation<F>::value ||
-                     is_typed_builtin_operation<F>::value) &&
+        requires(!wrapping_function<F> &&
+            (is_transparent_builtin_operation<F>::value ||
+                is_typed_builtin_operation<F>::value) &&
             sizeof...(Args) != 0)
     struct get_task_size_for<F, Args...>
     {
@@ -386,6 +539,19 @@ namespace hpx::traits {
     // The function objects of the standard library: std::op<> is the
     // transparent one, std::op<T> a typed one (std::op<> is std::op<void>,
     // which is not builtin).
+    // Function objects of a builtin operation that costs about what moving
+    // its operands between memory and the core costs on builtin operands:
+    // arithmetic (but division, which takes longer than its operands take to
+    // load), bitwise operations and comparisons. An algorithm gives them the
+    // run time of the bytes it reads and writes for an element (see
+    // hpx::parallel::detail::task_size_of_iteration), so that the size of an
+    // iteration follows the type of its elements. Logical operations are not
+    // among them: they work on bool, whatever the elements are.
+    HPX_CXX_CORE_EXPORT template <typename F>
+    struct is_memory_bound_builtin_operation : std::false_type
+    {
+    };
+
 #define HPX_TASK_SIZE_BUILTIN_OPERATION(op)                                    \
     template <>                                                                \
     struct is_transparent_builtin_operation<std::op<>> : std::true_type        \
@@ -420,10 +586,44 @@ namespace hpx::traits {
 
 #undef HPX_TASK_SIZE_BUILTIN_OPERATION
 
+#define HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(op)                               \
+    template <>                                                                \
+    struct is_memory_bound_builtin_operation<std::op<>> : std::true_type       \
+    {                                                                          \
+    };                                                                         \
+                                                                               \
+    template <typename T>                                                      \
+    struct is_memory_bound_builtin_operation<std::op<T>>                       \
+      : std::bool_constant<detail::builtin_operand<T>>                         \
+    {                                                                          \
+    } /**/
+
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(plus);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(minus);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(multiplies);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(negate);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(bit_and);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(bit_or);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(bit_xor);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(bit_not);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(equal_to);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(not_equal_to);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(less);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(greater);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(less_equal);
+    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(greater_equal);
+
+#undef HPX_TASK_SIZE_MEMORY_BOUND_OPERATION
+
     // std::ranges has transparent comparisons only.
 #define HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION(op)                             \
     template <>                                                                \
     struct is_transparent_builtin_operation<std::ranges::op> : std::true_type  \
+    {                                                                          \
+    };                                                                         \
+                                                                               \
+    template <>                                                                \
+    struct is_memory_bound_builtin_operation<std::ranges::op> : std::true_type \
     {                                                                          \
     } /**/
 
@@ -435,4 +635,93 @@ namespace hpx::traits {
     HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION(greater_equal);
 
 #undef HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION
+
+    ///////////////////////////////////////////////////////////////////////////
+    // A wrapper of a function (see wrapped_function_traits) has the size, the
+    // time and the bytes of the function it wraps, and performs the same
+    // builtin operation, if any.
+    template <typename F, threads::task_size Size>
+        requires(wrapping_function<F>)
+    struct get_task_size<F, Size>
+    {
+        static constexpr threads::task_size value =
+            get_task_size<wrapped_function_t<F>, Size>::value;
+
+        [[nodiscard]] static constexpr threads::task_size call(
+            F const& f) noexcept
+        {
+            return get_task_size<wrapped_function_t<F>, Size>::call(
+                unwrap_function(f));
+        }
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct get_task_time<F>
+    {
+        [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+            F const& f) noexcept
+        {
+            return get_task_time<wrapped_function_t<F>>::call(
+                unwrap_function(f));
+        }
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct get_task_bytes<F>
+    {
+        [[nodiscard]] static constexpr std::size_t call(F const& f) noexcept
+        {
+            return get_task_bytes<wrapped_function_t<F>>::call(
+                unwrap_function(f));
+        }
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct get_task_bytes_factor<F>
+    {
+        [[nodiscard]] static constexpr float call(F const& f) noexcept
+        {
+            return get_task_bytes_factor<wrapped_function_t<F>>::call(
+                unwrap_function(f));
+        }
+    };
+
+    template <typename F, typename... Args>
+        requires(wrapping_function<F>)
+    struct get_task_size_for<F, Args...>
+    {
+        static constexpr threads::task_size value =
+            get_task_size_for<wrapped_function_t<F>, Args...>::value;
+
+        [[nodiscard]] static constexpr threads::task_size call(
+            F const& f) noexcept
+        {
+            return get_task_size_for<wrapped_function_t<F>, Args...>::call(
+                unwrap_function(f));
+        }
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct is_transparent_builtin_operation<F>
+      : is_transparent_builtin_operation<wrapped_function_t<F>>
+    {
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct is_typed_builtin_operation<F>
+      : is_typed_builtin_operation<wrapped_function_t<F>>
+    {
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct is_memory_bound_builtin_operation<F>
+      : is_memory_bound_builtin_operation<wrapped_function_t<F>>
+    {
+    };
 }    // namespace hpx::traits

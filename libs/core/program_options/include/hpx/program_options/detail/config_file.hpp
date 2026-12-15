@@ -11,11 +11,15 @@
 #include <hpx/program_options/eof_iterator.hpp>
 #include <hpx/program_options/option.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
 #include <istream>    // std::getline
 #include <memory>
 #include <set>
 #include <string>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

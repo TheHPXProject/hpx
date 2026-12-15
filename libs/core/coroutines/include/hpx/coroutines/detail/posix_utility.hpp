@@ -32,6 +32,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/hardware.hpp>
 
 // include unistd.h conditionally to check for POSIX version. Not all OSs have the
 // unistd header...
@@ -47,28 +48,18 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdlib>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <stdexcept>
+#endif
 
 #if defined(_POSIX_MAPPED_FILES) && _POSIX_MAPPED_FILES > 0
 #include <errno.h>
 #include <sys/mman.h>
 #include <sys/param.h>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <stdexcept>
-// Fix for musl. Use linux/param.h for EXEC_PAGESIZE
-#ifdef __linux__
-#include <linux/param.h>
 #endif
-#endif
-
-#if defined(__FreeBSD__)
-#include <sys/param.h>
-#define EXEC_PAGESIZE PAGE_SIZE
-#endif
-
-#if defined(__APPLE__)
-#include <unistd.h>
-#define EXEC_PAGESIZE static_cast<std::size_t>(sysconf(_SC_PAGESIZE))
 #endif
 
 /**
@@ -84,15 +75,50 @@ namespace hpx::threads::coroutines::detail::posix {
     // 2: MADV_DONTNEED (legacy; can cause cross-CPU TLB shootdowns)
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT extern int unbind_on_reset;
 
+#if defined(_POSIX_MAPPED_FILES) && _POSIX_MAPPED_FILES > 0
+    // An alternate signal stack of at least size bytes (rounded up to whole
+    // pages, the rounded size is stored back), with a PROT_NONE guard page
+    // below it: a handler that runs past the end faults instead of writing
+    // into the memory below. Returns nullptr if it can't be mapped.
+    inline void* alloc_signal_stack(std::size_t& size) noexcept
+    {
+        std::size_t const page = hpx::util::hardware::page_size();
+        size = (size + page - 1) / page * page;
+
+        int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+#if defined(MAP_STACK)
+        flags |= MAP_STACK;
+#endif
+        void* base =
+            ::mmap(nullptr, size + page, PROT_READ | PROT_WRITE, flags, -1, 0);
+        if (base == MAP_FAILED)
+            return nullptr;
+
+        if (::mprotect(base, page, PROT_NONE) != 0)
+        {
+            ::munmap(base, size + page);
+            return nullptr;
+        }
+        return static_cast<char*>(base) + page;
+    }
+
+    inline void free_signal_stack(void* stack, std::size_t size) noexcept
+    {
+        std::size_t const page = hpx::util::hardware::page_size();
+        ::munmap(static_cast<char*>(stack) - page, size + page);
+    }
+#endif
+
 #if defined(HPX_HAVE_THREAD_STACK_MMAP) && defined(_POSIX_MAPPED_FILES) &&     \
     _POSIX_MAPPED_FILES > 0
 
     inline void* alloc_stack(std::size_t size)
     {
 #if defined(HPX_HAVE_THREAD_GUARD_PAGE)
+        std::size_t const page = hpx::util::hardware::page_size();
         if (use_guard_pages)
         {
-            size += EXEC_PAGESIZE;
+            size += page;
         }
 #endif
         void* real_stack = ::mmap(nullptr, size, PROT_READ | PROT_WRITE,
@@ -124,10 +150,10 @@ namespace hpx::threads::coroutines::detail::posix {
         if (use_guard_pages)
         {
             // Set the guard page.
-            ::mprotect(real_stack, EXEC_PAGESIZE, PROT_NONE);
+            ::mprotect(real_stack, page, PROT_NONE);
 
-            void** stack = static_cast<void**>(real_stack) +
-                (EXEC_PAGESIZE / sizeof(void*));
+            void** stack =
+                static_cast<void**>(real_stack) + (page / sizeof(void*));
             return reinterpret_cast<void*>(stack);
         }
         return real_stack;
@@ -138,11 +164,12 @@ namespace hpx::threads::coroutines::detail::posix {
 
     inline void watermark_stack(void* stack, std::size_t size)
     {
-        HPX_ASSERT(size > EXEC_PAGESIZE);
+        std::size_t const page = hpx::util::hardware::page_size();
+        HPX_ASSERT(size > page);
 
         // Fill the bottom 8 bytes of the first page with 1s.
-        void** watermark = static_cast<void**>(stack) +
-            ((size - EXEC_PAGESIZE) / sizeof(void*));
+        void** watermark =
+            static_cast<void**>(stack) + ((size - page) / sizeof(void*));
         *watermark = reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
     }
 
@@ -150,8 +177,9 @@ namespace hpx::threads::coroutines::detail::posix {
     {
         // The coroutine must have exited; advice and watermark restoration
         // must run on its caller's stack, after all destructor-induced yields.
-        void** watermark = static_cast<void**>(stack) +
-            ((size - EXEC_PAGESIZE) / sizeof(void*));
+        std::size_t const page = hpx::util::hardware::page_size();
+        void** watermark =
+            static_cast<void**>(stack) + ((size - page) / sizeof(void*));
 
         // If the watermark has been overwritten, then we've gone past the
         // first page.
@@ -170,6 +198,11 @@ namespace hpx::threads::coroutines::detail::posix {
             // stacks here -- that would defeat the TLB win. Even on Linux,
             // mode 2 excludes the top page, skips clean watermarks, and can
             // fail. Do not rely on any recycling mode to scrub secrets.
+            //
+            // madvise rounds the length up to whole pages, which would reach
+            // into the top page for a stack size that is not a multiple of
+            // the page size, so it is rounded down here.
+            std::size_t const advise_size = (size - page) / page * page;
             bool advised = false;
             if (unbind_on_reset == 2)
             {
@@ -178,7 +211,7 @@ namespace hpx::threads::coroutines::detail::posix {
                 // locked pages), leave the watermark dirty so a later
                 // reset_stack can retry; restoring it here would
                 // permanently skip a successful scrub where available.
-                if (::madvise(stack, size - EXEC_PAGESIZE, MADV_DONTNEED) == 0)
+                if (::madvise(stack, advise_size, MADV_DONTNEED) == 0)
                 {
                     advised = true;
                     *watermark = reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
@@ -187,7 +220,7 @@ namespace hpx::threads::coroutines::detail::posix {
 #if defined(MADV_FREE)
             else if (unbind_on_reset == 1)
             {
-                if (::madvise(stack, size - EXEC_PAGESIZE, MADV_FREE) == 0)
+                if (::madvise(stack, advise_size, MADV_FREE) == 0)
                 {
                     advised = true;
                 }
@@ -213,9 +246,10 @@ namespace hpx::threads::coroutines::detail::posix {
 #if defined(HPX_HAVE_THREAD_GUARD_PAGE)
         if (use_guard_pages)
         {
+            std::size_t const page = hpx::util::hardware::page_size();
             void** real_stack =
-                static_cast<void**>(stack) - (EXEC_PAGESIZE / sizeof(void*));
-            ::munmap(reinterpret_cast<void*>(real_stack), size + EXEC_PAGESIZE);
+                static_cast<void**>(stack) - (page / sizeof(void*));
+            ::munmap(reinterpret_cast<void*>(real_stack), size + page);
         }
         else
         {

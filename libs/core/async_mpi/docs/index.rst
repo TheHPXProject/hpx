@@ -108,10 +108,14 @@ parameters that are supplied by template instantiations inside the ``hpx::mpi`` 
 Initializing and finalizing MPI
 ===============================
 
-MPI futures only become ready while MPI request polling is enabled. Enable it
-for the scope in which they are used, either with an
-``hpx::mpi::experimental::enable_user_polling`` object or with
-``hpx::mpi::experimental::init`` and ``hpx::mpi::experimental::finalize``.
+MPI futures become ready through polling for their requests. The polling is
+enabled automatically the first time a request is registered and stays enabled
+until the runtime stops, or until ``hpx::mpi::experimental::finalize``
+finalizes MPI. It runs on the thread pool named by the configuration entry
+``hpx.mpi.polling_pool``, or on the first pool if that entry is not given;
+``hpx::mpi::experimental::set_polling_pool`` moves it to another pool. Neither
+an ``hpx::mpi::experimental::enable_user_polling`` object nor
+``hpx::mpi::experimental::init`` is needed for the polling any more.
 
 MPI itself is finalized by whoever initialized it, and |hpx| follows this rule:
 

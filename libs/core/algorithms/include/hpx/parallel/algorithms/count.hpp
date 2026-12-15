@@ -224,6 +224,7 @@ namespace hpx {
 #include <cstddef>
 #include <functional>
 #include <iterator>
+#include <ratio>
 #include <type_traits>
 #include <utility>
 
@@ -349,7 +350,8 @@ namespace hpx::parallel {
                     HPX_FORWARD(ExPolicy, policy), first,
                     detail::distance(first, last),
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1),
-                        task_size_of_iteration<
+                        task_size_of_iteration_with<void,
+                            iteration_factors::count,
                             task_size_argument_t<IterB, Proj>>(f1.op_, first)),
                     hpx::unwrapping([](auto&& results, auto&&...) {
                         return util::accumulate_n(hpx::util::begin(results),
@@ -419,7 +421,8 @@ namespace hpx::parallel {
                     HPX_FORWARD(ExPolicy, policy), first,
                     detail::distance(first, last),
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1),
-                        task_size_of_iteration<
+                        task_size_of_iteration_with<void,
+                            iteration_factors::count,
                             task_size_argument_t<IterB, Proj>>(f1.op_, first)),
                     hpx::unwrapping([](auto&& results, auto&&...) {
                         return util::accumulate_n(hpx::util::begin(results),

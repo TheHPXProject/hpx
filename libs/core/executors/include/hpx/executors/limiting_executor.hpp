@@ -1,5 +1,6 @@
 //  Copyright (c) 2017-2018 John Biddiscombe
 //  Copyright (c) 2020-2024 Hartmut Kaiser
+//  Copyright (c) 2026 Shivansh Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -13,14 +14,18 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/threading_base.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -53,17 +58,73 @@ namespace hpx::execution::experimental {
         template <typename F, typename B = BaseExecutor, typename Enable = void>
         struct throttling_wrapper
         {
-            throttling_wrapper(
-                limiting_executor& lim, BaseExecutor const& /* base */, F&& f)
+        private:
+            // Single-task and bulk submissions reserve slots for invocations
+            // that have not started yet. The reservation state is shared by
+            // copies of the wrapper. When the last copy is destroyed, any
+            // invocations that never started can no longer start, and their
+            // reservations are released.
+            struct pending_reservations
+            {
+                pending_reservations(
+                    limiting_executor& lim, std::size_t const n) noexcept
+                  : limiting_(lim)
+                  , unstarted_(n)
+                {
+                }
+
+                pending_reservations(pending_reservations const&) = delete;
+                pending_reservations& operator=(
+                    pending_reservations const&) = delete;
+
+                ~pending_reservations()
+                {
+                    // destroying the last shared_ptr orders this after the
+                    // decrements in operator() of all copies
+                    auto const unstarted =
+                        unstarted_.load(std::memory_order_relaxed);
+
+                    // A completed launch has nothing left to release. Its
+                    // future holds a copy of the wrapper and may outlive the
+                    // limiting_executor, which mustn't be accessed then.
+                    if (unstarted != 0)
+                    {
+                        limiting_.count_down(unstarted);
+                    }
+                }
+
+                limiting_executor& limiting_;
+                std::atomic<std::size_t> unstarted_;
+            };
+
+        public:
+            // Each invocation releases its own slot on exit. The last copy
+            // of the wrapper releases slots whose invocations never started.
+            throttling_wrapper(limiting_executor& lim,
+                BaseExecutor const& /* base */, F&& f,
+                std::size_t const num_invocations = 1)
               : limiting_(lim)
               , f_(HPX_FORWARD(F, f))
+              // allocate before counting up, so that a failure to allocate
+              // leaves nothing counted
+              , reservations_(num_invocations == 0 ?
+                        nullptr :
+                        std::make_shared<pending_reservations>(lim, 0))
             {
-                limiting_.count_up();
-                if (exceeds_upper())
+                // throttle as for a single task, so that the wait doesn't
+                // depend on the tasks that are about to be launched
+                throttle();
+
+                // account for the other invocations, or for none at all
+                if (num_invocations == 0)
                 {
-                    lim_debug.debug(hpx::debug::str<>("Exceeds_upper"));
-                    hpx::util::yield_while([&]() { return exceeds_lower(); });
-                    lim_debug.debug(hpx::debug::str<>("Below_lower"));
+                    limiting_.count_down();
+                }
+                else
+                {
+                    limiting_.count_up(num_invocations - 1);
+                    reservations_->unstarted_.store(
+                        num_invocations, std::memory_order_relaxed);
                 }
             }
 
@@ -71,6 +132,13 @@ namespace hpx::execution::experimental {
             template <typename... Ts>
             decltype(auto) operator()(Ts&&... ts)
             {
+                if (reservations_)
+                {
+                    // this invocation counts down itself
+                    reservations_->unstarted_.fetch_sub(
+                        1, std::memory_order_relaxed);
+                }
+
                 auto on_exit = hpx::experimental::scope_exit([&] {
                     lim_debug.debug(hpx::debug::str<>("Count Down"));
                     limiting_.count_down();
@@ -79,6 +147,27 @@ namespace hpx::execution::experimental {
                 return HPX_INVOKE(f_, HPX_FORWARD(Ts, ts)...);
             }
 
+        private:
+            // count this task up, and wait while too many are in flight
+            void throttle()
+            {
+                limiting_.count_up();
+                if (exceeds_upper())
+                {
+                    lim_debug.debug(hpx::debug::str<>("Exceeds_upper"));
+
+                    // Don't count this task while waiting: it hasn't been
+                    // launched, and with a lower threshold of 0 the count
+                    // could otherwise never drop to it.
+                    limiting_.count_down();
+                    hpx::util::yield_while([&]() { return exceeds_lower(); });
+                    limiting_.count_up();
+
+                    lim_debug.debug(hpx::debug::str<>("Below_lower"));
+                }
+            }
+
+        public:
             // returns true if too many tasks would be in flight
             // NB. we use ">" because we count up right before testing
             bool exceeds_upper() const noexcept
@@ -93,6 +182,7 @@ namespace hpx::execution::experimental {
 
             limiting_executor& limiting_;
             F f_;
+            std::shared_ptr<pending_reservations> reservations_;
         };
 
         // this is a specialized wrapper struct that skips count up / down
@@ -105,8 +195,9 @@ namespace hpx::execution::experimental {
         struct throttling_wrapper<F, B,
             std::enable_if_t<detail::has_in_flight_estimate_v<B>>>
         {
-            throttling_wrapper(
-                limiting_executor const& lim, BaseExecutor const& base, F&& f)
+            throttling_wrapper(limiting_executor const& lim,
+                BaseExecutor const& base, F&& f,
+                std::size_t const /* num_invocations */ = 1)
               : limiting_(lim)
               , f_(HPX_FORWARD(F, f))
             {
@@ -250,9 +341,9 @@ namespace hpx::execution::experimental {
         decltype(auto) bulk_async_execute(F&& f, S const& shape, Ts&&... ts)
         {
             return hpx::parallel::execution::bulk_async_execute(executor_,
-                shape,
-                throttling_wrapper<F>(*this, executor_, HPX_FORWARD(F, f)),
-                HPX_FORWARD(Ts, ts)...);
+                throttling_wrapper<F>(*this, executor_, HPX_FORWARD(F, f),
+                    hpx::util::size(shape)),
+                shape, HPX_FORWARD(Ts, ts)...);
         }
 
         // --------------------------------------------------------------------
@@ -261,9 +352,11 @@ namespace hpx::execution::experimental {
         decltype(auto) bulk_then_execute(
             F&& f, S const& shape, Future&& predecessor, Ts&&... ts)
         {
-            return hpx::parallel::execution::bulk_then_execute(executor_, shape,
-                throttling_wrapper<F>(*this, executor_, HPX_FORWARD(F, f)),
-                HPX_FORWARD(Future, predecessor), HPX_FORWARD(Ts, ts)...);
+            return hpx::parallel::execution::bulk_then_execute(executor_,
+                throttling_wrapper<F>(*this, executor_, HPX_FORWARD(F, f),
+                    hpx::util::size(shape)),
+                shape, HPX_FORWARD(Future, predecessor),
+                HPX_FORWARD(Ts, ts)...);
         }
 
     public:
@@ -298,14 +391,14 @@ namespace hpx::execution::experimental {
         }
 
     private:
-        void count_up() noexcept
+        void count_up(std::size_t const n = 1) noexcept
         {
-            ++count_;
+            count_ += n;
         }
 
-        void count_down() const noexcept
+        void count_down(std::size_t const n = 1) const noexcept
         {
-            --count_;
+            count_ -= n;
         }
 
         void set_and_wait(std::size_t lower, std::size_t upper)

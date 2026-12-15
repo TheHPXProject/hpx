@@ -23,7 +23,6 @@
 #include <hpx/version.hpp>
 
 #if HPX_HAVE_ITTNOTIFY != 0 && !defined(HPX_HAVE_APEX)
-#include <hpx/itt_notify/detail/use_ittnotify_api.hpp>
 #include <hpx/modules/itt_notify.hpp>
 #endif
 
@@ -172,6 +171,7 @@ namespace hpx::util {
                 HPX_PP_EXPAND(HPX_IDLE_LOOP_COUNT_MAX)) "}",
             "max_busy_loop_count = ${HPX_MAX_BUSY_LOOP_COUNT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_BUSY_LOOP_COUNT_MAX)) "}",
+            "fast_idle_cap_time = ${HPX_FAST_IDLE_CAP_TIME:0}",
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
             "max_idle_backoff_time = "
             "${HPX_MAX_IDLE_BACKOFF_TIME:" HPX_PP_STRINGIZE(
@@ -184,6 +184,8 @@ namespace hpx::util {
                 HPX_PP_EXPAND(HPX_IDLE_BACKOFF_STEAL_CHECK_INTERVAL)) "}",
             "idle_backoff_spin_round_pauses = "
             "${HPX_IDLE_BACKOFF_SPIN_ROUND_PAUSES:16}",
+            "idle_backoff_rounds_scale = "
+            "${HPX_IDLE_BACKOFF_ROUNDS_SCALE:0}",
 #endif
             "default_scheduler_mode = ${HPX_DEFAULT_SCHEDULER_MODE}",
             "scheduler_tuner = ${HPX_SCHEDULER_TUNER:static}",
@@ -237,6 +239,37 @@ namespace hpx::util {
             "enable = 1",
 #endif
 
+#if defined(HPX_HAVE_CUDA) || defined(HPX_HAVE_HIP)
+            // the thread pool polling for the completion of the work HPX
+            // waits for on a GPU, empty for the first pool (see
+            // libs/core/async_cuda/src/cuda_event_callback.cpp)
+            "[hpx.cuda]",
+            "polling_pool = ${HPX_CUDA_POLLING_POOL:}",
+#endif
+
+#if defined(HPX_HAVE_ASYNC_MPI)
+            // the thread pool polling for the completion of MPI requests,
+            // empty for the first pool (see
+            // libs/core/async_mpi/src/mpi_future.cpp)
+            "[hpx.mpi]",
+            "polling_pool = ${HPX_MPI_POLLING_POOL:}",
+#endif
+
+#if defined(HPX_HAVE_SYCL)
+            // the thread pool polling for the completion of SYCL events,
+            // empty for the first pool (see
+            // libs/core/async_sycl/src/sycl_event_callback.cpp)
+            "[hpx.sycl]",
+            "polling_pool = ${HPX_SYCL_POLLING_POOL:}",
+#endif
+
+#if defined(HPX_HAVE_HIP)
+            // devices whose HIP runtime kernels are built at startup: none,
+            // current or all (see libs/core/async_cuda/src/hip_warmup.cpp)
+            "[hpx.hip]",
+            "warmup = ${HPX_HIP_WARMUP:current}",
+#endif
+
             "[hpx.stacks]",
             "small_size = ${HPX_SMALL_STACK_SIZE:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_SMALL_STACK_SIZE)) "}",
@@ -271,14 +304,49 @@ namespace hpx::util {
             // policy (see hpx::threads::policies::scheduling_policy)
             "[hpx.scheduler_policy]",
             "wake_one_max_size = "
-            "${HPX_SCHEDULER_POLICY_WAKE_ONE_MAX_SIZE:small}",
+            "${HPX_SCHEDULER_POLICY_WAKE_ONE_MAX_SIZE:large}",
+            "wake_one_unsized = ${HPX_SCHEDULER_POLICY_WAKE_ONE_UNSIZED:1}",
             "wake_target_only = ${HPX_SCHEDULER_POLICY_WAKE_TARGET_ONLY:1}",
+            "wake_target_only_max_size = "
+            "${HPX_SCHEDULER_POLICY_WAKE_TARGET_ONLY_MAX_SIZE:small}",
             "wake_if_nobody_spins = "
             "${HPX_SCHEDULER_POLICY_WAKE_IF_NOBODY_SPINS:1}",
             "wake_one_unless_placed_by_caller = "
             "${HPX_SCHEDULER_POLICY_WAKE_ONE_UNLESS_PLACED_BY_CALLER:1}",
             "free_pass_after_wake = "
             "${HPX_SCHEDULER_POLICY_FREE_PASS_AFTER_WAKE:1}",
+
+            // the entries of the "recording" tuner (see hpx.scheduler_tuner
+            // and hpx::threads::policies::file_recording_tuner): the ms
+            // between its rows, its file (empty: scheduler-tuning-<pool>.csv),
+            // and whether it writes the counts since the last row (deltas) or
+            // since the start (totals); record: if set, the rows of what the
+            // scheduler counted and what the selected tuner decided are
+            // written after each of its updates to <record>-<pool>.csv (see
+            // hpx::threads::policies::recorded); the "adaptive-spin" tuner
+            // (see hpx::threads::policies::adaptive_spin_tuner) uses the
+            // period too, and the us it takes to wake up a sleeping worker
+            // (empty: the configured spin time) and the weight of a us of
+            // spinning against one of waking up, and the ms a worker collects
+            // new idle periods at most before its counts are halved (0: at
+            // every update); a tuner of its own adds
+            // entries here with a '!' after the key
+            // (hpx.scheduler_tuner.<key>!=<value>)
+            "[hpx.scheduler_tuner]",
+            "period = ${HPX_SCHEDULER_TUNER_PERIOD:100}",
+            "file = ${HPX_SCHEDULER_TUNER_FILE}",
+            "columns = ${HPX_SCHEDULER_TUNER_COLUMNS:deltas}",
+            "record = ${HPX_SCHEDULER_TUNER_RECORD}",
+            "wake_cost = ${HPX_SCHEDULER_TUNER_WAKE_COST}",
+            "spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:" HPX_PP_STRINGIZE(
+                HPX_PP_EXPAND(HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT)) "}",
+            "max_age = ${HPX_SCHEDULER_TUNER_MAX_AGE:0}",
+            "tune_rounds_scale = ${HPX_SCHEDULER_TUNER_TUNE_ROUNDS_SCALE:0}",
+
+            // the startup check of the fingerprint of tuned settings (see
+            // hpx_tune), registered so that --hpx:ini can turn it off
+            "[hpx.tuning]",
+            "check_fingerprint = 1",
 
             "[hpx.thread_queue]",
             "max_thread_count = ${HPX_THREAD_QUEUE_MAX_THREAD_COUNT:" HPX_PP_STRINGIZE(
@@ -326,6 +394,28 @@ namespace hpx::util {
             "chunks_per_core = ${HPX_TASK_SIZE_CHUNK_SIZE_CHUNKS_PER_CORE}",
             "copy_bytes_per_ns = "
             "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS}",
+            "copy_bytes_per_ns_l1 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L1}",
+            "copy_bytes_per_ns_l2 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L2}",
+            "copy_bytes_per_ns_l3 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_L3}",
+            "copy_bytes_per_ns_memory = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_COPY_BYTES_PER_NS_MEMORY}",
+            "in_place_bytes_per_ns_l1 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_L1}",
+            "in_place_bytes_per_ns_l2 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_L2}",
+            "in_place_bytes_per_ns_l3 = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_L3}",
+            "in_place_bytes_per_ns_memory = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_IN_PLACE_BYTES_PER_NS_MEMORY}",
+            "min_iteration_time_ps = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_MIN_ITERATION_TIME_PS}",
+            "core_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_CORE_COST_NS}",
+            "start_cost_ns = ${HPX_TASK_SIZE_CHUNK_SIZE_START_COST_NS}",
+            "continuation_cost_ns = "
+            "${HPX_TASK_SIZE_CHUNK_SIZE_CONTINUATION_COST_NS}",
 
             "[hpx.commandline]",
             // enable aliasing
@@ -781,8 +871,6 @@ namespace hpx::util {
       , large_stacksize(HPX_LARGE_STACK_SIZE)
       , huge_stacksize(HPX_HUGE_STACK_SIZE)
       , need_to_call_pre_initialize(true)
-      , need_to_initialize_tolerate_node_faults(true)
-      , tolerate_node_faults_value(false)
 #if defined(__linux) || defined(linux) || defined(__linux__)
       , argv0(argv0_)
 #endif
@@ -1293,11 +1381,11 @@ namespace hpx::util {
 
     bool runtime_configuration::tolerate_node_faults()
     {
-        // ignore the benign data races around loading/setting the values from
-        // the booleans
-        if (!need_to_initialize_tolerate_node_faults)
+        std::uint8_t state =
+            tolerate_node_faults_.state.load(std::memory_order_acquire);
+        if (state != tolerate_node_faults_state::unknown)
         {
-            return tolerate_node_faults_value;
+            return state == tolerate_node_faults_state::enabled;
         }
 
         bool value = false;
@@ -1308,10 +1396,16 @@ namespace hpx::util {
             value = !entry.empty() && entry != "0";
         }
 
-        tolerate_node_faults_value = value;
-        need_to_initialize_tolerate_node_faults = false;
-
-        return value;
+        // store the configuration's value only if nothing was set meanwhile
+        // (tolerate_node_faults(bool) or another thread's first call)
+        if (tolerate_node_faults_.state.compare_exchange_strong(state,
+                value ? tolerate_node_faults_state::enabled :
+                        tolerate_node_faults_state::disabled,
+                std::memory_order_acq_rel, std::memory_order_acquire))
+        {
+            return value;
+        }
+        return state == tolerate_node_faults_state::enabled;
     }
 
     ///////////////////////////////////////////////////////////////////////////

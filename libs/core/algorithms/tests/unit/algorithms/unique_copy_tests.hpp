@@ -11,6 +11,7 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <iostream>
 #include <numeric>
@@ -104,16 +105,21 @@ struct random_fill
     random_fill() = default;
     random_fill(int rand_base, int range)
       : gen(std::rand())
-      , dist(rand_base - range / 2, rand_base + range / 2)
+      , base(static_cast<unsigned int>(rand_base))
+      , dist(-(range / 2), range / 2)
     {
     }
 
     int operator()()
     {
-        return dist(gen);
+        // add a random offset to rand_base modulo 2^32: rand_base +/- the
+        // range may not fit into an int, which would make the range of the
+        // distribution invalid
+        return static_cast<int>(base + static_cast<unsigned int>(dist(gen)));
     }
 
     std::mt19937 gen;
+    unsigned int base = 0;
     std::uniform_int_distribution<> dist;
 };
 
@@ -396,12 +402,43 @@ void test_unique_copy_etc(ExPolicy policy, IteratorTag, DataType, int rand_base)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// The parallel unique_copy calls a predicate that isn't known to compare
+// with == once per pair of neighbors, as the sequential one does.
+template <typename ExPolicy, typename IteratorTag>
+void test_unique_copy_predicate_calls(ExPolicy policy, IteratorTag)
+{
+    using base_iterator = typename std::vector<int>::iterator;
+    using iterator = test::test_iterator<base_iterator, IteratorTag>;
+
+    std::size_t const size = 100007;
+    std::vector<int> c(size), dest_res(size), dest_sol(size);
+    std::generate(std::begin(c), std::end(c), random_fill(std::rand(), 6));
+
+    std::atomic<std::size_t> calls(0);
+    auto result = hpx::unique_copy(policy, iterator(std::begin(c)),
+        iterator(std::end(c)), iterator(std::begin(dest_res)),
+        [&calls](int const a, int const b) -> bool {
+            ++calls;
+            return a == b;
+        });
+    auto solution =
+        std::unique_copy(std::begin(c), std::end(c), std::begin(dest_sol));
+
+    HPX_TEST_EQ(calls.load(), size - 1);
+    HPX_TEST(test::equal(
+        std::begin(dest_res), result.base(), std::begin(dest_sol), solution));
+}
+
 template <typename IteratorTag>
 void test_unique_copy()
 {
     using namespace hpx::execution;
 
     int rand_base = std::rand();
+
+    test_unique_copy_predicate_calls(seq, IteratorTag());
+    test_unique_copy_predicate_calls(par, IteratorTag());
+    test_unique_copy_predicate_calls(par_unseq, IteratorTag());
 
     ////////// Test cases for 'int' type.
     test_unique_copy(

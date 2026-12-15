@@ -11,15 +11,17 @@
 #include <hpx/config.hpp>
 #include <hpx/functional/detail/empty_function.hpp>
 #include <hpx/functional/detail/vtable/vtable.hpp>
-#include <hpx/functional/invoke.hpp>
 #include <hpx/functional/traits/get_function_address.hpp>
 #include <hpx/functional/traits/get_function_annotation.hpp>
+#include <hpx/modules/tag_invoke.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/tracing.hpp>
 #include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 namespace hpx::util::detail {
 
@@ -62,6 +64,14 @@ namespace hpx::util::detail {
         threads::task_size (*get_task_size)(void*) = nullptr;
 
         template <typename T>
+        HPX_FORCEINLINE static threads::thread_stacksize _get_stack_size(
+            void* f)
+        {
+            return traits::get_stack_size<T>::call(vtable::get<T>(f));
+        }
+        threads::thread_stacksize (*get_stack_size)(void*) = nullptr;
+
+        template <typename T>
         explicit constexpr callable_info_vtable(construct_vtable<T>) noexcept
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
           : get_function_address(
@@ -74,6 +84,7 @@ namespace hpx::util::detail {
 #else
           : get_task_size(&callable_info_vtable::_get_task_size<T>)
 #endif
+          , get_stack_size(&callable_info_vtable::_get_stack_size<T>)
         {
         }
 

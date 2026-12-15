@@ -14,7 +14,9 @@
 #include <hpx/modules/timing.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 namespace hpx::execution_base {
 

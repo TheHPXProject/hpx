@@ -11,15 +11,19 @@
 #include <hpx/config.hpp>
 #include <hpx/util/bad_lexical_cast.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#endif
 #include <cctype>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::util {
 

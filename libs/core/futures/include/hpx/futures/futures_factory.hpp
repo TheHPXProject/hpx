@@ -1,4 +1,5 @@
 //  Copyright (c) 2007-2026 Hartmut Kaiser
+//  Copyright (c) 2026 Shivansh Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -24,11 +25,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <mutex>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::lcos::local {
 
@@ -129,7 +132,8 @@ namespace hpx::lcos::local {
                         threads::thread_description(f_, annotation),
                         policy.priority(),
                         threads::thread_schedule_hint(
-                            static_cast<std::int16_t>(get_worker_thread_num()),
+                            static_cast<std::int16_t>(
+                                get_local_worker_thread_num()),
                             hint.placement_mode(), hint.runs_as_child_mode(),
                             hpx::threads::thread_sharing_hint::none,
                             hint.task_size()),

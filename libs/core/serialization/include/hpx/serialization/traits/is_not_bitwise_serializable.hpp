@@ -11,7 +11,9 @@
 #include <hpx/serialization/macros.hpp>
 #include <hpx/serialization/traits/is_serializable.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 namespace hpx::traits {
 

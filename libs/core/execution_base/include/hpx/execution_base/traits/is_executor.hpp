@@ -10,7 +10,9 @@
 #include <hpx/modules/preprocessor.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 namespace hpx::execution::experimental {
 
@@ -58,7 +60,11 @@ namespace hpx::execution::experimental {
     };
 
     // Condition: T meets the syntactic requirements for NonBlockingOneWayExecutor
-    //            (supports post_execute)
+    //            (supports post)
+    // Note: post() may run the task before it returns, for example for
+    //       sequenced_executor, fork_join_executor, or a parallel_executor
+    //       with the hpx::launch::sync policy. A posted task must therefore
+    //       not wait for something the caller does after post() returns.
     // Precondition: T is a complete type
     HPX_CXX_CORE_EXPORT template <typename T, typename Enable = void>
     struct is_never_blocking_one_way_executor

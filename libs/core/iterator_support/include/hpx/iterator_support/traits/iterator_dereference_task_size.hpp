@@ -7,14 +7,17 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/iterator_support/traits/counting_iterator_traits.hpp>
 #include <hpx/modules/thread_support.hpp>
 
-#include <concepts>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <iterator>
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::traits {
 
@@ -76,9 +79,11 @@ namespace hpx::traits {
     /// An iterator that returns a reference (T&, T const&, T&&, ...), or a
     /// tuple of references (as a zip iterator does), reads elements that exist
     /// already, its dereference is a nano task. An iterator that returns a
-    /// value computes it or returns a proxy, its size is unknown. An iterator
-    /// adaptor that returns what the iterator it wraps returns has the size
-    /// of that iterator. An iterator type can give the size itself by
+    /// value computes it or returns a proxy, its size is unknown, but for a
+    /// counting iterator (see counting_iterator_traits), which computes its
+    /// value from its position in a nano task. An iterator adaptor that
+    /// returns what the iterator it wraps returns has the size of that
+    /// iterator. An iterator type can give the size itself by
     /// declaring
     ///
     /// \code
@@ -123,10 +128,28 @@ namespace hpx::traits {
         }
     };
 
+    // A counting iterator (see counting_iterator_traits) computes its value
+    // from its position, which is a nano task.
+    template <typename Iter>
+        requires(std::is_same_v<Iter, std::remove_cvref_t<Iter>> &&
+            !detail::declares_dereference_task_size<Iter> &&
+            is_counting_iterator_v<Iter>)
+    struct iterator_dereference_task_size<Iter>
+    {
+        static constexpr threads::task_size value = threads::task_size::nano;
+
+        [[nodiscard]] static constexpr threads::task_size call(
+            Iter const& /*it*/) noexcept
+        {
+            return value;
+        }
+    };
+
     // An adaptor that returns what the iterator it wraps returns.
     template <typename Iter>
         requires(std::is_same_v<Iter, std::remove_cvref_t<Iter>> &&
             !detail::declares_dereference_task_size<Iter> &&
+            !is_counting_iterator_v<Iter> &&
             detail::forwarding_iterator_adaptor<Iter>)
     struct iterator_dereference_task_size<Iter>
     {

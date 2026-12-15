@@ -10,12 +10,16 @@
 #include <hpx/program_options/detail/convert.hpp>
 #include <hpx/program_options/parsers.hpp>
 
-#include <algorithm>
+#include <hpx/config.hpp>
+
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::program_options {
 

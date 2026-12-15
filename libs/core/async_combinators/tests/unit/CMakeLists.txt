@@ -15,6 +15,7 @@ set(tests
     wait_each
     wait_some
     wait_some_std_array
+    wait_some_invalid_future
     when_all
     when_all_std_array
     when_any

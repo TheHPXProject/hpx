@@ -13,13 +13,17 @@
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/parcelport_openshmem/receiver_connection.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
+#endif
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <deque>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <utility>
+#endif
 
 #include <shmem.h>
 

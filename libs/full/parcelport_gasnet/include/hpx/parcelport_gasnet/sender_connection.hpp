@@ -16,7 +16,6 @@
 #include <hpx/modules/gasnet_base.hpp>
 #include <hpx/modules/timing.hpp>
 
-#include <hpx/gasnet_base/gasnet_environment.hpp>
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/parcelport_gasnet/header.hpp>
@@ -25,10 +24,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <system_error>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::gasnet {
 

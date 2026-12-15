@@ -17,6 +17,9 @@
 #include <hpx/executors/execution_policy_mappings.hpp>
 #include <hpx/executors/parallel_executor.hpp>
 #include <hpx/executors/sequenced_executor.hpp>
+#if defined(HPX_HAVE_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT)
+#include <hpx/executors/shared_suspending_fork_join_executor.hpp>
+#endif
 #include <hpx/modules/async_base.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
@@ -24,12 +27,16 @@
 #include <hpx/modules/serialization.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <concepts>
+#endif
 
 namespace hpx::execution {
 
@@ -40,6 +47,15 @@ namespace hpx::execution {
             typename Executor, typename Parameters = void,
             typename Category = void>
         struct execution_policy;
+
+        // The executor of the parallel policy and the parallel unsequenced
+        // policy. The task policies always use parallel_executor.
+#if defined(HPX_HAVE_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT)
+        using default_parallel_executor =
+            hpx::execution::experimental::shared_suspending_fork_join_executor;
+#else
+        using default_parallel_executor = parallel_executor;
+#endif
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
@@ -728,6 +744,32 @@ namespace hpx::execution {
                     this->executor(), HPX_FORWARD(F, f), shape,
                     HPX_FORWARD(Ts, ts)...);
             }
+
+            // Dependent bulk interface (only if the wrapped executor has it,
+            // otherwise the customization points fall back to bulk_sync_execute)
+            template <typename F, typename Graph, typename... Ts>
+                requires(hpx::parallel::execution::detail::
+                        has_bulk_sync_execute_dependent_member<Executor const&,
+                            F, Graph, Ts...>)
+            void bulk_sync_execute_dependent(
+                F&& f, Graph const& graph, Ts&&... ts) const
+            {
+                hpx::parallel::execution::bulk_sync_execute_dependent(
+                    this->executor(), HPX_FORWARD(F, f), graph,
+                    HPX_FORWARD(Ts, ts)...);
+            }
+
+            template <typename F, typename Graph, typename... Ts>
+                requires(hpx::parallel::execution::detail::
+                        has_bulk_async_execute_dependent_member<Executor const&,
+                            F, Graph, Ts...>)
+            decltype(auto) bulk_async_execute_dependent(
+                F&& f, Graph const& graph, Ts&&... ts) const
+            {
+                return hpx::parallel::execution::bulk_async_execute_dependent(
+                    this->executor(), HPX_FORWARD(F, f), graph,
+                    HPX_FORWARD(Ts, ts)...);
+            }
             /// \endcond
         };
     }    // namespace detail
@@ -737,8 +779,9 @@ namespace hpx::execution {
     /// type to disambiguate parallel algorithm overloading and indicate that a
     /// parallel algorithm's execution may be parallelized.
     HPX_CXX_CORE_EXPORT using parallel_policy =
-        detail::parallel_policy_shim<parallel_executor,
-            hpx::traits::executor_parameters_type_t<parallel_executor>>;
+        detail::parallel_policy_shim<detail::default_parallel_executor,
+            hpx::traits::executor_parameters_type_t<
+                detail::default_parallel_executor>>;
 
     /// Default parallel execution policy object.
     HPX_CXX_CORE_EXPORT inline constexpr parallel_policy par{};
@@ -814,6 +857,9 @@ namespace hpx::execution {
             constexpr auto to_non_task() const;
             constexpr auto to_non_par() const;
             constexpr auto to_non_unseq() const;
+#if defined(HPX_HAVE_DATAPAR)
+            constexpr auto to_simd() const;
+#endif
         };
     }    // namespace detail
 
@@ -894,6 +940,9 @@ namespace hpx::execution {
             constexpr auto to_non_task() const;
             constexpr auto to_non_par() const;
             constexpr auto to_non_unseq() const;
+#if defined(HPX_HAVE_DATAPAR)
+            constexpr auto to_simd() const;
+#endif
         };
     }    // namespace detail
 
@@ -903,8 +952,10 @@ namespace hpx::execution {
     /// indicate that a parallel algorithm's execution may be parallelized and
     /// vectorized.
     HPX_CXX_CORE_EXPORT using parallel_unsequenced_policy =
-        detail::parallel_unsequenced_policy_shim<parallel_executor,
-            hpx::traits::executor_parameters_type_t<parallel_executor>>;
+        detail::parallel_unsequenced_policy_shim<
+            detail::default_parallel_executor,
+            hpx::traits::executor_parameters_type_t<
+                detail::default_parallel_executor>>;
 
     /// Default vector execution policy object.
     HPX_CXX_CORE_EXPORT inline constexpr parallel_unsequenced_policy
@@ -980,6 +1031,9 @@ namespace hpx::execution {
             constexpr auto to_non_task() const;
             constexpr auto to_par() const;
             constexpr auto to_non_unseq() const;
+#if defined(HPX_HAVE_DATAPAR)
+            constexpr auto to_simd() const;
+#endif
         };
     }    // namespace detail
 
@@ -1055,6 +1109,9 @@ namespace hpx::execution {
             constexpr auto to_task() const;
             constexpr auto to_par() const;
             constexpr auto to_non_unseq() const;
+#if defined(HPX_HAVE_DATAPAR)
+            constexpr auto to_simd() const;
+#endif
         };
     }    // namespace detail
 

@@ -15,6 +15,7 @@
 #include <hpx/functional.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/execution_base.hpp>
+#include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/tag_invoke.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/mutex.hpp>
@@ -588,22 +589,10 @@ void test_bulk_starts_on()
 
         tt::sync_wait(std::move(bulk_sender));
 
-        // Verify results
-        int incremented_count = 0;
+        // f is called once for each element
         for (int i = 0; i < n; ++i)
         {
-            if (v[i] == 1)
-            {
-                ++incremented_count;
-            }
-        }
-        if (n > 0)
-        {
-            HPX_TEST(incremented_count > 0);
-        }
-        else
-        {
-            HPX_TEST_EQ(incremented_count, 0);
+            HPX_TEST_EQ(v[i], 1);
         }
     }
 }
@@ -1708,22 +1697,10 @@ void test_bulk()
                 HPX_TEST_NEQ(parent_id, hpx::this_thread::get_id());
             }));
 
-        // In chunked mode, only chunk begin indices are processed
-        // So we check that at least some elements were incremented
-        int incremented_count = 0;
+        // f is called once for each element
         for (int i = 0; i < n; ++i)
         {
-            if (v[i] == 1)
-            {
-                incremented_count++;
-            }
-        }
-        // With chunked execution, we expect fewer calls than total elements
-        if (n > 0)
-        {
-            HPX_TEST(
-                incremented_count > 0);    // At least one element processed
-            HPX_TEST(incremented_count <= n);    // Not more than total elements
+            HPX_TEST_EQ(v[i], 1);
         }
     }
 
@@ -1740,22 +1717,11 @@ void test_bulk()
                     hpx::this_thread::get_id());
             }))));
 
-        // In chunked mode, only chunk begin indices are processed
-        // So we check that at least some elements were set correctly
-        int correct_count = 0;
+        // f is called once for each element
+        HPX_TEST_EQ(v_out.size(), static_cast<std::size_t>(n));
         for (int i = 0; i < n; ++i)
         {
-            if (v_out[i] == i)
-            {
-                correct_count++;
-            }
-        }
-        // With chunked execution, we expect fewer calls than total elements
-        if (n > 0)
-        {
-            HPX_TEST(correct_count >
-                0);    // At least one element processed correctly
-            HPX_TEST(correct_count <= n);    // Not more than total elements
+            HPX_TEST_EQ(v_out[i], i);
         }
     }
 
@@ -1806,6 +1772,91 @@ void test_bulk()
                 }
             }
         }
+    }
+}
+
+// bulk with a range shape calls f with the shape's elements, not with their
+// positions in the shape
+void test_bulk_range_shape()
+{
+    constexpr int max_value = 32;
+
+    // check that f was called exactly once for each of the expected values
+    auto expect_values = [](std::vector<std::atomic<int>> const& hits,
+                             std::vector<int> const& expected) {
+        std::vector<int> want(max_value, 0);
+        for (int e : expected)
+        {
+            ++want[e];
+        }
+        for (int i = 0; i != max_value; ++i)
+        {
+            HPX_TEST_EQ(hits[i].load(), want[i]);
+        }
+    };
+    auto record = [](std::vector<std::atomic<int>>& hits, int i) {
+        HPX_TEST(i >= 0 && i < max_value);
+        if (i >= 0 && i < max_value)
+        {
+            ++hits[i];
+        }
+    };
+
+    // a counting shape that doesn't start at 0
+    {
+        std::vector<std::atomic<int>> hits(max_value);
+        tt::sync_wait(ex::schedule(ex::thread_pool_scheduler{}) |
+            ex::bulk(hpx::util::counting_shape(10, 20),
+                [&](int i) { record(hits, i); }));
+        expect_values(hits, {10, 11, 12, 13, 14, 15, 16, 17, 18, 19});
+    }
+
+    // a range of values that aren't consecutive
+    {
+        std::vector<std::atomic<int>> hits(max_value);
+        std::vector<int> const shape{3, 5, 7, 11};
+        tt::sync_wait(ex::schedule(ex::thread_pool_scheduler{}) |
+            ex::bulk(shape, [&](int i) { record(hits, i); }));
+        expect_values(hits, {3, 5, 7, 11});
+    }
+
+    // a function object that can only be called as an lvalue, as the
+    // workers call it
+    {
+        struct lvalue_only_recorder
+        {
+            std::vector<std::atomic<int>>* hits;
+
+            void operator()(int i) &
+            {
+                HPX_TEST(i >= 0 && i < max_value);
+                if (i >= 0 && i < max_value)
+                {
+                    ++(*hits)[i];
+                }
+            }
+        };
+
+        std::vector<std::atomic<int>> hits(max_value);
+        std::vector<int> const shape{3, 5, 7, 11};
+        tt::sync_wait(ex::schedule(ex::thread_pool_scheduler{}) |
+            ex::bulk(shape, lvalue_only_recorder{&hits}));
+        expect_values(hits, {3, 5, 7, 11});
+    }
+
+    // the values sent by the predecessor are passed on after the element
+    {
+        std::vector<std::atomic<int>> hits(max_value);
+        std::vector<int> const shape{2, 4, 8, 16};
+        auto result = tt::sync_wait(
+            ex::starts_on(ex::thread_pool_scheduler{}, ex::just(100)) |
+            ex::bulk(shape, [&](int i, int offset) {
+                HPX_TEST_EQ(offset, 100);
+                record(hits, i);
+            }));
+        HPX_TEST(result.has_value());
+        HPX_TEST_EQ(hpx::get<0>(*result), 100);
+        expect_values(hits, {2, 4, 8, 16});
     }
 }
 // NOLINTEND(bugprone-unchecked-optional-access)
@@ -2012,14 +2063,19 @@ void test_stdexec_thread_distribution()
     auto scheduler = ex::thread_pool_scheduler{};
     hpx::thread::id main_id = hpx::this_thread::get_id();
 
-    // Test that bulk operations run on worker threads
+    // Test that bulk operations run on worker threads (the chunks run
+    // concurrently, so the set is guarded)
+    hpx::mutex mtx;
     std::set<hpx::thread::id> worker_threads;
     std::atomic<int> task_count{0};
 
     auto bulk_sender =
         ex::bulk_chunked(ex::schedule(scheduler) | ex::then([]() { return 0; }),
             ex::par, 8, [&](int start, int end, int value) {
-                worker_threads.insert(hpx::this_thread::get_id());
+                {
+                    std::lock_guard<hpx::mutex> l(mtx);
+                    worker_threads.insert(hpx::this_thread::get_id());
+                }
                 for (int idx = start; idx < end; ++idx)
                 {
                     (void) value;
@@ -2093,6 +2149,151 @@ void test_stdexec_execution_policies()
         }
     }
     HPX_TEST(par_unseq_processed > 0);    // At least one chunk processed
+}
+
+// A sender that continues on the thread pool scheduler completes on it, also
+// without an environment, so that the bulk algorithms after it run on the
+// thread pool (#8526).
+void test_completion_scheduler_after_continues_on()
+{
+    using scheduler_type = ex::thread_pool_scheduler;
+
+    // the scheduler is its own completion scheduler, with and without an
+    // environment
+    static_assert(
+        std::is_same_v<std::decay_t<decltype(ex::get_completion_scheduler<
+                           ex::set_value_t>(std::declval<scheduler_type>()))>,
+            scheduler_type>);
+    static_assert(std::is_same_v<
+        std::decay_t<decltype(ex::get_completion_scheduler<ex::set_value_t>(
+            std::declval<scheduler_type>(), ex::empty_env{}))>,
+        scheduler_type>);
+
+    auto sender = ex::continues_on(ex::just(42), scheduler_type{});
+    static_assert(
+        std::is_same_v<std::decay_t<decltype(ex::get_completion_scheduler<
+                           ex::set_value_t>(ex::get_env(sender)))>,
+            scheduler_type>);
+
+    auto bulk = ex::bulk(sender, 10, [](int, int) {});
+    static_assert(
+        std::is_same_v<std::decay_t<decltype(ex::get_completion_scheduler<
+                           ex::set_value_t>(ex::get_env(bulk)))>,
+            scheduler_type>);
+
+    auto chunked = ex::bulk_chunked(sender, ex::par, 10, [](int, int, int) {});
+    static_assert(
+        std::is_same_v<std::decay_t<decltype(ex::get_completion_scheduler<
+                           ex::set_value_t>(ex::get_env(chunked)))>,
+            scheduler_type>);
+
+    auto unchunked = ex::bulk_unchunked(sender, ex::par, 10, [](int, int) {});
+    static_assert(
+        std::is_same_v<std::decay_t<decltype(ex::get_completion_scheduler<
+                           ex::set_value_t>(ex::get_env(unchunked)))>,
+            scheduler_type>);
+}
+
+// Records which workers run the elements of a bulk algorithm, and whether
+// two elements ran at the same time. With more than one worker, each element
+// waits, yielding, until two elements ran at the same time on different
+// workers, or a deadline passes: elements that run in parallel get there at
+// once, elements that run one after the other don't, and the test fails
+// after the deadline instead of hanging. With one worker, the elements don't
+// wait.
+struct concurrency_probe
+{
+    explicit concurrency_probe(std::size_t const num_workers) noexcept
+      : num_workers(num_workers)
+    {
+    }
+
+    std::size_t const num_workers;
+    hpx::mutex mtx;
+    std::set<std::size_t> workers;
+    std::atomic<int> active{0};
+    std::atomic<bool> overlapped{false};
+    std::atomic<bool> multiple_workers{false};
+    std::chrono::steady_clock::time_point const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+
+    void element()
+    {
+        {
+            std::lock_guard<hpx::mutex> l(mtx);
+            workers.insert(hpx::get_worker_thread_num());
+            if (workers.size() > 1)
+            {
+                multiple_workers = true;
+            }
+        }
+        if (++active > 1)
+        {
+            overlapped = true;
+        }
+        while (num_workers > 1 && !(overlapped && multiple_workers) &&
+            std::chrono::steady_clock::now() < deadline)
+        {
+            hpx::this_thread::yield();
+        }
+        --active;
+    }
+
+    void expect_parallel(char const* name) const
+    {
+        // with more than one worker, the elements run in parallel
+        if (num_workers > 1)
+        {
+            HPX_TEST_MSG(overlapped.load(), name);
+            HPX_TEST_MSG(multiple_workers.load(), name);
+        }
+    }
+};
+
+void test_bulk_after_continues_on_runs_in_parallel()
+{
+    std::size_t const num_workers = hpx::get_os_thread_count();
+    int const n = static_cast<int>(4 * num_workers);
+    auto const sched = ex::thread_pool_scheduler{};
+
+    {
+        concurrency_probe probe(num_workers);
+        std::atomic<int> calls{0};
+        tt::sync_wait(
+            ex::just() | ex::continues_on(sched) | ex::bulk(n, [&](int) {
+                probe.element();
+                ++calls;
+            }));
+        HPX_TEST_EQ(calls.load(), n);
+        probe.expect_parallel("bulk");
+    }
+
+    {
+        concurrency_probe probe(num_workers);
+        std::atomic<int> calls{0};
+        tt::sync_wait(ex::just() | ex::continues_on(sched) |
+            ex::bulk_chunked(ex::par, n, [&](int begin, int end) {
+                for (; begin != end; ++begin)
+                {
+                    probe.element();
+                    ++calls;
+                }
+            }));
+        HPX_TEST_EQ(calls.load(), n);
+        probe.expect_parallel("bulk_chunked");
+    }
+
+    {
+        concurrency_probe probe(num_workers);
+        std::atomic<int> calls{0};
+        tt::sync_wait(ex::just() | ex::continues_on(sched) |
+            ex::bulk_unchunked(ex::par, n, [&](int) {
+                probe.element();
+                ++calls;
+            }));
+        HPX_TEST_EQ(calls.load(), n);
+        probe.expect_parallel("bulk_unchunked");
+    }
 }
 
 // TODO: test_completion_scheduler() uses old stdexec API
@@ -2310,6 +2511,22 @@ void test_sender_receiver_set_error_on_execute_failure()
     }
 }
 
+void test_bulk_from_os_thread()
+{
+    std::thread os_thread([]() {
+        std::atomic<int> sum{0};
+        auto snd = ex::bulk(ex::thread_pool_scheduler{}, ex::just(42), 10,
+            [&sum](int idx, int val) {
+                sum.fetch_add(idx + val, std::memory_order_relaxed);
+            });
+        auto res = tt::sync_wait(std::move(snd));
+        HPX_TEST(res.has_value());
+        HPX_TEST_EQ(hpx::get<0>(*res), 42);
+        HPX_TEST_EQ(sum.load(), 465);
+    });
+    os_thread.join();
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
@@ -2330,6 +2547,7 @@ int hpx_main()
     test_transfer_arguments();
     test_keep_future_sender();
     test_bulk();
+    test_bulk_range_shape();
     test_bulk_starts_on();
     test_transfer_just_one_arg();
     test_transfer_just_two_args();
@@ -2351,11 +2569,14 @@ int hpx_main()
     test_stdexec_bulk_unchunked_customization();
     test_stdexec_thread_distribution();
     test_stdexec_execution_policies();
+    test_completion_scheduler_after_continues_on();
+    test_bulk_after_continues_on_runs_in_parallel();
     // TODO: test_completion_scheduler() uses old stdexec API
     // test_completion_scheduler();
 
     test_scheduler_copy_avoidance();
     test_sender_receiver_set_error_on_execute_failure();
+    test_bulk_from_os_thread();
 
     return hpx::local::finalize();
 }

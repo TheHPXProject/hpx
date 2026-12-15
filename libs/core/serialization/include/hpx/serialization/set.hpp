@@ -14,8 +14,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <set>
 #include <utility>
+#endif
 
 namespace hpx::serialization {
 

@@ -19,7 +19,9 @@
 #include <hpx/type_support/coroutines_support.hpp>
 #endif
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 #endif
 
 //////////////////////////////////////////////////////////////////////////////

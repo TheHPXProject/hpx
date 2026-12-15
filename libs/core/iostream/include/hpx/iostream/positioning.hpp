@@ -13,10 +13,12 @@
 
 #include <hpx/config.hpp>
 
-#include <codecvt>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <codecvt>
 #include <ios>
 #include <type_traits>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

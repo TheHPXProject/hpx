@@ -13,9 +13,11 @@
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <concepts>
 #include <type_traits>
 #include <utility>
+#endif
 
 #if defined(HPX_HAVE_CXX20_COROUTINES)
 #include <hpx/assert.hpp>
@@ -23,8 +25,10 @@
 #include <hpx/execution_base/traits/coroutine_traits.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <system_error>
+#endif
 #endif
 
 #include <hpx/execution_base/stdexec_forward.hpp>

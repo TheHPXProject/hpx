@@ -7,11 +7,12 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 # Prints the master commits (the first parents, oldest first) after <since>
-# that are not in runs.tsv of the clone of backfill.sh, as commits.txt wants
-# them. <since> defaults to the earliest commit of master's first parents
-# that has a run in runs.tsv: the runs are not added in commit order, and a
-# commit whose run failed can be older than the last run, so starting there
-# would miss it (nor are the commit dates in first-parent order).
+# that are not in runs.tsv of the clone of backfill.sh and change more than
+# the documentation (see without_docs_only.sh), as commits.txt wants them.
+# <since> defaults to the earliest commit of master's first parents that has a
+# run in runs.tsv: the runs are not added in commit order, and a commit whose
+# run failed can be older than the last run, so starting there would miss it
+# (nor are the commit dates in first-parent order).
 #
 # Usage: missing_commits.sh [<since> [<master, default origin/master>]]
 #
@@ -34,4 +35,4 @@ fi
 git -C "${hpx}" log --first-parent --reverse --format=%H "${since}..${master}" |
     while read -r commit; do
         grep -q "	${commit}	" "${runs}" || echo "${commit}"
-    done
+    done | "$(dirname "$0")/without_docs_only.sh" "${hpx}"

@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(__linux) || defined(linux) || defined(__linux__)
 
 #include <hpx/config.hpp>
@@ -22,6 +24,7 @@
 #include <hpx/coroutines/signal_handler_debugging.hpp>
 #include <hpx/modules/debugging.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/hardware.hpp>
 #include <hpx/modules/util.hpp>
 #include <hpx/version.hpp>
 
@@ -29,18 +32,15 @@
 #include <hpx/modules/debugging.hpp>
 #endif
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <stdexcept>
 #include <string>
-#include <sys/param.h>
-
-// Fix for musl. Use linux/param.h for EXEC_PAGESIZE
-#ifdef __linux__
-#include <linux/param.h>
 #endif
+#include <sys/param.h>
 
 #if defined(HPX_HAVE_STACKOVERFLOW_DETECTION)
 
@@ -49,14 +49,19 @@
 #include <signal.h>
 #include <strings.h>
 
+// The SIGSEGV handler prints a stack trace, which took about 16 KB of the
+// alternate stack in a GCC debug build; MINSIGSTKSZ + 4096 can be less than
+// that. SIGSTKSZ is used instead if it is larger.
 #if !defined(SEGV_STACK_SIZE)
-#define SEGV_STACK_SIZE MINSIGSTKSZ + 4096
+#define SEGV_STACK_SIZE (static_cast<std::size_t>(64) * 1024)
 #endif
 
 #endif
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iomanip>
 #include <iostream>
+#endif
 
 #if defined(HPX_HAVE_VALGRIND)
 #if defined(__GNUG__) && !defined(__INTEL_COMPILER)
@@ -103,17 +108,24 @@ namespace hpx::threads::coroutines {
         ucontext_t* uc_ctx = static_cast<ucontext_t*>(ctxptr);
         char* sigsegv_ptr = static_cast<char*>(infoptr->si_addr);
 
-        // https://www.gnu.org/software/libc/manual/html_node/Signal-Stack.html
-        //
-        char* stk_ptr = static_cast<char*>(uc_ctx->uc_stack.ss_sp);
+        // A stack overflow faults next to the stack pointer of the faulting
+        // code (a push, a call or a store into a new frame), wherever the frame
+        // ended up. uc_stack only describes the signal stack this handler runs
+        // on, and a large frame can skip past the coroutine's guard page.
+#if defined(__x86_64__)
+        auto const sp = uc_ctx->uc_mcontext.gregs[REG_RSP];
+#else
+        auto const sp = uc_ctx->uc_mcontext.gregs[REG_ESP];
+#endif
+        char* stk_ptr =
+            reinterpret_cast<char*>(static_cast<std::uintptr_t>(sp));
 
         std::ptrdiff_t addr_delta = (sigsegv_ptr > stk_ptr) ?
             (sigsegv_ptr - stk_ptr) :
             (stk_ptr - sigsegv_ptr);
 
-        // check the stack addresses, if they're < 10 apart, terminate program
-        // should filter segmentation faults caused by coroutine stack overflows
-        // from 'genuine' stack overflows
+        // faults that are not close to the stack pointer, like a null pointer
+        // dereference, are not reported as a stack overflow
         if (static_cast<size_t>(addr_delta) <
             coroutine_stackoverflow_addr_epsilon)
         {
@@ -298,9 +310,6 @@ namespace hpx::threads::coroutines::detail::lx {
     class x86_linux_context_impl : public x86_linux_context_impl_base
     {
     public:
-        static constexpr std::size_t const default_stack_size =
-            static_cast<std::size_t>(4) * EXEC_PAGESIZE;
-
         using context_impl_base = x86_linux_context_impl_base;
 
         // Create a context that on restore invokes Functor on a new stack. The
@@ -308,7 +317,8 @@ namespace hpx::threads::coroutines::detail::lx {
         // NOLINTNEXTLINE(bugprone-crtp-constructor-accessibility)
         explicit x86_linux_context_impl(std::ptrdiff_t stack_size = -1)
           : m_stack_size(stack_size == -1 ?
-                    static_cast<std::ptrdiff_t>(default_stack_size) :
+                    static_cast<std::ptrdiff_t>(
+                        4 * hpx::util::hardware::page_size()) :
                     stack_size)
           , m_stack(nullptr)
         {
@@ -319,12 +329,14 @@ namespace hpx::threads::coroutines::detail::lx {
             if (m_stack != nullptr)
                 return;
 
-            if (0 != (m_stack_size % EXEC_PAGESIZE))
+            auto const page =
+                static_cast<std::ptrdiff_t>(hpx::util::hardware::page_size());
+            if (0 != (m_stack_size % page))
             {
                 throw std::runtime_error(
                     hpx::util::format("stack size of {1} is not page "
                                       "aligned, page size is {2}",
-                        m_stack_size, EXEC_PAGESIZE));
+                        m_stack_size, page));
             }
 
             if (0 >= m_stack_size)
@@ -492,9 +504,52 @@ namespace hpx::threads::coroutines::detail::lx {
             //
             if (register_signal_handler)
             {
-                segv_stack.ss_sp = valloc(SEGV_STACK_SIZE);
-                segv_stack.ss_flags = 0;
-                segv_stack.ss_size = SEGV_STACK_SIZE;
+                // sigaltstack is per OS thread: one alternate stack serves
+                // every coroutine the thread runs, instead of leaking one per
+                // context. At thread exit it is disabled if still installed and
+                // freed, unless the thread still runs on it.
+                struct alt_stack
+                {
+                    void install() noexcept
+                    {
+                        // allocated once per thread; after a failed mapping the
+                        // next context on this thread tries again
+                        if (stack.ss_sp != nullptr)
+                            return;
+
+                        std::size_t size = SEGV_STACK_SIZE;
+                        if (size < static_cast<std::size_t>(SIGSTKSZ))
+                            size = static_cast<std::size_t>(SIGSTKSZ);
+                        stack.ss_sp =
+                            coroutines::detail::posix::alloc_signal_stack(size);
+                        stack.ss_flags = 0;
+                        stack.ss_size = size;
+                        if (stack.ss_sp != nullptr)
+                            sigaltstack(&stack, nullptr);
+                    }
+
+                    ~alt_stack()
+                    {
+                        stack_t current{};
+                        if (sigaltstack(nullptr, &current) == 0 &&
+                            current.ss_sp == stack.ss_sp)
+                        {
+                            stack_t disable{};
+                            disable.ss_flags = SS_DISABLE;
+                            if (sigaltstack(&disable, nullptr) != 0)
+                                return;
+                        }
+                        if (stack.ss_sp != nullptr)
+                        {
+                            coroutines::detail::posix::free_signal_stack(
+                                stack.ss_sp, stack.ss_size);
+                        }
+                    }
+
+                    stack_t stack{};
+                };
+                thread_local alt_stack segv_stack;
+                segv_stack.install();
 
                 std::memset(&action, '\0', sizeof(action));
                 // a second fault while printing the diagnostics ends the
@@ -502,7 +557,6 @@ namespace hpx::threads::coroutines::detail::lx {
                 action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
                 action.sa_sigaction = &sigsegv_handler;
 
-                sigaltstack(&segv_stack, nullptr);
                 sigemptyset(&action.sa_mask);
                 sigaddset(&action.sa_mask, SIGSEGV);
                 sigaction(SIGSEGV, &action, nullptr);
@@ -555,7 +609,6 @@ namespace hpx::threads::coroutines::detail::lx {
 #if defined(HPX_HAVE_STACKOVERFLOW_DETECTION) &&                               \
     !defined(HPX_HAVE_ADDRESS_SANITIZER)
         struct sigaction action;
-        stack_t segv_stack;
 #endif
     };
 

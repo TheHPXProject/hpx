@@ -15,8 +15,10 @@
 #include <hpx/modules/tracing.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::threads {
 
@@ -160,6 +162,50 @@ struct hpx::traits::get_task_size<
         hpx::threads::stack_sized_function<F, StackSize> const& f) noexcept
     {
         return get_task_size<F, Size>::call(f.f);
+    }
+};
+
+template <typename F, hpx::threads::thread_stacksize StackSize>
+struct hpx::traits::get_task_time<
+    hpx::threads::stack_sized_function<F, StackSize>>
+{
+    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+        hpx::threads::stack_sized_function<F, StackSize> const& f) noexcept
+    {
+        return get_task_time<F>::call(f.f);
+    }
+};
+
+template <typename F, hpx::threads::thread_stacksize StackSize>
+struct hpx::traits::get_task_bytes<
+    hpx::threads::stack_sized_function<F, StackSize>>
+{
+    [[nodiscard]] static constexpr std::size_t call(
+        hpx::threads::stack_sized_function<F, StackSize> const& f) noexcept
+    {
+        return get_task_bytes<F>::call(f.f);
+    }
+};
+
+template <typename F, hpx::threads::thread_stacksize StackSize>
+struct hpx::traits::get_task_bytes_factor<
+    hpx::threads::stack_sized_function<F, StackSize>>
+{
+    [[nodiscard]] static constexpr float call(
+        hpx::threads::stack_sized_function<F, StackSize> const& f) noexcept
+    {
+        return get_task_bytes_factor<F>::call(f.f);
+    }
+};
+
+template <typename F, hpx::threads::thread_stacksize StackSize>
+struct hpx::traits::get_task_footprint<
+    hpx::threads::stack_sized_function<F, StackSize>>
+{
+    [[nodiscard]] static constexpr std::size_t call(
+        hpx::threads::stack_sized_function<F, StackSize> const& f) noexcept
+    {
+        return get_task_footprint<F>::call(f.f);
     }
 };
 

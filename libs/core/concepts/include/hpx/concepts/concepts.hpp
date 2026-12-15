@@ -11,7 +11,11 @@
 
 #include <hpx/modules/preprocessor.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 #define HPX_CONCEPT_REQUIRES_(...)                                             \
     int HPX_PP_CAT(_concept_requires_, __LINE__) = 42,                         \

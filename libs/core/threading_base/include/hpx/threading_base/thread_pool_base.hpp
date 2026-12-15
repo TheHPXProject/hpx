@@ -1,5 +1,6 @@
 //  Copyright (c)      2018 Mikael Simberg
 //  Copyright (c) 2007-2024 Hartmut Kaiser
+//  Copyright (c) 2026 Divyanshi Talreja
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -22,12 +23,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <iosfwd>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -59,42 +62,60 @@ namespace hpx::threads {
     };
     /// \endcond
 
+    /// The runs of fast idle rounds a worker thread measured: how many, their
+    /// rounds and their total time in nanoseconds. A run is the rounds of the
+    /// scheduling loop between two idle backoff steps without a thread run in
+    /// between. They are measured in fast idle mode, where a run lasts about
+    /// as long as the step after it, at most hpx.fast_idle_cap_time (see
+    /// scheduler_base::idle_round_limit). rounds over time_ns is the
+    /// worker's rate of rounds, also where the cap cut the runs short.
+    HPX_CXX_CORE_EXPORT struct fast_idle_runs
+    {
+        std::int64_t count = 0;
+        std::int64_t rounds = 0;
+        std::int64_t time_ns = 0;
+    };
+
     HPX_CXX_CORE_EXPORT struct thread_pool_init_parameters
     {
-        std::string const& name_;
+        std::string name_;
         std::size_t index_;
         policies::scheduler_mode mode_;
         std::size_t num_threads_;
         std::size_t thread_offset_;
         hpx::threads::policies::callback_notifier& notifier_;
         hpx::threads::policies::detail::affinity_data const& affinity_data_;
-        hpx::threads::detail::network_background_callback_type const&
+        hpx::threads::detail::network_background_callback_type
             network_background_callback_;
         std::size_t max_background_threads_;
         std::int64_t max_idle_loop_count_;
         std::int64_t max_busy_loop_count_;
         std::size_t shutdown_check_count_;
+        // hpx.fast_idle_cap_time: the cap of the fast idle rounds before a
+        // backoff step, in microseconds; 0 for none (set by the thread
+        // manager after construction)
+        double fast_idle_cap_time_ = 0.0;
 
-        thread_pool_init_parameters(std::string const& name, std::size_t index,
+        thread_pool_init_parameters(std::string name, std::size_t index,
             policies::scheduler_mode mode, std::size_t num_threads,
             std::size_t thread_offset,
             hpx::threads::policies::callback_notifier& notifier,
             hpx::threads::policies::detail::affinity_data const& affinity_data,
-            hpx::threads::detail::network_background_callback_type const&
+            hpx::threads::detail::network_background_callback_type
                 network_background_callback =
                     hpx::threads::detail::network_background_callback_type(),
             std::size_t max_background_threads = static_cast<std::size_t>(-1),
             std::int64_t max_idle_loop_count = HPX_IDLE_LOOP_COUNT_MAX,
             std::int64_t max_busy_loop_count = HPX_BUSY_LOOP_COUNT_MAX,
             std::size_t shutdown_check_count = 10)
-          : name_(name)
+          : name_(HPX_MOVE(name))
           , index_(index)
           , mode_(mode)
           , num_threads_(num_threads)
           , thread_offset_(thread_offset)
           , notifier_(notifier)
           , affinity_data_(affinity_data)
-          , network_background_callback_(network_background_callback)
+          , network_background_callback_(HPX_MOVE(network_background_callback))
           , max_background_threads_(max_background_threads)
           , max_idle_loop_count_(max_idle_loop_count)
           , max_busy_loop_count_(max_busy_loop_count)
@@ -418,6 +439,23 @@ namespace hpx::threads {
         virtual std::int64_t get_background_thread_count() const
         {
             return 0;
+        }
+
+        /// The cap of this pool's fast idle rounds before a backoff step, in
+        /// microseconds (hpx.fast_idle_cap_time, or the pool's entry of the
+        /// idle tuning table); 0 for none.
+        [[nodiscard]] virtual double get_fast_idle_cap_time() const noexcept
+        {
+            return 0.0;
+        }
+
+        /// The runs of fast idle rounds the given worker thread of this pool
+        /// measured since it started (fast_idle_runs); all worker threads
+        /// together for std::size_t(-1).
+        [[nodiscard]] virtual fast_idle_runs get_fast_idle_runs(
+            std::size_t /*num_thread*/) const
+        {
+            return {};
         }
 
         std::int64_t get_thread_count_unknown(

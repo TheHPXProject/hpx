@@ -33,17 +33,19 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/errors.hpp>
 
-#include <algorithm>    // for find_if
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cwctype>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>    // for find_if
 #include <initializer_list>
 #include <iterator>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
+#endif
 
 namespace hpx::string_util {
 

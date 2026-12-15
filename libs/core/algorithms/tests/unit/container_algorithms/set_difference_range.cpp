@@ -527,6 +527,23 @@ void set_difference_bad_alloc_test()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+void test_set_difference_result_iterators()
+{
+    std::vector<std::size_t> c1 = {1, 2, 3, 4, 5, 6, 7, 8};
+    std::vector<std::size_t> c2 = {1, 2, 3, 4};
+    std::vector<std::size_t> c3(c1.size());
+
+    auto result = hpx::ranges::set_difference(
+        hpx::execution::par.with(hpx::execution::experimental::num_cores(3)),
+        c1, c2, std::begin(c3));
+
+    // The second range runs out first, but the returned input iterator
+    // must still point to the end of the first range.
+    HPX_TEST(result.in == std::end(c1));
+    HPX_TEST(result.out == std::begin(c3) + (c1.size() - c2.size()));
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -538,6 +555,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     set_difference_test1();
     set_difference_test2();
+    test_set_difference_result_iterators();
     set_difference_exception_test();
     set_difference_bad_alloc_test();
     return hpx::local::finalize();

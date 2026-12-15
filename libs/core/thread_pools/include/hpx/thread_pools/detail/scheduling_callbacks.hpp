@@ -11,8 +11,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <limits>
 #include <utility>
+#endif
 
 namespace hpx::threads::detail {
 
@@ -44,5 +46,11 @@ namespace hpx::threads::detail {
         std::size_t const max_background_threads_;
         std::int64_t const max_idle_loop_count_;
         std::int64_t const max_busy_loop_count_;
+        // where the scheduling loop counts the runs of fast idle rounds it
+        // measured, their rounds and their total time in nanoseconds (the
+        // worker's counter data; none if null)
+        std::int64_t* fast_idle_runs_ = nullptr;
+        std::int64_t* fast_idle_rounds_ = nullptr;
+        std::int64_t* fast_idle_run_time_ = nullptr;
     };
 }    // namespace hpx::threads::detail

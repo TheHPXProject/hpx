@@ -10,6 +10,7 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/modules/timing.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/runtime_local/interval_timer.hpp>
 #include <hpx/runtime_local/shutdown_function.hpp>
@@ -134,16 +135,10 @@ namespace hpx::util::detail {
         {
             is_started_ = false;
 
-            if (timerid_)
-            {
-                error_code ec(
-                    throwmode::lightweight);    // avoid throwing on error
-                threads::set_thread_state(timerid_.noref(),
-                    threads::thread_schedule_state::pending,
-                    threads::thread_restart_state::abort,
-                    threads::thread_priority::boost, true, ec);
-                timerid_.reset();
-            }
+            // a timeout that fires anyway finds the thread no longer in the
+            // suspension it was set for (it is aborted below)
+            timeout_.cancel();
+
             if (id_)
             {
                 error_code ec(
@@ -151,14 +146,13 @@ namespace hpx::util::detail {
                 threads::set_thread_state(id_.noref(),
                     threads::thread_schedule_state::pending,
                     threads::thread_restart_state::abort,
-                    threads::thread_priority::boost, true, ec);
+                    threads::thread_priority::high_recursive, true, ec);
                 id_.reset();
             }
             return true;
         }
 
         HPX_ASSERT(id_ == nullptr);
-        HPX_ASSERT(timerid_ == nullptr);
         return false;
     }
 
@@ -196,6 +190,12 @@ namespace hpx::util::detail {
         return microsecs_;
     }
 
+    bool interval_timer::is_started() const
+    {
+        std::lock_guard<mutex_type> l(mtx_);
+        return is_started_;
+    }
+
     void interval_timer::change_interval(std::int64_t new_interval)
     {
         HPX_ASSERT(new_interval > 0);
@@ -228,7 +228,7 @@ namespace hpx::util::detail {
             }
 
             id_.reset();
-            timerid_.reset();
+            timeout_ = threads::detail::suspension_timeout();
             is_started_ = false;
 
             bool result;
@@ -238,8 +238,10 @@ namespace hpx::util::detail {
                 result = f_();    // invoke the supplied function
             }
 
-            // some other thread might already have started the timer
-            if (nullptr == id_ && result)
+            // some other thread might already have started the timer, and a
+            // stop (or termination) while f_ ran ends the timer here: it is
+            // not started while it evaluates, so stop has no thread to abort
+            if (nullptr == id_ && result && !is_stopped_ && !is_terminated_)
             {
                 HPX_ASSERT(!is_started_);
                 schedule_thread(l);    // wait and repeat
@@ -260,7 +262,11 @@ namespace hpx::util::detail {
             threads::invalid_thread_id};
     }
 
-    // schedule a high priority task after a given time interval
+    // schedule a high priority task after a given time interval. It uses
+    // high_recursive, not boost: a boosted thread is stored with normal
+    // priority, so the threads its function creates with the default priority
+    // (such as the local actions reading scalar counter values) would wait
+    // behind all queued normal work.
     void interval_timer::schedule_thread(
         [[maybe_unused]] std::unique_lock<mutex_type>& l)
     {
@@ -280,7 +286,7 @@ namespace hpx::util::detail {
             hpx::threads::thread_init_data data(
                 hpx::threads::make_thread_function(hpx::bind_front(
                     &interval_timer::evaluate, this->shared_from_this())),
-                description_.c_str(), threads::thread_priority::boost,
+                description_.c_str(), threads::thread_priority::high_recursive,
                 threads::thread_schedule_hint(),
                 threads::thread_stacksize::default_,
                 threads::thread_schedule_state::suspended, true);
@@ -294,12 +300,18 @@ namespace hpx::util::detail {
             return;
         }
 
-        // schedule this thread to be run after the given amount of seconds
-        threads::thread_id_ref_type const timerid = threads::set_thread_state(
-            id.noref(), std::chrono::microseconds(microsecs_),
-            threads::thread_schedule_state::pending,
-            threads::thread_restart_state::signaled,
-            threads::thread_priority::boost, true, ec);
+        // schedule this thread to be run after the given amount of
+        // microseconds: it stays in the suspension it was created in until
+        // then, and the timeout of that suspension needs no thread of its own
+        std::int64_t const suspension_tag =
+            threads::get_thread_id_data(id)->get_state().tag();
+        threads::detail::suspension_timeout timeout =
+            threads::detail::suspension_timeout::set(
+                hpx::chrono::steady_duration(
+                    std::chrono::microseconds(microsecs_))
+                    .from_now(),
+                id.noref(), suspension_tag,
+                threads::thread_priority::high_recursive, ec);
 
         if (ec)
         {
@@ -310,13 +322,13 @@ namespace hpx::util::detail {
             threads::set_thread_state(id.noref(),
                 threads::thread_schedule_state::pending,
                 threads::thread_restart_state::abort,
-                threads::thread_priority::boost, true, ec);
+                threads::thread_priority::high_recursive, true, ec);
 
             return;
         }
 
         id_ = id;
-        timerid_ = timerid;
+        timeout_ = HPX_MOVE(timeout);
         is_started_ = true;
     }
 }    // namespace hpx::util::detail

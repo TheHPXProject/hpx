@@ -54,14 +54,6 @@ namespace hpx::local::detail {
         return strm.str();
     }
 
-    ///////////////////////////////////////////////////////////////////////
-    int print_version(std::ostream& out)
-    {
-        out << std::endl << hpx::copyright() << std::endl;
-        out << hpx::complete_version() << std::endl;
-        return 1;
-    }
-
     int print_info(std::ostream& out, command_line_handling const& cfg)
     {
         out << "Static configuration:\n---------------------\n";
@@ -434,7 +426,6 @@ namespace hpx::local::detail {
       , use_process_mask_(false)
       , cmd_line_parsed_(false)
       , info_printed_(false)
-      , version_printed_(false)
     {
     }
 
@@ -538,23 +529,30 @@ namespace hpx::local::detail {
     ///////////////////////////////////////////////////////////////////////////
     bool command_line_handling::handle_arguments(util::manage_config& cfgmap,
         hpx::program_options::variables_map& vm,
-        std::vector<std::string>& ini_config)
+        std::vector<std::string>& ini_config, bool const handle_ini_options)
     {
-#if !defined(HPX_HAVE_DISTRIBUTED_RUNTIME)
-        bool const debug_clp = vm.count("hpx:debug-clp");
-
-        // fill logging default
-        enable_logging_settings(vm, ini_config);
-
-        // handle command line arguments after logging defaults
-        if (vm.count("hpx:ini"))
+        // The command line handling of the distributed runtime adds the
+        // logging settings and the --hpx:ini options itself, after its own
+        // settings; a local runtime (hpx::local::init) adds them here, also
+        // when HPX is built with the distributed runtime. Without them the
+        // settings of a --hpx:config file would win over --hpx:ini, as the
+        // file is read again whenever the configuration is reconfigured.
+        bool const debug_clp = handle_ini_options && vm.count("hpx:debug-clp");
+        if (handle_ini_options)
         {
-            std::vector<std::string> cfg =
-                vm["hpx:ini"].as<std::vector<std::string>>();
-            std::copy(cfg.begin(), cfg.end(), std::back_inserter(ini_config));
-            cfgmap.add(cfg);
+            // fill logging default
+            enable_logging_settings(vm, ini_config);
+
+            // handle command line arguments after logging defaults
+            if (vm.count("hpx:ini"))
+            {
+                std::vector<std::string> cfg =
+                    vm["hpx:ini"].as<std::vector<std::string>>();
+                std::copy(
+                    cfg.begin(), cfg.end(), std::back_inserter(ini_config));
+                cfgmap.add(cfg);
+            }
         }
-#endif
 
         use_process_mask_ =
             (cfgmap.get_value<int>("hpx.use_process_mask", 0) > 0) ||
@@ -679,12 +677,10 @@ namespace hpx::local::detail {
         // handle high-priority threads
         handle_high_priority_threads(vm, ini_config);
 
-#if !defined(HPX_HAVE_DISTRIBUTED_RUNTIME)
         if (debug_clp)
         {
             print_config(ini_config);
         }
-#endif
 
         return true;
     }
@@ -893,13 +889,15 @@ namespace hpx::local::detail {
         options.reserve(static_cast<std::size_t>(argc) + ini_config_.size());
 
         // extract all command line arguments from configuration settings and
-        // remove them from this list
-        auto const it =
-            std::stable_partition(ini_config_.begin(), ini_config_.end(),
-                [](std::string const& e) { return e.find("--hpx:") != 0; });
-
-        std::move(it, ini_config_.end(), std::back_inserter(options));
-        ini_config_.erase(it, ini_config_.end());
+        // remove them from this list, keeping the order of both (this
+        // doesn't use std::stable_partition, whose temporary buffer is
+        // deprecated in some standard libraries)
+        auto const is_option = [](std::string const& e) {
+            return e.starts_with("--hpx:");
+        };
+        std::ranges::copy_if(
+            ini_config_, std::back_inserter(options), is_option);
+        std::erase_if(ini_config_, is_option);
 
         // store the command line options that came from the configuration
         // settings in the registry
@@ -1070,17 +1068,9 @@ namespace hpx::local::detail {
             return 1;    // exit application gracefully
         }
 
-        // print version/copyright information
-        if (vm_.count("hpx:version"))
-        {
-            if (!version_printed_)
-            {
-                detail::print_version(std::cout);
-                version_printed_ = true;
-            }
-
-            return 1;
-        }
+        // --hpx:version is handled late, once the plugins are loaded and have
+        // registered the versions of the libraries they use (see
+        // handle_late_options)
 
         // print configuration information (static and dynamic)
         if (vm_.count("hpx:info"))

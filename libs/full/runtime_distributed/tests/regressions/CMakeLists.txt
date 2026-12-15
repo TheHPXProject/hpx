@@ -4,7 +4,7 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests multiple_init multiple_init_2918 shutdown_hang_6699
+set(tests multiple_init multiple_init_2918 reentrant_stop shutdown_hang_6699
           unhandled_exception_582
 )
 

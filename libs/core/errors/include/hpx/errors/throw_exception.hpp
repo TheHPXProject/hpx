@@ -18,9 +18,11 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <string>
 #include <system_error>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

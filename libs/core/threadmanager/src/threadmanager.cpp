@@ -3,6 +3,7 @@
 //  Copyright (c) 2008-2009 Chirag Dekate, Anshul Tandon
 //  Copyright (c) 2015 Patricia Grubel
 //  Copyright (c) 2017 Shoshana Jakobovits
+//  Copyright (c) 2026 Shivansh Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -15,6 +16,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/io_service.hpp>
 #include <hpx/modules/logging.hpp>
@@ -30,6 +32,8 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/modules/util.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -45,6 +49,176 @@
 
 namespace hpx::threads {
 
+    namespace {
+
+        // Waits until busy() returned false required_count times in a row,
+        // or until abs_time (if given) has passed or stop_requested() returned
+        // true (both make it return false). The waiter has to let the
+        // threads it waits for run. A yield puts an HPX thread back into the
+        // queue for its own priority, and the schedulers pick a thread with a
+        // high priority (as the shutdown actions have) before any thread with
+        // a normal priority. On a single worker a yielding waiter would then
+        // starve the threads it waits for, so an HPX thread suspends for a
+        // short time instead.
+        template <typename Predicate, typename StopRequested>
+        bool wait_while_busy(Predicate&& busy, StopRequested&& stop_requested,
+            std::size_t const required_count,
+            std::chrono::steady_clock::time_point const* abs_time)
+        {
+            bool const is_hpx_thread = threads::get_self_ptr() != nullptr;
+
+            std::size_t count = 0;
+            for (std::size_t k = 0; /**/; ++k)
+            {
+                if (stop_requested())
+                {
+                    return false;
+                }
+
+                if (abs_time != nullptr &&
+                    *abs_time <= std::chrono::steady_clock::now())
+                {
+                    return false;
+                }
+
+                if (!busy())
+                {
+                    if (++count > required_count)
+                    {
+                        return true;
+                    }
+                }
+                else
+                {
+                    count = 0;
+                    if (is_hpx_thread)
+                    {
+                        hpx::execution_base::this_thread::sleep_for(
+                            std::chrono::microseconds(100),
+                            "threadmanager::wait");
+                    }
+                    else
+                    {
+                        hpx::execution_base::this_thread::yield_k(
+                            k, "threadmanager::wait");
+                    }
+                }
+            }
+        }
+
+        // The scheduler as --hpx:queuing names it, nullptr for a pool whose
+        // scheduler has no such name (user defined, unknown).
+        char const* queuing_name(resource::scheduling_policy const policy)
+        {
+            switch (policy)
+            {
+            case resource::scheduling_policy::local:
+                return "local";
+            case resource::scheduling_policy::local_priority_fifo:
+                return "local-priority-fifo";
+            case resource::scheduling_policy::local_priority_fifo_double:
+                return "local-priority-fifo-double";
+            case resource::scheduling_policy::local_priority_lifo:
+                return "local-priority-lifo";
+            case resource::scheduling_policy::local_priority_tuned_fifo:
+                return "local-priority-tuned-fifo";
+            case resource::scheduling_policy::local_workrequesting_fifo:
+                return "local-workrequesting-fifo";
+            case resource::scheduling_policy::local_workrequesting_lifo:
+                return "local-workrequesting-lifo";
+            case resource::scheduling_policy::local_workrequesting_mc:
+                return "local-workrequesting-mc";
+            case resource::scheduling_policy::static_:
+                return "static";
+            case resource::scheduling_policy::static_priority:
+                return "static-priority";
+            case resource::scheduling_policy::abp_priority_fifo:
+                return "abp-priority-fifo";
+            case resource::scheduling_policy::abp_priority_lifo:
+                return "abp-priority-lifo";
+            case resource::scheduling_policy::shared_priority:
+                return "shared-priority";
+            default:
+                break;
+            }
+            return nullptr;
+        }
+
+        // An idle setting of a pool from the idle tuning table: the entry of
+        // the pool's number of workers, else the entry for pools of any
+        // size, else the value given (the plain hpx.<key>). A value that
+        // isn't a number or is negative is ignored.
+        double idle_tuned_value(util::runtime_configuration const& cfg,
+            std::string const& table, std::size_t const num_threads,
+            char const* key, double const value)
+        {
+            for (std::string const& section :
+                {table + "." + std::to_string(num_threads), table})
+            {
+                double const tuned = hpx::util::get_entry_as<double>(
+                    cfg, section + "." + key, -1.0);
+                if (tuned >= 0.0)
+                    return tuned;
+            }
+            return value;
+        }
+
+        // The name of a pool's section of the idle tuning table,
+        // hpx.idle_tuning.<scheduler>.<tuner>, where the tuner is
+        // hpx.scheduler_tuner for the tuned scheduler and "none" for all
+        // others; empty for a scheduler that has no name there.
+        std::string idle_tuning_table(util::runtime_configuration const& cfg,
+            resource::scheduling_policy const policy)
+        {
+            char const* scheduler = queuing_name(policy);
+            if (scheduler == nullptr)
+                return {};
+
+            std::string const tuner = policy ==
+                    resource::scheduling_policy::local_priority_tuned_fifo ?
+                hpx::util::get_entry_as<std::string>(
+                    cfg, "hpx.scheduler_tuner", "static") :
+                std::string("none");
+            return std::string("hpx.idle_tuning.") + scheduler + "." + tuner;
+        }
+
+        // The thread queue's parameters of one pool: the idle settings from
+        // the idle tuning table (idle_tuning_table, and the section of the
+        // pool's number of workers), if the table has entries for the pool.
+        policies::thread_queue_init_parameters idle_tuned_parameters(
+            util::runtime_configuration const& cfg,
+            policies::thread_queue_init_parameters parameters,
+            resource::scheduling_policy const policy,
+            std::size_t const num_threads)
+        {
+            std::string const table = idle_tuning_table(cfg, policy);
+            if (table.empty())
+                return parameters;
+
+            parameters.max_idle_backoff_time_ =
+                idle_tuned_value(cfg, table, num_threads,
+                    "max_idle_backoff_time", parameters.max_idle_backoff_time_);
+            parameters.min_idle_backoff_time_ =
+                idle_tuned_value(cfg, table, num_threads,
+                    "min_idle_backoff_time", parameters.min_idle_backoff_time_);
+            return parameters;
+        }
+
+        // The cap of the fast idle rounds of one pool
+        // (hpx.fast_idle_cap_time) from the idle tuning table, as the other
+        // idle settings; negative values count as none.
+        double idle_tuned_cap_time(util::runtime_configuration const& cfg,
+            double const cap_time, resource::scheduling_policy const policy,
+            std::size_t const num_threads)
+        {
+            std::string const table = idle_tuning_table(cfg, policy);
+            if (table.empty())
+                return cap_time;
+            return idle_tuned_value(
+                cfg, table, num_threads, "fast_idle_cap_time", cap_time);
+        }
+    }    // namespace
+
     namespace detail {
         void check_num_high_priority_queues(std::size_t const num_threads,
             std::size_t const num_high_priority_queues)
@@ -56,6 +230,29 @@ namespace hpx::threads {
                     "threads (--hpx:high-priority-threads), should not be "
                     "larger than number of threads (--hpx:threads)");
             }
+        }
+
+        // An entry of a pool's section of the idle tuning table as it is
+        // written (see idle_tuned_value): the entry of the pool's number of
+        // workers, else the entry for pools of any size, else empty. For the
+        // settings the tuned scheduler and its tuner read beyond the idle
+        // settings (threadmanager_tuned.cpp).
+        std::string idle_tuning_entry(util::runtime_configuration const& cfg,
+            resource::scheduling_policy const policy,
+            std::size_t const num_threads, std::string const& key)
+        {
+            std::string const table = idle_tuning_table(cfg, policy);
+            if (table.empty())
+                return {};
+            for (std::string const& section :
+                {table + "." + std::to_string(num_threads), table})
+            {
+                std::string value = hpx::util::get_entry_as<std::string>(
+                    cfg, section + "." + key, std::string());
+                if (!value.empty())
+                    return value;
+            }
+            return {};
         }
     }    // namespace detail
 
@@ -74,11 +271,12 @@ namespace hpx::threads {
       , network_background_callback_(HPX_MOVE(network_background_callback))
     {
         using placeholders::_1;
+        using placeholders::_2;
         using placeholders::_3;
 
         // Add callbacks local to threadmanager.
         notifier.add_on_start_thread_callback(
-            hpx::bind(&threadmanager::init_tss, _1));
+            hpx::bind(&threadmanager::init_tss, _2));
         notifier.add_on_stop_thread_callback(
             hpx::bind(&threadmanager::deinit_tss));
 
@@ -787,11 +985,19 @@ namespace hpx::threads {
         std::int64_t const max_busy_loop_count =
             hpx::util::get_entry_as<std::int64_t>(
                 rtcfg_, "hpx.max_busy_loop_count", HPX_BUSY_LOOP_COUNT_MAX);
+        // the cap of the fast idle rounds before a backoff step, in
+        // microseconds; 0 (the default), a negative value or one that isn't
+        // a number: no cap
+        double const fast_idle_cap_time = (std::max) (0.0,
+            hpx::util::get_entry_as<double>(
+                rtcfg_, "hpx.fast_idle_cap_time", 0.0));
 
         std::size_t const numa_sensitive = hpx::util::get_entry_as<std::size_t>(
             rtcfg_, "hpx.numa_sensitive", 1);
 
-        policies::thread_queue_init_parameters const thread_queue_init =
+        // the parameters of every pool; each pool may take its own idle
+        // settings from the idle tuning table (idle_tuned_parameters)
+        policies::thread_queue_init_parameters const base_queue_init =
             get_init_parameters();
 
         std::size_t base_max_background_threads =
@@ -898,6 +1104,12 @@ namespace hpx::threads {
                 rp.get_affinity_data(), overall_background_work,
                 pool_max_background_threads, max_idle_loop_count,
                 max_busy_loop_count);
+            thread_pool_init.fast_idle_cap_time_ = idle_tuned_cap_time(
+                rtcfg_, fast_idle_cap_time, sched_type, num_threads_in_pool);
+
+            policies::thread_queue_init_parameters const thread_queue_init =
+                idle_tuned_parameters(
+                    rtcfg_, base_queue_init, sched_type, num_threads_in_pool);
 
             switch (sched_type)
             {
@@ -1717,17 +1929,29 @@ namespace hpx::threads {
     {
         auto const shutdown_check_count = util::get_entry_as<std::size_t>(
             rtcfg_, "hpx.shutdown_check_count", 10);
-        hpx::util::detail::yield_while_count(
-            [this]() { return is_busy(); }, shutdown_check_count);
+        wait_while_busy([this]() { return is_busy(); }, []() { return false; },
+            shutdown_check_count, nullptr);
     }
 
     bool threadmanager::wait_for(
         hpx::chrono::steady_duration const& rel_time) const
     {
+        return wait_for_impl(rel_time, []() { return false; });
+    }
+
+    bool threadmanager::wait_for_impl(
+        hpx::chrono::steady_duration const& rel_time,
+        hpx::function_ref<bool()> stop_requested) const
+    {
         auto const shutdown_check_count = util::get_entry_as<std::size_t>(
             rtcfg_, "hpx.shutdown_check_count", 10);
-        return hpx::util::detail::yield_while_count_timeout(
-            [this]() { return is_busy(); }, shutdown_check_count, rel_time);
+        // A zero duration means no timeout.
+        bool const use_timeout =
+            rel_time.value() != std::chrono::steady_clock::duration(0);
+        std::chrono::steady_clock::time_point const abs_time =
+            rel_time.from_now();
+        return wait_while_busy([this]() { return is_busy(); }, stop_requested,
+            shutdown_check_count, use_timeout ? &abs_time : nullptr);
     }
 
     void threadmanager::suspend() const

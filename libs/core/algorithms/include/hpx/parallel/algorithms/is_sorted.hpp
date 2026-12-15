@@ -271,8 +271,18 @@ namespace hpx::parallel {
             static constexpr bool sequential(
                 ExPolicy, FwdIter_ first, Sent_ last, Pred&& pred, Proj&& proj)
             {
-                return is_sorted_sequential(first, last,
-                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
+                if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+                {
+                    return sequential_is_sorted<std::decay_t<ExPolicy>>(first,
+                        last,
+                        util::invoke_projected<Pred, Proj>(
+                            HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)));
+                }
+                else
+                {
+                    return is_sorted_sequential(first, last,
+                        HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
+                }
             }
 
             template <typename ExPolicy, typename FwdIter_, typename Sent_,
@@ -311,25 +321,15 @@ namespace hpx::parallel {
                     [tok, last, pred_projected = HPX_MOVE(pred_projected)](
                         FwdIter_ part_begin, std::size_t part_size) mutable
                     -> intermediate_result_t {
-                    FwdIter_ trail = part_begin++;
-                    util::const_loop_n<std::decay_t<ExPolicy>>(part_begin,
-                        part_size - 1, tok,
-                        [&trail, &tok, &pred_projected](
-                            FwdIter_ it) mutable -> void {
-                            if (hpx::invoke(pred_projected, *it, *trail++))
-                            {
-                                tok.cancel();
-                            }
-                        });
+                    FwdIter_ i = sequential_is_sorted<std::decay_t<ExPolicy>>(
+                        part_begin, part_size, tok, pred_projected);
 
-                    FwdIter_ i = trail++;
-
-                    // trail now points one past the current grouping unless
-                    // canceled
-
-                    if (!tok.was_cancelled() && trail != last)
+                    if (part_size != 0 && !tok.was_cancelled())
                     {
-                        return !hpx::invoke(pred_projected, *trail, *i);
+                        FwdIter_ next = i;
+                        ++next;
+                        if (next != last)
+                            return !hpx::invoke(pred_projected, *next, *i);
                     }
 
                     return !tok.was_cancelled();
@@ -423,7 +423,7 @@ namespace hpx::parallel {
                     std::size_t const cross_idx = base_idx + part_size;
 
                     FwdIter_ trail = part_begin++;
-                    util::loop_idx_n<policy_type>(++base_idx, part_begin,
+                    util::const_loop_idx_n<policy_type>(++base_idx, part_begin,
                         part_size - 1, tok,
                         [&trail, &tok, &pred_projected](
                             reference& v, std::size_t ind) -> void {

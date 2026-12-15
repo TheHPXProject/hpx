@@ -16,8 +16,26 @@
 #include <hpx/execution/traits/vector_pack_alignment_size.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
+#include <numeric>
+#endif
 
 namespace hpx::parallel::traits {
+
+#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
+    namespace detail {
+
+        // the lane indices 0, 1, ..., N - 1, for loading them into a pack
+        // (std::experimental::simd can't be constexpr)
+        template <typename T, std::size_t N>
+        inline constexpr std::array<T, N> lane_indices = [] {
+            std::array<T, N> result{};
+            std::iota(result.begin(), result.end(), T(0));
+            return result;
+        }();
+    }    // namespace detail
+#endif
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Vector>
@@ -53,6 +71,23 @@ namespace hpx::parallel::traits {
     {
         HPX_ASSERT(index == 0);
         sc = val;
+    }
+
+    ///////////////////////////////////////////////////////////////////////
+    HPX_CXX_CORE_EXPORT template <typename Vector>
+        requires(is_vector_pack_v<Vector>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_iota() noexcept
+    {
+#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
+        // one load of the constant lane indices
+        using value_type = typename Vector::value_type;
+        return Vector(
+            detail::lane_indices<value_type, vector_pack_size_v<Vector>>.data(),
+            hpx::datapar::experimental::element_aligned);
+#else
+        // the emulation and SVE keep the lane indices
+        return Vector(Vector::index0123);
+#endif
     }
 }    // namespace hpx::parallel::traits
 

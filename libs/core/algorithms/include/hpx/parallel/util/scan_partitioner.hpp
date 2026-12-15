@@ -127,8 +127,11 @@ namespace hpx::parallel::util {
                             policy.executor(), sized_chunk(f3, count_ - count),
                             first_, count_ - count, workitems[0].get()));
 
-                        workitems[1] = make_ready_future(HPX_INVOKE(
+                        // fold the result of the test chunk into the initial
+                        // value, the chunks of the shape start after it
+                        workitems[0] = make_ready_future(HPX_INVOKE(
                             f2, workitems[0].get(), workitems[1].get()));
+                        workitems.pop_back();
                     }
                     else
                     {

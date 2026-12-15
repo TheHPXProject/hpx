@@ -78,7 +78,7 @@ double run_merge_benchmark_hpx(int const test_count, ExPolicy policy,
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-using picoseconds = std::chrono::duration<long long, std::pico>;
+using hpx::chrono::picoseconds;
 
 struct adaptive_chunk_size
 {
@@ -408,7 +408,9 @@ void run_benchmark(Policy policy, std::size_t vector_size1,
     std::default_random_engine re(seed);
     std::uniform_real_distribution<double> dist(0.0, 1.0);
 
-    hpx::generate(par, std::begin(uniform_distribution),
+    // the generator shares one engine: generate sequentially (a parallel
+    // generate races on it, and the input would depend on the thread count)
+    hpx::generate(seq, std::begin(uniform_distribution),
         std::end(uniform_distribution), [&] { return dist(re); });
 
     using test_container = test_container<IteratorTag, data_type, Allocator>;
@@ -428,7 +430,7 @@ void run_benchmark(Policy policy, std::size_t vector_size1,
     // entropy: 0 -> 1, 4 -> 0.201
     for (int i = 0; i < entropy; ++i, ++seed)
     {
-        hpx::generate(par, std::begin(uniform_distribution),
+        hpx::generate(seq, std::begin(uniform_distribution),
             std::end(uniform_distribution), [&] { return dist(re); });
 
         container tmp_vec(src.size(), alloc);
@@ -485,6 +487,26 @@ void run_benchmark(Policy policy, std::size_t vector_size1,
     {
         hpx::execution::experimental::fork_join_executor exec;
         run_merge_benchmark_sweep("fj_par", test_count, par.on(exec), first1,
+            last1, first2, last2, dest);
+    }
+
+    hpx::this_thread::sleep_for(std::chrono::seconds(1));
+
+    std::cout << "--- run_merge_benchmark_par_sweep_suspending_fork_join ---\n";
+    {
+        hpx::execution::experimental::suspending_fork_join_executor exec;
+        run_merge_benchmark_sweep("sfj_par", test_count, par.on(exec), first1,
+            last1, first2, last2, dest);
+    }
+
+    hpx::this_thread::sleep_for(std::chrono::seconds(1));
+
+    std::cout
+        << "--- run_merge_benchmark_par_sweep_shared_suspending_fork_join "
+           "---\n";
+    {
+        hpx::execution::experimental::shared_suspending_fork_join_executor exec;
+        run_merge_benchmark_sweep("ssfj_par", test_count, par.on(exec), first1,
             last1, first2, last2, dest);
     }
 

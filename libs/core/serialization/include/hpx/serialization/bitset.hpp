@@ -8,11 +8,17 @@
 
 #include <hpx/serialization/serialization_fwd.hpp>
 
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <bitset>
+#endif
 #include <climits>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 namespace hpx::serialization {
 

@@ -18,9 +18,10 @@
 
 #include <hpx/thread_pools/scheduling_loop.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <exception>
 #include <iosfwd>
 #include <memory>
@@ -29,6 +30,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -116,6 +118,14 @@ namespace hpx::threads::detail {
 
         void get_idle_core_mask(mask_type&) const override;
 
+        [[nodiscard]] double get_fast_idle_cap_time() const noexcept override
+        {
+            return fast_idle_cap_time_;
+        }
+
+        [[nodiscard]] fast_idle_runs get_fast_idle_runs(
+            std::size_t num_thread) const override;
+
         std::int64_t get_background_thread_count() const override
         {
             return sched_->Scheduler::get_background_thread_count();
@@ -162,9 +172,6 @@ namespace hpx::threads::detail {
             HPX_ASSERT(num_thread_local < threads_.size());
             return threads_[num_thread_local];
         }
-
-        void thread_func(std::size_t thread_num, std::size_t global_thread_num,
-            std::shared_ptr<util::barrier> const& startup);
 
         std::size_t get_os_thread_count() const override
         {
@@ -299,11 +306,16 @@ namespace hpx::threads::detail {
 
         void remove_processing_unit_internal(
             std::size_t virt_core, error_code& = hpx::throws);
-        void add_processing_unit_internal(std::size_t virt_core,
-            std::size_t thread_num, std::shared_ptr<util::barrier> startup,
-            error_code& ec = hpx::throws);
 
     private:
+        struct startup_state;
+
+        void thread_func(std::size_t thread_num, std::size_t global_thread_num,
+            std::shared_ptr<startup_state> const& startup);
+        void add_processing_unit_internal(std::size_t virt_core,
+            std::size_t thread_num, std::shared_ptr<startup_state> startup,
+            error_code& ec = hpx::throws);
+
         std::vector<std::thread> threads_;    // vector of OS-threads
 
         // holds the used scheduler
@@ -394,6 +406,11 @@ namespace hpx::threads::detail {
             std::int64_t idle_loop_counts_;
             std::int64_t busy_loop_counts_;
 
+            // the runs of fast idle rounds measured (see fast_idle_runs)
+            std::int64_t fast_idle_runs_;
+            std::int64_t fast_idle_rounds_;
+            std::int64_t fast_idle_run_time_;
+
             // scheduler utilization data
             bool tasks_active_;
         };
@@ -409,6 +426,7 @@ namespace hpx::threads::detail {
         std::int64_t max_idle_loop_count_;
         std::int64_t max_busy_loop_count_;
         std::size_t shutdown_check_count_;
+        double fast_idle_cap_time_;
     };
 }    // namespace hpx::threads::detail
 

@@ -16,6 +16,8 @@
 #include <iostream>
 #include <iterator>
 #include <numeric>
+#include <ranges>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -450,6 +452,99 @@ void replace_copy_bad_alloc_test()
     test_replace_copy_bad_alloc<std::forward_iterator_tag>();
 }
 
+////////////////////////////////////////////////////////////////////////////
+// The projection may yield a type other than the element type. The value
+// then compares with what the projection yields, as in std::ranges::replace_copy.
+struct projected_item
+{
+    int id;
+    double weight;
+};
+
+std::vector<projected_item> make_projected_items()
+{
+    return {{1, 1.0}, {2, 2.0}, {3, 3.0}, {2, 4.0}, {5, 5.0}};
+}
+
+void test_replace_copy_projection()
+{
+    projected_item const new_item{7, 7.0};
+    auto check_items = [](std::vector<projected_item> const& d) {
+        HPX_TEST_EQ(d[0].id, 1);
+        HPX_TEST_EQ(d[1].id, 7);
+        HPX_TEST_EQ(d[2].id, 3);
+        HPX_TEST_EQ(d[3].id, 7);
+        HPX_TEST_EQ(d[4].id, 5);
+    };
+
+    std::vector<projected_item> const c = make_projected_items();
+    {
+        std::vector<projected_item> d(c.size());
+        auto result = hpx::ranges::replace_copy(
+            c.begin(), c.end(), d.begin(), 2, new_item, &projected_item::id);
+        HPX_TEST(result.in == c.end());
+        HPX_TEST(result.out == d.end());
+        check_items(d);
+    }
+    {
+        std::vector<projected_item> d(c.size());
+        auto result = hpx::ranges::replace_copy(
+            c, d.begin(), 2, new_item, &projected_item::id);
+        HPX_TEST(result.in == c.end());
+        HPX_TEST(result.out == d.end());
+        check_items(d);
+    }
+    {
+        std::vector<projected_item> d(c.size());
+        auto result = hpx::ranges::replace_copy(hpx::execution::seq, c.begin(),
+            c.end(), d.begin(), 2, new_item, &projected_item::id);
+        HPX_TEST(result.in == c.end());
+        HPX_TEST(result.out == d.end());
+        check_items(d);
+    }
+    {
+        std::vector<projected_item> d(c.size());
+        auto result = hpx::ranges::replace_copy(hpx::execution::par, c.begin(),
+            c.end(), d.begin(), 2, new_item, &projected_item::id);
+        HPX_TEST(result.in == c.end());
+        HPX_TEST(result.out == d.end());
+        check_items(d);
+    }
+    {
+        std::vector<projected_item> d(c.size());
+        auto result = hpx::ranges::replace_copy(hpx::execution::par, c,
+            d.begin(), 2, new_item, &projected_item::id);
+        HPX_TEST(result.in == c.end());
+        HPX_TEST(result.out == d.end());
+        check_items(d);
+    }
+}
+
+// The overloads without a policy accept single-pass input iterators and
+// output iterators, as in std::ranges::replace_copy.
+void test_replace_copy_input_iterator()
+{
+    std::vector<int> const expected = {1, 7, 3, 7, 5};
+    {
+        std::istringstream is("1 2 3 2 5");
+        std::vector<int> d;
+        auto result = hpx::ranges::replace_copy(std::istream_iterator<int>(is),
+            std::istream_iterator<int>(), std::back_inserter(d), 2, 7);
+        HPX_TEST(result.in == std::istream_iterator<int>());
+        HPX_TEST(d == expected);
+    }
+    {
+        std::istringstream is("1 2 3 2 5");
+        std::vector<int> d;
+        auto result = hpx::ranges::replace_copy(
+            std::ranges::subrange(
+                std::istream_iterator<int>(is), std::istream_iterator<int>()),
+            std::back_inserter(d), 2, 7);
+        HPX_TEST(result.in == std::istream_iterator<int>());
+        HPX_TEST(d == expected);
+    }
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -462,6 +557,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
     replace_copy_test();
     replace_copy_exception_test();
     replace_copy_bad_alloc_test();
+    test_replace_copy_projection();
+    test_replace_copy_input_iterator();
     return hpx::local::finalize();
 }
 

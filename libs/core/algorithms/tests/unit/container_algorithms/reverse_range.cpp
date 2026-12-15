@@ -157,10 +157,41 @@ void test_reverse()
     test_reverse_sent(par_unseq);
 }
 
+template <typename ExPolicy, typename IteratorTag>
+void test_reverse_small_sizes(ExPolicy policy, IteratorTag)
+{
+    typedef test::test_sentinel_container<std::vector<std::size_t>, IteratorTag>
+        test_vector;
+
+    for (std::size_t size = 0; size <= 33; ++size)
+    {
+        test_vector c(size);
+        std::iota(std::begin(c.base()), std::end(c.base()), std::size_t(1));
+        std::vector<std::size_t> d1 = c.base();
+
+        auto result = hpx::ranges::reverse(policy, c);
+        std::reverse(std::begin(d1), std::end(d1));
+
+        HPX_TEST(result.base() == std::end(c.base()));
+        HPX_TEST(c.base() == d1);
+    }
+}
+
+template <typename IteratorTag>
+void test_reverse_small_sizes()
+{
+    using namespace hpx::execution;
+    test_reverse_small_sizes(seq, IteratorTag());
+    test_reverse_small_sizes(par, IteratorTag());
+}
+
 void reverse_test()
 {
     test_reverse<std::random_access_iterator_tag>();
     test_reverse<std::bidirectional_iterator_tag>();
+
+    test_reverse_small_sizes<std::random_access_iterator_tag>();
+    test_reverse_small_sizes<std::bidirectional_iterator_tag>();
 }
 
 ///////////////////////////////////////////////////////////////////////////////

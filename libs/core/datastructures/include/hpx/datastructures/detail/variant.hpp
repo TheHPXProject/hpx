@@ -201,12 +201,14 @@ namespace std {
 #include <hpx/config.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <functional>
 #include <initializer_list>
 #include <new>
 #include <type_traits>
 #include <utility>
+#endif
 
 // MPark.Variant
 //
@@ -345,10 +347,12 @@ namespace hpx::variant_ns {
 // Distributed under the Boost Software License, Version 1.0.
 // (See accompanying file LICENSE.md or copy at http://boost.org/LICENSE_1_0.txt)
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <functional>
 #include <type_traits>
 #include <utility>
+#endif
 
 
 #define HPX_VARIANT_RETURN(...) \

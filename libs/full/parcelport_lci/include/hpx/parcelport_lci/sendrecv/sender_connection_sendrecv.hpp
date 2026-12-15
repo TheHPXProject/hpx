@@ -13,13 +13,15 @@
 
 #include <hpx/parcelport_lci/sender_connection_base.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <system_error>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::lci {
     struct sender_connection_sendrecv : public sender_connection_base

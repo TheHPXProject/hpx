@@ -77,17 +77,21 @@ struct random_fill
 {
     random_fill(std::size_t rand_base, std::size_t range)
       : gen(_gen())
-      , dist(static_cast<int>(rand_base - range / 2),
-            static_cast<int>(rand_base + range / 2))
+      , base(static_cast<unsigned int>(rand_base))
+      , dist(-static_cast<int>(range / 2), static_cast<int>(range / 2))
     {
     }
 
     int operator()()
     {
-        return dist(gen);
+        // add a random offset to rand_base modulo 2^32: rand_base +/- the
+        // range may not fit into an int, which would make the range of the
+        // distribution invalid
+        return static_cast<int>(base + static_cast<unsigned int>(dist(gen)));
     }
 
     std::mt19937 gen;
+    unsigned int base = 0;
     std::uniform_int_distribution<> dist;
 };
 
@@ -174,6 +178,50 @@ void test_merge_async(ExPolicy&& policy, DataType)
     HPX_TEST(equality);
 }
 
+template <typename Sentinel>
+void test_merge_sentinel()
+{
+    using base_iterator = std::vector<int>::iterator;
+    using iterator =
+        test::test_iterator<base_iterator, std::random_access_iterator_tag>;
+
+    std::vector<int> src1{1, 3, 5, 7};
+    std::vector<int> src2{2, 3, 6};
+    std::vector<int> dest(src1.size() + src2.size());
+    std::vector<int> const expected{1, 2, 3, 3, 5, 6, 7};
+
+    auto result = hpx::ranges::merge(iterator(src1.begin()),
+        Sentinel(iterator(src1.end())), iterator(src2.begin()),
+        Sentinel(iterator(src2.end())), dest.begin());
+
+    HPX_TEST(result.in1 == iterator(src1.end()));
+    HPX_TEST(result.in2 == iterator(src2.end()));
+    HPX_TEST(result.out == dest.end());
+    HPX_TEST(dest == expected);
+}
+
+template <typename Sentinel, typename ExPolicy>
+void test_merge_sentinel(ExPolicy&& policy)
+{
+    using base_iterator = std::vector<int>::iterator;
+    using iterator =
+        test::test_iterator<base_iterator, std::random_access_iterator_tag>;
+
+    std::vector<int> src1{1, 3, 5, 7};
+    std::vector<int> src2{2, 3, 6};
+    std::vector<int> dest(src1.size() + src2.size());
+    std::vector<int> const expected{1, 2, 3, 3, 5, 6, 7};
+
+    auto result = hpx::ranges::merge(policy, iterator(src1.begin()),
+        Sentinel(iterator(src1.end())), iterator(src2.begin()),
+        Sentinel(iterator(src2.end())), dest.begin());
+
+    HPX_TEST(result.in1 == iterator(src1.end()));
+    HPX_TEST(result.in2 == iterator(src2.end()));
+    HPX_TEST(result.out == dest.end());
+    HPX_TEST(dest == expected);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 template <typename DataType>
 void test_merge()
@@ -194,6 +242,17 @@ void test_merge()
 {
     test_merge<int>();
     test_merge<user_defined_type>();
+
+    using iterator = test::test_iterator<std::vector<int>::iterator,
+        std::random_access_iterator_tag>;
+    using sentinel = test::sentinel_from_iterator<iterator>;
+    using sized_sentinel = test::sized_sentinel_from_iterator<iterator>;
+
+    test_merge_sentinel<sentinel>();
+    test_merge_sentinel<sentinel>(hpx::execution::par);
+    test_merge_sentinel<sized_sentinel>(hpx::execution::seq);
+    test_merge_sentinel<sized_sentinel>(hpx::execution::par);
+    test_merge_sentinel<sized_sentinel>(hpx::execution::par_unseq);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -180,6 +180,60 @@ void test_moved(async_rw_mutex<ReadWriteT, ReadT> rwm)
     HPX_TEST(called);
 }
 
+// A read access after a read-write access must run, even if no other access
+// follows it (#8335).
+template <typename ReadWriteT, typename ReadT = ReadWriteT>
+void test_read_after_readwrite(async_rw_mutex<ReadWriteT, ReadT> rwm)
+{
+    std::atomic<bool> rw_called{false};
+    sync_wait(rwm.readwrite() | then([&](auto) { rw_called = true; }));
+    HPX_TEST(rw_called);
+
+    std::atomic<bool> r_called{false};
+    sync_wait(rwm.read() | then([&](auto) { r_called = true; }));
+    HPX_TEST(r_called);
+}
+
+// Several read accesses after a read-write access share one state. All of
+// them must run, whichever order they are started in.
+template <typename ReadWriteT, typename ReadT = ReadWriteT>
+void test_reads_after_readwrite(async_rw_mutex<ReadWriteT, ReadT> rwm)
+{
+    std::atomic<std::size_t> count{0};
+    auto rw = rwm.readwrite() | then([&](auto) { ++count; });
+    auto r1 = rwm.read() | then([&](auto) { ++count; });
+    auto r2 = rwm.read() | then([&](auto) { ++count; });
+
+    // The reads can only run once the read-write access is done.
+    start_detached(std::move(r2));
+    start_detached(std::move(r1));
+    sync_wait(std::move(rw));
+
+    sync_wait(rwm.read() | then([&](auto) { ++count; }));
+    HPX_TEST_EQ(count.load(), std::size_t(4));
+}
+
+// Senders that are dropped without being started must not block or break the
+// accesses that follow them (#8335).
+template <typename ReadWriteT, typename ReadT = ReadWriteT>
+void test_dropped_senders(async_rw_mutex<ReadWriteT, ReadT> rwm)
+{
+    {
+        auto rw1 = rwm.readwrite();
+        auto rw2 = rwm.readwrite();
+    }
+    {
+        auto r = rwm.read();
+    }
+
+    std::atomic<bool> called{false};
+    sync_wait(rwm.readwrite() | then([&](auto) { called = true; }));
+    HPX_TEST(called);
+
+    // Drop an unstarted read sender right before the mutex is destroyed.
+    auto r = rwm.read();
+}
+
 template <typename ReadWriteT, typename ReadT = ReadWriteT>
 void test_multiple_accesses(
     async_rw_mutex<ReadWriteT, ReadT> rwm, std::size_t iterations)
@@ -272,6 +326,18 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_moved(async_rw_mutex<void>{});
     test_moved(async_rw_mutex<std::size_t>{0});
     test_moved(async_rw_mutex<mytype, mytype_base>{mytype{}});
+
+    test_read_after_readwrite(async_rw_mutex<void>{});
+    test_read_after_readwrite(async_rw_mutex<std::size_t>{0});
+    test_read_after_readwrite(async_rw_mutex<mytype, mytype_base>{mytype{}});
+
+    test_reads_after_readwrite(async_rw_mutex<void>{});
+    test_reads_after_readwrite(async_rw_mutex<std::size_t>{0});
+    test_reads_after_readwrite(async_rw_mutex<mytype, mytype_base>{mytype{}});
+
+    test_dropped_senders(async_rw_mutex<void>{});
+    test_dropped_senders(async_rw_mutex<std::size_t>{0});
+    test_dropped_senders(async_rw_mutex<mytype, mytype_base>{mytype{}});
 
     // Keep the randomized stress test meaningful without tripping the CI time
     // budget on slower clang jobs.

@@ -9,12 +9,14 @@
 
 #include <hpx/config.hpp>
 
-#include <array>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
 #include <list>
 #include <memory>
 #include <type_traits>
 #include <vector>
+#endif
 
 namespace hpx::traits {
 

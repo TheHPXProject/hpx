@@ -1120,8 +1120,9 @@ namespace hpx::ranges {
                 hpx::traits::is_iterator_v<Iter> &&
                 hpx::parallel::traits::is_projected_v<Proj, Iter> &&
                 std::sentinel_for<Sent, Iter> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<Iter>::value_type
+                hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Pred,
+                    hpx::parallel::traits::projected<Proj, Iter>
                 >
             )
         // clang-format on
@@ -1143,10 +1144,9 @@ namespace hpx::ranges {
             requires(
                 std::ranges::range<Rng> &&
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<
-                        std::ranges::iterator_t<Rng>
-                    >::value_type
+                hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Pred,
+                    hpx::parallel::traits::projected_range<Proj, Rng>
                 >
             )
         // clang-format on
@@ -1243,11 +1243,8 @@ namespace hpx::ranges {
             static_assert(
                 std::input_iterator<Iter>, "Required at least input iterator.");
 
-            using type = typename std::iterator_traits<Iter>::value_type;
-
-            return hpx::ranges::replace_if(
-                first, sent,
-                [old_value](type const& a) -> bool { return old_value == a; },
+            return hpx::ranges::replace_if(first, sent,
+                hpx::parallel::detail::replace_predicate<T1>(old_value),
                 new_value, HPX_MOVE(proj));
         }
 
@@ -1267,12 +1264,8 @@ namespace hpx::ranges {
             static_assert(std::input_iterator<std::ranges::iterator_t<Rng>>,
                 "Required at least input iterator.");
 
-            using type = typename std::iterator_traits<
-                std::ranges::iterator_t<Rng>>::value_type;
-
-            return hpx::ranges::replace_if(
-                HPX_FORWARD(Rng, rng),
-                [old_value](type const& a) -> bool { return old_value == a; },
+            return hpx::ranges::replace_if(HPX_FORWARD(Rng, rng),
+                hpx::parallel::detail::replace_predicate<T1>(old_value),
                 new_value, HPX_MOVE(proj));
         }
 
@@ -1297,11 +1290,8 @@ namespace hpx::ranges {
             static_assert(std::forward_iterator<Iter>,
                 "Required at least forward iterator.");
 
-            using type = typename std::iterator_traits<Iter>::value_type;
-
-            return hpx::ranges::replace_if(
-                HPX_FORWARD(ExPolicy, policy), first, sent,
-                [old_value](type const& a) -> bool { return old_value == a; },
+            return hpx::ranges::replace_if(HPX_FORWARD(ExPolicy, policy), first,
+                sent, hpx::parallel::detail::replace_predicate<T1>(old_value),
                 new_value, HPX_MOVE(proj));
         }
 
@@ -1325,12 +1315,9 @@ namespace hpx::ranges {
             static_assert(std::forward_iterator<std::ranges::iterator_t<Rng>>,
                 "Required at least forward iterator.");
 
-            using type = typename std::iterator_traits<
-                std::ranges::iterator_t<Rng>>::value_type;
-
-            return hpx::ranges::replace_if(
-                HPX_FORWARD(ExPolicy, policy), HPX_FORWARD(Rng, rng),
-                [old_value](type const& a) -> bool { return old_value == a; },
+            return hpx::ranges::replace_if(HPX_FORWARD(ExPolicy, policy),
+                HPX_FORWARD(Rng, rng),
+                hpx::parallel::detail::replace_predicate<T1>(old_value),
                 new_value, HPX_MOVE(proj));
         }
     } replace{};
@@ -1351,8 +1338,9 @@ namespace hpx::ranges {
                 hpx::traits::is_iterator_v<OutIter> &&
                 hpx::parallel::traits::is_projected_v<Proj, InIter> &&
                 std::sentinel_for<Sent, InIter> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<InIter>::value_type
+                hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Pred,
+                    hpx::parallel::traits::projected<Proj, InIter>
                 >
             )
         // clang-format on
@@ -1381,9 +1369,9 @@ namespace hpx::ranges {
                 std::ranges::range<Rng> &&
                 hpx::traits::is_iterator_v<OutIter> &&
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<
-                        std::ranges::iterator_t<Rng>>::value_type
+                hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Pred,
+                    hpx::parallel::traits::projected_range<Proj, Rng>
                 >
             )
         // clang-format on
@@ -1502,11 +1490,8 @@ namespace hpx::ranges {
                               hpx::traits::iter_value_t<InIter>>,
                 "Required at least output iterator.");
 
-            using type = typename std::iterator_traits<InIter>::value_type;
-
-            return hpx::ranges::replace_copy_if(
-                hpx::execution::seq, first, sent, dest,
-                [old_value](type const& a) -> bool { return old_value == a; },
+            return hpx::ranges::replace_copy_if(first, sent, dest,
+                hpx::parallel::detail::replace_predicate<T1>(old_value),
                 new_value, HPX_MOVE(proj));
         }
 
@@ -1532,13 +1517,8 @@ namespace hpx::ranges {
                     hpx::traits::iter_value_t<std::ranges::iterator_t<Rng>>>,
                 "Required at least output iterator.");
 
-            using type = typename std::iterator_traits<
-                std::ranges::iterator_t<Rng>>::value_type;
-
-            return hpx::ranges::replace_copy_if(
-                hpx::execution::seq, hpx::util::begin(rng), hpx::util::end(rng),
-                dest,
-                [old_value](type const& a) -> bool { return old_value == a; },
+            return hpx::ranges::replace_copy_if(HPX_FORWARD(Rng, rng), dest,
+                hpx::parallel::detail::replace_predicate<T1>(old_value),
                 new_value, HPX_MOVE(proj));
         }
 
@@ -1568,11 +1548,9 @@ namespace hpx::ranges {
             static_assert(std::forward_iterator<FwdIter2>,
                 "Required at least forward iterator.");
 
-            using type = typename std::iterator_traits<FwdIter1>::value_type;
-
-            return hpx::ranges::replace_copy_if(
-                HPX_FORWARD(ExPolicy, policy), first, sent, dest,
-                [old_value](type const& a) -> bool { return old_value == a; },
+            return hpx::ranges::replace_copy_if(HPX_FORWARD(ExPolicy, policy),
+                first, sent, dest,
+                hpx::parallel::detail::replace_predicate<T1>(old_value),
                 new_value, HPX_MOVE(proj));
         }
 
@@ -1599,13 +1577,9 @@ namespace hpx::ranges {
             static_assert(std::forward_iterator<FwdIter>,
                 "Required at least forward iterator.");
 
-            using type = typename std::iterator_traits<
-                std::ranges::iterator_t<Rng>>::value_type;
-
-            return hpx::ranges::replace_copy_if(
-                HPX_FORWARD(ExPolicy, policy), hpx::util::begin(rng),
-                hpx::util::end(rng), dest,
-                [old_value](type const& a) -> bool { return old_value == a; },
+            return hpx::ranges::replace_copy_if(HPX_FORWARD(ExPolicy, policy),
+                hpx::util::begin(rng), hpx::util::end(rng), dest,
+                hpx::parallel::detail::replace_predicate<T1>(old_value),
                 new_value, HPX_MOVE(proj));
         }
     } replace_copy{};

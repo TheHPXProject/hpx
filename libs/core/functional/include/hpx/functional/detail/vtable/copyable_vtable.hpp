@@ -12,7 +12,9 @@
 #include <hpx/functional/detail/vtable/vtable.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#endif
 
 namespace hpx::util::detail {
 

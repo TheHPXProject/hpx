@@ -30,3 +30,10 @@ configure_extra_options+=" -DHPX_WITH_FETCH_APEX=ON"
 configure_extra_options+=" -DHPX_WITH_PAPI=ON"
 configure_extra_options+=" -DAPEX_WITH_PAPI=ON"
 configure_extra_options+=" -DAPEX_WITH_OTF2=ON"
+
+# The debug build tests the default executor and chunking, the release build
+# the parallel_executor and the chunking without task sizes
+if [[ "${build_type}" != "Debug" ]]; then
+    configure_extra_options+=" -DHPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=OFF"
+    configure_extra_options+=" -DHPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=OFF"
+fi

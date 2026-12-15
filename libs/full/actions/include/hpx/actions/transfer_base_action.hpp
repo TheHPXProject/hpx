@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
 #include <hpx/config/defines.hpp>
 
 #include <hpx/actions/actions_fwd.hpp>
@@ -28,12 +29,14 @@
 
 #include <hpx/modules/parcelset_base.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::actions {
 
@@ -253,6 +256,24 @@ namespace hpx::actions {
             parcelset::locality const& loc) const override
         {
             return traits::action_message_handler<derived_type>::call(loc);
+        }
+
+        /// Return the GPU of the target object (see
+        /// hpx::traits::component_target), -1 if it has none.
+        int get_target_device(
+            [[maybe_unused]] naming::address_type lva) const override
+        {
+            using device_trait =
+                traits::detail::component_device<component_type>;
+            if constexpr (device_trait::has_device)
+            {
+                if (lva != nullptr)
+                {
+                    return device_trait::call(
+                        *hpx::get_lva<component_type>::call(lva));
+                }
+            }
+            return -1;
         }
 
     public:

@@ -14,7 +14,9 @@
 #include <hpx/modules/synchronization.hpp>
 
 #include <cstdlib>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 #include <shmem.h>
 

@@ -13,14 +13,19 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/hardware.hpp>
 #include <hpx/topology/cpu_mask.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
 #include <iosfwd>
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
+#endif
 
 #include <hwloc.h>
 
@@ -98,6 +103,51 @@ namespace hpx::threads {
 
 #include <hpx/config/warnings_prefix.hpp>
 
+    /// The cache of one level above a processing unit (see
+    /// topology::get_cache_info).
+    HPX_CXX_CORE_EXPORT struct cache_info
+    {
+        /// The size of the cache in bytes, 0 if the processing unit has no
+        /// cache of the level.
+        std::size_t size = 0;
+
+        /// The size of a cache line in bytes.
+        std::size_t line_size = 0;
+
+        /// The number of cores that share the cache.
+        std::size_t cores = 0;
+
+        /// The number of processing units that share the cache.
+        std::size_t pus = 0;
+
+        /// The logical index of the cache among the caches of its level
+        /// (with hwloc before 2.0, among all caches): processing units with
+        /// a cache of the level share it if its index is the same.
+        std::size_t index = 0;
+    };
+
+    /// A kind of core, for processors with cores of more than one kind (for
+    /// instance performance and efficiency cores; see
+    /// topology::get_core_kind_info).
+    HPX_CXX_CORE_EXPORT struct core_kind
+    {
+        /// The index of the kind, from 0 to the number of kinds - 1.
+        std::size_t index = 0;
+
+        /// The rank of the kind by its efficiency, from 0 to the number of
+        /// kinds - 1: a higher rank means greater performance (and possibly
+        /// less energy efficiency). -1 if it is unknown.
+        int efficiency = -1;
+
+        /// The number of processing units of this kind, 0 if the kind
+        /// doesn't exist.
+        std::size_t pus = 0;
+
+        /// What hwloc knows about the kind, as pairs of a name and a value
+        /// (for instance "CoreType" or "FrequencyMaxMHz"); may be empty.
+        std::vector<std::pair<std::string, std::string>> infos;
+    };
+
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT topology
     {
         topology();
@@ -134,6 +184,31 @@ namespace hpx::threads {
         {
             return numa_node_numbers_[num_thread % num_of_pus_];
         }
+
+        /// \brief Return the number of the cache of the given level above
+        ///        the given processing unit: processing units share the
+        ///        cache of a level if its number is the same (the logical
+        ///        index of the cache, see cache_info::index).
+        ///
+        /// \param num_pu [in] The processing unit.
+        /// \param level  [in] The level of the cache, 1 to 5 (as for
+        ///               get_cache_info).
+        ///
+        /// \returns no_cache if the processing unit has no cache of the
+        ///          level, or if the level is not 1 to 5.
+        std::size_t get_cache_number(
+            std::size_t num_pu, int level) const noexcept
+        {
+            if (level < 1 || level > max_cache_level)
+            {
+                return no_cache;
+            }
+            return cache_numbers_[static_cast<std::size_t>(level - 1)]
+                                 [num_pu % num_of_pus_];
+        }
+
+        static constexpr std::size_t no_cache = static_cast<std::size_t>(-1);
+        static constexpr int max_cache_level = 5;
 
         /// \brief Return the hardware latency distance between two NUMA nodes.
         ///        Values are sourced from hwloc's distance matrix when
@@ -266,6 +341,34 @@ namespace hpx::threads {
         /// \brief Return the number of available hardware processing units
         std::size_t get_number_of_pus() const noexcept;
 
+        /// \brief Return the model of the processor as the operating system
+        ///        reports it (hwloc's CPUModel of the first package, or of
+        ///        the machine; on Windows, where hwloc has none, the
+        ///        registry's name of the first processor; on Linux without
+        ///        a model name, as on aarch64, /proc/cpuinfo's implementer
+        ///        and the parts of all cores, for instance "implementer 0x41
+        ///        part 0xd85 0xd87"), empty if it is not known
+        std::string get_cpu_model() const;
+
+        /// \brief Return the name of this host, empty if it is not known
+        std::string get_host_name() const;
+
+        /// \brief Return the name of the operating system (for instance
+        ///        "Linux" or "Windows"), empty if it is not known
+        std::string get_os_name() const;
+
+        /// \brief Return the release of the operating system (on Linux the
+        ///        kernel's release), empty if it is not known
+        std::string get_os_release() const;
+
+        /// \brief Return the version of the operating system (on Linux the
+        ///        kernel's build), empty if it is not known
+        std::string get_os_version() const;
+
+        /// \brief Return the architecture of the machine (for instance
+        ///        "x86_64" or "aarch64"), empty if it is not known
+        std::string get_architecture() const;
+
         /// \brief Return number of cores in given numa domain
         std::size_t get_number_of_numa_node_cores(std::size_t numa) const;
 
@@ -292,6 +395,41 @@ namespace hpx::threads {
 
         /// Return the size of the cache associated with the given mask.
         std::size_t get_cache_size(mask_cref_type mask, int level) const;
+
+        /// Return the cache of the given level (1 to 5; level 1 is the data
+        /// or unified L1, not the instruction cache) above the given
+        /// processing unit: its size, the size of its lines, and the number
+        /// of cores and processing units that share it, so that a core's
+        /// share of a cache is its size divided by its cores. All members
+        /// are 0 if the processing unit has no cache of the level, or if the
+        /// level or the processing unit don't exist.
+        ///
+        /// \param num_pu [in] The number of the processing unit (as for
+        ///               get_pu_number).
+        /// \param level  [in] The level of the cache, 1 to 5.
+        cache_info get_cache_info(std::size_t num_pu, int level) const;
+
+        /// Return the number of kinds of cores of the machine, at least 1.
+        /// The kinds come from hwloc (version 2.4 and later); all cores are
+        /// of one kind if hwloc doesn't know their kinds.
+        std::size_t get_number_of_core_kinds() const;
+
+        /// Return the kind of core of the given processing unit, from 0 to
+        /// get_number_of_core_kinds() - 1 (see get_core_kind_info); 0 if
+        /// the processing unit doesn't exist or its kind is unknown.
+        ///
+        /// \param num_pu [in] The number of the processing unit (as for
+        ///               get_pu_number).
+        std::size_t get_core_kind(std::size_t num_pu) const;
+
+        /// Return the kind of core of the given index: its rank by
+        /// efficiency, its number of processing units and what hwloc knows
+        /// about it. Its number of processing units is 0 if the kind
+        /// doesn't exist.
+        ///
+        /// \param kind [in] The index of the kind, from 0 to
+        ///             get_number_of_core_kinds() - 1.
+        core_kind get_core_kind_info(std::size_t kind) const;
 
         mask_type get_cpubind_mask(error_code& ec = throws) const;
         mask_type get_cpubind_mask(
@@ -345,8 +483,6 @@ namespace hpx::threads {
 
     private:
         static mask_type empty_mask;
-        static std::size_t memory_page_size_;
-        friend std::size_t get_memory_page_size();
 
         std::size_t init_node_number(
             std::size_t num_thread, hwloc_obj_type_t type) const;
@@ -425,6 +561,9 @@ namespace hpx::threads {
         std::vector<std::size_t> socket_numbers_;
         std::vector<std::size_t> numa_node_numbers_;
         std::vector<std::size_t> core_numbers_;
+        // the number of the cache of each level (1 to 5) above each PU, or
+        // no_cache (see get_cache_number)
+        std::array<std::vector<std::size_t>, max_cache_level> cache_numbers_;
 
         // Affinity masks: vectors of bitmasks
         // - Length of the vector: number of PUs of the machine
@@ -460,10 +599,10 @@ namespace hpx::threads {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    // abstract away memory page size, calls to system functions are
-    // expensive, so return a value initialized at startup
+    // Forwards to hpx::util::hardware::page_size(), which the coroutines use
+    // too.
     HPX_CXX_CORE_EXPORT inline std::size_t get_memory_page_size()
     {
-        return hpx::threads::topology::memory_page_size_;
+        return hpx::util::hardware::page_size();
     }
 }    // namespace hpx::threads

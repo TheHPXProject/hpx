@@ -22,11 +22,12 @@
 #include <hpx/schedulers/queue_helpers.hpp>
 #include <hpx/schedulers/thread_queue.hpp>
 
-#include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <atomic>
 #include <exception>
 #include <iterator>
 #include <memory>
@@ -38,6 +39,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -464,6 +466,7 @@ namespace hpx::threads::policies {
             // adaptive stealing
             std::uint16_t num_recent_steals_ = 0;
             std::uint16_t num_recent_tasks_executed_ = 0;
+            std::uint8_t consecutive_high_priority_tasks_ = 0;
             bool stealhalf_ = true;
 
 #if defined(HPX_HAVE_WORKREQUESTING_LAST_VICTIM)
@@ -1294,9 +1297,41 @@ namespace hpx::threads::policies {
 
             auto& d = data_[num_thread].data_;
 
-            if ((num_thread < num_high_priority_queues_ &&
-                    get_thread(d.high_priority_queue_, thrd)) ||
-                get_thread(d.bound_queue_, thrd) || get_thread(d.queue_, thrd))
+            // After 16 high-priority threads, try bound and normal work first.
+            // This also prevents starvation under a steady high-priority load.
+            // Bound work cannot be stolen by another worker.
+            constexpr std::uint8_t max_consecutive_high_priority_tasks = 16;
+            auto const get_other_thread = [&] {
+                return get_thread(d.bound_queue_, thrd) ||
+                    get_thread(d.queue_, thrd);
+            };
+
+            bool found = true;
+            if (d.consecutive_high_priority_tasks_ >=
+                    max_consecutive_high_priority_tasks &&
+                get_other_thread())
+            {
+                d.consecutive_high_priority_tasks_ = 0;
+            }
+            else if (num_thread < num_high_priority_queues_ &&
+                get_thread(d.high_priority_queue_, thrd))
+            {
+                if (d.consecutive_high_priority_tasks_ <
+                    max_consecutive_high_priority_tasks)
+                {
+                    ++d.consecutive_high_priority_tasks_;
+                }
+            }
+            else if (get_other_thread())
+            {
+                d.consecutive_high_priority_tasks_ = 0;
+            }
+            else
+            {
+                found = false;
+            }
+
+            if (found)
             {
                 // We found a task to run, however before running it we handle
                 // steal requests (assuming that there is more work left that
@@ -1519,6 +1554,44 @@ namespace hpx::threads::policies {
                 count += d.bound_queue_->get_queue_length();
             }
             return count + low_priority_queue_.get_queue_length();
+        }
+
+        // Is there work the given worker could take: in its own queues (the
+        // last worker also runs the low priority threads), in its channels,
+        // or, if it may steal, in the queues of the workers it sends its steal
+        // requests to. Tasks sent to this worker are in none of the queues
+        // anymore, and the sender of a steal request can't send another one
+        // until this worker has answered or forwarded it.
+        //
+        // Must be called by the worker itself only, as the channels have a
+        // single consumer.
+        bool has_work_for(
+            std::size_t const num_thread, bool const may_steal) const override
+        {
+            HPX_ASSERT(num_thread < num_queues_);
+
+            if (get_queue_length(num_thread) != 0)
+                return true;
+
+            auto const& d = data_[num_thread].data_;
+            if (!d.tasks_->is_empty() || !d.requests_->is_empty())
+                return true;
+
+            if (!may_steal || (!d.has_local_victims_ && !d.has_remote_victims_))
+                return false;
+
+            for (std::size_t i = 0; i != num_queues_; ++i)
+            {
+                // a set bit means "do not steal from this worker"
+                if (((d.has_local_victims_ && !test(d.victims_, i)) ||
+                        (d.has_remote_victims_ &&
+                            !test(d.remote_victims_, i))) &&
+                    has_stealable_work(d, i))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         ///////////////////////////////////////////////////////////////////////
@@ -1803,6 +1876,44 @@ namespace hpx::threads::policies {
                 (count + 1);
         }
 #endif
+
+        // Would the given victim answer a steal request of worker d with tasks
+        // (see handle_steal_request)? Only the stealing minima that always
+        // apply are considered. Bound and low priority threads are never sent
+        // to other workers.
+        bool has_stealable_work(
+            scheduler_data const& d, std::size_t const victim) const noexcept
+        {
+            auto const can_steal = [&](std::int64_t const pending_count) {
+                return detail::get_workrequesting_pending_steal_count(
+                           pending_count,
+                           thread_queue_init_.min_tasks_to_steal_pending_,
+                           d.stealhalf_) != 0;
+            };
+
+            auto const& v = data_[victim].data_;
+            if (d.num_thread_ < num_high_priority_queues_ &&
+                victim < num_high_priority_queues_ &&
+                can_steal(v.high_priority_queue_->get_pending_queue_length(
+                    std::memory_order_relaxed)))
+            {
+                return true;
+            }
+
+            std::int64_t const pending_count =
+                v.queue_->get_pending_queue_length(std::memory_order_relaxed);
+            if (can_steal(pending_count))
+            {
+                return true;
+            }
+
+            // the victim converts its staged tasks if it has nothing to send
+            std::int64_t const staged_count =
+                v.queue_->get_staged_queue_length(std::memory_order_relaxed);
+            return detail::has_enough_workrequesting_staged_tasks(staged_count,
+                       0, thread_queue_init_.min_tasks_to_steal_staged_) &&
+                can_steal(pending_count + staged_count);
+        }
 
         // return a random victim for the current stealing operation, drawn
         // from the generator owned by the core performing the selection
@@ -2198,8 +2309,8 @@ namespace hpx::threads::policies {
             {
                 std::int64_t const min_tasks_to_steal_staged =
                     detail::get_workrequesting_staged_steal_minimum(
-                        idle_loop_count, get_max_idle_loop_count(),
-                        get_steal_staged_threshold(),
+                        this->idle_loop_progress(num_thread, idle_loop_count),
+                        get_max_idle_loop_count(), get_steal_staged_threshold(),
                         thread_queue_init_.min_tasks_to_steal_staged_early_);
 
                 send_steal_request(d, min_tasks_to_steal_staged);

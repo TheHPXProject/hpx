@@ -668,6 +668,75 @@ void replace_processing_units_count()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// test parameters object with runs_on_one_core, which tells what its
+// processing_units_count and get_chunk_size choose
+struct test_runs_on_one_core
+{
+    template <typename Executor>
+    constexpr bool runs_on_one_core(Executor&&,
+        hpx::chrono::steady_duration const&, std::size_t) const noexcept
+    {
+        return true;
+    }
+
+    template <typename Executor>
+    constexpr std::size_t processing_units_count(Executor&&,
+        hpx::chrono::steady_duration const&, std::size_t) const noexcept
+    {
+        return 1;
+    }
+
+    template <typename Executor>
+    constexpr std::size_t get_chunk_size(Executor&&,
+        hpx::chrono::steady_duration const&, std::size_t,
+        std::size_t num_tasks) const noexcept
+    {
+        return num_tasks;
+    }
+};
+
+namespace hpx::execution::experimental {
+
+    template <>
+    struct is_executor_parameters<test_runs_on_one_core> : std::true_type
+    {
+    };
+}    // namespace hpx::execution::experimental
+
+void replace_runs_on_one_core()
+{
+    namespace ex = hpx::execution::experimental;
+
+    auto const exec = hpx::execution::par.executor();
+    auto const tell = [&](auto const& params) {
+        return ex::runs_on_one_core(
+            params, exec, hpx::chrono::null_duration, 1);
+    };
+
+    // the replaced parameters object chooses neither the cores nor the
+    // chunks: the original one tells
+    HPX_TEST(tell(ex::rebind_executor_parameters(
+        test_runs_on_one_core(), ex::max_num_chunks(4))));
+
+    // the replacing parameters object chooses both: it tells
+    HPX_TEST(tell(ex::rebind_executor_parameters(
+        ex::static_chunk_size(), test_runs_on_one_core())));
+
+    // the replacing parameters object chooses the chunks or the cores, the
+    // original one the others: it can't be told
+    HPX_TEST(!tell(ex::rebind_executor_parameters(
+        test_runs_on_one_core(), ex::static_chunk_size())));
+
+    std::atomic<bool> invoked_replaced(false);
+    HPX_TEST(!tell(ex::rebind_executor_parameters(test_runs_on_one_core(),
+        test_replaced_processing_units_count(invoked_replaced))));
+
+    // neither tells
+    HPX_TEST(!tell(ex::rebind_executor_parameters(
+        ex::static_chunk_size(), ex::max_num_chunks(4))));
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // test parameters object with collect_execution_parameters
 struct base_collect_execution_parameters
 {
@@ -785,6 +854,7 @@ int hpx_main()
     replace_maximal_number_of_chunks();
     replace_execution_markers();
     replace_processing_units_count();
+    replace_runs_on_one_core();
     replace_collect_execution_parameters();
 
     return hpx::local::finalize();

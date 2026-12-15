@@ -12,8 +12,9 @@
 
 #include <hpx/parallel/segmented_algorithms/detail/capture_dispatch.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <exception>
 #include <iterator>
 #include <list>
@@ -22,6 +23,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -281,11 +283,9 @@ namespace hpx::segmented {
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter1,
         typename SegIter2, typename Pred = hpx::parallel::detail::equal_to>
-        requires(hpx::is_execution_policy_v<ExPolicy> &&
-            hpx::traits::is_iterator_v<SegIter1> &&
-            hpx::traits::is_segmented_iterator_v<SegIter1> &&
-            hpx::traits::is_iterator_v<SegIter2> &&
-            hpx::traits::is_segmented_iterator_v<SegIter2>)
+        requires(hpx::execution_policy<ExPolicy> &&
+            hpx::segmented_iterator<SegIter1> &&
+            hpx::segmented_iterator<SegIter2>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy, bool> hpx_invoke(
         hpx::equal_t, ExPolicy&& policy, SegIter1 first1, SegIter1 last1,
         SegIter2 first2, Pred&& pred = Pred())

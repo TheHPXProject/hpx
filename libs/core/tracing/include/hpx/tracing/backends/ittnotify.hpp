@@ -11,9 +11,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <string>
 #include <string_view>
+#endif
 
 #include <hpx/modules/itt_notify.hpp>
 

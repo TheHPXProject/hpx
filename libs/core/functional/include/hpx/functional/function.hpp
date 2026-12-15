@@ -21,8 +21,10 @@
 #include <hpx/modules/tracing.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx {
 
@@ -144,6 +146,23 @@ namespace hpx::traits {
         {
             auto const size = f.get_task_size();
             return size != threads::task_size::unknown ? size : Size;
+        }
+    };
+
+    // the stack size of the function stored in it, known at run time only
+    template <typename Sig, bool Serializable,
+        threads::thread_stacksize Default>
+    struct get_stack_size<hpx::function<Sig, Serializable>, Default>
+    {
+        static constexpr threads::thread_stacksize value = Default;
+
+        [[nodiscard]] static threads::thread_stacksize call(
+            hpx::function<Sig, Serializable> const& f) noexcept
+        {
+            auto const stack_size = f.get_stack_size();
+            return stack_size != threads::thread_stacksize::unknown ?
+                stack_size :
+                Default;
         }
     };
 }    // namespace hpx::traits

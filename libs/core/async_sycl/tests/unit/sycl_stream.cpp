@@ -30,10 +30,7 @@ constexpr size_t num_bytes = vectorsize * sizeof(float);
 
 int hpx_main(int, char*[])
 {
-    // Enable polling for the future
-    hpx::sycl::experimental::detail::register_polling(
-        hpx::resource::get_thread_pool(0));
-    std::cout << "SYCL Future polling enabled!\n";
+    // polling for the futures is enabled automatically
     std::cout << "SYCL language version: " << SYCL_LANGUAGE_VERSION << "\n";
 
     hpx::sycl::experimental::sycl_executor exec(sycl::default_selector_v);
@@ -158,10 +155,6 @@ int hpx_main(int, char*[])
     }
     std::cerr << "Single_task validation passed!" << std::endl;
 
-    // Cleanup
-    std::cout << "\nAll done! Disabling SYCL future polling now...\n";
-    hpx::sycl::experimental::detail::unregister_polling(
-        hpx::resource::get_thread_pool(0));
     return hpx::finalize();
 }
 

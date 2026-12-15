@@ -12,12 +12,14 @@
 #include <hpx/iterator_support/traits/is_iterator.hpp>
 #include <hpx/iterator_support/traits/is_range.hpp>
 
-#include <concepts>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::util {
 
@@ -69,7 +71,9 @@ namespace hpx::util {
         size() const
             requires(std::sized_sentinel_for<Sentinel, Iterator>)
         {
-            return std::ranges::distance(_iterator, _sentinel);
+            // std::ranges::distance(_iterator, _sentinel) for a sized
+            // sentinel, but usable in device code
+            return _sentinel - _iterator;
         }
 
         [[nodiscard]] HPX_HOST_DEVICE constexpr bool empty() const

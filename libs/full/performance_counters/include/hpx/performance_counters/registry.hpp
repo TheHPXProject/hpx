@@ -12,12 +12,14 @@
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/performance_counters/counters.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <map>
 #include <string>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::performance_counters {

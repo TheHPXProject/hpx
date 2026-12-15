@@ -15,7 +15,9 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::traits {
@@ -101,7 +103,7 @@ namespace hpx::parallel::traits {
 #if !defined(__CUDACC__)
 #include <hpx/execution/traits/detail/eve/vector_pack_alignment_size.hpp>
 #include <hpx/execution/traits/detail/simd/vector_pack_alignment_size.hpp>
-#include <hpx/execution/traits/detail/vc/vector_pack_alignment_size.hpp>
+#include <hpx/execution/traits/detail/std_simd/vector_pack_alignment_size.hpp>
 #endif
 
 #endif

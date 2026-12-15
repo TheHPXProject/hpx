@@ -17,8 +17,10 @@
 #include <hpx/functional/detail/invoke.hpp>
 #include <hpx/tag_invoke/macros.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx {
 

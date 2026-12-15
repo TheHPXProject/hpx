@@ -18,9 +18,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <mutex>
 #include <ostream>
 #include <string>
+#endif
 
 namespace hpx::util {
 
@@ -80,7 +82,7 @@ namespace hpx::util {
             bool check_equal(char const* file, int line, char const* function,
                 counter_type c, T const& t, U const& u, std::string const& msg)
             {
-                return check_equal(file, line, function, c, u, t, msg.c_str());
+                return check_equal(file, line, function, c, t, u, msg.c_str());
             }
 
             template <typename T, typename U>
@@ -106,7 +108,7 @@ namespace hpx::util {
                 std::string const& msg)
             {
                 return check_not_equal(
-                    file, line, function, c, u, t, msg.c_str());
+                    file, line, function, c, t, u, msg.c_str());
             }
 
             template <typename T, typename U>
@@ -131,7 +133,7 @@ namespace hpx::util {
             bool check_less(char const* file, int line, char const* function,
                 counter_type c, T const& t, U const& u, std::string const& msg)
             {
-                return check_less(file, line, function, c, u, t, msg.c_str());
+                return check_less(file, line, function, c, t, u, msg.c_str());
             }
 
             template <typename T, typename U>
@@ -157,7 +159,7 @@ namespace hpx::util {
                 std::string const& msg)
             {
                 return check_less_equal(
-                    file, line, function, c, u, t, msg.c_str());
+                    file, line, function, c, t, u, msg.c_str());
             }
 
             template <typename T, typename U>
@@ -184,7 +186,7 @@ namespace hpx::util {
                 std::string const& msg)
             {
                 return check_range(
-                    file, line, function, c, u, v, t, msg.c_str());
+                    file, line, function, c, t, u, v, msg.c_str());
             }
 
             template <typename T, typename U, typename V>

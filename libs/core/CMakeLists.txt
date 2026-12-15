@@ -66,6 +66,7 @@ set(_hpx_core_modules
     plugin
     prefix
     preprocessor
+    process_local
     program_options
     properties
     resiliency
@@ -91,6 +92,7 @@ set(_hpx_core_modules
     topology
     tracy
     tracing
+    tuning
     type_support
     util
     version

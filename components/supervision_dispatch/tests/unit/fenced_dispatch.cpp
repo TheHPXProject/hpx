@@ -82,7 +82,8 @@ void test_dispatch_success(hpx::id_type const& locality)
     HPX_TEST(f.get() == 1);
     HPX_TEST_EQ(hpx::sync(get_invocation_count_action(), locality), 1);
 
-    hpx::supervision::remove_target(locality, peer.target);
+    // Wait for the removal, later tests publish events for the same target.
+    hpx::supervision::remove_target(hpx::launch::sync, locality, peer.target);
 }
 
 // Client-side early-out: target already latched a terminal event before
@@ -154,8 +155,8 @@ void test_dispatch_server_side_race()
 }
 
 // Terminal latch is scoped to the epoch it was recorded under: dispatch
-// under a different epoch is admitted -- guards against an overly-broad
-// re-check that ignores epoch.
+// under a newer epoch is admitted -- guards against an overly-broad re-check
+// that ignores epoch.
 void test_dispatch_epoch_mismatch_not_fenced()
 {
     hpx::id_type const locality = hpx::find_here();
@@ -177,6 +178,49 @@ void test_dispatch_epoch_mismatch_not_fenced()
     HPX_TEST_EQ(hpx::sync(get_invocation_count_action(), locality), 1);
 
     hpx::supervision::remove_target(locality, target);
+}
+
+// The target moved on to a newer epoch without ever latching a terminal event:
+// dispatch under the older epoch is fenced, dispatch under the current one
+// runs. For a remote target this locality has no state recorded for it, so it
+// is the re-check on the target's own locality that rejects the dispatch.
+void test_dispatch_superseded_epoch_fenced(hpx::id_type const& locality)
+{
+    hpx::sync(reset_invocation_count_action(), locality);
+
+    constexpr std::uint64_t old_epoch = 1;
+    constexpr std::uint64_t current_epoch = 2;
+
+    reach_running_at_epoch(locality, locality, old_epoch);
+    reach_running_at_epoch(locality, locality, current_epoch);
+
+    if (locality != hpx::find_here())
+    {
+        HPX_TEST(hpx::supervision::check_admission(locality, old_epoch) ==
+            hpx::supervision::dispatch_outcome::admitted);
+    }
+
+    bool caught = false;
+    try
+    {
+        hpx::supervision::dispatch_work<count_invocation_action>(
+            locality, old_epoch)
+            .get();
+    }
+    catch (hpx::exception const& e)
+    {
+        caught = true;
+        HPX_TEST(hpx::get_error(e) == hpx::error::target_fenced);
+    }
+    HPX_TEST(caught);
+    HPX_TEST_EQ(hpx::sync(get_invocation_count_action(), locality), 0);
+
+    hpx::future<int> f =
+        hpx::supervision::dispatch_work<count_invocation_action>(
+            locality, current_epoch);
+    HPX_TEST_EQ(f.get(), 1);
+
+    hpx::supervision::remove_target(hpx::launch::sync, locality, locality);
 }
 
 // Both fenced paths (client-side, server-side) must report the same error code
@@ -249,6 +293,11 @@ int hpx_main()
     test_dispatch_client_side_fence();
     test_dispatch_server_side_race();
     test_dispatch_epoch_mismatch_not_fenced();
+
+    for (auto const& locality : hpx::find_all_localities())
+    {
+        test_dispatch_superseded_epoch_fenced(locality);
+    }
 
     for (auto const& locality : hpx::find_remote_localities())
     {

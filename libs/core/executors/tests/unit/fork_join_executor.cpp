@@ -1,5 +1,6 @@
 //  Copyright (c)      2020 ETH Zurich
 //  Copyright (c) 2007-2022 Hartmut Kaiser
+//  Copyright (c)      2026 Shivansh Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -484,6 +485,64 @@ void test_executor(hpx::threads::thread_priority priority,
     test_processing_mask(priority, stacksize, schedule);
 }
 
+// Every index of the shape is processed exactly once, also when the work is
+// unevenly distributed (only the indices of the first worker take time, the
+// others have to steal them in the dynamic schedule), and the results land
+// at the right positions.
+void test_bulk_sync_each_index_once(fork_join_executor::loop_schedule schedule)
+{
+    std::cerr << "test_bulk_sync_each_index_once, schedule = " << schedule
+              << "\n";
+
+    fork_join_executor exec{hpx::threads::thread_priority::bound,
+        hpx::threads::thread_stacksize::small_, schedule};
+    std::size_t const num_threads = hpx::get_num_worker_threads();
+
+    for (std::size_t const n : {std::size_t(0), std::size_t(1), std::size_t(3),
+             std::size_t(4), std::size_t(5), std::size_t(64), std::size_t(1001),
+             std::size_t(100003)})
+    {
+        for (bool const skewed : {false, true})
+        {
+            std::vector<std::atomic<int>> counts(n);
+            std::size_t const slow = skewed ? n / num_threads + 1 : 0;
+
+            auto f = [&](std::size_t const i) {
+                if (i < slow)
+                {
+                    hpx::chrono::high_resolution_timer const t;
+                    while (t.elapsed_nanoseconds() < 1000)
+                    {
+                    }
+                }
+                ++counts[i];
+                return i;
+            };
+
+            std::vector<std::size_t> const results =
+                hpx::parallel::execution::bulk_sync_execute(
+                    exec, f, hpx::util::counting_shape(std::size_t(0), n));
+
+            HPX_TEST_EQ(results.size(), n);
+            for (std::size_t i = 0; i != n; ++i)
+            {
+                HPX_TEST_EQ(counts[i].load(), 1);
+                HPX_TEST_EQ(results[i], i);
+                counts[i] = 0;
+            }
+
+            hpx::parallel::execution::bulk_sync_execute(
+                exec, [&](std::size_t const i) { f(i); },
+                hpx::util::counting_shape(std::size_t(0), n));
+
+            for (std::size_t i = 0; i != n; ++i)
+            {
+                HPX_TEST_EQ(counts[i].load(), 1);
+            }
+        }
+    }
+}
+
 void test_fork_join_static_large_range()
 {
     // Regression test for #6922
@@ -537,8 +596,159 @@ void test_get_scheduler()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+void test_subset_pu_mask_on_higher_worker()
+{
+    std::cerr << "test_subset_pu_mask_on_higher_worker\n";
+
+    std::size_t const num_workers = hpx::get_num_worker_threads();
+    if (num_workers < 2)
+    {
+        return;
+    }
+
+    auto const& rp = hpx::resource::get_partitioner();
+    std::size_t const subset_threads = num_workers / 2;
+
+    hpx::threads::mask_type pu_mask(hpx::threads::hardware_concurrency());
+    for (std::size_t i = 0; i != subset_threads; ++i)
+    {
+        hpx::threads::set(pu_mask, rp.get_pu_num(i));
+    }
+
+    hpx::execution::parallel_executor target_exec(
+        hpx::threads::thread_priority::bound,
+        hpx::threads::thread_stacksize::default_,
+        hpx::threads::thread_schedule_hint(
+            static_cast<std::int16_t>(num_workers - 1)));
+
+    hpx::async(target_exec, [&pu_mask, subset_threads]() {
+        HPX_TEST_LTE(subset_threads, hpx::get_worker_thread_num());
+
+        for (auto const sched : {fork_join_executor::loop_schedule::static_,
+                 fork_join_executor::loop_schedule::dynamic})
+        {
+            fork_join_executor exec{pu_mask,
+                hpx::threads::thread_priority::bound,
+                hpx::threads::thread_stacksize::small_, sched};
+
+            std::vector<int> input(64);
+            std::iota(input.begin(), input.end(), 1);
+            std::atomic<int> sum{0};
+
+            hpx::parallel::execution::bulk_sync_execute(
+                exec,
+                [&sum](
+                    int val) { sum.fetch_add(val, std::memory_order_relaxed); },
+                input);
+            HPX_TEST_EQ(sum.load(), 64 * 65 / 2);
+        }
+    }).get();
+}
+
+void test_singleton_non_prefix_pu_mask()
+{
+    std::cerr << "test_singleton_non_prefix_pu_mask\n";
+
+    std::size_t const num_workers = hpx::get_num_worker_threads();
+    if (num_workers < 2)
+    {
+        return;
+    }
+
+    auto const& rp = hpx::resource::get_partitioner();
+    std::size_t const target_worker = num_workers - 1;
+
+    hpx::threads::mask_type pu_mask(hpx::threads::hardware_concurrency());
+    hpx::threads::set(pu_mask, rp.get_pu_num(target_worker));
+
+    // Dispatch the setup task bound to worker 1. With more than two workers
+    // its PU is not in the PU-mask, so it waits and the work must run on pool
+    // worker target_worker rather than on the worker of slot index 0; with
+    // two workers it is target_worker and runs the work itself.
+    hpx::execution::parallel_executor caller_exec(
+        hpx::threads::thread_priority::bound,
+        hpx::threads::thread_stacksize::default_,
+        hpx::threads::thread_schedule_hint(static_cast<std::int16_t>(1)));
+
+    hpx::async(caller_exec, [&pu_mask, target_worker]() {
+        HPX_TEST_EQ(hpx::get_worker_thread_num(), std::size_t(1));
+
+        fork_join_executor exec{pu_mask, hpx::threads::thread_priority::bound};
+
+        std::vector<int> input(8, 1);
+        std::atomic<int> sum{0};
+        hpx::parallel::execution::bulk_sync_execute(
+            exec,
+            [&sum, target_worker](int val) {
+                HPX_TEST_EQ(hpx::get_worker_thread_num(), target_worker);
+                sum.fetch_add(val, std::memory_order_relaxed);
+            },
+            input);
+        HPX_TEST_EQ(sum.load(), 8);
+    }).get();
+}
+
+// A fork_join_executor whose PU-mask holds only the PU of worker 1, created
+// with thread_stacksize::nostack from a thread bound to worker 1 or worker 0.
+// From worker 1 the caller participates and runs the work itself: if it
+// waited instead, it would wait (without being able to yield) for a task bound
+// to its own worker, and the constructor would never return. From worker 0
+// the caller waits while worker 1 runs the work.
+void test_nostack_single_pu_mask(std::size_t const caller_worker)
+{
+    std::cerr << "test_nostack_single_pu_mask(caller_worker = " << caller_worker
+              << ")\n";
+
+    std::size_t const num_workers = hpx::get_num_worker_threads();
+    if (num_workers < 2)
+    {
+        return;
+    }
+
+    auto const& rp = hpx::resource::get_partitioner();
+    std::size_t const target_worker = 1;
+
+    hpx::threads::mask_type pu_mask(hpx::threads::hardware_concurrency());
+    hpx::threads::set(pu_mask, rp.get_pu_num(target_worker));
+
+    hpx::execution::parallel_executor caller_exec(
+        hpx::threads::thread_priority::bound,
+        hpx::threads::thread_stacksize::default_,
+        hpx::threads::thread_schedule_hint(
+            static_cast<std::int16_t>(caller_worker)));
+
+    hpx::async(caller_exec, [&pu_mask, caller_worker, target_worker]() {
+        HPX_TEST_EQ(hpx::get_worker_thread_num(), caller_worker);
+
+        for (auto const sched : {fork_join_executor::loop_schedule::static_,
+                 fork_join_executor::loop_schedule::dynamic})
+        {
+            fork_join_executor exec{pu_mask,
+                hpx::threads::thread_priority::bound,
+                hpx::threads::thread_stacksize::nostack, sched};
+
+            std::vector<int> input(16, 1);
+            std::atomic<int> sum{0};
+            hpx::parallel::execution::bulk_sync_execute(
+                exec,
+                [&sum, target_worker](int val) {
+                    HPX_TEST_EQ(hpx::get_worker_thread_num(), target_worker);
+                    sum.fetch_add(val, std::memory_order_relaxed);
+                },
+                input);
+            HPX_TEST_EQ(sum.load(), 16);
+        }
+    }).get();
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
+    test_subset_pu_mask_on_higher_worker();
+    test_singleton_non_prefix_pu_mask();
+    test_nostack_single_pu_mask(1);
+    test_nostack_single_pu_mask(0);
+
     static_check_executor();
 
     // P2300 get_scheduler bridge test
@@ -546,6 +756,9 @@ int hpx_main()
 
     // Call regression test for #6922
     test_fork_join_static_large_range();
+
+    test_bulk_sync_each_index_once(fork_join_executor::loop_schedule::static_);
+    test_bulk_sync_each_index_once(fork_join_executor::loop_schedule::dynamic);
 
     // Using thread_priority::low hangs for unknown reasons.
     for (auto const priority : {

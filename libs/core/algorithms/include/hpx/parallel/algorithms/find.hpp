@@ -1015,6 +1015,7 @@ namespace hpx {
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
+#include <ratio>
 #include <type_traits>
 #include <utility>
 
@@ -1073,10 +1074,15 @@ namespace hpx::parallel {
                 util::cancellation_token<std::size_t> tok(count);
 
                 // an iteration has the size of the comparison of an element
-                // with the value
+                // with the value, or that of the loop the parts run (see
+                // parts_iteration_factor)
                 auto const size =
-                    task_size_of_iteration<task_size_argument_t<Iter, Proj>,
-                        T const&>(hpx::parallel::detail::equal_to{}, first);
+                    task_size_of_parts_iteration<void, iteration_factors::find,
+                        parts_iteration_factor<
+                            sequential_find_t<policy_kind_t<policy_type>>, Iter,
+                            std::decay_t<T>, std::decay_t<Proj>>,
+                        task_size_argument_t<Iter, Proj>, T const&>(
+                        hpx::parallel::detail::equal_to{}, first);
                 auto f1 = [val, proj = HPX_FORWARD(Proj, proj), tok](Iter it,
                               std::size_t part_size,
                               std::size_t base_idx) mutable -> void {
@@ -1455,14 +1461,17 @@ namespace hpx::parallel {
                         return result::get(HPX_MOVE(first));
                 }
 
-                difference_type count =
+                difference_type const count =
                     hpx::parallel::detail::distance(first, last);
 
+                // the token starts at the end of the range (no match), the
+                // partitioner runs over work_count elements
+                difference_type work_count = count;
                 if (s_first == s_last)
                 {
                     if constexpr (has_scheduler_executor)
                     {
-                        count = static_cast<difference_type>(0);
+                        work_count = static_cast<difference_type>(0);
                     }
                     else
                     {
@@ -1523,7 +1532,7 @@ namespace hpx::parallel {
                 using partitioner_type =
                     util::partitioner<policy_type, FwdIter, void>;
                 return partitioner_type::call_with_index(
-                    HPX_FORWARD(decltype(policy), policy), first, count, 1,
+                    HPX_FORWARD(decltype(policy), policy), first, work_count, 1,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     HPX_MOVE(f2));
             }
@@ -1913,8 +1922,9 @@ namespace hpx::parallel::detail {
             // an iteration has the size of the comparison of an element with
             // the value
             auto const size =
-                task_size_of_iteration<task_size_argument_t<Iter, Proj>,
-                    T const&>(hpx::parallel::detail::equal_to{}, first);
+                task_size_of_iteration_with<void, iteration_factors::find,
+                    task_size_argument_t<Iter, Proj>, T const&>(
+                    hpx::parallel::detail::equal_to{}, first);
             auto f1 = [val, proj = HPX_FORWARD(Proj, proj), tok](Iter it,
                           std::size_t part_size,
                           std::size_t base_idx) mutable -> void {

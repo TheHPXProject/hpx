@@ -18,7 +18,7 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
-    - uses: lukka/get-cmake@v4.5.0
+    - uses: lukka/get-cmake@v4.5.1
 
     - name: Install dependencies
       uses: ./.github/actions/setup-vcpkg
@@ -33,6 +33,8 @@ jobs:
               -DHPX_WITH_ASIO_TAG=asio-1-34-2 \
               -DHPX_WITH_EXAMPLES=ON \
               -DHPX_WITH_TESTS=ON \
+              -DHPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=OFF \
+              -DHPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=OFF \
               -DHPX_WITH_TESTS_EXAMPLES=ON \
               -DHPX_WITH_TESTS_UNIT=ON \
               -DHPX_WITH_SUPERVISION=ON \

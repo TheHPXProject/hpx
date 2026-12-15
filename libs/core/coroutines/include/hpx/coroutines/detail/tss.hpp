@@ -15,9 +15,11 @@
 #include <hpx/assert.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <memory>
 #include <utility>
+#endif
 
 namespace hpx::threads::coroutines::detail {
 

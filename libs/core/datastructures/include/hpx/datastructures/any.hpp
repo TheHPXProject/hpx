@@ -23,6 +23,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/datastructures/traits/supports_streaming_with_any.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <initializer_list>
 #include <iosfwd>
@@ -32,6 +33,7 @@
 #include <typeinfo>
 #include <utility>
 #include <vector>
+#endif
 
 ////////////////////////////////////////////////////////////////////////////////
 #if defined(HPX_MSVC) && HPX_MSVC >= 1400

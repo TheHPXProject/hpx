@@ -1,0 +1,183 @@
+//  Copyright (c) 2026 Aryan K. Gupta
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_DATAPAR)
+#include <hpx/modules/execution.hpp>
+#include <hpx/modules/executors.hpp>
+#include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/is_sorted.hpp>
+#include <hpx/parallel/datapar/iterator_helpers.hpp>
+#include <hpx/parallel/datapar/known_operations.hpp>
+#include <hpx/parallel/util/invoke_projected.hpp>
+
+#include <concepts>
+#include <cstddef>
+#include <iterator>
+#include <type_traits>
+#include <utility>
+
+namespace hpx::parallel::detail {
+
+    template <typename PredProj, typename T>
+    struct is_sorted_datapar_order
+      : std::integral_constant<datapar_order, datapar_order::none>
+    {
+    };
+
+    template <typename Pred, typename Proj, typename T>
+    struct is_sorted_datapar_order<util::invoke_projected<Pred, Proj>, T>
+      : std::integral_constant<datapar_order,
+            datapar_identity_v<Proj> ? datapar_order_v<Pred, T> :
+                                       datapar_order::none>
+    {
+    };
+
+    template <typename ExPolicy, typename Iter, typename PredProj>
+    constexpr bool is_sorted_datapar_compatible() noexcept
+    {
+        using value_type = std::iter_value_t<Iter>;
+        if constexpr (!std::contiguous_iterator<Iter> ||
+            !util::detail::iterator_datapar_compatible_v<Iter> ||
+            !is_vectorizable_value_type_v<value_type> ||
+            is_sorted_datapar_order<std::decay_t<PredProj>,
+                value_type>::value == datapar_order::none)
+        {
+            return false;
+        }
+        else
+        {
+            constexpr std::size_t lanes = hpx::execution::policy_traits<
+                std::decay_t<ExPolicy>>::num_lanes;
+            using vector_type = traits::vector_pack_type_t<value_type, lanes>;
+            return traits::vector_pack_size_v<vector_type> > 1;
+        }
+    }
+
+    struct is_sorted_no_cancellation
+    {
+        constexpr bool was_cancelled() const noexcept
+        {
+            return false;
+        }
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    struct datapar_is_sorted
+    {
+        template <typename Iter, typename Token, typename PredProj>
+        static bool has_inversion(
+            Iter first, std::size_t count, Token& tok, PredProj& pred_projected)
+        {
+            using value_type = std::iter_value_t<Iter>;
+            constexpr std::size_t lanes = hpx::execution::policy_traits<
+                std::decay_t<ExPolicy>>::num_lanes;
+            using vector_type = traits::vector_pack_type_t<value_type, lanes>;
+            constexpr std::size_t num_lanes =
+                traits::vector_pack_size_v<vector_type>;
+            constexpr datapar_order order =
+                is_sorted_datapar_order<std::decay_t<PredProj>,
+                    value_type>::value;
+
+            if (count <= 1)
+                return false;
+
+            std::size_t offset = 0;
+            std::size_t remaining = count - 1;
+            while (remaining >= num_lanes)
+            {
+                if (tok.was_cancelled())
+                    return false;
+
+                Iter previous_iter = first + offset;
+                Iter current_iter = previous_iter + 1;
+                auto previous = traits::vector_pack_load<vector_type,
+                    value_type>::unaligned(previous_iter);
+                auto current = traits::vector_pack_load<vector_type,
+                    value_type>::unaligned(current_iter);
+                auto mask = [&] {
+                    if constexpr (order == datapar_order::ascending)
+                        return current < previous;
+                    else
+                        return current > previous;
+                }();
+                if (traits::any_of(mask))
+                    return true;
+
+                offset += num_lanes;
+                remaining -= num_lanes;
+            }
+
+            while (remaining != 0)
+            {
+                if (tok.was_cancelled())
+                    return false;
+
+                if (HPX_INVOKE(pred_projected, *(first + offset + 1),
+                        *(first + offset)))
+                    return true;
+                ++offset;
+                --remaining;
+            }
+            return false;
+        }
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Sent, typename PredProj>
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+    constexpr bool hpx_invoke(sequential_is_sorted_t<ExPolicy>, Iter first,
+        Sent last, PredProj&& pred_projected)
+    {
+        if constexpr (std::sized_sentinel_for<Sent, Iter> &&
+            is_sorted_datapar_compatible<ExPolicy, Iter, PredProj>())
+        {
+            is_sorted_no_cancellation tok;
+            return !datapar_is_sorted<ExPolicy>::has_inversion(first,
+                static_cast<std::size_t>(detail::distance(first, last)), tok,
+                pred_projected);
+        }
+        else
+        {
+            using base_policy_type =
+                decltype(hpx::execution::experimental::to_non_simd(
+                    std::declval<ExPolicy>()));
+            return sequential_is_sorted<base_policy_type>(
+                first, last, HPX_FORWARD(PredProj, pred_projected));
+        }
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Token, typename PredProj>
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+    Iter hpx_invoke(sequential_is_sorted_t<ExPolicy>, Iter part_begin,
+        std::size_t part_size, Token& tok, PredProj& pred_projected)
+    {
+        if constexpr (is_sorted_datapar_compatible<ExPolicy, Iter, PredProj>())
+        {
+            if (datapar_is_sorted<ExPolicy>::has_inversion(
+                    part_begin, part_size, tok, pred_projected))
+                tok.cancel();
+
+            if (part_size == 0)
+                return part_begin;
+            return part_begin + part_size - 1;
+        }
+        else
+        {
+            using base_policy_type =
+                decltype(hpx::execution::experimental::to_non_simd(
+                    std::declval<ExPolicy>()));
+            return sequential_is_sorted<base_policy_type>(
+                part_begin, part_size, tok, pred_projected);
+        }
+    }
+}    // namespace hpx::parallel::detail
+
+#endif

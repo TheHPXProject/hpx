@@ -11,7 +11,10 @@
 #include <hpx/program_options/errors.hpp>
 #include <hpx/program_options/value_semantic.hpp>
 
+#include <hpx/config.hpp>
 #include <cstddef>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
 #include <map>
 #include <memory>
@@ -20,6 +23,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

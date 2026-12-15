@@ -16,7 +16,9 @@
 #include <eve/memory/aligned_ptr.hpp>
 #include <eve/module/core.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::traits {
@@ -30,7 +32,7 @@ namespace hpx::parallel::traits {
         HPX_HOST_DEVICE HPX_FORCEINLINE static V aligned(Iter& iter)
         {
             return V(
-                eve::as_aligned(std::addressof(*iter), eve::cardinal_t<V>{}));
+                eve::as_aligned(std::addressof(*iter), eve::lanes<V::size()>));
         }
 
         template <typename Iter>
@@ -61,7 +63,7 @@ namespace hpx::parallel::traits {
             V& value, Iter& iter)
         {
             eve::store(value,
-                eve::as_aligned(std::addressof(*iter), eve::cardinal_t<V>{}));
+                eve::as_aligned(std::addressof(*iter), eve::lanes<V::size()>));
         }
 
         template <typename Iter>

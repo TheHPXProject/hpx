@@ -33,6 +33,7 @@
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
 #include <exception>
 #include <iterator>
@@ -40,6 +41,7 @@
 #include <source_location>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::lcos::detail {
 
@@ -1551,6 +1553,11 @@ namespace hpx::lcos::detail {
     {
         if (f.valid() && !f.is_ready())
         {
+            if (ar.defer_to_preprocessing())
+            {
+                return;
+            }
+
             if (ar.is_preprocessing())
             {
                 auto shared_state =

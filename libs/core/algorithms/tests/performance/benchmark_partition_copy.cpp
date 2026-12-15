@@ -110,7 +110,10 @@ void run_benchmark(std::size_t vector_size, int test_count, IteratorTag)
 
     // initialize data
     using namespace hpx::execution;
-    hpx::generate(par, std::begin(v), std::end(v), random_fill());
+    // generate sequentially: a parallel generate copies random_fill for
+    // each worker, the copies repeat the same numbers, and the input would
+    // depend on which worker fills which part
+    hpx::generate(seq, std::begin(v), std::end(v), random_fill());
 
     std::cout << "* Running Benchmark..." << std::endl;
 

@@ -6,16 +6,16 @@
 
 // Regression test for the datapar zip_iterator guard fix.
 //
-// Before the fix, calling mismatch/equal/find_end/search with par_simd and
-// plain arithmetic pointers (int*) caused a hard compile error:
-//   iterator_datapar_compatible<int*> is true, so the SIMD path was selected.
-//   The SIMD path internally constructs zip_iterator<int*,int*> whose
-//   value_type is hpx::tuple<int,int> (not arithmetic), causing the EVE
-//   backend's store_/addressof to fail with no matching specialization.
+// Calling mismatch/equal/find_end/search with par_simd and plain arithmetic
+// pointers (int*) caused a hard compile error with the EVE backend: the SIMD
+// path constructs a zip_iterator<int*,int*>, which the generic pack loads and
+// stores (std::addressof(*it)) can't handle; the zip_iterator ones are in
+// datapar/zip_iterator.hpp.
 //
-// After the fix the guard checks iterator_datapar_compatible on the
-// zip_iterator directly (always false for tuple value_type), so the
-// algorithms correctly fall back to the scalar sequential path.
+// The guards check iterator_datapar_compatible on the zip_iterator, which
+// holds if its iterators are contiguous and datapar compatible; the kernels
+// include datapar/zip_iterator.hpp. zip_iterator_datapar.cpp checks that the
+// kernels take the vector path.
 
 #include <hpx/datapar.hpp>
 #include <hpx/init.hpp>

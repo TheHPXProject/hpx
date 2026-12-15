@@ -155,6 +155,54 @@ namespace hpx::traits {
         {
             using type = general_pointer_tag;
         };
+
+        ///////////////////////////////////////////////////////////////////////
+        // The element types whose objects are their bytes, without padding
+        // bits: integers, bool, enumerations of them, float and double (not
+        // long double, which has padding bits on x86). A value of such a
+        // type is stored with memset where all its bytes are the same.
+        HPX_CXX_CORE_EXPORT template <typename T>
+        inline constexpr bool is_memset_fillable_v =
+            std::is_integral_v<unwrap_enum_t<T>> || std::is_same_v<T, float> ||
+            std::is_same_v<T, double>;
+
+        HPX_CXX_CORE_EXPORT template <typename Iter, typename T,
+            bool Contiguous = is_contiguous_iterator_v<Iter>>
+        struct pointer_fill_category
+        {
+            using value_type = iter_value_t<Iter>;
+            using reference = iter_reference_t<Iter>;
+            using fill_type = std::remove_cvref_t<T>;
+
+            // memset may not write volatile elements (iter_value_t drops
+            // the volatile, the reference keeps it)
+            static constexpr bool is_volatile =
+                std::is_volatile_v<std::remove_reference_t<reference>>;
+
+            // a volatile value must be read once per element, as the
+            // element-wise assignment does
+            static constexpr bool is_volatile_value =
+                std::is_volatile_v<std::remove_reference_t<T>>;
+
+            // the assignment of the value to an element converts it as a
+            // static_cast to the element type does
+            static constexpr bool converts_as_cast =
+                (std::is_arithmetic_v<fill_type> &&
+                    std::is_arithmetic_v<value_type>) ||
+                std::is_same_v<fill_type, value_type>;
+
+            using type =
+                std::conditional_t<!is_volatile && !is_volatile_value &&
+                        std::is_same_v<reference, value_type&> &&
+                        is_memset_fillable_v<value_type> && converts_as_cast,
+                    trivially_copyable_pointer_tag, general_pointer_tag>;
+        };
+
+        template <typename Iter, typename T>
+        struct pointer_fill_category<Iter, T, false>
+        {
+            using type = general_pointer_tag;
+        };
     }    // namespace detail
 
     // isolate iterators that refer to contiguous trivially copyable sequences or
@@ -189,6 +237,21 @@ namespace hpx::traits {
     HPX_CXX_CORE_EXPORT template <typename Source, typename Dest>
     using pointer_relocate_category_t =
         typename pointer_relocate_category<Source, Dest>::type;
+
+    // isolate contiguous iterators whose elements fill can store with memset
+    // where all bytes of the value are the same (see
+    // parallel::detail::sequential_fill_n): elements of a type whose objects
+    // are their bytes, and a value that the assignment converts as a
+    // static_cast does
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename T,
+        typename Enable = void>
+    struct pointer_fill_category : detail::pointer_fill_category<Iter, T>
+    {
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename T>
+    using pointer_fill_category_t =
+        typename pointer_fill_category<Iter, T>::type;
 
     // Allow for matching of iterator<T const> to iterator<T> while calculating
     // pointer category.

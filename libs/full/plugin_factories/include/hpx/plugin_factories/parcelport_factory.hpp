@@ -22,10 +22,13 @@
 #include <hpx/plugin_factories/plugin_factory_base.hpp>
 #include <hpx/plugin_factories/unique_plugin_name.hpp>
 
-#include <algorithm>
 #include <cctype>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <string>
+#include <string_view>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::plugins {
@@ -123,6 +126,11 @@ namespace hpx::plugins {
                 "zero_copy_receive_optimization = ${HPX_PARCEL_" + name_uc +
                 "_ZERO_COPY_RECEIVE_OPTIMIZATION:"
                 "$[hpx.parcel.zero_copy_receive_optimization]}");
+            // host chunks through the device conduit (see
+            // parcelset::locality_capabilities::conduit_host_chunks)
+            fillini.emplace_back("conduit_host_chunks = ${HPX_PARCEL_" +
+                name_uc +
+                "_CONDUIT_HOST_CHUNKS:$[hpx.parcel.conduit_host_chunks]}");
             fillini.emplace_back(
                 "zero_copy_serialization_threshold = ${HPX_PARCEL_" + name_uc +
                 "_ZERO_COPY_SERIALIZATION_THRESHOLD:"
@@ -149,6 +157,21 @@ namespace hpx::plugins {
                     data, more, hpx::string_util::is_any_of("\n"));
                 std::copy(
                     data.begin(), data.end(), std::back_inserter(fillini));
+            }
+
+            // the settings per destination class, by default the
+            // parcelport's (see parcelset::destination_class)
+            for (char const* c : {"same_node", "other_nodes"})
+            {
+                std::string const c_uc = std::string_view(c) == "same_node" ?
+                    "SAME_NODE" :
+                    "OTHER_NODES";
+                fillini.emplace_back(
+                    "[hpx.parcel." + name + "." + std::string(c) + "]");
+                fillini.emplace_back("conduit_host_chunks = ${HPX_PARCEL_" +
+                    name_uc + "_" + c_uc +
+                    "_CONDUIT_HOST_CHUNKS:$[hpx.parcel." + name +
+                    ".conduit_host_chunks]}");
             }
         }
 

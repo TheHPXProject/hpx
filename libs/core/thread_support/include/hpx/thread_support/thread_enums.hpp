@@ -13,7 +13,9 @@
 #include <hpx/thread_support/task_size.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
+#endif
 
 namespace hpx::threads {
 

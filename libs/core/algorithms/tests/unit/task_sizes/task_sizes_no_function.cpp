@@ -11,6 +11,7 @@
 #include <hpx/datapar.hpp>
 #endif
 
+#include <concepts>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -24,6 +25,10 @@ using task_size_checks::check_only_size;
 // With chunks of 100 elements, an operation of about a nanosecond per element
 // gives small chunks and a medium worker task. An operation that handles
 // several elements in a nanosecond gives nano chunks and a small worker task.
+// The operations on builtin elements get the run time of the bytes they read
+// and write (copy_bytes_per_ns, 16 by default: a nanosecond for 32 bytes), so
+// their chunks of 100 elements run for less than 100 ns: nano chunks and a
+// small worker task.
 //
 // The sizes are counted when the scheduler creates a thread (see
 // task_size_checks.hpp). The task policy makes the algorithms asynchronous,
@@ -34,30 +39,55 @@ auto const by_100 =
     hpx::execution::par(hpx::execution::task)
         .with(hpx::execution::experimental::static_chunk_size(100));
 
-// Assigning, swapping and destroying builtin elements takes about a
-// nanosecond each.
+// Assigning an int writes 4 bytes (0.125 ns), swapping two reads and
+// writes 16 (0.5 ns), and reverse swaps two elements per call (0.5 ns).
 void test_builtin_elements()
 {
     std::vector<int> v(10000, 1);
     std::vector<int> w(10000, 2);
 
-    check_only_size([&] { hpx::fill(by_100, v.begin(), v.end(), 3).get(); },
-        task_size::medium);
-    check_only_size([&] { hpx::fill_n(by_100, v.begin(), 10000, 4).get(); },
-        task_size::medium);
+    // fill writes the bytes of a value memset stores, and stores other
+    // values element-wise in a nano iteration each, as copy copies the
+    // elements it can't copy with memmove; in a nano iteration per pack where
+    // the datapar kernel stores them (see datapar_fill_applies)
+#if defined(HPX_HAVE_DATAPAR)
+    std::size_t const fill_per_call =
+        hpx::parallel::detail::datapar_fill_applies<
+            hpx::execution::parallel_policy, std::vector<int>::iterator,
+            int>() ?
+        hpx::parallel::traits::vector_pack_size_v<
+            hpx::parallel::traits::vector_pack_type_t<int>> :
+        1;
+#else
+    std::size_t const fill_per_call = 1;
+#endif
+    task_size const fill_size =
+        fill_per_call > 1 ? task_size::small_ : task_size::medium;
+
+    check_only_size([&] { hpx::fill(by_100, v.begin(), v.end(), 0).get(); },
+        task_size::small_);
+    check_only_size([&] { hpx::fill_n(by_100, v.begin(), 10000, -1).get(); },
+        task_size::small_);
+    check_only_size(
+        [&] { hpx::fill(by_100, v.begin(), v.end(), 3).get(); }, fill_size);
+    check_only_size(
+        [&] { hpx::fill_n(by_100, v.begin(), 10000, 4).get(); }, fill_size);
+    // iota assigns an element and increments the value
+    check_only_size([&] { hpx::iota(by_100, v.begin(), v.end(), 5).get(); },
+        task_size::small_);
     check_only_size(
         [&] { hpx::swap_ranges(by_100, v.begin(), v.end(), w.begin()).get(); },
-        task_size::medium);
+        task_size::small_);
 
     // reverse swaps half of the elements
     std::vector<int> r(20000, 1);
     check_only_size([&] { hpx::reverse(by_100, r.begin(), r.end()).get(); },
-        task_size::medium);
+        task_size::small_);
 }
 
 // Trivially copyable elements are copied with memmove at 16 bytes in a
 // nanosecond (the default of hpx.task_size_chunk_size.copy_bytes_per_ns), so
-// a chunk of 100 ints takes 25 nano calls.
+// a chunk of 100 ints takes 25 ns.
 void test_copied_elements()
 {
     std::vector<int> v(10000, 1);
@@ -74,6 +104,41 @@ void test_copied_elements()
         task_size::small_);
 }
 
+// A value for iota that is not a builtin type, but adds a distance and
+// converts to int.
+struct counter
+{
+    using difference_type = std::ptrdiff_t;
+
+    int value = 0;
+
+    // a template, so that it matches any distance exactly and isn't
+    // ambiguous with the builtin + through the conversion to int
+    template <std::integral D>
+    friend counter operator+(counter c, D d)
+    {
+        return counter{c.value + static_cast<int>(d)};
+    }
+
+    counter& operator++()
+    {
+        ++value;
+        return *this;
+    }
+
+    counter operator++(int)
+    {
+        counter c = *this;
+        ++value;
+        return c;
+    }
+
+    operator int() const
+    {
+        return value;
+    }
+};
+
 // The size of copying or assigning other elements is not known.
 void test_other_elements()
 {
@@ -88,11 +153,18 @@ void test_other_elements()
         task_size::unknown);
     check_only_size([&] { hpx::fill(by_100, v.begin(), v.end(), "2").get(); },
         task_size::unknown);
+
+    // the value of iota is not builtin, though the elements are
+    std::vector<int> w(10000);
+    check_only_size(
+        [&] { hpx::iota(by_100, w.begin(), w.end(), counter{}).get(); },
+        task_size::unknown);
 }
 
 // The unsequenced policies let the compiler vectorize a loop body of a
 // nanosecond, which then handles HPX_LANE_SIZE bytes of elements in that
-// time.
+// time. An operation that has the run time of its bytes keeps it: assigning
+// an int takes 0.125 ns with any policy.
 void test_unsequenced()
 {
     auto const unseq_by_100 =
@@ -101,9 +173,15 @@ void test_unsequenced()
 
     std::vector<int> v(10000, 1);
     check_only_size(
+        [&] { hpx::fill(unseq_by_100, v.begin(), v.end(), 0).get(); },
+        task_size::small_);
+    // a value memset can't store: a nano iteration per vector register
+    check_only_size(
         [&] { hpx::fill(unseq_by_100, v.begin(), v.end(), 3).get(); },
-        HPX_LANE_SIZE / sizeof(int) > 1 ? task_size::small_ :
-                                          task_size::medium);
+        task_size::small_);
+    check_only_size(
+        [&] { hpx::iota(unseq_by_100, v.begin(), v.end(), 5).get(); },
+        task_size::small_);
 }
 
 #if defined(HPX_HAVE_DATAPAR)
@@ -119,6 +197,10 @@ void test_datapar()
         hpx::parallel::traits::vector_pack_size_v<pack_type>;
 
     std::vector<int> v(10000, 1);
+    check_only_size(
+        [&] { hpx::fill(simd_by_100, v.begin(), v.end(), 0).get(); },
+        task_size::small_);
+    // a value memset can't store: a nano iteration per pack
     check_only_size(
         [&] { hpx::fill(simd_by_100, v.begin(), v.end(), 3).get(); },
         lanes > 1 ? task_size::small_ : task_size::medium);

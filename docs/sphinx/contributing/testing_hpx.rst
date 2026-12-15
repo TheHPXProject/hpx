@@ -78,11 +78,13 @@ run that reports all measurements.
 Every CI run also keeps all of its results packed as references of its node
 (``perftests-reports/references/<node>.tar.gz`` in the Jenkins artifacts).
 
-The performance tests also run for the commits of the master branch, always
-on the same node (``configuration_slurm_history_node`` in
+The performance tests also run for the commits of the master branch that
+change more than the documentation (the files under ``docs/`` and the Markdown
+and reStructuredText files), always on the same node
+(``configuration_slurm_history_node`` in
 ``.jenkins/lsu-perftests/slurm-constraint-perftests.sh``, a node the build
-matrix doesn't use) and always reporting all measurements. Each of these runs is
-added to the performance history in
+matrix doesn't use) and always reporting all measurements. Each of these runs
+is added to the performance history in
 `hpx-performance <https://github.com/TheHPXProject/hpx-performance>`_
 (``.jenkins/lsu-perftests/upload_history.sh``): a directory
 ``<year>/<node>/<commit date>-<commit>-b<build>`` with all results, their
@@ -90,12 +92,20 @@ medians, the comparison with the references (without the plots, which
 ``perftests_plot.py`` can draw again from the results), and the commit (hash,
 dates, pull request), when the benchmarks ran, the Jenkins build and the
 configuration in ``metadata.json``. ``runs.tsv`` lists all runs, and
-``timeline.csv`` the medians of all measurements of all runs, which the
-README of the repository shows as a graph per benchmark over time (drawn by
+``timeline-csv/`` the medians of all measurements of all runs, a file
+``<year>-<month>.csv`` per month of the commit dates, which the README of the
+repository shows as a graph per benchmark over time (drawn by
 ``tools/perftests_ci/perftests_timeline.py`` with every new run).
-``tools/perftests_ci/perftests_history.py`` rebuilds ``timeline.csv`` from the
+``tools/perftests_ci/perftests_history.py`` rebuilds them from the
 run directories of a clone of the repository, optionally for one node, one
-benchmark or a range of dates.
+benchmark or a range of dates. ``arguments.csv`` lists the arguments the
+benchmarks ran with (threads, executions, and the values of their options),
+one row per benchmark and change, read by
+``tools/perftests_ci/perftests_arguments.py`` from the HPX tree at the commit
+of each run; the graphs show them as their titles and on the page of each
+benchmark. A
+`heatmap <https://thehpxproject.github.io/hpx-performance/>`_ shows all
+measurements over all commits on one page.
 
 Issue tracker
 =============
