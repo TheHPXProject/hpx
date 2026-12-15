@@ -4,13 +4,14 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// A thread created at once (register_thread, as for a continuation) without a
-// hint goes to a queue picked round-robin, but not to one that already holds
-// hpx.thread_queue.cached_threads_count threads while the creating worker's
-// queue holds fewer.
+// A normal priority thread created at once (register_thread, as for a
+// continuation) without a hint goes to a queue picked round-robin, but not to
+// one that already holds hpx.thread_queue.cached_threads_count threads while
+// the creating worker's queue holds fewer. A bound thread created the same way
+// keeps round-robin placement.
 //
 // Worker 0 is kept busy while short tasks on worker 1 each create such a
-// thread; the busy thread then counts the pending threads on its own queue.
+// thread; the busy thread then counts the pending threads on its own queues.
 
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
@@ -32,6 +33,9 @@
 // hpx.thread_queue.cached_threads_count, see main
 constexpr std::int64_t cached_threads = 64;
 constexpr std::int64_t num_tasks = 1000;
+// tasks creating a bound thread instead, staged after the num_tasks ones
+constexpr std::int64_t num_bound_tasks = 100;
+constexpr std::int64_t num_all_tasks = num_tasks + num_bound_tasks;
 
 constexpr std::chrono::seconds timeout(10);
 
@@ -41,7 +45,35 @@ struct shared_state
     std::atomic<std::int64_t> created{0};
     std::atomic<std::int64_t> ran{0};
     std::int64_t pending_on_busy = -1;
+    std::int64_t pending_bound_on_busy = -1;
 };
+
+// Stages task i on worker 1 (register_work, as for hpx::async). It creates one
+// thread at once without a hint, the way a finished task creates its
+// continuation, and then stages task i + 1. With one staged task at a time,
+// worker 1's queue stays short whatever the add-new batch settings.
+void stage(std::shared_ptr<shared_state> const& state, std::int64_t const i)
+{
+    hpx::threads::thread_init_data task(
+        hpx::threads::make_thread_function_nullary([state, i] {
+            hpx::threads::thread_init_data data(
+                hpx::threads::make_thread_function_nullary(
+                    [state] { ++state->ran; }),
+                "run_now_placement",
+                i < num_tasks ? hpx::threads::thread_priority::normal :
+                                hpx::threads::thread_priority::bound,
+                hpx::threads::thread_schedule_hint());
+            hpx::threads::register_thread(data);
+            ++state->created;
+            if (i + 1 != num_all_tasks)
+            {
+                stage(state, i + 1);
+            }
+        }),
+        "run_now_placement_task", hpx::threads::thread_priority::normal,
+        hpx::threads::thread_schedule_hint(1));
+    hpx::threads::register_work(task);
+}
 
 // Has to run on worker 1.
 void run_case_impl()
@@ -62,13 +94,18 @@ void run_case_impl()
         HPX_TEST_EQ(hpx::get_worker_thread_num(), std::size_t(0));
         state->busy_started = true;
         auto const deadline = std::chrono::steady_clock::now() + timeout;
-        while (state->created.load() != num_tasks &&
+        while (state->created.load() != num_all_tasks &&
             std::chrono::steady_clock::now() < deadline)
         {
         }
+        // a count taken before all threads exist would not test placement
+        HPX_TEST_EQ(state->created.load(), num_all_tasks);
         state->pending_on_busy =
             pool->get_thread_count(hpx::threads::thread_schedule_state::pending,
-                hpx::threads::thread_priority::default_, 0, false);
+                hpx::threads::thread_priority::normal, 0, false);
+        state->pending_bound_on_busy =
+            pool->get_thread_count(hpx::threads::thread_schedule_state::pending,
+                hpx::threads::thread_priority::bound, 0, false);
     });
 
     // the busy thread is running once it has set the flag; until then this
@@ -76,25 +113,9 @@ void run_case_impl()
     while (!state->busy_started.load())
         std::this_thread::yield();
 
-    // short tasks staged on worker 1 (register_work, as for hpx::async), each
-    // creating one thread at once without a hint, the way a finished task
-    // creates its continuation
-    for (std::int64_t i = 0; i != num_tasks; ++i)
-    {
-        hpx::threads::thread_init_data task(
-            hpx::threads::make_thread_function_nullary([state] {
-                hpx::threads::thread_init_data data(
-                    hpx::threads::make_thread_function_nullary(
-                        [state] { ++state->ran; }),
-                    "run_now_placement", hpx::threads::thread_priority::normal,
-                    hpx::threads::thread_schedule_hint());
-                hpx::threads::register_thread(data);
-                ++state->created;
-            }),
-            "run_now_placement_task", hpx::threads::thread_priority::normal,
-            hpx::threads::thread_schedule_hint(1));
-        hpx::threads::register_work(task);
-    }
+    // the bound threads come last, when worker 0's normal queue holds
+    // cached_threads_count threads
+    stage(state, 0);
 
     // worker 1 runs the tasks (and the threads they put on its queue) once
     // this thread waits
@@ -102,19 +123,25 @@ void run_case_impl()
 
     std::cout << "pending threads on the busy worker's queue: "
               << state->pending_on_busy << " (of " << num_tasks
-              << " created, cached_threads_count " << cached_threads << ")\n";
+              << " created, cached_threads_count " << cached_threads
+              << "), bound: " << state->pending_bound_on_busy << " (of "
+              << num_bound_tasks << " created)\n";
 
     // without the fix about half of them are on worker 0's queue
     HPX_TEST_LTE(std::int64_t(0), state->pending_on_busy);
     HPX_TEST_LTE(state->pending_on_busy, cached_threads);
 
+    // round-robin puts about half of the bound threads there
+    HPX_TEST_LTE(num_bound_tasks / 4, state->pending_bound_on_busy);
+    HPX_TEST_LTE(state->pending_bound_on_busy, num_bound_tasks);
+
     auto const deadline = std::chrono::steady_clock::now() + timeout;
-    while (state->ran.load() != num_tasks &&
+    while (state->ran.load() != num_all_tasks &&
         std::chrono::steady_clock::now() < deadline)
     {
         hpx::this_thread::yield();
     }
-    HPX_TEST_EQ(state->ran.load(), num_tasks);
+    HPX_TEST_EQ(state->ran.load(), num_all_tasks);
 }
 
 int hpx_main()
