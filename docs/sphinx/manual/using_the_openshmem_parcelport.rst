@@ -75,8 +75,9 @@ Make the ``pkg-config`` files of Open MPI visible and enable the parcelport:
 
 .. option:: HPX_OPENSHMEM_REQUIRE_UCX
 
-   Fail the configuration if the ``pkg-config`` files of OpenSHMEM don't list
-   the UCX libraries. Otherwise |cmake|_ only prints a warning. The default
+   Fail the configuration if OpenSHMEM was built without UCX, i.e. if neither
+   its ``pkg-config`` files nor the OpenSHMEM library and its components refer
+   to the UCX libraries. Otherwise |cmake|_ only prints a warning. The default
    value is ``OFF``.
 
 The OpenSHMEM location is stored in the |cmake|_ cache. To switch to another

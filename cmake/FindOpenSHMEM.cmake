@@ -40,10 +40,10 @@ macro(find_openshmem)
     )
   endif()
 
-  # Open MPI's oshmem moves data through its `osc/ucp` component, so a
-  # UCX-enabled Open MPI is required for the transport to work at all.  The UCX
-  # libraries only appear in pkg-config's `Libs.private` field; the
-  # pkg_check_modules call above exposes those through the generated
+  # Open MPI's oshmem moves data through its `spml/ucx` component, so a
+  # UCX-enabled Open MPI is required for the transport to work at all.  Static
+  # builds of Open MPI list the UCX libraries in pkg-config's `Libs.private`
+  # field; the pkg_check_modules call above exposes those through the generated
   # <prefix>_STATIC_* results, which are used here for inspection only.  The
   # link line derived from the static query is intentionally not used: it drags
   # in Open MPI's own private dependencies (libevent, hwloc, pmix) that would
@@ -60,7 +60,7 @@ macro(find_openshmem)
   set(OpenSHMEM_UCX_LIBRARIES "")
   set(OpenSHMEM_UCX_LIBRARY_DIRS "")
 
-  # An oshmem module built with `--with-ucx=...` records -lucp -luct -lucs -lucm
+  # A static oshmem built with `--with-ucx=...` records -lucp -luct -lucs -lucm
   # in `Libs.private`.  Match the library names rather than directory names so
   # that a UCX installed in a non-standard location still matches.
   set(_oshmem_ucx_libs "")
@@ -103,11 +103,49 @@ macro(find_openshmem)
              "${OpenSHMEM_UCX_LIBRARIES}"
     )
   else()
+    # Shared builds of Open MPI don't list UCX in their pkg-config files: either
+    # liboshmem itself is linked to libucp, or the `spml/ucx` component is a
+    # plugin in Open MPI's component directory (Open MPI 4, `--enable-mca-dso`).
+    # OpenSHMEM_UCX_LIBRARIES stays empty, the loader finds UCX.
+    foreach(_lib IN LISTS OSHMEM_LINK_LIBRARIES)
+      if(OpenSHMEM_UCX_FOUND
+         OR NOT _lib MATCHES "/liboshmem[^/]*$"
+         OR NOT EXISTS "${_lib}"
+      )
+        continue()
+      endif()
+
+      # the names of the libraries a shared library needs are plain strings in
+      # it
+      file(
+        STRINGS "${_lib}" _oshmem_needs_ucp
+        REGEX "libucp\\."
+        LIMIT_COUNT 1
+      )
+
+      # next to the library, or below openmpi/lib (the packages of Debian and
+      # Ubuntu)
+      get_filename_component(_dir "${_lib}" DIRECTORY)
+      file(
+        GLOB _oshmem_spml_ucx
+        "${_dir}/openmpi*/mca_spml_ucx${CMAKE_SHARED_MODULE_SUFFIX}"
+        "${_dir}/openmpi/lib/openmpi*/mca_spml_ucx${CMAKE_SHARED_MODULE_SUFFIX}"
+      )
+
+      if(_oshmem_needs_ucp OR _oshmem_spml_ucx)
+        set(OpenSHMEM_UCX_FOUND TRUE)
+        hpx_info("OpenSHMEM: ${_lib} uses UCX")
+      endif()
+    endforeach()
+  endif()
+
+  if(NOT OpenSHMEM_UCX_FOUND)
     set(_oshmem_ucx_hint
-        "OpenSHMEM was found, but UCX does not appear in the private "
-        "libraries of '${OpenSHMEM_PKG}.pc'.  Open MPI was most likely built "
-        "without '--with-ucx', in which case it has no 'osc/ucp' component "
-        "and Open SHMEM data movement will not work as expected."
+        "OpenSHMEM was found, but neither the private libraries of "
+        "'${OpenSHMEM_PKG}.pc' nor liboshmem and its components refer to UCX.  "
+        "Open MPI was most likely built without '--with-ucx', in which case "
+        "it has no 'spml/ucx' component and OpenSHMEM data movement will not "
+        "work as expected."
     )
 
     if(HPX_OPENSHMEM_REQUIRE_UCX)
