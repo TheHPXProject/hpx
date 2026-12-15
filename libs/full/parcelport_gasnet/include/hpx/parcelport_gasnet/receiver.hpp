@@ -43,18 +43,13 @@ namespace hpx::parcelset::policies::gasnet {
 
         constexpr void run() noexcept {}
 
-        // True if there are still partially received connections being
-        // processed (used by do_stop()). Called only from do_stop() (never
-        // from the progress thread), so a blocking lock is safe and avoids
-        // spurious "empty" results under contention.  A connection whose
-        // message is in-flight stays in either connections_ (re-queued
-        // between steps) or active_connections_ (its src is drained by an
-        // in-progress connection), so both must be checked.
         void set_poll_interval(std::uint32_t n) noexcept
         {
             poll_interval_ = n == 0 ? 1 : n;
         }
 
+        // True if there are still partially received connections being
+        // processed (used by do_stop()).
         bool has_pending() noexcept
         {
             // Lock-free on purpose: do_stop() polls this every millisecond
