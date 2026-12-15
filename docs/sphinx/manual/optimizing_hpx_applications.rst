@@ -2404,8 +2404,22 @@ system and application performance.
 
        ``locality#*/pool#*/total``
 
-       where the instance names are the same as for
-       ``/threads/count/stack-allocations``.
+       where:
+
+       ``locality#*`` is defining the :term:`locality` for which the number of
+       thread objects freed by all (or one) worker threads should be queried
+       for. The :term:`locality` id (given by the ``*``) is a (zero based)
+       number identifying the :term:`locality`.
+
+       ``pool#*`` is defining the pool for which the number of freed thread
+       objects should be queried for. ``total`` refers to all worker threads
+       of the pool.
+
+       ``worker-thread#*`` is defining the worker thread for which the number of
+       freed thread objects should be queried for. The worker thread number
+       (given by the ``*``) is a (zero based) number identifying the worker
+       thread. If no pool-name is specified the counter refers to the
+       'default' pool.
    * * Description
      * Returns the number of terminated |hpx|-thread objects with their own
        stack that the queues of the referenced worker thread(s) freed, together
