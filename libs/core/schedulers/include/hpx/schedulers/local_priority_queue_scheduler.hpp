@@ -802,16 +802,20 @@ namespace hpx::threads::policies {
         // not recycled. Use the creating worker's queue then, unless fuller.
         std::size_t avoid_full_queue(std::size_t const target) const noexcept
         {
+            // a queue is created when its worker starts
+            thread_queue_type const* target_queue = queues_[target].queue_;
+            if (target_queue == nullptr || !target_queue->holds_cache_size())
+            {
+                return target;
+            }
+
             std::size_t const self = calling_worker();
             if (self >= num_queues_ || self == target)
             {
                 return target;
             }
-
-            // a queue is created when its worker starts
-            thread_queue_type const* target_queue = queues_[target].queue_;
             thread_queue_type const* self_queue = queues_[self].queue_;
-            if (target_queue == nullptr || self_queue == nullptr)
+            if (self_queue == nullptr)
             {
                 return target;
             }

@@ -285,7 +285,7 @@ namespace hpx::threads::policies {
 #pragma warning(pop)
 #endif
 
-                ++thread_map_count_;
+                thread_map_count_added(++thread_map_count_);
 
                 // Decrement only after thread_map_count_ has been incremented
                 // (seq_cst)
@@ -499,10 +499,10 @@ namespace hpx::threads::policies {
                 }
                 terminated_items_count_.fetch_sub(
                     term_delta, std::memory_order_acq_rel);
-                [[maybe_unused]] std::int64_t remaining =
-                    thread_map_count_.fetch_sub(
-                        map_delta, std::memory_order_acq_rel);
+                std::int64_t const remaining = thread_map_count_.fetch_sub(
+                    map_delta, std::memory_order_acq_rel);
                 HPX_ASSERT(remaining - map_delta >= 0);
+                thread_map_count_changed(remaining, remaining - map_delta);
             }
             else
             {
@@ -541,10 +541,10 @@ namespace hpx::threads::policies {
                 }
                 terminated_items_count_.fetch_sub(
                     term_delta, std::memory_order_acq_rel);
-                [[maybe_unused]] std::int64_t remaining =
-                    thread_map_count_.fetch_sub(
-                        map_delta, std::memory_order_acq_rel);
+                std::int64_t const remaining = thread_map_count_.fetch_sub(
+                    map_delta, std::memory_order_acq_rel);
                 HPX_ASSERT(remaining - map_delta >= 0);
+                thread_map_count_changed(remaining, remaining - map_delta);
             }
             return terminated_items_count_.load(std::memory_order_acquire) == 0;
         }
@@ -602,10 +602,10 @@ namespace hpx::threads::policies {
             }
             terminated_items_count_.fetch_sub(
                 term_delta, std::memory_order_acq_rel);
-            [[maybe_unused]] std::int64_t remaining =
-                thread_map_count_.fetch_sub(
-                    map_delta, std::memory_order_acq_rel);
+            std::int64_t const remaining = thread_map_count_.fetch_sub(
+                map_delta, std::memory_order_acq_rel);
             HPX_ASSERT(remaining - map_delta >= 0);
+            thread_map_count_changed(remaining, remaining - map_delta);
         }
 
     public:
@@ -668,6 +668,9 @@ namespace hpx::threads::policies {
 #endif
         {
             new_tasks_count_.data_.store(0, std::memory_order_relaxed);
+            holds_cache_size_.data_.store(
+                parameters_.cached_threads_count_ == 0,
+                std::memory_order_relaxed);
             work_items_count_.data_.store(0, std::memory_order_relaxed);
             has_pending_.data_.store(false, std::memory_order_relaxed);
         }
@@ -904,7 +907,7 @@ namespace hpx::threads::policies {
                     HPX_THROWS_BAD_ALLOC_IF(ec, "thread_queue::create_thread");
                     return;
                 }
-                ++thread_map_count_;
+                thread_map_count_added(++thread_map_count_);
 
                 // this thread has to be in the map now
                 HPX_ASSERT(thread_map_.find(thrd.noref()) != thread_map_.end());
@@ -1256,6 +1259,33 @@ namespace hpx::threads::policies {
             return thread_map_count_.load(std::memory_order_relaxed);
         }
 
+        // Whether this queue holds cached_threads_count thread objects or
+        // more. It is stored (under the lock) only when the count crosses
+        // that size, so its cache line stays shared while workers read it.
+        bool holds_cache_size() const noexcept
+        {
+            return holds_cache_size_.data_.load(std::memory_order_relaxed);
+        }
+
+    private:
+        void thread_map_count_changed(
+            std::int64_t const before, std::int64_t const after) noexcept
+        {
+            auto const size =
+                static_cast<std::int64_t>(parameters_.cached_threads_count_);
+            if ((before < size) != (after < size))
+            {
+                holds_cache_size_.data_.store(
+                    after >= size, std::memory_order_relaxed);
+            }
+        }
+
+        void thread_map_count_added(std::int64_t const after) noexcept
+        {
+            thread_map_count_changed(after - 1, after);
+        }
+
+    public:
         ///////////////////////////////////////////////////////////////////////
         // Return the number of existing threads with the given state.
         std::int64_t get_thread_count(
@@ -1565,6 +1595,9 @@ namespace hpx::threads::policies {
 
         // count of new tasks to run
         util::cache_line_data<std::atomic<std::int64_t>> new_tasks_count_;
+
+        // see holds_cache_size
+        util::cache_line_data<std::atomic<bool>> holds_cache_size_;
 
         // count of active work items
         util::cache_line_data<std::atomic<std::uint64_t>> work_items_count_;
