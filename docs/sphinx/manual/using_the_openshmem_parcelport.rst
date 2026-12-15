@@ -22,8 +22,11 @@ one-sided puts into ring buffers allocated in the symmetric heap of the
 receiving PE.
 
 The parcelport supports the OpenSHMEM implementation of `Open MPI`_ (OSHMEM).
-It requests ``SHMEM_THREAD_MULTIPLE``; if the implementation provides less, all
-OpenSHMEM calls are made from a single I/O thread.
+It requests ``SHMEM_THREAD_MULTIPLE``; if the implementation provides only
+``SHMEM_THREAD_SERIALIZED``, one thread at a time calls OpenSHMEM: one of the
+worker threads, or a single I/O thread if
+``hpx.parcel.openshmem.worker_progress`` is ``0``. Lower thread levels are not
+supported.
 
 .. _`OpenSHMEM`: http://openshmem.org
 
@@ -66,12 +69,12 @@ Make the ``pkg-config`` files of Open MPI visible and enable the parcelport:
 .. option:: HPX_WITH_PARCELPORT_OPENSHMEM_MTU
 
    Default of ``hpx.parcel.openshmem.mtu`` (see below). The default value is
-   ``65536``.
+   ``0`` (selected automatically).
 
 .. option:: HPX_WITH_PARCELPORT_OPENSHMEM_SLOTS
 
-   Default of ``hpx.parcel.openshmem.slots`` (see below). The default value is
-   ``8``.
+   Default of ``hpx.parcel.openshmem.slots`` (see below), a power of two. The
+   default value is ``8``.
 
 .. option:: HPX_OPENSHMEM_REQUIRE_UCX
 
@@ -195,6 +198,8 @@ the network in the meantime. Applications with such tasks should run enough
 worker threads, or use I/O threads (``hpx.parcel.openshmem.worker_progress=0``),
 each of which needs a core of its own.
 
+.. _openshmem_pp_settings:
+
 Runtime settings
 ----------------
 
@@ -210,13 +215,17 @@ localities.
 
    Size of a page, the unit in which parcels are transferred. ``0`` selects it
    automatically: as large as 1 MiB, but smaller for large jobs, so that the
-   ring buffers stay within 128 MiB of the symmetric heap. The default value
-   is ``HPX_WITH_PARCELPORT_OPENSHMEM_MTU``.
+   ring buffers stay within 128 MiB of the symmetric heap. It is never smaller
+   than 64 KiB, though: with 8 slots, the ring buffers of jobs with more than
+   128 localities take more than 128 MiB (1 MiB for each locality). Any other
+   value must be a multiple of 64 and at least 4096. A message can have at most
+   1048576 pages. The default value is ``HPX_WITH_PARCELPORT_OPENSHMEM_MTU``.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.slots=<n>
 
-   Number of pages in flight between each pair of localities. The default value
-   is ``HPX_WITH_PARCELPORT_OPENSHMEM_SLOTS``.
+   Number of pages in flight between each pair of localities. The value must be
+   a power of two, ``0`` is the same as ``1``. The default value is
+   ``HPX_WITH_PARCELPORT_OPENSHMEM_SLOTS``.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.checksum=<0|1>
 
@@ -265,6 +274,12 @@ localities.
 
    Call OpenSHMEM's progress function on every ``n``-th pass only (``1``: every
    pass, ``0``: never). The default value is ``16``.
+
+.. option:: --hpx:ini=hpx.parcel.openshmem.remote_delivery=<0|1>
+
+   ``1``: the receiver reads a counter of the sending locality before it checks
+   for new pages, which makes sure that they are delivered. ``0`` (the default)
+   relies on the progress function instead, which is cheaper.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.stop_timeout=<seconds>
 

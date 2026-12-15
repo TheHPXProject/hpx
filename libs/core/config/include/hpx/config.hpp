@@ -160,10 +160,6 @@
 #   define HPX_PARCEL_SERIALIZATION_OVERHEAD 512
 #endif
 
-#if !defined(HPX_PARCEL_OPENSHMEM_MTU)
-#  define HPX_PARCEL_OPENSHMEM_MTU 65536
-#endif
-
 /// This defines the number of AGAS address translations kept in the local
 /// cache. This is just the initial size which may be adjusted depending on the
 /// load of the system (not implemented yet), etc. It must be a minimum of 3 for AGAS v3

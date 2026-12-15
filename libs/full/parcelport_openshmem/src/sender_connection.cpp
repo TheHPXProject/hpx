@@ -7,6 +7,7 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_OPENSHMEM)
+#include <hpx/modules/errors.hpp>
 #include <hpx/parcelport_openshmem/sender.hpp>
 #include <hpx/parcelport_openshmem/sender_connection.hpp>
 #include <hpx/parcelset/parcel_buffer.hpp>
@@ -15,6 +16,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <utility>
@@ -66,16 +68,32 @@ namespace hpx::parcelset::policies::openshmem {
         total_data_size_ = pos;
         available_payload_ = mailboxes.mtu() - detail::header_size;
 
-        num_chunks_ = static_cast<std::uint32_t>(
-            (total_data_size_ + available_payload_ - 1) / available_payload_);
-        if (num_chunks_ == 0)
+        chunk_idx_ = 0;
+
+        std::size_t const num_chunks =
+            (total_data_size_ + available_payload_ - 1) / available_payload_;
+        if (num_chunks > detail::max_message_chunks)
         {
-            num_chunks_ = 1;
+            // The receiver would reject the pages: send none, finish() hands
+            // the error to the handlers. Not all callers look at it, so print
+            // it as well.
+            std::fprintf(stderr,
+                "openshmem: PE %zu: dropping a message to dst %d, its %zu "
+                "bytes need more than %zu pages; raise "
+                "hpx.parcel.openshmem.mtu (%zu)\n",
+                mailboxes.my_pe(), dst_, total_data_size_,
+                detail::max_message_chunks, mailboxes.mtu());
+            num_chunks_ = 0;
+            error_ = error_code(
+                hpx::error::network_error, hpx::throwmode::lightweight);
+            return;
         }
 
-        message_id_ = mailboxes.next_message_id();
+        error_ = error_code();
+        num_chunks_ = (std::max) (static_cast<std::uint32_t>(num_chunks),
+            std::uint32_t(1));
 
-        chunk_idx_ = 0;
+        message_id_ = mailboxes.next_message_id();
     }
 
     // Stage one page: gather the stream bytes [offset, offset+chunk_size)
@@ -172,7 +190,7 @@ namespace hpx::parcelset::policies::openshmem {
     {
         // The handlers may reuse this connection right away (async_write),
         // so they are moved out before they are called.
-        error_code ec;
+        error_code const ec = error_;
         handler_type handler;
         std::swap(handler, handler_);
         handler(ec);

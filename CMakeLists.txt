@@ -1567,15 +1567,15 @@ if(HPX_WITH_NETWORKING)
   if(HPX_WITH_PARCELPORT_OPENSHMEM)
     hpx_add_config_define(HPX_HAVE_PARCELPORT_OPENSHMEM)
     hpx_option(
-      HPX_WITH_PARCELPORT_OPENSHMEM_MTU STRING
-      "Set the MTU for the OpenSHMEM parcelport (default: 65536)." 65536
+      HPX_WITH_PARCELPORT_OPENSHMEM_MTU
+      STRING
+      "Set the MTU for the OpenSHMEM parcelport (default: 0, selected automatically)."
+      0
       CATEGORY "Parcelport"
     )
-    if(HPX_WITH_PARCELPORT_OPENSHMEM_MTU)
-      hpx_add_config_define(
-        HPX_HAVE_PARCELPORT_OPENSHMEM_MTU ${HPX_WITH_PARCELPORT_OPENSHMEM_MTU}
-      )
-    endif()
+    hpx_add_config_define(
+      HPX_HAVE_PARCELPORT_OPENSHMEM_MTU ${HPX_WITH_PARCELPORT_OPENSHMEM_MTU}
+    )
 
     hpx_option(
       HPX_WITH_PARCELPORT_OPENSHMEM_SLOTS
@@ -1584,12 +1584,10 @@ if(HPX_WITH_NETWORKING)
       8
       CATEGORY "Parcelport"
     )
-    if(HPX_WITH_PARCELPORT_OPENSHMEM_SLOTS)
-      hpx_add_config_define(
-        HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS
-        ${HPX_WITH_PARCELPORT_OPENSHMEM_SLOTS}
-      )
-    endif()
+    hpx_add_config_define(
+      HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS
+      ${HPX_WITH_PARCELPORT_OPENSHMEM_SLOTS}
+    )
   endif()
 
   hpx_option(

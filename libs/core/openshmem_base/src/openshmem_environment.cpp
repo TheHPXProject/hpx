@@ -30,8 +30,10 @@ namespace hpx::util {
     bool openshmem_environment::check_openshmem_environment(
         runtime_configuration const& cfg)
     {
-        return hpx::util::get_entry_as<bool>(
-            cfg, "hpx.parcel.openshmem.enable", false);
+        // a local runtime doesn't use any parcelport
+        return cfg.mode_ != hpx::runtime_mode::local &&
+            hpx::util::get_entry_as<bool>(
+                cfg, "hpx.parcel.openshmem.enable", false);
     }
 
     void openshmem_environment::init(int*, char***, runtime_configuration& cfg)
@@ -57,6 +59,17 @@ namespace hpx::util {
         {
             enabled_ = false;
             throw std::runtime_error("Failed to initialize OpenSHMEM");
+        }
+
+        // The worker threads take turns in calling OpenSHMEM at least, which
+        // SHMEM_THREAD_FUNNELED and SHMEM_THREAD_SINGLE don't allow.
+        if (provided != SHMEM_THREAD_MULTIPLE &&
+            provided != SHMEM_THREAD_SERIALIZED)
+        {
+            enabled_ = false;
+            shmem_finalize();
+            throw std::runtime_error(
+                "OpenSHMEM does not support SHMEM_THREAD_SERIALIZED");
         }
 
         provided_thread_level_ = provided;

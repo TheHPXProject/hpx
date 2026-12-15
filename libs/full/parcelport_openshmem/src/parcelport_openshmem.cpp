@@ -13,6 +13,7 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/plugin.hpp>
+#include <hpx/modules/preprocessor.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/runtime_local.hpp>
@@ -46,6 +47,12 @@
 #include <type_traits>
 
 #include <shmem.h>
+
+// The defaults of hpx.parcel.openshmem.mtu and .slots, as strings.
+#define HPX_OPENSHMEM_DEFAULT_MTU                                              \
+    HPX_PP_STRINGIZE(HPX_PP_EXPAND(HPX_HAVE_PARCELPORT_OPENSHMEM_MTU))
+#define HPX_OPENSHMEM_DEFAULT_SLOTS                                            \
+    HPX_PP_STRINGIZE(HPX_PP_EXPAND(HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS))
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -107,6 +114,18 @@ namespace hpx::parcelset {
                         ini, "hpx.parcel.openshmem.mtu", 0);
                 if (configured != 0)
                 {
+                    // Very small pages hold hardly more than their header and
+                    // limit the size of a message (max_message_chunks pages);
+                    // the credit counters after the pages need the alignment.
+                    if (configured < mailbox_array::min_mtu ||
+                        configured % 64 != 0)
+                    {
+                        HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                            "hpx::parcelset::policies::openshmem::parcelport",
+                            "hpx.parcel.openshmem.mtu must be 0 or a multiple "
+                            "of 64 that is at least {} (is {})",
+                            mailbox_array::min_mtu, configured);
+                    }
                     return configured;
                 }
 
@@ -219,8 +238,9 @@ namespace hpx::parcelset {
             // values.
             static bool uniform_check(util::runtime_configuration const& ini)
             {
-                return hpx::util::get_entry_as<bool>(
-                    ini, "hpx.parcel.openshmem.uniform_check", false);
+                return util::openshmem_environment::enabled() &&
+                    hpx::util::get_entry_as<bool>(
+                        ini, "hpx.parcel.openshmem.uniform_check", false);
             }
 
         public:
@@ -234,11 +254,14 @@ namespace hpx::parcelset {
                     util::openshmem_environment::enabled() ? shmem_n_pes() : 1))
               , my_pe_(static_cast<std::size_t>(
                     util::openshmem_environment::enabled() ? shmem_my_pe() : 0))
-              , mtu_(mtu(ini, num_pes_, slots(ini)))
-              , slots_(slots(ini))
-              , stop_timeout_(stop_timeout(ini))
               // a parcelport that is compiled in but not selected for this
-              // run (another one is) has no OpenSHMEM runtime to carve from
+              // run (another one is) has no OpenSHMEM runtime to carve from,
+              // and its settings don't matter
+              , mtu_(util::openshmem_environment::enabled() ?
+                        mtu(ini, num_pes_, slots(ini)) :
+                        0)
+              , slots_(util::openshmem_environment::enabled() ? slots(ini) : 1)
+              , stop_timeout_(stop_timeout(ini))
               , mailboxes_(util::openshmem_environment::enabled() ?
                         mailbox_array(num_pes_, my_pe_, mtu_, slots_,
                             symmetric_memory_size(ini), checksum(ini),
@@ -815,9 +838,14 @@ struct hpx::traits::plugin_config_data<
         util::openshmem_environment::init(argc, argv, cfg.rtcfg_);
 
         // another parcelport (or this one being disabled) leaves the
-        // openshmem runtime uninitialised; do not query it then
-        if (!util::openshmem_environment::enabled())
+        // openshmem runtime uninitialised; do not query it then.
+        // A local runtime doesn't use OpenSHMEM either, even if an earlier
+        // runtime of this process has initialised it.
+        if (!util::openshmem_environment::enabled() ||
+            cfg.rtcfg_.mode_ == hpx::runtime_mode::local)
+        {
             return;
+        }
 
         // Zero-copy chunks travel in the same page stream as the serialized
         // data (see sender_connection::prepare()).
@@ -841,11 +869,14 @@ struct hpx::traits::plugin_config_data<
         // PEs).  The value below is only a default; do_run() clamps it to 1
         // when the OpenSHMEM runtime provides only SHMEM_THREAD_SERIALIZED.
         return "mtu = "
-               "${HPX_HAVE_PARCELPORT_OPENSHMEM_MTU:0}\n"
+               "${HPX_HAVE_PARCELPORT_OPENSHMEM_MTU:" HPX_OPENSHMEM_DEFAULT_MTU
+               "}\n"
                // In-flight chunks per (sender,receiver) pair; raises
                // symmetric tx/rx memory linearly, so keep it small for very
                // large runs and increase it for high-latency links.
-               "slots = ${HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS:8}\n"
+               "slots = "
+               "${HPX_HAVE_PARCELPORT_OPENSHMEM_"
+               "SLOTS:" HPX_OPENSHMEM_DEFAULT_SLOTS "}\n"
                // Expected symmetric data segment size (bytes; see
                // mailbox_array::default_symmetric_memory_size).
                "symmetric_memory_size = 268435456\n"

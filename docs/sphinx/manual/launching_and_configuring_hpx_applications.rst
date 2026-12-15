@@ -1767,6 +1767,28 @@ equivalent CMake variable is ``HPX_WITH_PARCELPORT_MPI`` and has to be set to
        memory directly (if ``hpx.parcel.mpi.device_memory`` allows it),
        whatever memory the sender sent the data from. The default is ``1``.
 
+The following settings relate to the OpenSHMEM parcelport. These settings take
+effect only if the compile time constant ``HPX_HAVE_PARCELPORT_OPENSHMEM`` is set
+(the equivalent CMake variable is ``HPX_WITH_PARCELPORT_OPENSHMEM`` and has to be
+set to ``ON``). See :ref:`openshmem_pp_settings` for their description.
+
+.. code-block:: ini
+
+   [hpx.parcel.openshmem]
+   enable = 0
+   mtu = ${HPX_HAVE_PARCELPORT_OPENSHMEM_MTU:<hpx_with_parcelport_openshmem_mtu>}
+   slots = ${HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS:<hpx_with_parcelport_openshmem_slots>}
+   symmetric_memory_size = 268435456
+   stop_timeout = 30
+   checksum = 1
+   uniform_check = 0
+   scan_window = 8
+   worker_progress = 1
+   sendimm = 1
+   remote_delivery = 0
+   progress_interval = 16
+   io_pool_size = 2
+
 The ``hpx.agas`` configuration section
 ......................................
 

@@ -137,6 +137,7 @@ namespace hpx::parcelset::policies::openshmem {
         std::size_t total_data_size_ = 0;
         std::size_t available_payload_ = 0;
         std::uint64_t message_id_ = 0;
+        error_code error_;    // the message can't be sent
 
         // True while this connection holds the single-flight reservation on
         // its destination (see sender::busy_dsts_).  Only manipulated by the

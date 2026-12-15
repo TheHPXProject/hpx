@@ -475,7 +475,7 @@ namespace hpx::parcelset::policies::openshmem {
                         *pp_, buffer_, static_cast<std::size_t>(-1));
                     // buffer_.chunks_ now holds entries for all chunks,
                     // including the non-zero-copy (index) ones
-                    optimized_ = true;
+                    optimized_ = !parcels_.empty();
                 }
                 catch (...)
                 {
@@ -484,6 +484,13 @@ namespace hpx::parcelset::policies::openshmem {
                     // bytes (into scratch buffers) so the stream stays in
                     // sync, and drop the message in finish_message().
                     parcels_.clear();
+                }
+
+                // Decoding reports most errors instead of throwing, it
+                // returns no parcels then. The chunks don't refer to valid
+                // memory in either case.
+                if (!optimized_)
+                {
                     dropped_ = true;
                     optimize = false;
                 }

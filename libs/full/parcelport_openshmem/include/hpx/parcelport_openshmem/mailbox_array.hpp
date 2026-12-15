@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <cstring>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <limits>
 #include <string>
 #include <utility>
 #endif
@@ -321,6 +322,9 @@ namespace hpx::parcelset::policies::openshmem {
         // (sender,receiver) pair before the sender must wait for consumed slots
         static constexpr std::size_t default_slots_per_dst = 8;
 
+        // Smallest page size that can be configured.
+        static constexpr std::size_t min_mtu = 4096;
+
         // Max number of source PEs probed per receive-scan pass. The scan
         // window slides over the arena (one source per call)
         static constexpr std::size_t default_probe_window = 8;
@@ -333,7 +337,9 @@ namespace hpx::parcelset::policies::openshmem {
         // (identical on every PE by construction): two O(npes*slots*mtu)
         // tx/rx arenas, two O(npes^2) credit matrices, plus one O(npes)
         // fingerprint row that the parcelport's startup uniformity check
-        // publishes into (see config_words()).  The fingerprint row lives in
+        // publishes into (see config_words()).  The row comes first: its
+        // position must not depend on slots and mtu, the check is there to
+        // find PEs that disagree about them.  The fingerprint row lives in
         // this allocation rather than a separate shmem_malloc() because that
         // call is collective and do_run() is not reached by every PE in
         // lockstep (rank 0 runs in runtime_mode::console, the others in
@@ -341,8 +347,15 @@ namespace hpx::parcelset::policies::openshmem {
         static constexpr std::size_t symmetric_bytes(
             std::size_t npes, std::size_t slots, std::size_t mtu) noexcept
         {
-            return 2 * npes * slots * mtu +
-                (2 * npes * npes + npes) * sizeof(std::uint32_t);
+            return config_bytes(npes) + 2 * npes * slots * mtu +
+                2 * npes * npes * sizeof(std::uint32_t);
+        }
+
+        // Size of the fingerprint row, rounded up to keep the pages after it
+        // aligned to cache lines.
+        static constexpr std::size_t config_bytes(std::size_t npes) noexcept
+        {
+            return (npes * sizeof(std::uint32_t) + 63) / 64 * 64;
         }
 
         mailbox_array() = default;
@@ -364,6 +377,18 @@ namespace hpx::parcelset::policies::openshmem {
             // The 32-bit counters wrap; 'counter % slots_per_dst_' stays
             // consecutive across the wrap only for a power of two.
             HPX_ASSERT(std::has_single_bit(slots_per_dst_));
+
+            // symmetric_bytes() must not overflow; half of the address space
+            // leaves ample room for the rows besides the pages
+            if (mtu_ > (std::numeric_limits<std::size_t>::max)() / 4 /
+                    num_pes_ / slots_per_dst_)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "openshmem::mailbox_array::mailbox_array",
+                    "hpx.parcel.openshmem.slots ({}) and "
+                    "hpx.parcel.openshmem.mtu ({}) are too large",
+                    slots_per_dst_, mtu_);
+            }
 
             std::size_t const pages = num_pes_ * slots_per_dst_ * mtu_;
 
@@ -429,7 +454,7 @@ namespace hpx::parcelset::policies::openshmem {
             {
                 std::fprintf(stderr,
                     "openshmem: warning: symmetric memory mapping is %zu "
-                    "bytes (2 * npes * slots * mtu + (2 * npes^2 + npes) * 4 "
+                    "bytes (about 2 * npes * slots * mtu + 8 * npes^2 "
                     "with "
                     "npes=%zu slots=%zu mtu=%zu), more than three quarters of "
                     "the "
@@ -454,16 +479,16 @@ namespace hpx::parcelset::policies::openshmem {
             }
 
             unsigned char* base = static_cast<unsigned char*>(heap_);
-            tx_beg_ = base;
-            tx_end_ = base + pages;
+            config_beg_ = reinterpret_cast<std::uint32_t*>(base);
+            config_end_ = config_beg_ + num_pes_;
+            tx_beg_ = base + config_bytes(num_pes_);
+            tx_end_ = tx_beg_ + pages;
             rx_beg_ = tx_end_;
             rx_end_ = rx_beg_ + pages;
             produced_beg_ = reinterpret_cast<std::uint32_t*>(rx_end_);
             produced_end_ = produced_beg_ + num_pes_ * num_pes_;
             consumed_beg_ = produced_end_;
             consumed_end_ = consumed_beg_ + num_pes_ * num_pes_;
-            config_beg_ = reinterpret_cast<std::uint32_t*>(consumed_end_);
-            config_end_ = config_beg_ + num_pes_;
 
             // Publish the zeroed state to all PEs before any peer drives
             // progress against us.
@@ -552,6 +577,7 @@ namespace hpx::parcelset::policies::openshmem {
                 delete[] produced_locals_;
                 delete[] consumed_locals_;
                 delete[] published_locals_;
+                delete[] scan_rotate_;
                 heap_ = other.heap_;
                 tx_beg_ = other.tx_beg_;
                 tx_end_ = other.tx_end_;
