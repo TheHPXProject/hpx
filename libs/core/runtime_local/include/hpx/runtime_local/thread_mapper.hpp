@@ -19,7 +19,6 @@
 #include <map>
 #include <string>
 #include <thread>
-#include <vector>
 #endif
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -155,14 +154,15 @@ namespace hpx::util {
     private:
         using mutex_type = hpx::spinlock;
 
-        using thread_map_type = std::vector<detail::os_thread_data>;
-        using label_map_type = std::map<std::string, std::size_t>;
+        using thread_map_type = std::map<std::uint32_t, detail::os_thread_data>;
+        using label_map_type = std::map<std::string, std::uint32_t>;
 
         // main lock
         mutable mutex_type mtx_ = mutex_type("thread_mapper");
 
         // mapping from thread IDs to thread indices
         thread_map_type thread_map_;
+        std::uint32_t next_index_ = 0;
 
         // mapping between HPX thread labels and thread indices
         label_map_type label_map_;
