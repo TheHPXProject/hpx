@@ -229,12 +229,13 @@ unless ``hpx.parcel.gasnet.uniform_check`` is ``0``.
    Size of a page, the unit in which parcels are transferred. The default value
    ``0`` selects it automatically: as large as 1 MiB, but smaller for large jobs,
    so that the receive and send rings stay within about 256 MiB of the
-   registered segment.
+   registered segment. Other values must be a multiple of 64 and at least 4096.
+   A parcel that needs more than 1048576 pages can't be sent.
 
 .. option:: --hpx:ini=hpx.parcel.gasnet.slots=<n>
 
-   Number of pages in flight between each pair of localities. The default value
-   is ``8``.
+   Number of pages in flight between each pair of localities. The value must be
+   a power of two, ``0`` is the same as ``1``. The default value is ``8``.
 
 .. option:: --hpx:ini=hpx.parcel.gasnet.checksum=<0|1>
 

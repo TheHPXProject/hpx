@@ -359,10 +359,12 @@ def build_cmd(options, args):
     for arg in args:
         cmd += [arg]
 
-    # A single locality started with oshrun needs the settings as well, it uses
-    # the parcelport with hpx.loopback_network=1.
+    # A single locality started with oshrun or as a GASNet job needs the settings
+    # as well, it uses the parcelport with hpx.loopback_network=1.
     if options.localities > 1 or \
-            (options.parcelport == 'openshmem' and options.runwrapper == 'oshrun'):
+            (options.parcelport == 'openshmem' and options.runwrapper == 'oshrun') or \
+            (options.parcelport == 'gasnet' and
+                options.runwrapper in ('gasnet', 'gasnet-smp')):
         # Selecting the parcelport for hpx via hpx ini configuration
         # gasnet: parcels injected from the io thread do not wake an idle HPX
         # worker thread, which adds ~80 ms per message hop and makes round-trip
