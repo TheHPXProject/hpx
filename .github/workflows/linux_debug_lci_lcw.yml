@@ -58,6 +58,7 @@ jobs:
           -DHPX_WITH_LCI_BOOTSTRAP_MPI=On \
           -DLCI_NETWORK_BACKENDS=ofi \
           -DLCI_USE_TCMALLOC=Off \
+          -DLCI_OPTIMIZE_FOR_NATIVE=Off \
           -DHPX_WITH_PARCELPORT_LCW=On \
           -DHPX_WITH_FETCH_LCW=On \
           -DLCW_TRY_ENABLE_BACKEND_GEX=Off
