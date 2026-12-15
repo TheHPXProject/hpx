@@ -414,7 +414,11 @@ namespace hpx::parcelset::policies::openshmem {
                     default:
                         break;
                     }
-                    symmetric_memory_size_ = static_cast<std::size_t>(v);
+                    // ignore infinity and what doesn't fit (2^64 and more)
+                    if (v < 18446744073709551616.0)
+                    {
+                        symmetric_memory_size_ = static_cast<std::size_t>(v);
+                    }
                 }
             }
             if (symmetric_memory_size_ > 0 && bytes > symmetric_memory_size_)

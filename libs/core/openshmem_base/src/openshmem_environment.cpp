@@ -52,11 +52,17 @@ namespace hpx::util {
         // Guard the mutated statics the same way finalize() does, so a
         // re-entrant or concurrent init() cannot race the backend state.
         scoped_lock l(mtx_);
-        if (enabled_)
+
+        // called twice for each runtime, the first call has selected this
+        // parcelport already (see below)
+        if (enabled_ && cfg.has_entry("hpx.parcel.openshmem.rank"))
+        {
             return;
+        }
 
-        has_called_init_ = false;
-
+        // An earlier runtime of this process may have used OpenSHMEM: whether
+        // this one does depends on its own configuration. OpenSHMEM itself
+        // stays initialized until the process ends.
         enabled_ = check_openshmem_environment(cfg);
         if (!enabled_)
         {
@@ -64,39 +70,45 @@ namespace hpx::util {
             return;
         }
 
-        int provided = 0;
-        int ret = shmem_init_thread(SHMEM_THREAD_MULTIPLE, &provided);
-        if (ret != 0)
+        if (!has_called_init_)
         {
-            enabled_ = false;
-            throw std::runtime_error("Failed to initialize OpenSHMEM");
+            int provided = 0;
+            int ret = shmem_init_thread(SHMEM_THREAD_MULTIPLE, &provided);
+            if (ret != 0)
+            {
+                enabled_ = false;
+                throw std::runtime_error("Failed to initialize OpenSHMEM");
+            }
+
+            // The worker threads take turns in calling OpenSHMEM at least, which
+            // SHMEM_THREAD_FUNNELED and SHMEM_THREAD_SINGLE don't allow.
+            if (provided != SHMEM_THREAD_MULTIPLE &&
+                provided != SHMEM_THREAD_SERIALIZED)
+            {
+                enabled_ = false;
+                shmem_finalize();
+                throw std::runtime_error(
+                    "OpenSHMEM does not support SHMEM_THREAD_SERIALIZED");
+            }
+
+            provided_thread_level_ = provided;
+
+            if (provided != SHMEM_THREAD_MULTIPLE)
+            {
+                std::cerr << "Warning: OpenSHMEM did not provide "
+                             "SHMEM_THREAD_MULTIPLE. "
+                          << "Provided level: " << provided << std::endl;
+            }
+
+            has_called_init_ = true;
         }
 
-        // The worker threads take turns in calling OpenSHMEM at least, which
-        // SHMEM_THREAD_FUNNELED and SHMEM_THREAD_SINGLE don't allow.
-        if (provided != SHMEM_THREAD_MULTIPLE &&
-            provided != SHMEM_THREAD_SERIALIZED)
+        if (provided_thread_level_ != SHMEM_THREAD_MULTIPLE)
         {
-            enabled_ = false;
-            shmem_finalize();
-            throw std::runtime_error(
-                "OpenSHMEM does not support SHMEM_THREAD_SERIALIZED");
-        }
-
-        provided_thread_level_ = provided;
-
-        if (provided != SHMEM_THREAD_MULTIPLE)
-        {
-            std::cerr << "Warning: OpenSHMEM did not provide "
-                         "SHMEM_THREAD_MULTIPLE. "
-                      << "Provided level: " << provided << std::endl;
-
             // Without SHMEM_THREAD_MULTIPLE all shmem_* calls must come from
             // a single thread, so the openshmem io pool collapses to one.
             cfg.add_entry("hpx.parcel.openshmem.io_pool_size", "1");
         }
-
-        has_called_init_ = true;
 
         cfg.set_num_localities(static_cast<std::uint32_t>(shmem_n_pes()));
 
@@ -129,7 +141,7 @@ namespace hpx::util {
             return;
         }
 
-        if (enabled_ && has_called_init_)
+        if (has_called_init_)
         {
             has_called_init_ = false;
             shmem_finalize();

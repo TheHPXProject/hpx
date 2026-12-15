@@ -405,11 +405,12 @@ namespace hpx::parcelset {
 
             void do_stop()
             {
-                // Wait for the io_service drivers to empty all queued work,
-                // then stop them.  This thread must NOT touch shmem_* while
-                // the drivers may still be running (they exit only once
-                // 'stopped_' is set below), so it waits passively instead of
-                // driving progress itself.  The wait deliberately uses no HPX
+                // Wait until all queued work is done. With worker_progress=1
+                // this thread drives the progress as well, as nothing else may
+                // be left to do so. Otherwise the io_service drivers do, and it
+                // only waits: they run until 'stopped_' is set below, and
+                // shmem_* may not allow calls from another thread at the same
+                // time.  The wait deliberately uses no HPX
                 // thread suspension: nothing wakes a suspended thread, and
                 // the loop must not depend on the scheduler.
                 //
