@@ -8,6 +8,7 @@
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
 #include <hpx/assert.hpp>
+#include <hpx/modules/async_local.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/synchronization.hpp>
@@ -131,8 +132,23 @@ namespace hpx::parcelset::detail {
             abandoned = call->next_;
             call->next_ = nullptr;
 
-            call->complete_abandoned(e);
-            call->release_call_reference();
+            auto complete = [call, e]() {
+                call->complete_abandoned(e);
+                call->release_call_reference();
+            };
+
+            // Completing a call may run continuations inline, which may wait
+            // for another one of these calls: none of them may hold up the
+            // others, or the caller.
+            try
+            {
+                hpx::post(complete);
+            }
+            catch (...)
+            {
+                // no thread could be created
+                complete();
+            }
         }
     }
 }    // namespace hpx::parcelset::detail

@@ -74,9 +74,10 @@ namespace hpx::parcelset::detail {
     };
 
     // Complete all calls waiting for a reply from the given locality with
-    // hpx::error::locality_was_disconnected. The locality has to be recorded
-    // as disconnected before: a call tracked after this returned then fails
-    // when its parcel is sent.
+    // hpx::error::locality_was_disconnected. Each call is completed by a thread
+    // of its own, possibly after this function returned. The locality has to be
+    // recorded as disconnected before: a call tracked after this returned then
+    // fails when its parcel is sent.
     HPX_CXX_EXPORT HPX_EXPORT void abandon_outstanding_calls(
         std::uint32_t locality_id);
 

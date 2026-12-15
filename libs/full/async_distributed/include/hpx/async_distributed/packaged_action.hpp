@@ -189,35 +189,58 @@ namespace hpx::lcos {
             [[maybe_unused]] naming::address const& addr = naming::address())
         {
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-            return addr ? naming::get_locality_id_from_gid(addr.locality_) :
-                          naming::get_locality_id_from_id(id);
+            if (addr)
+            {
+                return naming::get_locality_id_from_gid(addr.locality_);
+            }
+
+            // The id of an object that can be migrated names the locality the
+            // object was created on, it may be on another one by now. Don't
+            // track the call (as if it was local): the removal of the former
+            // must not complete it.
+            if (naming::detail::is_migratable(id.get_gid()))
+            {
+                return agas::get_locality_id();
+            }
+            return naming::get_locality_id_from_id(id);
 #else
             return 0;
 #endif
         }
 
-        // Let the removal of the destination complete this call if no result
-        // arrives. This has to happen before the parcel is sent. If sending it
-        // throws, the exception reports the failure instead.
-        [[nodiscard]] auto track_call(
-            [[maybe_unused]] std::uint32_t const destination) const
+        // Invoke f, which sends the parcel of the call owning the given shared
+        // state. Let the removal of the destination complete the call if no
+        // result arrives.
+        template <typename SharedState, typename F>
+        static void invoke_tracked([[maybe_unused]] SharedState& shared_state,
+            [[maybe_unused]] std::uint32_t const destination, F&& f)
         {
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
             if (destination != agas::get_locality_id())
             {
-                this->shared_state_->track(destination);
+                // this has to happen before the parcel is sent
+                shared_state.track(destination);
             }
-            return hpx::experimental::scope_fail(
-                [shared_state = this->shared_state_]() noexcept {
-                    [[maybe_unused]] bool const claimed =
-                        shared_state->claim_completion();
-                });
+
+            try
+            {
+                HPX_FORWARD(F, f)();
+            }
+            catch (...)
+            {
+                // the caller stores the exception in the shared state, unless
+                // the call was completed already
+                if (shared_state.claim_completion())
+                {
+                    throw;
+                }
+            }
 #else
-            return 0;
+            HPX_FORWARD(F, f)();
 #endif
         }
 
-        // As track_call, once the deferred task sends the parcel.
+        // As invoke_tracked, once the deferred task sends the parcel.
         template <typename F>
         void set_tracked_task(
             [[maybe_unused]] std::uint32_t const destination, F&& f)
@@ -227,23 +250,7 @@ namespace hpx::lcos {
             this->shared_state_->set_task(
                 [data = this->shared_state_.get(), destination,
                     f = HPX_FORWARD(F, f)]() mutable {
-                    if (destination != agas::get_locality_id())
-                    {
-                        data->track(destination);
-                    }
-                    try
-                    {
-                        f();
-                    }
-                    catch (...)
-                    {
-                        // the caller stores the exception, unless the call was
-                        // completed already
-                        if (data->claim_completion())
-                        {
-                            throw;
-                        }
-                    }
+                    invoke_tracked(*data, destination, f);
                 });
 #else
             this->shared_state_->set_task(HPX_FORWARD(F, f));
@@ -272,13 +279,14 @@ namespace hpx::lcos {
 
             this->shared_state_->mark_as_started();
 
-            [[maybe_unused]] auto const untrack =
-                track_call(get_destination(id, addr));
-            hpx::post_p_cb<action_type>(
-                actions::typed_continuation<Result, remote_result_type>(
-                    HPX_MOVE(cont_id), HPX_MOVE(resolved_addr)),
-                HPX_MOVE(addr), id, policy, HPX_MOVE(f),
-                HPX_FORWARD(Ts, vs)...);
+            std::uint32_t const destination = get_destination(id, addr);
+            invoke_tracked(*this->shared_state_, destination, [&]() {
+                hpx::post_p_cb<action_type>(
+                    actions::typed_continuation<Result, remote_result_type>(
+                        HPX_MOVE(cont_id), HPX_MOVE(resolved_addr)),
+                    HPX_MOVE(addr), id, policy, HPX_MOVE(f),
+                    HPX_FORWARD(Ts, vs)...);
+            });
         }
 
         template <typename... Ts>
@@ -302,12 +310,13 @@ namespace hpx::lcos {
 
             this->shared_state_->mark_as_started();
 
-            [[maybe_unused]] auto const untrack =
-                track_call(get_destination(id));
-            hpx::post_p_cb<action_type>(
-                actions::typed_continuation<Result, remote_result_type>(
-                    HPX_MOVE(cont_id), HPX_MOVE(resolved_addr)),
-                id, policy, HPX_MOVE(f), HPX_FORWARD(Ts, vs)...);
+            std::uint32_t const destination = get_destination(id);
+            invoke_tracked(*this->shared_state_, destination, [&]() {
+                hpx::post_p_cb<action_type>(
+                    actions::typed_continuation<Result, remote_result_type>(
+                        HPX_MOVE(cont_id), HPX_MOVE(resolved_addr)),
+                    id, policy, HPX_MOVE(f), HPX_FORWARD(Ts, vs)...);
+            });
         }
 
         template <typename Callback, typename... Ts>
@@ -334,23 +343,24 @@ namespace hpx::lcos {
 
             this->shared_state_->mark_as_started();
 
-            [[maybe_unused]] auto const untrack =
-                track_call(get_destination(id, addr));
-            if (addr)
-            {
-                hpx::post_p_cb<action_type>(
-                    actions::typed_continuation<Result, remote_result_type>(
-                        HPX_MOVE(cont_id), HPX_MOVE(resolved_addr)),
-                    HPX_MOVE(addr), id, policy, HPX_MOVE(f),
-                    HPX_FORWARD(Ts, vs)...);
-            }
-            else
-            {
-                hpx::post_p_cb<action_type>(
-                    actions::typed_continuation<Result, remote_result_type>(
-                        HPX_MOVE(cont_id), HPX_MOVE(resolved_addr)),
-                    id, policy, HPX_MOVE(f), HPX_FORWARD(Ts, vs)...);
-            }
+            std::uint32_t const destination = get_destination(id, addr);
+            invoke_tracked(*this->shared_state_, destination, [&]() {
+                if (addr)
+                {
+                    hpx::post_p_cb<action_type>(
+                        actions::typed_continuation<Result, remote_result_type>(
+                            HPX_MOVE(cont_id), HPX_MOVE(resolved_addr)),
+                        HPX_MOVE(addr), id, policy, HPX_MOVE(f),
+                        HPX_FORWARD(Ts, vs)...);
+                }
+                else
+                {
+                    hpx::post_p_cb<action_type>(
+                        actions::typed_continuation<Result, remote_result_type>(
+                            HPX_MOVE(cont_id), HPX_MOVE(resolved_addr)),
+                        id, policy, HPX_MOVE(f), HPX_FORWARD(Ts, vs)...);
+                }
+            });
         }
 
         template <typename Callback, typename... Ts>
@@ -377,12 +387,13 @@ namespace hpx::lcos {
 
             this->shared_state_->mark_as_started();
 
-            [[maybe_unused]] auto const untrack =
-                track_call(get_destination(id));
-            hpx::post_p_cb<action_type>(
-                actions::typed_continuation<Result, remote_result_type>(
-                    HPX_MOVE(cont_id), HPX_MOVE(resolved_addr)),
-                id, policy, HPX_MOVE(f), HPX_FORWARD(Ts, vs)...);
+            std::uint32_t const destination = get_destination(id);
+            invoke_tracked(*this->shared_state_, destination, [&]() {
+                hpx::post_p_cb<action_type>(
+                    actions::typed_continuation<Result, remote_result_type>(
+                        HPX_MOVE(cont_id), HPX_MOVE(resolved_addr)),
+                    id, policy, HPX_MOVE(f), HPX_FORWARD(Ts, vs)...);
+            });
         }
 
     public:
