@@ -943,6 +943,114 @@ void test_set_value_retries_after_constructor_throws()
     HPX_TEST_EQ(f.get().id, 2);
 }
 
+// A setter that finds another setter constructing the value has to wait for
+// it: if that constructor throws, the shared state is empty again and the
+// waiting setter has to store its value instead of reporting
+// promise_already_satisfied.
+struct throw_after_handshake
+{
+    int id;
+
+    explicit throw_after_handshake(int id)
+      : id(id)
+    {
+    }
+
+    throw_after_handshake(throw_after_handshake&& other)
+      : id(other.id)
+    {
+        other.id = 0;
+        if (id == 1)
+        {
+            first_constructing.store(true, std::memory_order_release);
+            while (!second_started.load(std::memory_order_acquire))
+            {
+                std::this_thread::yield();
+            }
+
+            // give the second setter time to reach the claim while this
+            // setter still holds the shared state in 'constructing'
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            throw std::runtime_error("first setter fails");
+        }
+    }
+
+    throw_after_handshake(throw_after_handshake const&) = delete;
+    throw_after_handshake& operator=(throw_after_handshake const&) = delete;
+    throw_after_handshake& operator=(throw_after_handshake&&) = delete;
+
+    static std::atomic<bool> first_constructing;
+    static std::atomic<bool> second_started;
+};
+
+std::atomic<bool> throw_after_handshake::first_constructing{false};
+std::atomic<bool> throw_after_handshake::second_started{false};
+
+void test_set_value_waits_for_throwing_constructor()
+{
+    throw_after_handshake::first_constructing.store(
+        false, std::memory_order_relaxed);
+    throw_after_handshake::second_started.store(
+        false, std::memory_order_relaxed);
+
+    hpx::promise<throw_after_handshake> p;
+    hpx::future<throw_after_handshake> f = p.get_future();
+
+    std::atomic<bool> first_threw{false};
+    std::atomic<bool> second_stored{false};
+    std::atomic<int> unexpected{0};
+
+    std::thread first([&] {
+        try
+        {
+            p.set_value(throw_after_handshake(1));
+            unexpected.fetch_add(1, std::memory_order_relaxed);
+        }
+        catch (std::runtime_error const&)
+        {
+            first_threw.store(true, std::memory_order_relaxed);
+        }
+        catch (...)
+        {
+            unexpected.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+
+    while (!throw_after_handshake::first_constructing.load(
+        std::memory_order_acquire))
+    {
+        std::this_thread::yield();
+    }
+
+    std::thread second([&] {
+        throw_after_handshake::second_started.store(
+            true, std::memory_order_release);
+        try
+        {
+            p.set_value(throw_after_handshake(2));
+            second_stored.store(true, std::memory_order_relaxed);
+        }
+        catch (...)
+        {
+            unexpected.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+
+    first.join();
+    second.join();
+
+    HPX_TEST(first_threw.load());
+    HPX_TEST(second_stored.load());
+    HPX_TEST_EQ(unexpected.load(), 0);
+
+    // don't block on a shared state that was never set
+    HPX_TEST(f.is_ready());
+    if (f.is_ready())
+    {
+        HPX_TEST_EQ(f.get().id, 2);
+    }
+}
+
 // The constructor run by set_value may attach a continuation to the shared
 // state that is being set. This must not deadlock on the shared state's lock.
 struct then_in_move
@@ -1030,6 +1138,7 @@ int hpx_main(variables_map&)
         test_assign_to_void();
         test_concurrent_set_value_does_not_overlap_construction();
         test_set_value_retries_after_constructor_throws();
+        test_set_value_waits_for_throwing_constructor();
         test_set_value_constructor_attaches_continuation();
     }
 
