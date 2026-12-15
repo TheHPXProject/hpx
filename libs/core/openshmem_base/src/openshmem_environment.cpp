@@ -31,9 +31,20 @@ namespace hpx::util {
         runtime_configuration const& cfg)
     {
         // a local runtime doesn't use any parcelport
-        return cfg.mode_ != hpx::runtime_mode::local &&
-            hpx::util::get_entry_as<bool>(
-                cfg, "hpx.parcel.openshmem.enable", false);
+        if (cfg.mode_ == hpx::runtime_mode::local ||
+            !hpx::util::get_entry_as<bool>(
+                cfg, "hpx.parcel.openshmem.enable", false))
+        {
+            return false;
+        }
+
+        // OpenSHMEM is used only if no other parcelport bootstraps the job
+        // (hpx.parcel.bootstrap unset or openshmem): otherwise every process of
+        // a run with another parcelport would start an OpenSHMEM job of its
+        // own, which also initializes MPI. The default configuration enables
+        // all parcelports, so that setting alone doesn't tell.
+        std::string const bootstrap = cfg.get_entry("hpx.parcel.bootstrap", "");
+        return bootstrap.empty() || bootstrap == "openshmem";
     }
 
     void openshmem_environment::init(int*, char***, runtime_configuration& cfg)

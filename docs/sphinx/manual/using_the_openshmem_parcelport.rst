@@ -92,13 +92,14 @@ Run |hpx| applications with the OpenSHMEM parcelport
 ====================================================
 
 An |hpx| application built with the OpenSHMEM parcelport is started with
-``oshrun``, one PE per locality. Unlike the other parcelports, the OpenSHMEM
-parcelport is disabled by default even when |hpx| is built with it. Enable it,
-make it the parcelport that carries the parcels and bootstraps the localities,
-and switch off the other parcelports of the build: the MPI, LCI and LCW
-parcelports would initialize MPI a second time inside the OpenSHMEM job, and the
-GASNet parcelport would start its own runtime. The ``key!=value`` form is
-accepted also for parcelports that are not part of the build:
+``oshrun``, one PE per locality. The OpenSHMEM parcelport is used only if it
+bootstraps the localities (``hpx.parcel.bootstrap=openshmem``), otherwise |hpx|
+doesn't start OpenSHMEM even when it is built with the parcelport. Select it for
+that, make it the parcelport that carries the parcels, and switch off the other
+parcelports of the build: the MPI, LCI and LCW parcelports would initialize MPI a
+second time inside the OpenSHMEM job, and the GASNet parcelport would start its
+own runtime. The ``key!=value`` form is accepted also for parcelports that are
+not part of the build:
 
 .. code-block:: shell-session
 
@@ -211,7 +212,8 @@ localities.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.enable=<0|1>
 
-   Use the OpenSHMEM parcelport. The default value is ``0``.
+   Allow using the OpenSHMEM parcelport. It also has to bootstrap the localities
+   (``hpx.parcel.bootstrap=openshmem``). The default value is ``1``.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.mtu=<bytes>
 
