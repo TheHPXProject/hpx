@@ -259,9 +259,15 @@ int main(int argc, char* argv[])
     }
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
-    // a cap a tenth as long gives runs less than half as long
-    HPX_TEST_MSG(
-        short_cap_mean_us > 0.0 && short_cap_mean_us < long_cap_mean_us / 2.0,
+    // a cap a tenth as long gives runs less than half as long, where the
+    // runs under the long cap were long enough to show it: under load, as on
+    // a CI runner, work arrives early and ends most runs long before the long
+    // cap (one mean of 18.7 us under the cap of 100 us against 10.0 us under
+    // the cap of 10 us), and then the short cap's runs only have to be shorter
+    double const limit_us = long_cap_mean_us >= 4.0 * short_cap_us ?
+        long_cap_mean_us / 2.0 :
+        long_cap_mean_us;
+    HPX_TEST_MSG(short_cap_mean_us > 0.0 && short_cap_mean_us < limit_us,
         ("mean run " + std::to_string(short_cap_mean_us) + " us under " +
             std::to_string(short_cap_us) + " us, " +
             std::to_string(long_cap_mean_us) + " us under " +

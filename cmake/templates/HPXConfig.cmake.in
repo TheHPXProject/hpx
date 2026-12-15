@@ -118,12 +118,18 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_GASNET)
 endif()
 
 # Eve can be installed by HPX or externally installed. In the first case we use
-# exported targets, in the second we find Eve again using find_package.
+# exported targets, in the second we find Eve again using find_package (also
+# where HPX_WITH_FETCH_EVE was set but a parent project defined eve::eve, which
+# HPX then took instead of fetching EVE: the code using HPX doesn't fetch it).
 if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
-  if(HPX_WITH_FETCH_EVE)
+  if(HPX_WITH_EVE_TARGET_EXPORTED)
     include("${CMAKE_CURRENT_LIST_DIR}/HPXEveTarget.cmake")
   else()
-    set(Eve_ROOT "@Eve_ROOT@")
+    # (an Eve_ROOT of the code using HPX comes first)
+    if(NOT Eve_ROOT)
+      set(Eve_ROOT "@Eve_ROOT@")
+    endif()
+    set(HPX_WITH_FETCH_EVE OFF)
     include(HPX_SetupEve)
   endif()
 endif()
