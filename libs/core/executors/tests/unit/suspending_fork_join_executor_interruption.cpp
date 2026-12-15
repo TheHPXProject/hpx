@@ -23,6 +23,11 @@ namespace {
     {
         using hpx::execution::experimental::suspending_fork_join_executor;
 
+        if (hpx::get_num_worker_threads() < 2)
+        {
+            return;
+        }
+
         suspending_fork_join_executor exec(
             hpx::threads::thread_priority::normal,
             hpx::threads::thread_stacksize::small_,
@@ -115,53 +120,105 @@ namespace {
         std::vector<int> const shape(hpx::get_num_worker_threads());
         for (int round = 0; round != 12; ++round)
         {
-            std::atomic<bool> entered{false};
+            std::atomic<bool> worker_entered{false};
+            std::atomic<bool> caller_share_completed{false};
             std::atomic<bool> release{false};
             std::atomic<std::size_t> completed{0};
+            std::size_t completed_when_caller_left = 0;
+            bool interrupted = false;
+            bool caller_suspended = false;
             std::exception_ptr unexpected;
 
             hpx::thread caller([&] {
+                hpx::thread::id const self = hpx::this_thread::get_id();
                 try
                 {
                     hpx::parallel::execution::bulk_sync_execute(
                         exec,
                         [&](int) {
-                            entered.store(true, std::memory_order_release);
-                            while (!release.load(std::memory_order_acquire))
+                            if (hpx::this_thread::get_id() != self)
                             {
+                                worker_entered.store(
+                                    true, std::memory_order_release);
+                                while (!release.load(std::memory_order_acquire))
+                                {
+                                }
+                            }
+                            else
+                            {
+                                while (!worker_entered.load(
+                                           std::memory_order_acquire) &&
+                                    !release.load(std::memory_order_acquire))
+                                {
+                                    hpx::this_thread::yield();
+                                }
                             }
                             completed.fetch_add(1, std::memory_order_relaxed);
+                            if (hpx::this_thread::get_id() == self)
+                            {
+                                caller_share_completed.store(
+                                    true, std::memory_order_release);
+                            }
                         },
                         shape);
                 }
                 catch (hpx::thread_interrupted const&)
                 {
-                    // The interruption may surface after all worker shares
-                    // complete. The completed count is checked below.
-                    return;
+                    interrupted = true;
                 }
                 catch (...)
                 {
                     unexpected = std::current_exception();
                 }
+                completed_when_caller_left =
+                    completed.load(std::memory_order_acquire);
             });
             hpx::thread::id const caller_id = caller.get_id();
+            hpx::thread::native_handle_type const caller_handle =
+                caller.native_handle();
 
             std::thread controller([&] {
-                while (!entered.load(std::memory_order_acquire))
+                for (int attempts = 0; attempts != 2000 &&
+                    (!worker_entered.load(std::memory_order_acquire) ||
+                        !caller_share_completed.load(
+                            std::memory_order_acquire));
+                    ++attempts)
                 {
-                    std::this_thread::yield();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 }
-                hpx::thread::interrupt(caller_id);
+                if (worker_entered.load(std::memory_order_acquire) &&
+                    caller_share_completed.load(std::memory_order_acquire))
+                {
+                    for (int attempts = 0;
+                        attempts != 2000 && !caller_suspended; ++attempts)
+                    {
+                        caller_suspended =
+                            hpx::threads::get_thread_state(caller_handle)
+                                .state() ==
+                            hpx::threads::thread_schedule_state::suspended;
+                        if (!caller_suspended)
+                        {
+                            std::this_thread::sleep_for(
+                                std::chrono::milliseconds(1));
+                        }
+                    }
+                }
+                if (caller_suspended)
+                {
+                    hpx::thread::interrupt(caller_id);
+                }
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
                 release.store(true, std::memory_order_release);
             });
 
             caller.join();
             controller.join();
+            HPX_TEST(worker_entered.load(std::memory_order_acquire));
+            HPX_TEST(caller_share_completed.load(std::memory_order_acquire));
+            HPX_TEST(caller_suspended);
             HPX_TEST(!unexpected);
-            HPX_TEST_EQ(
-                completed.load(std::memory_order_acquire), shape.size());
+            HPX_TEST(interrupted);
+            HPX_TEST_EQ(completed_when_caller_left, shape.size());
         }
     }
 }    // namespace
