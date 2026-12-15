@@ -590,17 +590,12 @@ namespace hpx::parcelset {
 
     void parcelhandler::remove_handler(locality const& dest)
     {
-        // Release the handlers after unlocking: destroying one waits for its
-        // flush timer callbacks, which send parcels.
-        std::vector<std::shared_ptr<policies::message_handler>> removed;
-
         std::scoped_lock<mutex_type> l(handlers_mtx_);
         auto const end = handlers_.end();
         for (auto it = handlers_.begin(); it != end; /**/)
         {
             if (it->first.first == dest)
             {
-                removed.push_back(HPX_MOVE(it->second));
                 it = handlers_.erase(it);
             }
             else
@@ -623,13 +618,24 @@ namespace hpx::parcelset {
                 naming::get_locality_id_from_gid(gid));
         }
 
+        std::exception_ptr first_exception;
         for (auto const& endpoint : endpoints | std::views::values)
         {
             for (auto const& pport : pports_ | std::views::values)
             {
                 if (std::string(pport->type()) == endpoint.type())
                 {
-                    pport->remove_from_connection_cache(endpoint);
+                    try
+                    {
+                        pport->remove_from_connection_cache(endpoint);
+                    }
+                    catch (...)
+                    {
+                        if (!first_exception)
+                        {
+                            first_exception = std::current_exception();
+                        }
+                    }
                 }
             }
         }
@@ -661,6 +667,10 @@ namespace hpx::parcelset {
         }
 
         agas::remove_resolved_locality(gid);
+        if (first_exception)
+        {
+            std::rethrow_exception(first_exception);
+        }
     }
 
     bool parcelhandler::locality_was_disconnected(std::uint32_t const id) const
@@ -713,10 +723,6 @@ namespace hpx::parcelset {
                             did_some_work;
                     }
                 }
-
-                // a handler removed meanwhile is released here, before the
-                // lock is taken again
-                handlers.clear();
             }
         }
 
@@ -752,16 +758,31 @@ namespace hpx::parcelset {
     void parcelhandler::stop(bool const blocking)
     {
         // now stop all parcel ports
+        std::exception_ptr first_exception;
         for (pports_type::value_type const& pp : pports_)
         {
             if (pp.first > 0)
             {
-                pp.second->stop(blocking);
+                try
+                {
+                    pp.second->stop(blocking);
+                }
+                catch (...)
+                {
+                    if (!first_exception)
+                    {
+                        first_exception = std::current_exception();
+                    }
+                }
             }
         }
 
         // release all message handlers
         handlers_.clear();
+        if (first_exception)
+        {
+            std::rethrow_exception(first_exception);
+        }
     }
 
     bool parcelhandler::get_raw_remote_localities(

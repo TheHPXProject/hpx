@@ -386,6 +386,7 @@ namespace hpx::components::server {
         bool stop_called_;
         bool stop_done_;
         bool terminated_;
+        std::size_t termination_generation_;
         std::thread::id main_thread_id_;
         std::atomic<bool> shutdown_all_invoked_;
 

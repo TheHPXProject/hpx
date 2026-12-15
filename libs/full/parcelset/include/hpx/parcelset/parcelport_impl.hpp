@@ -341,12 +341,47 @@ namespace hpx::parcelset {
             if (blocking)
             {
                 connection_cache_.shutdown();
-                connection_handler().do_stop();
-                io_service_pool_.wait();
+                std::exception_ptr stop_error;
+                try
+                {
+                    connection_handler().do_stop();
+                }
+                catch (...)
+                {
+                    stop_error = std::current_exception();
+                }
+
+                if (!stop_error)
+                {
+                    try
+                    {
+                        io_service_pool_.wait();
+                    }
+                    catch (...)
+                    {
+                        stop_error = std::current_exception();
+                    }
+                }
+
                 io_service_pool_.stop();
                 io_service_pool_.join();
-                connection_cache_.clear();
+                try
+                {
+                    connection_cache_.clear();
+                }
+                catch (...)
+                {
+                    if (!stop_error)
+                    {
+                        stop_error = std::current_exception();
+                    }
+                }
+
                 io_service_pool_.clear();
+                if (stop_error)
+                {
+                    std::rethrow_exception(stop_error);
+                }
             }
             else
             {
@@ -924,7 +959,21 @@ namespace hpx::parcelset {
             }
 
             // Get a connection or reserve space for a new connection.
-            if (!connection_cache_.get_or_reserve(l, sender_connection))
+            bool reserved = false;
+            try
+            {
+                reserved =
+                    connection_cache_.get_or_reserve(l, sender_connection);
+            }
+            catch (std::system_error const& e)
+            {
+                HPX_THROWS_IF(ec, hpx::error::network_error,
+                    "parcelport_impl::get_connection",
+                    "failed to evict a cached connection: {}", e.what());
+                return sender_connection;
+            }
+
+            if (!reserved)
             {
                 // If no slot is available it's not a problem as the parcel
                 // will be sent out whenever the next connection is returned

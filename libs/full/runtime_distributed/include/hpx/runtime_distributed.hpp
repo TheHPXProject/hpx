@@ -128,9 +128,10 @@ namespace hpx {
         ///                   all internal work to be completed.
         /// \param cond       Condition used to update all thread when done
         /// \param mtx        Mutex used by this function to sync all threads
+        /// \param stop_error Receives any error while stopping services
 
-        void stop_helper(
-            bool blocking, std::condition_variable& cond, std::mutex& mtx);
+        void stop_helper(bool blocking, std::condition_variable& cond,
+            std::mutex& mtx, std::exception_ptr& stop_error);
 
     private:
         void stop_parcel_handler(bool blocking);
@@ -427,6 +428,7 @@ namespace hpx {
 
         int (*pre_main_)(runtime_mode);
         void (*post_main_)();
+        bool constructor_can_consume_error_ = true;
     };
 }    // namespace hpx
 

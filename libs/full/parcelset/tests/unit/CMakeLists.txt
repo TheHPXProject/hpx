@@ -11,6 +11,7 @@ if(NOT HPX_WITH_NETWORKING)
 endif()
 
 set(tests
+    connection_cache
     device_conduit
     fast_path_fallback
     optimistic_archive

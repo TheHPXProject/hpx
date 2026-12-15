@@ -30,6 +30,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
 #include <deque>
+#include <exception>
 #include <list>
 #include <map>
 #include <memory>
@@ -95,6 +96,36 @@ namespace hpx::util {
         }
 
     private:
+        template <typename T>
+        static auto close_evicted_connection(T& c, int)
+            -> decltype(c->shutdown(), void())
+        {
+            c->shutdown();
+        }
+        template <typename T>
+        static void close_evicted_connection(T&, ...)
+        {
+        }
+
+        static void close_evicted_connections(
+            value_type& connections, std::exception_ptr& first_exception)
+        {
+            for (auto& c : connections)
+            {
+                try
+                {
+                    close_evicted_connection(c, 0);
+                }
+                catch (...)
+                {
+                    if (!first_exception)
+                    {
+                        first_exception = std::current_exception();
+                    }
+                }
+            }
+        }
+
         static value_type& cached_connections(cache_value_type& entry)
         {
             return hpx::get<0>(entry);
@@ -442,6 +473,7 @@ namespace hpx::util {
         void clear()
         {
             std::unique_lock<mutex_type> lock(mtx_);
+            cache_type old_cache;
 
             // Verify that no connections are currently checked out. Clearing
             // the cache while connections are outstanding is a caller error
@@ -460,8 +492,8 @@ namespace hpx::util {
                 }
             }
 
+            old_cache.swap(cache_);
             key_tracker_.clear();
-            cache_.clear();
             connections_ = 0;
 
             insertions_ = 0;
@@ -472,6 +504,18 @@ namespace hpx::util {
             reservation_failures_ = 0;
 
             check_invariants();
+            lock.unlock();
+
+            std::exception_ptr first_exception;
+            for (auto& entry : old_cache)
+            {
+                close_evicted_connections(
+                    cached_connections(entry.second), first_exception);
+            }
+            if (first_exception)
+            {
+                std::rethrow_exception(first_exception);
+            }
         }
 
         /// Destroys all connections for the given locality in the cache, reset
@@ -502,6 +546,7 @@ namespace hpx::util {
         bool try_clear(key_type const& l)
         {
             std::unique_lock<mutex_type> lock(mtx_);
+            value_type connections;
 
             // Check if this key already exists in the cache.
             typename cache_type::iterator it = cache_.find(l);
@@ -514,6 +559,8 @@ namespace hpx::util {
                 {
                     return false;
                 }
+
+                connections.swap(cached_connections(it->second));
 
                 // Remove from LRU meta data.
                 key_tracker_.erase(lru_reference(it->second));
@@ -528,6 +575,15 @@ namespace hpx::util {
             }
 
             check_invariants();
+            lock.unlock();
+
+            std::exception_ptr first_exception;
+            close_evicted_connections(connections, first_exception);
+            if (first_exception)
+            {
+                std::rethrow_exception(first_exception);
+            }
+
             return true;
         }
 
@@ -738,13 +794,17 @@ namespace hpx::util {
                 }
 
                 // Remove the oldest connection.
-                cached_connections(ct->second).pop_front();
+                auto& conns = cached_connections(ct->second);
+                connection_type evicted = HPX_MOVE(conns.front());
+                conns.pop_front();
 
                 // Adjust the overall and per-locality connection count.
                 decrement_connection_count(ct->second);
 
                 // Statistics
                 ++evictions_;
+
+                close_evicted_connection(evicted, 0);
             }
 
             return true;

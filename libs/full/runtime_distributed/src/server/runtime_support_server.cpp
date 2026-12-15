@@ -132,6 +132,7 @@ namespace hpx::components::server {
       : stop_called_(false)
       , stop_done_(false)
       , terminated_(false)
+      , termination_generation_(0)
       , main_thread_id_(std::this_thread::get_id())
       , shutdown_all_invoked_(false)
 #if defined(HPX_HAVE_NETWORKING)
@@ -798,10 +799,17 @@ namespace hpx::components::server {
     void runtime_support::run()
     {
         std::unique_lock<std::mutex> l(mtx_);
+        if (termination_generation_ != 0)
+        {
+            stop_condition_.wait(l, [this] { return terminated_; });
+        }
+
         stop_called_ = false;
         stop_done_ = false;
+        ++termination_generation_;
         terminated_ = false;
         shutdown_all_invoked_.store(false);
+        stop_condition_.notify_all();
     }
 
     void runtime_support::wait()
@@ -1081,7 +1089,12 @@ namespace hpx::components::server {
             if (std::this_thread::get_id() != main_thread_id_)
             {
                 // wait for termination
-                stop_condition_.wait(l);    //-V1089
+                std::size_t const termination_generation =
+                    termination_generation_;
+                stop_condition_.wait(l, [this, termination_generation] {
+                    return terminated_ ||
+                        termination_generation_ != termination_generation;
+                });    //-V1089
             }
         }
     }
