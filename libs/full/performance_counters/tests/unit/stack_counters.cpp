@@ -9,13 +9,15 @@
 // /threads/count/stack-cache-overflows the terminated ones they free because
 // the cache for their stack size was full (hpx.thread_queue.
 // cached_threads_count). Both are available for the locality, a pool and a
-// worker thread, and support resetting.
+// worker thread, and support resetting. --scheduler picks one of the
+// schedulers that count them.
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
 #include <hpx/hpx_init.hpp>
 #include <hpx/include/performance_counters.hpp>
 #include <hpx/latch.hpp>
+#include <hpx/modules/program_options.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/thread.hpp>
@@ -24,6 +26,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+
+// set from --scheduler in main
+hpx::resource::scheduling_policy scheduler =
+    hpx::resource::scheduling_policy::local_priority_tuned_fifo;
 
 #if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
 // more threads than the cache can hold, see main for the configuration
@@ -63,8 +69,7 @@ int hpx_main()
     HPX_TEST_EQ(
         static_cast<int>(
             hpx::resource::get_partitioner().which_scheduler("default")),
-        static_cast<int>(
-            hpx::resource::scheduling_policy::local_priority_tuned_fifo));
+        static_cast<int>(scheduler));
 
 #if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
     std::int64_t const allocations = query("total", "stack-allocations");
@@ -124,8 +129,15 @@ int hpx_main()
 
 int main(int argc, char* argv[])
 {
+    hpx::program_options::options_description desc(
+        "Usage: " HPX_APPLICATION_STRING " [options]");
+    desc.add_options()("scheduler",
+        hpx::program_options::value<std::string>()->default_value("tuned"),
+        "tuned | local | workrequesting");
+
     // one worker, so that all tasks share a queue, and a small cache
     hpx::init_params init_args;
+    init_args.desc_cmdline = desc;
     init_args.cfg = {"hpx.os_threads!=1",
         "hpx.thread_queue.init_threads_count!=10",
         "hpx.thread_queue.cached_threads_count!=4"};
@@ -133,9 +145,24 @@ int main(int argc, char* argv[])
     // pick the scheduler here rather than with --hpx:queuing, which may be
     // given on the command line as well (HPX_WITH_TESTS_COMMAND_LINE)
     init_args.rp_callback = [](hpx::resource::partitioner& rp,
-                                hpx::program_options::variables_map const&) {
-        rp.create_thread_pool("default",
-            hpx::resource::scheduling_policy::local_priority_tuned_fifo);
+                                hpx::program_options::variables_map const& vm) {
+        std::string const name = vm["scheduler"].as<std::string>();
+        if (name == "local")
+        {
+            scheduler = hpx::resource::scheduling_policy::local;
+        }
+#if defined(HPX_HAVE_WORK_REQUESTING_SCHEDULERS)
+        else if (name == "workrequesting")
+        {
+            scheduler =
+                hpx::resource::scheduling_policy::local_workrequesting_fifo;
+        }
+#endif
+        else
+        {
+            HPX_TEST_EQ(name, std::string("tuned"));
+        }
+        rp.create_thread_pool("default", scheduler);
     };
 
     HPX_TEST_EQ(hpx::init(argc, argv, init_args), 0);
