@@ -4,11 +4,14 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/io_service.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading_base.hpp>
 
 #include <asio/io_context.hpp>
+#include <asio/post.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -18,8 +21,25 @@
 #include <ratio>
 #include <semaphore>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 #include <vector>
+
+namespace hpx::util::detail {
+    struct io_service_pool_test_access
+    {
+        static bool is_waiting(hpx::util::io_service_pool const& pool)
+        {
+            return pool.pool_->is_waiting();
+        }
+
+        static bool is_waiting_for_active_workers(
+            hpx::util::io_service_pool const& pool)
+        {
+            return pool.pool_->is_waiting_for_active_workers();
+        }
+    };
+}    // namespace hpx::util::detail
 
 namespace ex = hpx::execution::experimental;
 
@@ -435,6 +455,146 @@ namespace {
         pool.stop();
         pool.join();
     }
+
+    void test_wait_with_caller_owned_worker()
+    {
+        hpx::util::io_service_pool pool(1);
+        std::binary_semaphore handler_started(0);
+        std::binary_semaphore finish_handler(0);
+
+        ::asio::post(pool.get_io_service(), [&] {
+            handler_started.release();
+            finish_handler.acquire();
+        });
+
+        std::thread worker([&] { pool.thread_run(0); });
+        handler_started.acquire();
+
+        std::atomic<bool> wait_returned{false};
+        std::thread waiter([&] {
+            pool.wait();
+            wait_returned.store(true);
+        });
+
+        auto const deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (
+            !hpx::util::detail::io_service_pool_test_access::is_waiting(pool) &&
+            std::chrono::steady_clock::now() < deadline)
+        {
+            std::this_thread::yield();
+        }
+        HPX_TEST(
+            hpx::util::detail::io_service_pool_test_access::is_waiting(pool));
+        HPX_TEST(!wait_returned.load());
+
+        finish_handler.release();
+        waiter.join();
+        HPX_TEST(wait_returned.load());
+
+        pool.stop();
+        worker.join();
+    }
+
+    template <typename ShutdownOperation>
+    void test_shutdown_waits_for_start_callback(
+        ShutdownOperation shutdown_operation)
+    {
+        hpx::threads::policies::callback_notifier notifier;
+        std::atomic<std::size_t> start_callbacks{0};
+        std::binary_semaphore callback_started(0);
+        std::binary_semaphore finish_callback(0);
+        notifier.add_on_start_thread_callback(
+            [&](std::size_t, std::size_t, char const*, char const*) {
+                if (start_callbacks.fetch_add(1) == 0)
+                {
+                    callback_started.release();
+                    finish_callback.acquire();
+                    throw std::runtime_error("startup callback failed");
+                }
+            });
+
+        hpx::util::io_service_pool pool(1, notifier);
+        std::thread worker([&] {
+            try
+            {
+                pool.thread_run(0);
+            }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
+            catch (std::runtime_error const&)
+            {
+            }
+        });
+        callback_started.acquire();
+        pool.stop();
+
+        std::binary_semaphore operation_started(0);
+        std::atomic<bool> operation_finished{false};
+        std::atomic<bool> restarted{false};
+        std::thread shutdown([&] {
+            operation_started.release();
+            restarted.store(shutdown_operation(pool));
+            operation_finished.store(true, std::memory_order_release);
+        });
+        operation_started.acquire();
+
+        auto const deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!hpx::util::detail::io_service_pool_test_access::
+                   is_waiting_for_active_workers(pool) &&
+            !operation_finished.load(std::memory_order_acquire) &&
+            std::chrono::steady_clock::now() < deadline)
+        {
+            std::this_thread::yield();
+        }
+        HPX_TEST(hpx::util::detail::io_service_pool_test_access::
+                is_waiting_for_active_workers(pool));
+        HPX_TEST(!operation_finished.load(std::memory_order_acquire));
+
+        finish_callback.release();
+        shutdown.join();
+        worker.join();
+
+        if (restarted.load())
+        {
+            pool.stop();
+            pool.join();
+        }
+    }
+
+    void test_shutdown_waits_for_caller_owned_worker_startup()
+    {
+        test_shutdown_waits_for_start_callback(
+            [](hpx::util::io_service_pool& pool) {
+                pool.join();
+                return false;
+            });
+        test_shutdown_waits_for_start_callback(
+            [](hpx::util::io_service_pool& pool) {
+                pool.clear();
+                return false;
+            });
+        test_shutdown_waits_for_start_callback(
+            [](hpx::util::io_service_pool& pool) { return pool.run(false); });
+        test_shutdown_waits_for_start_callback(
+            [](hpx::util::io_service_pool& pool) {
+                return pool.run(std::size_t{1}, false);
+            });
+    }
+
+    void test_wait_before_run_preserves_work_guard()
+    {
+        hpx::util::io_service_pool pool(1);
+        pool.wait();
+
+        std::binary_semaphore work_completed(0);
+        HPX_TEST(pool.run(false));
+        ::asio::post(pool.get_io_service(), [&] { work_completed.release(); });
+        work_completed.acquire();
+
+        pool.stop();
+        pool.join();
+    }
 }    // namespace
 
 int main()
@@ -449,6 +609,9 @@ int main()
     test_stop_during_start();
     test_stop_after_start();
     test_concurrent_stop();
+    test_wait_with_caller_owned_worker();
+    test_shutdown_waits_for_caller_owned_worker_startup();
+    test_wait_before_run_preserves_work_guard();
 
     return hpx::util::report_errors();
 }
