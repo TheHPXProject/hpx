@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <map>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace policies = hpx::threads::policies;
@@ -78,13 +79,16 @@ void test_local_scheduler()
 // NUMA domains as the PUs at the start of the affinity data.
 void test_priority_scheduler()
 {
-    auto const& pool = hpx::resource::get_thread_pool("priority_pool");
+    // the name as an object of its own: a reference returned for a
+    // temporary argument looks dangling to gcc (-Wdangling-reference)
+    std::string const pool_name = "priority_pool";
+    auto const& pool = hpx::resource::get_thread_pool(pool_name);
     auto const* sched =
         dynamic_cast<priority_scheduler const*>(pool.get_scheduler());
     HPX_TEST(sched != nullptr);
 
     auto const pool_mask =
-        hpx::resource::get_partitioner().get_pool_pus_mask("priority_pool");
+        hpx::resource::get_partitioner().get_pool_pus_mask(pool_name);
 
     auto const& topo = hpx::threads::create_topology();
     std::map<std::size_t, std::size_t> expected;
