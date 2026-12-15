@@ -14,13 +14,7 @@
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
-#include <array>
 #include <atomic>
-#endif
-#if defined(__x86_64__)
-#include <immintrin.h>
-#endif
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <bit>
 #endif
 #include <cstddef>
@@ -39,282 +33,6 @@
 namespace hpx::parcelset::policies::openshmem {
 
     // TX/RX page-arena + per-pair 64-bit credit-word protocol
-    //
-    namespace detail {
-
-        // Wire header of a chunk, shared by sender_connection (writer) and
-        // receiver_connection (reader). Each page carries the full header.
-        struct message_header
-        {
-            std::uint64_t size;
-            std::uint64_t data_size;
-            std::uint32_t num_chunks;
-            std::uint32_t chunk_index;
-            std::uint32_t total_size_low;
-            std::uint32_t total_size_high;
-            std::uint64_t message_id;
-            std::uint32_t checksum;
-        };
-
-        static_assert(sizeof(message_header) % 8 == 0,
-            "message_header must be 8-byte aligned");
-
-        constexpr std::size_t header_size = sizeof(message_header);
-
-        // Bounds a corrupt num_chunks field so downstream chunk-vector
-        // resizes stay sane during validation.
-        constexpr std::size_t max_message_chunks = 1u << 20;
-
-        // CRC-32C (Castagnoli, reflected polynomial 0x82F63B78) page checksum.
-        // The checksum covers every transferred byte on both sender and
-        // receiver, so on a hub rank it was the dominant per-byte cost.  The
-        // x86 CRC32 instruction computes exactly this polynomial at several
-        // GB/s; a slicing-by-8 table version gives identical values on CPUs
-        // without it (and is used by the hardware path for the tail).
-        constexpr std::array<std::array<std::uint32_t, 256>, 8>
-        make_crc32c_tables()
-        {
-            std::array<std::array<std::uint32_t, 256>, 8> t{};
-            for (std::size_t i = 0; i < 256; ++i)
-            {
-                std::uint32_t c = static_cast<std::uint32_t>(i);
-                for (int k = 0; k < 8; ++k)
-                {
-                    c = (c & 1u) ? (0x82F63B78u ^ (c >> 1)) : (c >> 1);
-                }
-                t[0][i] = c;
-            }
-            for (std::size_t k = 1; k < 8; ++k)
-            {
-                for (std::size_t i = 0; i < 256; ++i)
-                {
-                    std::uint32_t const prev = t[k - 1][i];
-                    t[k][i] = (prev >> 8) ^ t[0][prev & 0xFFu];
-                }
-            }
-            return t;
-        }
-
-        // One 8-byte step of CRC-32C (the same update the x86 CRC32
-        // instruction performs), table version.
-        inline std::uint32_t crc32c_word_sw(
-            std::uint32_t crc, std::uint64_t w) noexcept
-        {
-            static constexpr auto t = make_crc32c_tables();
-            std::uint32_t lo = static_cast<std::uint32_t>(w) ^ crc;
-            std::uint32_t hi = static_cast<std::uint32_t>(w >> 32);
-            return t[7][lo & 0xFFu] ^ t[6][(lo >> 8) & 0xFFu] ^
-                t[5][(lo >> 16) & 0xFFu] ^ t[4][lo >> 24] ^ t[3][hi & 0xFFu] ^
-                t[2][(hi >> 8) & 0xFFu] ^ t[1][(hi >> 16) & 0xFFu] ^
-                t[0][hi >> 24];
-        }
-
-        constexpr std::uint32_t rotl32(std::uint32_t v, int r) noexcept
-        {
-            return (v << r) | (v >> (32 - r));
-        }
-
-        // Page checksum.  Three independent CRC-32C streams over every third
-        // 8-byte word (so the CRC instruction's 3-cycle latency is hidden and
-        // it runs at ~1 word/cycle), combined as a ^ rotl(b, 11) ^ rotl(c, 22);
-        // trailing words/bytes feed stream a.  This is an integrity tripwire,
-        // not the standard CRC-32C of the byte string; sender and receiver
-        // compute exactly the same function on every CPU (the table path
-        // below gives bit-identical results to the instruction path).
-        template <bool Hw, typename Step>
-        inline std::uint32_t crc_pages_impl(unsigned char const* data,
-            std::size_t size, Step step,
-            std::uint32_t (*byte_step)(std::uint32_t, unsigned char))
-        {
-            std::uint32_t a = 0xFFFFFFFFu, b = 0xFFFFFFFFu, c = 0xFFFFFFFFu;
-            while (size >= 24)
-            {
-                std::uint64_t wa, wb, wc;
-                std::memcpy(&wa, data, 8);
-                std::memcpy(&wb, data + 8, 8);
-                std::memcpy(&wc, data + 16, 8);
-                a = step(a, wa);
-                b = step(b, wb);
-                c = step(c, wc);
-                data += 24;
-                size -= 24;
-            }
-            while (size >= 8)
-            {
-                std::uint64_t w;
-                std::memcpy(&w, data, 8);
-                a = step(a, w);
-                data += 8;
-                size -= 8;
-            }
-            while (size > 0)
-            {
-                a = byte_step(a, *data);
-                ++data;
-                --size;
-            }
-            return (a ^ rotl32(b, 11) ^ rotl32(c, 22)) ^ 0xFFFFFFFFu;
-        }
-
-        inline std::uint32_t crc32c_byte_sw(
-            std::uint32_t crc, unsigned char byte) noexcept
-        {
-            static constexpr auto t = make_crc32c_tables();
-            return t[0][(crc ^ byte) & 0xFFu] ^ (crc >> 8);
-        }
-
-        inline std::uint32_t page_checksum_sw(
-            unsigned char const* data, std::size_t size) noexcept
-        {
-            return crc_pages_impl<false>(
-                data, size,
-                [](std::uint32_t crc, std::uint64_t w) {
-                    return crc32c_word_sw(crc, w);
-                },
-                &crc32c_byte_sw);
-        }
-
-#if defined(__x86_64__) && defined(__GNUC__)
-        __attribute__((target("sse4.2"))) inline std::uint32_t page_checksum_hw(
-            unsigned char const* data, std::size_t size) noexcept
-        {
-            std::uint64_t a = 0xFFFFFFFFu, b = 0xFFFFFFFFu, c = 0xFFFFFFFFu;
-            while (size >= 24)
-            {
-                std::uint64_t wa, wb, wc;
-                std::memcpy(&wa, data, 8);
-                std::memcpy(&wb, data + 8, 8);
-                std::memcpy(&wc, data + 16, 8);
-                a = _mm_crc32_u64(a, wa);
-                b = _mm_crc32_u64(b, wb);
-                c = _mm_crc32_u64(c, wc);
-                data += 24;
-                size -= 24;
-            }
-            while (size >= 8)
-            {
-                std::uint64_t w;
-                std::memcpy(&w, data, 8);
-                a = _mm_crc32_u64(a, w);
-                data += 8;
-                size -= 8;
-            }
-            std::uint32_t a32 = static_cast<std::uint32_t>(a);
-            while (size > 0)
-            {
-                a32 = _mm_crc32_u8(a32, *data);
-                ++data;
-                --size;
-            }
-
-            return (a32 ^ rotl32(static_cast<std::uint32_t>(b), 11) ^
-                       rotl32(static_cast<std::uint32_t>(c), 22)) ^
-                0xFFFFFFFFu;
-        }
-#endif
-
-        inline std::uint32_t crc32(
-            unsigned char const* data, std::size_t size) noexcept
-        {
-#if defined(__x86_64__) && defined(__GNUC__)
-            static bool const has_hw = __builtin_cpu_supports("sse4.2");
-            if (has_hw)
-            {
-                return page_checksum_hw(data, size);
-            }
-#endif
-            return page_checksum_sw(data, size);
-        }
-
-        inline std::uint64_t message_total_size(
-            message_header const& h) noexcept
-        {
-            return (std::uint64_t(h.total_size_high) << 32) | h.total_size_low;
-        }
-
-        // Payload size (bytes) of the chunk at 'chunk_index' of a message of
-        // 'total_size' bytes split into 'num_chunks' chunks of at most
-        inline std::size_t chunk_size_for(std::uint64_t chunk_index,
-            std::uint64_t num_chunks, std::uint64_t total_size,
-            std::size_t payload_size) noexcept
-        {
-            std::uint64_t const offset = chunk_index * payload_size;
-            return static_cast<std::size_t>((chunk_index == num_chunks - 1) ?
-                    (total_size - offset) :
-                    payload_size);
-        }
-
-        // Structural sanity of one page header.
-        inline bool message_header_geometry_valid(
-            message_header const& h, std::size_t mtu) noexcept
-        {
-            if (header_size >= mtu)
-                return false;
-            std::size_t const payload_size = mtu - header_size;
-            if (payload_size == 0)
-                return false;
-
-            if (h.message_id == 0)
-                return false;
-            if (h.num_chunks == 0 || h.num_chunks > max_message_chunks)
-                return false;
-            if (h.chunk_index >= h.num_chunks)
-                return false;
-
-            std::uint64_t const total_size = message_total_size(h);
-            if (h.size != total_size || h.data_size != total_size)
-                return false;
-            if (total_size > max_message_chunks * (std::uint64_t) payload_size)
-                return false;
-
-            std::uint64_t const offset =
-                std::uint64_t(h.chunk_index) * payload_size;
-            if (offset > total_size)
-                return false;
-
-            if (chunk_size_for(h.chunk_index, h.num_chunks, total_size,
-                    payload_size) > payload_size)
-                return false;
-
-            std::uint64_t const expected_chunks =
-                (total_size + payload_size - 1) / payload_size;
-            if (h.num_chunks != (total_size == 0 ? 1 : expected_chunks))
-                return false;
-
-            return true;
-        }
-
-        // Extract + fully validate a received page (geometry + payload
-        // checksum).
-        inline bool validate_message_page(unsigned char const* page,
-            std::size_t mtu, std::size_t& chunk_size,
-            bool use_checksum = true) noexcept
-        {
-            message_header header;
-            std::memcpy(&header, page, sizeof(header));
-
-            if (!message_header_geometry_valid(header, mtu))
-                return false;
-
-            std::size_t const payload_size = mtu - header_size;
-            std::uint64_t const total_size = message_total_size(header);
-            chunk_size = chunk_size_for(header.chunk_index, header.num_chunks,
-                total_size, payload_size);
-
-            return !use_checksum ||
-                header.checksum == crc32(page + header_size, chunk_size);
-        }
-    }    // namespace detail
-
-    namespace detail {
-        // Set by parcelport::do_stop(): by then the HPX scheduler and AGAS
-        // are gone, so a parcel that is still completing on an io driver can
-        // no longer be decoded or dispatched (doing so dereferences the
-        // destroyed AGAS).  The receiver keeps draining pages (so credits
-        // keep flowing and peers can finish) but discards the messages.
-        inline std::atomic<bool> g_discard_received{false};
-    }    // namespace detail
-
     class HPX_EXPORT mailbox_array
     {
     public:
@@ -600,21 +318,6 @@ namespace hpx::parcelset::policies::openshmem {
             return *this;
         }
 
-        // Return the symmetric scratch page that a sender uses to stage the
-        // chunk for the current credit slot of (dst_pe).
-        unsigned char* tx_page(std::size_t dst_pe) const
-        {
-            std::size_t const slot =
-                produced_locals_[dst_pe].load(std::memory_order_relaxed) %
-                slots_per_dst_;
-            return tx_beg_ + (dst_pe * slots_per_dst_ + slot) * mtu_;
-        }
-
-        unsigned char* get_buffer(std::size_t pe) const
-        {
-            return tx_page(pe);
-        }
-
         // checksum + sequence guard over received pages.  Disable only when the
         // checksum pass shows up in profiling
         bool checksum_enabled() const noexcept
@@ -886,6 +589,45 @@ namespace hpx::parcelset::policies::openshmem {
             }
         }
 
+        // Sends the pages of a batch as they are staged.
+        class page_batch
+        {
+        public:
+            page_batch(mailbox_array& mailboxes, std::size_t dst_pe) noexcept
+              : mailboxes_(mailboxes)
+              , dst_pe_(dst_pe)
+            {
+            }
+
+            // page k (see tx_page_at()) was staged, count bytes of it are used
+            void put_page(std::size_t const k, std::size_t const count) noexcept
+            {
+                mailboxes_.put_page_nbi(dst_pe_, k, count);
+            }
+
+            // make the n pages visible to the receiver
+            void publish(std::size_t const n) noexcept
+            {
+                mailboxes_.publish_pages(dst_pe_, n);
+            }
+
+        private:
+            mailbox_array& mailboxes_;
+            std::size_t dst_pe_;
+        };
+
+        // A page is reused only after the receiver has returned it, there is
+        // nothing to wait for besides the credit.
+        static constexpr bool send_ready(std::size_t) noexcept
+        {
+            return true;
+        }
+
+        static constexpr bool credit_ready(std::size_t) noexcept
+        {
+            return true;
+        }
+
         // Zero-copy receive, step 1: if src has published its next page,
         // return a pointer to it in our symmetric rx ring (valid until
         // release_page(src) is called, because the sender may only reuse the
@@ -956,38 +698,6 @@ namespace hpx::parcelset::policies::openshmem {
                 &consumed_beg_[w], consumed, static_cast<int>(src_pe));
             published_locals_[src_pe] = consumed;
             shmem_fence();
-        }
-
-        // Non-blocking receive of one page (chunk) from src_pe.  Copies
-        // 'count' bytes off our shared rx page into out_buf, then returns
-        // the credit (publishes consumed) so src may reuse the slot.  If the
-        // page is not yet published, returns false; the caller must requeue
-        // and retry later.  Never blocks.
-        bool try_receive_(std::size_t const src_pe,
-            unsigned char* const out_buf, std::size_t const count) noexcept
-        {
-            HPX_ASSERT(count <= mtu_);
-
-            unsigned char const* const page = peek_page(src_pe);
-            if (page == nullptr)
-            {
-                return false;
-            }
-            std::memcpy(out_buf, page, count);
-            release_page(src_pe);
-            flush_credits(src_pe);
-            return true;
-        }
-
-        bool receive(
-            unsigned char* const output, std::size_t const count) noexcept
-        {
-            int const pe = try_detect_pe_notification();
-            if (pe < 0)
-            {
-                return false;
-            }
-            return try_receive_(static_cast<std::size_t>(pe), output, count);
         }
 
         constexpr std::size_t mtu() const noexcept

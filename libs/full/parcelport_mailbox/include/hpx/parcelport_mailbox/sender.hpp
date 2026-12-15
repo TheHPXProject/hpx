@@ -8,13 +8,13 @@
 
 #include <hpx/config.hpp>
 
-#if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_OPENSHMEM)
+#if defined(HPX_HAVE_NETWORKING)
 #include <hpx/assert.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/thread_support.hpp>
-#include <hpx/parcelport_openshmem/sender_connection.hpp>
+#include <hpx/parcelport_mailbox/sender_connection.hpp>
 #include <hpx/parcelset/parcelset_fwd.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -22,6 +22,7 @@
 #include <atomic>
 #endif
 #include <cstddef>
+#include <cstdio>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <deque>
 #include <iterator>
@@ -30,22 +31,24 @@
 #include <memory>
 #include <mutex>
 #include <set>
-#include <string>
 #include <utility>
 #include <vector>
 #endif
 
-namespace hpx::parcelset::policies::openshmem {
+namespace hpx::parcelset::policies::mailbox {
 
-    struct sender_connection;
-
+    // The queues of the messages to send: one message at a time to each
+    // destination.
+    template <typename Policy>
     struct sender
     {
-        using connection_type = sender_connection;
+        using connection_type = sender_connection<Policy>;
+        using mailbox_type = typename Policy::mailbox_type;
+        using locality_type = typename Policy::locality_type;
         using connection_ptr = std::shared_ptr<connection_type>;
         using connection_list = std::deque<connection_ptr>;
 
-        explicit sender(void* mailboxes) noexcept
+        explicit sender(mailbox_type* mailboxes) noexcept
           : mailboxes_(mailboxes)
         {
         }
@@ -57,27 +60,25 @@ namespace hpx::parcelset::policies::openshmem {
 
         constexpr static void run() noexcept {}
 
-        connection_ptr create_connection(int dest, void* pp)
+        connection_ptr create_connection(int dest)
         {
-            auto* const mailboxes = static_cast<mailbox_array*>(pp);
             if (dest < 0 ||
-                static_cast<std::size_t>(dest) >= mailboxes->num_pes())
+                static_cast<std::size_t>(dest) >= mailboxes_->num_pes())
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "openshmem::sender::create_connection",
-                    "destination rank " + std::to_string(dest) +
-                        " is outside the job [0, " +
-                        std::to_string(mailboxes->num_pes()) + ")");
+                    "mailbox::sender::create_connection",
+                    "{}: destination rank {} is outside the job [0, {})",
+                    Policy::name, dest, mailboxes_->num_pes());
             }
-            return std::make_shared<connection_type>(this, dest, mailboxes);
+            return std::make_shared<connection_type>(this, dest, mailboxes_);
         }
 
         // Enqueue a connection to be driven by any progress thread.
-        // Safe to call from any HPX thread.  A connection whose destination
-        // is free takes its reservation right away and becomes steppable;
-        // otherwise it waits in its destination's queue until the connection
-        // holding the reservation hands it over (per-destination order is
-        // kept, and background_work never scans).
+        // Safe to call from any HPX thread.  A connection whose
+        // destination is free takes its reservation right away and becomes
+        // steppable; otherwise it waits in its destination's queue until the
+        // connection holding the reservation hands it over (per-destination
+        // order is kept, and background_work never scans).
         void add(connection_ptr const& ptr)
         {
             pending_.fetch_add(1, std::memory_order_acq_rel);
@@ -131,11 +132,11 @@ namespace hpx::parcelset::policies::openshmem {
                 connections_.pop_front();
             }
 
-            // poll_send() transfers as many chunks as credit allows in this
-            // call and never blocks.  A finished connection hands its
-            // destination reservation to the next connection waiting for that
-            // destination (or releases it); one that still has chunks in
-            // flight is re-queued with the reservation held.
+            // poll_send() transfers as many chunks as the transport admits in
+            // this call and never blocks.  A finished connection hands its
+            // destination reservation to the next connection waiting for
+            // that destination (or releases it); one that still has chunks
+            // in flight is re-queued with the reservation held.
             bool const finished = connection->poll_send();
 
             std::unique_lock l(connections_mtx_);
@@ -165,6 +166,27 @@ namespace hpx::parcelset::policies::openshmem {
             return true;
         }
 
+        // Diagnostic: print the state of the queues.
+        void dump_state(std::size_t my_pe) noexcept
+        {
+            std::unique_lock l(connections_mtx_);
+            std::size_t waiting = 0;
+            for (auto const& w : waiting_)
+                waiting += w.second.size();
+            std::fprintf(stderr,
+                "%s: PE %zu sender: pending=%d queued=%zu waiting=%zu "
+                "busy_dsts=",
+                Policy::name, my_pe, pending_.load(), connections_.size(),
+                waiting);
+            for (int d : busy_dsts_)
+                std::fprintf(stderr, "%d ", d);
+            std::fprintf(stderr, "\n");
+            for (auto const& c : connections_)
+                std::fprintf(stderr,
+                    "%s: PE %zu sender conn dst=%d reserved=%d\n", Policy::name,
+                    my_pe, c->dst(), static_cast<int>(c->reserved_dst_));
+        }
+
         using parcel_buffer_type = parcel_buffer<>;
         using callback_fn_type =
             hpx::move_only_function<void(error_code const&)>;
@@ -175,8 +197,8 @@ namespace hpx::parcelset::policies::openshmem {
         bool send_immediate(parcelset::locality const& dest,
             parcel_buffer_type buffer, callback_fn_type&& callbackFn)
         {
-            int dest_rank = dest.get<locality>().rank();
-            auto connection = create_connection(dest_rank, mailboxes_);
+            int dest_rank = dest.get<locality_type>().rank();
+            auto connection = create_connection(dest_rank);
             connection->buffer_ = HPX_MOVE(buffer);
             connection->async_write(HPX_MOVE(callbackFn), nullptr);
             add(connection);
@@ -184,7 +206,7 @@ namespace hpx::parcelset::policies::openshmem {
         }
 
     private:
-        void* mailboxes_;
+        mailbox_type* mailboxes_;
         std::mutex connections_mtx_;
 
         // Connections waiting for their transfer to be driven.
@@ -193,12 +215,12 @@ namespace hpx::parcelset::policies::openshmem {
         // Destinations currently reserved by an in-flight connection (part
         // of the single-flight protocol).  Guarded by connections_mtx_.
         std::set<int> busy_dsts_;
-
-        // Connections waiting for their destination's reservation, per
-        // destination, in order.  Guarded by connections_mtx_.
+        // Connections waiting for their destination's
+        // reservation, per destination, in order.  Guarded by
+        // connections_mtx_.
         std::map<int, connection_list> waiting_;
         std::atomic<int> pending_{0};
     };
-}    // namespace hpx::parcelset::policies::openshmem
+}    // namespace hpx::parcelset::policies::mailbox
 
 #endif

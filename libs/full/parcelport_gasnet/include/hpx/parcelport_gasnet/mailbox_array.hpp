@@ -12,22 +12,15 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/gasnet_base.hpp>
+#include <hpx/modules/parcelport_mailbox.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
-#include <array>
 #include <atomic>
-#endif
-#if defined(__x86_64__)
-#include <immintrin.h>
-#endif
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <bit>
 #endif
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
@@ -107,305 +100,6 @@ namespace hpx::parcelset::policies::gasnet {
     // One MTU-sized page == one chunk (message_header + payload), matching
     // how sender_connection stages a chunk into an mtu slot.
 
-    namespace detail {
-
-        // Wire header of a chunk, shared by sender_connection (writer) and
-        // receiver_connection (reader).  Each page carries the full header so
-        // every chunk is independently addressable; the receiver validates
-        // each page before trusting a single field.
-        struct message_header
-        {
-            std::uint64_t size;
-            std::uint64_t data_size;
-            std::uint32_t num_chunks;
-            std::uint32_t chunk_index;
-            std::uint32_t total_size_low;
-            std::uint32_t total_size_high;
-            std::uint64_t message_id;
-            std::uint32_t checksum;
-        };
-
-        static_assert(sizeof(message_header) % 8 == 0,
-            "message_header must be 8-byte aligned");
-
-        constexpr std::size_t header_size = sizeof(message_header);
-
-        // Bounds a corrupt num_chunks field so downstream chunk-vector
-        // resizes stay sane during validation.
-        constexpr std::size_t max_message_chunks = 1u << 20;
-
-        // CRC32, table-driven, over the payload bytes only.  The header
-        // fields are validated structurally (exact geometry) and by
-        // message-id/sequence cross-checks, so the checksum does not need
-        // to cover the header itself, which keeps the sender and receiver
-        // able to recompute it over a single contiguous byte range (the
-        // transferred payload region).
-        //
-        // CRC-32C (Castagnoli, reflected polynomial 0x82F63B78) page checksum.
-        // The checksum covers every transferred byte on both sender and
-        // receiver, so on a hub rank it was the dominant per-byte cost.  The
-        // x86 CRC32 instruction computes exactly this polynomial at several
-        // GB/s; a slicing-by-8 table version gives identical values on CPUs
-        // without it (and is used by the hardware path for the tail).
-        constexpr std::array<std::array<std::uint32_t, 256>, 8>
-        make_crc32c_tables()
-        {
-            std::array<std::array<std::uint32_t, 256>, 8> t{};
-            for (std::size_t i = 0; i < 256; ++i)
-            {
-                std::uint32_t c = static_cast<std::uint32_t>(i);
-                for (int k = 0; k < 8; ++k)
-                {
-                    c = (c & 1u) ? (0x82F63B78u ^ (c >> 1)) : (c >> 1);
-                }
-                t[0][i] = c;
-            }
-
-            for (std::size_t k = 1; k < 8; ++k)
-            {
-                for (std::size_t i = 0; i < 256; ++i)
-                {
-                    std::uint32_t const prev = t[k - 1][i];
-                    t[k][i] = (prev >> 8) ^ t[0][prev & 0xFFu];
-                }
-            }
-            return t;
-        }
-
-        // One 8-byte step of CRC-32C (the same update the x86 CRC32
-        // instruction performs), table version.
-        inline std::uint32_t crc32c_word_sw(
-            std::uint32_t crc, std::uint64_t w) noexcept
-        {
-            static constexpr auto t = make_crc32c_tables();
-            std::uint32_t lo = static_cast<std::uint32_t>(w) ^ crc;
-            std::uint32_t hi = static_cast<std::uint32_t>(w >> 32);
-            return t[7][lo & 0xFFu] ^ t[6][(lo >> 8) & 0xFFu] ^
-                t[5][(lo >> 16) & 0xFFu] ^ t[4][lo >> 24] ^ t[3][hi & 0xFFu] ^
-                t[2][(hi >> 8) & 0xFFu] ^ t[1][(hi >> 16) & 0xFFu] ^
-                t[0][hi >> 24];
-        }
-
-        constexpr std::uint32_t rotl32(std::uint32_t v, int r) noexcept
-        {
-            return (v << r) | (v >> (32 - r));
-        }
-
-        // Page checksum.  Three independent CRC-32C streams over every third
-        // 8-byte word (so the CRC instruction's 3-cycle latency is hidden and
-        // it runs at ~1 word/cycle), combined as a ^ rotl(b, 11) ^ rotl(c, 22);
-        // trailing words/bytes feed stream a.  This is an integrity tripwire,
-        // not the standard CRC-32C of the byte string; sender and receiver
-        // compute exactly the same function on every CPU (the table path
-        // below gives bit-identical results to the instruction path).
-        template <bool Hw, typename Step>
-        inline std::uint32_t crc_pages_impl(unsigned char const* data,
-            std::size_t size, Step step,
-            std::uint32_t (*byte_step)(std::uint32_t, unsigned char))
-        {
-            std::uint32_t a = 0xFFFFFFFFu, b = 0xFFFFFFFFu, c = 0xFFFFFFFFu;
-            while (size >= 24)
-            {
-                std::uint64_t wa, wb, wc;
-                std::memcpy(&wa, data, 8);
-                std::memcpy(&wb, data + 8, 8);
-                std::memcpy(&wc, data + 16, 8);
-                a = step(a, wa);
-                b = step(b, wb);
-                c = step(c, wc);
-                data += 24;
-                size -= 24;
-            }
-            while (size >= 8)
-            {
-                std::uint64_t w;
-                std::memcpy(&w, data, 8);
-                a = step(a, w);
-                data += 8;
-                size -= 8;
-            }
-            while (size > 0)
-            {
-                a = byte_step(a, *data);
-                ++data;
-                --size;
-            }
-            return (a ^ rotl32(b, 11) ^ rotl32(c, 22)) ^ 0xFFFFFFFFu;
-        }
-
-        inline std::uint32_t crc32c_byte_sw(
-            std::uint32_t crc, unsigned char byte) noexcept
-        {
-            static constexpr auto t = make_crc32c_tables();
-            return t[0][(crc ^ byte) & 0xFFu] ^ (crc >> 8);
-        }
-
-        inline std::uint32_t page_checksum_sw(
-            unsigned char const* data, std::size_t size) noexcept
-        {
-            return crc_pages_impl<false>(
-                data, size,
-                [](std::uint32_t crc, std::uint64_t w) {
-                    return crc32c_word_sw(crc, w);
-                },
-                &crc32c_byte_sw);
-        }
-
-#if defined(__x86_64__) && defined(__GNUC__)
-        __attribute__((target("sse4.2"))) inline std::uint32_t page_checksum_hw(
-            unsigned char const* data, std::size_t size) noexcept
-        {
-            std::uint64_t a = 0xFFFFFFFFu, b = 0xFFFFFFFFu, c = 0xFFFFFFFFu;
-            while (size >= 24)
-            {
-                std::uint64_t wa, wb, wc;
-                std::memcpy(&wa, data, 8);
-                std::memcpy(&wb, data + 8, 8);
-                std::memcpy(&wc, data + 16, 8);
-                a = _mm_crc32_u64(a, wa);
-                b = _mm_crc32_u64(b, wb);
-                c = _mm_crc32_u64(c, wc);
-                data += 24;
-                size -= 24;
-            }
-            while (size >= 8)
-            {
-                std::uint64_t w;
-                std::memcpy(&w, data, 8);
-                a = _mm_crc32_u64(a, w);
-                data += 8;
-                size -= 8;
-            }
-            std::uint32_t a32 = static_cast<std::uint32_t>(a);
-            while (size > 0)
-            {
-                a32 = _mm_crc32_u8(a32, *data);
-                ++data;
-                --size;
-            }
-            return (a32 ^ rotl32(static_cast<std::uint32_t>(b), 11) ^
-                       rotl32(static_cast<std::uint32_t>(c), 22)) ^
-                0xFFFFFFFFu;
-        }
-#endif
-
-        inline std::uint32_t crc32(
-            unsigned char const* data, std::size_t size) noexcept
-        {
-#if defined(__x86_64__) && defined(__GNUC__)
-            static bool const has_hw = __builtin_cpu_supports("sse4.2");
-            if (has_hw)
-            {
-                return page_checksum_hw(data, size);
-            }
-#endif
-            return page_checksum_sw(data, size);
-        }
-
-        inline std::uint64_t message_total_size(
-            message_header const& h) noexcept
-        {
-            return (std::uint64_t(h.total_size_high) << 32) | h.total_size_low;
-        }
-
-        // Payload size (bytes) of the chunk at 'chunk_index' of a message of
-        // 'total_size' bytes split into 'num_chunks' chunks of at most
-        // 'payload_size' bytes each.  Every non-last chunk fills the payload
-        // entirely; the last chunk carries the remainder (0 for an empty
-        // message).  This is the single source of truth for the chunk-boundary
-        // arithmetic shared by the sender (stage_chunk) and the receiver's
-        // validation path (validate_message_page and the geometry check).
-        inline std::size_t chunk_size_for(std::uint64_t chunk_index,
-            std::uint64_t num_chunks, std::uint64_t total_size,
-            std::size_t payload_size) noexcept
-        {
-            std::uint64_t const offset = chunk_index * payload_size;
-            return static_cast<std::size_t>((chunk_index == num_chunks - 1) ?
-                    (total_size - offset) :
-                    payload_size);
-        }
-
-        // Structural sanity of one page header (no checksum).  Rejects values
-        // that stage_chunk() could not have produced or that would break
-        // downstream chunk geometry / allocation sizes.
-        inline bool message_header_geometry_valid(
-            message_header const& h, std::size_t mtu) noexcept
-        {
-            if (header_size >= mtu)
-                return false;
-            std::size_t const payload_size = mtu - header_size;
-            if (payload_size == 0)
-                return false;
-
-            if (h.message_id == 0)
-                return false;
-            if (h.num_chunks == 0 || h.num_chunks > max_message_chunks)
-                return false;
-            if (h.chunk_index >= h.num_chunks)
-                return false;
-
-            std::uint64_t const total_size = message_total_size(h);
-            if (h.size != total_size || h.data_size != total_size)
-                return false;
-            if (total_size > max_message_chunks * (std::uint64_t) payload_size)
-                return false;
-
-            std::uint64_t const offset =
-                std::uint64_t(h.chunk_index) * payload_size;
-            if (offset > total_size)
-                return false;
-
-            if (chunk_size_for(h.chunk_index, h.num_chunks, total_size,
-                    payload_size) > payload_size)
-                return false;
-
-            std::uint64_t const expected_chunks =
-                (total_size + payload_size - 1) / payload_size;
-            if (h.num_chunks != (total_size == 0 ? 1 : expected_chunks))
-                return false;
-
-            return true;
-        }
-
-        // Extract + fully validate a received page (geometry + payload
-        // checksum).  Fills 'chunk_size' only on success; the caller must not
-        // trust any header field after a false return.  'use_checksum' makes
-        // the payload CRC pass optional (geometry and message-id/sequence
-        // cross-checks always run); sender and receiver must agree on it.
-        inline bool validate_message_page(unsigned char const* page,
-            std::size_t mtu, std::size_t& chunk_size,
-            bool use_checksum = true) noexcept
-        {
-            message_header header;
-            std::memcpy(&header, page, sizeof(header));
-
-            if (!message_header_geometry_valid(header, mtu))
-                return false;
-
-            std::size_t const payload_size = mtu - header_size;
-            std::uint64_t const total_size = message_total_size(header);
-            chunk_size = chunk_size_for(header.chunk_index, header.num_chunks,
-                total_size, payload_size);
-
-            return !use_checksum ||
-                header.checksum == crc32(page + header_size, chunk_size);
-        }
-
-        // Set by parcelport::do_stop(): by then the HPX scheduler and AGAS are
-        // gone, so a parcel still completing on an io driver can no longer be
-        // decoded or dispatched.  The receiver keeps draining pages (so
-        // credits keep flowing and peers can finish) but discards messages.
-        inline std::atomic<bool> g_discard_received{false};
-
-        // Whether dropped messages are reported (GASNET_PP_VERBOSE), read once.
-        inline bool verbose_drops() noexcept
-        {
-            static bool const verbose =
-                std::getenv("GASNET_PP_VERBOSE") != nullptr;
-            return verbose;
-        }
-    }    // namespace detail
-
     class HPX_EXPORT mailbox_array
     {
     public:
@@ -469,7 +163,7 @@ namespace hpx::parcelset::policies::gasnet {
             // credit matrices' uint32 words (UB on strict-alignment hosts).
             // The default (64 KiB) trivially satisfies both; this sanity check
             // catches hand-rolled hpx.parcel.gasnet.mtu values at launch.
-            HPX_ASSERT(mtu_ > detail::header_size && mtu_ % 4 == 0);
+            HPX_ASSERT(mtu_ > mailbox::header_size && mtu_ % 4 == 0);
 
             std::size_t const bytes =
                 symmetric_bytes(num_pes_, slots_per_dst_, mtu_);
@@ -663,24 +357,6 @@ namespace hpx::parcelset::policies::gasnet {
             return *this;
         }
 
-        // Return the registered staging page that a sender uses to stage the
-        // chunk for the current credit slot of (dst_pe). Each ring slot has
-        // its own dedicated staging page (per-slot TX pages).  The page lives
-        // in our own segment; it is only ever the *source* of an RMA put, so
-        // it needs no remote registration.
-        unsigned char* tx_page(std::size_t dst_pe) const
-        {
-            std::size_t const slot =
-                produced_locals_[dst_pe].load(std::memory_order_relaxed) %
-                slots_per_dst_;
-            return tx_beg_ + (dst_pe * slots_per_dst_ + slot) * mtu_;
-        }
-
-        unsigned char* get_buffer(std::size_t pe) const
-        {
-            return tx_page(pe);
-        }
-
         // Remote address on 'rank' of a pointer that lies inside our carve of
         // the registered segment: every PE carved the same layout at offset 0
         // of its own segment, so the offset identifies the target byte on the
@@ -701,7 +377,7 @@ namespace hpx::parcelset::policies::gasnet {
             return reinterpret_cast<unsigned char*>(scratch_beg_);
         }
 
-        // CRC32 + sequence guard over received pages.  Disable only when the
+        // checksum + sequence guard over received pages.  Disable only when the
         // checksum pass shows up in profiling; turning it off removes the
         // corruption tripwire.  Must be identical on every PE, like slots and
         // mtu.
@@ -989,93 +665,34 @@ namespace hpx::parcelset::policies::gasnet {
                 new_produced, std::memory_order_relaxed);
         }
 
-        // Non-blocking receive of one page (chunk) from src_pe.  Copies
-        // 'count' bytes off our shared rx page into out_buf, then returns
-        // the credit (publishes consumed) so src may reuse the slot.  If the
-        // page is not yet published, returns false; the caller must requeue
-        // and retry later.  Never blocks.
-        bool try_receive_(std::size_t const src_pe,
-            unsigned char* const out_buf, std::size_t const count) noexcept
+        // Collects the pages of a batch, they are issued together.
+        class page_batch
         {
-            HPX_ASSERT(count <= mtu_);
-
-            // Single outstanding credit-return region per source: the credit
-            // word returned for a drained page must reach src before we drain
-            // the next one, or src could observe a reordered high watermark
-            // and reuse a slot we have not yet finished reading.  No credit
-            // is in flight for self-sends (local store), so this passes.
-            gex_Event_t& cev = credit_events_[src_pe];
-            if (cev != GEX_EVENT_INVALID)
+        public:
+            page_batch(mailbox_array& mailboxes, std::size_t dst_pe) noexcept
+              : mailboxes_(mailboxes)
+              , dst_pe_(dst_pe)
             {
-                if (!hpx::util::gasnet_environment::poll_event(cev))
-                {
-                    note_recv_stall(src_pe);
-                    return false;
-                }
-                cev = GEX_EVENT_INVALID;
             }
 
-            std::size_t const w = src_pe * num_pes_ + my_pe_;
-
-            std::uint32_t const consumed =
-                consumed_locals_[src_pe].load(std::memory_order_relaxed);
-
-            // Poll for src to publish page 'consumed' (data ready).  The
-            // counter was RMA-written into our registered segment by src, so
-            // a local load observes it directly (no delivery fetch needed).
-            // Acquire matches the sender's release (self path) or the RMA
-            // credit put's visibility (remote path): once we observe the
-            // page published, the landing-page bytes are safe to memcpy.
-            std::uint32_t produced =
-                std::atomic_ref<std::uint32_t>(produced_beg_[w])
-                    .load(std::memory_order_acquire);
-            // Modular (wrap-safe) comparison, symmetric with send_batch(): the
-            // in-flight page count is (produced - consumed) mod 2^32 and is
-            // bounded below 2^32 by the credit window, so equality means "no
-            // page published yet" regardless of how many 2^32 wraps have
-            // occurred.
-            if (produced == consumed)
+            // page k (see tx_page_at()) was staged, count bytes of it are used
+            void put_page(std::size_t const k, std::size_t const count) noexcept
             {
-                return false;    // not ready: requeue and retry later
+                HPX_ASSERT(k < max_batch);
+                counts_[k] = count;
             }
 
-            std::size_t const slot = consumed % slots_per_dst_;
-            // Read from src's per-src ring in our shared rx pool
-            // ((src_pe * slots + slot) * mtu_).
-            std::size_t const rx_slot = (src_pe * slots_per_dst_ + slot) * mtu_;
-
-            std::memcpy(out_buf, rx_beg_ + rx_slot, count);
-
-            // return the credit: publish consumed (high-32; self owns it)
-            // onto src so it may overwrite the slot we just drained.
-            if (src_pe == my_pe_)
+            // make the n pages visible to the receiver
+            void publish(std::size_t const n) noexcept
             {
-                std::atomic_ref<std::uint32_t>(consumed_beg_[w])
-                    .store(consumed + 1, std::memory_order_release);
+                mailboxes_.send_batch(dst_pe_, n, counts_);
             }
-            else
-            {
-                // Release fence: the data-page memcpy above is a read of our
-                // RNIC-facing landing buffers; fence before freeing the slot
-                // so the credit put observes a fully-drained page (weak-memory
-                // hosts).  GEX v0.19 has no gex_System_Fence(), so this C++
-                // fence is the portable local barrier.  The credit word is
-                // staged into a durable per-src slot (async put reads it after
-                // this call) and its event recorded for the single-flight
-                // gate above.
-                std::atomic_thread_fence(std::memory_order_release);
-                recv_credit_src_[src_pe] = consumed + 1;
-                credit_events_[src_pe] =
-                    hpx::util::gasnet_environment::put_uint32_nb(
-                        static_cast<int>(src_pe),
-                        remote_ptr(src_pe, &consumed_beg_[w]),
-                        &recv_credit_src_[src_pe]);
-            }
-            consumed_locals_[src_pe].store(
-                consumed + 1, std::memory_order_release);    // update mirror
 
-            return true;
-        }
+        private:
+            mailbox_array& mailboxes_;
+            std::size_t dst_pe_;
+            std::size_t counts_[max_batch];
+        };
 
         // True while src has published a page that we have not drained yet.
         // Only meaningful (stable) for a caller that holds the per-source
@@ -1183,16 +800,8 @@ namespace hpx::parcelset::policies::gasnet {
                 consumed + 1, std::memory_order_release);    // update mirror
         }
 
-        bool receive(
-            unsigned char* const output, std::size_t const count) noexcept
-        {
-            int const pe = try_detect_pe_notification();
-            if (pe < 0)
-            {
-                return false;
-            }
-            return try_receive_(static_cast<std::size_t>(pe), output, count);
-        }
+        // release_page() returns every credit itself
+        static constexpr void flush_credits(std::size_t) noexcept {}
 
         constexpr std::size_t mtu() const noexcept
         {

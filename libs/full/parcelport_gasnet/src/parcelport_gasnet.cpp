@@ -23,9 +23,7 @@
 #include <hpx/modules/util.hpp>
 #include <hpx/parcelport_gasnet/locality.hpp>
 #include <hpx/parcelport_gasnet/mailbox_array.hpp>
-#include <hpx/parcelport_gasnet/receiver.hpp>
-#include <hpx/parcelport_gasnet/sender.hpp>
-#include <hpx/parcelport_gasnet/sender_connection.hpp>
+#include <hpx/parcelport_gasnet/mailbox_policy.hpp>
 #include <hpx/parcelset/parcelport_impl.hpp>
 
 #include <hpx/plugin_factories/parcelport_factory.hpp>
@@ -101,13 +99,13 @@ namespace hpx::parcelset {
             {
                 std::size_t const mtu =
                     util::gasnet_environment::mtu(ini, num_pes, slots);
-                if (mtu <= detail::header_size)
+                if (mtu <= mailbox::header_size)
                 {
                     HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                         "hpx::parcelset::policies::gasnet::parcelport",
                         "hpx.parcel.gasnet.mtu must be larger than the page "
                         "header ({} bytes, is {})",
-                        detail::header_size, mtu);
+                        mailbox::header_size, mtu);
                 }
                 return mtu;
             }
@@ -199,7 +197,7 @@ namespace hpx::parcelset {
             {
                 // The flag is process-global; a runtime started again in
                 // the same process must receive messages again.
-                detail::g_discard_received.store(
+                mailbox_policy::discard_received.store(
                     false, std::memory_order_release);
                 here_ = here(my_pe_);
                 receiver_.set_poll_interval(
@@ -397,7 +395,7 @@ namespace hpx::parcelset {
                 // credit (or never publishes) again.  Transfer activity is
                 // measured via mailbox_array::transfer_count(), which changes
                 // exactly as often as pages move.
-                detail::g_discard_received.store(
+                mailbox_policy::discard_received.store(
                     true, std::memory_order_release);
                 auto last_change = std::chrono::steady_clock::now();
                 std::uint64_t last_count = mailboxes_.transfer_count();
@@ -472,7 +470,7 @@ namespace hpx::parcelset {
                 parcelset::locality const& l, error_code&)
             {
                 int const dest_rank = l.get<locality>().rank();
-                return sender_.create_connection(dest_rank, &mailboxes_);
+                return sender_.create_connection(dest_rank);
             }
 
             parcelset::locality agas_locality(
@@ -753,7 +751,7 @@ struct hpx::traits::plugin_config_data<
                "sendimm = 1\n"
                // AM poll every Nth receive pass (1 = every pass)
                "progress_interval = 1\n"
-               // CRC32 guard over received pages.  Leave on unless profiling
+               // checksum guard over received pages.  Leave on unless profiling
                // shows the pass; setting it to 0 removes the corruption
                // tripwire and must be identical on every PE.
                "checksum = 1\n"

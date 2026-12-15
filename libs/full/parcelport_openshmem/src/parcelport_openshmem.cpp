@@ -22,9 +22,7 @@
 #include <hpx/openshmem_base/openshmem_environment.hpp>
 #include <hpx/parcelport_openshmem/locality.hpp>
 #include <hpx/parcelport_openshmem/mailbox_array.hpp>
-#include <hpx/parcelport_openshmem/receiver.hpp>
-#include <hpx/parcelport_openshmem/sender.hpp>
-#include <hpx/parcelport_openshmem/sender_connection.hpp>
+#include <hpx/parcelport_openshmem/mailbox_policy.hpp>
 #include <hpx/parcelset/parcelport_impl.hpp>
 #include <hpx/plugin_factories/parcelport_factory.hpp>
 
@@ -320,7 +318,7 @@ namespace hpx::parcelset {
             {
                 // The flag is process-global, do_stop() of an earlier runtime
                 // of this process has set it.
-                detail::g_discard_received.store(
+                mailbox_policy::discard_received.store(
                     false, std::memory_order_release);
 
                 here_ = here(my_pe_);
@@ -428,7 +426,7 @@ namespace hpx::parcelset {
                 // credit (or never publishes) again.  Transfer activity is
                 // measured via mailbox_array::transfer_count(), which changes
                 // exactly as often as pages move.
-                detail::g_discard_received.store(
+                mailbox_policy::discard_received.store(
                     true, std::memory_order_release);
                 auto last_change = std::chrono::steady_clock::now();
                 std::uint64_t last_count = mailboxes_.transfer_count();
@@ -513,7 +511,7 @@ namespace hpx::parcelset {
                 parcelset::locality const& l, error_code&)
             {
                 int const dest_rank = l.get<locality>().rank();
-                return sender_.create_connection(dest_rank, &mailboxes_);
+                return sender_.create_connection(dest_rank);
             }
 
             parcelset::locality agas_locality(
@@ -832,7 +830,7 @@ struct hpx::traits::plugin_config_data<
                // empty that keeps transferring pages waits as long as it needs;
                // only a genuine stall terminates early.
                "stop_timeout = 30\n"
-               // CRC32 guard over received pages.  Leave on unless profiling
+               // checksum guard over received pages.  Leave on unless profiling
                // shows the pass; setting it to 0 removes the corruption
                // tripwire and must be identical on every PE.
                "checksum = 1\n"
