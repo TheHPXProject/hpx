@@ -335,27 +335,12 @@ namespace hpx::parcelset::policies::openshmem {
 
         // Per-PE symmetric-memory footprint in bytes for a given geometry
         // (identical on every PE by construction): two O(npes*slots*mtu)
-        // tx/rx arenas, two O(npes^2) credit matrices, plus one O(npes)
-        // fingerprint row that the parcelport's startup uniformity check
-        // publishes into (see config_words()).  The row comes first: its
-        // position must not depend on slots and mtu, the check is there to
-        // find PEs that disagree about them.  The fingerprint row lives in
-        // this allocation rather than a separate shmem_malloc() because that
-        // call is collective and do_run() is not reached by every PE in
-        // lockstep (rank 0 runs in runtime_mode::console, the others in
-        // runtime_mode::worker).
+        // tx/rx arenas and two O(npes^2) credit matrices.
         static constexpr std::size_t symmetric_bytes(
             std::size_t npes, std::size_t slots, std::size_t mtu) noexcept
         {
-            return config_bytes(npes) + 2 * npes * slots * mtu +
+            return 2 * npes * slots * mtu +
                 2 * npes * npes * sizeof(std::uint32_t);
-        }
-
-        // Size of the fingerprint row, rounded up to keep the pages after it
-        // aligned to cache lines.
-        static constexpr std::size_t config_bytes(std::size_t npes) noexcept
-        {
-            return (npes * sizeof(std::uint32_t) + 63) / 64 * 64;
         }
 
         mailbox_array() = default;
@@ -479,9 +464,7 @@ namespace hpx::parcelset::policies::openshmem {
             }
 
             unsigned char* base = static_cast<unsigned char*>(heap_);
-            config_beg_ = reinterpret_cast<std::uint32_t*>(base);
-            config_end_ = config_beg_ + num_pes_;
-            tx_beg_ = base + config_bytes(num_pes_);
+            tx_beg_ = base;
             tx_end_ = tx_beg_ + pages;
             rx_beg_ = tx_end_;
             rx_end_ = rx_beg_ + pages;
@@ -533,8 +516,6 @@ namespace hpx::parcelset::policies::openshmem {
           , produced_end_(other.produced_end_)
           , consumed_beg_(other.consumed_beg_)
           , consumed_end_(other.consumed_end_)
-          , config_beg_(other.config_beg_)
-          , config_end_(other.config_end_)
           , produced_locals_(other.produced_locals_)
           , consumed_locals_(other.consumed_locals_)
           , published_locals_(other.published_locals_)
@@ -558,8 +539,6 @@ namespace hpx::parcelset::policies::openshmem {
             other.produced_end_ = nullptr;
             other.consumed_beg_ = nullptr;
             other.consumed_end_ = nullptr;
-            other.config_beg_ = nullptr;
-            other.config_end_ = nullptr;
             other.produced_locals_ = nullptr;
             other.consumed_locals_ = nullptr;
             other.published_locals_ = nullptr;
@@ -587,8 +566,6 @@ namespace hpx::parcelset::policies::openshmem {
                 produced_end_ = other.produced_end_;
                 consumed_beg_ = other.consumed_beg_;
                 consumed_end_ = other.consumed_end_;
-                config_beg_ = other.config_beg_;
-                config_end_ = other.config_end_;
                 produced_locals_ = other.produced_locals_;
                 consumed_locals_ = other.consumed_locals_;
                 published_locals_ = other.published_locals_;
@@ -611,8 +588,6 @@ namespace hpx::parcelset::policies::openshmem {
                 other.produced_end_ = nullptr;
                 other.consumed_beg_ = nullptr;
                 other.consumed_end_ = nullptr;
-                other.config_beg_ = nullptr;
-                other.config_end_ = nullptr;
                 other.produced_locals_ = nullptr;
                 other.consumed_locals_ = nullptr;
                 other.published_locals_ = nullptr;
@@ -1016,23 +991,6 @@ namespace hpx::parcelset::policies::openshmem {
             return mtu_;
         }
 
-        // The startup wire-protocol uniformity check in the parcelport needs
-        // one symmetric word per PE to publish its fingerprint into.  Hand out
-        // the row carved from this allocation instead of a separate
-        // shmem_malloc(): that call is collective, and do_run() is not reached
-        // by every PE in lockstep (rank 0 runs in runtime_mode::console, the
-        // others in runtime_mode::worker), so allocating there deadlocked the
-        // job before main().  This carve is identical on every PE and was
-        // already published behind the constructor's barrier.
-        // const: the caller (check_protocol_config_uniformity) is a const
-        // member of the parcelport and so sees a const mailbox_array.  The
-        // returned pointer is a copy, so the pointee stays writable; only the
-        // member pointer itself is const through this overload.
-        std::uint32_t* config_words() const noexcept
-        {
-            return config_beg_;
-        }
-
         constexpr std::size_t num_pes() const noexcept
         {
             return num_pes_;
@@ -1062,8 +1020,6 @@ namespace hpx::parcelset::policies::openshmem {
         std::uint32_t* produced_end_ = nullptr;
         std::uint32_t* consumed_beg_ = nullptr;
         std::uint32_t* consumed_end_ = nullptr;
-        std::uint32_t* config_beg_ = nullptr;
-        std::uint32_t* config_end_ = nullptr;
         std::atomic<std::uint32_t>* produced_locals_ = nullptr;
         std::atomic<std::uint32_t>* consumed_locals_ = nullptr;
         // Last consumed count actually published to each source PE (<=

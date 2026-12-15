@@ -233,8 +233,9 @@ localities.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.uniform_check=<0|1>
 
-   Compare ``mtu``, ``slots`` and ``checksum`` across all localities at startup.
-   The default value is ``0``.
+   Compare ``mtu``, ``slots`` and ``checksum`` across all localities at startup
+   and end the job if they differ. Use the same value on all localities. The
+   default value is ``0``.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.symmetric_memory_size=<bytes>
 

@@ -219,24 +219,80 @@ namespace hpx::parcelset {
                     mailbox_array::default_probe_window);
             }
 
-            // Cross-PE wire-protocol uniformity check.  DISABLED by default
-            // pending validation of the symmetric-memory rework.
-            //
-            // History: the check used to obtain its scratch space with
-            // shmem_malloc() (a *collective* call) from inside do_run().  PE 0
-            // blocked there waiting for a peer that never arrived, so the job
-            // hung before main() with no locality output: do_run() is not
-            // reached by all PEs in lockstep, because rank 0 runs in
-            // runtime_mode::console and the others in runtime_mode::worker.
-            //
-            // It now publishes into the mailbox_array's own symmetric carve
-            // (see mailbox_array::config_words()), whose allocation ends with
-            // a barrier on every PE.  The check itself doesn't synchronize.
+            // Whether to compare the settings below across all PEs at startup.
+            // Has to be the same on every PE, the comparison is collective.
             static bool uniform_check(util::runtime_configuration const& ini)
             {
-                return util::openshmem_environment::enabled() &&
-                    hpx::util::get_entry_as<bool>(
-                        ini, "hpx.parcel.openshmem.uniform_check", false);
+                return hpx::util::get_entry_as<bool>(
+                    ini, "hpx.parcel.openshmem.uniform_check", false);
+            }
+
+            // Every PE must use the same mtu, slots and checksum: the size of
+            // the rings, the position of a page in them and its layout depend
+            // on these values, a mismatch corrupts transfers silently.  Compare
+            // them with the values of PE 0 and end the job if they differ.
+            //
+            // Collective.  This runs before the rings are allocated, as
+            // shmem_calloc() needs the same size on every PE.  The memory used
+            // here has a fixed size.
+            static void check_uniform_settings(std::size_t my_pe,
+                std::size_t mtu, std::size_t slots, bool checksum)
+            {
+                constexpr std::size_t count = 3;
+                auto* const shared = static_cast<std::uint64_t*>(
+                    shmem_malloc(count * sizeof(std::uint64_t)));
+                if (!shared)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::out_of_memory,
+                        "openshmem::parcelport::check_uniform_settings",
+                        "shmem_malloc failed on PE {}", my_pe);
+                }
+
+                shared[0] = mtu;
+                shared[1] = slots;
+                shared[2] = checksum ? 1 : 0;
+                shmem_barrier_all();
+
+                std::uint64_t root[count] = {};
+                shmem_getmem(root, shared, sizeof(root), 0);
+                if (!std::equal(root, root + count, shared))
+                {
+                    std::cerr
+                        << "openshmem: PE " << my_pe
+                        << ": the settings differ from those of PE 0: "
+                           "hpx.parcel.openshmem.mtu="
+                        << shared[0] << " (PE 0: " << root[0]
+                        << "), hpx.parcel.openshmem.slots=" << shared[1]
+                        << " (PE 0: " << root[1]
+                        << "), hpx.parcel.openshmem.checksum=" << shared[2]
+                        << " (PE 0: " << root[2]
+                        << "); all PEs must use the same values" << std::endl;
+
+                    // ends all PEs, the others may be waiting in a collective
+                    // operation already
+                    shmem_global_exit(EXIT_FAILURE);
+                }
+
+                // don't release the memory while others still read it
+                shmem_barrier_all();
+                shmem_free(shared);
+            }
+
+            static mailbox_array create_mailboxes(
+                util::runtime_configuration const& ini, std::size_t num_pes,
+                std::size_t my_pe, std::size_t mtu, std::size_t slots)
+            {
+                if (!util::openshmem_environment::enabled())
+                {
+                    return mailbox_array();
+                }
+                if (uniform_check(ini))
+                {
+                    check_uniform_settings(my_pe, mtu, slots, checksum(ini));
+                }
+                return mailbox_array(num_pes, my_pe, mtu, slots,
+                    symmetric_memory_size(ini), checksum(ini),
+                    scan_window(ini));
             }
 
         public:
@@ -244,7 +300,6 @@ namespace hpx::parcelset {
             parcelport(util::runtime_configuration const& ini,
                 threads::policies::callback_notifier const& notifier)
               : base_type(ini, here(0), notifier)
-              , ini_(ini)
               , stopped_(false)
               , num_pes_(static_cast<std::size_t>(
                     util::openshmem_environment::enabled() ? shmem_n_pes() : 1))
@@ -258,11 +313,8 @@ namespace hpx::parcelset {
                         0)
               , slots_(util::openshmem_environment::enabled() ? slots(ini) : 1)
               , stop_timeout_(stop_timeout(ini))
-              , mailboxes_(util::openshmem_environment::enabled() ?
-                        mailbox_array(num_pes_, my_pe_, mtu_, slots_,
-                            symmetric_memory_size(ini), checksum(ini),
-                            scan_window(ini)) :
-                        mailbox_array())
+              , mailboxes_(
+                    create_mailboxes(ini, num_pes_, my_pe_, mtu_, slots_))
               , sender_(&mailboxes_)
               , receiver_(*this)
             {
@@ -280,11 +332,6 @@ namespace hpx::parcelset {
                         ini, "hpx.parcel.openshmem.worker_progress", 1) != 0;
                 send_immediate_ = hpx::util::get_entry_as<int>(ini,
                                       "hpx.parcel.openshmem.sendimm", 1) != 0;
-
-                if (uniform_check(ini))
-                {
-                    publish_protocol_fingerprint();
-                }
             }
 
             parcelport(parcelport const&) = delete;
@@ -294,109 +341,10 @@ namespace hpx::parcelset {
 
             ~parcelport() override = default;
 
-            // Every PE must run the same wire-protocol parameters (mtu, slots,
-            // checksum): the rx-ring modulo, the page geometry and the
-            // checksum agreement are all part of the wire format, so a
-            // mismatch corrupts transfers silently.  Each PE publishes a
-            // fingerprint of the trio into its own word of the symmetric carve
-            // (publish_protocol_fingerprint(), called from the constructor) and
-            // later reads the words of the other PEs
-            // (check_protocol_config_uniformity(), called from do_run()).  The
-            // words are at the start of the carve: their offset doesn't depend
-            // on the values that are compared.
-            //
-            // The publish is a plain store into this PE's own symmetric memory,
-            // the others read it with shmem_uint32_atomic_fetch().  There is no
-            // fence or barrier between the two, so a PE may find words that
-            // are not published yet (zero) and skips those.
-            std::uint32_t protocol_fingerprint() const noexcept
-            {
-                return (static_cast<std::uint32_t>(mtu_) * 31u +
-                           static_cast<std::uint32_t>(slots_)) *
-                    31u +
-                    (mailboxes_.checksum_enabled() ? 1u : 0u);
-            }
-
-            // Publish this PE's fingerprint into its own word of the
-            // (zero-initialised) symmetric carve.  Done from the constructor
-            // so that no collective/barrier is needed in do_run(): rank 0
-            // (console) reaches do_run() before the workers have finished the
-            // AGAS boot, so a barrier there deadlocks the job.
-            void publish_protocol_fingerprint() const
-            {
-                std::uint32_t* const words = mailboxes_.config_words();
-                if (!words)
-                {
-                    HPX_THROW_EXCEPTION(hpx::error::out_of_memory,
-                        "openshmem::parcelport:"
-                        "publish_protocol_fingerprint",
-                        "mailbox_array config fingerprint row is null on PE " +
-                            std::to_string(my_pe_));
-                }
-                words[my_pe_] = protocol_fingerprint();
-            }
-
-            // Non-blocking: compare against every peer that has already
-            // published (non-zero word).  The later of any two PEs to reach
-            // do_run() sees the earlier one's word, so a mismatching pair is
-            // detected by at least one side without synchronising.
-            void check_protocol_config_uniformity() const
-            {
-                std::uint32_t const hash = protocol_fingerprint();
-                std::uint32_t* const words = mailboxes_.config_words();
-                if (!words)
-                {
-                    HPX_THROW_EXCEPTION(hpx::error::out_of_memory,
-                        "openshmem::parcelport:"
-                        "check_protocol_config_uniformity",
-                        "mailbox_array config fingerprint row is null on PE " +
-                            std::to_string(my_pe_));
-                }
-                bool mismatch = false;
-                for (std::size_t pe = 0; pe < num_pes_; ++pe)
-                {
-                    std::uint32_t const other_hash = (pe == my_pe_) ?
-                        words[pe] :
-                        shmem_uint32_atomic_fetch(
-                            &words[pe], static_cast<int>(pe));
-                    if (other_hash != 0 && other_hash != hash)
-                    {
-                        mismatch = true;
-                    }
-                }
-
-                if (mismatch)
-                {
-                    // Not every PE has to see the mismatch (see above), but
-                    // the launcher ends the whole job once one PE aborts.
-                    std::cerr << "openshmem: PE " << my_pe_
-                              << ": wire-protocol parameter mismatch across "
-                                 "PEs (mtu="
-                              << mtu_ << " slots=" << slots_ << " checksum="
-                              << (mailboxes_.checksum_enabled() ? 1 : 0)
-                              << " fingerprint=0x" << std::hex << hash
-                              << std::dec
-                              << ").  This PE must be launched "
-                                 "with the same hpx.parcel.openshmem.mtu, "
-                                 "hpx.parcel.openshmem.slots and "
-                                 "hpx.parcel.openshmem.checksum values as "
-                                 "every other PE.\n";
-                    std::abort();
-                }
-            }
-
             bool do_run()
             {
                 sender_.run();
                 receiver_.run();
-
-                // Every PE must run the same wire-protocol parameters; a
-                // mismatch corrupts transfers silently.  Enabled with
-                // hpx.parcel.openshmem.uniform_check=1.
-                if (uniform_check(ini_))
-                {
-                    check_protocol_config_uniformity();
-                }
 
                 // Unlike the GASNet-EX port (whose teams are always
                 // thread-multiple), an OpenSHMEM runtime may only provide
@@ -792,8 +740,6 @@ namespace hpx::parcelset {
                 drivers_running_.fetch_sub(1, std::memory_order_relaxed);
             }
 
-            util::runtime_configuration const& ini_;
-
             std::atomic<bool> stopped_;
             bool worker_progress_ = true;
             bool send_immediate_ = true;
@@ -885,7 +831,7 @@ struct hpx::traits::plugin_config_data<
                // tripwire and must be identical on every PE.
                "checksum = 1\n"
                // Compare mtu, slots and checksum across all PEs at startup.
-               // Off by default: every PE reads one word from each other PE.
+               // Has to be the same on every PE itself.
                "uniform_check = 0\n"
                // Max source PEs probed per receive-scan pass (0 = all).
                // Bounds the per-pass remote round-trip cost at large n.
