@@ -75,10 +75,11 @@ namespace hpx::threads::coroutines::detail::posix {
     // 2: MADV_DONTNEED (legacy; can cause cross-CPU TLB shootdowns)
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT extern int unbind_on_reset;
 
-    // In mode 1, the pages at the top of a recycled stack that are never
-    // advised (at least 1, 4 by default). A thread that stayed in them leaves
-    // the stack without a madvise call. See hpx.stacks.unbind_keep_pages.
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT extern std::size_t unbind_keep_pages;
+    // In mode 1, the bytes at the top of a recycled stack that are never
+    // advised (rounded up to whole pages, at least one page; 0x4000 by
+    // default). A thread that stayed in them leaves the stack without a
+    // madvise call. See hpx.stacks.unbind_keep_size.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT extern std::size_t unbind_keep_size;
 
 #if defined(_POSIX_MAPPED_FILES) && _POSIX_MAPPED_FILES > 0
     // An alternate signal stack of at least size bytes (rounded up to whole
@@ -195,18 +196,23 @@ namespace hpx::threads::coroutines::detail::posix {
             // the bottom of the kept pages shows if the thread went below
             // them. It is set only after a stack went past its first page
             // (here), so threads that stay in the first page never touch
-            // another page for it.
-            if (unbind_on_reset == 1 && unbind_keep_pages > 1)
+            // another page for it. Like the first-page watermark, a frame can
+            // straddle this word without writing it; the worst case is that
+            // lower pages stay resident until a later thread overwrites it.
+            if (unbind_on_reset == 1 && unbind_keep_size > page)
             {
-                // compared in pages, so that a large value can't overflow
-                if (unbind_keep_pages >= size / page)
+                // rounded up to whole pages and compared in pages, so that a
+                // large value can't overflow
+                std::size_t const keep_pages =
+                    (unbind_keep_size - 1) / page + 1;
+                if (keep_pages >= size / page)
                 {
                     // no whole page is left below the kept pages
                     *watermark = reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
                     return false;
                 }
 
-                std::size_t const keep = unbind_keep_pages * page;
+                std::size_t const keep = keep_pages * page;
                 void** const deep_watermark = static_cast<void**>(stack) +
                     ((size - keep) / sizeof(void*));
                 bool advised = false;

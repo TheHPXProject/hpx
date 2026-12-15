@@ -250,8 +250,8 @@ namespace hpx {
                     cmdline.rtcfg_.use_stack_guard_pages();
                 threads::coroutines::detail::posix::unbind_on_reset =
                     cmdline.rtcfg_.stack_unbind_on_reset();
-                threads::coroutines::detail::posix::unbind_keep_pages =
-                    cmdline.rtcfg_.stack_unbind_keep_pages();
+                threads::coroutines::detail::posix::unbind_keep_size =
+                    cmdline.rtcfg_.stack_unbind_keep_size();
 #endif
 #ifdef HPX_HAVE_VERIFY_LOCKS
                 if (cmdline.rtcfg_.enable_lock_detection())
