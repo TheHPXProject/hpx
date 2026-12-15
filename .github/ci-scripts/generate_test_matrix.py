@@ -40,13 +40,15 @@ def get_excluded_patterns(exclude_regex_files):
     return patterns
 
 def generate_matrix(ctest_output, num_buckets, exclude_files,
-        exclude_regex_files=()):
+        exclude_regex_files=(), include_regex=None):
     tests = []
     pattern = re.compile(r"^\s*Test\s*#\d+:\s*(.+)$")
 
     excluded = get_excluded_tests(exclude_files)
     # matched anywhere in the name, as by ctest --exclude-regex
     excluded_patterns = get_excluded_patterns(exclude_regex_files)
+    # matched anywhere in the name, as by ctest --tests-regex
+    included_pattern = re.compile(include_regex) if include_regex else None
 
     for line in ctest_output.splitlines():
         match = pattern.match(line)
@@ -55,6 +57,8 @@ def generate_matrix(ctest_output, num_buckets, exclude_files,
             if test_name in excluded or test_name.endswith('_perftest'):
                 continue
             if any(p.search(test_name) for p in excluded_patterns):
+                continue
+            if included_pattern and not included_pattern.search(test_name):
                 continue
             tests.append(test_name)
 
@@ -83,7 +87,7 @@ def generate_matrix(ctest_output, num_buckets, exclude_files,
         # is not in the target
         bucket_targets = []
         for t in bucket_tests:
-            target = re.sub(r'\.distributed\.(tcp|mpi|lci|lcw|gasnet)\.', '.', t)
+            target = re.sub(r'\.distributed\.(tcp|mpi|lci|lcw|gasnet|openshmem)\.', '.', t)
             bucket_targets.append(target)
 
         unique_targets = sorted(list(set(bucket_targets)))
@@ -125,6 +129,9 @@ if __name__ == "__main__":
         help="file listing regular expressions, one per line ('#' starts a "
         "comment); tests whose names contain a match are left out, as with "
         "ctest --exclude-regex; may be given more than once")
+    parser.add_argument("--include-regex", default=None, metavar="REGEX",
+        help="keep only the tests whose names contain a match, as with "
+        "ctest --tests-regex (default: all tests)")
     args = parser.parse_args()
 
     try:
@@ -137,7 +144,7 @@ if __name__ == "__main__":
             exclude_files = [DEFAULT_EXCLUDE_FILE]
 
         matrix = generate_matrix(input_data, args.num_jobs, exclude_files,
-            args.exclude_regex)
+            args.exclude_regex, args.include_regex)
         print(json.dumps(matrix))
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)

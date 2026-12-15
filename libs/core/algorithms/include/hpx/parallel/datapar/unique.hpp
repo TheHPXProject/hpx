@@ -14,7 +14,9 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/detail/unique.hpp>
+#include <hpx/parallel/datapar/iteration_factors.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/datapar/loop.hpp>
@@ -488,6 +490,26 @@ namespace hpx::parallel::detail {
                 HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj), is_fwd);
         }
     }
+
+    // Where the parts take the kernel, an iteration has the kernel's factor
+    // (iteration_factors::unique_kernel) instead of that of the element-wise
+    // loop (iteration_factors::unique; see parts_iteration_factor); for
+    // unique and for the parts of unique_copy.
+    template <typename ExPolicy, typename InIter, typename Pred, typename Proj>
+        requires(datapar_unique_applies<ExPolicy, InIter, Pred, Proj>())
+    struct parts_iteration_factor<sequential_unique_t<ExPolicy>, InIter, Pred,
+        Proj>
+    {
+        using factor = iteration_factors::unique_kernel;
+    };
+
+    template <typename ExPolicy, typename InIter, typename Pred, typename Proj>
+        requires(datapar_unique_applies<ExPolicy, InIter, Pred, Proj>())
+    struct parts_iteration_factor<sequential_unique_copy_t<ExPolicy>, InIter,
+        Pred, Proj>
+    {
+        using factor = iteration_factors::unique_kernel;
+    };
 
     // The parts of the parallel unique_copy (see sequential_unique_copy_t):
     // counting the elements a part copies (step 1 of the scan) and copying

@@ -15,14 +15,16 @@
 #include <hpx/parallel/segmented_algorithms/detail/capture_dispatch.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/dispatch.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <exception>
 #include <iterator>
 #include <list>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -363,7 +365,7 @@ namespace hpx::parallel::detail {
         return util::detail::algorithm_result<ExPolicy,
             util::in_out_result<SegIter, SegOutIter>>::
             get(hpx::dataflow(
-                [=](std::vector<hpx::future<void>>&& operations)
+                [=](std::vector<hpx::future<void>>&& operations) mutable
                     -> util::in_out_result<SegIter, SegOutIter> {
                     (void) hpx::wait_all_nothrow(operations);
                     std::list<std::exception_ptr> errors;

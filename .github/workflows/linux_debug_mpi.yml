@@ -1,0 +1,54 @@
+# Copyright (c) 2026 The STE||AR Group
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+# All distributed tests over the MPI parcelport. The container image has Open MPI
+# (parcelport_build_env in https://github.com/STEllAR-GROUP/docker_build_env).
+
+name: Linux (Debug, MPI parcelport)
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+      - 'release**'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mpi:
+    name: Clang
+    uses: ./.github/workflows/sharded-build-and-test.yml
+    with:
+      # the localities of a test exchange their messages through /dev/shm, the
+      # default of 64 MB is too small for that
+      container: '{"image": "stellargroup/parcelport_build_env:1", "options": "--shm-size=4g"}'
+      base-targets: hpx_core core components
+      shards: 8
+      include-regex: '\.distributed\.mpi\.'
+      exclude-regex-files: .github/workflows/distributed.exclude.regex
+      artifact-prefix: hpx-build-mpi
+      # std::stable_sort of the image's libstdc++ 12 uses the deprecated
+      # std::get_temporary_buffer, which clang reports
+      configure: |
+        cmake \
+          -S "$GITHUB_WORKSPACE" \
+          -B "$GITHUB_WORKSPACE/build" \
+          -G Ninja \
+          -DCMAKE_BUILD_TYPE=Debug \
+          -DCMAKE_CXX_FLAGS=-Wno-deprecated-declarations \
+          -DHPX_WITH_MALLOC=system \
+          -DHPX_WITH_FETCH_ASIO=On \
+          -DHPX_WITH_COMPILER_WARNINGS=On \
+          -DHPX_WITH_COMPILER_WARNINGS_AS_ERRORS=On \
+          -DHPX_WITH_CHECK_MODULE_DEPENDENCIES=On \
+          -DHPX_WITH_TESTS=On \
+          -DHPX_WITH_EXAMPLES=Off \
+          -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=2 \
+          -DHPX_WITH_PARCELPORT_MPI=On

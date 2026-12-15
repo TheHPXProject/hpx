@@ -14,6 +14,8 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/minmax.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
+#include <hpx/parallel/datapar/iteration_factors.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/result_types.hpp>
@@ -389,6 +391,12 @@ namespace hpx::parallel::detail {
             std::size_t largest = 0;
         };
 
+// GCC 14 takes the loads of the packs for reads past the end of a range of
+// fewer elements than a block, which never reaches them (count - i >= block)
+#if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 140000
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+#endif
         template <typename F, typename Proj>
         [[nodiscard]] static std::optional<min_max_positions>
         smallest_and_largest(T const* first, std::size_t const count,
@@ -477,6 +485,9 @@ namespace hpx::parallel::detail {
             return min_max_positions{
                 smallest.position(first, proj), largest.position(first, proj)};
         }
+#if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 140000
+#pragma GCC diagnostic pop
+#endif
     };
 
     // min_element, max_element and minmax_element with
@@ -683,6 +694,18 @@ namespace hpx::parallel::detail {
                 HPX_FORWARD(Policy, policy)),
             first, last, HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
     }
+
+    // Where the parts take the kernel, an iteration has the kernel's factor
+    // (iteration_factors::minmax_element_kernel) instead of that of the
+    // element-wise loop (iteration_factors::minmax_element; see
+    // parts_iteration_factor).
+    template <typename ExPolicy, typename FwdIter, typename F, typename Proj>
+        requires(datapar_min_max_element_applies<ExPolicy, FwdIter, F, Proj>())
+    struct parts_iteration_factor<sequential_minmax_element_t<ExPolicy>,
+        FwdIter, F, Proj>
+    {
+        using factor = iteration_factors::minmax_element_kernel;
+    };
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
         typename F, typename Proj>

@@ -13,6 +13,8 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/parallel/algorithms/detail/adjacent_find.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
+#include <hpx/parallel/datapar/iteration_factors.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/datapar/loop.hpp>
@@ -100,6 +102,21 @@ namespace hpx::parallel::detail {
                 first, last, std::forward<PredProj>(pred_projected));
         }
     }
+
+    // Where the parts take the kernel, an iteration has the kernel's factor
+    // (iteration_factors::adjacent_find_kernel) instead of that of the
+    // element-wise loop (iteration_factors::adjacent_find; see
+    // parts_iteration_factor).
+    template <typename ExPolicy, typename ZipIter, typename PredProj>
+        requires(
+            (hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+                datapar_equality_applies_zip_v<ExPolicy, ZipIter, PredProj>) &&
+            datapar_zip_predicate_applies<ExPolicy, ZipIter, PredProj>())
+    struct parts_iteration_factor<sequential_adjacent_find_t<ExPolicy>, ZipIter,
+        PredProj>
+    {
+        using factor = iteration_factors::adjacent_find_kernel;
+    };
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIter,
         typename Token, typename PredProj>

@@ -18,13 +18,15 @@
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/threading_base.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <iosfwd>
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::mpi::experimental {
 

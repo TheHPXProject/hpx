@@ -150,11 +150,12 @@ set(execution_compat_headers
 )
 # cmake-format: on
 
-if(TARGET eve::eve)
+# the target of the chosen datapar backend, if it has one: a parent project may
+# define eve::eve or SVE::sve while that library isn't the backend (see
+# hpx_check_eve_supported)
+if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND TARGET eve::eve)
   set(execution_optional_dependencies eve::eve)
-endif()
-
-if(TARGET SVE::sve)
+elseif(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE") AND TARGET SVE::sve)
   set(execution_optional_dependencies SVE::sve)
 endif()
 
@@ -195,6 +196,7 @@ add_hpx_module(
     hpx_datastructures
     hpx_errors
     hpx_execution_base
+    hpx_format
     hpx_functional
     hpx_futures
     hpx_iterator_support

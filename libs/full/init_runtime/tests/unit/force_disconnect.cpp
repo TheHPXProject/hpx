@@ -48,12 +48,16 @@
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -760,6 +764,65 @@ void test_disconnect_unreachable_locality(
     HPX_TEST(!ec);
 }
 
+// The step the test is in. A hung step is reported by the watchdog below,
+// because a test that ctest kills on its timeout loses its buffered output
+// and shows nothing of where it stopped.
+std::mutex phase_mtx;
+std::condition_variable phase_cv;
+std::string phase = "starting the runtime";
+bool test_done = false;
+
+void enter_phase(std::string const& name)
+{
+    {
+        std::lock_guard<std::mutex> l(phase_mtx);
+        phase = name;
+    }
+    phase_cv.notify_all();
+    std::cout << name << std::endl;
+}
+
+// No step takes more than a few seconds, nor more than a minute on a loaded
+// machine. A step that doesn't end within this time hangs: report it and
+// abort, so that a core dump shows where.
+constexpr std::chrono::seconds phase_timeout(300);
+
+// The whole test takes about a minute (up to 80 s on a loaded machine). It is
+// aborted the same way before CTest's timeout (420 s, see CMakeLists.txt)
+// kills it, so that a step that hangs after slow earlier ones is reported too.
+constexpr std::chrono::seconds test_timeout(400);
+
+void watchdog()
+{
+    auto const test_deadline = std::chrono::steady_clock::now() + test_timeout;
+
+    std::unique_lock<std::mutex> l(phase_mtx);
+    while (!test_done)
+    {
+        std::string const current = phase;
+        auto const deadline =
+            (std::min) (std::chrono::steady_clock::now() + phase_timeout,
+                test_deadline);
+        if (!phase_cv.wait_until(
+                l, deadline, [&] { return test_done || phase != current; }))
+        {
+            if (deadline == test_deadline)
+            {
+                std::cerr << "force_disconnect: the test took more than "
+                          << test_timeout.count() << " s, in step '" << current
+                          << "', aborting" << std::endl;
+            }
+            else
+            {
+                std::cerr << "force_disconnect: no progress for "
+                          << phase_timeout.count() << " s in step '" << current
+                          << "', aborting" << std::endl;
+            }
+            std::abort();
+        }
+    }
+}
+
 // hpx::finalize() is asynchronous: it merely flags all localities to stop
 // scheduling new work and returns almost immediately, regardless of
 // whether shutdown actually completes promptly (or hangs, e.g. because of
@@ -776,7 +839,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
     hpx::get_config().tolerate_node_faults(true);
 
     std::uint32_t const locality_id = hpx::get_locality_id();
-    std::cout << "locality " << locality_id << " reached hpx_main\n";
+    enter_phase(
+        "locality " + std::to_string(locality_id) + " reached hpx_main");
 
     test_non_hpx_thread_guard();
     test_console_cannot_disconnect_itself(locality_id);
@@ -792,7 +856,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
         exe = vm["launch"].as<std::string>();
     }
 
-    std::cout << "Launching " << exe << "\n";
+    enter_phase("Launching " + fs::to_string(exe) + " twice");
 
     process::child w1 = process::launch_connecting_locality(
         fs::to_string(exe), {"--hpx:threads=1"}, {}, 1);
@@ -806,6 +870,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     HPX_TEST_EQ(hpx::find_all_localities().size(), static_cast<std::size_t>(3));
 
+    enter_phase("Disconnecting the first two localities.");
+
     for (hpx::id_type const& id : hpx::find_remote_localities())
     {
         wait_for_worker_startup(id);
@@ -815,55 +881,62 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_double_disconnect_should_fail(first);
     test_sequential_disconnects(second);
 
+    enter_phase("Waiting for the first two localities to exit.");
     int const exit_code1 = w1.wait_for_exit(hpx::launch::sync);
     HPX_TEST_EQ(exit_code1, 0);
     int const exit_code2 = w2.wait_for_exit(hpx::launch::sync);
     HPX_TEST_EQ(exit_code2, 0);
 
-    std::cout
-        << "Disconnecting a locality with an action still in flight to it.\n";
+    enter_phase(
+        "Disconnecting a locality with an action still in flight to it.");
     {
         auto [w3, id3] = launch_worker(exe, 3);
         test_disconnect_with_inflight_parcel(id3);
+        enter_phase("Waiting for the locality to exit.");
         int const exit_code3 = w3.wait_for_exit(hpx::launch::sync);
         HPX_TEST_EQ(exit_code3, 0);
     }
 
-    std::cout
-        << "Repeated connect/disconnect cycles across distinct localities.\n";
+    enter_phase(
+        "Repeated connect/disconnect cycles across distinct localities.");
     test_repeated_connect_disconnect_cycles(exe, 2, 4);
 
-    std::cout << "Claiming a locality, releasing it, and racing two "
-                 "force_disconnect calls on it.\n";
+    enter_phase("Claiming a locality, releasing it, and racing two "
+                "force_disconnect calls on it.");
     {
         auto [w6, id6] = launch_worker(exe, 6);
         test_claim_and_release(id6);
         test_concurrent_double_disconnect_race(id6);
+        enter_phase("Waiting for the locality to exit.");
         int const exit_code6 = w6.wait_for_exit(hpx::launch::sync);
         HPX_TEST_EQ(exit_code6, 0);
     }
 
-    std::cout << "Disconnecting a locality from another worker locality.\n";
+    enter_phase("Disconnecting a locality from another worker locality.");
     {
         auto [w8, id8] = launch_worker(exe, 8);
         auto [w9, id9] = launch_worker(exe, 9);
         test_disconnect_from_worker(id8, id9);
+        enter_phase("Waiting for the disconnected locality to exit.");
         int const exit_code9 = w9.wait_for_exit(hpx::launch::sync);
         HPX_TEST_EQ(exit_code9, 0);
 
         hpx::error_code ec(hpx::throwmode::lightweight);
+        enter_phase("Disconnecting the calling locality.");
         HPX_TEST_EQ(hpx::force_disconnect(id8, ec), 0);
         HPX_TEST(!ec);
+        enter_phase("Waiting for the calling locality to exit.");
         int const exit_code8 = w8.wait_for_exit(hpx::launch::sync);
         HPX_TEST_EQ(exit_code8, 0);
     }
 
-    std::cout << "Disconnecting a locality whose process is already gone.\n";
+    enter_phase("Disconnecting a locality whose process is already gone.");
     {
         auto [w7, id7] = launch_worker(exe, 7);
         test_disconnect_unreachable_locality(w7, id7);
     }
 
+    enter_phase("Shutting down.");
     finalize_time = std::chrono::steady_clock::now();
     return hpx::finalize();
 }
@@ -887,8 +960,17 @@ int main(int const argc, char* argv[])
     init_args.desc_cmdline = desc_commandline;
     init_args.cfg = cfg;
 
+    std::thread watchdog_thread(watchdog);
+
     HPX_TEST_EQ_MSG(hpx::init(argc, argv, init_args), 0,
         "HPX main exited with non-zero status");
+
+    {
+        std::lock_guard<std::mutex> l(phase_mtx);
+        test_done = true;
+    }
+    phase_cv.notify_all();
+    watchdog_thread.join();
 
     // Measure the actual end-to-end shutdown duration, i.e. the time it took
     // hpx::init() to return after hpx::finalize() was called above. This is a

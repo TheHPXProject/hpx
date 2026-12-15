@@ -14,7 +14,9 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <vector>
+#endif
 
 namespace hpx::compute::host::distributed {
 

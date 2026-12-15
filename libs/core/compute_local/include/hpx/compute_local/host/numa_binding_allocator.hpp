@@ -21,19 +21,23 @@
 #include <hpx/modules/topology.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <concepts>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <memory>
 #include <sstream>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 #if defined(__linux) || defined(linux) || defined(__linux__)
-#include <iostream>
 #include <linux/unistd.h>
 #include <sys/mman.h>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <iostream>
+#endif
 #endif
 
 // Can be used to enable debugging of the allocator page mapping

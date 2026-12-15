@@ -453,7 +453,7 @@ namespace hpx {
             result_type values =
                 traits::acquire_future<result_type>()(lazy_values);
 
-            if (n > values.size())
+            if (n > hpx::util::size(values))
             {
                 return hpx::make_exceptional_future<
                     when_some_result<result_type>>(HPX_GET_EXCEPTION(

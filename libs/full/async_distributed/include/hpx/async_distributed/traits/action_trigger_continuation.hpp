@@ -6,11 +6,14 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
 #include <hpx/async_distributed/continuation_fwd.hpp>
 #include <hpx/async_distributed/trigger.hpp>
 #include <hpx/modules/actions_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 namespace hpx::traits {
 

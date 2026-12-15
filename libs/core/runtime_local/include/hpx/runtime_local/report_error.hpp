@@ -11,7 +11,9 @@
 #include <hpx/config.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
+#endif
 
 namespace hpx {
 

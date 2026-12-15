@@ -233,9 +233,10 @@ namespace hpx::execution::experimental {
     /// \note Customizations of runs_on_one_core must be noexcept; a
     ///       customization that isn't is rejected at compile time.
     ///
-    /// \return Whether processing_units_count returns 1 for the loop and
-    ///         get_chunk_size gives it one chunk, so that they don't have to
-    ///         be called; false if that can't be told cheaply.
+    /// \return Whether processing_units_count returns 1 for the loop, which
+    ///         then runs as one chunk, so that processing_units_count and
+    ///         get_chunk_size don't have to be called; false if that can't be
+    ///         told cheaply.
     ///
     HPX_CXX_CORE_EXPORT inline constexpr struct runs_on_one_core_t final
     {

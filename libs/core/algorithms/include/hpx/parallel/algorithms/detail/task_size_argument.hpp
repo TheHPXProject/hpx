@@ -11,6 +11,7 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
 
 #include <cstddef>
@@ -120,6 +121,42 @@ namespace hpx::parallel::detail {
         return {size, hpx::chrono::picoseconds(0)};
     }
 
+    // The factor of an iteration of the loop the parts of a parallel
+    // algorithm run: Tag is the dispatch point the algorithm calls for its
+    // parts (sequential_find_t<policy_kind_t<ExPolicy>>, for instance), Args
+    // the types the choice of the loop depends on. Without a specialization
+    // the parts run the algorithm's own loop, whose factor the algorithm has.
+    // Another implementation of the dispatch point, taken for some of these
+    // types, specializes this for them with its own factor (a member type
+    // factor), next to its overload of the dispatch point and under the same
+    // condition, so that the factor describes the loop that runs. Only
+    // implementations whose factor differs from the algorithm's need to
+    // specialize it.
+    HPX_CXX_CORE_EXPORT template <typename Tag, typename... Args>
+    struct parts_iteration_factor
+    {
+    };
+
+    // The size of an iteration as task_size_of_iteration_with gives it, with
+    // the factor of the loop the parts run (Parts, a parts_iteration_factor)
+    // where it has one, else with Factor, the algorithm's factor.
+    HPX_CXX_CORE_EXPORT template <typename OutIter, typename Factor,
+        typename Parts, typename... Args, typename F, typename... Iters>
+    [[nodiscard]] hpx::threads::task_size_and_time task_size_of_parts_iteration(
+        F const& f, Iters const&... its) noexcept
+    {
+        if constexpr (requires { typename Parts::factor; })
+        {
+            return task_size_of_iteration_with<OutIter, typename Parts::factor,
+                Args...>(f, its...);
+        }
+        else
+        {
+            return task_size_of_iteration_with<OutIter, Factor, Args...>(
+                f, its...);
+        }
+    }
+
     // Whether the iterators dest and first refer to the same element, for
     // an algorithm that may write its results over its input (transform
     // into its input). Only contiguous iterators are compared, by the address
@@ -168,8 +205,8 @@ namespace hpx::parallel::detail {
     [[nodiscard]] hpx::threads::task_size_and_time
     task_size_of_iteration_writing(F const& f, Iters const&... its) noexcept
     {
-        return task_size_of_iteration_with<OutIter, std::ratio<1>, Args...>(
-            f, its...);
+        return task_size_of_iteration_with<OutIter,
+            iteration_factors::memory_bound, Args...>(f, its...);
     }
 
     // The size of an iteration that reads an element of first, calls f with
