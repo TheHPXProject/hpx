@@ -13,6 +13,7 @@
 #include <hpx/modules/topology.hpp>
 #include <hpx/thread.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
