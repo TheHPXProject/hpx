@@ -10,6 +10,7 @@
 #include <hpx/modules/command_line_handling.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/plugin.hpp>
@@ -99,6 +100,29 @@ namespace hpx::parcelset {
                     locality(static_cast<std::int32_t>(my_pe)));
             }
 
+            // Unlike get_entry_as(), this doesn't replace a value that is not a
+            // number by the default.
+            static std::size_t get_size_setting(
+                util::runtime_configuration const& ini, std::string const& key,
+                std::size_t const dflt)
+            {
+                std::string const entry = ini.get_entry(key, "");
+                if (entry.empty())
+                {
+                    return dflt;
+                }
+                try
+                {
+                    return hpx::util::from_string<std::size_t>(entry);
+                }
+                catch (hpx::util::bad_lexical_cast const&)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "hpx::parcelset::policies::openshmem::parcelport",
+                        "{} must be a number (is '{}')", key, entry);
+                }
+            }
+
             // Page size.  0 (the default) selects it automatically: as large
             // as 1 MiB (fewer atomics/fences/loop iterations per byte, about
             // 25% faster on 8 nodes than 64 KiB), but shrunk as the job grows
@@ -110,8 +134,7 @@ namespace hpx::parcelset {
                 std::size_t num_pes, std::size_t slots)
             {
                 std::size_t const configured =
-                    hpx::util::get_entry_as<std::size_t>(
-                        ini, "hpx.parcel.openshmem.mtu", 0);
+                    get_size_setting(ini, "hpx.parcel.openshmem.mtu", 0);
                 if (configured != 0)
                 {
                     // Very small pages hold hardly more than their header and
@@ -150,9 +173,9 @@ namespace hpx::parcelset {
             // protocol), same caveat as mtu.
             static std::size_t slots(util::runtime_configuration const& ini)
             {
-                std::size_t const slots = hpx::util::get_entry_as<std::size_t>(
-                    ini, "hpx.parcel.openshmem.slots",
-                    mailbox_array::default_slots_per_dst);
+                std::size_t const slots =
+                    get_size_setting(ini, "hpx.parcel.openshmem.slots",
+                        mailbox_array::default_slots_per_dst);
                 if (slots == 0)
                 {
                     return 1;
