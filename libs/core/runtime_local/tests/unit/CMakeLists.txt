@@ -4,13 +4,20 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests numa_sensitive pool_timer report_error_stop thread_mapper
-          termination_detection termination_detection_priority
+set(tests
+    interval_timer_restart
+    numa_sensitive
+    pool_timer
+    report_error_stop
+    thread_mapper
+    termination_detection
+    termination_detection_priority
 )
 
 set(pool_timer_PARAMETERS THREADS_PER_LOCALITY 4 TIMEOUT 60 ARGS
                           --hpx:ini=hpx.threadpools.timer_pool_size=1
 )
+set(interval_timer_restart_PARAMETERS THREADS_PER_LOCALITY 2 TIMEOUT 30)
 set(thread_mapper_PARAMETERS THREADS_PER_LOCALITY 4)
 set(termination_detection_PARAMETERS THREADS_PER_LOCALITY 4)
 set(termination_detection_priority_PARAMETERS THREADS_PER_LOCALITY 1)
