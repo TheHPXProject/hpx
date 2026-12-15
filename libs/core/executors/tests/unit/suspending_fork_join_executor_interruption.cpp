@@ -142,13 +142,14 @@ namespace {
                     unexpected = std::current_exception();
                 }
             });
+            hpx::thread::id const caller_id = caller.get_id();
 
             std::thread controller([&] {
                 while (!entered.load(std::memory_order_acquire))
                 {
                     std::this_thread::yield();
                 }
-                caller.interrupt();
+                hpx::thread::interrupt(caller_id);
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
                 release.store(true, std::memory_order_release);
             });
