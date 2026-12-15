@@ -325,7 +325,10 @@ def build_cmd(options, args):
     for arg in args:
         cmd += [arg]
 
-    if options.localities > 1:
+    # A single locality started as a GASNet job needs the settings as well, it
+    # uses the parcelport with hpx.loopback_network=1.
+    if options.localities > 1 or (options.parcelport == 'gasnet' and
+            options.runwrapper in ('gasnet', 'gasnet-smp')):
         # Selecting the parcelport for hpx via hpx ini configuration
         # gasnet: parcels injected from the io thread do not wake an idle HPX
         # worker thread, which adds ~80 ms per message hop and makes round-trip

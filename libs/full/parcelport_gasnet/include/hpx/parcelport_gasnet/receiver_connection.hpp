@@ -488,7 +488,7 @@ namespace hpx::parcelset::policies::gasnet {
                         *pp_, buffer_, static_cast<std::size_t>(-1));
                     // buffer_.chunks_ now holds entries for all chunks,
                     // including the non-zero-copy (index) ones
-                    optimized_ = true;
+                    optimized_ = !parcels_.empty();
                 }
                 catch (...)
                 {
@@ -500,7 +500,13 @@ namespace hpx::parcelset::policies::gasnet {
                     // drop the message in finish_message().
                     report_drop("decoding a parcel");
                     parcels_.clear();
-                    buffer_.chunks_.clear();
+                }
+
+                // Decoding reports most errors instead of throwing, it
+                // returns no parcels then. The chunks don't refer to valid
+                // memory in either case.
+                if (!optimized_)
+                {
                     dropped_ = true;
                     optimize = false;
                 }

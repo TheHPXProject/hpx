@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -56,6 +57,12 @@ namespace hpx::util {
         util::runtime_configuration const& cfg)
     {
 #if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_MODULE_GASNET_BASE)
+        // a local runtime doesn't use any parcelport
+        if (cfg.mode_ == hpx::runtime_mode::local)
+        {
+            return false;
+        }
+
         // The gasnet parcelport is used only if it is enabled
         // (hpx.parcel.gasnet.enable=1) and no other parcelport bootstraps
         // the job (hpx.parcel.bootstrap unset or gasnet): otherwise every
@@ -112,28 +119,42 @@ namespace hpx::util {
     {
         std::size_t const configured =
             get_entry_as<std::size_t>(cfg, "hpx.parcel.gasnet.mtu", 0);
+
+        constexpr std::size_t budget = std::size_t(256) << 20;
+        constexpr std::size_t max_mtu = std::size_t(1) << 20;
+        constexpr std::size_t min_auto_mtu = std::size_t(64) << 10;
+
+        // symmetric_bytes() must not overflow (nor the product below); half
+        // of the address space leaves ample room for the rows besides the
+        // pages
+        if ((std::max) (configured, max_mtu) >
+            (std::numeric_limits<std::size_t>::max)() / 4 / num_pes / slots)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "hpx::util::gasnet_environment::mtu",
+                "hpx.parcel.gasnet.slots ({}) and hpx.parcel.gasnet.mtu ({}) "
+                "are too large",
+                slots, configured);
+        }
+
         if (configured != 0)
         {
-            // pages are scanned in 32-bit words (the parcelport also checks
-            // that a page is larger than its header)
-            if (configured % 4 != 0)
+            // a multiple of 64 keeps the pages aligned to cache lines
+            if (configured < min_mtu || configured % 64 != 0)
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                     "hpx::util::gasnet_environment::mtu",
-                    "hpx.parcel.gasnet.mtu must be a multiple of 4 (is {})",
-                    configured);
+                    "hpx.parcel.gasnet.mtu must be 0 or a multiple of 64 that "
+                    "is at least {} (is {})",
+                    min_mtu, configured);
             }
             return configured;
         }
 
-        constexpr std::size_t budget = std::size_t(256) << 20;
-        constexpr std::size_t max_mtu = std::size_t(1) << 20;
-        constexpr std::size_t min_mtu = std::size_t(64) << 10;
-
         std::size_t const denom =
             (std::max) (std::size_t(1), num_pes * slots * 2);
         std::size_t const m = (std::min) (max_mtu, budget / denom);
-        std::size_t p = min_mtu;
+        std::size_t p = min_auto_mtu;
         while (p * 2 <= m)
         {
             p *= 2;

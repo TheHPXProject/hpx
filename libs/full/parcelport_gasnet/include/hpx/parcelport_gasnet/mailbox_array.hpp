@@ -48,11 +48,13 @@ namespace hpx::parcelset::policies::gasnet {
     // TX/RX page-arena + per-pair 64-bit credit-word protocol
     //
     // ONE carve of the local GASNet registered segment holds everything:
+    //     scratch  : npes * 4             (per-PE fingerprint, uniformity check;
+    //                                      first, as its position must not
+    //                                      depend on the compared settings)
     //     tx       : npes * num slots * mtu   (my outbound staging/scratch pages)
     //     rx       : npes * num slots * mtu   (my shared inbound landing pages)
     //     produced : npes * npes * 4      (uint32, low-32 of per-pair word)
     //     consumed : npes * npes * 4      (uint32, high-32 of per-pair word)
-    //     scratch  : npes * 4             (per-PE fingerprint, uniformity check)
     //   -> one 64-bit credit per (sender i, receiver j): low32 = produced,
     //      high32 = consumed.  Payload lives in the tx/rx page pools which
     //      are O(npes * SLOTS) and linear in the number of PEs; the npes^2
@@ -430,6 +432,8 @@ namespace hpx::parcelset::policies::gasnet {
         //
         //   2 * npes * slots * mtu + 2 * npes^2 * 4 + npes * 4 bytes
         //
+        // (the last term rounded up to 64).
+        //
         // With the defaults (slots=8, mtu=64 KiB, the smallest automatic
         // value) the footprint is ~1 MiB per added PE, so a 1024-PE run
         // occupies ~1 GiB of registered memory.
@@ -493,15 +497,16 @@ namespace hpx::parcelset::policies::gasnet {
             carved_bytes_ = bytes;
 
             std::size_t const pages = num_pes_ * slots_per_dst_ * mtu_;
-            tx_beg_ = base;
-            tx_end_ = base + pages;
+            scratch_beg_ = reinterpret_cast<std::uint32_t*>(base);
+            tx_beg_ =
+                base + hpx::util::gasnet_environment::scratch_bytes(num_pes_);
+            tx_end_ = tx_beg_ + pages;
             rx_beg_ = tx_end_;
             rx_end_ = rx_beg_ + pages;
             produced_beg_ = reinterpret_cast<std::uint32_t*>(rx_end_);
             produced_end_ = produced_beg_ + num_pes_ * num_pes_;
             consumed_beg_ = produced_end_;
             consumed_end_ = consumed_beg_ + num_pes_ * num_pes_;
-            scratch_beg_ = reinterpret_cast<std::uint32_t*>(consumed_end_);
 
             // Zeroed produced/consumed = correct monotonic start state (0
             // pages produced/consumed).  tx/rx pages are always fully staged
