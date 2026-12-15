@@ -317,7 +317,7 @@ for all the future or shared_future arguments to be ready before executing the c
 line retrieves the value of the second future in the tuple using ``hpx::get()`` and prints it to the console.
 
 Common future call shapes
-........................
+.........................
 
 The following call shapes show the types a callable receives and the result
 of each operation. Here ``F<T>`` means ``hpx::future<T>``, ``g`` is a callable,
