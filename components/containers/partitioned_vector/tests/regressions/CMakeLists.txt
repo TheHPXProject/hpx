@@ -6,6 +6,7 @@
 
 set(tests partitioned_vector_2201 partitioned_vector_constructor_6650
           partitioned_vector_fewer_partitions_than_localities
+          partitioned_vector_from_id
 )
 
 set(partitioned_vector_2201_FLAGS COMPONENT_DEPENDENCIES partitioned_vector)
@@ -16,6 +17,8 @@ set(partitioned_vector_fewer_partitions_than_localities_FLAGS
     COMPONENT_DEPENDENCIES partitioned_vector
 )
 set(partitioned_vector_fewer_partitions_than_localities_PARAMETERS LOCALITIES 3)
+set(partitioned_vector_from_id_FLAGS COMPONENT_DEPENDENCIES partitioned_vector)
+set(partitioned_vector_from_id_PARAMETERS LOCALITIES 2)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)
