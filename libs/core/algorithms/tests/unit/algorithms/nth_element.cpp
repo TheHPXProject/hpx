@@ -11,10 +11,13 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <iostream>
 #include <iterator>
+#include <numeric>
 #include <random>
+#include <ranges>
 #include <string>
 #include <vector>
 
@@ -345,6 +348,116 @@ void nth_element_bad_alloc_test()
     test_nth_element_bad_alloc<std::random_access_iterator_tag>();
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// Small ranges, where the partitioning narrows down to a range of one
+// element. The range is followed by a guard element with the same key as the
+// largest element of the range: nth_element must neither compare it nor move
+// it (an element with an equal key is the one that would be swapped in).
+struct keyed_value
+{
+    int key;
+    int id;
+};
+
+constexpr int guard_id = -1;
+
+template <typename NthElement>
+void test_nth_element_small_range(char const* name,
+    std::vector<int> const& keys, std::size_t const nth_index,
+    NthElement&& nth_element)
+{
+    std::vector<keyed_value> buf;
+    for (std::size_t i = 0; i != keys.size(); ++i)
+    {
+        buf.push_back({keys[i], static_cast<int>(i)});
+    }
+    int const guard_key = *std::max_element(keys.begin(), keys.end());
+    buf.push_back({guard_key, guard_id});
+
+    std::atomic<int> guard_compared(0);
+    auto comp = [&](keyed_value const& a, keyed_value const& b) {
+        if (a.id == guard_id || b.id == guard_id)
+        {
+            ++guard_compared;
+        }
+        return a.key < b.key;
+    };
+
+    auto const first = buf.begin();
+    auto const last = buf.begin() + static_cast<std::ptrdiff_t>(keys.size());
+    auto const nth = first + static_cast<std::ptrdiff_t>(nth_index);
+    nth_element(first, nth, last, comp);
+
+    // the guard is neither compared, nor moved into the range
+    HPX_TEST_EQ_MSG(guard_compared.load(), 0, name);
+    HPX_TEST_EQ_MSG(last->id, guard_id, name);
+    HPX_TEST_EQ_MSG(last->key, guard_key, name);
+    for (auto it = first; it != last; ++it)
+    {
+        HPX_TEST_NEQ_MSG(it->id, guard_id, name);
+    }
+
+    // the nth element is the one std::nth_element finds, and the range is
+    // partitioned around it
+    std::vector<int> expected(keys);
+    std::nth_element(expected.begin(),
+        expected.begin() + static_cast<std::ptrdiff_t>(nth_index),
+        expected.end());
+    HPX_TEST_EQ_MSG(nth->key, expected[nth_index], name);
+    for (auto it = first; it != nth; ++it)
+    {
+        HPX_TEST_LTE_MSG(it->key, nth->key, name);
+    }
+    for (auto it = nth + 1; it != last; ++it)
+    {
+        HPX_TEST_LTE_MSG(nth->key, it->key, name);
+    }
+}
+
+template <typename NthElement>
+void test_nth_element_small_ranges(NthElement&& nth_element)
+{
+    std::vector<int> ascending(100);
+    std::iota(ascending.begin(), ascending.end(), 0);
+
+    test_nth_element_small_range("one element", {42}, 0, nth_element);
+    test_nth_element_small_range(
+        "two elements, nth = first", {2, 1}, 0, nth_element);
+    test_nth_element_small_range(
+        "two elements, nth = last - 1", {2, 1}, 1, nth_element);
+    test_nth_element_small_range(
+        "sorted three elements, nth = last - 1", {1, 2, 3}, 2, nth_element);
+    test_nth_element_small_range("sorted range, nth = last - 1", ascending,
+        ascending.size() - 1, nth_element);
+}
+
+void nth_element_small_range_test()
+{
+    using namespace hpx::execution;
+
+    test_nth_element_small_ranges(
+        [](auto first, auto nth, auto last, auto comp) {
+            hpx::nth_element(seq, first, nth, last, comp);
+        });
+    test_nth_element_small_ranges(
+        [](auto first, auto nth, auto last, auto comp) {
+            hpx::nth_element(par, first, nth, last, comp);
+        });
+    test_nth_element_small_ranges(
+        [](auto first, auto nth, auto last, auto comp) {
+            hpx::nth_element(par(task), first, nth, last, comp).get();
+        });
+    test_nth_element_small_ranges(
+        [](auto first, auto nth, auto last, auto comp) {
+            hpx::ranges::nth_element(par, first, nth, last, comp);
+        });
+    test_nth_element_small_ranges(
+        [](auto first, auto nth, auto last, auto comp) {
+            hpx::ranges::nth_element(
+                par, std::ranges::subrange(first, last), nth, comp);
+        });
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -355,6 +468,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     gen.seed(seed);
 
     nth_element_test();
+    nth_element_small_range_test();
     nth_element_exception_test();
     nth_element_bad_alloc_test();
     return hpx::local::finalize();

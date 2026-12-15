@@ -293,7 +293,9 @@ namespace hpx::parallel {
                             auto last_iter =
                                 detail::advance_to_sentinel(begin, end);
 
-                            while (begin != last_iter)
+                            // a range of one element is already in place,
+                            // and pivot9 needs at least two
+                            while (last_iter - begin > 1)
                             {
                                 detail::pivot9(begin, last_iter, comp);
 
@@ -360,7 +362,9 @@ namespace hpx::parallel {
 
                         auto comp = wrapped_comp_type(
                             HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
-                        while (first != last_iter)
+                        // a range of one element is already in place, and
+                        // pivot9 needs at least two
+                        while (last_iter - first > 1)
                         {
                             detail::pivot9(first, last_iter, comp);
 
