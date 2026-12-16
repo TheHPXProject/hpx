@@ -14,9 +14,11 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/timing.hpp>
 
-#include <concepts>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <type_traits>
+#endif
 
 namespace hpx::execution::experimental {
 
@@ -522,29 +524,18 @@ namespace hpx::execution::experimental {
         }
 
         // wrapping runs_on_one_core: told by the parameters object whose
-        // processing_units_count and get_chunk_size are used (see above),
-        // else it can't be told
+        // processing_units_count is used (see above), else it can't be told
         template <typename Executor>
         constexpr bool runs_on_one_core(Executor&& exec,
             hpx::chrono::steady_duration const& iteration_duration,
             std::size_t const num_tasks) const noexcept
         {
             constexpr bool wrapping_chooses =
-                (supports_wrapping_processing_units_count_v<Wrapping, Wrapped,
-                     Executor> ||
-                    supports_processing_units_count_v<Wrapping, Executor>) &&
-                (supports_wrapping_get_chunk_size_v<Wrapping, Wrapped,
-                     Executor> ||
-                    supports_get_chunk_size_v<Wrapping, Executor>);
-            constexpr bool wrapped_chooses =
-                !supports_wrapping_processing_units_count_v<Wrapping, Wrapped,
-                    Executor> &&
-                !supports_processing_units_count_v<Wrapping, Executor> &&
-                !supports_wrapping_get_chunk_size_v<Wrapping, Wrapped,
-                    Executor> &&
-                !supports_get_chunk_size_v<Wrapping, Executor> &&
-                supports_processing_units_count_v<Wrapped, Executor> &&
-                supports_get_chunk_size_v<Wrapped, Executor>;
+                supports_wrapping_processing_units_count_v<Wrapping, Wrapped,
+                    Executor> ||
+                supports_processing_units_count_v<Wrapping, Executor>;
+            constexpr bool wrapped_chooses = !wrapping_chooses &&
+                supports_processing_units_count_v<Wrapped, Executor>;
 
             if constexpr (wrapping_chooses &&
                 supports_wrapping_runs_on_one_core_v<Wrapping, Wrapped,

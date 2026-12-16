@@ -18,9 +18,11 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/timing.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <type_traits>
+#endif
 
 namespace hpx::execution::experimental {
 
@@ -53,6 +55,15 @@ namespace hpx::execution::experimental {
                 hpx::execution::experimental::processing_units_count(
                     exec, duration, num_tasks);
             return (std::min) (num_cores_, available_pus);
+        }
+
+        // whether processing_units_count returns 1 (see
+        // hpx::execution::experimental::runs_on_one_core)
+        template <typename Executor>
+        constexpr bool runs_on_one_core(Executor&&,
+            hpx::chrono::steady_duration const&, std::size_t) const noexcept
+        {
+            return num_cores_ == 1;
         }
         /// \endcond
 

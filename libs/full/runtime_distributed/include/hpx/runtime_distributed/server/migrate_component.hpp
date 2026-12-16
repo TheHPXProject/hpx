@@ -16,8 +16,10 @@
 #include <hpx/runtime_distributed/stubs/runtime_support.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <utility>
+#endif
 
 namespace hpx::components::server {
 

@@ -167,6 +167,134 @@ namespace {
         HPX_TEST(stopped);
     }
 
+    // Records which workers run the elements of a bulk algorithm, and
+    // whether two elements ran at the same time. With more than one worker,
+    // each element waits, yielding, until two elements ran at the same time
+    // on different workers, or a deadline passes: elements that run in
+    // parallel get there at once, elements that run one after the other
+    // don't, and the test fails after the deadline instead of hanging. With
+    // one worker, the elements don't wait.
+    struct concurrency_probe
+    {
+        explicit concurrency_probe(std::size_t const num_workers) noexcept
+          : num_workers(num_workers)
+        {
+        }
+
+        std::size_t const num_workers;
+        hpx::mutex mtx;
+        std::set<std::size_t> workers;
+        std::atomic<int> active{0};
+        std::atomic<bool> overlapped{false};
+        std::atomic<bool> multiple_workers{false};
+        std::chrono::steady_clock::time_point const deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(10);
+
+        void element()
+        {
+            {
+                std::lock_guard<hpx::mutex> l(mtx);
+                workers.insert(hpx::get_worker_thread_num());
+                if (workers.size() > 1)
+                {
+                    multiple_workers = true;
+                }
+            }
+            if (++active > 1)
+            {
+                overlapped = true;
+            }
+            while (num_workers > 1 && !(overlapped && multiple_workers) &&
+                std::chrono::steady_clock::now() < deadline)
+            {
+                hpx::this_thread::yield();
+            }
+            --active;
+        }
+
+        void expect_parallel(char const* name) const
+        {
+            // with more than one worker, the elements run in parallel
+            if (num_workers > 1)
+            {
+                HPX_TEST_MSG(overlapped.load(), name);
+                HPX_TEST_MSG(multiple_workers.load(), name);
+            }
+        }
+    };
+
+    // A sender that continues on a parallel_scheduler completes on it, also
+    // without an environment, so that the bulk algorithms after it run on
+    // the scheduler (#8526).
+    void test_bulk_after_continues_on()
+    {
+        ex::parallel_scheduler const sched = ex::get_parallel_scheduler();
+        using scheduler_type = ex::parallel_scheduler;
+
+        // the scheduler is its own completion scheduler, with and without an
+        // environment
+        static_assert(
+            std::is_same_v<std::decay_t<decltype(ex::get_completion_scheduler<
+                               ex::set_value_t>(sched))>,
+                scheduler_type>);
+        static_assert(
+            std::is_same_v<std::decay_t<decltype(ex::get_completion_scheduler<
+                               ex::set_value_t>(sched, ex::empty_env{}))>,
+                scheduler_type>);
+        HPX_TEST(ex::get_completion_scheduler<ex::set_value_t>(sched) == sched);
+
+        auto sender = ex::continues_on(ex::just(42), sched);
+        static_assert(
+            std::is_same_v<std::decay_t<decltype(ex::get_completion_scheduler<
+                               ex::set_value_t>(ex::get_env(sender)))>,
+                scheduler_type>);
+
+        auto chunked = ex::bulk_chunked(
+            sender, ex::par, 10, [](std::size_t, std::size_t, int) {});
+        static_assert(
+            std::is_same_v<std::decay_t<decltype(ex::get_completion_scheduler<
+                               ex::set_value_t>(ex::get_env(chunked)))>,
+                scheduler_type>);
+
+        auto unchunked =
+            ex::bulk_unchunked(sender, ex::par, 10, [](std::size_t, int) {});
+        static_assert(
+            std::is_same_v<std::decay_t<decltype(ex::get_completion_scheduler<
+                               ex::set_value_t>(ex::get_env(unchunked)))>,
+                scheduler_type>);
+
+        // the bulk algorithms after continues_on run in parallel
+        std::size_t const num_workers = hpx::get_os_thread_count();
+        std::size_t const n = 4 * num_workers;
+
+        {
+            concurrency_probe probe(num_workers);
+            std::atomic<std::size_t> calls{0};
+            ex::sync_wait(ex::just() | ex::continues_on(sched) |
+                ex::bulk_chunked(
+                    ex::par, n, [&](std::size_t begin, std::size_t const end) {
+                        for (; begin != end; ++begin)
+                        {
+                            probe.element();
+                            ++calls;
+                        }
+                    }));
+            HPX_TEST_EQ(calls.load(), n);
+            probe.expect_parallel("bulk_chunked");
+        }
+
+        {
+            concurrency_probe probe(num_workers);
+            std::atomic<std::size_t> calls{0};
+            ex::sync_wait(ex::just() | ex::continues_on(sched) |
+                ex::bulk_unchunked(ex::par, n, [&](std::size_t) {
+                    probe.element();
+                    ++calls;
+                }));
+            HPX_TEST_EQ(calls.load(), n);
+            probe.expect_parallel("bulk_unchunked");
+        }
+    }
 }    // namespace
 
 int hpx_main(int, char*[])
@@ -1280,6 +1408,8 @@ int hpx_main(int, char*[])
             HPX_TEST_EQ(counters[i].load(), 1);
         }
     }
+
+    test_bulk_after_continues_on();
 
     return hpx::local::finalize();
 }

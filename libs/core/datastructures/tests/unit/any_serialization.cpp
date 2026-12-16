@@ -12,8 +12,10 @@
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>    // remove
 #include <fstream>
+#include <stdexcept>
 #include <typeinfo>
 #include <vector>
 
@@ -41,6 +43,133 @@ void in(std::vector<char>& in_buffer, A& a)
 {
     hpx::serialization::input_archive archive(in_buffer, in_buffer.size());
     archive >> a;
+}
+
+// An object that counts how many instances of it are alive. N = 1 fits into
+// the storage of an any, N = 2 is stored on the heap.
+template <std::size_t N>
+struct counted_object
+{
+    static inline int live = 0;
+    static inline bool throw_on_construct = false;
+
+    std::uint64_t data[N] = {};
+
+    counted_object()
+    {
+        if (throw_on_construct)
+            throw std::runtime_error("Construction failed");
+        ++live;
+    }
+
+    explicit counted_object(std::uint64_t value)
+    {
+        data[0] = value;
+        ++live;
+    }
+
+    counted_object(counted_object const& rhs)
+    {
+        data[0] = rhs.data[0];
+        ++live;
+    }
+
+    counted_object& operator=(counted_object const&) = default;
+
+    ~counted_object()
+    {
+        --live;
+    }
+
+    bool operator==(counted_object const& rhs) const
+    {
+        return data[0] == rhs.data[0];
+    }
+
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned const)
+    {
+        ar& data[0];
+    }
+
+    friend std::istream& operator>>(std::istream& in, counted_object& obj)
+    {
+        return in >> obj.data[0];
+    }
+
+    friend std::ostream& operator<<(
+        std::ostream& out, counted_object const& obj)
+    {
+        return out << obj.data[0];
+    }
+};
+
+// Loading into an any that already holds a value has to destroy that value.
+template <std::size_t N>
+void test_load_into_non_empty_any()
+{
+    using object_type = counted_object<N>;
+    using any_type = basic_any<hpx::serialization::input_archive,
+        hpx::serialization::output_archive>;
+
+    std::vector<char> buffer;
+    {
+        any_type source(object_type(5));
+        out(buffer, source);
+    }
+    HPX_TEST_EQ(object_type::live, 0);
+
+    {
+        any_type target(object_type(1));
+        HPX_TEST_EQ(object_type::live, 1);
+
+        in(buffer, target);
+
+        HPX_TEST_EQ(hpx::any_cast<object_type>(target), object_type(5));
+
+        // the object that was in the any before has been destroyed
+        HPX_TEST_EQ(object_type::live, 1);
+    }
+
+    // nothing is left over
+    HPX_TEST_EQ(object_type::live, 0);
+}
+
+template <std::size_t N>
+void test_load_throwing_construction()
+{
+    using object_type = counted_object<N>;
+    using any_type = basic_any<hpx::serialization::input_archive,
+        hpx::serialization::output_archive>;
+
+    std::vector<char> buffer;
+    {
+        any_type source(object_type(5));
+        out(buffer, source);
+    }
+
+    // the target holds an object, then the load fails while constructing
+    {
+        any_type target(object_type(1));
+
+        object_type::throw_on_construct = true;
+        bool caught = false;
+        try
+        {
+            in(buffer, target);
+        }
+        catch (std::runtime_error const&)
+        {
+            caught = true;
+        }
+        object_type::throw_on_construct = false;
+
+        HPX_TEST(caught);
+        // the any is empty, not claiming a value that is not there
+        HPX_TEST(!target.has_value());
+        HPX_TEST_EQ(object_type::live, 0);
+    }
+    HPX_TEST_EQ(object_type::live, 0);
 }
 
 int hpx_main()
@@ -82,6 +211,10 @@ int hpx_main()
             hpx::any_cast<big_object>(any), hpx::any_cast<big_object>(any_in));
     }
 
+    test_load_into_non_empty_any<1>();
+    test_load_into_non_empty_any<2>();
+    test_load_throwing_construction<1>();
+    test_load_throwing_construction<2>();
     return hpx::local::finalize();
 }
 

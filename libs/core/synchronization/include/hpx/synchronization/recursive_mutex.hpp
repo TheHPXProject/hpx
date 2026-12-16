@@ -19,10 +19,12 @@
 #include <hpx/modules/lock_registration.hpp>
 #include <hpx/synchronization/spinlock.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <type_traits>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx {

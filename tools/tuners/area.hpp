@@ -39,6 +39,13 @@ namespace hpx_tune {
         std::string report;
     };
 
+    // the sections an area wrote, for the areas that run after it
+    struct earlier_area
+    {
+        std::string name;
+        std::vector<hpx::tuning::ini_section> sections;
+    };
+
     // what the driver gives every area it runs
     struct area_context
     {
@@ -54,7 +61,39 @@ namespace hpx_tune {
         char const* executable;
         // the host's fingerprint, to which an area adds its own entries
         hpx::tuning::host_fingerprint& fingerprint;
+        // the areas that ran before this one in this run of the tool, in
+        // their order, with what they wrote (see earlier_settings); empty
+        // for a check (--check), whose children read the whole file
+        std::vector<earlier_area> const& earlier;
     };
+
+    // The settings of the given sections as options of an HPX application
+    // ("--hpx:ini=<key>!=<value>"), for a child that has to run with them
+    // (see print_earlier_settings and missing_earlier_settings).
+    std::vector<std::string> settings_options(
+        std::vector<hpx::tuning::ini_section> const& sections);
+
+    // The settings the given areas wrote, if they ran before the area of
+    // the context, as options of an HPX application
+    // ("--hpx:ini=<key>!=<value>"): for an area whose children have to
+    // measure with them, as an application started with the file would run
+    // (the chunk area's with the memory area's rates, see area::order).
+    std::vector<std::string> earlier_settings(
+        area_context const& context, std::vector<std::string> const& areas);
+
+    // In a child started with earlier_settings: write a line for its parent
+    // with the value the runtime has for each of them ("with <key>=<value>",
+    // with the given prefix, see child_line_prefix).
+    void print_earlier_settings(
+        int argc, char* argv[], std::string const& prefix);
+
+    // In the parent: the settings that a child's lines (as run_child
+    // returns them, without the prefix) don't show with the value it was
+    // given, each as "<key>: given <value>, the child has <value>". Empty
+    // if the child runs with all of them.
+    std::vector<std::string> missing_earlier_settings(
+        std::vector<std::string> const& settings,
+        std::vector<std::string> const& lines);
 
     // what the driver gives an area's check (hpx_tune --check=<file>)
     struct verify_context
@@ -93,7 +132,13 @@ namespace hpx_tune {
         // the order in which the selected areas run, lowest first. This
         // process never starts the HPX runtime, so that the idle area (0)
         // measures a machine on which nothing of HPX runs; an area that
-        // starts children or a runtime comes after it.
+        // starts children or a runtime comes after it. The areas of
+        // task_size_chunk_size follow what they feed: the time of a loop
+        // on one core comes from the memory area's rates (5) and the
+        // algorithms area's factors (7, not built yet), the cores of a loop
+        // from the chunk area's costs (10), whose children measure with the
+        // values of the two before them (earlier_settings). The parcel area
+        // is last (20).
         int order = 0;
         // the area's own command line options, nullptr if it has none
         hpx::program_options::options_description (*options)() = nullptr;

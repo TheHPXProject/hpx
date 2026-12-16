@@ -18,9 +18,10 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/capture_dispatch.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <exception>
 #include <iterator>
 #include <limits>
@@ -30,6 +31,7 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parallel::detail {
 

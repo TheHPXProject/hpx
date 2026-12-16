@@ -14,9 +14,11 @@
 #include <hpx/plugin_factories/device_conduit_factory_base.hpp>
 #include <hpx/plugin_factories/macros.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx::plugins {
 

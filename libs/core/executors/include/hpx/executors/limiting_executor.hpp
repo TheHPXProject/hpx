@@ -17,13 +17,15 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/threading_base.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -57,25 +59,25 @@ namespace hpx::execution::experimental {
         struct throttling_wrapper
         {
         private:
-            // The tasks in flight a bulk launch counted up for invocations
-            // that haven't started yet. Shared by the copies of the wrapper;
-            // when the last one is gone (the launch completed, threw, or
-            // skipped elements after one of them threw), the invocations
-            // that never started can't start anymore, and their count is
-            // released.
-            struct bulk_reservations
+            // Single-task and bulk submissions reserve slots for invocations
+            // that have not started yet. The reservation state is shared by
+            // copies of the wrapper. When the last copy is destroyed, any
+            // invocations that never started can no longer start, and their
+            // reservations are released.
+            struct pending_reservations
             {
-                bulk_reservations(
+                pending_reservations(
                     limiting_executor& lim, std::size_t const n) noexcept
                   : limiting_(lim)
                   , unstarted_(n)
                 {
                 }
 
-                bulk_reservations(bulk_reservations const&) = delete;
-                bulk_reservations& operator=(bulk_reservations const&) = delete;
+                pending_reservations(pending_reservations const&) = delete;
+                pending_reservations& operator=(
+                    pending_reservations const&) = delete;
 
-                ~bulk_reservations()
+                ~pending_reservations()
                 {
                     // destroying the last shared_ptr orders this after the
                     // decrements in operator() of all copies
@@ -96,29 +98,18 @@ namespace hpx::execution::experimental {
             };
 
         public:
-            // a single task: f is invoked once, which counts down once
-            throttling_wrapper(
-                limiting_executor& lim, BaseExecutor const& /* base */, F&& f)
-              : limiting_(lim)
-              , f_(HPX_FORWARD(F, f))
-            {
-                throttle();
-            }
-
-            // a bulk launch: f is invoked up to num_invocations times (once
-            // per element), each invocation counts down once, and the
-            // invocations that never start are counted down when the last
-            // copy of the wrapper is gone
+            // Each invocation releases its own slot on exit. The last copy
+            // of the wrapper releases slots whose invocations never started.
             throttling_wrapper(limiting_executor& lim,
                 BaseExecutor const& /* base */, F&& f,
-                std::size_t const num_invocations)
+                std::size_t const num_invocations = 1)
               : limiting_(lim)
               , f_(HPX_FORWARD(F, f))
               // allocate before counting up, so that a failure to allocate
               // leaves nothing counted
               , reservations_(num_invocations == 0 ?
                         nullptr :
-                        std::make_shared<bulk_reservations>(lim, 0))
+                        std::make_shared<pending_reservations>(lim, 0))
             {
                 // throttle as for a single task, so that the wait doesn't
                 // depend on the tasks that are about to be launched
@@ -191,7 +182,7 @@ namespace hpx::execution::experimental {
 
             limiting_executor& limiting_;
             F f_;
-            std::shared_ptr<bulk_reservations> reservations_;
+            std::shared_ptr<pending_reservations> reservations_;
         };
 
         // this is a specialized wrapper struct that skips count up / down

@@ -18,6 +18,7 @@ set(supervision_dispatch_headers
     hpx/supervision_dispatch/discovery.hpp
     hpx/supervision_dispatch/dispatch_api.hpp
     hpx/supervision_dispatch/dispatch_work.hpp
+    hpx/supervision_dispatch/macros.hpp
     hpx/supervision_dispatch/registry.hpp
     hpx/supervision_dispatch/testing.hpp
     hpx/supervision_dispatch/server/registry.hpp

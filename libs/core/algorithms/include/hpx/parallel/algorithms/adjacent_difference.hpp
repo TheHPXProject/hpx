@@ -327,19 +327,20 @@ namespace hpx::parallel {
                 // an iteration has the size of the operation called with two
                 // adjacent elements; its bytes are those of one element read
                 // and one written: the other element it reads is the one the
-                // previous iteration read, so only first is passed
-                auto const size = task_size_of_iteration_writing<FwdIter2,
+                // previous iteration read, so only first is passed. Both the
+                // element-wise loop and the datapar kernel a part may take run
+                // in the time of these bytes (measured on one core: 0.95 to
+                // 1.1 and 1.1 to 1.16 times), so the iteration is memory bound
+                auto const size = task_size_of_iteration_with<FwdIter2,
+                    iteration_factors::memory_bound,
                     task_size_argument_t<FwdIter1>,
                     task_size_argument_t<FwdIter1>>(op, first);
+                // (a part takes the datapar kernel where the sequential
+                // algorithm does, see datapar/adjacent_difference.hpp)
                 auto f1 = [op = HPX_FORWARD(Op, op)](zip_iterator part_begin,
                               std::size_t part_size) mutable {
-                    // VS2015RC bails out when op is captured by ref
-                    using hpx::get;
-                    util::loop_n<std::decay_t<ExPolicy>>(
-                        part_begin, part_size, [op](auto&& it) mutable {
-                            get<2>(*it) =
-                                HPX_INVOKE(op, get<0>(*it), get<1>(*it));
-                        });
+                    sequential_adjacent_difference<std::decay_t<ExPolicy>>(
+                        part_begin, part_size, op);
                 };
 
                 auto f2 = [dest, count](auto&&... data) mutable -> FwdIter2 {

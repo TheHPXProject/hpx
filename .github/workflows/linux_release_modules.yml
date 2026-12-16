@@ -38,7 +38,6 @@ jobs:
             -DHPX_WITH_VERIFY_LOCKS_BACKTRACE=ON \
             -DHPX_WITH_CHECK_MODULE_DEPENDENCIES=ON \
             -DHPX_WITH_CXX_MODULES=ON \
-            -DHPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=ON \
             -DHPX_WITH_DATAPAR=ON \
             -DHPX_WITH_DATAPAR_BACKEND=EMULATE
       base-targets: hpx_core core components
@@ -46,3 +45,6 @@ jobs:
       # directory
       extra-targets: install tests.unit.build
       shards: 25
+      # the compiles of some tests (the algorithms, stdexec's when_all) need
+      # so much memory that clang runs out of it with more of them at once
+      test-build-jobs: "2"

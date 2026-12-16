@@ -149,9 +149,10 @@ namespace hpx {
 
         target_fenced = 58,    ///< A dispatch was deliberately and correctly
                                ///< refused because the target had already
-                               ///< latched a terminal lifecycle event; this
-                               ///< is a final rejection, not a staleness
-                               ///< signal, and should not be retried
+                               ///< latched a terminal lifecycle event, or
+                               ///< had moved on to a newer epoch; this is a
+                               ///< final rejection for the given epoch and
+                               ///< should not be retried with it
 
         future_wait_timed_out = 59,        ///< future wait timed out
         locality_was_disconnected = 60,    ///< the requested target locality

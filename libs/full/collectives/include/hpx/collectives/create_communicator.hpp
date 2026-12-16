@@ -268,9 +268,11 @@ namespace hpx { namespace collectives {
 #include <hpx/collectives/detail/communicator.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::collectives::detail {

@@ -278,7 +278,7 @@ void test_spin_weight()
     m.spin.all_others = 0.02;
     m.spin.all_others_p = 0.01;
     auto const floor = tuning::derive_tuner_settings(m, "adaptive-spin");
-    tuning::tuned_setting const& w =
+    tuning::tuned_setting const w =
         find(floor, "hpx.scheduler_tuner.spin_weight");
     HPX_TEST_EQ(w.value, std::string("0.10"));
     HPX_TEST(w.reason.find("at least 0.10") != std::string::npos);

@@ -13,17 +13,19 @@
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
 #include <hpx/latch.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/numeric.hpp>
 
+#include <algorithm>
 #include <atomic>
-#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <memory>
 #include <numeric>
 #include <stdexcept>
 #include <thread>
@@ -179,6 +181,135 @@ void test_concurrent()
     }
 }
 
+// Hold num_cores slots of exec with a region whose index 0 waits until
+// release is set (at most 10 seconds), started from a new thread. Returns once
+// index 0 runs; the future holds whether index 0 saw release set (false if it
+// timed out) and the number of shares that ran on the executor's worker
+// threads (background threads, the tasks of the fallback are not). Throws if
+// the region ended before index 0 ran.
+hpx::future<std::pair<bool, std::size_t>> hold_slots(
+    shared_suspending_fork_join_executor const& exec,
+    std::size_t const num_cores, std::atomic<bool>& release)
+{
+    auto const e = hpx::execution::experimental::with_processing_units_count(
+        exec, num_cores);
+
+    auto started = std::make_shared<std::atomic<bool>>(false);
+    hpx::future<std::pair<bool, std::size_t>> f =
+        hpx::async([e, num_cores, started, &release] {
+            std::vector<std::size_t> indices(num_cores);
+            std::iota(indices.begin(), indices.end(), std::size_t(0));
+            std::atomic<std::size_t> on_workers{0};
+            bool released = false;
+            hpx::parallel::execution::bulk_sync_execute(
+                e,
+                [&](std::size_t const i) {
+                    if (hpx::threads::get_self_id_data()->is_background())
+                    {
+                        ++on_workers;
+                    }
+                    if (i != 0)
+                        return;
+                    *started = true;
+                    auto const end = std::chrono::steady_clock::now() +
+                        std::chrono::seconds(10);
+                    while (!release.load() &&
+                        std::chrono::steady_clock::now() < end)
+                    {
+                        hpx::this_thread::yield();
+                    }
+                    released = release.load();
+                },
+                indices);
+            return std::make_pair(released, on_workers.load());
+        });
+    while (!started->load() && !f.is_ready())
+    {
+        hpx::this_thread::yield();
+    }
+    if (!started->load())
+    {
+        // the region ended (or threw) before index 0 ran
+        f.get();
+        HPX_THROW_EXCEPTION(hpx::error::assertion_failure, "hold_slots",
+            "the holding region ended before it held its slots");
+    }
+    return f;
+}
+
+// the number of shares of a region of exec on the executor's worker threads
+// (these are background threads, the tasks of the fallback are not)
+std::size_t shares_on_workers(
+    shared_suspending_fork_join_executor const& exec, std::size_t const size)
+{
+    std::vector<std::atomic<int>> on_worker(size);
+    std::vector<std::size_t> indices(size);
+    std::iota(indices.begin(), indices.end(), std::size_t(0));
+    hpx::parallel::execution::bulk_sync_execute(
+        exec,
+        [&](std::size_t const i) {
+            on_worker[i] = hpx::threads::get_self_id_data()->is_background();
+        },
+        indices);
+    return static_cast<std::size_t>(std::count_if(on_worker.begin(),
+        on_worker.end(), [](auto const& b) { return b.load() != 0; }));
+}
+
+// A region runs on the free slots while another region runs, if there are
+// enough of them, and through the parallel_executor otherwise. (A region on
+// one core runs on the calling thread, it takes no slots.)
+void test_free_slots()
+{
+    std::size_t const num_threads = hpx::get_num_worker_threads();
+    if (num_threads < 4)
+        return;
+
+    // one index per slot, static scheduling: each slot runs one index
+    shared_suspending_fork_join_executor const exec(
+        hpx::threads::thread_priority::default_,
+        hpx::threads::thread_stacksize::small_,
+        shared_suspending_fork_join_executor::loop_schedule::static_);
+    std::size_t const n = num_threads - 2;
+    auto const others =
+        hpx::execution::experimental::with_processing_units_count(exec, n);
+
+    // on the executor, the calling thread runs at most one of the shares
+    HPX_TEST_LTE(n - 1, shares_on_workers(others, n));
+
+    {
+        // two slots are held: the others are enough
+        std::atomic<bool> release{false};
+        hpx::future<std::pair<bool, std::size_t>> held =
+            hold_slots(exec, 2, release);
+        HPX_TEST_LTE(n - 1, shares_on_workers(others, n));
+        release = true;
+
+        // the holder ran on the worker threads (the calling thread runs at
+        // most one share) and held its slots until released
+        auto const [released, on_workers] = held.get();
+        HPX_TEST(released);
+        HPX_TEST_LTE(std::size_t(2) - 1, on_workers);
+    }
+
+    {
+        // three slots are held: too few are left
+        std::atomic<bool> release{false};
+        hpx::future<std::pair<bool, std::size_t>> held =
+            hold_slots(exec, 3, release);
+        HPX_TEST_EQ(shares_on_workers(others, n), std::size_t(0));
+        release = true;
+
+        // the holder ran on the worker threads (the calling thread runs at
+        // most one share) and held its slots until released
+        auto const [released, on_workers] = held.get();
+        HPX_TEST(released);
+        HPX_TEST_LTE(std::size_t(3) - 1, on_workers);
+    }
+
+    // all slots are free again
+    HPX_TEST_LTE(n - 1, shares_on_workers(others, n));
+}
+
 // exceptions reach the caller, from the worker threads and from the fallback
 void test_exceptions()
 {
@@ -284,14 +415,22 @@ void test_algorithms()
         expected);
 }
 
-// A region runs on num_cores worker threads only, starting at first_core: the
-// worker threads (other than the calling thread) that take part are in that
-// window.
+// A region runs on num_cores worker threads only: the worker threads (other
+// than the calling thread) that take part are in a window of num_cores. For a
+// suspending_fork_join_executor the window starts at first_core. A
+// shared_suspending_fork_join_executor fills a region from the slots that
+// hold the calling thread's slot and span the fewest domains of the topology,
+// whatever the first core (it is only where a calling thread without a slot
+// starts): with no other region running these slots are free, so the calling
+// thread and the worker threads are within num_cores slots that don't wrap
+// around.
 template <typename Executor>
 void test_cores(Executor const& exec)
 {
+    constexpr bool shared = std::is_same_v<Executor,
+        hpx::execution::experimental::shared_suspending_fork_join_executor>;
+
     std::size_t const num_threads = hpx::get_num_worker_threads();
-    HPX_TEST_LTE(num_threads, std::size_t(64));
 
     std::vector<std::size_t> indices(1000);
     std::iota(indices.begin(), indices.end(), std::size_t(0));
@@ -311,16 +450,16 @@ void test_cores(Executor const& exec)
                 num_cores);
 
             std::vector<std::atomic<int>> visited(indices.size());
-            std::atomic<std::uint64_t> workers{0};
+            std::vector<std::atomic<bool>> used(num_threads);
             auto const caller = hpx::threads::get_self_id();
+            std::size_t const caller_worker = hpx::get_worker_thread_num();
             hpx::parallel::execution::bulk_sync_execute(
                 e,
                 [&](std::size_t const i) {
                     ++visited[i];
                     if (hpx::threads::get_self_id() != caller)
                     {
-                        workers |= std::uint64_t(1)
-                            << hpx::get_worker_thread_num();
+                        used[hpx::get_worker_thread_num()] = true;
                     }
                 },
                 indices);
@@ -330,16 +469,31 @@ void test_cores(Executor const& exec)
                 HPX_TEST_EQ(v.load(), 1);
             }
 
-            std::uint64_t const used = workers.load();
-            HPX_TEST_LTE(
-                static_cast<std::size_t>(std::popcount(used)), num_cores);
+            std::size_t num_used = 0;
+            std::size_t lowest = caller_worker;
+            std::size_t highest = caller_worker;
             for (std::size_t w = 0; w != num_threads; ++w)
             {
-                if (used & (std::uint64_t(1) << w))
+                if (used[w].load())
                 {
-                    HPX_TEST_LT((w + num_threads - first_core) % num_threads,
-                        num_cores);
+                    ++num_used;
+                    if constexpr (shared)
+                    {
+                        lowest = (std::min) (lowest, w);
+                        highest = (std::max) (highest, w);
+                    }
+                    else
+                    {
+                        HPX_TEST_LT(
+                            (w + num_threads - first_core) % num_threads,
+                            num_cores);
+                    }
                 }
+            }
+            HPX_TEST_LTE(num_used, num_cores);
+            if constexpr (shared)
+            {
+                HPX_TEST_LT(highest - lowest, num_cores);
             }
         }
     }
@@ -527,6 +681,7 @@ int hpx_main()
         shared_suspending_fork_join_executor::loop_schedule::static_));
     test_nested();
     test_concurrent();
+    test_free_slots();
     test_exceptions();
     test_algorithms();
     test_external_thread();

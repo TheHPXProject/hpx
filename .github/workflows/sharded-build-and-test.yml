@@ -26,7 +26,7 @@ on:
         type: string
         default: ubuntu-latest
       container:
-        description: "Container image of all jobs (empty: run on the runner)"
+        description: "Container image of all jobs, or a JSON object with the image and its options, as in jobs.<job_id>.container (empty: run on the runner)"
         type: string
         default: ""
       get-cmake:
@@ -69,12 +69,20 @@ on:
         description: "Number of test shards"
         type: number
         default: 25
+      test-build-jobs:
+        description: "Parallelism of ninja in the test shards (empty: the number of online processors), lower for compilers that run out of memory"
+        type: string
+        default: ""
       exclude-files:
         description: "Whitespace-separated files (relative to the repository) listing tests to leave out (if this and exclude-regex-files are empty: .github/workflows/exclude.targets)"
         type: string
         default: ""
       exclude-regex-files:
         description: "Whitespace-separated files (relative to the repository) listing regular expressions; tests whose names contain a match are left out (as with ctest --exclude-regex)"
+        type: string
+        default: ""
+      include-regex:
+        description: "Regular expression; only tests whose names contain a match are built and run (as with ctest --tests-regex; empty: all tests)"
         type: string
         default: ""
       ctest-timeout:
@@ -90,7 +98,7 @@ jobs:
   build-libraries:
     name: libraries
     runs-on: ${{ inputs.runs-on }}
-    container: ${{ inputs.container }}
+    container: ${{ startsWith(inputs.container, '{') && fromJSON(inputs.container) || inputs.container }}
     outputs:
       test_matrix: ${{ steps.gen_matrix.outputs.matrix }}
       msvc-toolset: ${{ steps.msvc.outputs.toolset }}
@@ -142,18 +150,23 @@ jobs:
         id: gen_matrix
         shell: bash
         working-directory: build
+        env:
+          INCLUDE_REGEX: ${{ inputs.include-regex }}
         run: |
-          declare -a exclude_args=()
+          declare -a filter_args=()
+          if [ -n "$INCLUDE_REGEX" ]; then
+            filter_args+=(--include-regex "$INCLUDE_REGEX")
+          fi
           for file in ${{ inputs.exclude-files }}; do
-            exclude_args+=(--exclude "$GITHUB_WORKSPACE/${file}")
+            filter_args+=(--exclude "$GITHUB_WORKSPACE/${file}")
           done
           for file in ${{ inputs.exclude-regex-files }}; do
-            exclude_args+=(--exclude-regex "$GITHUB_WORKSPACE/${file}")
+            filter_args+=(--exclude-regex "$GITHUB_WORKSPACE/${file}")
           done
           # the Windows runners have no python3
           python=$(command -v python3 || command -v python)
           ctest -N | "$python" ../.github/ci-scripts/generate_test_matrix.py \
-            ${{ inputs.shards }} ${exclude_args[@]+"${exclude_args[@]}"} \
+            ${{ inputs.shards }} ${filter_args[@]+"${filter_args[@]}"} \
             > test_matrix.json
           printf 'matrix=%s\n' "$(cat test_matrix.json)" >> "$GITHUB_OUTPUT"
 
@@ -173,7 +186,7 @@ jobs:
     needs: build-libraries
     if: inputs.extra-targets != ''
     runs-on: ${{ inputs.runs-on }}
-    container: ${{ inputs.container }}
+    container: ${{ startsWith(inputs.container, '{') && fromJSON(inputs.container) || inputs.container }}
     name: ${{ inputs.extra-targets }}
 
     steps:
@@ -233,7 +246,7 @@ jobs:
   tests:
     needs: build-libraries
     runs-on: ${{ inputs.runs-on }}
-    container: ${{ inputs.container }}
+    container: ${{ startsWith(inputs.container, '{') && fromJSON(inputs.container) || inputs.container }}
     name: ${{ matrix.name }} (${{ matrix.count }})
     strategy:
       fail-fast: false
@@ -279,6 +292,7 @@ jobs:
         with:
           build-artifact-name: ${{ inputs.artifact-prefix }}-${{ github.sha }}
           build-targets: ${{ matrix.targets }}
+          build-jobs: ${{ inputs.test-build-jobs }}
           ctest-regex: ${{ matrix.tests }}
           ctest-timeout: ${{ inputs.ctest-timeout }}
           artifact-job-name: ${{ matrix.name }}

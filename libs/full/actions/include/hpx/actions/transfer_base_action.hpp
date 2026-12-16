@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
 #include <hpx/config/defines.hpp>
 
 #include <hpx/actions/actions_fwd.hpp>
@@ -28,12 +29,14 @@
 
 #include <hpx/modules/parcelset_base.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::actions {
 

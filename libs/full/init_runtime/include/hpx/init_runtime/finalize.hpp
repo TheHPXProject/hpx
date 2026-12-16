@@ -19,7 +19,9 @@
 
 #include <hpx/config/warnings_prefix.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
+#endif
 
 /// \namespace hpx
 namespace hpx {
@@ -433,6 +435,14 @@ namespace hpx {
     /// from the connection caches of the remaining localities. It waits a
     /// bounded time for the locality to acknowledge its shutdown, so an
     /// unreachable locality does not block the caller indefinitely.
+    ///
+    /// Calls of actions on the removed locality whose results have not arrived
+    /// yet (on any of the remaining localities) fail with
+    /// \a hpx::error::locality_was_disconnected, possibly shortly after this
+    /// function returned. Results that arrive later are dropped. This doesn't
+    /// cover \a hpx::async_continue, nor calls to an object that supports
+    /// migration if the caller didn't know the object's current locality when
+    /// it made the call: these may still wait forever.
     ///
     HPX_CXX_EXPORT HPX_EXPORT int force_disconnect(
         hpx::id_type const& locality, hpx::error_code& ec = throws);

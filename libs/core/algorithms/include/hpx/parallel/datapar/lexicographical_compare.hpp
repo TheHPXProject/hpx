@@ -119,8 +119,9 @@ namespace hpx::parallel::detail {
     // types V1 and V2, is declared to return a type that converts to bool.
     template <typename Pred, typename Proj1, typename Proj2, typename V1,
         typename V2>
-    concept datapar_bool_predicate = requires(
-        Pred& pred, Proj1& proj1, Proj2& proj2, V1 const& a, V2 const& b) {
+    concept datapar_bool_predicate = requires(Pred& pred,
+        datapar_kernel_projection_t<Proj1>& proj1,
+        datapar_kernel_projection_t<Proj2>& proj2, V1 const& a, V2 const& b) {
         requires std::is_convertible_v<decltype(HPX_INVOKE(pred,
                                            HPX_INVOKE(proj1, a),
                                            HPX_INVOKE(proj2, b))),
@@ -256,7 +257,9 @@ namespace hpx::parallel::detail {
                 last2,
                 datapar_lexicographical_compare_predicate_of<zip_iterator,
                     Proj1, Proj2, lanes>(HPX_FORWARD(Pred, pred)),
-                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
+                hpx::traits::identity_projection_for(HPX_FORWARD(Proj1, proj1)),
+                hpx::traits::identity_projection_for(
+                    HPX_FORWARD(Proj2, proj2)));
         }
         else
         {
@@ -291,7 +294,9 @@ namespace hpx::parallel::detail {
                 part_count, tok,
                 datapar_lexicographical_compare_predicate_of<ZipIterator, Proj1,
                     Proj2, lanes>(HPX_FORWARD(Pred, pred)),
-                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
+                hpx::traits::identity_projection_for(HPX_FORWARD(Proj1, proj1)),
+                hpx::traits::identity_projection_for(
+                    HPX_FORWARD(Proj2, proj2)));
         }
         else
         {

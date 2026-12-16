@@ -11,7 +11,9 @@
 #include <hpx/plugin/macros.hpp>
 #include <hpx/runtime_configuration/macros.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 #define HPX_DEF_UNIQUE_PLUGIN_NAME(PluginType, name)                           \

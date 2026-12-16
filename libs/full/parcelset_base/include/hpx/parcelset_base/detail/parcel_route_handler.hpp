@@ -12,7 +12,9 @@
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/parcelset_base/parcel_interface.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <system_error>
+#endif
 
 namespace hpx::parcelset::detail {
 

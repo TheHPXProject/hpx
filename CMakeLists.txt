@@ -1025,8 +1025,8 @@ endif()
 hpx_option(
   HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS
   BOOL
-  "Chunk parallel loops based on the task size of the loop body by default, deriving default_parameters from task_size_chunk_size (default: OFF)"
-  OFF
+  "Chunk parallel loops based on the task size of the loop body by default, deriving default_parameters from task_size_chunk_size (default: ON)"
+  ON
   CATEGORY "Thread Manager"
   ADVANCED
 )
@@ -1038,8 +1038,8 @@ endif()
 hpx_option(
   HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT
   BOOL
-  "Use a shared_suspending_fork_join_executor as the executor of the parallel execution policies par and par_unseq (default: OFF)"
-  OFF
+  "Use a shared_suspending_fork_join_executor as the executor of the parallel execution policies par and par_unseq (default: ON)"
+  ON
   CATEGORY "Thread Manager"
   ADVANCED
 )
@@ -1138,10 +1138,10 @@ if(HPX_WITH_APEX)
   hpx_add_config_define(HPX_HAVE_APEX) # tell HPX that we use APEX
   hpx_option(
     HPX_WITH_APEX_REPOSITORY STRING "APEX repository"
-    "https://github.com/STEllAR-GROUP/apex.git" CATEGORY "Profiling"
+    "https://github.com/TheHPXProject/apex.git" CATEGORY "Profiling"
   )
   hpx_option(
-    HPX_WITH_APEX_TAG STRING "APEX repository tag or branch" "hpx_v1.11.0"
+    HPX_WITH_APEX_TAG STRING "APEX repository tag or branch" "hpx_v2.1.0"
     CATEGORY "Profiling"
   )
   hpx_option(
@@ -1543,20 +1543,12 @@ if(HPX_WITH_NETWORKING)
     HPX_WITH_PARCELPORT_GASNET BOOL "Enable the GASNET based parcelport." OFF
     CATEGORY "Parcelport"
   )
-  hpx_option(
-    HPX_WITH_FETCH_GASNET
-    BOOL
-    "Use FetchContent to fetch GASNET. By default an installed GASNET will be used. (default: OFF)."
-    OFF
-    CATEGORY "Build Targets"
-    ADVANCED
-  )
   if(HPX_WITH_PARCELPORT_GASNET)
     hpx_add_config_define(HPX_HAVE_PARCELPORT_GASNET)
     hpx_option(
       HPX_WITH_PARCELPORT_GASNET_CONDUIT STRING
       "Define which conduit to use for the gasnet parcelport" "udp"
-      STRINGS "smp;udp;mpi;ofi;ucx"
+      STRINGS "smp;udp;mpi;ofi;ucx;ibv"
     )
   endif()
 

@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <new>
@@ -25,6 +26,7 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#endif
 
 namespace hpx::execution::experimental {
 
@@ -943,8 +945,14 @@ namespace hpx::execution::experimental {
                 return allocate_with(bytes, std::allocator<std::byte>{});
             }
 
+            // Always inlined, also in Debug builds: gcc (-Wmismatched-new-
+            // delete, without optimization) takes a frame from this operator
+            // new and freed by the usual operator delete below for a
+            // mismatch, though it is the pair the standard prescribes for a
+            // coroutine's frame. Inlined, the frame comes from allocate_with.
             template <typename... Args>
-            static void* operator new(std::size_t bytes, Args const&... args)
+            HPX_ALWAYS_INLINE static void* operator new(
+                std::size_t bytes, Args const&... args)
             {
                 return allocate_with(
                     bytes, find_allocator<Args...>::get(args...));

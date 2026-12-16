@@ -1,5 +1,5 @@
 //  Copyright (c) 2020 ETH Zurich
-//  Copyright (c) 2022-2025 Hartmut Kaiser
+//  Copyright (c) 2022-2026 Hartmut Kaiser
 //  Copyright (c) 2026 Shivansh Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -32,11 +32,12 @@
 #include <hpx/modules/topology.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #include <chrono>
 #include <concepts>
-#include <cstddef>
-#include <cstdint>
 #include <exception>
 #include <iosfwd>
 #include <iterator>
@@ -46,6 +47,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::execution::experimental {
 
@@ -161,6 +163,9 @@ namespace hpx::execution::experimental {
             std::size_t main_worker_ = static_cast<std::size_t>(-1);
             std::size_t num_threads_;
             hpx::threads::mask_type pu_mask_;
+
+            // the costs of the executor (see query(get_chunking_costs_t))
+            experimental::detail::chunking_costs_cache costs_cache_;
             hpx::spinlock exception_mutex_;
             std::exception_ptr exception_;
 
@@ -486,7 +491,7 @@ namespace hpx::execution::experimental {
                 // the PU-mask one slot: the calling thread takes the slot of
                 // its own PU, an HPX thread is created for every other one.
                 std::size_t t = 0;
-                bool main_thread_ok = main_thread_waits;
+                [[maybe_unused]] bool main_thread_ok = main_thread_waits;
                 if (main_thread_waits)
                 {
                     main_thread_ = num_threads_;
@@ -1539,8 +1544,10 @@ namespace hpx::execution::experimental {
         [[nodiscard]] experimental::chunking_costs query(
             experimental::get_chunking_costs_t) const noexcept
         {
-            return experimental::detail::get_executor_chunking_costs(
-                "fork_join", shared_data_->pu_mask_);
+            return shared_data_->costs_cache_.get(1, [&] {
+                return experimental::detail::lookup_executor_chunking_costs(
+                    "fork_join", shared_data_->pu_mask_);
+            });
         }
 
         // the parameters choose the number of cores of a loop (see

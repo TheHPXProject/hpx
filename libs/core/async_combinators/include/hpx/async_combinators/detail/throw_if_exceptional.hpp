@@ -8,9 +8,13 @@
 
 #include <hpx/modules/futures.hpp>
 
-#include <array>
+#include <hpx/config.hpp>
+
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
 #include <vector>
+#endif
 
 // This defines facilities that check a set of futures whether any of those are
 // exceptional, rethrowing the exception if needed.

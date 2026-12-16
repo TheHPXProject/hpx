@@ -26,6 +26,8 @@
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/format.hpp>
+#include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/topology.hpp>
@@ -37,6 +39,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <iterator>
@@ -64,14 +67,19 @@ namespace {
     // the option that makes this test the process started without the file
     char const* const defaults_option = "--end-to-end-defaults";
 
+    std::string quote_text(std::string const& text)
+    {
+        return '"' + text + '"';
+    }
+
     int run_command(std::string command)
     {
 #if defined(_WIN32)
         // cmd.exe drops the first and the last quote of a command that
         // starts with one
-        command = "\"" + command + "\"";
+        command = quote_text(command);
 #endif
-        std::cout << "running: " << command << std::endl;
+        hpx::util::format_to(std::cout, "running: {}\n", command) << std::flush;
         return std::system(command.c_str());
     }
 
@@ -197,8 +205,8 @@ namespace {
     }
 
     // The shared last level as the runtime finds it: the last level up to
-    // L3 above the first processing unit, if more than one core shares it;
-    // its level and size, {0, 0} if there is none.
+    // L3 above the first processing unit, if the cores of the workers share
+    // it; its level and size, {0, 0} if there is none.
     std::pair<int, std::size_t> shared_cache()
     {
         auto const& topo = hpx::threads::get_topology();
@@ -207,8 +215,12 @@ namespace {
             hpx::threads::cache_info const info = topo.get_cache_info(0, level);
             if (info.size != 0 && info.cores != 0)
             {
-                return info.cores > 1 ? std::make_pair(level, info.size) :
-                                        std::make_pair(0, std::size_t(0));
+                bool const shared = hpx::execution::experimental::detail::
+                    is_cache_shared_by_pool(info.cores,
+                        hpx::resource::get_partitioner()
+                            .get_num_worker_cores());
+                return shared ? std::make_pair(level, info.size) :
+                                std::make_pair(0, std::size_t(0));
             }
         }
         return {0, 0};
@@ -234,8 +246,8 @@ namespace {
     {
         std::string const prefix = "hpx.task_size_chunk_size.";
         for (std::string const& entry :
-            {prefix + executor + "." + std::to_string(pool_size) + "." + key,
-                prefix + executor + "." + key})
+            {hpx::util::format("{}{}.{}.{}", prefix, executor, pool_size, key),
+                hpx::util::format("{}{}.{}", prefix, executor, key)})
         {
             std::string const value = hpx::get_config_entry(entry, "");
             if (!value.empty())
@@ -270,13 +282,14 @@ namespace {
         auto const [level, size] = shared_cache();
         std::size_t const shared_rate = level == 0 ?
             0 :
-            config_rate(prefix + "copy_bytes_per_ns_l" + std::to_string(level));
+            config_rate(
+                hpx::util::format("{}copy_bytes_per_ns_l{}", prefix, level));
         std::size_t const memory_rate =
             config_rate(prefix + "copy_bytes_per_ns_memory");
         std::size_t const shared_in_place = level == 0 ?
             0 :
-            config_rate(
-                prefix + "in_place_bytes_per_ns_l" + std::to_string(level));
+            config_rate(hpx::util::format(
+                "{}in_place_bytes_per_ns_l{}", prefix, level));
         std::size_t const memory_in_place =
             config_rate(prefix + "in_place_bytes_per_ns_memory");
         if (shared_rate != 0 || memory_rate != 0 || shared_in_place != 0 ||
@@ -297,8 +310,9 @@ namespace {
 
         // the fork-join executor's value for this pool size, else the one
         // for the sizes not measured
-        std::string value = hpx::get_config_entry(prefix + "fork_join." +
-                std::to_string(pool_size) + ".min_chunk_time_us",
+        std::string value = hpx::get_config_entry(
+            hpx::util::format(
+                "{}fork_join.{}.min_chunk_time_us", prefix, pool_size),
             "");
         if (value.empty())
         {
@@ -511,9 +525,9 @@ namespace {
 
     void print(char const* what, decision const& d)
     {
-        std::cout << "  " << what << ": " << d.bytes << " bytes, "
-                  << d.iteration_ps << " ps, " << d.cores << " cores, chunk "
-                  << d.chunk_size << "\n";
+        hpx::util::format_to(std::cout,
+            "  {}: {} bytes, {} ps, {} cores, chunk {}\n", what, d.bytes,
+            d.iteration_ps, d.cores, d.chunk_size);
     }
 
     struct loop
@@ -540,19 +554,18 @@ namespace {
             {
                 std::size_t const count =
                     count_for_level(v, l.bytes, l.touched, level);
-                std::string const what = std::string(l.name) + " at level " +
-                    std::to_string(level) + ", " + std::to_string(count) +
-                    " elements";
+                std::string const what = hpx::util::format(
+                    "{} at level {}, {} elements", l.name, level, count);
                 if (count == 0)
                 {
-                    std::cout << what
-                              << ": no count away from a boundary, skipped\n";
+                    hpx::util::format_to(std::cout,
+                        "{}: no count away from a boundary, skipped\n", what);
                     continue;
                 }
                 expected_decision const e =
                     expect(v, l.bytes, l.touched, count);
                 decision const d = l.run(exec, count);
-                std::cout << what << "\n";
+                hpx::util::format_to(std::cout, "{}\n", what);
                 print("expected", e.d);
                 print("recorded", d);
                 HPX_TEST_MSG(same(d, e.d), what.c_str());
@@ -674,20 +687,30 @@ int main(int argc, char* argv[])
     }
 
     // one run of both areas, small enough for a test
-    HPX_TEST_EQ(run_command("\"" + std::string(HPX_TUNE_EXECUTABLE) +
-                    "\" --memory --memory-runs 1 --chunk --chunk-pool-size " +
-                    std::to_string(pool_size) +
-                    " --chunk-runs 1 --chunk-regions 50 --chunk-chains 5"
-                    " --repeats 3"
-                    " --output \"" +
-                    areas_file + "\""),
+    HPX_TEST_EQ(run_command(hpx::util::format(
+                    "{} --memory --memory-runs 1 --chunk --chunk-pool-size {} "
+                    "--chunk-runs 1 --chunk-regions 50 --chunk-chains 5 "
+                    "--repeats 3 --output {}",
+                    quote_text(HPX_TUNE_EXECUTABLE), pool_size,
+                    quote_text(areas_file))),
         0);
+
+    // the chunk area ran after the memory area, its children with the
+    // memory area's values (it stops if they don't have them)
+    {
+        std::ifstream in(areas_file);
+        std::string const text((std::istreambuf_iterator<char>(in)),
+            std::istreambuf_iterator<char>());
+        HPX_TEST(text.find("chunk: measured with the ") != std::string::npos);
+        HPX_TEST(text.find("[hpx.task_size_chunk_size]") != std::string::npos);
+    }
 
     // the runtime started with the file, on pool_size workers unless the
     // command line (CTest's) already says how many: HPX refuses the option
     // twice
     std::string const config = "--hpx:config=" + areas_file;
-    std::string const threads = "--hpx:threads=" + std::to_string(pool_size);
+    std::string const threads =
+        hpx::util::format("--hpx:threads={}", pool_size);
     {
         std::vector<char*> args(argv, argv + argc);
         args.push_back(const_cast<char*>(config.c_str()));
@@ -704,8 +727,8 @@ int main(int argc, char* argv[])
     }
 
     // this test once more, without the file
-    HPX_TEST_EQ(run_command("\"" + std::string(argv[0]) + "\" " +
-                    defaults_option + " " + threads),
+    HPX_TEST_EQ(run_command(hpx::util::format(
+                    "{} {} {}", quote_text(argv[0]), defaults_option, threads)),
         0);
 
     return hpx::util::report_errors();

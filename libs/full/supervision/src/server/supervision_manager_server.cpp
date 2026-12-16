@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/async_local.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
@@ -33,10 +34,12 @@
 #include <exception>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <ranges>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -59,6 +62,25 @@ namespace {
     // await_terminal() is called with its `timeout` parameter left at its
     // sentinel value (see supervision_manager::await_terminal).
     constexpr std::int64_t default_await_terminal_timeout_ms = 60000;
+
+    // Completes await_terminal() waiters on a new thread. This may run
+    // continuations inline, which may block: that must not hold up the thread
+    // that publishes an event.
+    template <typename F>
+    void complete_waiters(F&& f)
+    {
+        // shared, as f holds promises and is still needed if post() fails
+        auto complete = std::make_shared<std::decay_t<F>>(HPX_FORWARD(F, f));
+        try
+        {
+            hpx::post([complete]() { (*complete)(); });
+        }
+        catch (...)
+        {
+            // no thread could be created
+            (*complete)();
+        }
+    }
 }    // namespace
 
 namespace hpx::supervision::testing {
@@ -467,7 +489,13 @@ namespace hpx::supervision::server {
 
             expired = drain_expired_waiters_locked(l, now);
         }
-        invalidate_expired_waiters(expired);
+
+        if (!expired.empty())
+        {
+            complete_waiters([expired = HPX_MOVE(expired)]() mutable {
+                invalidate_expired_waiters(expired);
+            });
+        }
     }
 
     // Arms (or re-arms) sweep_timer_ for earliest_deadline_ unless it is
@@ -747,8 +775,15 @@ namespace hpx::supervision::server {
             }
         }
 
-        invalidate_stale_waiters(target, epoch, stale);
-        resolve_terminal_waiters(notification, to_resolve);
+        if (!stale.empty() || !to_resolve.empty())
+        {
+            complete_waiters(
+                [target, epoch, notification, stale = HPX_MOVE(stale),
+                    to_resolve = HPX_MOVE(to_resolve)]() mutable {
+                    invalidate_stale_waiters(target, epoch, stale);
+                    resolve_terminal_waiters(notification, to_resolve);
+                });
+        }
 
         return {.result = publish_result::applied,
             .notification = HPX_MOVE(notification),
@@ -1774,8 +1809,19 @@ namespace hpx::supervision::server {
         hpx::id_type const& target, std::uint64_t const epoch) const noexcept
     {
         std::scoped_lock<hpx::spinlock> l(mtx_);
-        if (auto const it = states_.find(target); it != states_.end() &&
-            it->second.epoch == epoch && is_terminal(it->second.last_event))
+
+        auto const it = states_.find(target);
+        if (it == states_.end())
+        {
+            return dispatch_outcome::admitted;
+        }
+
+        // An epoch older than the current one has been superseded, whether or
+        // not it latched a terminal event. This matches publish_event(), which
+        // rejects such an epoch as stale.
+        auto const& state = it->second;
+        if (epoch < state.epoch ||
+            (epoch == state.epoch && is_terminal(state.last_event)))
         {
             return dispatch_outcome::rejected_fenced;
         }

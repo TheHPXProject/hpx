@@ -10,7 +10,9 @@
 #include <hpx/async_distributed/trigger_lco.hpp>
 #include <hpx/modules/naming_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 namespace hpx::actions {
 

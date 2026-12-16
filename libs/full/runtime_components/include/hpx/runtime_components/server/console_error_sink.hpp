@@ -12,8 +12,10 @@
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <string>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::components::server {

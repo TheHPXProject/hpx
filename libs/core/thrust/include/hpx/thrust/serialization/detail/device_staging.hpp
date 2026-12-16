@@ -10,7 +10,9 @@
 #include <hpx/modules/serialization.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <thread>
+#endif
 
 // Moving device memory through the archives: pinned host staging buffers and
 // asynchronous copies between them and the device, used by the serialization

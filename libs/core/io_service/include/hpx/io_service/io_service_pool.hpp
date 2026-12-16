@@ -10,11 +10,14 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/io_service/io_service_pool_fwd.hpp>
 #include <hpx/modules/threading_base.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <thread>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -54,8 +57,10 @@ namespace hpx::util {
         threads::policies::callback_notifier const&
         default_io_service_pool_notifier() noexcept;
 
+    // (exported by its declaration in io_service_pool_fwd.hpp, which comes
+    // first)
     /// A pool of io_service objects.
-    HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT io_service_pool
+    HPX_CXX_CORE_EXPORT class io_service_pool
     {
     public:
         /// \brief Construct the io_service pool.

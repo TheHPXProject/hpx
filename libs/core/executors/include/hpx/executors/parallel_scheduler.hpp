@@ -26,6 +26,7 @@
 #include <hpx/executors/thread_pool_scheduler_bulk.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <optional>
@@ -34,6 +35,7 @@
 #include <typeinfo>
 #include <utility>
 #include <variant>
+#endif
 
 namespace hpx::execution::experimental {
 
@@ -905,6 +907,17 @@ namespace hpx::execution::experimental {
             get_completion_domain_t<set_value_t>) const noexcept
         {
             return {};
+        }
+
+        // The operations of this scheduler complete on the scheduler itself.
+        // Senders that complete on it, such as continues_on(sndr, sch), ask
+        // the scheduler for its completion scheduler; without this query
+        // they have none unless an environment is given (#8526).
+        [[nodiscard]] auto query(
+            get_completion_scheduler_t<set_value_t>) const noexcept
+            -> parallel_scheduler
+        {
+            return *this;
         }
 
         // Access the backend (for connect and domain transform).

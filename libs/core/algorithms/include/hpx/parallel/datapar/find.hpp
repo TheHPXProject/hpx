@@ -15,8 +15,10 @@
 #include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/find.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/datapar/equal.hpp>
 #include <hpx/parallel/datapar/handle_local_exceptions.hpp>
+#include <hpx/parallel/datapar/iteration_factors.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/datapar/loop.hpp>
@@ -127,7 +129,8 @@ namespace hpx::parallel::detail {
             datapar_find_applies<ExPolicy, Iterator, T, Proj>())
         {
             return datapar_find<datapar_kernel_policy_t<ExPolicy>>::call(first,
-                last, static_cast<std::iter_value_t<Iterator>>(val), proj);
+                last, static_cast<std::iter_value_t<Iterator>>(val),
+                hpx::traits::identity_projection_for(proj));
         }
         else if constexpr (std::is_same_v<Iterator, Sentinel> &&
             hpx::parallel::util::detail::iterator_datapar_compatible<
@@ -144,6 +147,16 @@ namespace hpx::parallel::detail {
         }
     }
 
+    // Where the parts take the kernel, an iteration has the kernel's factor
+    // (iteration_factors::find_kernel) instead of that of the element-wise
+    // loop (iteration_factors::find; see parts_iteration_factor).
+    template <typename ExPolicy, typename Iter, typename T, typename Proj>
+        requires(datapar_find_applies<ExPolicy, Iter, T, Proj>())
+    struct parts_iteration_factor<sequential_find_t<ExPolicy>, Iter, T, Proj>
+    {
+        using factor = iteration_factors::find_kernel;
+    };
+
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
         typename Token, typename T, typename Proj>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
@@ -157,7 +170,7 @@ namespace hpx::parallel::detail {
             return datapar_find<datapar_kernel_policy_t<ExPolicy>>::call(
                 base_idx, part_begin, part_count, tok,
                 static_cast<std::iter_value_t<FwdIter>>(val),
-                HPX_FORWARD(Proj, proj));
+                hpx::traits::identity_projection_for(HPX_FORWARD(Proj, proj)));
         }
         else
         {
@@ -821,7 +834,9 @@ namespace hpx::parallel::detail {
                 first1, last1, first2, last2,
                 datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
                     HPX_FORWARD(Pred, op)),
-                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
+                hpx::traits::identity_projection_for(HPX_FORWARD(Proj1, proj1)),
+                hpx::traits::identity_projection_for(
+                    HPX_FORWARD(Proj2, proj2)));
         }
         else
         {
@@ -853,7 +868,9 @@ namespace hpx::parallel::detail {
                 first2, base_idx, part_size, diff, tok,
                 datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
                     HPX_FORWARD(Pred, op)),
-                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
+                hpx::traits::identity_projection_for(HPX_FORWARD(Proj1, proj1)),
+                hpx::traits::identity_projection_for(
+                    HPX_FORWARD(Proj2, proj2)));
         }
         else
         {
@@ -1001,7 +1018,9 @@ namespace hpx::parallel::detail {
                 s_last,
                 datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
                     HPX_FORWARD(Pred, op)),
-                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
+                hpx::traits::identity_projection_for(HPX_FORWARD(Proj1, proj1)),
+                hpx::traits::identity_projection_for(
+                    HPX_FORWARD(Proj2, proj2)));
         }
         else
         {
@@ -1034,7 +1053,9 @@ namespace hpx::parallel::detail {
                 base_idx, part_size, tok,
                 datapar_zip_predicate_of<zip_iterator, Proj1, Proj2>(
                     HPX_FORWARD(Pred, op)),
-                HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
+                hpx::traits::identity_projection_for(HPX_FORWARD(Proj1, proj1)),
+                hpx::traits::identity_projection_for(
+                    HPX_FORWARD(Proj2, proj2)));
         }
         else
         {

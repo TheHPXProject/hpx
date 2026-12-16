@@ -19,7 +19,9 @@
 #include <hpx/modules/thread_support.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::components {

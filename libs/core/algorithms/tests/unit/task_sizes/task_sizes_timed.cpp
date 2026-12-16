@@ -23,6 +23,7 @@
 #include <hpx/execution.hpp>
 #include <hpx/functional.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/topology.hpp>
@@ -81,6 +82,16 @@ namespace {
 
     constexpr std::size_t count = 4000;
 
+    // The policy of the checks: par on the parallel executor, whose
+    // chunking the checks describe. par runs on another executor by default,
+    // whose cost of starting a loop runs these short loops on the calling
+    // thread.
+    auto recording_policy(recorded& result)
+    {
+        return hpx::execution::par.on(hpx::execution::parallel_executor())
+            .with(recording_parameters(&result));
+    }
+
     // The split of the loop for the given cores (on 4 workers) and the
     // minimal iterations of a chunk (1 us of them), on the workers this run
     // has: a CI runner may give the test fewer than 4. One core runs the
@@ -107,7 +118,7 @@ namespace {
     {
         std::vector<double> v(count, 0.0);
         recorded result;
-        auto policy = hpx::execution::par.with(recording_parameters(&result));
+        auto policy = recording_policy(result);
         run(policy, v);
 
         check_result(result, cores, min_iterations);
@@ -126,7 +137,7 @@ namespace {
         Run&& run, std::size_t const cores, std::size_t const min_iterations)
     {
         recorded result;
-        auto policy = hpx::execution::par.with(recording_parameters(&result));
+        auto policy = recording_policy(result);
         run(policy);
 
         check_result(result, cores, min_iterations);
@@ -205,8 +216,30 @@ namespace {
         };
     }
 
-    // The size of the last cache above the first processing unit if more
-    // than one core shares it, else 0.
+    // The caches a pool shares: those of at least half of the cores its
+    // workers run on, and of more than one.
+    constexpr bool shared_by_pool(
+        std::size_t const cache_cores, std::size_t const pool_cores)
+    {
+        return hpx::execution::experimental::detail::is_cache_shared_by_pool(
+            cache_cores, pool_cores);
+    }
+
+    // a last level per socket, of 20 cores: all pools of two sockets share it
+    static_assert(shared_by_pool(20, 1));
+    static_assert(shared_by_pool(20, 20));
+    static_assert(shared_by_pool(20, 40));
+    // a last level per 4 cores: only the small pools do
+    static_assert(shared_by_pool(4, 4));
+    static_assert(shared_by_pool(4, 8));
+    static_assert(!shared_by_pool(4, 9));
+    static_assert(!shared_by_pool(4, 128));
+    // a core's own cache
+    static_assert(!shared_by_pool(1, 1));
+    static_assert(!shared_by_pool(1, 2));
+
+    // The size of the last cache above the first processing unit if the
+    // cores of the workers share it, else 0.
     std::size_t shared_cache_size()
     {
         auto const& topo = hpx::threads::get_topology();
@@ -214,7 +247,13 @@ namespace {
         {
             hpx::threads::cache_info const info = topo.get_cache_info(0, level);
             if (info.size != 0 && info.cores != 0)
-                return info.cores > 1 ? info.size : 0;
+            {
+                return shared_by_pool(info.cores,
+                           hpx::resource::get_partitioner()
+                               .get_num_worker_cores()) ?
+                    info.size :
+                    0;
+            }
         }
         return 0;
     }
@@ -295,22 +334,22 @@ namespace {
         // loop doesn't: 100000 doubles (1.6 MB) at 8 bytes per ns (1 ns per
         // element) need 100 cores of 1000 (1 us). The rate is that of the
         // whole footprint, not of a core's share (4096 bytes per ns, which
-        // would give one core), so the loop runs on all available cores.
+        // would give one core), so the loop runs on all available
+        // cores up to 100.
         exd::set_memory_rates(
             {{std::size_t(1) << 20, 4096}, {any_footprint, 8}});
         {
             constexpr std::size_t large = 100000;
             std::vector<double> src(large, 1.0), dst(large, 0.0);
             recorded result;
-            auto policy =
-                hpx::execution::par.with(recording_parameters(&result));
+            auto policy = recording_policy(result);
             hpx::copy(policy, src.begin(), src.end(), dst.begin());
             HPX_TEST(src == dst);
 
             std::size_t const available = (std::max) (std::size_t(1),
                 hpx::execution::experimental::processing_units_count(
                     hpx::execution::parallel_executor()));
-            HPX_TEST_EQ(result.cores, available);
+            HPX_TEST_EQ(result.cores, (std::min) (available, std::size_t(100)));
             HPX_TEST_EQ(result.chunk_size,
                 available <= 1 ?
                     large :
@@ -429,8 +468,7 @@ namespace {
         {
             a[0] = 2.0;
             recorded result;
-            auto policy =
-                hpx::execution::par.with(recording_parameters(&result));
+            auto policy = recording_policy(result);
             hpx::reverse(policy, a.begin(), a.end());
             HPX_TEST_EQ(result.cores, std::size_t(1));
             HPX_TEST_EQ(a[count - 1], 2.0);
@@ -565,11 +603,15 @@ int main(int argc, char* argv[])
 {
     // rates for data in memory, copied and changed in place, and in the
     // private L1 (see test_memory_rates); no rate for the L2, which is the
-    // shared last level where there is no L3 (Apple's M processors)
+    // shared last level where there is no L3 (Apple's M processors); an
+    // entry of the parallel executor (the minimal chunk time the checks
+    // give anyway) replaces its default costs, whose start cost would run
+    // these short loops on one core, with the global defaults (no costs)
     hpx::local::init_params params;
     params.cfg = {"hpx.task_size_chunk_size.copy_bytes_per_ns_memory=8",
         "hpx.task_size_chunk_size.in_place_bytes_per_ns_memory=32",
-        "hpx.task_size_chunk_size.copy_bytes_per_ns_l1=4096"};
+        "hpx.task_size_chunk_size.copy_bytes_per_ns_l1=4096",
+        "hpx.task_size_chunk_size.parallel.min_chunk_time_us!=1"};
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, params), 0);
     return hpx::util::report_errors();
 }

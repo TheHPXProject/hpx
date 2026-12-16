@@ -20,11 +20,13 @@
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <concepts>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <functional>
 #include <type_traits>
 #include <utility>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::execution::experimental::detail {
@@ -1097,17 +1099,16 @@ namespace hpx::execution::experimental::detail {
         HPX_STATIC_ASSERT_ON_PARAMETERS_AMBIGUITY(runs_on_one_core);
         HPX_STATIC_ASSERT_ON_PARAMETERS_AMBIGUITY(maximal_number_of_chunks);
 
-        // runs_on_one_core tells what processing_units_count and
-        // get_chunk_size of the same parameters object would choose
+        // runs_on_one_core tells what processing_units_count of the same
+        // parameters object would choose (a loop on one core runs as one
+        // chunk, whatever the chunk size)
         static_assert(
             hpx::util::all_of_v<std::bool_constant<
                 !has_runs_on_one_core_v<::hpx::util::decay_unwrap_t<Params>> ||
-                (has_processing_units_count_v<
-                     ::hpx::util::decay_unwrap_t<Params>> &&
-                    has_get_chunk_size_v<
-                        ::hpx::util::decay_unwrap_t<Params>>)>...>,
+                has_processing_units_count_v<
+                    ::hpx::util::decay_unwrap_t<Params>>>...>,
             "An executor parameters type exposing runs_on_one_core has to "
-            "expose processing_units_count and get_chunk_size as well");
+            "expose processing_units_count as well");
         HPX_STATIC_ASSERT_ON_PARAMETERS_AMBIGUITY(reset_thread_distribution);
         HPX_STATIC_ASSERT_ON_PARAMETERS_AMBIGUITY(collect_execution_parameters);
 

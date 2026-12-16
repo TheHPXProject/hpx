@@ -21,6 +21,37 @@ set(tests
     registry_snapshot
 )
 
+if(HPX_WITH_NETWORKING)
+  list(APPEND tests register_fenced_action)
+endif()
+
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
+  list(APPEND tests failure_detection_lost_results)
+
+  # add executable needed for the failure_detection_lost_results test
+  add_hpx_executable(
+    failure_detection_lost_results_worker INTERNAL_FLAGS
+    SOURCES failure_detection_lost_results_worker.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    COMPONENT_DEPENDENCIES supervision_dispatch
+    FOLDER "Tests/Unit/Components/Supervision"
+  )
+
+  # cmake-format: off
+  set(failure_detection_lost_results_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 4
+      TIMEOUT 300
+      --launch=$<TARGET_FILE:failure_detection_lost_results_worker>
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(failure_detection_lost_results_FLAGS DEPENDENCIES process_component)
+  # cmake-format: on
+endif()
+
 set(discover_and_join_PARAMETERS LOCALITIES 2)
 set(discover_and_join_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
@@ -39,6 +70,8 @@ set(fan_out_join_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 set(fenced_dispatch_PARAMETERS LOCALITIES 2)
 
 set(finalize_with_pending_sweep_PARAMETERS LOCALITIES 2)
+
+set(register_fenced_action_PARAMETERS LOCALITIES 2)
 
 set(registry_mirroring_PARAMETERS LOCALITIES 2)
 set(registry_mirroring_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
@@ -70,3 +103,21 @@ foreach(test ${tests})
     )
   endif()
 endforeach()
+
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
+  # MSVC before V1944 was not tested compiling this in C++20 module mode
+  if(HPX_WITH_CXX_MODULES
+     AND (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+     AND (MSVC_VERSION LESS 1944)
+  )
+    target_compile_definitions(
+      failure_detection_lost_results_worker
+      PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+  endif()
+
+  add_hpx_pseudo_dependencies(
+    tests.unit.components.supervision_dispatch.failure_detection_lost_results
+    failure_detection_lost_results_worker
+  )
+endif()

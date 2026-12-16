@@ -11,9 +11,11 @@
 #include <hpx/modules/plugin.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx::components {
 

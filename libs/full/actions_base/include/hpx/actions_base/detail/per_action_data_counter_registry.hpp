@@ -16,8 +16,10 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <unordered_set>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

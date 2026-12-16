@@ -180,11 +180,19 @@ Checking dispatch admission
     consulted by ``await_terminal``: it returns
     ``dispatch_outcome::rejected_fenced`` if ``target`` has already latched a
     terminal event (``event::completed`` or ``event::failed``) under
-    ``epoch``, and ``dispatch_outcome::admitted`` otherwise. Unlike
-    ``publish_result``, which reports how a publication was resolved,
-    ``dispatch_outcome`` answers the separate, consumer-side question of
-    whether dispatch should proceed; it must only be called on the locality
-    ``target`` lives on.
+    ``epoch``, or if ``epoch`` is older than ``target``'s current epoch, and
+    ``dispatch_outcome::admitted`` otherwise. An epoch newer than the current
+    one is admitted. Unlike ``publish_result``, which reports how a
+    publication was resolved, ``dispatch_outcome`` answers the separate,
+    consumer-side question of whether dispatch should proceed; it must only
+    be called on the locality ``target`` lives on.
+
+    Pass the epoch the dispatch belongs to, normally ``target``'s current one
+    as reported by ``query_state(target)``, or, for a peer locality, the join
+    epoch last observed for it. The default of ``0`` only makes sense for a
+    target that never left epoch 0: once ``target`` has moved on to a newer
+    epoch, as any locality has once its ``hpx::supervision::init()`` has
+    completed, epoch 0 is rejected as an outdated epoch.
 
     This admission fence is scoped to a single locality's latch state: it
     reflects only terminal events published to the supervision manager

@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
 
@@ -111,7 +113,8 @@ namespace hpx {
     ///                 to get ready.
     /// \param futures  [in] An arbitrary number of \a future or \a shared_future
     ///                 objects, possibly holding different types for which
-    ///                 \a when_some should wait.
+    ///                 \a when_some should wait. An argument can also be a
+    ///                 range of \a future or \a shared_future objects.
     ///
     /// \note The future returned by the function \a when_some becomes ready
     ///       when at least \a n argument futures have become ready.
@@ -132,6 +135,12 @@ namespace hpx {
     ///       order of the futures in the input collection.
     ///       The future returned by \a when_some will not throw an exception,
     ///       but the futures held in the output collection may.
+    ///
+    /// \note The indices count the futures of all arguments in order,
+    ///       including the futures held by ranges. If \a n is larger than
+    ///       the number of futures, the returned future holds an exception
+    ///       of type hpx::exception with the error code
+    ///       hpx::error::bad_parameter.
     ///
     template <typename... Ts>
     future<when_some_result<tuple<future<T>...>>> when_some(
@@ -191,15 +200,18 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/modules/util.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <atomic>
-#include <cstddef>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <mutex>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx {
@@ -221,6 +233,20 @@ namespace hpx {
 }    // namespace hpx
 
 namespace hpx::lcos::detail {
+
+    // the number of futures an argument of when_some holds
+    template <typename T>
+    std::size_t future_count(T const& arg)
+    {
+        if constexpr (traits::is_future_range_v<T>)
+        {
+            return util::size(arg);
+        }
+        else
+        {
+            return 1;
+        }
+    }
 
     ///////////////////////////////////////////////////////////////////////
     template <typename Sequence>
@@ -304,19 +330,22 @@ namespace hpx::lcos::detail {
         template <typename Sequence_>
         HPX_FORCEINLINE void apply(Sequence_& sequence) const
         {
-            std::for_each(sequence.begin(), sequence.end(), *this);
+            // std::cref: idx_ has to count on across all ranges
+            std::for_each(sequence.begin(), sequence.end(), std::cref(*this));
         }
 
         detail::when_some<Sequence>& when_;
         mutable std::size_t idx_;
     };
 
+    // returns the number of futures in the sequence
     template <typename Sequence>
-    HPX_FORCEINLINE void set_on_completed_callback(
+    HPX_FORCEINLINE std::size_t set_on_completed_callback(
         detail::when_some<Sequence>& when)
     {
         set_when_some_callback_impl<Sequence> callback(when);
         callback.apply(when.values_.futures);
+        return callback.idx_;
     }
 
     template <typename Sequence>
@@ -373,7 +402,11 @@ namespace hpx::lcos::detail {
         when_some_result<Sequence> operator()()
         {
             // set callback functions to executed when future is ready
-            set_on_completed_callback(*this);
+            [[maybe_unused]] std::size_t const count =
+                set_on_completed_callback(*this);
+
+            // when_some checks this before it starts this task
+            HPX_ASSERT(count >= needed_count_);
 
             // if all the requested futures are already set, our
             // callback above has already been called often enough, otherwise
@@ -420,7 +453,7 @@ namespace hpx {
             result_type values =
                 traits::acquire_future<result_type>()(lazy_values);
 
-            if (n > values.size())
+            if (n > hpx::util::size(values))
             {
                 return hpx::make_exceptional_future<
                     when_some_result<result_type>>(HPX_GET_EXCEPTION(
@@ -488,17 +521,24 @@ namespace hpx {
                 return hpx::make_ready_future(when_some_result<result_type>());
             }
 
-            if (n > 1 + sizeof...(Ts))
+            traits::acquire_future_disp func;
+            result_type values(
+                func(HPX_FORWARD(T, t)), func(HPX_FORWARD(Ts, ts))...);
+
+            // count the futures, a range argument holds any number of them
+            std::size_t const count = hpx::invoke_fused(
+                [](auto const&... args) {
+                    return (lcos::detail::future_count(args) + ...);
+                },
+                values);
+
+            if (n > count)
             {
                 return hpx::make_exceptional_future<
                     when_some_result<result_type>>(HPX_GET_EXCEPTION(
                     hpx::error::bad_parameter, "hpx::when_some",
                     "number of results to wait for is out of bounds"));
             }
-
-            traits::acquire_future_disp func;
-            result_type values(
-                func(HPX_FORWARD(T, t)), func(HPX_FORWARD(Ts, ts))...);
 
             auto f = std::make_shared<lcos::detail::when_some<result_type>>(
                 HPX_MOVE(values), n);

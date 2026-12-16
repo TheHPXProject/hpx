@@ -13,7 +13,9 @@
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::agas {

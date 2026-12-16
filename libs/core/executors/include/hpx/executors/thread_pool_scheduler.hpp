@@ -19,8 +19,11 @@
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/topology.hpp>
 
-#include <concepts>
+#include <hpx/config.hpp>
+
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -30,12 +33,15 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#endif
 
 #include <hpx/executors/thread_pool_continues_on_sender.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ranges>
+#endif
 
 // Forward declaration
 namespace hpx::execution::experimental::detail {
@@ -614,6 +620,19 @@ namespace hpx::execution::experimental {
             -> thread_pool_domain<Policy>
         {
             return {};
+        }
+
+        // The operations of this scheduler complete on the scheduler itself.
+        // Senders that complete on it, such as continues_on(sndr, sch), ask
+        // the scheduler for its completion scheduler; without this query
+        // they have none unless an environment is given, and bulk after
+        // continues_on(sndr, sch) isn't run on the thread pool (#8526).
+        [[nodiscard]] auto query(
+            hpx::execution::experimental::get_completion_scheduler_t<
+                hpx::execution::experimental::set_value_t>) const noexcept
+            -> thread_pool_policy_scheduler
+        {
+            return *this;
         }
         /// \endcond
 
