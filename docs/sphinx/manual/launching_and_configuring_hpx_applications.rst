@@ -1332,8 +1332,12 @@ should set that locale only after |hpx| has started.
        one of 8 to 32 us on four and longer ones on 16. The table replaces
        the number of cores computed from the costs above; it is looked up
        like them, for the executor's composition, else its number of worker
-       threads, else for all numbers. A value that is not such a table is
-       ignored. Not set by default.
+       threads, else for all numbers. The table describes ordinary loops.
+       ``inclusive_scan`` and ``exclusive_scan`` pay 700 ns more for each
+       core, so they get fewer cores, with a table as well as without one: if
+       the executor has a cost of a core (``core_cost_ns``), their work is
+       multiplied by that cost over the cost plus 700 ns before it is looked
+       up. A value that is not such a table is ignored. Not set by default.
 
 The ``hpx.components`` configuration section
 ............................................
