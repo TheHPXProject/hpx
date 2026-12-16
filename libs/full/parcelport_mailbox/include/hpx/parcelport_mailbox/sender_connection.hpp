@@ -170,7 +170,8 @@ namespace hpx::parcelset::policies::mailbox {
         std::memcpy(desc_.data(), counts, sizeof(counts));
         if (!tch.empty())
         {
-            std::memcpy(desc_.data() + sizeof(counts), tch.data(),
+            std::memcpy(desc_.data() + sizeof(counts),
+                static_cast<void const*>(tch.data()),
                 tch.size() * sizeof(tchunk_type));
         }
 

@@ -549,6 +549,8 @@ namespace hpx::parcelset::policies::mailbox {
                 {
                     std::size_t const sz = static_cast<std::size_t>(
                         buffer_.transmission_chunks_[i].second);
+                    // not make_unique, which would zero the memory
+                    // NOLINTNEXTLINE(bugprone-unhandled-exception-at-new)
                     chunk_buffers_[i].reset(new char[sz == 0 ? 1 : sz]);
                     buffer_.chunks_[i] = serialization::create_pointer_chunk(
                         chunk_buffers_[i].get(), sz);
@@ -696,7 +698,7 @@ namespace hpx::parcelset::policies::mailbox {
             // building the message may allocate; this function is noexcept
             try
             {
-                std::string reason = "unknown exception";
+                std::string reason;
                 try
                 {
                     throw;
@@ -707,6 +709,7 @@ namespace hpx::parcelset::policies::mailbox {
                 }
                 catch (...)
                 {
+                    reason = "unknown exception";
                 }
                 LPT_(error)
                     << Policy::name << ": PE " << mailboxes_.my_pe()
@@ -714,6 +717,7 @@ namespace hpx::parcelset::policies::mailbox {
                     << " (src=" << src_ << " size=" << total_size_
                     << " nzc=" << counts_[0] << " nnzc=" << counts_[1] << ")";
             }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
             catch (...)
             {
             }

@@ -145,7 +145,7 @@ public:
 
     bool send_ready(std::size_t dst) noexcept
     {
-        return sending_[dst] == 0 || --sending_[dst] == 0;
+        return count_down(sending_[dst]);
     }
 
     class batch
@@ -185,7 +185,7 @@ public:
 
     bool credit_ready(std::size_t src) noexcept
     {
-        return returning_[src] == 0 || --returning_[src] == 0;
+        return count_down(returning_[src]);
     }
 
     void put_credit(
@@ -205,6 +205,14 @@ public:
     static constexpr void describe(std::size_t, char*, std::size_t) noexcept {}
 
 private:
+    // whether the operation has completed
+    static bool count_down(int& remaining) noexcept
+    {
+        if (remaining != 0)
+            --remaining;
+        return remaining == 0;
+    }
+
     void put(std::size_t pe, std::uint32_t* counter, std::uint32_t value)
     {
         net_.inbound[pe].emplace_back(net_.remote(my_pe_, pe, counter), value);
