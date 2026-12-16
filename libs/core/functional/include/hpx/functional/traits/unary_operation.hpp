@@ -24,6 +24,7 @@ namespace hpx::traits {
         none,       ///< not known
         negate,     ///< -a
         bit_not,    ///< ~a
+        square,     ///< a * a
     };
 
     /// The operation the function object \a Op applies to a value of type

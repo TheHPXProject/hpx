@@ -79,6 +79,9 @@ static_assert(traits::unary_operation_of_v<std::bit_not<unsigned>, unsigned> ==
 static_assert(
     traits::unary_operation_of_v<std::plus<>, int> == unary_operation::none);
 static_assert(
+    traits::unary_operation_of_v<hpx::parallel::detail::square, double> ==
+    unary_operation::square);
+static_assert(
     traits::binary_operation_of_v<hpx::parallel::detail::divides, double> ==
     binary_operation::divides);
 static_assert(
