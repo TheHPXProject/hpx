@@ -212,7 +212,7 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
     ADVANCED
   )
   hpx_option(
-    HPX_WITH_RVV_TAG STRING "RVV repository tag or branch" "main"
+    HPX_WITH_RVV_TAG STRING "RVV repository tag or branch" "v0.1.0"
     CATEGORY "Build Targets"
     ADVANCED
   )

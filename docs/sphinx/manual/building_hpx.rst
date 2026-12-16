@@ -234,7 +234,8 @@ used CMake options.
 
    ``RVV`` uses the library `rvv <https://github.com/TheHPXProject/rvv>`_, an implementation of
    ``std::experimental::simd`` for the RISC-V vector extension (RVV 1.0). It is fetched with
-   ``HPX_WITH_FETCH_RVV=ON`` (``HPX_WITH_RVV_TAG`` selects the tag or branch), otherwise
+   ``HPX_WITH_FETCH_RVV=ON`` (``HPX_WITH_RVV_TAG`` selects the tag or branch, default:
+   ``v0.1.0``), otherwise
    ``Rvv_ROOT`` has to point to an installed one. It needs GCC 14 or later (or another compiler that supports
    ``-mrvv-vector-bits=zvl``) and a vector length fixed at compile time, see
    :option:`HPX_WITH_DATAPAR_ARCH`. Use it instead of ``STD_EXPERIMENTAL_SIMD`` on RISC-V, where
