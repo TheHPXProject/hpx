@@ -1193,6 +1193,7 @@ namespace hpx::resource::detail {
             return 0;
         }
 
+        std::string message;
         {
             std::lock_guard<mutex_type> l(mtx_);
             std::size_t const num_pools = initial_thread_pools_.size();
@@ -1203,11 +1204,10 @@ namespace hpx::resource::detail {
                     return i;
                 }
             }
+            message = unknown_pool_message(pool_name);
         }
 
-        throw_invalid_argument("partitioner::get_pool_index",
-            "the resource partitioner does not own a thread pool named '" +
-                pool_name + "'");
+        throw_invalid_argument("partitioner::get_pool_index", message);
     }
 
     // has to be private bc pointers become invalid after data member
@@ -1226,10 +1226,9 @@ namespace hpx::resource::detail {
             return *pool;
         }
 
+        std::string const message = unknown_pool_message(pool_name);
         l.unlock();
-        throw_invalid_argument("partitioner::get_pool_data",
-            "the resource partitioner does not own a thread pool named '" +
-                pool_name + "'");
+        throw_invalid_argument("partitioner::get_pool_data", message);
     }
 
     detail::init_pool_data& partitioner::get_pool_data(
@@ -1246,10 +1245,25 @@ namespace hpx::resource::detail {
             return *pool;
         }
 
+        std::string const message = unknown_pool_message(pool_name);
         l.unlock();
-        throw_invalid_argument("partitioner::get_pool_data",
-            "the resource partitioner does not own a thread pool named '" +
-                pool_name + "'");
+        throw_invalid_argument("partitioner::get_pool_data", message);
+    }
+
+    std::string partitioner::unknown_pool_message(
+        std::string const& pool_name) const
+    {
+        std::string existing_pools;
+        for (auto const& pool : initial_thread_pools_)
+        {
+            if (!existing_pools.empty())
+            {
+                existing_pools += ", ";
+            }
+            existing_pools += "'" + pool.pool_name_ + "'";
+        }
+        return "the resource partitioner does not own a thread pool named '" +
+            pool_name + "' (existing pools: " + existing_pools + ")";
     }
 
     void partitioner::print_init_pool_data(std::ostream& os) const
