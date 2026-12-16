@@ -120,6 +120,17 @@ namespace hpx::parcelset {
                 return util::gasnet_environment::slots(ini);
             }
 
+            // gasnet_environment::init() has checked the settings before those
+            // given for a single locality (--hpx:N:ini) were applied. Check
+            // them again, all localities have to give up together: the others
+            // would wait in do_run() for one that fails here.
+            static std::size_t checked_mtu(
+                util::runtime_configuration const& ini, std::size_t num_pes)
+            {
+                util::gasnet_environment::check_settings(ini);
+                return mtu(ini, num_pes, slots(ini));
+            }
+
             // Bound (seconds) for the empty wait in do_stop(). Shutdown
             // terminates even if a peer stops returning credit for its last
             // in-flight transfers; when the timeout fires the few stranded
@@ -184,7 +195,7 @@ namespace hpx::parcelset {
               // validated only if this parcelport is used (it is created in
               // every run of a build that has it)
               , mtu_(util::gasnet_environment::enabled() ?
-                        mtu(ini, num_pes_, slots(ini)) :
+                        checked_mtu(ini, num_pes_) :
                         0)
               , slots_(util::gasnet_environment::enabled() ? slots(ini) : 1)
               , stop_timeout_(stop_timeout(ini))
