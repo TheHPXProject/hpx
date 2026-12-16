@@ -39,6 +39,11 @@ namespace hpx::util {
         static bool check_openshmem_environment(
             runtime_configuration const& cfg);
 
+        // Whether the number of localities and the role of each one come from
+        // OpenSHMEM. Otherwise another parcelport bootstraps the localities,
+        // and OpenSHMEM may connect only some of them.
+        static bool bootstraps_localities(runtime_configuration const& cfg);
+
         static void init(int* argc, char*** argv, runtime_configuration& cfg);
 
         static void finalize() noexcept;

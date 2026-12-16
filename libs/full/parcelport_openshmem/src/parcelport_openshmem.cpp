@@ -868,6 +868,12 @@ struct hpx::traits::plugin_config_data<
             return;
         }
 
+        // otherwise the parcelport that bootstraps the localities sets these
+        if (!util::openshmem_environment::bootstraps_localities(cfg.rtcfg_))
+        {
+            return;
+        }
+
         // Zero-copy chunks travel in the same page stream as the serialized
         // data (see sender_connection::prepare()).
         cfg.num_localities_ =

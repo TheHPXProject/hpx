@@ -8,11 +8,13 @@
 
 #if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_OPENSHMEM)
 #include <hpx/modules/runtime_configuration.hpp>
+#include <hpx/modules/string_util.hpp>
 #include <hpx/modules/util.hpp>
 #include <hpx/openshmem_base/openshmem_environment.hpp>
 
 #include <asio/ip/host_name.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -20,6 +22,54 @@
 #include <string>
 
 namespace hpx::util {
+
+    namespace detail {
+
+        // Whether a parcel is sent with OpenSHMEM if its destination has all of
+        // the enabled parcelports. Every parcelport of this build has a section
+        // with its priority.
+        bool has_highest_priority(runtime_configuration const& cfg)
+        {
+            section const* parcelports = cfg.get_section("hpx.parcel");
+            if (parcelports == nullptr)
+            {
+                return false;
+            }
+
+            int const priority =
+                get_entry_as<int>(cfg, "hpx.parcel.openshmem.priority", 0);
+            for (auto const& [name, settings] : parcelports->get_sections())
+            {
+                if (name == "openshmem" || !settings.has_entry("priority"))
+                {
+                    continue;
+                }
+                if (get_entry_as<int>(settings, "enable", 0) != 0 &&
+                    get_entry_as<int>(settings, "priority", 0) >= priority)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // The launchers of OpenSHMEM jobs are those of MPI jobs, or set the
+        // same variables.
+        bool started_by_launcher(runtime_configuration const& cfg)
+        {
+            std::string const variables = cfg.get_entry(
+                "hpx.parcel.openshmem.env",
+                "OMPI_COMM_WORLD_SIZE,PMIX_RANK,PMI_RANK,MV2_COMM_WORLD_RANK,"
+                "ALPS_APP_PE,PALS_NODEID");
+
+            hpx::string_util::char_separator const sep(";,: ");
+            hpx::string_util::tokenizer const tokens(variables, sep);
+            return std::any_of(
+                tokens.begin(), tokens.end(), [](std::string const& name) {
+                    return std::getenv(name.c_str()) != nullptr;
+                });
+        }
+    }    // namespace detail
 
     openshmem_environment::mutex_type openshmem_environment::mtx_{};
 
@@ -38,11 +88,25 @@ namespace hpx::util {
             return false;
         }
 
-        // OpenSHMEM is used only if no other parcelport bootstraps the job
-        // (hpx.parcel.bootstrap unset or openshmem): otherwise every process of
-        // a run with another parcelport would start an OpenSHMEM job of its
-        // own, which also initializes MPI. The default configuration enables
-        // all parcelports, so that setting alone doesn't tell.
+        if (bootstraps_localities(cfg))
+        {
+            return true;
+        }
+
+        // Another parcelport bootstraps the job. OpenSHMEM can still connect
+        // those localities that are PEs of one OpenSHMEM job. The default
+        // configuration enables all parcelports, so that setting alone doesn't
+        // tell: use OpenSHMEM only if it would be preferred over all others,
+        // and if a launcher has started this process. Otherwise every process
+        // of a run with another parcelport would start an OpenSHMEM job of its
+        // own, which also initializes MPI.
+        return detail::has_highest_priority(cfg) &&
+            detail::started_by_launcher(cfg);
+    }
+
+    bool openshmem_environment::bootstraps_localities(
+        runtime_configuration const& cfg)
+    {
         std::string const bootstrap = cfg.get_entry("hpx.parcel.bootstrap", "");
         return bootstrap.empty() || bootstrap == "openshmem";
     }
@@ -110,16 +174,16 @@ namespace hpx::util {
             cfg.add_entry("hpx.parcel.openshmem.io_pool_size", "1");
         }
 
-        cfg.set_num_localities(static_cast<std::uint32_t>(shmem_n_pes()));
-
         int const this_rank = rank();
-        if (this_rank == 0)
+
+        // As a secondary parcelport OpenSHMEM may connect only some of the
+        // localities. Their number and roles come from the parcelport that
+        // bootstraps them, and the rank may differ from the locality id.
+        if (bootstraps_localities(cfg))
         {
-            cfg.mode_ = hpx::runtime_mode::console;
-        }
-        else
-        {
-            cfg.mode_ = hpx::runtime_mode::worker;
+            cfg.set_num_localities(static_cast<std::uint32_t>(shmem_n_pes()));
+            cfg.mode_ = this_rank == 0 ? hpx::runtime_mode::console :
+                                         hpx::runtime_mode::worker;
         }
 
         cfg.add_entry("hpx.parcel.openshmem.rank", std::to_string(this_rank));
