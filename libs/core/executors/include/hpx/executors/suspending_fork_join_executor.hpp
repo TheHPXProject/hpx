@@ -1009,9 +1009,15 @@ namespace hpx::execution::experimental {
 
                     // Nothing ready: wait for a release of another share,
                     // or for the end. The other shares run on cores of
-                    // their own, so this spins and yields, but never
-                    // suspends for a time: a timed suspension can take a
-                    // whole timer tick (up to 15.6 ms on Windows). A yield
+                    // their own, so a release usually comes soon, while
+                    // this yields. A job may block, though (a remote read of
+                    // a segmented iterator waits for its reply), and the
+                    // thread it waits for may have a lower priority than
+                    // this one and run on the same core: a thread that only
+                    // yields goes back into its queue at once and keeps
+                    // that thread from running. So this suspends for a short
+                    // time after a few rounds of yielding (see
+                    // hpx::util::yield_while). A yield or a suspension
                     // throws an interruption of the calling thread: it
                     // becomes the region's exception (which skips the jobs
                     // that haven't started), and the share goes on polling
@@ -1021,7 +1027,7 @@ namespace hpx::execution::experimental {
                     {
                         try
                         {
-                            hpx::util::yield_while<true>(
+                            hpx::util::yield_while(
                                 [&] {
                                     if (remaining.load(
                                             std::memory_order_acquire) == 0)

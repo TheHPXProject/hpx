@@ -268,7 +268,8 @@ namespace hpx {
 
         void register_as(launch::sync_policy, std::string symbolic_name);
 
-        // construct from id
+        // construct from the id of a registered vector, waits for the id and
+        // the description of the partitions to become available
         partitioned_vector(future<id_type>&& f);
 
         void copy_data_from(partitioned_vector const& rhs);

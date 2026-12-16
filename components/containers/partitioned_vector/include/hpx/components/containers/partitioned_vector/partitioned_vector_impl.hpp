@@ -163,10 +163,9 @@ namespace hpx {
     HPX_PARTITIONED_VECTOR_SPECIALIZATION_EXPORT
     partitioned_vector<T, Data>::partitioned_vector(future<id_type>&& f)
     {
-        f.share().then(
-            [=, this](shared_future<id_type>&& fut) -> hpx::future<void> {
-                return connect_to_helper(fut.get());
-            });
+        // Wait for the data to arrive: nobody could tell otherwise when this
+        // object is usable, and it could be moved or destroyed before that.
+        connect_to_helper(f.get()).get();
     }
 
     ///////////////////////////////////////////////////////////////////////////

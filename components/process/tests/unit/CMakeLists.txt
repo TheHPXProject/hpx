@@ -8,23 +8,15 @@ set(tests)
 
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
 
-  set(tests ${tests} launch_connecting_locality redirect_force_disconnect
-            redirect_forwarding redirect_std_streams
+  set(tests ${tests} launch_connecting_locality redirect_forwarding
+            redirect_std_streams
   )
   set(folder_name "Tests/Unit/Components/Process")
 
-  # add executables needed for the launch_connecting_locality and
-  # redirect_force_disconnect tests
+  # add executable needed for the launch_connecting_locality test
   add_hpx_executable(
     worker_connecting_locality INTERNAL_FLAGS
     SOURCES worker_connecting_locality.cpp
-    EXCLUDE_FROM_ALL
-    HPX_PREFIX ${HPX_BUILD_PREFIX}
-    FOLDER ${folder_name}
-  )
-  add_hpx_executable(
-    redirect_force_disconnect_worker INTERNAL_FLAGS
-    SOURCES redirect_force_disconnect_worker.cpp
     EXCLUDE_FROM_ALL
     HPX_PREFIX ${HPX_BUILD_PREFIX}
     FOLDER ${folder_name}
@@ -40,21 +32,36 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   set(redirect_forwarding_FLAGS DEPENDENCIES process_component)
   set(redirect_forwarding_PARAMETERS LOCALITIES 2 TIMEOUT 300)
 
-  set(redirect_force_disconnect_FLAGS DEPENDENCIES process_component)
-  set(redirect_force_disconnect_PARAMETERS
-      RUN_SERIAL
-      TIMEOUT
-      300
-      --launch=$<TARGET_FILE:redirect_force_disconnect_worker>
-      # Force use of the TCP parcelport
-      --hpx:ini=hpx.parcel.tcp.priority=1000
-      --hpx:ini=hpx.parcel.bootstrap=tcp
-  )
   set(launch_connecting_locality_PARAMETERS
       RUN_SERIAL --launch=$<TARGET_FILE:worker_connecting_locality>
       # Force use of the TCP parcelport
       --hpx:ini=hpx.parcel.tcp.priority=1000 --hpx:ini=hpx.parcel.bootstrap=tcp
   )
+
+  # hpx::force_disconnect fails if HPX doesn't support it
+  if(HPX_WITH_FORCE_DISCONNECT OR HPX_WITH_SUPERVISION)
+    set(tests ${tests} redirect_force_disconnect)
+
+    # add executable needed for the redirect_force_disconnect test
+    add_hpx_executable(
+      redirect_force_disconnect_worker INTERNAL_FLAGS
+      SOURCES redirect_force_disconnect_worker.cpp
+      EXCLUDE_FROM_ALL
+      HPX_PREFIX ${HPX_BUILD_PREFIX}
+      FOLDER ${folder_name}
+    )
+
+    set(redirect_force_disconnect_FLAGS DEPENDENCIES process_component)
+    set(redirect_force_disconnect_PARAMETERS
+        RUN_SERIAL
+        TIMEOUT
+        300
+        --launch=$<TARGET_FILE:redirect_force_disconnect_worker>
+        # Force use of the TCP parcelport
+        --hpx:ini=hpx.parcel.tcp.priority=1000
+        --hpx:ini=hpx.parcel.bootstrap=tcp
+    )
+  endif()
 
   foreach(test ${tests})
     set(sources ${test}.cpp)
@@ -75,8 +82,10 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
     tests.unit.components.process.launch_connecting_locality
     worker_connecting_locality
   )
-  add_hpx_pseudo_dependencies(
-    tests.unit.components.process.redirect_force_disconnect
-    redirect_force_disconnect_worker
-  )
+  if(HPX_WITH_FORCE_DISCONNECT OR HPX_WITH_SUPERVISION)
+    add_hpx_pseudo_dependencies(
+      tests.unit.components.process.redirect_force_disconnect
+      redirect_force_disconnect_worker
+    )
+  endif()
 endif()

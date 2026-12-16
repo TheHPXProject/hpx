@@ -1177,8 +1177,12 @@ should set that locale only after |hpx| has started.
      * The value of each of these properties defines the number of bytes a
        core copies in a nanosecond, from ``1`` up to ``4096``, if the data
        is in the cache of that level. The run time of a loop takes the rate
-       of the last level (the cache above the first processing unit, if more
-       than one core shares it) if the whole loop's data fits that cache.
+       of the last level (the cache above the first processing unit, if at
+       least half of the cores the worker threads run on share it) if the
+       whole loop's data fits that cache. Where each few cores have a last
+       level of their own, as on many AMD processors, only small pools use its
+       rate: most of the data of a larger one is in the caches of other cores,
+       as slow to reach as memory.
        The rates of the levels a core has to itself (``_l1`` and ``_l2`` on
        most machines) are accepted but not used: a loop's data is in them
        only if the same cores touched it last, which a loop doesn't know, and

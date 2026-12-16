@@ -15,7 +15,12 @@ if(HPX_WITH_APEX)
   )
 
   set(1d_stencil_4_repart_PARAMETERS THREADS_PER_LOCALITY 4)
-  set(1d_stencil_4_throttle_PARAMETERS THREADS_PER_LOCALITY 4)
+  # the example's defaults (nx 100, np 1000, nt 450) run for over 25 minutes in
+  # a Debug build; the test runs the size of 1d_stencil_4, with the APEX
+  # policies as they are
+  set(1d_stencil_4_throttle_PARAMETERS THREADS_PER_LOCALITY 4 ARGS --nx=10
+                                       --np=10 --nt=45
+  )
 endif()
 
 if(HPX_WITH_EXAMPLES_OPENMP)

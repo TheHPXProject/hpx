@@ -8,7 +8,8 @@
 // The checks of the task sizes the algorithms give their worker tasks. A
 // scheduler that counts the sizes it is asked to create threads with sees
 // them. The tests run on one worker, so that the number of tasks doesn't
-// depend on the machine.
+// depend on the machine, but for the algorithms that run all their work on
+// the calling thread with one worker.
 
 #pragma once
 
@@ -81,6 +82,40 @@ namespace task_size_checks {
         }
     }
 
+    // Runs f and checks that at least one thread has a known size of at least
+    // the given one and none has a smaller known size: the worker tasks of a
+    // graph of dependent jobs (see bulk_execute_dependent) run several jobs,
+    // their size grows with the number of jobs each of them runs.
+    template <typename F>
+    void check_size_at_least(F&& f, task_size size)
+    {
+        auto const count = [](task_size s) {
+            return created_with[static_cast<std::size_t>(s)].load();
+        };
+        task_size const known[] = {task_size::nano, task_size::small_,
+            task_size::medium, task_size::large};
+        int before[4];
+        for (int i = 0; i != 4; ++i)
+            before[i] = count(known[i]);
+
+        HPX_FORWARD(F, f)();
+
+        bool at_least = false;
+        int created = 0;
+        for (int i = 0; i != 4; ++i)
+        {
+            created = count(known[i]) - before[i];
+            if (known[i] == size)
+                at_least = true;
+            if (!at_least)
+                HPX_TEST_EQ(created, 0);
+            else if (created != 0)
+                break;
+        }
+        HPX_TEST(at_least);
+        HPX_TEST_LT(0, created);
+    }
+
     // Creates the default pool with the counting scheduler.
     inline std::unique_ptr<hpx::threads::thread_pool_base> create_pool(
         hpx::threads::thread_pool_init_parameters thread_pool_init,
@@ -96,11 +131,12 @@ namespace task_size_checks {
             std::move(scheduler), thread_pool_init);
     }
 
-    // Runs hpx_main on one worker of the counting scheduler.
-    inline int run(int (*hpx_main)(), int argc, char* argv[])
+    // Runs hpx_main on num_threads workers of the counting scheduler.
+    inline int run(
+        int (*hpx_main)(), int argc, char* argv[], std::size_t num_threads = 1)
     {
         hpx::local::init_params init_args;
-        init_args.cfg = {"hpx.os_threads=1"};
+        init_args.cfg = {"hpx.os_threads=" + std::to_string(num_threads)};
         init_args.rp_callback =
             [](auto& rp, hpx::program_options::variables_map const&) {
                 rp.create_thread_pool("default", &create_pool);

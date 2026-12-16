@@ -82,13 +82,26 @@ namespace hpx::execution::experimental::detail {
         std::size_t in_place_bytes_per_ns = 0;
     };
 
+    // Whether the cores the workers of a pool run on share a cache of
+    // cache_cores cores: if it is that of at least half of them. The data of
+    // a loop, whichever of its cores wrote it, is then likely in that cache.
+    // Where each few cores have a last level of their own (the core
+    // complexes of AMD's processors), most of the data that other cores of a
+    // large pool wrote is in other caches, as slow to reach as memory.
+    HPX_CXX_CORE_EXPORT constexpr bool is_cache_shared_by_pool(
+        std::size_t const cache_cores, std::size_t const pool_cores) noexcept
+    {
+        return cache_cores > 1 && 2 * cache_cores >= pool_cores;
+    }
+
     // The rates by footprint, by ascending max_footprint (at most eight are
     // kept); empty, copy_bytes_per_ns is the rate for every footprint. The
-    // runtime sets them at startup from the last cache level of the topology
-    // that more than one core shares, with that level's entries
+    // runtime sets them at startup from the last cache level of the topology,
+    // if the cores of its workers share it (is_cache_shared_by_pool), with
+    // that level's entries
     // (hpx.task_size_chunk_size.copy_bytes_per_ns_l<level> and
-    // in_place_bytes_per_ns_l<level>, l3 on most machines), and from
-    // _memory. A rate of 0 is taken as 1.
+    // in_place_bytes_per_ns_l<level>, l3 on most machines), and from _memory.
+    // A rate of 0 is taken as 1.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_memory_rates(
         std::vector<memory_rate> const& rates) noexcept;
 

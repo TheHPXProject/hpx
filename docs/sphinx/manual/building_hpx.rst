@@ -225,7 +225,12 @@ used CMake options.
    libstdc++ 16 and later, on x86), ``STD_EXPERIMENTAL_SIMD`` (``<experimental/simd>`` from
    libstdc++), ``EVE``, ``SVE``, ``EMULATE`` and ``NONE`` (no data-parallel support). The default
    is ``STD_SIMD`` if :option:`HPX_WITH_CXX_STANDARD` is 26 or later and the standard library has
-   ``<simd>``, ``NONE`` otherwise.
+   ``<simd>``. Otherwise it is ``EVE`` if neither a backend nor ``HPX_WITH_DATAPAR=OFF`` was given,
+   EVE is found (``Eve_ROOT`` as a CMake or environment variable, or the prefix paths) or fetched
+   (``HPX_WITH_FETCH_EVE=ON``), and EVE supports the target: it knows the instruction set the
+   compiler targets and, unless cross-compiling, the configuring machine has it. Where EVE isn't
+   found or doesn't support the target, the default is ``NONE``, and the configuration says why;
+   it doesn't when ``HPX_WITH_DATAPAR_BACKEND`` is set (``NONE`` included).
 
    ``EMULATE`` uses |hpx|'s own emulation of ``std::experimental::simd`` and is meant for platforms
    without a vectorization library, for instance MSVC, mainly to build and test the data-parallel
