@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <functional>
@@ -144,12 +145,12 @@ namespace hpx::lcos {
         {
             using list_type = std::set<std::size_t>;
 
-            typename table_type::iterator table_it(barriers_.find(images));
             typename list_type::iterator const image_it(images.find(image_id_));
 
             // Is current image in the input list?
             if (image_it != images.end())
             {
+                auto table_it = barriers_.find(images);
                 // Does the barrier for the input list non-exist?
                 if (table_it == barriers_.end())
                 {
@@ -182,6 +183,12 @@ namespace hpx::lcos {
         /// Synchronizes the images in the given vector.
         void sync_images(std::vector<std::size_t> const& input_images) const
         {
+            if (std::find(input_images.begin(), input_images.end(),
+                    image_id_) == input_images.end())
+            {
+                return;
+            }
+
             std::set<std::size_t> images(
                 input_images.begin(), input_images.end());
             sync_images(images);
@@ -214,12 +221,12 @@ namespace hpx::lcos {
         {
             using list_type = std::set<std::size_t>;
 
-            typename table_type::iterator table_it(barriers_.find(images));
             typename list_type::iterator image_it(images.find(image_id_));
 
             // Is current image in the input list?
             if (image_it != images.end())
             {
+                auto table_it = barriers_.find(images);
                 // Does the barrier for the input list non-exist?
                 if (table_it == barriers_.end())
                 {
@@ -248,6 +255,12 @@ namespace hpx::lcos {
         hpx::future<void> sync_images(hpx::launch::async_policy const& policy,
             std::vector<std::size_t> const& input_images) const
         {
+            if (std::find(input_images.begin(), input_images.end(),
+                    image_id_) == input_images.end())
+            {
+                return hpx::make_ready_future();
+            }
+
             std::set<std::size_t> images(
                 input_images.begin(), input_images.end());
             return sync_images(policy, images);

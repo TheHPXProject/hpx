@@ -67,7 +67,7 @@ void bulk_test_function(hpx::lcos::spmd_block block, std::size_t arg)
     }
 
     // Test sync_images() with vector of values
-    std::vector<std::size_t> vec_images = {o + 4, o + 5, o + 6};
+    std::vector<std::size_t> vec_images = {o + 6, o + 4, o + 5, o + 4};
 
     if ((image_id == o + 4) || (image_id == o + 5) || (image_id == o + 6))
     {
@@ -88,6 +88,23 @@ void bulk_test_function(hpx::lcos::spmd_block block, std::size_t arg)
     {
         HPX_TEST_EQ(c[3], (std::size_t) 6);
     }
+
+    for (int i = 0; i != 2; ++i)
+    {
+        auto sync = block.sync_images(hpx::launch::async, vec_images);
+        if (image_id < o + 4)
+        {
+            HPX_TEST(sync.is_ready());
+        }
+        sync.get();
+        block.sync_images(vec_images);
+    }
+
+    std::vector<std::size_t> const empty;
+    block.sync_images(empty);
+    auto sync = block.sync_images(hpx::launch::async, empty);
+    HPX_TEST(sync.is_ready());
+    sync.get();
 }
 HPX_PLAIN_ACTION(bulk_test_function, bulk_test_action)
 
@@ -105,8 +122,8 @@ int main()
     hpx::future<void> join = hpx::lcos::define_spmd_block(
         "block1", images_per_locality, std::move(act), arg);
 
-    hpx::wait_all(join);
+    join.get();
 
-    return 0;
+    return hpx::util::report_errors();
 }
 #endif
