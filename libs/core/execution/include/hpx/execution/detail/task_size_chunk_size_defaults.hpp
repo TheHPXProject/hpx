@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <limits>
+#include <ratio>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -184,11 +185,9 @@ namespace hpx::execution::experimental::detail {
         {
             return (std::max) (of_bytes, operations);
         }
-        double const scaled = static_cast<double>(factor) *
-            static_cast<double>((std::max) (of_bytes, floor).count());
-        return (std::max) (hpx::chrono::picoseconds(
-                               static_cast<hpx::chrono::picoseconds::rep>(
-                                   scaled + 0.5)),
+        std::chrono::duration<double, std::pico> const scaled =
+            static_cast<double>(factor) * (std::max) (of_bytes, floor);
+        return (std::max) (std::chrono::round<hpx::chrono::picoseconds>(scaled),
             operations);
     }
 
