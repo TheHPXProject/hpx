@@ -13,6 +13,7 @@ endif()
 set(tests
     device_conduit
     fast_path_fallback
+    inactive_parcelport_endpoint
     optimistic_archive
     put_parcels
     receive_device

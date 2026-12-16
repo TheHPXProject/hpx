@@ -625,9 +625,10 @@ namespace hpx::parcelset {
 
         for (auto const& endpoint : endpoints | std::views::values)
         {
-            for (auto const& pport : pports_ | std::views::values)
+            for (auto const& [idx, pport] : pports_)
             {
-                if (std::string(pport->type()) == endpoint.type())
+                // inactive parcelports have no connections
+                if (idx > 0 && std::string(pport->type()) == endpoint.type())
                 {
                     pport->remove_from_connection_cache(endpoint);
                 }
