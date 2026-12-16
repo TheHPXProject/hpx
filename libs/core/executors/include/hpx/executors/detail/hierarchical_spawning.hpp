@@ -70,21 +70,21 @@ namespace hpx::parallel::execution::detail {
         void wait()
         {
             latch_.count_down(1);
-            wait_for([this]() { latch_.wait(); });
+            wait_for([this]() {
+                latch_.wait();
+                return true;
+            });
         }
 
-        // Call f, which waits for something, until it was not interrupted.
+        // Call f, which waits for something, until it returns that it is done.
+        // An interruption is kept as an exception, and doesn't end the wait.
         template <typename F>
         void wait_for(F&& f)
         {
             bool finished = false;
             while (!finished)
             {
-                hpx::detail::try_catch_exception_ptr(
-                    [&]() {
-                        f();
-                        finished = true;
-                    },
+                hpx::detail::try_catch_exception_ptr([&]() { finished = f(); },
                     [&](std::exception_ptr ep) {
                         set_exception(HPX_MOVE(ep));
                     });
@@ -132,6 +132,20 @@ namespace hpx::parallel::execution::detail {
             policy, threads::thread_stacksize::small_);
 
         spawned_tasks tasks(size);
+
+        // launch the tasks running f for the elements of one part
+        auto launch_part = [&results, &desc, pool, &ts...](
+                               auto const& async_policy, auto& func, auto it,
+                               std::size_t const begin,
+                               std::size_t const count) {
+            std::transform(it, std::next(it, count),
+                std::next(results.begin(), begin), [&](auto&& element) {
+                    return hpx::detail::async_launch_policy_dispatch<
+                        Launch>::call(async_policy, desc, pool, func,
+                        HPX_FORWARD(decltype(element), element), ts...);
+                });
+        };
+
         std::size_t part_begin = 0;
 
         hpx::detail::try_catch_exception_ptr(
@@ -154,19 +168,12 @@ namespace hpx::parallel::execution::detail {
                         // this task only spawns the tasks running f, and it may
                         // run after this iteration has ended, so it needs its
                         // own copy of the policy
-                        auto spawn = [&, async_policy, part_begin, part_end,
-                                         part_size, f, it]() mutable {
+                        auto spawn = [&, async_policy, part_begin, part_size, f,
+                                         it]() mutable {
                             hpx::detail::try_catch_exception_ptr(
                                 [&]() {
-                                    for (std::size_t part_i = part_begin;
-                                        part_i != part_end; ++part_i)
-                                    {
-                                        results[part_i] = hpx::detail::
-                                            async_launch_policy_dispatch<
-                                                Launch>::call(async_policy,
-                                                desc, pool, f, *it, ts...);
-                                        ++it;
-                                    }
+                                    launch_part(async_policy, f, it, part_begin,
+                                        part_size);
                                 },
                                 [&](std::exception_ptr ep) {
                                     tasks.set_exception(HPX_MOVE(ep));
@@ -176,24 +183,16 @@ namespace hpx::parallel::execution::detail {
                         hpx::detail::post_policy_dispatch<Launch>::call(
                             post_policy, desc, pool,
                             hpx::threads::small_task(HPX_MOVE(spawn)));
-
-                        std::advance(it, part_size);
                     }
                     else
                     {
-                        for (std::size_t part_i = part_begin;
-                            part_i != part_end; ++part_i)
-                        {
-                            results[part_i] =
-                                hpx::detail::async_launch_policy_dispatch<
-                                    Launch>::call(async_policy, desc, pool, f,
-                                    *it, ts...);
-                            ++it;
-                        }
+                        launch_part(async_policy, f, it, part_begin, part_size);
                         tasks.done(part_size);
                     }
 
+                    // this part is accounted for, also if advancing throws
                     part_begin = part_end;
+                    std::advance(it, part_size);
                 }
                 HPX_ASSERT(it == hpx::util::end(shape));
             },
@@ -213,7 +212,11 @@ namespace hpx::parallel::execution::detail {
             {
                 if (result.valid())
                 {
-                    tasks.wait_for([&]() { result.wait(); });
+                    // wait may return early if this thread is resumed
+                    tasks.wait_for([&]() {
+                        result.wait();
+                        return result.is_ready();
+                    });
                 }
             }
             tasks.rethrow();
@@ -237,65 +240,63 @@ namespace hpx::parallel::execution::detail {
         // this task only spawns the tasks running f and waits for them
         return hpx::detail::async_launch_policy_dispatch<Launch>::call(policy,
             desc, pool,
-            hpx::threads::small_task(
-                [](hpx::threads::thread_description const& desc,
-                    threads::thread_pool_base* pool, std::size_t first_thread,
-                    std::size_t num_threads, std::size_t hierarchical_threshold,
-                    Launch policy, std::decay_t<F> f, S const& shape,
-                    std::decay_t<Ts>... ts) {
-                    std::size_t const size = hpx::util::size(shape);
-                    auto post_policy =
-                        hpx::execution::experimental::with_stacksize(
-                            policy, threads::thread_stacksize::small_);
+            hpx::threads::small_task([](hpx::threads::thread_description const&
+                                             desc,
+                                         threads::thread_pool_base* pool,
+                                         std::size_t first_thread,
+                                         std::size_t num_threads,
+                                         std::size_t hierarchical_threshold,
+                                         Launch policy, std::decay_t<F> f,
+                                         S const& shape,
+                                         std::decay_t<Ts>... ts) {
+                std::size_t const size = hpx::util::size(shape);
+                auto post_policy = hpx::execution::experimental::with_stacksize(
+                    policy, threads::thread_stacksize::small_);
 
-                    spawned_tasks tasks(size);
+                spawned_tasks tasks(size);
 
-                    auto wrapped = [&tasks, f](auto&&... args) mutable {
-                        // properly handle all exceptions thrown from 'f'
-                        hpx::detail::try_catch_exception_ptr(
-                            [&]() {
-                                HPX_INVOKE(
-                                    f, HPX_FORWARD(decltype(args), args)...);
-                            },
-                            [&](std::exception_ptr ep) {
-                                tasks.set_exception(HPX_MOVE(ep));
-                            });
-                        tasks.done(1);
-                    };
+                auto wrapped = [&tasks, f](auto&&... args) mutable {
+                    // properly handle all exceptions thrown from 'f'
+                    hpx::detail::try_catch_exception_ptr(
+                        [&]() {
+                            HPX_INVOKE(f, HPX_FORWARD(decltype(args), args)...);
+                        },
+                        [&](std::exception_ptr ep) {
+                            tasks.set_exception(HPX_MOVE(ep));
+                        });
+                    tasks.done(1);
+                };
 
-                    std::size_t begin = 0;
-                    auto launch_parts = [&]() {
-                        auto it = std::begin(shape);
-                        for (std::size_t t = 0; t != num_threads; ++t)
-                        {
-                            auto inner_hint =
-                                hpx::execution::experimental::get_hint(policy);
-                            inner_hint.schedule_hint(
-                                static_cast<std::int16_t>(first_thread + t));
-                            auto inner_post_policy =
-                                hpx::execution::experimental::with_hint(
-                                    policy, inner_hint);
+                std::size_t begin = 0;
+                auto launch_parts = [&]() {
+                    auto it = std::begin(shape);
+                    for (std::size_t t = 0; t != num_threads; ++t)
+                    {
+                        auto inner_hint =
+                            hpx::execution::experimental::get_hint(policy);
+                        inner_hint.schedule_hint(
+                            static_cast<std::int16_t>(first_thread + t));
+                        auto inner_post_policy =
+                            hpx::execution::experimental::with_hint(
+                                policy, inner_hint);
 
-                            std::size_t const end =
-                                ((t + 1) * size) / num_threads;
-                            std::size_t const part_size = end - begin;
+                        std::size_t const end = ((t + 1) * size) / num_threads;
+                        std::size_t const part_size = end - begin;
 
-                            // launcher may be posted and run after this
-                            // iteration has ended, so it takes the policy by
-                            // value
-                            auto launcher = [&, inner_post_policy, wrapped,
-                                                part_size,
-                                                it](bool direct) mutable {
-                                // the tasks of this part that are not launched
-                                std::size_t remaining = part_size;
-                                hpx::detail::try_catch_exception_ptr(
-                                    [&]() {
-                                        // launch N-1 tasks
-                                        auto iter = it;
-                                        std::size_t const last = direct ? 1 : 0;
-                                        for (/**/; remaining != last;
-                                            (void) ++iter, --remaining)
-                                        {
+                        // launcher may be posted and run after this
+                        // iteration has ended, so it takes the policy by
+                        // value
+                        auto launcher = [&, inner_post_policy, wrapped,
+                                            part_size,
+                                            it](bool direct) mutable {
+                            // the tasks of this part that are not launched
+                            std::size_t remaining = part_size;
+                            hpx::detail::try_catch_exception_ptr(
+                                [&]() {
+                                    // launch N-1 tasks
+                                    auto const last = std::for_each_n(it,
+                                        direct ? part_size - 1 : part_size,
+                                        [&](auto&& element) {
                                             // each of these tasks runs f once
                                             hpx::detail::post_policy_dispatch<
                                                 Launch>::call(inner_post_policy,
@@ -303,58 +304,60 @@ namespace hpx::parallel::execution::detail {
                                                 hpx::threads::detail::
                                                     with_task_size_of(
                                                         wrapped, f),
-                                                *iter, ts...);
-                                        }
+                                                HPX_FORWARD(
+                                                    decltype(element), element),
+                                                ts...);
+                                            --remaining;
+                                        });
 
-                                        // execute last task directly, if
-                                        // needed (wrapped doesn't throw)
-                                        if (direct)
-                                        {
-                                            HPX_INVOKE(wrapped, *iter, ts...);
-                                        }
-                                    },
-                                    [&](std::exception_ptr ep) {
-                                        tasks.set_exception(HPX_MOVE(ep));
-                                        tasks.done(remaining);
-                                    });
-                            };
+                                    // execute last task directly, if
+                                    // needed (wrapped doesn't throw)
+                                    if (direct)
+                                    {
+                                        HPX_INVOKE(wrapped, *last, ts...);
+                                    }
+                                },
+                                [&](std::exception_ptr ep) {
+                                    tasks.set_exception(HPX_MOVE(ep));
+                                    tasks.done(remaining);
+                                });
+                        };
 
-                            // launch a special thread to schedule work for each
-                            // core, except the last one
-                            if (t != num_threads - 1 &&
-                                hierarchical_threshold != 0 &&
-                                part_size > hierarchical_threshold)
-                            {
-                                hpx::detail::post_policy_dispatch<Launch>::call(
-                                    post_policy, desc, pool,
-                                    hpx::threads::small_task(
-                                        HPX_MOVE(launcher)),
-                                    true);
-                                std::advance(it, part_size);
-                            }
-                            else if (part_size != 0)
-                            {
-                                launcher(t == num_threads - 1);
-                                std::advance(it, part_size);
-                            }
-
-                            begin = end;
+                        // launch a special thread to schedule work for each
+                        // core, except the last one
+                        if (t != num_threads - 1 &&
+                            hierarchical_threshold != 0 &&
+                            part_size > hierarchical_threshold)
+                        {
+                            hpx::detail::post_policy_dispatch<Launch>::call(
+                                post_policy, desc, pool,
+                                hpx::threads::small_task(HPX_MOVE(launcher)),
+                                true);
                         }
-                        HPX_ASSERT(it == hpx::util::end(shape));
-                    };
+                        else if (part_size != 0)
+                        {
+                            launcher(t == num_threads - 1);
+                        }
 
-                    hpx::detail::try_catch_exception_ptr(
-                        launch_parts, [&](std::exception_ptr ep) {
-                            // no task was launched for the remaining parts
-                            tasks.set_exception(HPX_MOVE(ep));
-                            tasks.done(size - begin);
-                        });
+                        // this part is accounted for, also if advancing throws
+                        begin = end;
+                        std::advance(it, part_size);
+                    }
+                    HPX_ASSERT(it == hpx::util::end(shape));
+                };
 
-                    // rethrow any exceptions caught during processing the
-                    // bulk_execute
-                    tasks.wait();
-                    tasks.rethrow();
-                }),
+                hpx::detail::try_catch_exception_ptr(
+                    launch_parts, [&](std::exception_ptr ep) {
+                        // no task was launched for the remaining parts
+                        tasks.set_exception(HPX_MOVE(ep));
+                        tasks.done(size - begin);
+                    });
+
+                // rethrow any exceptions caught during processing the
+                // bulk_execute
+                tasks.wait();
+                tasks.rethrow();
+            }),
             desc, pool, first_thread, num_threads, hierarchical_threshold,
             policy, HPX_FORWARD(F, f), shape, HPX_FORWARD(Ts, ts)...);
     }
