@@ -298,8 +298,9 @@ A few limitations apply:
 * A component that is used by more than one module, such as a component that
   is defined in a shared library and created by the executable as well, has to
   be exported using ``HPX_COMPONENT_EXPORT``, so that all modules share its
-  type id (and the heap of a managed component). On Windows, a component that registers itself can't be used by more
-  than one module (executable or DLL) yet.
+  type id (and the heap of a managed component). On Windows, a component that
+  registers itself can't be used by more than one module (executable or DLL)
+  yet.
 * The component has to be in the executable or in a library that is loaded
   together with it. A component in a library that is loaded after the runtime
   has started (using ``dlopen`` or ``LoadLibrary``) is not registered.
