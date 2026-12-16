@@ -15,6 +15,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #if defined(HPX_WINDOWS)
 #include <windows.h>
@@ -296,14 +297,21 @@ namespace hpx::util {
     bool thread_mapper::enumerate_os_threads(
         hpx::function<bool(os_thread_data const&)> const& f) const
     {
-        std::scoped_lock m(mtx_);
-        for (auto const& tinfo : thread_map_)
+        std::vector<os_thread_data> snapshot;
         {
-            os_thread_data data{.label_ = tinfo.label_,
-                .id_ = tinfo.id_,
-                .native_handle_ = tinfo.tid_,
-                .type_ = tinfo.type_};
+            std::scoped_lock m(mtx_);
+            snapshot.reserve(thread_map_.size());
+            for (auto const& tinfo : thread_map_)
+            {
+                snapshot.push_back(os_thread_data{.label_ = tinfo.label_,
+                    .id_ = tinfo.id_,
+                    .native_handle_ = tinfo.tid_,
+                    .type_ = tinfo.type_});
+            }
+        }
 
+        for (auto const& data : snapshot)
+        {
             if (!f(data))
             {
                 return false;
