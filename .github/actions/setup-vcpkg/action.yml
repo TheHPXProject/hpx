@@ -25,8 +25,11 @@ inputs:
 runs:
   using: "composite"
   steps:
-    # vcpkg's package hashes include the compiler, so each runner image and
-    # Visual Studio version gets a cache of its own
+    # vcpkg's package hashes depend on the tools of the runner image, so each
+    # Visual Studio version and each version of the image gets a cache of its
+    # own. Two versions of an image are in use while GitHub rolls out a new one.
+    # With a common key, a cache saved by a pull request on one of them would
+    # hide the default branch's cache, which has the packages for the other.
     - name: Set the vcpkg binary cache directory and key
       id: setup
       shell: pwsh
@@ -37,7 +40,7 @@ runs:
         $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
         $vs = (& $vswhere -latest -property installationVersion).Split('.')[0]
         $hash = "${{ hashFiles('.github/vcpkg/vcpkg.json') }}"
-        $prefix = "vcpkg-$env:ImageOS-vs$vs-${{ inputs.triplet }}"
+        $prefix = "vcpkg-$env:ImageOS-$env:ImageVersion-vs$vs-${{ inputs.triplet }}"
         "path=$cache" >> $env:GITHUB_OUTPUT
         "prefix=$prefix-" >> $env:GITHUB_OUTPUT
         "key=$prefix-$hash" >> $env:GITHUB_OUTPUT

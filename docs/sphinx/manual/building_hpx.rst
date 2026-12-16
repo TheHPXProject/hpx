@@ -99,6 +99,12 @@ used CMake options.
    this experimental parcelport may provide better performance than the MPI parcelport. Please refer to
    :ref:`using_the_lci_parcelport` for more information about the LCI parcelport.
 
+.. option:: HPX_WITH_PARCELPORT_OPENSHMEM
+
+   Enable the OpenSHMEM parcelport. This enables the use of OpenSHMEM for the networking operations in the HPX
+   runtime. The default value is ``OFF`` because it requires Open MPI built with OpenSHMEM. Please refer to
+   :ref:`using_the_openshmem_parcelport` for how to build and run |hpx| with the OpenSHMEM parcelport.
+
 .. option:: HPX_WITH_PARCELPORT_GASNET
 
    Enable the GASNet parcelport. This enables the use of GASNet-EX for the networking operations in the HPX
@@ -219,7 +225,12 @@ used CMake options.
    libstdc++ 16 and later, on x86), ``STD_EXPERIMENTAL_SIMD`` (``<experimental/simd>`` from
    libstdc++), ``EVE``, ``SVE``, ``EMULATE`` and ``NONE`` (no data-parallel support). The default
    is ``STD_SIMD`` if :option:`HPX_WITH_CXX_STANDARD` is 26 or later and the standard library has
-   ``<simd>``, ``NONE`` otherwise.
+   ``<simd>``. Otherwise it is ``EVE`` if neither a backend nor ``HPX_WITH_DATAPAR=OFF`` was given,
+   EVE is found (``Eve_ROOT`` as a CMake or environment variable, or the prefix paths) or fetched
+   (``HPX_WITH_FETCH_EVE=ON``), and EVE supports the target: it knows the instruction set the
+   compiler targets and, unless cross-compiling, the configuring machine has it. Where EVE isn't
+   found or doesn't support the target, the default is ``NONE``, and the configuration says why;
+   it doesn't when ``HPX_WITH_DATAPAR_BACKEND`` is set (``NONE`` included).
 
    ``EMULATE`` uses |hpx|'s own emulation of ``std::experimental::simd`` and is meant for platforms
    without a vectorization library, for instance MSVC, mainly to build and test the data-parallel

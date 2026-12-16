@@ -1138,10 +1138,10 @@ if(HPX_WITH_APEX)
   hpx_add_config_define(HPX_HAVE_APEX) # tell HPX that we use APEX
   hpx_option(
     HPX_WITH_APEX_REPOSITORY STRING "APEX repository"
-    "https://github.com/STEllAR-GROUP/apex.git" CATEGORY "Profiling"
+    "https://github.com/TheHPXProject/apex.git" CATEGORY "Profiling"
   )
   hpx_option(
-    HPX_WITH_APEX_TAG STRING "APEX repository tag or branch" "hpx_v1.11.0"
+    HPX_WITH_APEX_TAG STRING "APEX repository tag or branch" "hpx_v2.1.0"
     CATEGORY "Profiling"
   )
   hpx_option(
@@ -1549,6 +1549,45 @@ if(HPX_WITH_NETWORKING)
       HPX_WITH_PARCELPORT_GASNET_CONDUIT STRING
       "Define which conduit to use for the gasnet parcelport" "udp"
       STRINGS "smp;udp;mpi;ofi;ucx;ibv"
+    )
+  endif()
+
+  hpx_option(
+    HPX_WITH_PARCELPORT_OPENSHMEM BOOL "Enable the OpenSHMEM based parcelport."
+    OFF CATEGORY "Parcelport"
+  )
+  if(HPX_WITH_PARCELPORT_OPENSHMEM)
+    hpx_add_config_define(HPX_HAVE_PARCELPORT_OPENSHMEM)
+    hpx_option(
+      HPX_WITH_PARCELPORT_OPENSHMEM_MTU
+      STRING
+      "Set the MTU for the OpenSHMEM parcelport (default: 0, selected automatically)."
+      0
+      CATEGORY "Parcelport"
+    )
+    hpx_add_config_define(
+      HPX_HAVE_PARCELPORT_OPENSHMEM_MTU ${HPX_WITH_PARCELPORT_OPENSHMEM_MTU}
+    )
+
+    hpx_option(
+      HPX_WITH_PARCELPORT_OPENSHMEM_SLOTS
+      STRING
+      "Set the number of in-flight chunks per (sender,receiver) pair for the OpenSHMEM parcelport (default: 8)."
+      8
+      CATEGORY "Parcelport"
+    )
+    hpx_add_config_define(
+      HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS
+      ${HPX_WITH_PARCELPORT_OPENSHMEM_SLOTS}
+    )
+
+    hpx_option(
+      HPX_OPENSHMEM_REQUIRE_UCX
+      BOOL
+      "Fail the configuration if OpenSHMEM was built without UCX (default: OFF)."
+      OFF
+      CATEGORY "Parcelport"
+      ADVANCED
     )
   endif()
 

@@ -56,6 +56,15 @@ namespace hpx::execution::experimental {
                     exec, duration, num_tasks);
             return (std::min) (num_cores_, available_pus);
         }
+
+        // whether processing_units_count returns 1 (see
+        // hpx::execution::experimental::runs_on_one_core)
+        template <typename Executor>
+        constexpr bool runs_on_one_core(Executor&&,
+            hpx::chrono::steady_duration const&, std::size_t) const noexcept
+        {
+            return num_cores_ == 1;
+        }
         /// \endcond
 
     private:

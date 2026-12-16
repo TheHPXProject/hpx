@@ -6,6 +6,7 @@
 
 set(tests
     concurrent_exit_callbacks
+    deadlock_detection_event_waits
     numa_sensitive
     pool_timer
     report_error_stop

@@ -380,15 +380,41 @@ namespace hpx::parallel::util {
             HPX_FORCEINLINE static in_out_result<InIter, OutIter> call(
                 ExPolicy&& policy, InIter first, std::size_t num, OutIter dest)
             {
-                return in_out_result<InIter, OutIter>{std::next(first, num),
-                    ::hpx::parallel::util::loop_with_cleanup_n(
-                        HPX_FORWARD(ExPolicy, policy), first, num, dest,
-                        [](InIter it, OutIter current) -> void {
-                            hpx::construct_at(std::addressof(*current), *it);
-                        },
-                        [](OutIter it) -> void {
-                            std::destroy_at(std::addressof(*it));
-                        })};
+                if constexpr (!std::forward_iterator<InIter>)
+                {
+                    std::size_t constructed = 0;
+                    OutIter current = dest;
+                    try
+                    {
+                        while (constructed != num)
+                        {
+                            hpx::construct_at(std::addressof(*current), *first);
+                            // Include the new object if either increment throws.
+                            ++constructed;
+                            ++current;
+                            ++first;
+                        }
+                        return {HPX_MOVE(first), HPX_MOVE(current)};
+                    }
+                    catch (...)
+                    {
+                        std::destroy_n(dest, constructed);
+                        throw;
+                    }
+                }
+                else
+                {
+                    return in_out_result<InIter, OutIter>{std::next(first, num),
+                        ::hpx::parallel::util::loop_with_cleanup_n(
+                            HPX_FORWARD(ExPolicy, policy), first, num, dest,
+                            [](InIter it, OutIter current) -> void {
+                                hpx::construct_at(
+                                    std::addressof(*current), *it);
+                            },
+                            [](OutIter it) -> void {
+                                std::destroy_at(std::addressof(*it));
+                            })};
+                }
             }
         };
 
@@ -439,16 +465,42 @@ namespace hpx::parallel::util {
             HPX_FORCEINLINE static in_out_result<InIter, OutIter> call(
                 ExPolicy&& policy, InIter first, std::size_t num, OutIter dest)
             {
-                return in_out_result<InIter, OutIter>{std::next(first, num),
-                    ::hpx::parallel::util::loop_with_cleanup_n(
-                        HPX_FORWARD(ExPolicy, policy), first, num, dest,
-                        [](InIter it, OutIter current) -> void {
+                if constexpr (!std::forward_iterator<InIter>)
+                {
+                    std::size_t constructed = 0;
+                    OutIter current = dest;
+                    try
+                    {
+                        while (constructed != num)
+                        {
                             hpx::construct_at(std::addressof(*current),
-                                std::ranges::iter_move(it));
-                        },
-                        [](OutIter it) -> void {
-                            std::destroy_at(std::addressof(*it));
-                        })};
+                                std::ranges::iter_move(first));
+                            // Include the new object if either increment throws.
+                            ++constructed;
+                            ++current;
+                            ++first;
+                        }
+                        return {HPX_MOVE(first), HPX_MOVE(current)};
+                    }
+                    catch (...)
+                    {
+                        std::destroy_n(dest, constructed);
+                        throw;
+                    }
+                }
+                else
+                {
+                    return in_out_result<InIter, OutIter>{std::next(first, num),
+                        ::hpx::parallel::util::loop_with_cleanup_n(
+                            HPX_FORWARD(ExPolicy, policy), first, num, dest,
+                            [](InIter it, OutIter current) -> void {
+                                hpx::construct_at(std::addressof(*current),
+                                    std::ranges::iter_move(it));
+                            },
+                            [](OutIter it) -> void {
+                                std::destroy_at(std::addressof(*it));
+                            })};
+                }
             }
         };
 

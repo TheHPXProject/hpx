@@ -89,7 +89,9 @@ namespace hpx::threads::coroutines {
         }
 #endif
 
-        constexpr std::size_t get_thread_data() const noexcept
+        // not constexpr: with HPX_HAVE_THREAD_LOCAL_STORAGE the context's
+        // get_thread_data isn't
+        std::size_t get_thread_data() const noexcept
         {
             return impl_.get_thread_data();
         }

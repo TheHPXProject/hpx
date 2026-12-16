@@ -1177,8 +1177,12 @@ should set that locale only after |hpx| has started.
      * The value of each of these properties defines the number of bytes a
        core copies in a nanosecond, from ``1`` up to ``4096``, if the data
        is in the cache of that level. The run time of a loop takes the rate
-       of the last level (the cache above the first processing unit, if more
-       than one core shares it) if the whole loop's data fits that cache.
+       of the last level (the cache above the first processing unit, if at
+       least half of the cores the worker threads run on share it) if the
+       whole loop's data fits that cache. Where each few cores have a last
+       level of their own, as on many AMD processors, only small pools use its
+       rate: most of the data of a larger one is in the caches of other cores,
+       as slow to reach as memory.
        The rates of the levels a core has to itself (``_l1`` and ``_l2`` on
        most machines) are accepted but not used: a loop's data is in them
        only if the same cores touched it last, which a loop doesn't know, and
@@ -1766,6 +1770,28 @@ equivalent CMake variable is ``HPX_WITH_PARCELPORT_MPI`` and has to be set to
      * This property defines whether the MPI parcelport receives into device
        memory directly (if ``hpx.parcel.mpi.device_memory`` allows it),
        whatever memory the sender sent the data from. The default is ``1``.
+
+The following settings relate to the OpenSHMEM parcelport. These settings take
+effect only if the compile time constant ``HPX_HAVE_PARCELPORT_OPENSHMEM`` is set
+(the equivalent CMake variable is ``HPX_WITH_PARCELPORT_OPENSHMEM`` and has to be
+set to ``ON``). See :ref:`openshmem_pp_settings` for their description.
+
+.. code-block:: ini
+
+   [hpx.parcel.openshmem]
+   enable = $[hpx.parcel.enable]
+   mtu = ${HPX_HAVE_PARCELPORT_OPENSHMEM_MTU:<hpx_with_parcelport_openshmem_mtu>}
+   slots = ${HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS:<hpx_with_parcelport_openshmem_slots>}
+   symmetric_memory_size = 268435456
+   stop_timeout = 30
+   checksum = 1
+   uniform_check = 1
+   scan_window = 8
+   worker_progress = 1
+   sendimm = 1
+   remote_delivery = 0
+   progress_interval = 16
+   io_pool_size = 2
 
 The ``hpx.agas`` configuration section
 ......................................
