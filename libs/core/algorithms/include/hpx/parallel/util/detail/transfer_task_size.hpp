@@ -14,9 +14,7 @@
 #include <hpx/parallel/util/detail/elements_per_task_size.hpp>
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <iterator>
 #include <type_traits>
 
@@ -52,13 +50,9 @@ namespace hpx::parallel::util::detail {
     memory_task_size(
         std::size_t const bytes, std::size_t const footprint = 0) noexcept
     {
-        std::size_t const rate =
-            (std::max) (hpx::execution::experimental::detail::
-                            get_task_size_chunk_size_defaults()
-                                .copy_bytes_per_ns,
-                std::size_t(1));
-        hpx::chrono::picoseconds const time(
-            static_cast<std::int64_t>((bytes * 1000 + rate) / (2 * rate)));
+        namespace exd = hpx::execution::experimental::detail;
+        hpx::chrono::picoseconds const time = exd::time_of_bytes(
+            bytes, exd::get_task_size_chunk_size_defaults().copy_bytes_per_ns);
         return {hpx::threads::task_size_of_duration(time), time, bytes, 0.f,
             footprint};
     }
@@ -75,17 +69,11 @@ namespace hpx::parallel::util::detail {
     iteration_memory_task_size(std::size_t const bytes, float const factor,
         std::size_t const footprint = 0) noexcept
     {
-        auto const defaults = hpx::execution::experimental::detail::
-            get_task_size_chunk_size_defaults();
-        std::size_t const rate =
-            (std::max) (defaults.copy_bytes_per_ns, std::size_t(1));
-        auto const of_bytes =
-            static_cast<std::int64_t>((bytes * 1000 + rate) / (2 * rate));
-        auto const floor = static_cast<std::int64_t>(
-            hpx::execution::experimental::detail::get_min_iteration_time_ps());
-        hpx::chrono::picoseconds const time(
-            static_cast<std::int64_t>(std::llround(static_cast<double>(factor) *
-                static_cast<double>((std::max) (of_bytes, floor)))));
+        namespace exd = hpx::execution::experimental::detail;
+        hpx::chrono::picoseconds const time = exd::iteration_time(
+            exd::time_of_bytes(bytes,
+                exd::get_task_size_chunk_size_defaults().copy_bytes_per_ns),
+            factor, exd::get_min_iteration_time());
         return {hpx::threads::task_size_of_duration(time), time, bytes, factor,
             footprint};
     }

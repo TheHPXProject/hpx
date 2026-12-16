@@ -170,13 +170,16 @@ namespace {
             2, 2000);
 
         // the first step of a scan reads a double and writes one: 16 bytes,
-        // 0.5 ns (with an initial value, so that all elements are chunked)
+        // 0.5 ns, but each add waits for the one before it, a floating-point
+        // add in a chain takes a nano call (iteration_factors::scan_chain):
+        // 1 ns, 4 cores of 1000 (with an initial value, so that all elements
+        // are chunked)
         check_split(
             [&](auto& policy) {
                 hpx::inclusive_scan(
                     policy, a.begin(), a.end(), c.begin(), std::plus<>(), 0.0);
             },
-            2, 2000);
+            4, 1000);
         HPX_TEST_EQ(c[count - 1], static_cast<double>(count));
 
         // fill writes 8 bytes with memset, 0.25 ns
@@ -444,15 +447,17 @@ namespace {
         HPX_TEST_EQ(a[0], 1.0);
 
         // a scan in place: the first step moves 16 bytes per element
-        // (64 KB) and touches 8 (32 KB), one core; into another sequence
-        // eight cores, as the negation
+        // (64 KB) and touches 8 (32 KB), 0.125 ns at 64 bytes per ns, but its
+        // chain of floating-point adds takes 1 ns (iteration_factors::
+        // scan_chain), 4 cores of 1000; into another sequence its bytes take
+        // longer, eight cores, as the negation
         std::fill(c.begin(), c.end(), 1.0);
         check_split(
             [&](auto& policy) {
                 hpx::inclusive_scan(
                     policy, c.begin(), c.end(), c.begin(), std::plus<>(), 0.0);
             },
-            1, count);
+            4, 1000);
         HPX_TEST_EQ(c[count - 1], static_cast<double>(count));
         check_split(
             [&](auto& policy) {
@@ -545,6 +550,43 @@ namespace {
         exd::set_memory_rates({});
     }
 
+    // A core costs a scan more than it costs other loops
+    // (iteration_factors::scan_core_cost): with a cost of a core of the
+    // executor as large as that, 12000 iterations of 1 ns get the square root
+    // of 17 cores in any other loop, and of half of that in a scan.
+    void test_scan_core_cost()
+    {
+        namespace ex = hpx::execution::experimental;
+        ex::detail::set_core_cost(
+            hpx::experimental::iteration_factors::scan_core_cost);
+
+        constexpr std::size_t size = 12000;
+        std::vector<double> a(size, 1.0), c(size, 0.0);
+        std::size_t const available = (std::max) (std::size_t(1),
+            ex::processing_units_count(hpx::execution::parallel_executor()));
+
+        recorded other;
+        auto policy = recording_policy(other);
+        hpx::transform(policy, a.begin(), a.end(), c.begin(),
+            hpx::timed_task([](double d) { return d; }, picoseconds(1000)));
+        HPX_TEST_EQ(other.cores, (std::min) (std::size_t(4), available));
+
+        recorded scan;
+        auto scan_policy = recording_policy(scan);
+        hpx::inclusive_scan(
+            scan_policy, a.begin(), a.end(), c.begin(), std::plus<>(), 0.0);
+        HPX_TEST_EQ(scan.cores, (std::min) (std::size_t(2), available));
+        HPX_TEST_EQ(c[size - 1], static_cast<double>(size));
+
+        scan = recorded();
+        hpx::exclusive_scan(
+            scan_policy, a.begin(), a.end(), c.begin(), 0.0, std::plus<>());
+        HPX_TEST_EQ(scan.cores, (std::min) (std::size_t(2), available));
+        HPX_TEST_EQ(c[size - 1], static_cast<double>(size - 1));
+
+        ex::detail::set_core_cost(std::chrono::nanoseconds(0));
+    }
+
     int hpx_main(int, char**)
     {
         // a nano body: 4000 iterations of 1 ns, 4 cores of 1000
@@ -594,6 +636,7 @@ namespace {
         test_footprint_rates();
         test_in_place_rates();
         test_byte_rates();
+        test_scan_core_cost();
 
         return hpx::local::finalize();
     }

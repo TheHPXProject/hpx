@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/timing.hpp>
 #include <hpx/modules/topology.hpp>
 
 #include <cstddef>
@@ -127,6 +128,69 @@ namespace hpx::execution::experimental::detail {
     get_min_iteration_time_ps() noexcept;
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_min_iteration_time_ps(
         std::chrono::nanoseconds::rep ps) noexcept;
+
+    // The minimal time of an iteration that calls a function on its
+    // elements (see get_min_iteration_time_ps).
+    HPX_CXX_CORE_EXPORT [[nodiscard]] inline hpx::chrono::picoseconds
+    get_min_iteration_time() noexcept
+    {
+        return hpx::chrono::picoseconds(get_min_iteration_time_ps());
+    }
+
+    // The rate at which a core moves the data of a loop of count iterations
+    // that each move bytes and touch footprint of them (zero if all), in
+    // bytes per nanosecond: that of the cache the whole loop's data fits (or
+    // of memory), whatever cores it runs on, since a core's share of the
+    // data is in its own caches only if it touched it last, which the loop
+    // doesn't know. A loop that writes the elements it reads touches fewer
+    // bytes than it moves (a footprint below its bytes): its footprint picks
+    // the rate, the one at which a core changes data in place.
+    HPX_CXX_CORE_EXPORT [[nodiscard]] inline std::size_t get_loop_bytes_per_ns(
+        std::size_t const count, std::size_t const bytes,
+        std::size_t const footprint) noexcept
+    {
+        return footprint != 0 && footprint < bytes ?
+            get_in_place_bytes_per_ns(count * footprint) :
+            get_copy_bytes_per_ns(count * (footprint != 0 ? footprint : bytes));
+    }
+
+    // The time a core takes to move the given bytes at the given rate in
+    // bytes per nanosecond: a rate counts the bytes a core copies, each read
+    // and written, so moving twice that many bytes takes a nanosecond
+    // (copying a double, 16 bytes, takes 0.5 ns at 16 bytes per ns). Rounded
+    // to the nearest picosecond; a rate of 0 is taken as 1.
+    HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr hpx::chrono::picoseconds
+    time_of_bytes(std::size_t const bytes, std::size_t const rate) noexcept
+    {
+        std::size_t const r = rate == 0 ? 1 : rate;
+        return hpx::chrono::picoseconds(
+            static_cast<hpx::chrono::picoseconds::rep>(
+                (bytes * 1000 + r) / (2 * r)));
+    }
+
+    // The time of an iteration whose bytes take of_bytes (see time_of_bytes)
+    // and that calls a function on them: factor times the larger of of_bytes
+    // and floor, the minimal time of such an iteration, rounded to the
+    // nearest picosecond; of_bytes alone for a factor of zero or less (bytes
+    // moved without calling a function). At least operations, the time of
+    // the iteration's operations (see task_size_and_time::operations).
+    HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr hpx::chrono::picoseconds
+    iteration_time(hpx::chrono::picoseconds const of_bytes, float const factor,
+        hpx::chrono::picoseconds const floor,
+        hpx::chrono::picoseconds const operations = hpx::chrono::picoseconds(
+            0)) noexcept
+    {
+        if (factor <= 0)
+        {
+            return (std::max) (of_bytes, operations);
+        }
+        double const scaled = static_cast<double>(factor) *
+            static_cast<double>((std::max) (of_bytes, floor).count());
+        return (std::max) (hpx::chrono::picoseconds(
+                               static_cast<hpx::chrono::picoseconds::rep>(
+                                   scaled + 0.5)),
+            operations);
+    }
 
     // What each core a loop runs on costs it (waking it up, handing it its
     // chunks, joining it), from which the number of cores follows as the

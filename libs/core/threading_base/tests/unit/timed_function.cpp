@@ -8,7 +8,7 @@
 // reaches, nano below that (task_size_of_duration), the wrapper has that size and
 // keeps the time (get_task_size, get_task_time), forwards its arguments, and
 // the wrappers that forward sizes (the binders, deferred_call, one_shot,
-// annotated_function, size_of_function) forward the time as well.
+// annotated_function, function_with_size) forward the time as well.
 
 #include <hpx/functional.hpp>
 #include <hpx/modules/functional.hpp>
@@ -52,11 +52,6 @@ namespace {
 
         static_assert(
             task_size_of_duration(picoseconds(500)) == task_size::nano);
-
-        // where only the size is needed
-        task_size const size =
-            task_size_and_time{task_size::nano, picoseconds(250)};
-        HPX_TEST(size == task_size::nano);
     }
 
     template <typename F>
@@ -143,7 +138,7 @@ namespace {
         check_timed(hpx::util::one_shot(t), task_size::nano, 750);
         check_timed(hpx::annotated_function(t, "timed"), task_size::nano, 750);
 
-        // size_of_function: read from a function, or given
+        // function_with_size: read from a function, or given
         auto const g = [](int i) { return i; };
         check_timed(hpx::threads::detail::with_task_size_of(g, t),
             task_size::nano, 750);
