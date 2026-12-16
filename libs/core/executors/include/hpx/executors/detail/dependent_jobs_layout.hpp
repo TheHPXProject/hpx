@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/config/forceinline.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/datastructures.hpp>
@@ -152,10 +153,11 @@ namespace hpx::parallel::execution::detail {
     // parallel_executor's tasks return and are spawned again when a node they
     // own is released (see release), the shares of a fork-join region poll.
     //
-    // All arrays are in one allocation. The block of entries of each worker
-    // and the data of each worker start on a cache line of their own, so that
-    // the workers don't share cache lines for their own jobs; the entries of
-    // a block are packed.
+    // All arrays are in one allocation. The block of entries of each worker,
+    // its forward links, and its data start on cache lines of their own. The
+    // entries and links of a block are packed apart from padding between
+    // workers. A forward link lets a search skip an entry whose range is
+    // empty. An entry never gets jobs back, so links only move forward.
     template <typename Graph>
     class dependent_jobs_layout
     {
@@ -431,9 +433,15 @@ namespace hpx::parallel::execution::detail {
         }
 
         // The first entry of a worker that may still have jobs; moves its
-        // cursor past the empty ones. An entry never gets jobs back, so any
-        // thread may move a cursor forward.
+        // cursor past the empty ones. Searches use forward links to skip
+        // further exhausted entries. An entry never gets jobs back, so any
+        // thread may move a cursor or link forward.
         std::uint32_t first_entry(std::uint32_t worker) noexcept;
+
+        // Advance past an entry, linking over it only if it is exhausted.
+        HPX_FORCEINLINE std::uint32_t next_after(std::uint32_t worker,
+            std::uint32_t i, std::uint32_t& anchor, bool empty,
+            std::uint32_t block_start, std::size_t block_link) noexcept;
 
         // The owners of the nodes (see the class comment), given the nodes
         // in level order (nullptr for a graph of one level).
@@ -453,6 +461,9 @@ namespace hpx::parallel::execution::detail {
         std::unique_ptr<std::byte[]> buffer_;
 
         entry* entries_ = nullptr;
+        // Forward links may bypass entries whose ranges have become empty.
+        std::atomic<std::uint32_t>* next_entry_ = nullptr;
+        std::size_t* link_start_ = nullptr;
         padded_worker_data* workers_data_ = nullptr;
         node_counters* counters_ = nullptr;
 
@@ -475,15 +486,20 @@ namespace hpx::parallel::execution::detail {
         if (self != no_entry)
         {
             std::uint32_t const end = entry_end_[self];
-            for (std::uint32_t i = first_entry(self); i != end; ++i)
+            std::uint32_t anchor = no_entry;
+            std::uint32_t const block_start = entry_start_[self];
+            std::size_t const block_link = next_entry_ ? link_start_[self] : 0;
+            for (std::uint32_t i = first_entry(self); i != end;)
             {
                 entry const& e = entries_[i];
-                if (!e.range.empty() && entry_ready(e))
+                bool const empty = e.range.empty();
+                if (!empty && entry_ready(e))
                 {
                     best = i;
                     best_level = e.level;
                     break;
                 }
+                i = next_after(self, i, anchor, empty, block_start, block_link);
             }
         }
         bool own = best != no_entry;
@@ -500,33 +516,81 @@ namespace hpx::parallel::execution::detail {
                 if (worker == self)
                     continue;
 
-                // The entries are in level order: stop at the level of the
-                // best entry found so far.
+                // Entries are ordered by level, so nothing at or beyond
+                // the best level can improve the current result.
                 std::uint32_t const end = entry_end_[worker];
+                std::uint32_t anchor = no_entry;
+                std::uint32_t const block_start = entry_start_[worker];
+                std::size_t const block_link =
+                    next_entry_ ? link_start_[worker] : 0;
                 for (std::uint32_t i = first_entry(worker);
-                    i != end && entries_[i].level < best_level; ++i)
+                    i != end && entries_[i].level < best_level;)
                 {
                     entry const& e = entries_[i];
-                    if (!e.range.empty() && entry_ready(e))
+                    bool const empty = e.range.empty();
+                    if (!empty && entry_ready(e))
                     {
                         best = i;
                         best_level = e.level;
                         own = false;
                         break;
                     }
+                    i = next_after(
+                        worker, i, anchor, empty, block_start, block_link);
                 }
                 if (best_level == 0)
-                {
                     break;
-                }
             }
         }
 
         if (best == no_entry)
-        {
             return {};
-        }
         return std::pair<std::uint32_t, bool>(best, own);
+    }
+
+    template <typename Graph>
+    std::uint32_t dependent_jobs_layout<Graph>::next_after(
+        [[maybe_unused]] std::uint32_t const worker, std::uint32_t const i,
+        std::uint32_t& anchor, bool const empty,
+        std::uint32_t const block_start, std::size_t const block_link) noexcept
+    {
+        if constexpr (one_node_per_worker)
+        {
+            return i + 1;
+        }
+        else
+        {
+            HPX_ASSERT(worker < workers_);
+            HPX_ASSERT(i >= entry_start_[worker] && i < entry_end_[worker]);
+            if (anchor != no_entry)
+            {
+                HPX_ASSERT(anchor >= entry_start_[worker] && anchor < i);
+            }
+            if (single_level_)
+                return i + 1;
+
+            std::size_t const worker_link = block_link + (i - block_start);
+            std::uint32_t const next =
+                next_entry_[worker_link].load(std::memory_order_relaxed);
+            HPX_ASSERT(next > i && next <= entry_end_[worker]);
+            if (!empty)
+            {
+                anchor = i;
+                return next;
+            }
+            if (anchor == no_entry)
+                return next;
+
+            std::size_t const anchor_link = block_link + (anchor - block_start);
+            auto& link = next_entry_[anchor_link];
+            std::uint32_t target = link.load(std::memory_order_relaxed);
+            while (target <= i &&
+                !link.compare_exchange_weak(
+                    target, next, std::memory_order_relaxed))
+            {
+            }
+            return next;
+        }
     }
 
     template <typename Graph>
@@ -626,12 +690,16 @@ namespace hpx::parallel::execution::detail {
     {
         static_assert(std::is_trivially_destructible_v<entry> &&
             std::is_trivially_destructible_v<padded_worker_data> &&
-            std::is_trivially_destructible_v<node_counters>);
+            std::is_trivially_destructible_v<node_counters> &&
+            std::is_trivially_destructible_v<std::atomic<std::uint32_t>>);
 
         constexpr std::size_t line = threads::get_cache_line_size();
         static_assert(line % sizeof(entry) == 0 &&
             sizeof(padded_worker_data) % line == 0);
+        static_assert(line % sizeof(std::atomic<std::uint32_t>) == 0);
         constexpr std::size_t entries_per_line = line / sizeof(entry);
+        constexpr std::size_t links_per_line =
+            line / sizeof(std::atomic<std::uint32_t>);
 
         std::uint32_t const nodes = graph_.nodes();
         std::uint32_t const workers = workers_;
@@ -640,10 +708,19 @@ namespace hpx::parallel::execution::detail {
         // (counted in std::uint64_t, the padding may overflow a 32-bit
         // std::size_t)
         std::uint64_t entries = 0;
+        std::uint64_t links = 0;
         for (std::uint32_t w = 0; w != workers; ++w)
         {
             entries += (std::uint64_t(counts[w]) + entries_per_line - 1) /
                 entries_per_line * entries_per_line;
+            if constexpr (!one_node_per_worker)
+            {
+                if (!single_level_)
+                {
+                    links += (std::uint64_t(counts[w]) + links_per_line - 1) /
+                        links_per_line * links_per_line;
+                }
+            }
         }
 
         // the entries are numbered with std::uint32_t, no_entry excluded
@@ -667,14 +744,20 @@ namespace hpx::parallel::execution::detail {
         };
         std::uint64_t const entries_at =
             place(line, std::uint64_t(sizeof(entry)) * entries);
+        std::uint64_t const links_at = links == 0 ?
+            0 :
+            place(line,
+                std::uint64_t(sizeof(std::atomic<std::uint32_t>)) * links);
         std::uint64_t const workers_at =
             place(line, std::uint64_t(sizeof(padded_worker_data)) * workers);
         std::uint64_t const counters_at = place(alignof(node_counters),
             std::uint64_t(sizeof(node_counters)) * nodes);
         std::uint64_t const owners_at = place(alignof(std::uint32_t),
             std::uint64_t(sizeof(std::uint32_t)) * nodes);
-        std::uint64_t const starts_at = place(alignof(std::uint32_t),
-            2 * std::uint64_t(sizeof(std::uint32_t)) * workers);
+        std::uint64_t const starts_at = place(alignof(std::size_t),
+            2 * std::uint64_t(sizeof(std::uint32_t)) * workers +
+                (links == 0 ? 0 :
+                              std::uint64_t(sizeof(std::size_t)) * workers));
         if (total > (std::numeric_limits<std::size_t>::max)() - (line - 1))
         {
             HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
@@ -695,6 +778,14 @@ namespace hpx::parallel::execution::detail {
         for (std::size_t i = 0; i != entries; ++i)
         {
             ::new (static_cast<void*>(entries_ + i)) entry();
+        }
+
+        if (links != 0)
+        {
+            next_entry_ = reinterpret_cast<std::atomic<std::uint32_t>*>(
+                p + static_cast<std::size_t>(links_at));
+            HPX_ASSERT(
+                reinterpret_cast<std::uintptr_t>(next_entry_) % line == 0);
         }
 
         workers_data_ = reinterpret_cast<padded_worker_data*>(
@@ -720,17 +811,44 @@ namespace hpx::parallel::execution::detail {
         entry_start_ = reinterpret_cast<std::uint32_t*>(
             p + static_cast<std::size_t>(starts_at));
         entry_end_ = entry_start_ + workers;
+        if (links != 0)
+        {
+            link_start_ = reinterpret_cast<std::size_t*>(entry_end_ + workers);
+        }
 
-        // the start of each block, which is also the end of its entries until
-        // they are added
+        // Each worker's entry and link blocks start on cache lines of their
+        // own. Entry and link padding differ because their element sizes do.
         std::uint32_t start = 0;
+        std::size_t link_start = 0;
         for (std::uint32_t w = 0; w != workers; ++w)
         {
             entry_start_[w] = start;
             entry_end_[w] = start;
-            start +=
-                static_cast<std::uint32_t>((counts[w] + entries_per_line - 1) /
-                    entries_per_line * entries_per_line);
+            std::uint64_t const entry_count =
+                (std::uint64_t(counts[w]) + entries_per_line - 1) /
+                entries_per_line * entries_per_line;
+            start += static_cast<std::uint32_t>(entry_count);
+
+            if (links != 0)
+            {
+                link_start_[w] = link_start;
+                HPX_ASSERT(
+                    reinterpret_cast<std::uintptr_t>(next_entry_ + link_start) %
+                        line ==
+                    0);
+                std::uint64_t const link_count =
+                    (std::uint64_t(counts[w]) + links_per_line - 1) /
+                    links_per_line * links_per_line;
+                for (std::uint64_t i = 0; i != link_count; ++i)
+                {
+                    std::uint32_t const target = i < entry_count ?
+                        entry_start_[w] + static_cast<std::uint32_t>(i) + 1 :
+                        no_entry;
+                    ::new (static_cast<void*>(next_entry_ + link_start + i))
+                        std::atomic<std::uint32_t>(target);
+                }
+                link_start += static_cast<std::size_t>(link_count);
+            }
         }
     }
 
