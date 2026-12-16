@@ -265,8 +265,7 @@ namespace hpx::parcelset {
             serialization::output_archive& ar, std::vector<char> const& data)
         {
             ar << static_cast<std::uint64_t>(data.size());
-            ar.save_binary(
-                serialization::detail::array_of_fundamental_type_v<char>,
+            ar.save_binary(serialization::detail::fundamental_types::none,
                 data.data(), data.size());
         }
 
@@ -276,8 +275,7 @@ namespace hpx::parcelset {
             ar >> size;
 
             std::vector<char> data(static_cast<std::size_t>(size));
-            ar.load_binary(
-                serialization::detail::array_of_fundamental_type_v<char>,
+            ar.load_binary(serialization::detail::fundamental_types::none,
                 data.data(), data.size());
             return data;
         }

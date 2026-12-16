@@ -44,6 +44,7 @@ struct test_address
 
     void save(hpx::serialization::output_archive& ar) const
     {
+        saved_big_endian = ar.endian_big();
         ar << name_ << rank_;
     }
 
@@ -71,6 +72,9 @@ struct test_address
 
     std::string name_;
     std::uint32_t rank_ = 0;
+
+    // the byte order of the archive used by the last call to save()
+    static inline bool saved_big_endian = false;
 };
 
 using endpoints_type = hpx::parcelset::endpoints_type;
@@ -113,17 +117,19 @@ void test_no_zero_copy_chunks(endpoints_type const& endpoints)
 // The endpoint is written with the byte order of the archive that holds it.
 void test_byte_order(endpoints_type const& endpoints)
 {
-    bool const big = hpx::endian::native == hpx::endian::big;
+    using hpx::serialization::archive_flags;
 
-    std::vector<char> buffer;
+    for (bool const big : {true, false})
     {
+        test_address::saved_big_endian = !big;
+
+        std::vector<char> buffer;
         hpx::serialization::output_archive ar(buffer,
-            big ? hpx::serialization::archive_flags::endian_big :
-                  hpx::serialization::archive_flags::endian_little);
+            big ? archive_flags::endian_big : archive_flags::endian_little);
         ar << endpoints;
-        ar.flush();
+
+        HPX_TEST_EQ(test_address::saved_big_endian, big);
     }
-    HPX_TEST_EQ(load(buffer).size(), endpoints.size());
 }
 
 endpoints_type make_endpoints(std::uint32_t const rank)
@@ -169,7 +175,6 @@ int main()
     test_no_zero_copy_chunks(received);
 
     test_byte_order(make_endpoints(1));
-    test_byte_order(received);
 
     // comparisons
     auto const& first = received.at("no_such_parcelport");
