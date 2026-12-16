@@ -67,6 +67,18 @@ namespace hpx::parcelset::policies::openshmem {
                     slots_per_dst, mtu);
             }
 
+            // nor must the credit matrices, they take at most another quarter
+            // of the address space
+            if (num_pes > (std::numeric_limits<std::size_t>::max)() / 4 /
+                    (2 * sizeof(std::uint32_t)) / num_pes)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "openshmem::mailbox_transport::check_geometry",
+                    "the OpenSHMEM parcelport can't address the memory needed "
+                    "for {} localities",
+                    num_pes);
+            }
+
             std::size_t const bytes =
                 mailbox::mailbox_layout{num_pes, 0, slots_per_dst, mtu}.bytes();
 
