@@ -12,12 +12,10 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/parcelport_mailbox/message_page.hpp>
-#include <hpx/parcelset/parcel_buffer.hpp>
-#include <hpx/parcelset/parcelport_connection.hpp>
-#include <hpx/parcelset/parcelset_fwd.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
@@ -99,15 +97,15 @@ namespace hpx::parcelset::policies::mailbox {
         }
 
         // Non-blocking send driver.  Sends as many chunks as the transport
-        // admits in this call (each via the non-blocking
-        // page_batch of the mailbox, gated by send_ready() for transports that
-        // allow only one batch in flight per destination) and returns true when the connection is complete, false
-        // when one or more chunks remain but either no credit is left or the
-        // previous batch is still in flight, in which case the connection
-        // must be re-queued.  The sender holds this connection's destination
-        // reservation for the whole transfer, so poll_send() never
-        // interleaves with another concurrent connection to the same
-        // destination.
+        // admits in this call (each via the non-blocking page_batch of the
+        // mailbox, gated by send_ready() for transports that allow only one
+        // batch in flight per destination) and returns true when the connection
+        // is complete, false when one or more chunks remain but either no
+        // credit is left or the previous batch is still in flight, in which
+        // case the connection must be re-queued.  The sender holds this
+        // connection's destination reservation for the whole transfer, so
+        // poll_send() never interleaves with another concurrent connection to
+        // the same destination.
         bool poll_send() noexcept;
 
     private:

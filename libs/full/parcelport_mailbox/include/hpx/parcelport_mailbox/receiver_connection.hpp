@@ -11,10 +11,9 @@
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/assert.hpp>
 #include <hpx/modules/logging.hpp>
+#include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/parcelport_mailbox/message_page.hpp>
-#include <hpx/parcelset/decode_parcels.hpp>
-#include <hpx/parcelset/parcel_buffer.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
@@ -343,7 +342,10 @@ namespace hpx::parcelset::policies::mailbox {
         // transport tear down while a credit was still on the wire.
         bool reap_credit() noexcept
         {
-            if (!mailboxes_.credit_ready(static_cast<std::size_t>(src_)))
+            // a transport that collects credits may not have sent it yet
+            std::size_t const src_pe = static_cast<std::size_t>(src_);
+            mailboxes_.flush_credits(src_pe);
+            if (!mailboxes_.credit_ready(src_pe))
             {
                 return false;
             }

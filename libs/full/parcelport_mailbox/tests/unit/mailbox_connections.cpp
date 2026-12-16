@@ -12,9 +12,9 @@
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/parcelport_mailbox.hpp>
+#include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
-#include <hpx/parcelset/parcel_buffer.hpp>
 
 #include <algorithm>
 #include <array>
@@ -194,6 +194,12 @@ public:
         HPX_TEST_EQ(returning_[src], 0);
         put(src, counter, value);
         returning_[src] = delay_;
+    }
+
+    // the last credit for src has not been seen to have completed yet
+    bool credit_in_flight(std::size_t src) const noexcept
+    {
+        return returning_[src] != 0;
     }
 
     static constexpr void describe(std::size_t, char*, std::size_t) noexcept {}
@@ -380,6 +386,7 @@ struct fixture
             sender.background_work();
             if (connection.receive())
             {
+                HPX_TEST(!mailboxes1.transport().credit_in_flight(0));
                 connection.dispatch_received();
                 return !connection.failed();
             }
@@ -425,7 +432,8 @@ void test_sizes(std::size_t slots, int delay)
 
     int messages = 0;
     std::size_t pages = 0;
-    auto check = [&](std::size_t size, std::vector<std::size_t> chunks = {}) {
+    auto test_message = [&](std::size_t size,
+                            std::vector<std::size_t> chunks = {}) {
         f.send(make_message(size, chunks));
         HPX_TEST(f.receive());
         f.check_idle();
@@ -438,13 +446,14 @@ void test_sizes(std::size_t slots, int delay)
     for (std::size_t const size : {std::size_t(1), payload - 13, payload - 12,
              payload - 11, 2 * payload - 12, 2 * payload - 11, 50 * payload})
     {
-        check(size);
+        test_message(size);
     }
 
-    check(1, {1});
-    check(100, {payload, 0, 3 * payload + 1});
-    check(5 * payload, {10000, 10, 0});
-    check(100, std::vector<std::size_t>(100, 5));    // table of several pages
+    test_message(1, {1});
+    test_message(100, {payload, 0, 3 * payload + 1});
+    test_message(5 * payload, {10000, 10, 0});
+    // table of several pages
+    test_message(100, std::vector<std::size_t>(100, 5));
 
     HPX_TEST_EQ(f.num_failed, 0);
 }

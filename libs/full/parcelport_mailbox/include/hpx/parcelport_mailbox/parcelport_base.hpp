@@ -16,6 +16,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/runtime_local.hpp>
@@ -23,7 +24,6 @@
 #include <hpx/parcelport_mailbox/mailbox_array.hpp>
 #include <hpx/parcelport_mailbox/receiver.hpp>
 #include <hpx/parcelport_mailbox/sender.hpp>
-#include <hpx/parcelset/parcelport_impl.hpp>
 
 #include <asio/io_context.hpp>
 #include <asio/post.hpp>
