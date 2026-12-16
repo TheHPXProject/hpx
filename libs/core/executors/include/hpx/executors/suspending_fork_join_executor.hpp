@@ -544,6 +544,7 @@ namespace hpx::execution::experimental {
                 hpx::util::cache_aligned_data<std::atomic<std::uint64_t>>[]>
                 free_masks_;
             std::size_t num_masks_ = 0;
+            hpx::spinlock slot_claim_mtx_;
 
             // set once the worker threads were asked to stop
             std::atomic<bool> stopped_ = false;
@@ -625,9 +626,6 @@ namespace hpx::execution::experimental {
                 std::uint32_t caller);
             void release(region const& r) noexcept;
 
-            // how often claim_range tries again after a failed claim on more
-            // than one word of free_masks_
-            static constexpr std::size_t claim_attempts = 6;
             std::uint64_t range_bits(std::size_t w, std::size_t start,
                 std::size_t count) const noexcept;
 
