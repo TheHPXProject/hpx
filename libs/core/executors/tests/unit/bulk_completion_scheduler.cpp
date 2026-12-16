@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -203,6 +204,44 @@ void test_busy_worker()
     HPX_TEST_EQ(calls.load(), num_elements);
 }
 
+void test_bulk_shape_limits()
+{
+    constexpr std::uint64_t max_size =
+        (std::numeric_limits<std::uint32_t>::max)();
+
+    for (std::uint64_t size :
+        {std::uint64_t{0}, std::uint64_t{1}, std::uint64_t{1024}, max_size})
+    {
+        std::atomic<std::uint64_t> processed{0};
+        tt::sync_wait(ex::schedule(ex::thread_pool_scheduler{}) |
+            ex::bulk_chunked(
+                ex::par, size, [&](std::uint64_t begin, std::uint64_t end) {
+                    HPX_TEST_LT(begin, end);
+                    HPX_TEST_LTE(end, size);
+                    processed += end - begin;
+                }));
+        HPX_TEST_EQ(processed.load(), size);
+    }
+
+    for (std::uint64_t size : {max_size + 1, max_size + 2})
+    {
+        std::atomic<bool> invoked{false};
+        bool caught = false;
+        try
+        {
+            tt::sync_wait(ex::schedule(ex::thread_pool_scheduler{}) |
+                ex::bulk_chunked(ex::par, size,
+                    [&](std::uint64_t, std::uint64_t) { invoked = true; }));
+        }
+        catch (hpx::exception const& e)
+        {
+            caught = e.get_error() == hpx::error::length_error;
+        }
+        HPX_TEST(caught);
+        HPX_TEST(!invoked.load());
+    }
+}
+
 int hpx_main()
 {
     test_all_elements_run();
@@ -214,6 +253,7 @@ int hpx_main()
     test_exceptions([](std::size_t) { return true; });
 
     test_exceptions_from_two_workers();
+    test_bulk_shape_limits();
 
     // Only schedulers with bound queues that take work from a busy worker. The
     // local scheduler has no bound queues, it may move the busy task, the

@@ -34,6 +34,7 @@
 #include <concepts>
 #include <exception>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -76,7 +77,7 @@ namespace hpx::execution::experimental::detail {
             return static_cast<std::uint32_t>(n);
         // ceiling division: ceil(n / num_threads) -> one chunk per worker thread
         return static_cast<std::uint32_t>(
-            (n + static_cast<std::size_t>(num_threads) - 1) / num_threads);
+            n / num_threads + (n % num_threads != 0));
     }
 
     /// Round a chunk up to a multiple of 16 when it is
@@ -316,8 +317,9 @@ namespace hpx::execution::experimental::detail {
 
             auto const i_begin =
                 static_cast<std::size_t>(index) * op_state->chunk_size;
-            auto const i_end = (std::min) (i_begin + op_state->chunk_size,
-                static_cast<std::size_t>(op_state->size));
+            auto const i_end = i_begin +
+                (std::min) (static_cast<std::size_t>(op_state->chunk_size),
+                    static_cast<std::size_t>(op_state->size) - i_begin);
 
             if constexpr (OperationState::is_chunked)
             {
@@ -655,7 +657,7 @@ namespace hpx::execution::experimental::detail {
 
         // Initialize a queue for a worker thread.
         void init_queue_depth_first(std::size_t const worker_thread,
-            std::size_t const size, std::size_t num_threads) noexcept
+            std::uint64_t const size, std::size_t num_threads) noexcept
         {
             auto& queue = op_state->work->queues[worker_thread].data_;
             auto const part_begin = (worker_thread * size) / num_threads;
@@ -672,7 +674,7 @@ namespace hpx::execution::experimental::detail {
         }
 
         void init_queue_breadth_first(std::size_t const worker_thread,
-            std::size_t const size, std::size_t num_threads) noexcept
+            std::uint64_t const size, std::size_t num_threads) noexcept
         {
             auto& queue = op_state->work->queues[worker_thread].data_;
             auto const num_steps = size / num_threads + 1;
@@ -759,9 +761,24 @@ namespace hpx::execution::experimental::detail {
         template <typename... Ts>
         void execute(Ts&&... ts)
         {
+            // Keep sizes wider than size_t on 32-bit targets.
+            auto const shape_size = [&]() -> std::uintmax_t {
+                if constexpr (std::ranges::sized_range<Shape>)
+                    return static_cast<std::uintmax_t>(
+                        std::ranges::size(op_state->shape));
+                else
+                    return static_cast<std::uintmax_t>(
+                        std::ranges::distance(op_state->shape));
+            }();
+            if (shape_size > (std::numeric_limits<std::uint32_t>::max)())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::length_error,
+                    "thread_pool_scheduler bulk",
+                    "bulk shapes larger than UINT32_MAX are not supported");
+            }
+
             // Don't spawn tasks if there is no work to be done
-            auto const size =
-                static_cast<std::uint32_t>(hpx::util::size(op_state->shape));
+            auto const size = static_cast<std::uint32_t>(shape_size);
             if (size == 0)
             {
                 hpx::execution::experimental::set_value(
@@ -789,21 +806,21 @@ namespace hpx::execution::experimental::detail {
                 chunk_size = get_bulk_scheduler_chunk_size_chunked(
                     static_cast<std::uint32_t>(op_state->num_worker_threads),
                     size);
-                num_chunks = (size + chunk_size - 1) / chunk_size;
+                num_chunks = 1 + (size - 1) / chunk_size;
             }
             else
             {
                 chunk_size = get_bulk_scheduler_chunk_size(
                     static_cast<std::uint32_t>(op_state->num_worker_threads),
                     size);
-                num_chunks = (size + chunk_size - 1) / chunk_size;
+                num_chunks = 1 + (size - 1) / chunk_size;
             }
 
             if constexpr (OperationState::is_unsequenced &&
                 OperationState::is_parallel)
             {
                 chunk_size = align_chunk_for_vectorization(chunk_size, size);
-                num_chunks = (size + chunk_size - 1) / chunk_size;
+                num_chunks = 1 + (size - 1) / chunk_size;
             }
 
             // launch only as many tasks as we have chunks
