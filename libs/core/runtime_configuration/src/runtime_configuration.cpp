@@ -209,6 +209,14 @@ namespace hpx::util {
             "[hpx.lcos.collectives]",
             "arity = ${HPX_LCOS_COLLECTIVES_ARITY:32}",
             "cut_off = ${HPX_LCOS_COLLECTIVES_CUT_OFF:-1}",
+            "engine = ${HPX_LCOS_COLLECTIVES_ENGINE:server}",
+            "shared_memory = ${HPX_LCOS_COLLECTIVES_SHARED_MEMORY:1}",
+            "shared_memory_slot_size = "
+            "${HPX_LCOS_COLLECTIVES_SHARED_MEMORY_SLOT_SIZE:8192}",
+            "shared_memory_slot_depth = "
+            "${HPX_LCOS_COLLECTIVES_SHARED_MEMORY_SLOT_DEPTH:16}",
+            "shared_memory_group = "
+            "${HPX_LCOS_COLLECTIVES_SHARED_MEMORY_GROUP:}",
 
             // connect back to the given latch if specified
             "[hpx.on_startup]",

@@ -23,6 +23,10 @@ set(tests
     collectives_throwing_op
     cross_collective_hierarchical
     cross_collective_hierarchical_mixed
+    engine_collectives
+    engine_concurrent
+    engine_schedules
+    engine_throwing_op
     fold
     global_spmd_block
     hierarchical_helpers
@@ -61,6 +65,9 @@ if(HPX_WITH_NETWORKING)
       scatter_hierarchical
       scatter_sync
   )
+  if(HPX_COLLECTIVES_SHM_ENABLED)
+    set(tests ${tests} engine_shared_memory)
+  endif()
   foreach(test ${tests})
     set(${test}_PARAMETERS LOCALITIES 2)
   endforeach()
@@ -74,6 +81,8 @@ if(HPX_WITH_NETWORKING)
     all_to_all_hierarchical
     barrier_hierarchical
     broadcast_hierarchical
+    engine_collectives
+    engine_concurrent
     exclusive_scan_hierarchical
     gather_hierarchical
     hierarchical_async_nonblocking
@@ -83,6 +92,16 @@ if(HPX_WITH_NETWORKING)
   )
     set(${test}_PARAMETERS LOCALITIES 4)
   endforeach()
+
+  if(HPX_COLLECTIVES_SHM_ENABLED)
+    set(engine_shared_memory_PARAMETERS LOCALITIES 4)
+  endif()
+
+  # Schedule validation runs purely locally with no network communication.
+  set(engine_schedules_PARAMETERS LOCALITIES 1)
+
+  # Three localities exercise error propagation across non-trivial peer graphs.
+  set(engine_throwing_op_PARAMETERS LOCALITIES 3)
 
   # Five localities with arity two force an uneven, three-level tree and a
   # serialized intermediate payload hop.
@@ -109,6 +128,40 @@ foreach(test ${tests})
   )
   add_hpx_unit_test("modules.collectives" ${test} ${${test}_PARAMETERS})
 endforeach()
+
+if(HPX_WITH_NETWORKING)
+  set(direct_engine_rerun_tests
+      all_gather
+      all_gather_sync
+      all_reduce
+      all_reduce_sync
+      all_to_all
+      all_to_all_sync
+      barrier
+      broadcast
+      broadcast_sync
+      concurrent_collectives
+      exclusive_scan_
+      exclusive_scan_sync
+      gather
+      gather_sync
+      inclusive_scan_
+      inclusive_scan_sync
+      reduce
+      reduce_sync
+      scatter
+      scatter_sync
+  )
+
+  foreach(test ${direct_engine_rerun_tests})
+    add_hpx_unit_test(
+      "modules.collectives" ${test}_direct_engine
+      EXECUTABLE ${test}
+      PSEUDO_DEPS_NAME ${test} ${${test}_PARAMETERS}
+      ARGS "--hpx:ini=hpx.lcos.collectives.engine=direct"
+    )
+  endforeach()
+endif()
 
 # Precondition checks (HPX_CONTRACT_ASSERT) need a custom violation handler,
 # which is called in fallback mode only. With HPX_WITH_CONTRACTS=OFF or in

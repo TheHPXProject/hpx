@@ -242,6 +242,7 @@ namespace hpx { namespace collectives {
 #include <hpx/collectives/argument_types.hpp>
 #include <hpx/collectives/channel_communicator.hpp>
 #include <hpx/collectives/create_communicator.hpp>
+#include <hpx/collectives/detail/engine/collectives.hpp>
 #include <hpx/collectives/detail/flattened_data.hpp>
 #include <hpx/collectives/detail/hierarchical_all_to_all_helpers.hpp>
 #include <hpx/collectives/detail/hierarchical_helpers.hpp>
@@ -591,6 +592,23 @@ namespace hpx::collectives {
                 [local_result = HPX_FORWARD(Payload, local_result), this_site,
                     generation, num_generations](
                     communicator&& c) mutable -> hpx::future<payload_type> {
+                if constexpr (!is_ragged_rows_v<payload_type>)
+                {
+                    if (auto eng = detail::engine_of(c))
+                    {
+                        auto result = detail::engine::all_to_all(HPX_MOVE(eng),
+                            HPX_MOVE(local_result), this_site, generation);
+                        if (!result.is_ready())
+                        {
+                            traits::detail::get_shared_state(result)
+                                ->set_on_completed([client = HPX_MOVE(c)] {
+                                    HPX_UNUSED(client);
+                                });
+                        }
+                        return result;
+                    }
+                }
+
                 using action_type =
                     communicator_server::communication_get_direct_action<
                         traits::communication::all_to_all_tag,
@@ -740,7 +758,7 @@ namespace hpx::collectives {
             }
 
             return hpx::collectives::all_to_all(
-                hpx::collectives::create_communicator(
+                hpx::collectives::detail::create_server_communicator(
                     basename, num_sites, this_site, generation, root_site),
                 HPX_MOVE(local_result), this_site);
         }

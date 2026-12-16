@@ -395,6 +395,7 @@ namespace hpx { namespace collectives {
 
 #include <hpx/collectives/argument_types.hpp>
 #include <hpx/collectives/create_communicator.hpp>
+#include <hpx/collectives/detail/engine/collectives.hpp>
 #include <hpx/collectives/detail/flattened_data.hpp>
 #include <hpx/collectives/detail/hierarchical_helpers.hpp>
 
@@ -559,6 +560,23 @@ namespace hpx::collectives {
 
             auto scatter_from_data = [this_site, generation, num_generations](
                                          communicator&& c) -> hpx::future<T> {
+                if constexpr (!UseUniformRows)
+                {
+                    if (auto eng = detail::engine_of(c))
+                    {
+                        auto result = detail::engine::scatter_from<T>(
+                            HPX_MOVE(eng), this_site, generation);
+                        if (!result.is_ready())
+                        {
+                            traits::detail::get_shared_state(result)
+                                ->set_on_completed([client = HPX_MOVE(c)] {
+                                    HPX_UNUSED(client);
+                                });
+                        }
+                        return result;
+                    }
+                }
+
                 // Explicitly unwrap the returned future. Only the internal
                 // uniform-row protocol adds a tag to the action signature.
                 hpx::future<T> result = [&]() {
@@ -787,8 +805,9 @@ namespace hpx::collectives {
             return hpx::make_exceptional_future<T>(error);
         }
 
-        return scatter_from<T>(create_communicator(basename, num_sites_arg(),
-                                   effective_site, generation, root_site),
+        return scatter_from<T>(
+            detail::create_server_communicator(basename, num_sites_arg(),
+                effective_site, generation, root_site),
             effective_site);
     }
 
@@ -872,7 +891,7 @@ namespace hpx::collectives {
                             "row per participating site"));
                 }
             }
-            else if (local_result.size() != num_sites)
+            else if (num_sites == 1 && local_result.size() != num_sites)
             {
                 return hpx::make_exceptional_future<Result>(HPX_GET_EXCEPTION(
                     hpx::error::bad_parameter, "hpx::collectives::scatter_to",
@@ -906,8 +925,38 @@ namespace hpx::collectives {
 
             auto scatter_to_data =
                 [local_result = HPX_FORWARD(Payload, local_result), this_site,
-                    generation, num_generations](
+                    generation, num_generations, num_sites](
                     communicator&& c) mutable -> hpx::future<Result> {
+                if constexpr (!uniform_payload)
+                {
+                    if (auto eng = detail::engine_of(c))
+                    {
+                        auto result = detail::engine::scatter_to(HPX_MOVE(eng),
+                            HPX_MOVE(local_result), this_site, generation);
+                        if (!result.is_ready())
+                        {
+                            traits::detail::get_shared_state(result)
+                                ->set_on_completed([client = HPX_MOVE(c)] {
+                                    HPX_UNUSED(client);
+                                });
+                        }
+                        return result;
+                    }
+
+                    if (local_result.size() != num_sites)
+                    {
+                        return hpx::make_exceptional_future<Result>(
+                            HPX_GET_EXCEPTION(hpx::error::bad_parameter,
+                                "hpx::collectives::scatter_to",
+                                "the number of values to scatter must be equal "
+                                "to the number of participating sites"));
+                    }
+                }
+                else
+                {
+                    HPX_UNUSED(num_sites);
+                }
+
                 using action_type =
                     communicator_server::communication_set_direct_action<
                         traits::communication::scatter_tag, hpx::future<Result>,
@@ -1068,8 +1117,9 @@ namespace hpx::collectives {
         this_site_arg const this_site = this_site_arg(),
         generation_arg const generation = generation_arg())
     {
-        return scatter_to(create_communicator(basename, num_sites, this_site,
-                              generation, root_site_arg(this_site.argument_)),
+        return scatter_to(
+            detail::create_server_communicator(basename, num_sites, this_site,
+                generation, root_site_arg(this_site.argument_)),
             HPX_MOVE(local_result), this_site);
     }
 
@@ -1104,8 +1154,9 @@ namespace hpx::collectives {
         this_site_arg const this_site = this_site_arg(),
         generation_arg const generation = generation_arg())
     {
-        return scatter_to(create_communicator(basename, num_sites, this_site,
-                              generation, root_site_arg(this_site.argument_)),
+        return scatter_to(
+            detail::create_server_communicator(basename, num_sites, this_site,
+                generation, root_site_arg(this_site.argument_)),
             HPX_MOVE(local_result), this_site)
             .get();
     }

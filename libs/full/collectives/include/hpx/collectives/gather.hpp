@@ -411,6 +411,7 @@ namespace hpx { namespace collectives {
 
 #include <hpx/collectives/argument_types.hpp>
 #include <hpx/collectives/create_communicator.hpp>
+#include <hpx/collectives/detail/engine/collectives.hpp>
 #include <hpx/collectives/detail/flattened_data.hpp>
 #include <hpx/collectives/detail/hierarchical_helpers.hpp>
 
@@ -541,6 +542,25 @@ namespace hpx::collectives {
                 [local_result = HPX_FORWARD(T, local_result), this_site,
                     generation, num_generations](
                     communicator&& c) mutable -> hpx::future<Result> {
+                if constexpr (std::is_same_v<Result,
+                                  std::vector<std::decay_t<T>>>)
+                {
+                    if (auto eng = detail::engine_of(c))
+                    {
+                        auto result = detail::engine::gather_here(HPX_MOVE(eng),
+                            HPX_FORWARD(T, local_result), this_site,
+                            generation);
+                        if (!result.is_ready())
+                        {
+                            traits::detail::get_shared_state(result)
+                                ->set_on_completed([client = HPX_MOVE(c)] {
+                                    HPX_UNUSED(client);
+                                });
+                        }
+                        return result;
+                    }
+                }
+
                 using action_type =
                     communicator_server::communication_get_direct_action<
                         traits::communication::gather_tag, hpx::future<Result>,
@@ -678,8 +698,9 @@ namespace hpx::collectives {
         this_site_arg const this_site = this_site_arg(),
         generation_arg const generation = generation_arg())
     {
-        return gather_here(create_communicator(basename, num_sites, this_site,
-                               generation, root_site_arg(this_site.argument_)),
+        return gather_here(
+            detail::create_server_communicator(basename, num_sites, this_site,
+                generation, root_site_arg(this_site.argument_)),
             HPX_FORWARD(T, result), this_site);
     }
 
@@ -712,8 +733,9 @@ namespace hpx::collectives {
         this_site_arg const this_site = this_site_arg(),
         generation_arg const generation = generation_arg())
     {
-        return gather_here(create_communicator(basename, num_sites, this_site,
-                               generation, root_site_arg(this_site.argument_)),
+        return gather_here(
+            detail::create_server_communicator(basename, num_sites, this_site,
+                generation, root_site_arg(this_site.argument_)),
             HPX_FORWARD(T, result), this_site)
             .get();
     }
@@ -751,6 +773,19 @@ namespace hpx::collectives {
                 [local_result = HPX_FORWARD(T, local_result), this_site,
                     generation, num_generations](
                     communicator&& c) mutable -> hpx::future<void> {
+                if (auto eng = detail::engine_of(c))
+                {
+                    auto result = detail::engine::gather_there(HPX_MOVE(eng),
+                        HPX_FORWARD(T, local_result), this_site, generation);
+                    if (!result.is_ready())
+                    {
+                        traits::detail::get_shared_state(result)
+                            ->set_on_completed(
+                                [client = HPX_MOVE(c)] { HPX_UNUSED(client); });
+                    }
+                    return result;
+                }
+
                 using action_type =
                     communicator_server::communication_set_direct_action<
                         traits::communication::gather_tag, hpx::future<void>,
@@ -906,8 +941,9 @@ namespace hpx::collectives {
             return hpx::make_exceptional_future<void>(error);
         }
 
-        return gather_there(create_communicator(basename, num_sites_arg(),
-                                effective_site, generation, root_site),
+        return gather_there(
+            detail::create_server_communicator(basename, num_sites_arg(),
+                effective_site, generation, root_site),
             HPX_FORWARD(T, local_result), effective_site);
     }
 

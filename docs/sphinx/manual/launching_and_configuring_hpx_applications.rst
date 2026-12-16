@@ -1847,6 +1847,47 @@ The ``hpx.agas`` configuration section
        the ``HPX_AGAS_RPC_TIMEOUT`` environment variable, or updated at
        runtime via the atomic setter ``hpx::agas::set_rpc_timeout()``.
 
+The ``hpx.lcos.collectives`` configuration section
+..................................................
+
+.. code-block:: ini
+
+   [hpx.lcos.collectives]
+   engine = ${HPX_LCOS_COLLECTIVES_ENGINE:server}
+   shared_memory = ${HPX_LCOS_COLLECTIVES_SHARED_MEMORY:1}
+   shared_memory_slot_size = ${HPX_LCOS_COLLECTIVES_SHARED_MEMORY_SLOT_SIZE:8192}
+   shared_memory_slot_depth = ${HPX_LCOS_COLLECTIVES_SHARED_MEMORY_SLOT_DEPTH:16}
+   shared_memory_group = ${HPX_LCOS_COLLECTIVES_SHARED_MEMORY_GROUP:}
+
+.. _ini_hpx_lcos_collectives:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.lcos.collectives.engine``
+     * Selects the collective engine for flat communicators. ``server``
+       (the default) uses the server-based path; ``direct`` enables the
+       peer-to-peer direct collectives engine.
+   * * ``hpx.lcos.collectives.shared_memory``
+     * Enables POSIX shared-memory acceleration for the direct collectives
+       engine when available. Defaults to ``1``. Shared memory is used only
+       on POSIX platforms when multiple distinct localities share a host;
+       otherwise the engine falls back to the parcel mailbox transport.
+       Requires the CMake option ``HPX_COLLECTIVES_WITH_SHARED_MEMORY``
+       (macro ``HPX_COLLECTIVES_HAVE_SHARED_MEMORY``).
+   * * ``hpx.lcos.collectives.shared_memory_slot_size``
+     * Slot size in bytes for shared-memory collectives. Defaults to
+       ``8192``. Values are clamped to ``[64, 67108864]`` bytes (64 bytes to
+       64 MiB).
+   * * ``hpx.lcos.collectives.shared_memory_slot_depth``
+     * Number of slots per shared-memory collective channel. Defaults to
+       ``16``. Values are clamped to ``[4, 1024]`` slots.
+   * * ``hpx.lcos.collectives.shared_memory_group``
+     * Overrides the host group name used to decide which localities can
+       share memory. Empty by default, which uses the automatic host
+       grouping. Intended for testing.
+
 The ``hpx.commandline`` configuration section
 .............................................
 

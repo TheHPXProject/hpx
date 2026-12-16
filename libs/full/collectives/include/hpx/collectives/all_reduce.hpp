@@ -239,6 +239,7 @@ namespace hpx { namespace collectives {
 #include <hpx/collectives/argument_types.hpp>
 #include <hpx/collectives/broadcast.hpp>
 #include <hpx/collectives/create_communicator.hpp>
+#include <hpx/collectives/detail/engine/collectives.hpp>
 #include <hpx/collectives/detail/hierarchical_helpers.hpp>
 #include <hpx/collectives/reduce.hpp>
 
@@ -376,6 +377,20 @@ namespace hpx::collectives {
                     op = HPX_FORWARD(F, op), generation, num_generations,
                     this_site](
                     communicator&& c) mutable -> hpx::future<arg_type> {
+                if (auto eng = detail::engine_of(c))
+                {
+                    auto result = detail::engine::all_reduce(HPX_MOVE(eng),
+                        HPX_FORWARD(T, local_result), HPX_FORWARD(F, op),
+                        this_site, generation);
+                    if (!result.is_ready())
+                    {
+                        traits::detail::get_shared_state(result)
+                            ->set_on_completed(
+                                [client = HPX_MOVE(c)] { HPX_UNUSED(client); });
+                    }
+                    return result;
+                }
+
                 using func_type = std::decay_t<F>;
                 using action_type =
                     communicator_server::communication_get_direct_action<
@@ -431,8 +446,8 @@ namespace hpx::collectives {
         generation_arg const generation = generation_arg(),
         root_site_arg const root_site = root_site_arg())
     {
-        return all_reduce(create_communicator(basename, num_sites, this_site,
-                              generation, root_site),
+        return all_reduce(detail::create_server_communicator(basename,
+                              num_sites, this_site, generation, root_site),
             HPX_FORWARD(T, local_result), HPX_FORWARD(F, op), this_site);
     }
 
@@ -466,8 +481,8 @@ namespace hpx::collectives {
         generation_arg const generation = generation_arg(),
         root_site_arg const root_site = root_site_arg())
     {
-        return all_reduce(create_communicator(basename, num_sites, this_site,
-                              generation, root_site),
+        return all_reduce(detail::create_server_communicator(basename,
+                              num_sites, this_site, generation, root_site),
             HPX_FORWARD(T, local_result), HPX_FORWARD(F, op), this_site)
             .get();
     }

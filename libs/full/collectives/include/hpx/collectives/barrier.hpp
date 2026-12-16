@@ -104,6 +104,7 @@ namespace hpx { namespace distributed {
 
 #include <hpx/collectives/argument_types.hpp>
 #include <hpx/collectives/create_communicator.hpp>
+#include <hpx/collectives/detail/engine/collectives.hpp>
 #include <hpx/collectives/detail/hierarchical_helpers.hpp>
 
 #include <cstddef>
@@ -182,6 +183,18 @@ namespace hpx::collectives {
 
         auto barrier_data = [this_site, generation](
                                 communicator&& c) -> hpx::future<void> {
+            if (auto eng = detail::engine_of(c))
+            {
+                auto result = detail::engine::barrier(
+                    HPX_MOVE(eng), this_site, generation);
+                if (!result.is_ready())
+                {
+                    traits::detail::get_shared_state(result)->set_on_completed(
+                        [client = HPX_MOVE(c)] { HPX_UNUSED(client); });
+                }
+                return result;
+            }
+
             using action_type =
                 detail::communicator_server::communication_get_direct_action<
                     traits::communication::barrier_tag, hpx::future<void>>;
@@ -215,8 +228,8 @@ namespace hpx::collectives {
         generation_arg const generation = generation_arg(),
         root_site_arg const root_site = root_site_arg())
     {
-        return barrier(create_communicator(basename, num_sites, this_site,
-                           generation, root_site),
+        return barrier(detail::create_server_communicator(basename, num_sites,
+                           this_site, generation, root_site),
             this_site, generation);
     }
 
@@ -240,7 +253,7 @@ namespace hpx::collectives {
         generation_arg const generation = generation_arg(),
         root_site_arg const root_site = root_site_arg())
     {
-        barrier(create_communicator(
+        barrier(detail::create_server_communicator(
                     basename, num_sites, this_site, generation, root_site),
             this_site, generation)
             .get();

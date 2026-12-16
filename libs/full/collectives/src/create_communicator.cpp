@@ -13,6 +13,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/collectives/argument_types.hpp>
 #include <hpx/collectives/create_communicator.hpp>
+#include <hpx/collectives/detail/engine/engine.hpp>
 #include <hpx/collectives/detail/hierarchical_helpers.hpp>
 #include <hpx/modules/async_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
@@ -31,6 +32,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -173,12 +175,10 @@ namespace hpx::collectives {
     {
         HPX_CONTRACT_ASSERT(valid());
 
-        auto& [num_sites_, this_site_, root_site_] =
-            get_extra_data<detail::communicator_data>();
-
-        num_sites_ = num_sites;
-        this_site_ = this_site;
-        root_site_ = root_site;
+        auto& data = get_extra_data<detail::communicator_data>();
+        data.num_sites_ = num_sites;
+        data.this_site_ = this_site;
+        data.root_site_ = root_site;
     }
 
     std::pair<num_sites_arg, this_site_arg> communicator::get_info()
@@ -217,145 +217,213 @@ namespace hpx::collectives {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    namespace detail {
+
+        std::shared_ptr<collective_engine> engine_of(
+            communicator const& c) noexcept
+        {
+            auto const* data =
+                c.valid() ? c.try_get_extra_data<communicator_data>() : nullptr;
+            return data != nullptr ? data->engine_ : nullptr;
+        }
+
+        communicator create_server_communicator(char const* basename,
+            num_sites_arg num_sites, this_site_arg this_site,
+            generation_arg generation, root_site_arg root_site)
+        {
+            validate_basename(
+                basename, "hpx::collectives::detail::create_communicator");
+
+            if (num_sites.is_default())
+            {
+                num_sites = agas::get_num_localities(hpx::launch::sync);
+            }
+            if (this_site.is_default())
+            {
+                this_site = agas::get_locality_id();
+                if (root_site == static_cast<std::size_t>(-1))    //-V1051
+                {
+                    root_site = this_site;
+                }
+            }
+
+            validate_communicator_arguments(num_sites, this_site, root_site,
+                "hpx::collectives::detail::create_communicator");
+
+            HPX_ASSERT(this_site < num_sites);
+            HPX_ASSERT(root_site != static_cast<std::size_t>(-1) &&
+                root_site < num_sites);
+
+            std::string name(basename);
+            if (!generation.is_default())
+            {
+                name += std::to_string(generation) + "/";
+            }
+
+            if (this_site == root_site)
+            {
+                // create a new communicator
+                auto c = hpx::local_new<communicator>(
+                    num_sites, std::string(basename));
+
+                if (init_singleton_communicator(
+                        c, num_sites, this_site, root_site))
+                {
+                    return c;
+                }
+
+                // register the communicator's id using the given basename, this
+                // keeps the communicator alive
+                auto f = c.register_as(
+                    hpx::detail::name_from_basename(HPX_MOVE(name), this_site));
+
+                return f.then(hpx::launch::sync,
+                    [=, target = HPX_MOVE(c)](hpx::future<bool>&& fut) mutable {
+                        if (bool const result = fut.get(); !result)
+                        {
+                            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                                "hpx::collectives::detail::create_communicator",
+                                "the given base name for the communicator "
+                                "operation was already registered: {}",
+                                target.registered_name());
+                        }
+                        target.set_info(num_sites, this_site, root_site);
+                        return target;
+                    });
+            }
+
+            // find existing communicator
+            return hpx::find_from_basename<communicator>(
+                HPX_MOVE(name), root_site)
+                .then(hpx::launch::sync, [=](communicator&& c) {
+                    c.set_info(num_sites, this_site, root_site);
+                    return HPX_MOVE(c);
+                });
+        }
+
+        communicator create_server_communicator(hpx::launch::sync_policy policy,
+            char const* basename, num_sites_arg num_sites,
+            this_site_arg this_site, generation_arg generation,
+            root_site_arg root_site)
+        {
+            validate_basename(
+                basename, "hpx::collectives::detail::create_communicator");
+
+            if (num_sites.is_default())
+            {
+                num_sites = agas::get_num_localities(hpx::launch::sync);
+            }
+            if (this_site.is_default())
+            {
+                this_site = agas::get_locality_id();
+                if (root_site == static_cast<std::size_t>(-1))    //-V1051
+                {
+                    root_site = this_site;
+                }
+            }
+
+            validate_communicator_arguments(num_sites, this_site, root_site,
+                "hpx::collectives::detail::create_communicator");
+
+            HPX_ASSERT(this_site < num_sites);
+            HPX_ASSERT(root_site != static_cast<std::size_t>(-1) &&
+                root_site < num_sites);
+
+            std::string name(basename);
+            if (!generation.is_default())
+            {
+                name += std::to_string(generation) + "/";
+            }
+
+            if (this_site == root_site)
+            {
+                // create a new communicator
+                auto c = hpx::local_new<communicator>(
+                    num_sites, std::string(basename));
+
+                if (init_singleton_communicator(
+                        c, num_sites, this_site, root_site))
+                {
+                    return c;
+                }
+
+                // register the communicator's id using the given basename, this
+                // keeps the communicator alive
+                auto f = c.register_as(
+                    hpx::detail::name_from_basename(HPX_MOVE(name), this_site));
+
+                if (bool const result = f.get(); !result)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "hpx::collectives::detail::create_communicator",
+                        "the given base name for the communicator "
+                        "operation was already registered: {}",
+                        c.registered_name());
+                }
+
+                c.set_info(num_sites, this_site, root_site);
+                return c;
+            }
+
+            // find existing communicator
+            auto c = hpx::find_from_basename<communicator>(
+                policy, HPX_MOVE(name), root_site);
+            c.set_info(num_sites, this_site, root_site);
+            return c;
+        }
+    }    // namespace detail
+
     communicator create_communicator(char const* basename,
         num_sites_arg num_sites, this_site_arg this_site,
         generation_arg generation, root_site_arg root_site)
     {
-        validate_basename(
-            basename, "hpx::collectives::detail::create_communicator");
+        bool const use_direct =
+            detail::collective_engine::direct_engine_enabled();
 
-        if (num_sites.is_default())
+        auto c = detail::create_server_communicator(
+            basename, num_sites, this_site, generation, root_site);
+
+        if (!use_direct || !c.valid() || c.has_exception())
         {
-            num_sites = agas::get_num_localities(hpx::launch::sync);
-        }
-        if (this_site.is_default())
-        {
-            this_site = agas::get_locality_id();
-            if (root_site == static_cast<std::size_t>(-1))    //-V1051
-            {
-                root_site = this_site;
-            }
+            return c;
         }
 
-        validate_communicator_arguments(num_sites, this_site, root_site,
-            "hpx::collectives::detail::create_communicator");
-
-        HPX_ASSERT(this_site < num_sites);
-        HPX_ASSERT(
-            root_site != static_cast<std::size_t>(-1) && root_site < num_sites);
-
-        std::string name(basename);
-        if (!generation.is_default())
+        if (c.has_value())
         {
-            name += std::to_string(generation) + "/";
-        }
-
-        if (this_site == root_site)
-        {
-            // create a new communicator
-            auto c =
-                hpx::local_new<communicator>(num_sites, std::string(basename));
-
-            if (init_singleton_communicator(c, num_sites, this_site, root_site))
+            auto const [resolved_num_sites, resolved_this_site] = c.get_info();
+            HPX_UNUSED(resolved_this_site);
+            if (resolved_num_sites <= 1)
             {
                 return c;
             }
-
-            // register the communicator's id using the given basename, this
-            // keeps the communicator alive
-            auto f = c.register_as(
-                hpx::detail::name_from_basename(HPX_MOVE(name), this_site));
-
-            return f.then(hpx::launch::sync,
-                [=, target = HPX_MOVE(c)](hpx::future<bool>&& fut) mutable {
-                    if (bool const result = fut.get(); !result)
-                    {
-                        HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                            "hpx::collectives::detail::create_communicator",
-                            "the given base name for the communicator "
-                            "operation was already registered: {}",
-                            target.registered_name());
-                    }
-                    target.set_info(num_sites, this_site, root_site);
-                    return target;
-                });
         }
 
-        // find existing communicator
-        return hpx::find_from_basename<communicator>(HPX_MOVE(name), root_site)
-            .then(hpx::launch::sync, [=](communicator&& c) {
-                c.set_info(num_sites, this_site, root_site);
-                return HPX_MOVE(c);
-            });
+        return detail::collective_engine::attach_async(HPX_MOVE(c));
     }
 
     communicator create_communicator(hpx::launch::sync_policy policy,
         char const* basename, num_sites_arg num_sites, this_site_arg this_site,
         generation_arg generation, root_site_arg root_site)
     {
-        validate_basename(
-            basename, "hpx::collectives::detail::create_communicator");
+        bool const use_direct =
+            detail::collective_engine::direct_engine_enabled();
 
-        if (num_sites.is_default())
+        auto c = detail::create_server_communicator(
+            policy, basename, num_sites, this_site, generation, root_site);
+
+        if (!use_direct || !c.valid() || c.has_exception())
         {
-            num_sites = agas::get_num_localities(hpx::launch::sync);
-        }
-        if (this_site.is_default())
-        {
-            this_site = agas::get_locality_id();
-            if (root_site == static_cast<std::size_t>(-1))    //-V1051
-            {
-                root_site = this_site;
-            }
-        }
-
-        validate_communicator_arguments(num_sites, this_site, root_site,
-            "hpx::collectives::detail::create_communicator");
-
-        HPX_ASSERT(this_site < num_sites);
-        HPX_ASSERT(
-            root_site != static_cast<std::size_t>(-1) && root_site < num_sites);
-
-        std::string name(basename);
-        if (!generation.is_default())
-        {
-            name += std::to_string(generation) + "/";
-        }
-
-        if (this_site == root_site)
-        {
-            // create a new communicator
-            auto c =
-                hpx::local_new<communicator>(num_sites, std::string(basename));
-
-            if (init_singleton_communicator(c, num_sites, this_site, root_site))
-            {
-                return c;
-            }
-
-            // register the communicator's id using the given basename, this
-            // keeps the communicator alive
-            auto f = c.register_as(
-                hpx::detail::name_from_basename(HPX_MOVE(name), this_site));
-
-            if (bool const result = f.get(); !result)
-            {
-                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "hpx::collectives::detail::create_communicator",
-                    "the given base name for the communicator "
-                    "operation was already registered: {}",
-                    c.registered_name());
-            }
-
-            c.set_info(num_sites, this_site, root_site);
             return c;
         }
 
-        // find existing communicator
-        auto c = hpx::find_from_basename<communicator>(
-            policy, HPX_MOVE(name), root_site);
-        c.set_info(num_sites, this_site, root_site);
-        return c;
+        auto const [resolved_num_sites, resolved_this_site] = c.get_info();
+        HPX_UNUSED(resolved_this_site);
+        if (resolved_num_sites <= 1)
+        {
+            return c;
+        }
+
+        return detail::collective_engine::attach_sync(HPX_MOVE(c));
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -506,7 +574,7 @@ namespace hpx::collectives {
 
             if (right - left < arity)
             {
-                auto c = create_communicator(name.c_str(),
+                auto c = detail::create_server_communicator(name.c_str(),
                     num_sites_arg(right - left + 1),
                     this_site_arg(this_site - left), generation_arg(generation),
                     root_site_arg(leader - left));
@@ -536,7 +604,7 @@ namespace hpx::collectives {
 
                 if (this_site == current_leader)
                 {
-                    auto c = create_communicator(name.c_str(),
+                    auto c = detail::create_server_communicator(name.c_str(),
                         num_sites_arg(num_groups), this_site_arg(i),
                         generation_arg(generation),
                         root_site_arg(leader_group));

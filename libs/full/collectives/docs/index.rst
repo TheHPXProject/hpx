@@ -151,3 +151,79 @@ generation numbers. Two-phase hierarchical collectives, including
 :hpx:func:`hpx::collectives::exclusive_scan`, and
 :hpx:class:`hpx::distributed::barrier`, reject the default generation because
 their phase generations are derived from the explicit user generation.
+
+Direct collectives engine
+-------------------------
+
+Setting ``hpx.lcos.collectives.engine=direct`` (the default is ``server``)
+enables a peer-to-peer collective engine for flat ``communicator`` instances.
+The direct engine supports all ten collectives: ``all_reduce``, ``reduce``,
+``broadcast``, ``all_gather``, ``gather``, ``scatter``, ``all_to_all``,
+``inclusive_scan``, ``exclusive_scan``, and ``barrier``.
+
+The server path stays in use for communicators created with
+``create_local_communicator``, single-site communicators
+(``num_sites == 1``), and ``hierarchical_communicator`` sub-communicators.
+The one-shot ``basename`` overloads bypass the direct collectives engine: they
+use server communicators or, for ``all_to_all`` with a pairwise threshold, the
+existing pairwise channel dispatch.
+
+On direct engine communicators, the rooted operations ``broadcast_to``,
+``reduce_here``, ``gather_here``, and ``scatter_to`` must be called from the
+communicator's fixed ``root_site`` (default ``0``). ``reduce_there`` carries
+no operator; it gathers the values to the root site, where ``reduce_here``
+folds them.
+
+Failure propagation
+~~~~~~~~~~~~~~~~~~~
+
+When an operator throws or an input size check fails on a direct-engine
+communicator, the failing site sends error notifications to downstream peers
+so waiting participants complete with an exception rather than hanging, and
+the communicator remains usable for later generations (assuming the underlying
+transport can deliver notifications). However, unlike
+``communicator_server``, which caches one server-side outcome for every site,
+peer-to-peer exchanges do not add an extra completion acknowledgement round.
+Peers that have already finished their local work (such as non-root
+``reduce_there`` senders, or sites in an already-completed round) may complete
+before a late error occurs on another site.
+
+Shared-memory acceleration
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Optional POSIX shared-memory acceleration is controlled by
+``hpx.lcos.collectives.shared_memory=1`` and the CMake option
+``HPX_COLLECTIVES_WITH_SHARED_MEMORY``, which defines the macro
+``HPX_COLLECTIVES_HAVE_SHARED_MEMORY``.
+
+* It applies on POSIX platforms when multiple distinct localities share a
+  host.
+* Localities automatically agree on the transport and fall back to the parcel
+  mailbox engine when shared memory is disabled, unavailable, or when segment
+  creation or attachment fails on any locality.
+* At compile time, bitwise-safe scalar types satisfy
+  ``std::is_trivially_copyable_v<T>``,
+  ``hpx::traits::is_bitwise_serializable_v<T>``,
+  ``std::is_default_constructible_v<T>``,
+  ``std::is_copy_assignable_v<T>``, and
+  ``std::is_move_assignable_v<T>``, and exclude pointers, member
+  pointers, references, and ``bool``.
+* ``all_reduce``, ``broadcast``, ``inclusive_scan``, and ``exclusive_scan``
+  use shared memory for bitwise-safe scalars and for ``std::vector<E>`` whose
+  element type ``E`` is a bitwise-safe scalar. ``all_reduce`` and the scans
+  also require contiguous site ranges per node; otherwise they fall back to
+  the parcel mailbox engine.
+* ``reduce``, ``gather``, ``all_gather``, ``scatter``, and ``all_to_all`` use
+  shared memory for a bitwise-safe scalar element type ``T``. Thus ``scatter``
+  and ``all_to_all`` over ``std::vector<T>`` use shared memory when ``T`` is a
+  bitwise-safe scalar, while vector-valued elements such as
+  ``std::vector<std::vector<double>>``, and ``reduce``, ``gather``, or
+  ``all_gather`` over ``std::vector<double>``, use the parcel mailbox engine.
+* ``barrier`` always uses shared memory when shared memory is active on the
+  communicator.
+* All other serializable types use the parcel mailbox engine. A per-slot
+  mailbox handles overflow for oversized payloads or occupied slots.
+* The slot size is configurable with
+  ``hpx.lcos.collectives.shared_memory_slot_size`` (default ``8192`` bytes)
+  and the slot depth with ``hpx.lcos.collectives.shared_memory_slot_depth``
+  (default ``16``).

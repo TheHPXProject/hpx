@@ -266,10 +266,12 @@ namespace hpx { namespace collectives {
 
 #include <hpx/collectives/argument_types.hpp>
 #include <hpx/collectives/detail/communicator.hpp>
+#include <hpx/collectives/detail/engine/fwd.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
+#include <memory>
 #include <utility>
 #include <vector>
 #endif
@@ -283,6 +285,7 @@ namespace hpx::collectives::detail {
         num_sites_arg num_sites_;
         this_site_arg this_site_;
         root_site_arg root_site_;
+        std::shared_ptr<collective_engine> engine_;
     };
 }    // namespace hpx::collectives::detail
 
@@ -294,9 +297,12 @@ namespace hpx::util {
     struct extra_data_helper<hpx::collectives::detail::communicator_data>
     {
         HPX_EXPORT static extra_data_id_type id() noexcept;
-        static constexpr void reset(
-            collectives::detail::communicator_data*) noexcept
+        static void reset(collectives::detail::communicator_data* data) noexcept
         {
+            if (data != nullptr)
+            {
+                data->engine_.reset();
+            }
         }
     };    // namespace hpx::util
 }    // namespace hpx::util
@@ -392,6 +398,28 @@ namespace hpx::collectives {
         this_site_arg this_site = this_site_arg(),
         generation_arg generation = generation_arg(),
         root_site_arg root_site = root_site_arg());
+
+    namespace detail {
+
+        /// Return the attached engine, or an empty handle for server clients.
+        HPX_CXX_EXPORT HPX_EXPORT std::shared_ptr<collective_engine> engine_of(
+            communicator const& c) noexcept;
+
+        /// Create a server client without entering direct engine setup.
+        HPX_CXX_EXPORT HPX_EXPORT communicator create_server_communicator(
+            char const* basename, num_sites_arg num_sites = num_sites_arg(),
+            this_site_arg this_site = this_site_arg(),
+            generation_arg generation = generation_arg(),
+            root_site_arg root_site = root_site_arg());
+
+        /// Synchronous server-only creation.
+        HPX_CXX_EXPORT HPX_EXPORT communicator create_server_communicator(
+            hpx::launch::sync_policy, char const* basename,
+            num_sites_arg num_sites = num_sites_arg(),
+            this_site_arg this_site = this_site_arg(),
+            generation_arg generation = generation_arg(),
+            root_site_arg root_site = root_site_arg());
+    }    // namespace detail
 
     HPX_CXX_EXPORT HPX_EXPORT communicator create_local_communicator(
         char const* basename, num_sites_arg num_sites, this_site_arg this_site,

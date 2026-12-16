@@ -288,6 +288,7 @@ namespace hpx { namespace collectives {
 
 #include <hpx/collectives/argument_types.hpp>
 #include <hpx/collectives/create_communicator.hpp>
+#include <hpx/collectives/detail/engine/collectives.hpp>
 #include <hpx/collectives/detail/hierarchical_helpers.hpp>
 #include <hpx/collectives/detail/hierarchical_scan_helpers.hpp>
 #include <hpx/collectives/gather.hpp>
@@ -451,6 +452,20 @@ namespace hpx::collectives {
                     op = HPX_FORWARD(F, op), this_site, generation,
                     num_generations](
                     communicator&& c) mutable -> hpx::future<arg_type> {
+                if (auto eng = detail::engine_of(c))
+                {
+                    auto result = detail::engine::exclusive_scan(HPX_MOVE(eng),
+                        HPX_FORWARD(T, local_result), HPX_FORWARD(F, op),
+                        this_site, generation);
+                    if (!result.is_ready())
+                    {
+                        traits::detail::get_shared_state(result)
+                            ->set_on_completed(
+                                [client = HPX_MOVE(c)] { HPX_UNUSED(client); });
+                    }
+                    return result;
+                }
+
                 using func_type = std::decay_t<F>;
                 using action_type =
                     communicator_server::communication_get_direct_action<
@@ -508,8 +523,8 @@ namespace hpx::collectives {
         generation_arg const generation = generation_arg(),
         root_site_arg const root_site = root_site_arg())
     {
-        return exclusive_scan(create_communicator(basename, num_sites,
-                                  this_site, generation, root_site),
+        return exclusive_scan(detail::create_server_communicator(basename,
+                                  num_sites, this_site, generation, root_site),
             HPX_FORWARD(T, local_result), HPX_FORWARD(F, op), this_site);
     }
 
@@ -544,8 +559,8 @@ namespace hpx::collectives {
         generation_arg const generation = generation_arg(),
         root_site_arg const root_site = root_site_arg())
     {
-        return exclusive_scan(create_communicator(basename, num_sites,
-                                  this_site, generation, root_site),
+        return exclusive_scan(detail::create_server_communicator(basename,
+                                  num_sites, this_site, generation, root_site),
             HPX_FORWARD(T, local_result), HPX_FORWARD(F, op), this_site)
             .get();
     }
@@ -646,6 +661,21 @@ namespace hpx::collectives {
                     init = HPX_FORWARD(Init, init), op = HPX_FORWARD(F, op),
                     this_site, generation, num_generations](
                     communicator&& c) mutable -> hpx::future<arg_type> {
+                if (auto eng = detail::engine_of(c))
+                {
+                    auto result = detail::engine::exclusive_scan_init(
+                        HPX_MOVE(eng), HPX_FORWARD(T, local_result),
+                        HPX_FORWARD(Init, init), HPX_FORWARD(F, op), this_site,
+                        generation);
+                    if (!result.is_ready())
+                    {
+                        traits::detail::get_shared_state(result)
+                            ->set_on_completed(
+                                [client = HPX_MOVE(c)] { HPX_UNUSED(client); });
+                    }
+                    return result;
+                }
+
                 using init_type = std::decay_t<Init>;
                 using func_type = std::decay_t<F>;
                 using action_type =
@@ -709,8 +739,8 @@ namespace hpx::collectives {
         generation_arg const generation = generation_arg(),
         root_site_arg const root_site = root_site_arg())
     {
-        return exclusive_scan(create_communicator(basename, num_sites,
-                                  this_site, generation, root_site),
+        return exclusive_scan(detail::create_server_communicator(basename,
+                                  num_sites, this_site, generation, root_site),
             HPX_FORWARD(T, local_result), HPX_FORWARD(Init, init),
             HPX_FORWARD(F, op), this_site);
     }
@@ -750,8 +780,8 @@ namespace hpx::collectives {
         generation_arg const generation = generation_arg(),
         root_site_arg const root_site = root_site_arg())
     {
-        return exclusive_scan(create_communicator(basename, num_sites,
-                                  this_site, generation, root_site),
+        return exclusive_scan(detail::create_server_communicator(basename,
+                                  num_sites, this_site, generation, root_site),
             HPX_FORWARD(T, local_result), HPX_FORWARD(Init, init),
             HPX_FORWARD(F, op), this_site)
             .get();
