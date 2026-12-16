@@ -632,7 +632,6 @@ void test_equal_binary_edge_cases_sender(
         HPX_TEST(!result);
     }
 
-
     {
         // first range longer than second, matching prefix
         auto snd_result = tt::sync_wait(
