@@ -23,6 +23,7 @@
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/thread.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -118,8 +119,8 @@ void run_case_impl()
     while (!state->busy_started.load())
         std::this_thread::yield();
 
-    // the bound threads come last, when worker 0's normal queue holds
-    // cached_threads_count threads
+    // the bound threads come last, when worker 0's normal queue holds at
+    // least cached_threads_count threads
     stage(state, 0);
 
     // worker 1 runs the tasks (and the threads they put on its queue) once
@@ -134,9 +135,12 @@ void run_case_impl()
 
     if (cached_threads != 0)
     {
-        // without the fix about half of them are on worker 0's queue
+        // A thread moves only while worker 1's queue holds fewer, and that
+        // count includes terminated threads not yet cleaned up, so a small
+        // cache allows more. Without the fix about half of them are here.
         HPX_TEST_LTE(std::int64_t(0), state->pending_on_busy);
-        HPX_TEST_LTE(state->pending_on_busy, cached_threads);
+        HPX_TEST_LTE(state->pending_on_busy,
+            (std::max) (cached_threads, num_tasks / 10));
     }
     else
     {
