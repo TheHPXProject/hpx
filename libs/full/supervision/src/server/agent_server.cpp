@@ -58,8 +58,7 @@ namespace hpx::supervision::server {
         // The delivery finishes when the callback returns or throws, or
         // earlier if the callback unregisters this observer itself.
         auto finish = [this]() { finish_delivery(); };
-        detail::running_callback running(
-            get_base_gid(), detail::observer_kind::lifecycle, finish);
+        detail::running_callback running(get_base_gid(), finish);
 
         return f_ ? f_(notify) : true;
     }
@@ -73,6 +72,19 @@ namespace hpx::supervision::server {
         {
             cv_.notify_all(HPX_MOVE(l));
         }
+    }
+
+    hpx::future<void> drain_unregistered_observer(
+        std::uint64_t const own_delivery, hpx::id_type const& agent)
+    {
+        detail::finish_running_callback(own_delivery);
+
+        // A delivery that was already queued may still reach the agent.
+        // deactivate_and_wait fences such deliveries and waits for the
+        // callbacks that have already begun. Prevent it from being run inline
+        // as it may block.
+        using action_type = agent_component::deactivate_and_wait_action;
+        return hpx::async(hpx::launch::task, action_type(), agent);
     }
 
     void agent_component::deactivate_and_wait()

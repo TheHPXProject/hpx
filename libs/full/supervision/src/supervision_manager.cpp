@@ -10,6 +10,9 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 
+#include <hpx/supervision/server/activity_agent.hpp>
+#include <hpx/supervision/server/agent.hpp>
+#include <hpx/supervision/server/running_callback.hpp>
 #include <hpx/supervision/supervision_api.hpp>
 #include <hpx/supervision/supervision_manager.hpp>
 
@@ -177,7 +180,12 @@ namespace hpx::supervision {
 
         hpx::detail::try_catch_exception_ptr(
             [&]() {
+                std::uint64_t const own_delivery =
+                    server::detail::running_delivery(observer_handle);
                 server_->unregister_observer(observer_handle);
+                server::drain_unregistered_observer(
+                    own_delivery, observer_handle)
+                    .get();
                 if (&ec != &throws)
                     ec = make_success_code();
             },
@@ -231,7 +239,12 @@ namespace hpx::supervision {
 
         hpx::detail::try_catch_exception_ptr(
             [&]() {
+                std::uint64_t const own_delivery =
+                    server::detail::running_delivery(observer_handle);
                 server_->unregister_activity_observer(observer_handle);
+                server::drain_unregistered_activity_observer(
+                    own_delivery, observer_handle)
+                    .get();
                 if (&ec != &throws)
                     ec = make_success_code();
             },

@@ -16,6 +16,7 @@
 #include <hpx/supervision/supervision_api.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #endif
@@ -71,6 +72,14 @@ namespace hpx::supervision::server {
 
     // Create a local activity agent wrapping the given function
     HPX_EXPORT hpx::id_type create_activity_agent(activity_callback f);
+
+    // Called once the manager has accepted unregistering the observer whose
+    // agent is `agent`: finishes the delivery `own_delivery` the
+    // unregistering thread runs (see detail::running_delivery()), and returns
+    // a future that becomes ready once the agent's other callbacks have
+    // returned.
+    HPX_EXPORT hpx::future<void> drain_unregistered_activity_observer(
+        std::uint64_t own_delivery, hpx::id_type const& agent);
 
 }    // namespace hpx::supervision::server
 

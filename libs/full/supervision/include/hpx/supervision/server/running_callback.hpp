@@ -11,15 +11,9 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/threading_base.hpp>
 
-namespace hpx::supervision::server::detail {
+#include <cstdint>
 
-    // The kind of observer an agent serves. Each unregister function rejects
-    // the handles of the other kind.
-    enum class observer_kind : unsigned char
-    {
-        lifecycle,
-        activity
-    };
+namespace hpx::supervision::server::detail {
 
     // Marks the calling HPX thread as running the callback of the agent
     // identified by `agent` for as long as this object lives. Calls `finish`
@@ -30,7 +24,7 @@ namespace hpx::supervision::server::detail {
         // Links itself into the intrusive list of running callbacks. This does
         // not allocate, so a delivery that has already bumped its in-flight
         // count can construct the guard without risking a leak of that count.
-        running_callback(naming::gid_type const& agent, observer_kind kind,
+        running_callback(naming::gid_type const& agent,
             hpx::function_ref<void()> finish) noexcept;
         ~running_callback();
 
@@ -40,22 +34,27 @@ namespace hpx::supervision::server::detail {
         running_callback& operator=(running_callback&&) = delete;
 
     private:
-        friend void finish_running_callback(hpx::id_type const&, observer_kind);
+        friend std::uint64_t running_delivery(hpx::id_type const&);
+        friend void finish_running_callback(std::uint64_t);
 
+        std::uint64_t delivery_;
         threads::thread_id_type thread_;
         naming::gid_type agent_;
-        observer_kind kind_;
         hpx::function_ref<void()> finish_;
         running_callback* next_ = nullptr;
         bool finished_ = false;
     };
 
-    // If the calling HPX thread is running the callback of the agent
-    // `observer_handle` refers to, and that agent is of the given kind,
-    // finishes that delivery now, so that deactivating the agent does not
-    // wait for it. Unregistering an observer calls this first, which lets a
-    // callback unregister its own observer. The kind keeps a call that will
-    // be rejected for passing the other kind's handle from finishing it.
-    HPX_EXPORT void finish_running_callback(
-        hpx::id_type const& observer_handle, observer_kind kind);
+    // Returns the delivery that the calling HPX thread is running for the
+    // agent `observer_handle` refers to, or 0 if it is not running one. Each
+    // delivery gets a number that is never reused.
+    HPX_EXPORT std::uint64_t running_delivery(
+        hpx::id_type const& observer_handle);
+
+    // Finishes the given delivery now, if its callback is still running, so
+    // that deactivating its agent does not wait for it. Unregistering an
+    // observer calls this, once the manager has accepted the request, for the
+    // delivery the unregistering thread runs, which lets a callback unregister
+    // its own observer. May be called from any thread.
+    HPX_EXPORT void finish_running_callback(std::uint64_t delivery);
 }    // namespace hpx::supervision::server::detail

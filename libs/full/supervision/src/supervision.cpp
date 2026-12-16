@@ -437,17 +437,34 @@ namespace hpx::supervision {
             using action_type =
                 server::supervision_manager::unregister_observer_action;
 
-            // a callback unregistering its own observer is not waited for
-            server::detail::finish_running_callback(
-                observer_handle, server::detail::observer_kind::lifecycle);
-            return supervision_dispatch<void, action_type>(
-                locality,
-                [&]() {
-                    get_supervision_manager().unregister_observer(
-                        observer_handle);
-                    return hpx::make_ready_future();
-                },
-                observer_handle);
+            hpx::future<void> unregistered =
+                supervision_dispatch<void, action_type>(
+                    locality,
+                    [&]() {
+                        get_supervision_manager().unregister_observer(
+                            observer_handle);
+                        return hpx::make_ready_future();
+                    },
+                    observer_handle);
+
+            // the local manager has drained the observer already
+            if (locality.get_gid() == agas::get_locality())
+            {
+                return unregistered;
+            }
+
+            // A remote manager only removes the observer. Drain it once that
+            // has succeeded: a rejected request finishes no delivery. The
+            // delivery this thread runs for the observer, if any, is not
+            // waited for.
+            std::uint64_t const own_delivery =
+                server::detail::running_delivery(observer_handle);
+            return hpx::future<void>(unregistered.then(hpx::launch::sync,
+                [own_delivery, observer_handle](hpx::future<void>&& f) {
+                    f.get();
+                    return server::drain_unregistered_observer(
+                        own_delivery, observer_handle);
+                }));
         }
     }    // namespace
 
@@ -509,9 +526,6 @@ namespace hpx::supervision {
             return;
         }
 
-        // a callback unregistering its own observer is not waited for
-        server::detail::finish_running_callback(
-            observer_handle, server::detail::observer_kind::lifecycle);
         get_supervision_manager().unregister_observer(observer_handle, ec);
     }
 
@@ -806,17 +820,34 @@ namespace hpx::supervision {
             using action_type = server::supervision_manager::
                 unregister_activity_observer_action;
 
-            // a callback unregistering its own observer is not waited for
-            server::detail::finish_running_callback(
-                observer_handle, server::detail::observer_kind::activity);
-            return supervision_dispatch<void, action_type>(
-                locality,
-                [&]() {
-                    get_supervision_manager().unregister_activity_observer(
-                        observer_handle);
-                    return hpx::make_ready_future();
-                },
-                observer_handle);
+            hpx::future<void> unregistered =
+                supervision_dispatch<void, action_type>(
+                    locality,
+                    [&]() {
+                        get_supervision_manager().unregister_activity_observer(
+                            observer_handle);
+                        return hpx::make_ready_future();
+                    },
+                    observer_handle);
+
+            // the local manager has drained the observer already
+            if (locality.get_gid() == agas::get_locality())
+            {
+                return unregistered;
+            }
+
+            // A remote manager only removes the observer. Drain it once that
+            // has succeeded: a rejected request finishes no delivery. The
+            // delivery this thread runs for the observer, if any, is not
+            // waited for.
+            std::uint64_t const own_delivery =
+                server::detail::running_delivery(observer_handle);
+            return hpx::future<void>(unregistered.then(hpx::launch::sync,
+                [own_delivery, observer_handle](hpx::future<void>&& f) {
+                    f.get();
+                    return server::drain_unregistered_activity_observer(
+                        own_delivery, observer_handle);
+                }));
         }
     }    // namespace
 
@@ -878,9 +909,6 @@ namespace hpx::supervision {
             return;
         }
 
-        // a callback unregistering its own observer is not waited for
-        server::detail::finish_running_callback(
-            observer_handle, server::detail::observer_kind::activity);
         get_supervision_manager().unregister_activity_observer(
             observer_handle, ec);
     }
