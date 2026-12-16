@@ -571,10 +571,16 @@ namespace hpx::parallel {
                     return !tok.was_cancelled();
                 };
 
+                // Scheduler policies cannot return early above, so do not
+                // partition (and thus read) any elements when the ranges have
+                // different lengths; the reduction below returns false.
+                auto const partition_count =
+                    different_lengths ? difference_type1(0) : count1;
+
                 return util::partitioner<policy_type, bool,
                     intermediate_result_t>::call(HPX_FORWARD(decltype(policy),
                                                      policy),
-                    zip_iterator(first1, first2), count1, HPX_MOVE(f1),
+                    zip_iterator(first1, first2), partition_count, HPX_MOVE(f1),
                     [different_lengths](auto&& results) -> bool {
                         if constexpr (has_scheduler_executor)
                         {
