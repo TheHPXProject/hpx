@@ -118,6 +118,12 @@ Breaking changes
   standard library has ``<simd>``; such builds had no data-parallel support
   before unless a backend was chosen. Set ``HPX_WITH_DATAPAR_BACKEND=NONE``
   to keep that.
+- The data-parallel algorithms have a backend for the RISC-V vector extension
+  (``HPX_WITH_DATAPAR_BACKEND=RVV``, ``HPX_HAVE_DATAPAR_RVV``) using the
+  library `rvv <https://github.com/TheHPXProject/rvv>`_, which can be fetched
+  with ``HPX_WITH_FETCH_RVV=ON``. The vector length is fixed at compile time,
+  for instance with ``HPX_WITH_DATAPAR_ARCH=RVV512``. It isn't chosen by
+  default.
 - Without C++26 ``std::simd``, ``EVE`` is the default backend of the
   data-parallel algorithms where EVE is found (``Eve_ROOT`` as a CMake or
   environment variable, or the prefix paths) or fetched

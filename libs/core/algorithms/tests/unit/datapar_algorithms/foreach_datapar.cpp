@@ -72,7 +72,7 @@ void for_each_test()
     static_assert(
         vector_pack_alignment_v<fixed_size_simd<int, 4>> == 4 * sizeof(int));
 #endif
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_RVV)
     static_assert(
         vector_pack_alignment_v<fixed_size_simd<int, 3>> == 4 * sizeof(int));
     static_assert(

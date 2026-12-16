@@ -151,6 +151,15 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
   endif()
 endif()
 
+if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
+  if(HPX_WITH_FETCH_RVV)
+    include("${CMAKE_CURRENT_LIST_DIR}/HPXRVVTarget.cmake")
+  else()
+    set(Rvv_ROOT "@Rvv_ROOT@")
+    include(HPX_SetupRVV)
+  endif()
+endif()
+
 if(HPX_WITH_FETCH_BOOST)
   # Boost has been installed alongside HPX, let HPX_SetupBoost find it
   if(NOT "@HPX_CONFIG_IS_INSTALL@")

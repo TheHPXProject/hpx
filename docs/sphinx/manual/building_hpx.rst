@@ -223,7 +223,7 @@ used CMake options.
    with ``EMULATE``, see below).
    Possible values are ``STD_SIMD`` (the C++26 ``std::simd`` of ``<simd>``, so far only in
    libstdc++ 16 and later, on x86), ``STD_EXPERIMENTAL_SIMD`` (``<experimental/simd>`` from
-   libstdc++), ``EVE``, ``SVE``, ``EMULATE`` and ``NONE`` (no data-parallel support). The default
+   libstdc++), ``EVE``, ``SVE``, ``RVV``, ``EMULATE`` and ``NONE`` (no data-parallel support). The default
    is ``STD_SIMD`` if :option:`HPX_WITH_CXX_STANDARD` is 26 or later and the standard library has
    ``<simd>``. Otherwise it is ``EVE`` if neither a backend nor ``HPX_WITH_DATAPAR=OFF`` was given,
    EVE is found (``Eve_ROOT`` as a CMake or environment variable, or the prefix paths) or fetched
@@ -231,6 +231,14 @@ used CMake options.
    compiler targets and, unless cross-compiling, the configuring machine has it. Where EVE isn't
    found or doesn't support the target, the default is ``NONE``, and the configuration says why;
    it doesn't when ``HPX_WITH_DATAPAR_BACKEND`` is set (``NONE`` included).
+
+   ``RVV`` uses the library `rvv <https://github.com/TheHPXProject/rvv>`_, an implementation of
+   ``std::experimental::simd`` for the RISC-V vector extension (RVV 1.0). It is fetched with
+   ``HPX_WITH_FETCH_RVV=ON`` (``HPX_WITH_RVV_TAG`` selects the tag or branch), otherwise
+   ``Rvv_ROOT`` has to point to an installed one. It needs GCC 14 or later (or another compiler that supports
+   ``-mrvv-vector-bits=zvl``) and a vector length fixed at compile time, see
+   :option:`HPX_WITH_DATAPAR_ARCH`. Use it instead of ``STD_EXPERIMENTAL_SIMD`` on RISC-V, where
+   the native packs of libstdc++ have a single lane.
 
    ``EMULATE`` uses |hpx|'s own emulation of ``std::experimental::simd`` and is meant for platforms
    without a vectorization library, for instance MSVC, mainly to build and test the data-parallel
@@ -241,7 +249,7 @@ used CMake options.
 
    Select the instruction set |hpx| and the code using it are compiled for, and with it the width
    of the native vector packs (``simd`` and ``par_simd``) of the data-parallel backends ``EVE``,
-   ``STD_EXPERIMENTAL_SIMD`` and ``SVE``. It isn't offered with ``EMULATE``, whose native packs
+   ``STD_EXPERIMENTAL_SIMD``, ``SVE`` and ``RVV``. It isn't offered with ``EMULATE``, whose native packs
    are always 32 bytes wide, nor without a backend (``NONE``); a value given there is ignored.
    Empty (the default) leaves the compiler's default. The values depend on the target:
 
@@ -253,12 +261,19 @@ used CMake options.
      vector length of SVE is chosen by the hardware, but the data-parallel backends need it at
      compile time, so the ``SVE`` values name it in bits (``-msve-vector-bits``); binaries compiled
      for one length don't run correctly on a machine with another.
+   * RISC-V (64 bit): ``RVV128``, ``RVV256``, ``RVV512``, ``RVV1024`` and ``AUTO``. They compile
+     for ``rv64gcv`` with the named vector length in bits (``-mrvv-vector-bits=zvl``); binaries
+     compiled for one length don't run correctly on a machine with another. To use more extensions
+     of a CPU, leave the option empty and set the flags, for instance
+     ``CMAKE_CXX_FLAGS="-mcpu=sifive-x280 -mrvv-vector-bits=zvl"``; code using |hpx| then needs the
+     same flags.
    * Every target, GCC and Clang only: ``native`` (``-march=native``).
 
    ``AUTO`` runs a test program while configuring and picks the widest of the values for the
    target that the CPU and the operating system of the configuring machine support (on AArch64,
-   SVE with the vector length of the machine on Linux, ``NEON`` otherwise); the binaries then need
-   a machine with at least that instruction set (with SVE: the same vector length). It can't be
+   SVE with the vector length of the machine on Linux, ``NEON`` otherwise; on RISC-V, the vector
+   length of the machine); the binaries then need
+   a machine with at least that instruction set (with SVE and RVV: the same vector length). It can't be
    used when cross-compiling or with ``HPX_WITH_BUILD_BINARY_PACKAGE``. Unlike ``native``, it sets
    only the vector instruction set, not the tuning for the CPU.
 

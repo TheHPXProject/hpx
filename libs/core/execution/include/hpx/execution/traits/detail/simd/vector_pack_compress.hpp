@@ -78,8 +78,8 @@ namespace hpx::parallel::traits {
         }
     }    // namespace detail
 
-    // SVE compresses the pack (see above), the other backends have no pack
-    // operation for this; they store the lanes one at a time.
+    // SVE and RVV compress the pack (see above), the other backends have no
+    // pack operation for this; they store the lanes one at a time.
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Mask, typename T>
         requires(is_vector_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE T* vector_pack_compress_store(
@@ -98,6 +98,13 @@ namespace hpx::parallel::traits {
                     buffer.data(), hpx::datapar::experimental::element_aligned);
             return std::copy_n(
                 buffer.data(), static_cast<std::size_t>(mask.popcount()), dest);
+        }
+        else
+#elif defined(HPX_HAVE_DATAPAR_RVV)
+        if constexpr (std::is_same_v<T, typename Vector::value_type>)
+        {
+            // (only the selected lanes are stored)
+            return dest + compress_store(value, mask, dest);
         }
         else
 #endif
@@ -128,6 +135,12 @@ namespace hpx::parallel::traits {
             detail::sve_compress(value, mask)
                 .copy_to(dest, hpx::datapar::experimental::element_aligned);
             return dest + mask.popcount();
+        }
+        else
+#elif defined(HPX_HAVE_DATAPAR_RVV)
+        if constexpr (std::is_same_v<T, typename Vector::value_type>)
+        {
+            return vector_pack_compress_store(value, mask, dest);
         }
         else
 #endif

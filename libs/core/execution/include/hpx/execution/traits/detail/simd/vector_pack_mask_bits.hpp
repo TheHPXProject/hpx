@@ -21,10 +21,12 @@ namespace hpx::parallel::traits {
 
         // Whether Mask is a simd_mask of the backend: the emulated one
         // (HPX_HAVE_DATAPAR_EMULATION), the one of the SVE library
-        // (HPX_HAVE_DATAPAR_SVE) or the one of std::experimental::simd.
+        // (HPX_HAVE_DATAPAR_SVE), the one for RVV (HPX_HAVE_DATAPAR_RVV) or
+        // the one of std::experimental::simd.
         template <typename Mask>
         inline constexpr bool is_simd_mask_v =
-#if defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_SVE)
+#if defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_SVE) ||    \
+    defined(HPX_HAVE_DATAPAR_RVV)
             datapar::experimental::is_simd_mask_v<Mask>;
 #else
             std::experimental::is_simd_mask_v<Mask>;
@@ -36,7 +38,7 @@ namespace hpx::parallel::traits {
         {
 #if defined(HPX_HAVE_DATAPAR_SVE)
             msk.set(static_cast<int>(i), value);
-#elif defined(HPX_HAVE_DATAPAR_EMULATION)
+#elif defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_RVV)
             msk.set(i, value);
 #else
             msk[i] = value;
@@ -56,9 +58,9 @@ namespace hpx::parallel::traits {
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////
-    // The SVE library converts with to_ullong and from_ullong (from the
-    // predicates, in newer versions); the other simd_masks have no bitset
-    // form: lane by lane.
+    // The SVE and RVV libraries convert with to_ullong and from_ullong (from the
+    // predicates, in newer versions of the SVE library); the other simd_masks
+    // have no bitset form: lane by lane.
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE std::uint64_t vector_pack_mask_to_bits(
         datapar::experimental::simd_mask<T, Abi> const& msk) noexcept
