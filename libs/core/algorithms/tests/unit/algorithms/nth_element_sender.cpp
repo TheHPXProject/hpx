@@ -9,9 +9,11 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <iostream>
 #include <iterator>
+#include <numeric>
 #include <random>
 #include <string>
 #include <vector>
@@ -78,6 +80,119 @@ void nth_element_sender_test()
     test_nth_element_sender(hpx::launch::async, par_unseq(task), IteratorTag());
 }
 
+////////////////////////////////////////////////////////////////////////////
+// Small ranges, where the partitioning narrows down to a range of one
+// element. With a parallel policy on a scheduler executor this runs the loop
+// inside ex::then. The range is followed by a guard element with the same key
+// as the largest element of the range: nth_element must neither compare it
+// nor move it (an element with an equal key is the one that would be swapped
+// in).
+struct keyed_value
+{
+    int key;
+    int id;
+};
+
+constexpr int guard_id = -1;
+
+template <typename LnPolicy, typename ExPolicy, typename IteratorTag>
+void test_nth_element_sender_small_range(LnPolicy ln_policy,
+    ExPolicy&& ex_policy, IteratorTag, char const* name,
+    std::vector<int> const& keys, std::size_t const nth_index)
+{
+    static_assert(hpx::is_async_execution_policy_v<ExPolicy>,
+        "hpx::is_async_execution_policy_v<ExPolicy>");
+
+    using base_iterator = std::vector<keyed_value>::iterator;
+    using iterator = test::test_iterator<base_iterator, IteratorTag>;
+
+    namespace ex = hpx::execution::experimental;
+    namespace tt = hpx::this_thread::experimental;
+    using scheduler_t = ex::thread_pool_policy_scheduler<LnPolicy>;
+
+    std::vector<keyed_value> buf;
+    for (std::size_t i = 0; i != keys.size(); ++i)
+    {
+        buf.push_back({keys[i], static_cast<int>(i)});
+    }
+    int const guard_key = *std::max_element(keys.begin(), keys.end());
+    buf.push_back({guard_key, guard_id});
+
+    std::atomic<int> guard_compared(0);
+    auto comp = [&](keyed_value const& a, keyed_value const& b) {
+        if (a.id == guard_id || b.id == guard_id)
+        {
+            ++guard_compared;
+        }
+        return a.key < b.key;
+    };
+
+    auto const first = buf.begin();
+    auto const last = buf.begin() + static_cast<std::ptrdiff_t>(keys.size());
+    auto const nth = first + static_cast<std::ptrdiff_t>(nth_index);
+
+    auto exec = ex::explicit_scheduler_executor(scheduler_t(ln_policy));
+
+    tt::sync_wait(
+        ex::just(iterator(first), iterator(nth), iterator(last), comp) |
+        hpx::nth_element(ex_policy.on(exec)));
+
+    // the guard is neither compared, nor moved into the range
+    HPX_TEST_EQ_MSG(guard_compared.load(), 0, name);
+    HPX_TEST_EQ_MSG(last->id, guard_id, name);
+    HPX_TEST_EQ_MSG(last->key, guard_key, name);
+    for (auto it = first; it != last; ++it)
+    {
+        HPX_TEST_NEQ_MSG(it->id, guard_id, name);
+    }
+
+    // the nth element is the one std::nth_element finds, and the range is
+    // partitioned around it
+    std::vector<int> expected(keys);
+    std::nth_element(expected.begin(),
+        expected.begin() + static_cast<std::ptrdiff_t>(nth_index),
+        expected.end());
+    HPX_TEST_EQ_MSG(nth->key, expected[nth_index], name);
+    for (auto it = first; it != nth; ++it)
+    {
+        HPX_TEST_LTE_MSG(it->key, nth->key, name);
+    }
+    for (auto it = nth + 1; it != last; ++it)
+    {
+        HPX_TEST_LTE_MSG(nth->key, it->key, name);
+    }
+}
+
+template <typename LnPolicy, typename ExPolicy, typename IteratorTag>
+void test_nth_element_sender_small_ranges(
+    LnPolicy ln_policy, ExPolicy&& ex_policy, IteratorTag)
+{
+    std::vector<int> ascending(100);
+    std::iota(ascending.begin(), ascending.end(), 0);
+
+    test_nth_element_sender_small_range(
+        ln_policy, ex_policy, IteratorTag(), "one element", {42}, 0);
+    test_nth_element_sender_small_range(ln_policy, ex_policy, IteratorTag(),
+        "sorted three elements, nth = last - 1", {1, 2, 3}, 2);
+    test_nth_element_sender_small_range(ln_policy, ex_policy, IteratorTag(),
+        "sorted range, nth = last - 1", ascending, ascending.size() - 1);
+}
+
+template <typename IteratorTag>
+void nth_element_sender_small_range_test()
+{
+    using namespace hpx::execution;
+    test_nth_element_sender_small_ranges(
+        hpx::launch::sync, seq(task), IteratorTag());
+    test_nth_element_sender_small_ranges(
+        hpx::launch::sync, unseq(task), IteratorTag());
+
+    test_nth_element_sender_small_ranges(
+        hpx::launch::async, par(task), IteratorTag());
+    test_nth_element_sender_small_ranges(
+        hpx::launch::async, par_unseq(task), IteratorTag());
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -89,6 +204,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     gen.seed(seed);
 
     nth_element_sender_test<std::random_access_iterator_tag>();
+    nth_element_sender_small_range_test<std::random_access_iterator_tag>();
 
     return hpx::local::finalize();
 }
