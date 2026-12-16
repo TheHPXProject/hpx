@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/executors/detail/index_queue_dependent_state.hpp>
 #include <hpx/executors/suspending_fork_join_executor.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
@@ -1775,10 +1776,13 @@ namespace hpx::execution::experimental::detail {
     void run_region_independent(parallel_executor const& exec,
         region_body const body, std::size_t const size)
     {
-        hpx::parallel::execution::bulk_sync_execute(
+        // the tasks use the body, which the calling thread owns
+        hpx::future<void> f = hpx::parallel::execution::bulk_async_execute(
             hpx::execution::to_hierarchical_spawning(exec),
             [body](std::size_t const i) { body(i, i + 1); },
             hpx::util::counting_shape(size));
+        hpx::parallel::execution::detail::wait_for_workers(f);
+        f.get();
     }
 
     void run_region_on_cores(parallel_executor const& exec,

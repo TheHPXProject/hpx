@@ -815,6 +815,37 @@ namespace hpx::parallel::execution::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // Wait for an operation (a future or its shared state) whose workers use
+    // objects on the stack of the calling thread: this doesn't return, or
+    // throw, before the operation is done. If the calling thread is
+    // interrupted meanwhile, it waits again and rethrows that at the end. The
+    // exceptions of the operation itself aren't reported.
+    template <typename Operation>
+    void wait_for_workers(Operation& operation)
+    {
+        std::exception_ptr interrupted;
+        while (!operation.is_ready())
+        {
+            try
+            {
+                operation.wait();
+            }
+            catch (...)
+            {
+                if (!interrupted)
+                {
+                    interrupted = std::current_exception();
+                }
+            }
+        }
+
+        if (interrupted)
+        {
+            std::rethrow_exception(HPX_MOVE(interrupted));
+        }
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
     // An operation that runs on one worker thread runs on the calling thread
     // (see index_queue_spawning_base::spawn), so a synchronous one doesn't
     // need a shared state: it runs in a loop. An exception stops the loop and
@@ -910,7 +941,7 @@ namespace hpx::parallel::execution::detail {
             num_threads, HPX_MOVE(policy), erased_shape_jobs(body),
             hpx::util::unused, mask);
 
-        // waits and rethrows, if needed
+        wait_for_workers(*p);
         p->get_result_void();
 
         if constexpr (!std::is_void_v<result_type>)
@@ -1004,7 +1035,7 @@ namespace hpx::parallel::execution::detail {
             num_threads, HPX_MOVE(policy), graph_jobs<Graph>(graph),
             HPX_FORWARD(F, f), mask, HPX_FORWARD(Ts, ts)...);
 
-        // waits and rethrows, if needed
+        wait_for_workers(*p);
         p->get_result_void();
     }
 

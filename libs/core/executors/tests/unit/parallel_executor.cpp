@@ -8,9 +8,11 @@
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/thread.hpp>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <iterator>
@@ -324,6 +326,68 @@ void test_processing_mask()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A thread that is interrupted while it waits for a synchronous operation
+// reports that only after all elements have run: they use objects on its stack.
+void test_bulk_sync_interrupted()
+{
+    if (hpx::get_num_worker_threads() < 3)
+    {
+        return;
+    }
+
+    std::atomic<bool> started(false);
+    std::atomic<bool> release(false);
+    std::atomic<bool> finished(false);
+    std::atomic<bool> returned(false);
+    std::atomic<bool> interrupted(false);
+
+    hpx::thread t([&] {
+        auto const caller = hpx::this_thread::get_id();
+        std::vector<int> shape(64);
+        std::iota(shape.begin(), shape.end(), 0);
+
+        try
+        {
+            hpx::parallel::execution::bulk_sync_execute(
+                hpx::execution::parallel_executor(),
+                [&](int const i) {
+                    // the first element run by another thread blocks
+                    if (hpx::this_thread::get_id() == caller)
+                    {
+                        hpx::util::yield_while([&] { return !started; });
+                    }
+                    else if (!started.exchange(true))
+                    {
+                        hpx::util::yield_while([&] { return !release; });
+                        finished = true;
+                    }
+                    return i;
+                },
+                shape);
+        }
+        catch (hpx::thread_interrupted const&)
+        {
+            interrupted = true;
+        }
+        HPX_TEST(finished);
+        returned = true;
+    });
+
+    hpx::util::yield_while([&] { return !started; });
+
+    // let the thread run the other elements, then interrupt its wait
+    hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
+    t.interrupt();
+    hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
+    HPX_TEST(!returned);
+
+    release = true;
+    t.join();
+    HPX_TEST(interrupted);
+    HPX_TEST(returned);
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
     static_check_executor();
@@ -334,6 +398,7 @@ int hpx_main()
 
     test_bulk_sync();
     test_bulk_sync_inline();
+    test_bulk_sync_interrupted();
     test_bulk_async();
     test_bulk_then();
 
