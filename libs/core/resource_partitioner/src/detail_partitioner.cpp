@@ -529,6 +529,18 @@ namespace hpx::resource::detail {
                 "yet)");
         }
         //! FIXME add allow-empty-pools policy. Wait, does this even make sense??
+
+        // Without over-subscription each PU runs one thread, even if the
+        // affinity settings bind several threads to it (as for --hpx:threads=4
+        // --hpx:cores=3 without hyper-threading). The configuration has to
+        // give the number of threads that will be created.
+        if (!as_bool(mode_ & partitioner_mode::allow_oversubscription) &&
+            detail::init_pool_data::num_threads_overall <
+                util::get_entry_as<std::size_t>(rtcfg_, "hpx.os_threads", 0))
+        {
+            rtcfg_.add_entry("hpx.os_threads",
+                std::to_string(detail::init_pool_data::num_threads_overall));
+        }
     }
 
     // This function is called in hpx_init, before the instantiation of the
