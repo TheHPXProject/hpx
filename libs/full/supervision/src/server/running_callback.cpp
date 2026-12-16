@@ -35,9 +35,10 @@ namespace hpx::supervision::server::detail {
     }    // namespace
 
     running_callback::running_callback(naming::gid_type const& agent,
-        hpx::function_ref<void()> finish) noexcept
+        observer_kind kind, hpx::function_ref<void()> finish) noexcept
       : thread_(threads::get_self_id())
       , agent_(agent)
+      , kind_(kind)
       , finish_(finish)
     {
         std::scoped_lock<hpx::spinlock> l(running_callbacks_mtx());
@@ -67,7 +68,8 @@ namespace hpx::supervision::server::detail {
         }
     }
 
-    void finish_running_callback(hpx::id_type const& observer_handle)
+    void finish_running_callback(
+        hpx::id_type const& observer_handle, observer_kind kind)
     {
         threads::thread_id_type const self = threads::get_self_id();
         naming::gid_type const agent = observer_handle.get_gid();
@@ -78,7 +80,8 @@ namespace hpx::supervision::server::detail {
             for (running_callback* c = running_callbacks_head(); c != nullptr;
                 c = c->next_)
             {
-                if (c->thread_ == self && c->agent_ == agent && !c->finished_)
+                if (c->thread_ == self && c->agent_ == agent &&
+                    c->kind_ == kind && !c->finished_)
                 {
                     found = c;
                     found->finished_ = true;

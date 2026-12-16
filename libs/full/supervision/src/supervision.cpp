@@ -438,7 +438,8 @@ namespace hpx::supervision {
                 server::supervision_manager::unregister_observer_action;
 
             // a callback unregistering its own observer is not waited for
-            server::detail::finish_running_callback(observer_handle);
+            server::detail::finish_running_callback(
+                observer_handle, server::detail::observer_kind::lifecycle);
             return supervision_dispatch<void, action_type>(
                 locality,
                 [&]() {
@@ -509,7 +510,8 @@ namespace hpx::supervision {
         }
 
         // a callback unregistering its own observer is not waited for
-        server::detail::finish_running_callback(observer_handle);
+        server::detail::finish_running_callback(
+            observer_handle, server::detail::observer_kind::lifecycle);
         get_supervision_manager().unregister_observer(observer_handle, ec);
     }
 
@@ -805,7 +807,8 @@ namespace hpx::supervision {
                 unregister_activity_observer_action;
 
             // a callback unregistering its own observer is not waited for
-            server::detail::finish_running_callback(observer_handle);
+            server::detail::finish_running_callback(
+                observer_handle, server::detail::observer_kind::activity);
             return supervision_dispatch<void, action_type>(
                 locality,
                 [&]() {
@@ -876,7 +879,8 @@ namespace hpx::supervision {
         }
 
         // a callback unregistering its own observer is not waited for
-        server::detail::finish_running_callback(observer_handle);
+        server::detail::finish_running_callback(
+            observer_handle, server::detail::observer_kind::activity);
         get_supervision_manager().unregister_activity_observer(
             observer_handle, ec);
     }

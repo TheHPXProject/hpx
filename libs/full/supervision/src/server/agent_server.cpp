@@ -58,7 +58,8 @@ namespace hpx::supervision::server {
         // The delivery finishes when the callback returns or throws, or
         // earlier if the callback unregisters this observer itself.
         auto finish = [this]() { finish_delivery(); };
-        detail::running_callback running(get_base_gid(), finish);
+        detail::running_callback running(
+            get_base_gid(), detail::observer_kind::lifecycle, finish);
 
         return f_ ? f_(notify) : true;
     }
