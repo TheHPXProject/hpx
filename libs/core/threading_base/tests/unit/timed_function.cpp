@@ -18,6 +18,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <utility>
 
 using hpx::chrono::picoseconds;
 using hpx::threads::task_size;
@@ -25,6 +26,42 @@ using hpx::threads::task_size_and_time;
 using hpx::threads::task_size_of_duration;
 using hpx::traits::get_task_size;
 using hpx::traits::get_task_time;
+
+namespace {
+
+    // a function with a run time that moving from it clears
+    struct cleared_by_move
+    {
+        explicit cleared_by_move(picoseconds const t) noexcept
+          : time(t)
+        {
+        }
+        cleared_by_move(cleared_by_move&& other) noexcept
+        {
+            other.time = picoseconds(0);
+        }
+        cleared_by_move(cleared_by_move const&) = delete;
+        cleared_by_move& operator=(cleared_by_move&&) = delete;
+        cleared_by_move& operator=(cleared_by_move const&) = delete;
+        ~cleared_by_move() = default;
+
+        int operator()(int i) const
+        {
+            return i;
+        }
+
+        picoseconds time = picoseconds(0);
+    };
+}    // namespace
+
+template <>
+struct hpx::traits::get_task_time<cleared_by_move>
+{
+    static constexpr picoseconds call(cleared_by_move const& f) noexcept
+    {
+        return f.time;
+    }
+};
 
 namespace {
 
@@ -148,6 +185,13 @@ namespace {
             hpx::threads::detail::with_task_size(
                 g, task_size_and_time{task_size::small_, picoseconds(30000)}),
             task_size::small_, 30000);
+
+        // the values are read before the function is moved, so they may be
+        // those of the function itself
+        cleared_by_move f(picoseconds(750));
+        auto const moved =
+            hpx::threads::detail::with_task_size_of(std::move(f), f);
+        HPX_TEST_EQ(get_task_time<decltype(moved)>::call(moved).count(), 750);
     }
 }    // namespace
 
