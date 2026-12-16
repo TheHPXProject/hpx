@@ -57,16 +57,6 @@ namespace hpx::util {
         {
         }
 
-        void os_thread_data::invalidate()
-        {
-            tid_ = thread_mapper::invalid_tid;
-            cleanup_.reset();
-        }
-
-        bool os_thread_data::is_valid() const
-        {
-            return tid_ != thread_mapper::invalid_tid;
-        }
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////

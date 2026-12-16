@@ -55,9 +55,6 @@ namespace hpx::util {
         protected:
             friend class util::thread_mapper;
 
-            void invalidate();
-            bool is_valid() const;
-
         private:
             // label of this thread
             std::string label_;

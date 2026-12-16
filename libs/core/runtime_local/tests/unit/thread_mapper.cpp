@@ -150,6 +150,13 @@ int hpx_main()
     });
     t.join();
 
+    std::thread later([rt]() {
+        hpx::register_thread(rt, "later_custom");
+        enumerate_threads(1);
+        hpx::unregister_thread(rt);
+    });
+    later.join();
+
     return hpx::local::finalize();
 }
 
