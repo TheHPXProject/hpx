@@ -255,6 +255,48 @@ namespace hpx::parcelset {
         return l.impl_->print(os);
     }
 
+#if defined(HPX_HAVE_NETWORKING)
+    namespace {
+
+        // The bytes of an endpoint are always copied into the archive: those
+        // written by locality::save don't live long enough to be referred to
+        // by a zero-copy chunk.
+        void save_endpoint(
+            serialization::output_archive& ar, std::vector<char> const& data)
+        {
+            ar << static_cast<std::uint64_t>(data.size());
+            ar.save_binary(
+                serialization::detail::array_of_fundamental_type_v<char>,
+                data.data(), data.size());
+        }
+
+        std::vector<char> load_endpoint(serialization::input_archive& ar)
+        {
+            std::uint64_t size = 0;
+            ar >> size;
+
+            std::vector<char> data(static_cast<std::size_t>(size));
+            ar.load_binary(
+                serialization::detail::array_of_fundamental_type_v<char>,
+                data.data(), data.size());
+            return data;
+        }
+
+        // the endpoint is written with the byte order of the archive it is
+        // embedded in
+        std::uint32_t endian_flags(
+            serialization::output_archive const& ar) noexcept
+        {
+            std::uint32_t flags = 0;
+            if (ar.endian_big())
+                flags = flags | serialization::archive_flags::endian_big;
+            if (ar.endian_little())
+                flags = flags | serialization::archive_flags::endian_little;
+            return flags;
+        }
+    }    // namespace
+#endif
+
     ///////////////////////////////////////////////////////////////////////////
     void locality::save(
         [[maybe_unused]] serialization::output_archive& ar, unsigned int) const
@@ -272,16 +314,16 @@ namespace hpx::parcelset {
         if (auto const* inactive =
                 dynamic_cast<inactive_impl const*>(impl_.get()))
         {
-            ar << inactive->data();
+            save_endpoint(ar, inactive->data());
         }
         else
         {
             std::vector<char> data;
             {
-                serialization::output_archive endpoint(data);
+                serialization::output_archive endpoint(data, endian_flags(ar));
                 impl_->save(endpoint);
             }
-            ar << data;
+            save_endpoint(ar, data);
         }
         ar << capabilities_;
 #else
@@ -301,8 +343,7 @@ namespace hpx::parcelset {
             return;
         }
 
-        std::vector<char> data;
-        ar >> data;
+        std::vector<char> data = load_endpoint(ar);
 
         impl_ = HPX_MOVE(create_locality(t).impl_);
         if (impl_)

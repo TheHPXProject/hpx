@@ -91,6 +91,41 @@ endpoints_type load(std::vector<char> const& buffer)
     return endpoints;
 }
 
+// The bytes of an endpoint may be freed before the archive is sent: they must
+// not be referred to by a zero-copy chunk, however small the threshold is.
+void test_no_zero_copy_chunks(endpoints_type const& endpoints)
+{
+    std::vector<char> buffer;
+    std::vector<hpx::serialization::serialization_chunk> chunks;
+    {
+        hpx::serialization::output_archive ar(buffer, 0U, &chunks, nullptr, 1);
+        ar << endpoints;
+        ar.flush();
+    }
+
+    for (auto const& chunk : chunks)
+    {
+        HPX_TEST(
+            chunk.type_ == hpx::serialization::chunk_type::chunk_type_index);
+    }
+}
+
+// The endpoint is written with the byte order of the archive that holds it.
+void test_byte_order(endpoints_type const& endpoints)
+{
+    bool const big = hpx::endian::native == hpx::endian::big;
+
+    std::vector<char> buffer;
+    {
+        hpx::serialization::output_archive ar(buffer,
+            big ? hpx::serialization::archive_flags::endian_big :
+                  hpx::serialization::archive_flags::endian_little);
+        ar << endpoints;
+        ar.flush();
+    }
+    HPX_TEST_EQ(load(buffer).size(), endpoints.size());
+}
+
 endpoints_type make_endpoints(std::uint32_t const rank)
 {
     hpx::parcelset::locality loc(test_address("some name", rank));
@@ -129,6 +164,12 @@ int main()
     HPX_TEST(save(copy) == sent);
     endpoints_type const moved = std::move(copy);
     HPX_TEST(save(moved) == sent);
+
+    test_no_zero_copy_chunks(make_endpoints(1));
+    test_no_zero_copy_chunks(received);
+
+    test_byte_order(make_endpoints(1));
+    test_byte_order(received);
 
     // comparisons
     auto const& first = received.at("no_such_parcelport");
