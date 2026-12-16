@@ -12,7 +12,7 @@
 #include <hpx/modules/gasnet_base.hpp>
 #include <hpx/modules/parcelport_mailbox.hpp>
 #include <hpx/parcelport_gasnet/locality.hpp>
-#include <hpx/parcelport_gasnet/mailbox_array.hpp>
+#include <hpx/parcelport_gasnet/mailbox_transport.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>

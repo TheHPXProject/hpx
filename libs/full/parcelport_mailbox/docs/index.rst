@@ -22,23 +22,36 @@ into its ring on the receiving locality and then updates the counter of the
 pages it has ``produced``. The receiver updates the counter of the pages it has
 ``consumed`` on the sending locality, which may then reuse them.
 
-The module provides the connections, which send and receive one message each
+The rings and the counters are in ``mailbox_array<Transport>``. The transport is
+what differs between the communication libraries, it has
+
+* ``name``, for messages, and ``report_stalls``: report a locality that doesn't
+  return pages for a long time,
+* ``allocate(layout)``: the zeroed memory for the mailbox, freed by the
+  destructor, and ``scratch_bytes(num_pes)``: additional space the parcelport
+  needs at its beginning,
+* ``batch``: sends up to ``max_pages`` pages (``put_page``), then the new value
+  of the counter, which must not arrive before the pages (``publish``),
+* ``send_ready(dst)``: false while the pages of the last batch are still needed,
+* ``put_credit(src, counter, value)``: sends the number of consumed pages,
+  ``credit_ready(src)`` is false while that is in flight,
+* ``credit_batch(slots)``: the number of consumed pages that are reported
+  together,
+* ``progress()`` is called before a scan of several localities,
+  ``progress_probe(pe)`` before looking at each of them, and ``progress_to(pe)``
+  before looking for news of one locality,
+* ``describe(pe, buffer, size)``: its state, for the report written if the
+  shutdown gives up waiting.
+
+The transport gets the addresses in the memory of its own locality and writes to
+the same place in the memory of the other one.
+
+The module also provides the connections, which send and receive one message each
 (``sender_connection``, ``receiver_connection``), and the queues that run them,
 one at a time for each pair of localities (``sender``, ``receiver``). They are
 templates on a policy a parcelport has to supply:
 
-* ``mailbox_type``: the rings and counters, with
-
-  * ``num_pes()``, ``my_pe()``, ``mtu()``, ``checksum_enabled()``,
-    ``next_message_id()``,
-  * for sending ``send_credits(dst)`` (how many pages can be sent now),
-    ``tx_page_at(dst, k)`` (where to prepare them), ``page_batch`` (sends them),
-    and ``send_ready(dst)`` (false while the last batch is in flight),
-  * for receiving ``try_detect_pe_notification(arena, arenas)`` (a locality that
-    has sent something), ``page_ready(src)``, ``peek_page(src)`` (the next page
-    or ``nullptr``), ``release_page(src)`` and ``flush_credits(src)`` (return
-    it), and ``credit_ready(src)`` (false while that is in flight),
-
+* ``mailbox_type``: the ``mailbox_array`` with the transport of the parcelport,
 * ``locality_type``: the locality of the parcelport,
 * ``name``: its name, for messages and settings,
 * ``verbose_variable``: the environment variable that has messages reported that

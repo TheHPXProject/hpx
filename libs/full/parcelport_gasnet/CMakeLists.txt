@@ -17,7 +17,8 @@ include(HPX_SetupGasnet)
 hpx_setup_gasnet()
 
 set(parcelport_gasnet_headers
-    hpx/parcelport_gasnet/locality.hpp hpx/parcelport_gasnet/mailbox_array.hpp
+    hpx/parcelport_gasnet/locality.hpp
+    hpx/parcelport_gasnet/mailbox_transport.hpp
     hpx/parcelport_gasnet/mailbox_policy.hpp
 )
 

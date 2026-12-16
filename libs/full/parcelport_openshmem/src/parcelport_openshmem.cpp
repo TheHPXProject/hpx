@@ -22,8 +22,8 @@
 #include <hpx/modules/util.hpp>
 #include <hpx/openshmem_base/openshmem_environment.hpp>
 #include <hpx/parcelport_openshmem/locality.hpp>
-#include <hpx/parcelport_openshmem/mailbox_array.hpp>
 #include <hpx/parcelport_openshmem/mailbox_policy.hpp>
+#include <hpx/parcelport_openshmem/mailbox_transport.hpp>
 #include <hpx/parcelset/parcelport_impl.hpp>
 #include <hpx/plugin_factories/parcelport_factory.hpp>
 
@@ -139,14 +139,14 @@ namespace hpx::parcelset {
                     // Very small pages hold hardly more than their header and
                     // limit the size of a message (max_message_chunks pages);
                     // the credit counters after the pages need the alignment.
-                    if (configured < mailbox_array::min_mtu ||
+                    if (configured < mailbox_transport::min_mtu ||
                         configured % 64 != 0)
                     {
                         HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                             "hpx::parcelset::policies::openshmem::parcelport",
                             "hpx.parcel.openshmem.mtu must be 0 or a multiple "
                             "of 64 that is at least {} (is {})",
-                            mailbox_array::min_mtu, configured);
+                            mailbox_transport::min_mtu, configured);
                     }
                     return configured;
                 }
@@ -174,7 +174,7 @@ namespace hpx::parcelset {
             {
                 std::size_t const slots =
                     get_size_setting(ini, "hpx.parcel.openshmem.slots",
-                        mailbox_array::default_slots_per_dst);
+                        mailbox_transport::default_slots_per_dst);
                 if (slots == 0)
                 {
                     return 1;
@@ -201,7 +201,7 @@ namespace hpx::parcelset {
             {
                 return hpx::util::get_entry_as<std::size_t>(ini,
                     "hpx.parcel.openshmem.symmetric_memory_size",
-                    mailbox_array::default_symmetric_memory_size);
+                    mailbox_transport::default_symmetric_memory_size);
             }
 
             // Bound (seconds) for the empty wait in do_stop(). Shutdown must
@@ -232,13 +232,13 @@ namespace hpx::parcelset {
             // every pass.  Each probe issues a delivery-push (a remote
             // shmem_uint32_atomic_fetch) before reading the source's produced
             // counter, so this chiefly bounds the per-pass remote round-trip
-            // cost at large n (see mailbox_array::default_probe_window).
+            // cost at large n (see mailbox::default_probe_window).
             static std::size_t scan_window(
                 util::runtime_configuration const& ini)
             {
                 return hpx::util::get_entry_as<std::size_t>(ini,
                     "hpx.parcel.openshmem.scan_window",
-                    mailbox_array::default_probe_window);
+                    mailbox::default_probe_window);
             }
 
             // Whether to compare the settings below across all PEs at startup.
@@ -281,7 +281,7 @@ namespace hpx::parcelset {
                 {
                     settings.slots = slots(ini);
                     settings.mtu = mtu(ini, num_pes, settings.slots);
-                    mailbox_array::check_geometry(num_pes, settings.slots,
+                    mailbox_transport::check_geometry(num_pes, settings.slots,
                         settings.mtu, symmetric_memory_size(ini));
                 }
                 catch (...)
@@ -371,8 +371,8 @@ namespace hpx::parcelset {
                     return mailbox_array();
                 }
                 return mailbox_array(num_pes, my_pe, settings.mtu,
-                    settings.slots, symmetric_memory_size(ini), checksum(ini),
-                    scan_window(ini));
+                    settings.slots, checksum(ini), scan_window(ini),
+                    symmetric_memory_size(ini));
             }
 
         public:
@@ -397,10 +397,10 @@ namespace hpx::parcelset {
                     false, std::memory_order_release);
 
                 here_ = here(my_pe_);
-                mailboxes_.set_progress_interval(
+                mailboxes_.transport().set_progress_interval(
                     static_cast<std::uint32_t>(hpx::util::get_entry_as<int>(
                         ini, "hpx.parcel.openshmem.progress_interval", 16)));
-                mailboxes_.set_remote_delivery(
+                mailboxes_.transport().set_remote_delivery(
                     hpx::util::get_entry_as<int>(
                         ini, "hpx.parcel.openshmem.remote_delivery", 0) != 0);
                 // 1 (default): the HPX worker threads progress the transport
@@ -897,7 +897,7 @@ struct hpx::traits::plugin_config_data<
                "${HPX_HAVE_PARCELPORT_OPENSHMEM_"
                "SLOTS:" HPX_OPENSHMEM_DEFAULT_SLOTS "}\n"
                // Expected symmetric data segment size (bytes; see
-               // mailbox_array::default_symmetric_memory_size).
+               // mailbox_transport::default_symmetric_memory_size).
                "symmetric_memory_size = 268435456\n"
                // Seconds of zero page activity at shutdown before the empty wait
                // aborts and remaining in-flight transfers are dropped.  An

@@ -31,171 +31,187 @@
 namespace mailbox = hpx::parcelset::policies::mailbox;
 
 ////////////////////////////////////////////////////////////////////////////////
-// The memory of all localities.
+// The memory of all localities. The counters written to another locality arrive
+// there once that locality makes progress, the pages arrive at once.
 struct network
 {
+    static constexpr std::size_t scratch_bytes = 64;
+
     network(std::size_t num_pes, std::size_t slots, std::size_t mtu)
-      : num_pes(num_pes)
-      , slots(slots)
-      , mtu(mtu)
-      , pages(num_pes * num_pes * slots * mtu)
-      , produced(num_pes * num_pes)
-      , consumed(num_pes * num_pes)
+      : layout{num_pes, 0, slots, mtu, scratch_bytes}
+      , memory(num_pes, std::vector<unsigned char>(layout.bytes()))
+      , inbound(num_pes)
     {
     }
 
+    // the same place in the memory of another locality
+    template <typename T>
+    T* remote(std::size_t from, std::size_t to, T* p)
+    {
+        auto* const q = reinterpret_cast<unsigned char*>(p);
+        HPX_TEST(q >= memory[from].data() + scratch_bytes &&
+            q < memory[from].data() + layout.bytes());
+        return reinterpret_cast<T*>(
+            memory[to].data() + (q - memory[from].data()));
+    }
+
+    void deliver(std::size_t pe)
+    {
+        for (auto const& [counter, value] : inbound[pe])
+            *counter = value;
+        inbound[pe].clear();
+    }
+
+    // page n sent by src, in the memory of dst
     unsigned char* page(std::size_t src, std::size_t dst, std::size_t n)
     {
-        return pages.data() + ((src * num_pes + dst) * slots + n % slots) * mtu;
+        return memory[dst].data() + layout.rx_offset() +
+            (src * layout.slots + n % layout.slots) * layout.mtu;
     }
 
-    std::size_t num_pes;
-    std::size_t slots;
-    std::size_t mtu;
-    std::vector<unsigned char> pages;
-    std::vector<std::uint32_t> produced;    // [src * num_pes + dst]
-    std::vector<std::uint32_t> consumed;
+    // what dst knows about the pages sent by src, and what src knows about
+    // those received by dst
+    std::uint32_t produced(std::size_t src, std::size_t dst)
+    {
+        return counter(dst, layout.produced_offset(), src, dst);
+    }
+    std::uint32_t consumed(std::size_t src, std::size_t dst)
+    {
+        return counter(src, layout.consumed_offset(), src, dst);
+    }
+
+    mailbox::mailbox_layout layout;
+    std::vector<std::vector<unsigned char>> memory;
+    std::vector<std::vector<std::pair<std::uint32_t*, std::uint32_t>>> inbound;
+
+private:
+    std::uint32_t counter(
+        std::size_t pe, std::size_t offset, std::size_t src, std::size_t dst)
+    {
+        deliver(pe);
+        std::uint32_t value = 0;
+        std::memcpy(&value,
+            memory[pe].data() + offset +
+                (src * layout.num_pes + dst) * sizeof(value),
+            sizeof(value));
+        return value;
+    }
 };
 
-// The mailbox of one locality. delay: how many calls it takes until a batch or
-// a returned credit is seen to have completed.
-class test_mailbox
+// Sends through the network above. delay: how many calls it takes until a batch
+// or a returned credit is seen to have completed.
+class test_transport
 {
 public:
-    test_mailbox(network& net, std::size_t my_pe, int delay)
+    static constexpr char const* name = "test";
+    static constexpr bool report_stalls = true;
+
+    static constexpr std::size_t scratch_bytes(std::size_t) noexcept
+    {
+        return network::scratch_bytes;
+    }
+
+    // 0: the credits are returned by flush_credits only
+    inline static std::size_t credits = 0;
+    static std::size_t credit_batch(std::size_t slots) noexcept
+    {
+        return credits == 0 ? slots + 1 : credits;
+    }
+
+    test_transport(network& net, int delay)
       : net_(net)
-      , my_pe_(my_pe)
       , delay_(delay)
-      , tx_(net.num_pes * net.slots * net.mtu)
-      , sending_(net.num_pes)
-      , returning_(net.num_pes)
-      , taken_(net.num_pes)
+      , sending_(net.layout.num_pes)
+      , returning_(net.layout.num_pes)
     {
     }
 
-    std::size_t num_pes() const noexcept
+    unsigned char* allocate(mailbox::mailbox_layout const& layout)
     {
-        return net_.num_pes;
-    }
-    std::size_t my_pe() const noexcept
-    {
-        return my_pe_;
-    }
-    std::size_t mtu() const noexcept
-    {
-        return net_.mtu;
-    }
-    static constexpr bool checksum_enabled() noexcept
-    {
-        return true;
-    }
-    std::uint64_t next_message_id() noexcept
-    {
-        return ++message_id_;
+        HPX_TEST_EQ(layout.bytes(), net_.layout.bytes());
+        my_pe_ = layout.my_pe;
+        return net_.memory[my_pe_].data();
     }
 
-    // sending
+    void progress() const
+    {
+        net_.deliver(my_pe_);
+    }
+    static constexpr void progress_probe(std::size_t) noexcept {}
+    void progress_to(std::size_t) const
+    {
+        net_.deliver(my_pe_);
+    }
+
     bool send_ready(std::size_t dst) noexcept
     {
         return sending_[dst] == 0 || --sending_[dst] == 0;
     }
 
-    std::size_t send_credits(std::size_t dst) noexcept
-    {
-        if (!send_ready(dst))
-            return 0;
-        std::size_t const w = my_pe_ * net_.num_pes + dst;
-        return net_.slots - (net_.produced[w] - net_.consumed[w]);
-    }
-
-    unsigned char* tx_page_at(std::size_t dst, std::size_t k) noexcept
-    {
-        std::size_t const n = net_.produced[my_pe_ * net_.num_pes + dst] + k;
-        return tx_.data() + (dst * net_.slots + n % net_.slots) * net_.mtu;
-    }
-
-    class page_batch
+    class batch
     {
     public:
-        page_batch(test_mailbox& m, std::size_t dst) noexcept
-          : m_(m)
+        static constexpr std::size_t max_pages = 5;
+
+        batch(test_transport& transport, std::size_t dst)
+          : transport_(transport)
           , dst_(dst)
         {
+            HPX_TEST_EQ(transport_.sending_[dst_], 0);
         }
 
-        void put_page(std::size_t k, std::size_t count) noexcept
+        void put_page(std::size_t k, unsigned char* to,
+            unsigned char const* from, std::size_t count)
         {
-            std::size_t const n =
-                m_.net_.produced[m_.my_pe_ * m_.net_.num_pes + dst_] + k;
-            HPX_TEST_LTE(count, m_.net_.mtu);
-            std::memcpy(m_.net_.page(m_.my_pe_, dst_, n),
-                m_.tx_page_at(dst_, k), count);
+            HPX_TEST_EQ(k, num_pages_++);
+            HPX_TEST_LTE(count, transport_.net_.layout.mtu);
+            std::memcpy(transport_.net_.remote(transport_.my_pe_, dst_, to),
+                from, count);
         }
 
-        void publish(std::size_t n) noexcept
+        void publish(std::size_t n, std::uint32_t* counter, std::uint32_t value)
         {
-            m_.net_.produced[m_.my_pe_ * m_.net_.num_pes + dst_] +=
-                static_cast<std::uint32_t>(n);
-            m_.sending_[dst_] = m_.delay_;
+            HPX_TEST_EQ(n, num_pages_);
+            HPX_TEST_LTE(n, max_pages);
+            transport_.put(dst_, counter, value);
+            transport_.sending_[dst_] = transport_.delay_;
         }
 
     private:
-        test_mailbox& m_;
+        test_transport& transport_;
         std::size_t dst_;
+        std::size_t num_pages_ = 0;
     };
 
-    // receiving
     bool credit_ready(std::size_t src) noexcept
     {
         return returning_[src] == 0 || --returning_[src] == 0;
     }
 
-    bool page_ready(std::size_t src) const noexcept
+    void put_credit(
+        std::size_t src, std::uint32_t* counter, std::uint32_t value)
     {
-        return net_.produced[src * net_.num_pes + my_pe_] != taken_[src];
-    }
-
-    int try_detect_pe_notification(std::size_t, std::size_t) noexcept
-    {
-        for (std::size_t i = 0; i != net_.num_pes; ++i)
-        {
-            std::size_t const src = scan_++ % net_.num_pes;
-            if (page_ready(src))
-                return static_cast<int>(src);
-        }
-        return -1;
-    }
-
-    unsigned char const* peek_page(std::size_t src) noexcept
-    {
-        if (!credit_ready(src) || !page_ready(src))
-            return nullptr;
-        return net_.page(src, my_pe_, taken_[src]);
-    }
-
-    // the credit is returned by flush_credits only, or the sender gets stuck
-    void release_page(std::size_t src) noexcept
-    {
-        ++taken_[src];
+        HPX_TEST_EQ(returning_[src], 0);
+        put(src, counter, value);
         returning_[src] = delay_;
     }
 
-    void flush_credits(std::size_t src) noexcept
-    {
-        net_.consumed[src * net_.num_pes + my_pe_] = taken_[src];
-    }
+    static constexpr void describe(std::size_t, char*, std::size_t) noexcept {}
 
 private:
+    void put(std::size_t pe, std::uint32_t* counter, std::uint32_t value)
+    {
+        net_.inbound[pe].emplace_back(net_.remote(my_pe_, pe, counter), value);
+    }
+
     network& net_;
-    std::size_t my_pe_;
+    std::size_t my_pe_ = 0;
     int delay_;
-    std::vector<unsigned char> tx_;
     std::vector<int> sending_;
     std::vector<int> returning_;
-    std::vector<std::uint32_t> taken_;
-    std::uint64_t message_id_ = 0;
-    std::size_t scan_ = 0;
 };
+
+using test_mailbox = mailbox::mailbox_array<test_transport>;
 
 class test_locality
 {
@@ -338,8 +354,8 @@ struct fixture
 
     fixture(std::size_t slots, std::size_t mtu, int delay)
       : net(2, slots, mtu)
-      , mailboxes0(net, 0, delay)
-      , mailboxes1(net, 1, delay)
+      , mailboxes0(2, 0, mtu, slots, true, 0, net, delay)
+      , mailboxes1(2, 1, mtu, slots, true, 0, net, delay)
       , pp{mailboxes1}
       , sender(&mailboxes0)
     {
@@ -387,7 +403,7 @@ struct fixture
         HPX_TEST(!sender.has_pending());
         HPX_TEST(!sender.busy(1));
         HPX_TEST(!mailboxes1.page_ready(0));
-        HPX_TEST_EQ(net.produced[1], net.consumed[1]);
+        HPX_TEST_EQ(net.produced(0, 1), net.consumed(0, 1));
     }
 
     network net;
@@ -416,7 +432,7 @@ void test_sizes(std::size_t slots, int delay)
         f.check_idle();
         pages += num_pages(size, mtu, chunks);
         HPX_TEST_EQ(f.num_sent, ++messages);
-        HPX_TEST_EQ(std::size_t(f.net.produced[1]), pages);
+        HPX_TEST_EQ(std::size_t(f.net.produced(0, 1)), pages);
     };
 
     // the counts take 12 bytes
@@ -521,7 +537,7 @@ void test_too_large()
     f.fill();
     HPX_TEST_EQ(f.num_failed, 1);
     HPX_TEST_EQ(f.num_sent, 0);
-    HPX_TEST_EQ(f.net.produced[1], std::uint32_t(0));
+    HPX_TEST_EQ(f.net.produced(0, 1), std::uint32_t(0));
 
     f.send(make_message(1));
     HPX_TEST(f.receive());
@@ -565,7 +581,8 @@ void test_queues(std::size_t slots, int delay)
     std::vector<std::unique_ptr<receiver_type>> receivers;
     for (std::size_t pe = 0; pe != num_pes; ++pe)
     {
-        mailboxes.push_back(std::make_unique<test_mailbox>(net, pe, delay));
+        mailboxes.push_back(std::make_unique<test_mailbox>(
+            num_pes, pe, mtu, slots, true, 0, net, delay));
         pps.push_back(std::unique_ptr<test_parcelport>(
             new test_parcelport{*mailboxes.back()}));
         senders.push_back(
@@ -615,8 +632,10 @@ void test_queues(std::size_t slots, int delay)
     {
         HPX_TEST_EQ(completed[w].size(), std::size_t(num_messages));
         HPX_TEST(std::is_sorted(completed[w].begin(), completed[w].end()));
-        HPX_TEST_EQ(std::size_t(net.produced[w]), pages);
-        HPX_TEST_EQ(net.consumed[w], net.produced[w]);
+        std::size_t const src = w / num_pes;
+        std::size_t const dst = w % num_pes;
+        HPX_TEST_EQ(std::size_t(net.produced(src, dst)), pages);
+        HPX_TEST_EQ(net.consumed(src, dst), net.produced(src, dst));
     }
 }
 
@@ -625,10 +644,16 @@ void test_all()
 {
     for (int const delay : {0, 1, 3})
     {
-        for (std::size_t const slots : {1, 2, 8})
+        for (std::size_t const slots :
+            {std::size_t(1), std::size_t(2), std::size_t(8)})
         {
-            test_sizes<Policy>(slots, delay);
-            test_queues<Policy>(slots, delay);
+            for (std::size_t const credits :
+                {std::size_t(0), std::size_t(1), (slots + 1) / 2})
+            {
+                test_transport::credits = credits;
+                test_sizes<Policy>(slots, delay);
+                test_queues<Policy>(slots, delay);
+            }
         }
         test_damaged_pages<Policy>(delay);
         test_bad_counts<Policy>(delay);

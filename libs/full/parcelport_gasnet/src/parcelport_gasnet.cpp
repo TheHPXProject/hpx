@@ -22,8 +22,8 @@
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/util.hpp>
 #include <hpx/parcelport_gasnet/locality.hpp>
-#include <hpx/parcelport_gasnet/mailbox_array.hpp>
 #include <hpx/parcelport_gasnet/mailbox_policy.hpp>
+#include <hpx/parcelport_gasnet/mailbox_transport.hpp>
 #include <hpx/parcelset/parcelport_impl.hpp>
 
 #include <hpx/plugin_factories/parcelport_factory.hpp>
@@ -145,13 +145,13 @@ namespace hpx::parcelset {
             // Max source PEs probed per receive-scan pass.  0 = full scan
             // every pass.  Each probe is one local load in the GASNet port,
             // so this chiefly bounds the per-pass loop length at large n (see
-            // mailbox_array::default_probe_window).
+            // mailbox::default_probe_window).
             static std::size_t scan_window(
                 util::runtime_configuration const& ini)
             {
                 return hpx::util::get_entry_as<std::size_t>(ini,
                     "hpx.parcel.gasnet.scan_window",
-                    mailbox_array::default_probe_window);
+                    mailbox::default_probe_window);
             }
 
             // Cross-PE wire-protocol uniformity check.  ENABLED by default: a
@@ -248,13 +248,13 @@ namespace hpx::parcelset {
                     (mailboxes_.checksum_enabled() ? 1u : 0u);
 
                 auto* const words =
-                    reinterpret_cast<std::uint32_t*>(mailboxes_.scratch_beg());
+                    reinterpret_cast<std::uint32_t*>(mailboxes_.scratch());
 
                 // Publish my fingerprint into my own scratch word via GASNet
                 // (self-RMA).  mailbox_array's constructor zeroed the whole
                 // carve, so before this put the word reads as 0 on every peer.
                 void* const my_word =
-                    mailboxes_.remote_ptr(my_pe_, &words[my_pe_]);
+                    mailboxes_.transport().remote_ptr(my_pe_, &words[my_pe_]);
                 util::gasnet_environment::put_uint32(
                     static_cast<int>(my_pe_), my_word, hash);
 
@@ -279,7 +279,7 @@ namespace hpx::parcelset {
                         // (there is no symmetric shared memory, only RMA), so
                         // the cross-PE comparison has to be an actual get.
                         void* const remote_word =
-                            mailboxes_.remote_ptr(pe, &words[pe]);
+                            mailboxes_.transport().remote_ptr(pe, &words[pe]);
                         util::gasnet_environment::get(static_cast<int>(pe),
                             &other_hash, remote_word, sizeof(other_hash));
                     }

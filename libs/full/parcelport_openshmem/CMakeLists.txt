@@ -13,7 +13,7 @@ hpx_setup_openshmem()
 
 set(parcelport_openshmem_headers
     hpx/parcelport_openshmem/locality.hpp
-    hpx/parcelport_openshmem/mailbox_array.hpp
+    hpx/parcelport_openshmem/mailbox_transport.hpp
     hpx/parcelport_openshmem/mailbox_policy.hpp
 )
 

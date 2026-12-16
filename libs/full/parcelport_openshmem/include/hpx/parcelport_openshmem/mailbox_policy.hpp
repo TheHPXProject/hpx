@@ -11,7 +11,7 @@
 #if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_OPENSHMEM)
 #include <hpx/modules/parcelport_mailbox.hpp>
 #include <hpx/parcelport_openshmem/locality.hpp>
-#include <hpx/parcelport_openshmem/mailbox_array.hpp>
+#include <hpx/parcelport_openshmem/mailbox_transport.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>

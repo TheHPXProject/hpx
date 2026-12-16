@@ -9,6 +9,7 @@ if(NOT HPX_WITH_NETWORKING)
 endif()
 
 set(parcelport_mailbox_headers
+    hpx/parcelport_mailbox/mailbox_array.hpp
     hpx/parcelport_mailbox/message_page.hpp
     hpx/parcelport_mailbox/receiver.hpp
     hpx/parcelport_mailbox/receiver_connection.hpp
