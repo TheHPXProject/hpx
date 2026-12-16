@@ -101,6 +101,13 @@ namespace hpx::parcelset {
                 {
                     return mailbox_array();
                 }
+
+                // gasnet_environment::init() has checked the settings before
+                // those given for a single locality (--hpx:N:ini) were applied.
+                // Check them again, all localities have to give up together:
+                // the others would wait in do_run() for one that fails here.
+                util::gasnet_environment::check_settings(ini);
+
                 std::size_t const num_slots = slots(ini);
                 return mailbox_array(num_pes, my_pe,
                     mtu(ini, num_pes, num_slots), num_slots, checksum(ini),
