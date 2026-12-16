@@ -18,9 +18,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 #if defined(HPX_WINDOWS)
 #include <windows.h>
@@ -88,6 +92,82 @@ namespace hpx::parcelset {
         return identity;
     }
 
+    ///////////////////////////////////////////////////////////////////////////
+    // The endpoint of a parcelport that is not active in this process, received
+    // from a locality where it is. This process can't send to it, but has to
+    // keep it and to pass it on unchanged: the localities ask AGAS for the
+    // endpoints of each other, and those may well have this parcelport.
+    class locality::inactive_impl final : public locality::impl_base
+    {
+    public:
+        inactive_impl(std::string type, std::vector<char> data) noexcept
+          : type_(HPX_MOVE(type))
+          , data_(HPX_MOVE(data))
+        {
+        }
+
+        bool equal(impl_base const& rhs) const override
+        {
+            auto const* other = dynamic_cast<inactive_impl const*>(&rhs);
+            return other != nullptr && type_ == other->type_ &&
+                data_ == other->data_;
+        }
+
+        bool less_than(impl_base const& rhs) const override
+        {
+            auto const* other = dynamic_cast<inactive_impl const*>(&rhs);
+            if (other == nullptr)
+                return std::less<>()(type(), rhs.type());
+            return std::tie(type_, data_) <
+                std::tie(other->type_, other->data_);
+        }
+
+        bool valid() const override
+        {
+            return true;
+        }
+
+        char const* type() const override
+        {
+            return type_.c_str();
+        }
+
+        std::ostream& print(std::ostream& os) const override
+        {
+            return os << "<inactive>";
+        }
+
+        void save(serialization::output_archive&) const override
+        {
+            HPX_ASSERT_MSG(false, "the data is written by locality::save");
+        }
+
+        void load(serialization::input_archive&) override
+        {
+            HPX_ASSERT_MSG(false, "the data is read by locality::load");
+        }
+
+        impl_base* clone() const override
+        {
+            return new inactive_impl(*this);
+        }
+
+        impl_base* move() override
+        {
+            return new inactive_impl(HPX_MOVE(*this));
+        }
+
+        std::vector<char> const& data() const noexcept
+        {
+            return data_;
+        }
+
+    private:
+        std::string type_;
+        std::vector<char> data_;
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
     locality::locality(locality const& other)
       : impl_(other.impl_ ? other.impl_->clone() : nullptr)
       , capabilities_(other.capabilities_)
@@ -187,7 +267,22 @@ namespace hpx::parcelset {
             return;
         }
 
-        impl_->save(ar);
+        // The endpoint travels as a block of bytes of known size: a receiver
+        // where this parcelport is not active can't interpret it.
+        if (auto const* inactive =
+                dynamic_cast<inactive_impl const*>(impl_.get()))
+        {
+            ar << inactive->data();
+        }
+        else
+        {
+            std::vector<char> data;
+            {
+                serialization::output_archive endpoint(data);
+                impl_->save(endpoint);
+            }
+            ar << data;
+        }
         ar << capabilities_;
 #else
         HPX_THROW_EXCEPTION(hpx::error::invalid_status, "locality::save",
@@ -206,9 +301,21 @@ namespace hpx::parcelset {
             return;
         }
 
+        std::vector<char> data;
+        ar >> data;
+
         impl_ = HPX_MOVE(create_locality(t).impl_);
-        impl_->load(ar);
-        HPX_ASSERT(impl_->valid());
+        if (impl_)
+        {
+            serialization::input_archive endpoint(data, data.size());
+            impl_->load(endpoint);
+            HPX_ASSERT(impl_->valid());
+        }
+        else
+        {
+            impl_ =
+                std::make_unique<inactive_impl>(HPX_MOVE(t), HPX_MOVE(data));
+        }
         ar >> capabilities_;
 #else
         HPX_THROW_EXCEPTION(hpx::error::invalid_status, "locality::load",

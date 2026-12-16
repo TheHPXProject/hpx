@@ -219,10 +219,12 @@ namespace hpx::parcelset {
         void put_parcels(std::vector<parcel> parcels);
 
         /// \brief Factory function used in serialization to create a given
-        /// locality endpoint
+        /// locality endpoint, returns an empty locality if the given
+        /// parcelport is not active
         locality create_locality(std::string const& name) const
         {
-            return find_parcelport(name)->create_locality();
+            parcelport const* pp = find_parcelport(name);
+            return pp != nullptr ? pp->create_locality() : locality();
         }
 
         /// \brief return whether the given locality was disconnected
