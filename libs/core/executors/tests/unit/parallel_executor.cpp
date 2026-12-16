@@ -354,7 +354,12 @@ void test_bulk_sync_interrupted()
                     // the first element run by another thread blocks
                     if (hpx::this_thread::get_id() == caller)
                     {
-                        hpx::util::yield_while([&] { return !started; });
+                        // never suspends (yield_while may): the thread is
+                        // suspended only once it waits for the operation
+                        while (!started)
+                        {
+                            hpx::this_thread::yield();
+                        }
                     }
                     else if (!started.exchange(true))
                     {
@@ -375,8 +380,12 @@ void test_bulk_sync_interrupted()
 
     hpx::util::yield_while([&] { return !started; });
 
-    // let the thread run the other elements, then interrupt its wait
-    hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
+    // let the thread run the other elements, and interrupt it once it is
+    // suspended, waiting for the blocked one
+    hpx::util::yield_while([&] {
+        return hpx::threads::get_thread_state(t.native_handle()).state() !=
+            hpx::threads::thread_schedule_state::suspended;
+    });
     t.interrupt();
     hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
     HPX_TEST(!returned);

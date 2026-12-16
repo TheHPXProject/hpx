@@ -1279,17 +1279,16 @@ namespace hpx::execution::experimental {
                 return;
             }
 
-            // the body uses the function and the arguments of the caller
-            hpx::parallel::execution::detail::graph_body<
-                std::remove_reference_t<F>&, std::remove_reference_t<Ts>&...>
-            body(f, ts...);
-
             // Jobs that must not be combined get a task each: the levels run
             // one after the other, with hierarchical spawning (as the bulk
             // operations do for this hint).
             if (hpx::threads::do_not_combine_tasks(
                     experimental::get_hint(parallel_exec_).sharing_mode()))
             {
+                // each job gets its own copy of the function and the arguments
+                hpx::parallel::execution::detail::graph_body<
+                    std::remove_reference_t<F>&, std::decay_t<Ts>...>
+                body(f, ts...);
                 hpx::parallel::execution::detail::erased_body jobs;
                 jobs.set_body(body);
 
@@ -1311,6 +1310,10 @@ namespace hpx::execution::experimental {
                 (std::min) (layout_type::width(graph),
                     static_cast<std::uint32_t>(region_num_cores())));
 
+            // the body uses the function and the arguments of the caller
+            hpx::parallel::execution::detail::graph_body<
+                std::remove_reference_t<F>&, std::remove_reference_t<Ts>&...>
+            body(f, ts...);
             detail::dependent_region<Graph> state(graph, body, width);
             detail::dependent_region_shares<Graph> const shares{&state};
 
