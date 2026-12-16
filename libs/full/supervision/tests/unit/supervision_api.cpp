@@ -1300,6 +1300,43 @@ void test_unregister_observer_from_within_callback(hpx::id_type const& locality)
     HPX_TEST_EQ(invocation_count.load(), 1);
 }
 
+// Regression test: the callback calls unregister_observer() for its own
+// handle. unregister_observer() waits for the callbacks in flight, so it
+// must not wait for the one calling it.
+void test_unregister_observer_called_by_own_callback(
+    hpx::id_type const& locality)
+{
+    hpx::id_type const target = make_test_target();
+
+    std::atomic<int> invocation_count{0};
+    hpx::promise<hpx::id_type> handle_promise;
+    hpx::shared_future<hpx::id_type> handle = handle_promise.get_future();
+
+    hpx::id_type const observer_handle =
+        hpx::supervision::register_observer(hpx::launch::sync, locality, target,
+            [&](hpx::supervision::lifecycle_event_notification const&) {
+                invocation_count.fetch_add(1);
+                hpx::supervision::unregister_observer(
+                    hpx::launch::sync, locality, handle.get());
+                return true;
+            });
+    handle_promise.set_value(observer_handle);
+
+    hpx::future<void> published = hpx::async([&]() {
+        hpx::supervision::publish_event(hpx::launch::sync, locality, target,
+            hpx::supervision::event::started);
+    });
+    HPX_TEST(published.wait_for(std::chrono::seconds(10)) ==
+        hpx::future_status::ready);
+    published.get();
+
+    HPX_TEST_EQ(invocation_count.load(), 1);
+
+    hpx::supervision::publish_event(
+        hpx::launch::sync, locality, target, hpx::supervision::event::running);
+    HPX_TEST_EQ(invocation_count.load(), 1);
+}
+
 void test_multiple_observers_same_target(hpx::id_type const& locality)
 {
     hpx::id_type const target = make_test_target();
@@ -2086,6 +2123,8 @@ int hpx_main()
             test_unregister_observer_stops_callbacks, locality);
         HPX_SUPERVISION_TEST_RUN(
             test_unregister_observer_from_within_callback, locality);
+        HPX_SUPERVISION_TEST_RUN(
+            test_unregister_observer_called_by_own_callback, locality);
         HPX_SUPERVISION_TEST_RUN(test_multiple_observers_same_target, locality);
         HPX_SUPERVISION_TEST_RUN(
             test_publish_delivers_its_own_event_snapshot, locality);

@@ -15,6 +15,7 @@
 #include "supervision_test_helpers.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -322,6 +323,45 @@ void test_activity_live_last_observer_unregistered(hpx::id_type const& locality)
 
     hpx::supervision::unregister_activity_observer(
         hpx::launch::sync, locality, activity_handle);
+}
+
+// Regression test: the callback calls unregister_activity_observer() for its
+// own handle. unregister_activity_observer() waits for the callbacks in
+// flight, so it must not wait for the one calling it.
+void test_unregister_activity_observer_called_by_own_callback(
+    hpx::id_type const& locality)
+{
+    hpx::id_type const target = make_test_target();
+
+    std::atomic<int> invocation_count{0};
+    hpx::promise<hpx::id_type> handle_promise;
+    hpx::shared_future<hpx::id_type> handle = handle_promise.get_future();
+
+    // Notifications replayed for targets of earlier tests are ignored.
+    hpx::id_type const activity_handle =
+        hpx::supervision::register_activity_observer(hpx::launch::sync,
+            locality,
+            [&](hpx::supervision::activity_notification const& notification) {
+                if (notification.actor != target)
+                {
+                    return true;
+                }
+                invocation_count.fetch_add(1);
+                hpx::supervision::unregister_activity_observer(
+                    hpx::launch::sync, locality, handle.get());
+                return true;
+            });
+    handle_promise.set_value(activity_handle);
+
+    hpx::future<void> published = hpx::async([&]() {
+        hpx::supervision::publish_event(hpx::launch::sync, locality, target,
+            hpx::supervision::event::started);
+    });
+    HPX_TEST(published.wait_for(std::chrono::seconds(10)) ==
+        hpx::future_status::ready);
+    published.get();
+
+    HPX_TEST_EQ(invocation_count.load(), 1);
 }
 
 // A target's latched activity state is not cleared by later publications: only
@@ -689,6 +729,8 @@ int hpx_main()
         HPX_SUPERVISION_TEST_RUN(test_activity_live_first_observer, locality);
         HPX_SUPERVISION_TEST_RUN(
             test_activity_live_last_observer_unregistered, locality);
+        HPX_SUPERVISION_TEST_RUN(
+            test_unregister_activity_observer_called_by_own_callback, locality);
         HPX_SUPERVISION_TEST_RUN(
             test_activity_no_deactivation_on_publish_path, locality);
         HPX_SUPERVISION_TEST_RUN(

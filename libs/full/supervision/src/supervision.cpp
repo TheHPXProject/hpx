@@ -13,6 +13,7 @@
 
 #include <hpx/supervision/server/activity_agent.hpp>
 #include <hpx/supervision/server/agent.hpp>
+#include <hpx/supervision/server/running_callback.hpp>
 #include <hpx/supervision/server/supervision_manager.hpp>
 #include <hpx/supervision/supervision_api.hpp>
 #include <hpx/supervision/supervision_manager.hpp>
@@ -435,6 +436,9 @@ namespace hpx::supervision {
         {
             using action_type =
                 server::supervision_manager::unregister_observer_action;
+
+            // a callback unregistering its own observer is not waited for
+            server::detail::finish_running_callback(observer_handle);
             return supervision_dispatch<void, action_type>(
                 locality,
                 [&]() {
@@ -504,6 +508,8 @@ namespace hpx::supervision {
             return;
         }
 
+        // a callback unregistering its own observer is not waited for
+        server::detail::finish_running_callback(observer_handle);
         get_supervision_manager().unregister_observer(observer_handle, ec);
     }
 
@@ -797,6 +803,9 @@ namespace hpx::supervision {
         {
             using action_type = server::supervision_manager::
                 unregister_activity_observer_action;
+
+            // a callback unregistering its own observer is not waited for
+            server::detail::finish_running_callback(observer_handle);
             return supervision_dispatch<void, action_type>(
                 locality,
                 [&]() {
@@ -866,6 +875,8 @@ namespace hpx::supervision {
             return;
         }
 
+        // a callback unregistering its own observer is not waited for
+        server::detail::finish_running_callback(observer_handle);
         get_supervision_manager().unregister_activity_observer(
             observer_handle, ec);
     }

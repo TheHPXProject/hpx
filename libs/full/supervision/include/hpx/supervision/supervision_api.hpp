@@ -628,6 +628,8 @@ namespace hpx::supervision {
     /// \note                  Once the returned future has become ready,
     ///                        no orphaned callbacks fire after unregistration
     ///                        completes.
+    /// \note                  The observer's own callback may unregister it.
+    ///                        The invocation that does so is not waited for.
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<void> unregister_observer(
         hpx::id_type const& locality, hpx::id_type const& observer_handle);
 
@@ -1277,6 +1279,8 @@ namespace hpx::supervision {
     /// \note                  Once the returned future has become ready,
     ///                        no orphaned callbacks fire after unregistration
     ///                        completes.
+    /// \note                  The observer's own callback may unregister it.
+    ///                        The invocation that does so is not waited for.
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<void> unregister_activity_observer(
         hpx::id_type const& locality, hpx::id_type const& observer_handle);
 
