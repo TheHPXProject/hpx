@@ -30,6 +30,7 @@
 
 #include <cstddef>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -411,7 +412,9 @@ namespace hpx::parallel::detail {
                 n - static_cast<difference_type>(count) + 1;
 
             // The projection applies to the elements only, value is
-            // compared as given (std::ranges::search_n).
+            // compared as given (std::ranges::search_n). The synchronous
+            // path only retains a pointer to value, so noncopyable values
+            // are not copied; the deferred sender path owns a copy.
             auto value_holder = [&] {
                 if constexpr (has_scheduler_executor)
                 {
@@ -422,7 +425,7 @@ namespace hpx::parallel::detail {
                 }
                 else
                 {
-                    return value;
+                    return std::addressof(value);
                 }
             }();
 
@@ -459,7 +462,7 @@ namespace hpx::parallel::detail {
                     sequential_search_n_t<policy_kind_t<policy_type>>{}(it,
                         base_idx, part_size,
                         static_cast<std::ptrdiff_t>(max_start), count,
-                        value_holder, tok, pred, proj);
+                        *value_holder, tok, pred, proj);
                 }
             };
 
