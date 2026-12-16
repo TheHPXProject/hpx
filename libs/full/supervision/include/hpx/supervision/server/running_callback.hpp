@@ -19,8 +19,11 @@ namespace hpx::supervision::server::detail {
     class HPX_EXPORT running_callback
     {
     public:
-        running_callback(
-            naming::gid_type const& agent, hpx::function_ref<void()> finish);
+        // Links itself into the intrusive list of running callbacks. This does
+        // not allocate, so a delivery that has already bumped its in-flight
+        // count can construct the guard without risking a leak of that count.
+        running_callback(naming::gid_type const& agent,
+            hpx::function_ref<void()> finish) noexcept;
         ~running_callback();
 
         running_callback(running_callback const&) = delete;
@@ -34,6 +37,7 @@ namespace hpx::supervision::server::detail {
         threads::thread_id_type thread_;
         naming::gid_type agent_;
         hpx::function_ref<void()> finish_;
+        running_callback* next_ = nullptr;
         bool finished_ = false;
     };
 

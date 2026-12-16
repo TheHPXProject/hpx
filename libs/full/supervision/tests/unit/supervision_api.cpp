@@ -1309,6 +1309,7 @@ void test_unregister_observer_called_by_own_callback(
     hpx::id_type const target = make_test_target();
 
     std::atomic<int> invocation_count{0};
+    std::atomic<bool> unregister_succeeded{false};
     hpx::promise<hpx::id_type> handle_promise;
     hpx::shared_future<hpx::id_type> handle = handle_promise.get_future();
 
@@ -1318,6 +1319,9 @@ void test_unregister_observer_called_by_own_callback(
                 invocation_count.fetch_add(1);
                 hpx::supervision::unregister_observer(
                     hpx::launch::sync, locality, handle.get());
+                // only reached if unregister did not throw (e.g. because it
+                // rejected the handle instead of unregistering it)
+                unregister_succeeded.store(true);
                 return true;
             });
     handle_promise.set_value(observer_handle);
@@ -1331,6 +1335,7 @@ void test_unregister_observer_called_by_own_callback(
     published.get();
 
     HPX_TEST_EQ(invocation_count.load(), 1);
+    HPX_TEST(unregister_succeeded.load());
 
     hpx::supervision::publish_event(
         hpx::launch::sync, locality, target, hpx::supervision::event::running);

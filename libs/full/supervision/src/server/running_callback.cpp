@@ -12,12 +12,13 @@
 
 #include <hpx/supervision/server/running_callback.hpp>
 
-#include <algorithm>
 #include <mutex>
-#include <vector>
 
 namespace hpx::supervision::server::detail {
 
+    // Intrusive list of the callbacks currently running, most recent first.
+    // Each running_callback is its own node, so linking and unlinking do not
+    // allocate. The head and the links are guarded by this mutex.
     namespace {
 
         hpx::spinlock& running_callbacks_mtx()
@@ -26,28 +27,37 @@ namespace hpx::supervision::server::detail {
             return mtx;
         }
 
-        std::vector<running_callback*>& running_callbacks()
+        running_callback*& running_callbacks_head()
         {
-            static std::vector<running_callback*> callbacks;
-            return callbacks;
+            static running_callback* head = nullptr;
+            return head;
         }
     }    // namespace
 
-    running_callback::running_callback(
-        naming::gid_type const& agent, hpx::function_ref<void()> finish)
+    running_callback::running_callback(naming::gid_type const& agent,
+        hpx::function_ref<void()> finish) noexcept
       : thread_(threads::get_self_id())
       , agent_(agent)
       , finish_(finish)
     {
         std::scoped_lock<hpx::spinlock> l(running_callbacks_mtx());
-        running_callbacks().push_back(this);
+        next_ = running_callbacks_head();
+        running_callbacks_head() = this;
     }
 
     running_callback::~running_callback()
     {
         {
             std::scoped_lock<hpx::spinlock> l(running_callbacks_mtx());
-            std::erase(running_callbacks(), this);
+            for (running_callback** link = &running_callbacks_head();
+                *link != nullptr; link = &(*link)->next_)
+            {
+                if (*link == this)
+                {
+                    *link = next_;
+                    break;
+                }
+            }
         }
 
         // finished_ is only ever set by this thread
@@ -65,16 +75,15 @@ namespace hpx::supervision::server::detail {
         running_callback* found = nullptr;
         {
             std::scoped_lock<hpx::spinlock> l(running_callbacks_mtx());
-            auto& callbacks = running_callbacks();
-            auto const it = std::find_if(
-                callbacks.rbegin(), callbacks.rend(), [&](auto const* c) {
-                    return c->thread_ == self && c->agent_ == agent &&
-                        !c->finished_;
-                });
-            if (it != callbacks.rend())
+            for (running_callback* c = running_callbacks_head(); c != nullptr;
+                c = c->next_)
             {
-                found = *it;
-                found->finished_ = true;
+                if (c->thread_ == self && c->agent_ == agent && !c->finished_)
+                {
+                    found = c;
+                    found->finished_ = true;
+                    break;
+                }
             }
         }
 
