@@ -751,6 +751,7 @@ namespace hpx { namespace experimental {
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -1951,6 +1952,18 @@ struct hpx::traits::get_task_operations_time<
             f) noexcept
     {
         return get_task_operations_time<std::decay_t<F>>::call(f.f_);
+    }
+};
+
+template <typename ExPolicy, typename F, typename S, typename Tuple>
+struct hpx::traits::get_task_core_cost<
+    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
+{
+    [[nodiscard]] static constexpr std::chrono::nanoseconds call(
+        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
+            f) noexcept
+    {
+        return get_task_core_cost<std::decay_t<F>>::call(f.f_);
     }
 };
 

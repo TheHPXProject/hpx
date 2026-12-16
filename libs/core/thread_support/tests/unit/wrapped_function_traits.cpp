@@ -5,9 +5,10 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // A wrapper of a function (see hpx::traits::wrapped_function_traits) has the
-// task size, time, bytes, footprint, operations' time and stack size of the
-// function it wraps, and performs the same builtin operation. It also has an
-// underlying function (see hpx::traits::underlying_function), the one it wraps.
+// task size, time, bytes, footprint, operations' time, core cost and stack size
+// of the function it wraps, and performs the same builtin operation. It also
+// has an underlying function (see hpx::traits::underlying_function), the one it
+// wraps.
 
 #include <hpx/config.hpp>
 #include <hpx/modules/testing.hpp>
@@ -167,6 +168,17 @@ struct hpx::traits::get_task_operations_time<sized_function>
     }
 };
 
+template <>
+struct hpx::traits::get_task_core_cost<sized_function>
+{
+    static constexpr std::chrono::nanoseconds call(
+        sized_function const& f) noexcept
+    {
+        return std::chrono::nanoseconds(
+            static_cast<std::chrono::nanoseconds::rep>(f.bytes * 10));
+    }
+};
+
 template <hpx::threads::thread_stacksize Default>
 struct hpx::traits::get_stack_size<sized_function, Default>
 {
@@ -312,6 +324,9 @@ void test_run_time_values()
     HPX_TEST(hpx::traits::get_task_operations_time<
                  wrapper<wrapper<sized_function>>>::call(ww) ==
         hpx::chrono::picoseconds(8000));
+    HPX_TEST(
+        hpx::traits::get_task_core_cost<wrapper<wrapper<sized_function>>>::call(
+            ww) == std::chrono::nanoseconds(160));
     HPX_TEST(hpx::traits::get_stack_size<wrapper<sized_function>>::call(w) ==
         thread_stacksize::large);
 

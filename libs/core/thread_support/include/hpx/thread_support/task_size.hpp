@@ -703,8 +703,8 @@ namespace hpx::traits {
 
     ///////////////////////////////////////////////////////////////////////////
     // A wrapper of a function (see wrapped_function_traits) has the size, the
-    // time, the bytes, the footprint and the operations' time of the function
-    // it wraps, and performs the same builtin operation, if any.
+    // time, the bytes, the footprint, the operations' time and the core cost of
+    // the function it wraps, and performs the same builtin operation, if any.
     template <typename F, threads::task_size Size>
         requires(wrapping_function<F>)
     struct get_task_size<F, Size>
@@ -773,6 +773,18 @@ namespace hpx::traits {
             F const& f) noexcept
         {
             return get_task_operations_time<wrapped_function_t<F>>::call(
+                unwrap_function(f));
+        }
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct get_task_core_cost<F>
+    {
+        [[nodiscard]] static constexpr std::chrono::nanoseconds call(
+            F const& f) noexcept
+        {
+            return get_task_core_cost<wrapped_function_t<F>>::call(
                 unwrap_function(f));
         }
     };

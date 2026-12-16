@@ -8,7 +8,8 @@
 // reaches, nano below that (task_size_of_duration), the wrapper has that size and
 // keeps the time (get_task_size, get_task_time), forwards its arguments, and
 // the wrappers that forward sizes (the binders, deferred_call, one_shot,
-// annotated_function, function_with_size) forward the time as well.
+// annotated_function, function_with_size) forward the time as well. The
+// wrappers of a loop body also forward what each core costs the loop.
 
 #include <hpx/functional.hpp>
 #include <hpx/modules/functional.hpp>
@@ -193,6 +194,28 @@ namespace {
             hpx::threads::detail::with_task_size_of(std::move(f), f);
         HPX_TEST_EQ(get_task_time<decltype(moved)>::call(moved).count(), 750);
     }
+
+    template <typename F>
+    void check_core_cost(F const& f, std::chrono::nanoseconds const cost)
+    {
+        HPX_TEST(hpx::traits::get_task_core_cost<F>::call(f) == cost);
+    }
+
+    // what each core costs a loop with this body
+    void test_core_cost()
+    {
+        std::chrono::nanoseconds const cost(700);
+        task_size_and_time timing{task_size::nano, picoseconds(1000)};
+        timing.core_cost = cost;
+
+        auto const g = [](int i) { return i; };
+        auto const f = hpx::threads::detail::with_task_size(g, timing);
+        check_core_cost(g, std::chrono::nanoseconds(0));
+        check_core_cost(f, cost);
+        check_core_cost(hpx::threads::detail::with_task_size_of(g, f), cost);
+        check_core_cost(hpx::annotated_function(f, "core cost"), cost);
+        check_core_cost(hpx::threads::large_stack(f), cost);
+    }
 }    // namespace
 
 int main()
@@ -200,6 +223,7 @@ int main()
     test_task_size_of_duration();
     test_timed_task();
     test_wrappers();
+    test_core_cost();
 
     return hpx::util::report_errors();
 }

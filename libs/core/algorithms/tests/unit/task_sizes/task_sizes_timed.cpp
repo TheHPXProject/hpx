@@ -584,6 +584,27 @@ namespace {
         HPX_TEST_EQ(scan.cores, (std::min) (std::size_t(2), available));
         HPX_TEST_EQ(c[size - 1], static_cast<double>(size - 1));
 
+        // a loop body with that cost, through the wrappers of for_each and
+        // for_loop
+        hpx::threads::task_size_and_time timing{
+            hpx::threads::task_size::nano, picoseconds(1000)};
+        timing.core_cost = hpx::experimental::iteration_factors::scan_core_cost;
+
+        recorded body;
+        auto body_policy = recording_policy(body);
+        hpx::for_each(body_policy, c.begin(), c.end(),
+            hpx::threads::detail::with_task_size(
+                [](double& d) { d = 1.0; }, timing));
+        HPX_TEST_EQ(body.cores, (std::min) (std::size_t(2), available));
+        HPX_TEST_EQ(c[size - 1], 1.0);
+
+        body = recorded();
+        hpx::experimental::for_loop(body_policy, std::size_t(0), size,
+            hpx::threads::detail::with_task_size(
+                [&c](std::size_t i) { c[i] = 2.0; }, timing));
+        HPX_TEST_EQ(body.cores, (std::min) (std::size_t(2), available));
+        HPX_TEST_EQ(c[size - 1], 2.0);
+
         ex::detail::set_core_cost(std::chrono::nanoseconds(0));
     }
 
