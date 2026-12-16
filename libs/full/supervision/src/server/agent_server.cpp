@@ -74,19 +74,6 @@ namespace hpx::supervision::server {
         }
     }
 
-    hpx::future<void> drain_unregistered_observer(
-        std::uint64_t const own_delivery, hpx::id_type const& agent)
-    {
-        detail::finish_running_callback(own_delivery);
-
-        // A delivery that was already queued may still reach the agent.
-        // deactivate_and_wait fences such deliveries and waits for the
-        // callbacks that have already begun. Prevent it from being run inline
-        // as it may block.
-        using action_type = agent_component::deactivate_and_wait_action;
-        return hpx::async(hpx::launch::task, action_type(), agent);
-    }
-
     void agent_component::deactivate_and_wait()
     {
         std::unique_lock<hpx::spinlock> l(mtx_);

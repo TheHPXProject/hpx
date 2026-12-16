@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 The STE||AR-Group
+//  Copyright (c) 2026 Khushvendra Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -84,6 +84,10 @@ namespace hpx::supervision::server::detail {
     std::uint64_t running_delivery(hpx::id_type const& observer_handle)
     {
         threads::thread_id_type const self = threads::get_self_id();
+        if (self == threads::invalid_thread_id)
+        {
+            return 0;    // not called on an HPX thread
+        }
         naming::gid_type const agent = observer_handle.get_gid();
 
         std::scoped_lock<hpx::spinlock> l(running_callbacks_mtx());

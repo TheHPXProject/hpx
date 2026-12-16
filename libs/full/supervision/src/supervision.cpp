@@ -122,6 +122,26 @@ namespace hpx::supervision {
                 hpx::id_type::management_type::unmanaged);
             return hpx::async(Action(), dest, HPX_FORWARD(Args, args)...);
         }
+
+        // A remote manager only removes an unregistered observer. Drain it
+        // once that has succeeded: a rejected request finishes no delivery.
+        // The delivery the calling thread runs for the observer, if any, is
+        // not waited for. DeactivateAndWait is the observer agent's
+        // deactivate_and_wait_action.
+        template <typename DeactivateAndWait>
+        hpx::future<void> drain_after_remote_unregister(
+            hpx::future<void>&& unregistered,
+            hpx::id_type const& observer_handle)
+        {
+            std::uint64_t const own_delivery =
+                server::detail::running_delivery(observer_handle);
+            return hpx::future<void>(unregistered.then(hpx::launch::sync,
+                [own_delivery, observer_handle](hpx::future<void>&& f) {
+                    f.get();
+                    return server::detail::drain_unregistered<
+                        DeactivateAndWait>(own_delivery, observer_handle);
+                }));
+        }
     }    // namespace
 
     ///////////////////////////////////////////////////////////////////////////
@@ -453,18 +473,9 @@ namespace hpx::supervision {
                 return unregistered;
             }
 
-            // A remote manager only removes the observer. Drain it once that
-            // has succeeded: a rejected request finishes no delivery. The
-            // delivery this thread runs for the observer, if any, is not
-            // waited for.
-            std::uint64_t const own_delivery =
-                server::detail::running_delivery(observer_handle);
-            return hpx::future<void>(unregistered.then(hpx::launch::sync,
-                [own_delivery, observer_handle](hpx::future<void>&& f) {
-                    f.get();
-                    return server::drain_unregistered_observer(
-                        own_delivery, observer_handle);
-                }));
+            return drain_after_remote_unregister<
+                server::agent_component::deactivate_and_wait_action>(
+                HPX_MOVE(unregistered), observer_handle);
         }
     }    // namespace
 
@@ -836,18 +847,9 @@ namespace hpx::supervision {
                 return unregistered;
             }
 
-            // A remote manager only removes the observer. Drain it once that
-            // has succeeded: a rejected request finishes no delivery. The
-            // delivery this thread runs for the observer, if any, is not
-            // waited for.
-            std::uint64_t const own_delivery =
-                server::detail::running_delivery(observer_handle);
-            return hpx::future<void>(unregistered.then(hpx::launch::sync,
-                [own_delivery, observer_handle](hpx::future<void>&& f) {
-                    f.get();
-                    return server::drain_unregistered_activity_observer(
-                        own_delivery, observer_handle);
-                }));
+            return drain_after_remote_unregister<
+                server::activity_agent_component::deactivate_and_wait_action>(
+                HPX_MOVE(unregistered), observer_handle);
         }
     }    // namespace
 

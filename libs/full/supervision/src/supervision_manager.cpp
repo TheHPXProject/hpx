@@ -183,7 +183,8 @@ namespace hpx::supervision {
                 std::uint64_t const own_delivery =
                     server::detail::running_delivery(observer_handle);
                 server_->unregister_observer(observer_handle);
-                server::drain_unregistered_observer(
+                server::detail::drain_unregistered<
+                    server::agent_component::deactivate_and_wait_action>(
                     own_delivery, observer_handle)
                     .get();
                 if (&ec != &throws)
@@ -242,7 +243,8 @@ namespace hpx::supervision {
                 std::uint64_t const own_delivery =
                     server::detail::running_delivery(observer_handle);
                 server_->unregister_activity_observer(observer_handle);
-                server::drain_unregistered_activity_observer(
+                server::detail::drain_unregistered<server::
+                        activity_agent_component::deactivate_and_wait_action>(
                     own_delivery, observer_handle)
                     .get();
                 if (&ec != &throws)

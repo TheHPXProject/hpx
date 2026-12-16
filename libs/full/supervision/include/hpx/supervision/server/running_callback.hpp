@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 The STE||AR-Group
+//  Copyright (c) 2026 Khushvendra Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/threading_base.hpp>
@@ -57,4 +58,22 @@ namespace hpx::supervision::server::detail {
     // delivery the unregistering thread runs, which lets a callback unregister
     // its own observer. May be called from any thread.
     HPX_EXPORT void finish_running_callback(std::uint64_t delivery);
+
+    // Called once the manager has accepted unregistering the observer whose
+    // agent is `agent`: finishes the delivery `own_delivery` that the
+    // unregistering thread runs (see running_delivery()), and returns a future
+    // that becomes ready once the agent's other callbacks have returned.
+    // DeactivateAndWait is the agent's deactivate_and_wait_action.
+    template <typename DeactivateAndWait>
+    hpx::future<void> drain_unregistered(
+        std::uint64_t const own_delivery, hpx::id_type const& agent)
+    {
+        finish_running_callback(own_delivery);
+
+        // A delivery that was already queued may still reach the agent.
+        // deactivate_and_wait fences such deliveries and waits for the
+        // callbacks that have already begun. Prevent it from being run inline
+        // as it may block.
+        return hpx::async(hpx::launch::task, DeactivateAndWait(), agent);
+    }
 }    // namespace hpx::supervision::server::detail

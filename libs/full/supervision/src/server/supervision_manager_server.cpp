@@ -1315,7 +1315,7 @@ namespace hpx::supervision::server {
         }
 
         // The caller waits for the observer's callbacks that are still
-        // running once this returns, see drain_unregistered_observer().
+        // running once this returns, see detail::drain_unregistered().
     }
 
     // Removes the target from the agent's entry in agents_ (the agent ->
@@ -1688,8 +1688,7 @@ namespace hpx::supervision::server {
         }
 
         // The caller waits for the observer's callbacks that are still
-        // running once this returns, see
-        // drain_unregistered_activity_observer().
+        // running once this returns, see detail::drain_unregistered().
     }
 
     lifecycle_state supervision_manager::query_state(hpx::id_type const& target)
