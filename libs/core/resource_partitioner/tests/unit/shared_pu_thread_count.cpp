@@ -50,11 +50,14 @@ int main(int, char* argv[])
     // one thread on each PU of the core
     test(argv[0], core_pus, core_pus);
 
-    // one thread more than PUs, if the machine has that many
+#if !defined(__APPLE__)
+    // One thread more than PUs, if the machine has that many. Not on macOS,
+    // where threads aren't bound and --hpx:cores has no effect on them.
     if (core_pus < hpx::threads::hardware_concurrency())
     {
         test(argv[0], core_pus + 1, core_pus);
     }
+#endif
 
     return hpx::util::report_errors();
 }
