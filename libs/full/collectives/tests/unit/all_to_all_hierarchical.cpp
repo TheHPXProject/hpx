@@ -11,6 +11,7 @@
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_init.hpp>
 #include <hpx/modules/collectives.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include "hierarchical_roots.hpp"
@@ -155,6 +156,41 @@ void test_distributed(int arity, std::uint32_t root)
     }
 }
 
+void test_malformed_ragged_offsets()
+{
+    using payload_type = hpx::collectives::detail::ragged_rows<std::uint32_t>;
+
+    std::vector<char> buffer;
+    {
+        hpx::serialization::output_archive archive(buffer);
+        std::vector<std::uint32_t> const data = {10, 20};
+        std::vector<std::size_t> const offsets = {0, 2, 1, 1, 2};
+        archive << data << offsets;
+    }
+
+    payload_type payload;
+    hpx::serialization::input_archive archive(buffer);
+    archive >> payload;
+    HPX_TEST_THROW(
+        payload.validate_for_exchange(2, "test_malformed_ragged_offsets"),
+        hpx::exception);
+}
+
+void test_exchange_error_propagates()
+{
+    auto const first = create_communicator(
+        "/test/all_to_all_error/", num_sites_arg(2), this_site_arg(0));
+    auto const second = create_communicator(
+        "/test/all_to_all_error/", num_sites_arg(2), this_site_arg(1));
+
+    auto valid = all_to_all(first, std::vector<std::uint32_t>{0, 1},
+        this_site_arg(0), generation_arg(1));
+    auto invalid = all_to_all(second, std::vector<std::uint32_t>{0},
+        this_site_arg(1), generation_arg(1));
+    HPX_TEST_THROW(valid.get(), hpx::exception);
+    HPX_TEST_THROW(invalid.get(), hpx::exception);
+}
+
 int hpx_main()
 {
 #if defined(HPX_HAVE_NETWORKING)
@@ -167,6 +203,11 @@ int hpx_main()
 
     if (hpx::get_locality_id() == 0)
     {
+        test_malformed_ragged_offsets();
+        test_exchange_error_propagates();
+
+        // The unbalanced cases below exercise uneven and empty inter-group
+        // segments, including the empty diagonal of each exchange.
         // Balanced cases
         for (int arity : {2, 4})
         {
