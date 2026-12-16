@@ -425,6 +425,11 @@ namespace hpx::parcelset::policies::mailbox {
             return layout_.mtu;
         }
 
+        constexpr std::size_t slots() const noexcept
+        {
+            return layout_.slots;
+        }
+
         constexpr std::size_t num_pes() const noexcept
         {
             return layout_.num_pes;

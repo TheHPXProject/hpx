@@ -48,11 +48,18 @@ the same place in the memory of the other one.
 
 The module also provides the connections, which send and receive one message each
 (``sender_connection``, ``receiver_connection``), and the queues that run them,
-one at a time for each pair of localities (``sender``, ``receiver``). They are
-templates on a policy a parcelport has to supply:
+one at a time for each pair of localities (``sender``, ``receiver``), and the
+base class of the parcelports (``parcelport_base``: settings, background work,
+and waiting for the last messages at shutdown). They are templates on a policy a
+parcelport has to supply:
 
 * ``mailbox_type``: the ``mailbox_array`` with the transport of the parcelport,
 * ``locality_type``: the locality of the parcelport,
+* ``environment``: ``enabled()``, ``rank()``, ``size()`` and
+  ``get_processor_name()`` of the job,
+* ``thread_multiple()``: whether several threads may call the library at the same
+  time,
+* ``barrier()``: wait for all localities, and for all that was sent before,
 * ``name``: its name, for messages and settings,
 * ``verbose_variable``: the environment variable that has messages reported that
   are dropped while the runtime stops,

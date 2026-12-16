@@ -25,6 +25,7 @@ namespace hpx::parcelset::policies::gasnet {
     {
         using mailbox_type = mailbox_array;
         using locality_type = locality;
+        using environment = util::gasnet_environment;
 
         // used in messages and for the names of the settings
         static constexpr char const* name = "gasnet";
@@ -44,21 +45,27 @@ namespace hpx::parcelset::policies::gasnet {
         static constexpr bool needs_poll = true;
         static void poll() noexcept
         {
-            util::gasnet_environment::poll();
+            environment::poll();
         }
 
-        // Set by parcelport::do_stop(): by then the HPX scheduler and AGAS are
+        // The teams of GASNet-EX allow calls from any number of threads.
+        static constexpr bool thread_multiple() noexcept
+        {
+            return true;
+        }
+
+        static void barrier() noexcept
+        {
+            environment::barrier();
+        }
+
+        // Set by parcelport_base::do_stop(): by then the HPX scheduler and AGAS are
         // gone, so a parcel still completing on an io driver can no longer be
         // decoded or dispatched.  The receiver keeps draining pages (so
         // credits keep flowing and peers can finish) but discards messages.
         inline static std::atomic<bool> discard_received{false};
     };
 
-    using sender_connection = mailbox::sender_connection<mailbox_policy>;
-    using sender = mailbox::sender<mailbox_policy>;
-
-    template <typename Parcelport>
-    using receiver = mailbox::receiver<mailbox_policy, Parcelport>;
 }    // namespace hpx::parcelset::policies::gasnet
 
 #endif

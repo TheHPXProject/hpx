@@ -10,12 +10,15 @@
 
 #if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_OPENSHMEM)
 #include <hpx/modules/parcelport_mailbox.hpp>
+#include <hpx/openshmem_base/openshmem_environment.hpp>
 #include <hpx/parcelport_openshmem/locality.hpp>
 #include <hpx/parcelport_openshmem/mailbox_transport.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #endif
+
+#include <shmem.h>
 
 namespace hpx::parcelset::policies::openshmem {
 
@@ -24,6 +27,7 @@ namespace hpx::parcelset::policies::openshmem {
     {
         using mailbox_type = mailbox_array;
         using locality_type = locality;
+        using environment = util::openshmem_environment;
 
         // used in messages and for the names of the settings
         static constexpr char const* name = "openshmem";
@@ -41,18 +45,25 @@ namespace hpx::parcelset::policies::openshmem {
         // mailbox_array::try_detect_pe_notification() progresses the library
         static constexpr bool needs_poll = false;
 
-        // Set by parcelport::do_stop(): by then the HPX scheduler and AGAS are
+        // Otherwise the library provides SHMEM_THREAD_SERIALIZED only: one
+        // thread at a time may be inside shmem_*.
+        static bool thread_multiple() noexcept
+        {
+            return environment::thread_multiple();
+        }
+
+        static void barrier() noexcept
+        {
+            shmem_barrier_all();
+        }
+
+        // Set by parcelport_base::do_stop(): by then the HPX scheduler and AGAS are
         // gone, so a parcel still completing on an io driver can no longer be
         // decoded or dispatched.  The receiver keeps draining pages (so
         // credits keep flowing and peers can finish) but discards messages.
         inline static std::atomic<bool> discard_received{false};
     };
 
-    using sender_connection = mailbox::sender_connection<mailbox_policy>;
-    using sender = mailbox::sender<mailbox_policy>;
-
-    template <typename Parcelport>
-    using receiver = mailbox::receiver<mailbox_policy, Parcelport>;
 }    // namespace hpx::parcelset::policies::openshmem
 
 #endif
