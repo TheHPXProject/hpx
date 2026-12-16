@@ -35,9 +35,6 @@ namespace hpx::parcelset::policies::openshmem {
         // environment variable that has messages dropped at shutdown reported
         static constexpr char const* verbose_variable = "OPENSHMEM_PP_VERBOSE";
 
-        // Take all pages that have arrived in one step.
-        static constexpr bool drain_all_pages = true;
-
         // Messages are received with the SHMEM_THREAD_SERIALIZED gate held,
         // and dispatched after it was released.
         static constexpr bool deferred_dispatch = true;

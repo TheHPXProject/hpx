@@ -265,7 +265,7 @@ private:
 };
 
 // The two parcelports use one of the two policies each.
-template <bool Drain>
+template <bool Deferred>
 struct test_policy
 {
     using mailbox_type = test_mailbox;
@@ -273,9 +273,8 @@ struct test_policy
 
     static constexpr char const* name = "test";
     static constexpr char const* verbose_variable = "HPX_TEST_PP_VERBOSE";
-    static constexpr bool drain_all_pages = Drain;
-    static constexpr bool deferred_dispatch = Drain;
-    static constexpr bool needs_poll = !Drain;
+    static constexpr bool deferred_dispatch = Deferred;
+    static constexpr bool needs_poll = !Deferred;
 
     static void poll() noexcept
     {

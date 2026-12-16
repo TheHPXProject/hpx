@@ -63,8 +63,6 @@ parcelport has to supply:
 * ``name``: its name, for messages and settings,
 * ``verbose_variable``: the environment variable that has messages reported that
   are dropped while the runtime stops,
-* ``drain_all_pages``: receive all pages that have arrived in one step, or one
-  page per step,
 * ``deferred_dispatch``: received messages are kept until
   ``receiver::dispatch_received()`` is called, for parcelports that receive
   with a lock held,

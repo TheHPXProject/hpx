@@ -192,24 +192,16 @@ namespace hpx::parcelset::policies::mailbox {
             }
 
             state_ = connection_state::collecting;
-            if constexpr (Policy::drain_all_pages)
-            {
-                return collect_chunks();
-            }
-            else
-            {
-                return false;
-            }
+            return collect_chunks();
         }
 
         bool collect_chunks() noexcept
         {
             std::size_t const src_pe = static_cast<std::size_t>(src_);
 
-            // Policy::drain_all_pages: take every page that is already
-            // published instead of going back through the receiver's
-            // connection queue after each one.
-            do
+            // Take every page that is already published instead of going back
+            // through the receiver's connection queue after each one.
+            while (true)
             {
                 unsigned char const* const page = mailboxes_.peek_page(src_pe);
                 if (page == nullptr)
@@ -252,9 +244,7 @@ namespace hpx::parcelset::policies::mailbox {
                 {
                     return finish_message();
                 }
-            } while (Policy::drain_all_pages);
-
-            return false;
+            }
         }
 
         // A page was already consumed (credit returned to the sender) and its

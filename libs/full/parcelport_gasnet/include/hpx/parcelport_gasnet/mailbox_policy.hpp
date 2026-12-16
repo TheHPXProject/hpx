@@ -33,10 +33,6 @@ namespace hpx::parcelset::policies::gasnet {
         // environment variable that has messages dropped at shutdown reported
         static constexpr char const* verbose_variable = "GASNET_PP_VERBOSE";
 
-        // One page per step: the credit of a page has to be on its way before
-        // the next one can be returned.
-        static constexpr bool drain_all_pages = false;
-
         // Received messages are dispatched right away.
         static constexpr bool deferred_dispatch = false;
 
