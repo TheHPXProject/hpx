@@ -977,6 +977,24 @@ namespace hpx {
                 // Command line handling should have updated this by now.
                 HPX_ASSERT(cmdline.rtcfg_.mode_ != runtime_mode::default_);
 
+#if !defined(HPX_HAVE_DISTRIBUTED_RUNTIME)
+                // This is an error of the application, not one of the startup
+                // of the runtime handled below: the exception leaves hpx::init.
+                if (cmdline.rtcfg_.mode_ != runtime_mode::local)
+                {
+                    resource::detail::delete_partitioner();
+                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                        "run_or_start",
+                        "Attempted to start the runtime in the mode \"{1}\", "
+                        "but HPX was compiled with "
+                        "HPX_WITH_DISTRIBUTED_RUNTIME=OFF, and \"{1}\" "
+                        "requires HPX_WITH_DISTRIBUTED_RUNTIME=ON. "
+                        "Recompile HPX with HPX_WITH_DISTRIBUTED_RUNTIME=ON or "
+                        "change the runtime mode.",
+                        get_runtime_mode_name(cmdline.rtcfg_.mode_));
+                }
+#endif
+
                 // The runtime's constructor creates and starts the
                 // parcelports and bootstraps the localities: errors there
                 // (invalid settings, a parcelport that can't start) are
@@ -1002,17 +1020,6 @@ namespace hpx {
                         LPROGRESS_ << "creating distributed runtime";
                         rt.reset(new hpx::runtime_distributed(cmdline.rtcfg_,
                             &hpx::detail::pre_main, &hpx::detail::post_main));
-#else
-                        HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                            "run_or_start",
-                            "Attempted to start the runtime in the mode "
-                            "\"{1}\", but HPX was compiled with "
-                            "HPX_WITH_DISTRIBUTED_RUNTIME=OFF, and \"{1}\" "
-                            "requires HPX_WITH_DISTRIBUTED_RUNTIME=ON. "
-                            "Recompile HPX with "
-                            "HPX_WITH_DISTRIBUTED_RUNTIME=ON "
-                            "or change the runtime mode.",
-                            get_runtime_mode_name(cmdline.rtcfg_.mode_));
 #endif
                     }
                 }
