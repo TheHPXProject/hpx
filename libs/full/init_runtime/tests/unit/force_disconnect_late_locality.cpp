@@ -94,32 +94,49 @@ constexpr int ping_timeout_ms = 10000;
 constexpr std::chrono::seconds report_margin(10);
 
 // The launch latch is released before the worker finishes runtime startup.
-// Wait for the running state before using it.
-void wait_for_worker_startup(hpx::id_type const& id)
+// Wait for the running state before using it. Returns false if the worker
+// doesn't get there in time.
+bool wait_for_worker_startup(hpx::id_type const& id)
 {
     auto const deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(10);
     do
     {
         hpx::future<bool> ready = hpx::async<worker_is_running_action>(id);
-        if (ready.wait_until(deadline) != hpx::future_status::ready)
+        if (ready.wait_until(deadline) != hpx::future_status::ready ||
+            ready.has_exception())
         {
-            break;
+            return false;
         }
         if (ready.get())
         {
-            return;
+            return true;
         }
         hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
     } while (std::chrono::steady_clock::now() < deadline);
 
-    HPX_THROW_EXCEPTION(hpx::error::invalid_status, "wait_for_worker_startup",
-        "worker did not finish runtime startup");
+    return false;
+}
+
+// Ends a worker that is still running when the test gives up early, the
+// console would wait for it at shutdown otherwise. Errors are ignored, the
+// test has failed already.
+void abandon_worker(process::child& worker, hpx::id_type const& id)
+{
+    if (worker)
+    {
+        worker.terminate().wait();
+    }
+    if (id)
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        hpx::force_disconnect(id, ec);
+    }
 }
 
 // Launches a new connecting-locality worker process and identifies the
 // hpx::id_type it registered as, by diffing the set of known localities before
-// and after the launch.
+// and after the launch. The returned id is invalid if the launch failed.
 std::pair<process::child, hpx::id_type> launch_worker(
     fs::path const& exe, std::uint64_t const spawn_id)
 {
@@ -144,28 +161,14 @@ std::pair<process::child, hpx::id_type> launch_worker(
         }
     }
     HPX_TEST(new_locality);
-    if (new_locality)
+    if (new_locality && !wait_for_worker_startup(new_locality))
     {
-        wait_for_worker_startup(new_locality);
+        HPX_TEST_MSG(false, "worker did not finish runtime startup");
+        abandon_worker(worker, new_locality);
+        new_locality = hpx::id_type();
     }
 
     return std::make_pair(HPX_MOVE(worker), new_locality);
-}
-
-// Ends a worker that is still running when the test gives up early, the
-// console would wait for it at shutdown otherwise. Errors are ignored, the
-// test has failed already.
-void abandon_worker(process::child& worker, hpx::id_type const& id)
-{
-    if (worker)
-    {
-        worker.terminate().wait();
-    }
-    if (id)
-    {
-        hpx::error_code ec(hpx::throwmode::lightweight);
-        hpx::force_disconnect(id, ec);
-    }
 }
 
 // Asks `caller` to call `target` and returns what it reported (see
