@@ -195,6 +195,10 @@ namespace hpx::parcelset::policies::openshmem {
         std::swap(handler, handler_);
         handler(ec);
 
+        // The second handler returns this connection to the cache, the next
+        // message is encoded into the same buffer (with sendimm=0).
+        buffer_.clear();
+
         hpx::move_only_function<void(error_code const&,
             parcelset::locality const&, std::shared_ptr<sender_connection>)>
             postprocess_handler;
