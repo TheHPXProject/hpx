@@ -18,6 +18,8 @@
 #include <cstddef>
 #include <iterator>
 #include <numeric>
+#include <ranges>
+#include <sstream>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -185,6 +187,62 @@ void test_failed_launch(Executor const& exec, Shape const& shape)
     });
 }
 
+// Deferred functions that were created before the failure must not run.
+void test_failed_deferred_launch()
+{
+    namespace ex = hpx::parallel::execution;
+
+    auto const exec = hpx::execution::to_hierarchical_spawning(
+        hpx::execution::parallel_policy_executor<
+            hpx::launch::deferred_policy>());
+
+    std::vector<int> shape(64);
+    std::iota(shape.begin(), shape.end(), 0);
+
+    function<int> const f;
+    bool failed = true;
+    for (int n = 1; failed; ++n)
+    {
+        started = 0;
+        steps_left = n;
+
+        failed = false;
+        try
+        {
+            auto const results = ex::bulk_async_execute(exec, f, shape);
+            HPX_TEST_EQ(results.size(), shape.size());
+        }
+        catch (launch_failed const&)
+        {
+            failed = true;
+        }
+        HPX_TEST_EQ(started.load(), 0);
+    }
+}
+
+// The elements of a shape that can be read only once are all used if the
+// calling thread launches their tasks.
+void test_single_pass_shape()
+{
+    using iterator = std::istream_iterator<int>;
+
+    hpx::execution::parallel_executor_spawn_hierarchically exec;
+    exec.set_hierarchical_threshold(0);
+
+    std::istringstream input("0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15");
+    std::ranges::subrange<iterator, iterator,
+        std::ranges::subrange_kind::sized> const shape(iterator(input),
+        iterator(), 16);
+
+    std::vector<int> const results =
+        hpx::parallel::execution::bulk_sync_execute(
+            exec, [](int i) { return i; }, shape);
+
+    std::vector<int> expected(16);
+    std::iota(expected.begin(), expected.end(), 0);
+    HPX_TEST(results == expected);
+}
+
 int hpx_main()
 {
     // 64 elements give parts larger than the hierarchical threshold of 7, their
@@ -205,6 +263,9 @@ int hpx_main()
         test_failed_launch(fork_exec, shape);
         test_failed_launch(fork_exec, failing_shape{size});
     }
+
+    test_failed_deferred_launch();
+    test_single_pass_shape();
 
     return hpx::local::finalize();
 }
