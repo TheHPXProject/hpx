@@ -631,4 +631,17 @@ void test_equal_binary_edge_cases_sender(
 
         HPX_TEST(!result);
     }
+
+
+    {
+        // first range longer than second, matching prefix
+        auto snd_result = tt::sync_wait(
+            ex::just(iterator(std::begin(c1)), iterator(std::end(c1)),
+                std::begin(c1), std::begin(c1) + 2) |
+            hpx::equal(policy));
+
+        bool result = hpx::get<0>(snd_result.value());
+
+        HPX_TEST(!result);
+    }
 }
