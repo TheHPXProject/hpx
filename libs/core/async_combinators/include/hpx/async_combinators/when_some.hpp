@@ -265,7 +265,7 @@ namespace hpx::lcos::detail {
         std::enable_if_t<traits::is_future_v<Future>> operator()(
             Future& future) const
         {
-            std::size_t counter = when_.count_.load(std::memory_order_seq_cst);
+            std::size_t counter = when_.count_.load(std::memory_order_relaxed);
             if (counter < when_.needed_count_)
             {
                 // handle future only if not enough futures are ready
@@ -292,18 +292,8 @@ namespace hpx::lcos::detail {
                     }
                 }
 
-                {
-                    using mutex_type =
-                        typename detail::when_some<Sequence>::mutex_type;
-                    std::lock_guard<mutex_type> l(when_.mtx_);
-                    when_.values_.indices.push_back(idx_);
-                }
-
-                if (when_.count_.fetch_add(1) + 1 == when_.needed_count_)
-                {
-                    when_.goal_reached_on_calling_thread_.store(
-                        true, std::memory_order_release);
-                }
+                when_.on_future_ready(
+                    idx_, hpx::execution_base::this_thread::agent());
             }
             ++idx_;
         }
@@ -358,26 +348,29 @@ namespace hpx::lcos::detail {
         void on_future_ready(
             std::size_t idx, hpx::execution_base::agent_ref ctx)
         {
-            std::size_t const new_count = count_.fetch_add(1) + 1;
-            if (new_count <= needed_count_)
             {
+                std::lock_guard<mutex_type> l(mtx_);
+                auto const count = count_.load(std::memory_order_relaxed);
+                if (count == needed_count_)
                 {
-                    std::lock_guard<mutex_type> l(this->mtx_);
-                    values_.indices.push_back(idx);
+                    return;
                 }
+                values_.indices.push_back(idx);
+                count_.store(count + 1, std::memory_order_relaxed);
+                if (count + 1 != needed_count_)
+                {
+                    return;
+                }
+            }
 
-                if (new_count == needed_count_)
-                {
-                    if (ctx != hpx::execution_base::this_thread::agent())
-                    {
-                        ctx.resume();
-                    }
-                    else
-                    {
-                        goal_reached_on_calling_thread_.store(
-                            true, std::memory_order_release);
-                    }
-                }
+            if (ctx != hpx::execution_base::this_thread::agent())
+            {
+                ctx.resume();
+            }
+            else
+            {
+                goal_reached_on_calling_thread_.store(
+                    true, std::memory_order_release);
             }
         }
 
@@ -419,8 +412,8 @@ namespace hpx::lcos::detail {
                     "hpx::lcos::detail::when_some::operator()");
             }
 
-            // at least N futures should be ready
-            HPX_ASSERT(count_.load(std::memory_order_acquire) >= needed_count_);
+            std::lock_guard<mutex_type> l(mtx_);
+            HPX_ASSERT(values_.indices.size() == needed_count_);
 
             return HPX_MOVE(values_);
         }
