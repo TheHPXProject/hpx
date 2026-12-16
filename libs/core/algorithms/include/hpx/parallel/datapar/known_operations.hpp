@@ -211,7 +211,7 @@ namespace hpx::parallel::detail {
     template <>
     struct datapar_unary_operation<hpx::traits::unary_operation::bit_not>
     {
-        using type = std::bit_not<>;
+        using type = datapar_complement;
     };
 
     template <>

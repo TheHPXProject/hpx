@@ -25,7 +25,7 @@ namespace hpx::parallel::detail {
     {
         template <typename T>
         HPX_HOST_DEVICE HPX_FORCEINLINE constexpr T operator()(
-            T const& a, T const& b) const
+            T const& a, T const& b) const noexcept
         {
             if constexpr (std::is_arithmetic_v<T>)
                 return b < a ? b : a;
@@ -38,12 +38,29 @@ namespace hpx::parallel::detail {
     {
         template <typename T>
         HPX_HOST_DEVICE HPX_FORCEINLINE constexpr T operator()(
-            T const& a, T const& b) const
+            T const& a, T const& b) const noexcept
         {
             if constexpr (std::is_arithmetic_v<T>)
                 return a < b ? b : a;
             else
                 return traits::choose(a < b, b, a);
+        }
+    };
+
+    // The complement of a value or of each lane of a pack. Not std::bit_not<>:
+    // the packs of some backends have no operator~.
+    HPX_CXX_CORE_EXPORT struct datapar_complement
+    {
+        template <typename T>
+        HPX_HOST_DEVICE HPX_FORCEINLINE constexpr T operator()(
+            T const& x) const noexcept
+        {
+            if constexpr (std::is_arithmetic_v<T>)
+                return static_cast<T>(~x);
+            else if constexpr (requires { T(~x); })
+                return ~x;
+            else
+                return x ^ T(static_cast<typename T::value_type>(-1));
         }
     };
 

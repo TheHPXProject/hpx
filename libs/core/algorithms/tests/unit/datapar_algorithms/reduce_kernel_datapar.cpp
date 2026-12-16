@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -57,6 +58,72 @@ struct user_add
     template <typename T>
     constexpr T operator()(T const& a, T const& b) const
     {
+        return a + b;
+    }
+};
+
+// takes elements only
+struct scalar_add
+{
+    constexpr double operator()(double a, double b) const
+    {
+        return a + b;
+    }
+};
+
+// can't be copied
+struct move_only_square
+{
+    move_only_square() = default;
+    move_only_square(move_only_square&&) = default;
+    move_only_square& operator=(move_only_square&&) = default;
+
+    template <typename T>
+    constexpr auto operator()(T const& x) const
+    {
+        return x * x;
+    }
+};
+
+// gives the sum for elements that aren't const and for packs, the difference
+// for const elements
+struct sum_of_mutable
+{
+    template <typename T>
+    constexpr auto operator()(T&& a, T&& b) const
+    {
+        if constexpr (std::is_same_v<T, double const&>)
+            return a - b;
+        else
+            return a + b;
+    }
+};
+
+// takes packs as lvalues only
+struct lvalue_square
+{
+    template <typename T>
+    constexpr auto operator()(T const& x) const
+    {
+        return x * x;
+    }
+
+    template <typename T>
+        requires(!std::is_reference_v<T> && !std::is_const_v<T> &&
+                    !std::is_arithmetic_v<T>)
+    void operator()(T&&) const = delete;
+};
+
+// throws for elements
+struct throwing_add
+{
+    template <typename T>
+    T operator()(T const& a, T const& b) const
+    {
+        if constexpr (std::is_same_v<T, double>)
+        {
+            throw std::runtime_error("throwing_add");
+        }
         return a + b;
     }
 };
@@ -150,6 +217,15 @@ static_assert(kernel<simd_policy, double>);
 static_assert(kernel<simd_policy, double, user_add, user_square>);
 static_assert(kernel<par_simd_policy, int, user_add>);
 static_assert(!kernel<unseq_policy, int>);
+
+// but not for a reduction that takes elements only
+static_assert(!kernel<simd_policy, double, scalar_add>);
+
+// the kernel copies the functions
+static_assert(!kernel<seq_policy, double, std::plus<>, move_only_square>);
+static_assert(!kernel<seq_policy, double, std::plus<>,
+    hpx::simd_safe_function<move_only_square>>);
+static_assert(!kernel<simd_policy, double, std::plus<>, move_only_square>);
 
 ///////////////////////////////////////////////////////////////////////////////
 template <typename T>
@@ -301,6 +377,19 @@ void test_narrow()
         static_cast<short>(expected));
 }
 
+// products of the elements (the neutral element isn't 0)
+template <typename T>
+void test_product()
+{
+    std::vector<T> const v(20, T(2));
+    HPX_TEST_EQ(hpx::reduce(hpx::execution::seq, v.begin(), v.end(), T(3),
+                    std::multiplies<>()),
+        T(3 << 20));
+    HPX_TEST_EQ(hpx::reduce(hpx::execution::simd, v.begin(), v.end(), T(3),
+                    std::multiplies<>()),
+        T(3 << 20));
+}
+
 // a difference depends on the order
 void test_order()
 {
@@ -320,6 +409,76 @@ void test_known_not_safe()
     HPX_TEST_EQ(hpx::reduce(hpx::execution::par, v.begin(), v.end(), 0,
                     detail::add_elements()),
         100);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// The functions are called as in the scalar loop.
+void test_calls()
+{
+    auto a = make_values<double>(103, 7);
+    auto b = make_values<double>(103, 3);
+    double squares = 0.0, sums = 0.0, differences = 0.0;
+    for (std::size_t i = 0; i != a.size(); ++i)
+    {
+        squares += a[i] * a[i];
+        sums += a[i] + b[i];
+        differences += a[i] - b[i];
+    }
+
+    HPX_TEST_EQ(hpx::transform_reduce(hpx::execution::seq, a.begin(), a.end(),
+                    0.0, std::plus<>(), move_only_square()),
+        squares);
+    HPX_TEST_EQ(hpx::transform_reduce(hpx::execution::seq, a.begin(), a.end(),
+                    0.0, std::plus<>(), hpx::simd_safe(lvalue_square())),
+        squares);
+
+    // one pair and all of them
+    HPX_TEST_EQ(
+        hpx::transform_reduce(hpx::execution::seq, a.begin(), a.begin() + 1,
+            b.begin(), 0.0, std::plus<>(), hpx::simd_safe(sum_of_mutable())),
+        a[0] + b[0]);
+    static_assert(
+        applies<seq_policy, double, std::plus<>,
+            decltype(hpx::simd_safe(sum_of_mutable())), double*, double*> ==
+        takes_kernel);
+    HPX_TEST_EQ(
+        hpx::transform_reduce(hpx::execution::seq, a.cbegin(), a.cbegin() + 1,
+            b.cbegin(), 0.0, std::plus<>(), hpx::simd_safe(sum_of_mutable())),
+        a[0] - b[0]);
+    HPX_TEST(sums != differences);
+
+#if defined(HPX_HAVE_DATAPAR_STD_SIMD)
+    // this backend applies the function to the lanes
+    double sum = 0.0;
+    for (double const x : a)
+    {
+        sum += x;
+    }
+    HPX_TEST_EQ(hpx::reduce(hpx::execution::simd, a.begin(), a.end(), 0.0,
+                    scalar_add()),
+        sum);
+#endif
+}
+
+// an exception of the reduction reaches the caller, also if it is thrown when
+// the lanes of the last pack are combined
+void test_exceptions()
+{
+    for (std::size_t const count : {lanes_of<double>, 10 * lanes_of<double>})
+    {
+        std::vector<double> const v(count, 1.0);
+        bool caught = false;
+        try
+        {
+            hpx::reduce(hpx::execution::seq, v.begin(), v.end(), 0.0,
+                hpx::simd_safe(throwing_add()));
+        }
+        catch (hpx::exception_list const&)
+        {
+            caught = true;
+        }
+        HPX_TEST(caught);
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -374,8 +533,14 @@ int hpx_main()
 
     test_vectorpack();
     test_narrow();
+    test_product<int>();
+    test_product<std::int64_t>();
+    test_product<float>();
+    test_product<double>();
     test_order();
     test_known_not_safe();
+    test_calls();
+    test_exceptions();
     test_elements_per_call();
 
     return hpx::local::finalize();

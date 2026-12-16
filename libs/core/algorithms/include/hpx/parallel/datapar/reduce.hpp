@@ -134,8 +134,9 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     // Whether F called with Args gives an R.
     template <typename R, typename F, typename... Args>
-    concept datapar_gives = requires(F& f, Args const&... args) {
-        requires std::is_same_v<std::decay_t<decltype(HPX_INVOKE(f, args...))>,
+    concept datapar_gives = requires(F& f, Args&&... args) {
+        requires std::is_same_v<
+            std::decay_t<decltype(HPX_INVOKE(f, HPX_FORWARD(Args, args)...))>,
             R>;
     };
 
@@ -196,40 +197,62 @@ namespace hpx::parallel::detail {
     template <typename Pack, typename>
     using datapar_pack_for = Pack;
 
-    // Whether Convert, called with elements of type V (one or two), gives
-    // what the kernel computes for packs of them: T for elements, and a pack
-    // of T with as many lanes for packs (Pack for each of the Vs). This
+    // What Convert gives for packs (Pack for each of the Iters), void if it
+    // can't be called with them.
+    template <typename Convert, typename Pack, typename Iter, typename... Iters>
+    constexpr auto datapar_converted_pack_of() noexcept
+    {
+        using function =
+            datapar_pack_function_t<Convert, std::iter_value_t<Iter>>;
+        if constexpr (std::is_invocable_v<function&, Pack const&,
+                          datapar_pack_for<Pack, Iters> const&...>)
+        {
+            return std::type_identity<
+                std::decay_t<std::invoke_result_t<function&, Pack const&,
+                    datapar_pack_for<Pack, Iters> const&...>>>{};
+        }
+        else
+        {
+            return std::type_identity<void>{};
+        }
+    }
+
+    template <typename Convert, typename Pack, typename Iter, typename... Iters>
+    using datapar_converted_pack_t =
+        typename decltype(datapar_converted_pack_of<Convert, Pack, Iter,
+            Iters...>())::type;
+
+    // Whether Convert, called with the elements of the Iters (one or two),
+    // gives what the kernel computes for packs of them: T for elements, and a
+    // pack of T with as many lanes for packs (Pack for each of the Iters). This
     // excludes x * x on std::uint8_t, an int for elements but a pack of
     // std::uint8_t for packs. A function marked with hpx::simd_safe that takes
     // no packs is an error (see datapar_reduce_kernel), not a reason to take
     // the scalar loop.
     template <typename ExPolicy, typename Convert, typename T, typename Pack,
-        typename V, typename... Vs>
+        typename Iter, typename... Iters>
     constexpr bool datapar_conversion_applies() noexcept
     {
-        using function = datapar_pack_function_t<Convert, V>;
+        using V = std::iter_value_t<Iter>;
         if constexpr (datapar_may_call_with_packs_v<ExPolicy, Convert, V> &&
-            datapar_gives<T, Convert const, V, Vs...>)
+            datapar_gives<T, Convert const, std::iter_reference_t<Iter>,
+                std::iter_reference_t<Iters>...>)
         {
-            if constexpr (std::is_invocable_v<function&, Pack const&,
-                              datapar_pack_for<Pack, Vs> const&...>)
+            using result =
+                datapar_converted_pack_t<Convert, Pack, Iter, Iters...>;
+            if constexpr (std::is_void_v<result>)
             {
-                using result = std::decay_t<std::invoke_result_t<function&,
-                    Pack const&, datapar_pack_for<Pack, Vs> const&...>>;
-                if constexpr (traits::is_vector_pack_v<result>)
-                {
-                    return std::is_same_v<typename result::value_type, T> &&
-                        traits::vector_pack_size_v<result> ==
-                        traits::vector_pack_size_v<Pack>;
-                }
-                else
-                {
-                    return false;
-                }
+                return hpx::traits::is_simd_safe_v<Convert, V>;
+            }
+            else if constexpr (traits::is_vector_pack_v<result>)
+            {
+                return std::is_same_v<typename result::value_type, T> &&
+                    traits::vector_pack_size_v<result> ==
+                    traits::vector_pack_size_v<Pack>;
             }
             else
             {
-                return hpx::traits::is_simd_safe_v<Convert, V>;
+                return false;
             }
         }
         else
@@ -238,12 +261,14 @@ namespace hpx::parallel::detail {
         }
     }
 
-    // Whether the kernel can combine packs of T with Reduce: it may call it
-    // with packs and in any grouping, and the steps are computed in T. A known
-    // operation whose result is wider than T (int for the sum of two values of
-    // type char) qualifies as well: the scalar loop converts each step back to
-    // T, which wraps around as the lanes do.
-    template <typename ExPolicy, typename Reduce, typename T>
+    // Whether the kernel can combine packs of T (Pack, void if not known) with
+    // Reduce: it may call it with packs and in any grouping, and the steps are
+    // computed in T. A known operation whose result is wider than T (int for
+    // the sum of two values of type char) qualifies as well: the scalar loop
+    // converts each step back to T, which wraps around as the lanes do. The
+    // vectorpack policies may be used with a reduction that takes elements
+    // only, which the loop of datapar_reduce can handle with some backends.
+    template <typename ExPolicy, typename Reduce, typename T, typename Pack>
     constexpr bool datapar_reduction_applies() noexcept
     {
         constexpr auto operation =
@@ -259,7 +284,21 @@ namespace hpx::parallel::detail {
         }
         else
         {
-            return datapar_gives<T, datapar_pack_function_t<Reduce, T>, T, T>;
+            using function = datapar_pack_function_t<Reduce, T>;
+            if constexpr (!datapar_gives<T, function, T const&, T const&>)
+            {
+                return false;
+            }
+            else if constexpr (hpx::traits::is_simd_safe_v<Reduce, T> ||
+                std::is_void_v<Pack>)
+            {
+                return true;
+            }
+            else
+            {
+                return std::is_invocable_r_v<Pack, function&, Pack const&,
+                    Pack const&>;
+            }
         }
     }
 
@@ -267,7 +306,9 @@ namespace hpx::parallel::detail {
     // ranges of Iters, accumulating in a T, run the kernel below. This is the
     // case for contiguous ranges of the same value type if the conversion and
     // the reduction may be called with packs, and where no step is computed in
-    // another type than in the scalar loop. Floating point values qualify:
+    // another type than in the scalar loop. The kernel has copies of the
+    // functions, those that can't be copied keep the loop. Floating point
+    // values qualify:
     // reduce and transform_reduce may group them in any way. The other calls
     // run the loop of datapar_reduce for the vectorpack policies and the
     // scalar loop for the other ones. The unsequenced policies have loops of
@@ -291,17 +332,24 @@ namespace hpx::parallel::detail {
                 using V = std::iter_value_t<Iter>;
                 using convert = std::decay_t<Convert>;
                 using reduce = std::decay_t<Reduce>;
-                // (nested, the reduction is called with packs of T only if the
-                // conversion gives them)
-                if constexpr ((hpx::is_vectorpack_execution_policy_v<
-                                   std::decay_t<ExPolicy>> ||
-                                  (datapar_has_fast_operation<convert, V>() &&
-                                      datapar_has_fast_operation<reduce,
-                                          T>())) &&
-                    datapar_conversion_applies<ExPolicy, convert, T, pack, V,
-                        std::iter_value_t<Iters>...>())
+                // (nested, as the checks call the functions with packs, the
+                // reduction with those the conversion gives)
+                if constexpr (std::is_copy_constructible_v<convert> &&
+                    std::is_copy_constructible_v<reduce>)
                 {
-                    return datapar_reduction_applies<ExPolicy, reduce, T>();
+                    if constexpr ((hpx::is_vectorpack_execution_policy_v<
+                                       std::decay_t<ExPolicy>> ||
+                                      (datapar_has_fast_operation<convert,
+                                           V>() &&
+                                          datapar_has_fast_operation<reduce,
+                                              T>())) &&
+                        datapar_conversion_applies<ExPolicy, convert, T, pack,
+                            Iter, Iters...>())
+                    {
+                        return datapar_reduction_applies<ExPolicy, reduce, T,
+                            datapar_converted_pack_t<convert, pack, Iter,
+                                Iters...>>();
+                    }
                 }
             }
         }
@@ -321,7 +369,36 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE auto datapar_converted_pack(
         Convert& conv, std::size_t const i, Vs const*... firsts)
     {
-        return HPX_INVOKE(conv, datapar_load_pack<Pack>(firsts + i)...);
+        // (as const lvalues, for which datapar_converted_pack_of checks conv)
+        return HPX_INVOKE(conv,
+            static_cast<Pack const&>(datapar_load_pack<Pack>(firsts + i))...);
+    }
+
+    // Combines init with the lanes of a pack. The reductions of the backends
+    // are noexcept: a function that may throw is called with one lane at a
+    // time, so that its exceptions reach the caller of the algorithm.
+    template <typename T, typename Reduce, typename Pack>
+    HPX_HOST_DEVICE HPX_FORCEINLINE T datapar_collapse_pack(
+        T init, Reduce& r, Pack pack)
+    {
+        if constexpr (hpx::traits::binary_operation_of_v<Reduce, T> !=
+                hpx::traits::binary_operation::none ||
+            (std::is_nothrow_invocable_v<Reduce&, T const&, T const&> &&
+                std::is_nothrow_invocable_v<Reduce&, Pack const&,
+                    Pack const&>) )
+        {
+            return static_cast<T>(HPX_INVOKE(r, init, traits::reduce(r, pack)));
+        }
+        else
+        {
+            for (std::size_t i = 0; i != traits::vector_pack_size_v<Pack>; ++i)
+            {
+                // (as an element: get may give a proxy)
+                T const lane = static_cast<T>(traits::get(pack, i));
+                init = static_cast<T>(HPX_INVOKE(r, std::as_const(init), lane));
+            }
+            return init;
+        }
     }
 
     // Reduces count elements into init. Four running packs: each step waits
@@ -330,11 +407,13 @@ namespace hpx::parallel::detail {
     //
     // Not inlined: the parallel algorithms inline their parts into large
     // functions, where gcc then stops inlining the operations on the packs.
+    // V and Vs are const for const ranges only, so that the conversion is
+    // called with the elements as in the scalar loop.
     HPX_CXX_CORE_EXPORT template <typename Pack, typename T, typename Reduce,
         typename Convert, typename V, typename... Vs>
     HPX_HOST_DEVICE HPX_NOINLINE T datapar_reduce_kernel(
-        std::size_t const count, T init, Reduce r, Convert conv, V const* first,
-        Vs const*... firsts)
+        std::size_t const count, T init, Reduce r, Convert conv, V* first,
+        Vs*... firsts)
     {
         constexpr std::size_t lanes = traits::vector_pack_size_v<Pack>;
 
@@ -391,7 +470,7 @@ namespace hpx::parallel::detail {
                 acc = HPX_INVOKE(r, acc,
                     datapar_converted_pack<Pack>(conv, i, first, firsts...));
             }
-            init = static_cast<T>(HPX_INVOKE(r, init, traits::reduce(r, acc)));
+            init = datapar_collapse_pack(HPX_MOVE(init), r, acc);
         }
         for (/**/; i != count; ++i)
         {
