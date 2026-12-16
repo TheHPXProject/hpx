@@ -24,3 +24,11 @@ foreach(test ${tests})
     "modules.parcelport_openshmem" ${test} ${${test}_PARAMETERS}
   )
 endforeach()
+
+# all parcels are queued, the connections are reused
+add_hpx_unit_test(
+  "modules.parcelport_openshmem" openshmem_remote_action_queued
+  EXECUTABLE openshmem_remote_action
+  PSEUDO_DEPS_NAME openshmem_remote_action ${openshmem_remote_action_PARAMETERS}
+  ARGS --hpx:ini=hpx.parcel.openshmem.sendimm=0
+)
