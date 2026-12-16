@@ -152,6 +152,22 @@ std::pair<process::child, hpx::id_type> launch_worker(
     return std::make_pair(HPX_MOVE(worker), new_locality);
 }
 
+// Ends a worker that is still running when the test gives up early, the
+// console would wait for it at shutdown otherwise. Errors are ignored, the
+// test has failed already.
+void abandon_worker(process::child& worker, hpx::id_type const& id)
+{
+    if (worker)
+    {
+        worker.terminate().wait();
+    }
+    if (id)
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        hpx::force_disconnect(id, ec);
+    }
+}
+
 // Asks `caller` to call `target` and returns what it reported (see
 // ping_from_here()), or -1 if the report itself did not arrive in time.
 int ping_from(hpx::id_type const& caller, hpx::id_type const& target)
@@ -172,6 +188,8 @@ void test_running_locality_reaches_late_locality(fs::path const& exe)
     auto [worker_b, b] = launch_worker(exe, 2);
     if (!a || !b)
     {
+        abandon_worker(worker_a, a);
+        abandon_worker(worker_b, b);
         return;
     }
 
@@ -187,6 +205,8 @@ void test_running_locality_reaches_late_locality(fs::path const& exe)
     auto [worker_c, c] = launch_worker(exe, 3);
     if (!c)
     {
+        abandon_worker(worker_c, c);
+        abandon_worker(worker_b, b);
         return;
     }
 

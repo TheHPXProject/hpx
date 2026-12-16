@@ -44,6 +44,7 @@ if(HPX_WITH_SUPERVISION)
 
     set(force_disconnect_late_locality_PARAMETERS
         RUN_SERIAL
+        TIMEOUT 300
         --launch=$<TARGET_FILE:force_disconnect_worker>
         # Force use of the TCP parcelport
         --hpx:ini=hpx.parcel.tcp.priority=1000
