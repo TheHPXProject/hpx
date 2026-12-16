@@ -27,6 +27,7 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/topology.hpp>
@@ -204,8 +205,8 @@ namespace {
     }
 
     // The shared last level as the runtime finds it: the last level up to
-    // L3 above the first processing unit, if more than one core shares it;
-    // its level and size, {0, 0} if there is none.
+    // L3 above the first processing unit, if the cores of the workers share
+    // it; its level and size, {0, 0} if there is none.
     std::pair<int, std::size_t> shared_cache()
     {
         auto const& topo = hpx::threads::get_topology();
@@ -214,8 +215,12 @@ namespace {
             hpx::threads::cache_info const info = topo.get_cache_info(0, level);
             if (info.size != 0 && info.cores != 0)
             {
-                return info.cores > 1 ? std::make_pair(level, info.size) :
-                                        std::make_pair(0, std::size_t(0));
+                bool const shared = hpx::execution::experimental::detail::
+                    is_cache_shared_by_pool(info.cores,
+                        hpx::resource::get_partitioner()
+                            .get_num_worker_cores());
+                return shared ? std::make_pair(level, info.size) :
+                                std::make_pair(0, std::size_t(0));
             }
         }
         return {0, 0};
