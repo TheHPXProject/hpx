@@ -44,6 +44,7 @@ struct test_address
 
     void save(hpx::serialization::output_archive& ar) const
     {
+        saved_big_endian = ar.endian_big();
         ar << name_ << rank_;
     }
 
@@ -71,6 +72,9 @@ struct test_address
 
     std::string name_;
     std::uint32_t rank_ = 0;
+
+    // the byte order of the archive used by the last call to save()
+    static inline bool saved_big_endian = false;
 };
 
 using endpoints_type = hpx::parcelset::endpoints_type;
@@ -89,6 +93,43 @@ endpoints_type load(std::vector<char> const& buffer)
     hpx::serialization::input_archive ar(buffer, buffer.size());
     ar >> endpoints;
     return endpoints;
+}
+
+// The bytes of an endpoint may be freed before the archive is sent: they must
+// not be referred to by a zero-copy chunk, however small the threshold is.
+void test_no_zero_copy_chunks(endpoints_type const& endpoints)
+{
+    std::vector<char> buffer;
+    std::vector<hpx::serialization::serialization_chunk> chunks;
+    {
+        hpx::serialization::output_archive ar(buffer, 0U, &chunks, nullptr, 1);
+        ar << endpoints;
+        ar.flush();
+    }
+
+    for (auto const& chunk : chunks)
+    {
+        HPX_TEST(
+            chunk.type_ == hpx::serialization::chunk_type::chunk_type_index);
+    }
+}
+
+// The endpoint is written with the byte order of the archive that holds it.
+void test_byte_order(endpoints_type const& endpoints)
+{
+    using hpx::serialization::archive_flags;
+
+    for (bool const big : {true, false})
+    {
+        test_address::saved_big_endian = !big;
+
+        std::vector<char> buffer;
+        hpx::serialization::output_archive ar(buffer,
+            big ? archive_flags::endian_big : archive_flags::endian_little);
+        ar << endpoints;
+
+        HPX_TEST_EQ(test_address::saved_big_endian, big);
+    }
 }
 
 endpoints_type make_endpoints(std::uint32_t const rank)
@@ -129,6 +170,11 @@ int main()
     HPX_TEST(save(copy) == sent);
     endpoints_type const moved = std::move(copy);
     HPX_TEST(save(moved) == sent);
+
+    test_no_zero_copy_chunks(make_endpoints(1));
+    test_no_zero_copy_chunks(received);
+
+    test_byte_order(make_endpoints(1));
 
     // comparisons
     auto const& first = received.at("no_such_parcelport");
