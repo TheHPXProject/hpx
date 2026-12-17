@@ -25,6 +25,7 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -158,6 +159,109 @@ private:
 // registers the conduit before the runtime starts
 hpx::plugins::device_conduit_factory<file_conduit> const file_conduit_factory;
 
+// A transport created for a message that fails to encode must not post its
+// queued chunks. The same transport posts them once encoding has committed.
+class recording_conduit
+  : public hpx::parcelset::device_conduit_impl<recording_conduit>
+{
+public:
+    static std::string name_impl()
+    {
+        return "recording";
+    }
+
+    bool can_reach_impl(std::uint32_t) const noexcept
+    {
+        return true;
+    }
+
+    void send_impl(std::uint32_t, detail::device_chunk_descriptor const&,
+        void const*, std::size_t,
+        hpx::move_only_function<void(std::exception_ptr)> sent)
+    {
+        ++sends;
+        sent(nullptr);
+    }
+
+    void recv_impl(detail::device_chunk_descriptor const&, void*, std::size_t,
+        std::function<void(std::exception_ptr)> done)
+    {
+        done(nullptr);
+    }
+
+    std::atomic<std::size_t> sends{0};
+};
+
+void test_deferred_send()
+{
+    recording_conduit conduit;
+    char data = 0;
+    {
+        auto transport = conduit.sender(hpx::get_locality_id(), nullptr);
+        [[maybe_unused]] auto descriptor = transport->send(&data, 1);
+    }
+    HPX_TEST_EQ(conduit.sends.load(), std::size_t(0));
+
+    auto transport = conduit.sender(hpx::get_locality_id(), nullptr);
+    [[maybe_unused]] auto descriptor = transport->send(&data, 1);
+    HPX_TEST_EQ(conduit.sends.load(), std::size_t(0));
+    transport->start_sends();
+    HPX_TEST_EQ(conduit.sends.load(), std::size_t(1));
+}
+
+// A failed chunk must not prevent later chunks of the committed message
+// from starting, even if the conduit throws instead of calling sent.
+class throwing_conduit
+  : public hpx::parcelset::device_conduit_impl<throwing_conduit>
+{
+public:
+    static std::string name_impl()
+    {
+        return "throwing";
+    }
+
+    bool can_reach_impl(std::uint32_t) const noexcept
+    {
+        return true;
+    }
+
+    void send_impl(std::uint32_t, detail::device_chunk_descriptor const&,
+        void const*, std::size_t,
+        hpx::move_only_function<void(std::exception_ptr)> sent)
+    {
+        if (++sends == 1)
+        {
+            throw std::runtime_error("first send failed");
+        }
+        sent(nullptr);
+    }
+
+    void recv_impl(detail::device_chunk_descriptor const&, void*, std::size_t,
+        std::function<void(std::exception_ptr)> done)
+    {
+        done(nullptr);
+    }
+
+    std::size_t sends = 0;
+};
+
+void test_throwing_send_does_not_skip_chunks()
+{
+    throwing_conduit conduit;
+    char data = 0;
+    auto transport = conduit.sender(hpx::get_locality_id(), nullptr);
+    [[maybe_unused]] auto first = transport->send(&data, 1);
+    [[maybe_unused]] auto second = transport->send(&data, 1);
+    // Drain marks conduit errors as reportable during shutdown without
+    // terminating this test runtime. There are no active sends yet.
+    HPX_TEST(conduit.drain(std::chrono::steady_clock::duration::zero()));
+    transport->start_sends();
+
+    HPX_TEST_EQ(conduit.sends, std::size_t(2));
+    HPX_TEST_EQ(conduit.statistics().chunks_sent, std::uint64_t(1));
+    HPX_TEST(conduit.drain(std::chrono::steady_clock::duration::zero()));
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // data whose zero-copy chunk is marked as device memory
 struct device_like
@@ -257,6 +361,8 @@ hpx::parcelset::device_conduit_statistics wait_for_sends(
 
 int hpx_main()
 {
+    test_deferred_send();
+    test_throwing_send_does_not_skip_chunks();
     hpx::parcelset::device_conduit const* conduit =
         hpx::parcelset::get_device_conduit();
     HPX_TEST(conduit != nullptr);

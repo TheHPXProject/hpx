@@ -200,11 +200,17 @@ namespace hpx::parcelset::policies::tcp {
         }
 
         /// handle completed write operation
-        void handle_write(std::error_code const& e, std::size_t /* bytes */)
+        void handle_write(std::error_code const& e, std::size_t bytes)
         {
 #if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
             state_ = state_handle_write;
 #endif
+            // A failed chunk write may happen after the receiver decoded the
+            // archive. In that case the receiver owns its ID credits.
+            if (e)
+            {
+                buffer_.note_failed_write(bytes);
+            }
             // just call initial handler
             handler_(e);
 

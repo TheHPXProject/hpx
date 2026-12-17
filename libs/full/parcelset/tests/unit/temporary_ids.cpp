@@ -497,6 +497,247 @@ namespace {
         HPX_TEST_EQ(servers_alive.load(), alive_before);
     }
 
+    // A real serialization pass may fail after writing a managed id. The
+    // credit already taken from the preprocessing data must then be returned.
+    void test_failed_real_pass_returns_taken_credit()
+    {
+        using hpx::serialization::detail::preprocess_gid_types;
+
+        std::size_t const alive_before = servers_alive;
+        {
+            hpx::id_type held = hpx::new_<server>(hpx::find_here()).get();
+            preprocess_gid_types::split_gids_type split_gids;
+            split_gids.emplace_back(stripped(held), split_credit(held));
+
+            std::vector<char> data;
+            bool caught = false;
+            try
+            {
+                hpx::serialization::output_archive archive(
+                    data, archive_flags());
+                auto& credits = archive.get_extra_data<preprocess_gid_types>();
+                credits.track_taken_gids();
+                credits.set_split_gids(HPX_MOVE(split_gids));
+                archive << held << failing{};
+            }
+            catch (std::runtime_error const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+        }
+
+        for (int i = 0; i != 500 && servers_alive != alive_before; ++i)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        HPX_TEST_EQ(servers_alive.load(), alive_before);
+    }
+
+    void test_failed_real_pass_returns_moved_credit()
+    {
+        using hpx::serialization::detail::preprocess_gid_types;
+
+        std::size_t const alive_before = servers_alive;
+        {
+            hpx::id_type held = hpx::new_<server>(hpx::find_here()).get();
+            hpx::id_type moved(split_credit(held),
+                hpx::id_type::management_type::managed_move_credit);
+
+            std::vector<char> data;
+            bool caught = false;
+            try
+            {
+                hpx::serialization::output_archive archive(
+                    data, archive_flags());
+                archive.enable_credit_tracking();
+                archive.get_extra_data<preprocess_gid_types>()
+                    .track_taken_gids();
+                archive << moved << failing{};
+            }
+            catch (std::runtime_error const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+        }
+
+        for (int i = 0; i != 500 && servers_alive != alive_before; ++i)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        HPX_TEST_EQ(servers_alive.load(), alive_before);
+    }
+
+    // A standalone archive leaves a successfully serialized credit with its
+    // bytes. Only the parcel encoder may claim it for write-failure cleanup.
+    void test_standalone_archive_keeps_moved_credit()
+    {
+        using hpx::serialization::detail::preprocess_gid_types;
+
+        std::size_t const alive_before = servers_alive;
+        hpx::id_type held = hpx::new_<server>(hpx::find_here()).get();
+        hpx::id_type moved(split_credit(held),
+            hpx::id_type::management_type::managed_move_credit);
+
+        std::vector<char> data;
+        {
+            hpx::serialization::output_archive archive(data, archive_flags());
+            archive << moved;
+            HPX_TEST(
+                archive.try_get_extra_data<preprocess_gid_types>() == nullptr);
+            archive.flush();
+            data.resize(archive.bytes_written());
+        }
+
+        hpx::id_type received;
+        {
+            hpx::serialization::input_archive archive(data, data.size());
+            archive >> received;
+        }
+        HPX_TEST(refers_to(received, held));
+
+        moved = hpx::invalid_id;
+        held = hpx::invalid_id;
+        HPX_TEST_EQ(servers_alive.load(), alive_before + 1);
+
+        received = hpx::invalid_id;
+        for (int i = 0; i != 500 && servers_alive != alive_before; ++i)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        HPX_TEST_EQ(servers_alive.load(), alive_before);
+    }
+
+    // A move-credit id stays valid after a save but no longer owns credits.
+    // A later failed save must not try to return that empty credit again.
+    void test_failed_real_pass_skips_empty_moved_credit()
+    {
+        using hpx::serialization::detail::preprocess_gid_types;
+
+        std::size_t const alive_before = servers_alive;
+        {
+            hpx::id_type held = hpx::new_<server>(hpx::find_here()).get();
+            hpx::id_type moved(split_credit(held),
+                hpx::id_type::management_type::managed_move_credit);
+            preprocess_gid_types::split_gids_type transferred;
+
+            {
+                std::vector<char> data;
+                hpx::serialization::output_archive archive(
+                    data, archive_flags());
+                archive.enable_credit_tracking();
+                auto& credits = archive.get_extra_data<preprocess_gid_types>();
+                credits.track_taken_gids();
+                archive << moved;
+                transferred = credits.move_taken_gids();
+            }
+            HPX_TEST_EQ(transferred.size(), std::size_t(1));
+
+            std::vector<char> data;
+            bool caught = false;
+            try
+            {
+                hpx::serialization::output_archive archive(
+                    data, archive_flags());
+                archive.enable_credit_tracking();
+                auto& credits = archive.get_extra_data<preprocess_gid_types>();
+                credits.track_taken_gids();
+                archive << moved;
+                HPX_TEST(!credits.has_taken_gids());
+                archive << failing{};
+            }
+            catch (std::runtime_error const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+            preprocess_gid_types::return_credits(transferred);
+        }
+
+        for (int i = 0; i != 500 && servers_alive != alive_before; ++i)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        HPX_TEST_EQ(servers_alive.load(), alive_before);
+    }
+
+#if !defined(HPX_HAVE_CXX_MODULES)
+    // call_for_each and message_credits are implementation details that are
+    // intentionally not exported by the parcelset C++ module.
+    void test_failed_write_returns_encoded_credit()
+    {
+        std::size_t const alive_before = servers_alive;
+        {
+            hpx::id_type held = hpx::new_<server>(hpx::find_here()).get();
+            auto credits =
+                std::make_shared<hpx::parcelset::detail::message_credits>();
+            credits->gids_.emplace_back(stripped(held), split_credit(held));
+
+            hpx::parcelset::detail::call_for_each callback(
+                {}, {}, nullptr, HPX_MOVE(credits));
+            callback(std::make_error_code(std::errc::connection_reset));
+        }
+
+        for (int i = 0; i != 500 && servers_alive != alive_before; ++i)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        HPX_TEST_EQ(servers_alive.load(), alive_before);
+    }
+
+    void test_failed_chunk_write_keeps_decoded_credit()
+    {
+        std::size_t const alive_before = servers_alive;
+        hpx::id_type held = hpx::new_<server>(hpx::find_here()).get();
+        hpx::id_type received;
+        {
+            auto credits =
+                std::make_shared<hpx::parcelset::detail::message_credits>();
+            auto transferred_gid = split_credit(held);
+            credits->gids_.emplace_back(stripped(held), transferred_gid);
+            received = hpx::id_type(
+                transferred_gid, hpx::id_type::management_type::managed);
+
+            hpx::parcelset::parcel_buffer<> buffer;
+            buffer.data_.resize(4);
+            buffer.transmission_chunks_.emplace_back(0, 4);
+            buffer.message_credits_transferred_ = credits->receiver_may_own_;
+            std::size_t const archive_end = sizeof(buffer.size_) +
+                sizeof(buffer.data_size_) + sizeof(buffer.num_chunks_) +
+                sizeof(
+                    hpx::parcelset::parcel_buffer<>::transmission_chunk_type) +
+                buffer.data_.size();
+
+            buffer.note_failed_write(archive_end - 1);
+            HPX_TEST(
+                !credits->receiver_may_own_->load(std::memory_order_acquire));
+            buffer.note_failed_write(archive_end);
+            HPX_TEST(
+                credits->receiver_may_own_->load(std::memory_order_acquire));
+
+            hpx::parcelset::detail::call_for_each callback(
+                {}, {}, nullptr, HPX_MOVE(credits));
+            callback(std::make_error_code(std::errc::connection_reset));
+        }
+
+        // The receiver has decoded the ID. A later chunk failure must not
+        // return its credit on the sender as well.
+        held = hpx::invalid_id;
+        for (int i = 0; i != 50; ++i)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+            HPX_TEST_EQ(servers_alive.load(), alive_before + 1);
+        }
+        received = hpx::invalid_id;
+        for (int i = 0; i != 500 && servers_alive != alive_before; ++i)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        HPX_TEST_EQ(servers_alive.load(), alive_before);
+    }
+#endif
+
     // A parcel that is dropped after its preprocessing (as a parcelport does
     // that can't connect to the destination) returns the credit split for
     // the id it carries, so the component goes away with its last id.
@@ -587,6 +828,14 @@ int hpx_main(hpx::program_options::variables_map&)
 
     // the credits of the parcels of a failing batch
     test_failing_batch();
+    test_failed_real_pass_returns_taken_credit();
+    test_failed_real_pass_returns_moved_credit();
+    test_standalone_archive_keeps_moved_credit();
+    test_failed_real_pass_skips_empty_moved_credit();
+#if !defined(HPX_HAVE_CXX_MODULES)
+    test_failed_write_returns_encoded_credit();
+    test_failed_chunk_write_keeps_decoded_credit();
+#endif
     test_dropped_parcel();
 
     // every credit came back: the components go away with their last id
