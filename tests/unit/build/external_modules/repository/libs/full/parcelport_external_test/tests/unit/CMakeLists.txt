@@ -10,6 +10,7 @@ add_hpx_executable(
   EXCLUDE_FROM_ALL
   FOLDER "Tests/Unit/Modules/Full/ParcelportExternalTest"
 )
+
 # a runtime without networking doesn't create any parcelports
 add_hpx_unit_test(
   "modules.parcelport_external_test" external_test_parcelport

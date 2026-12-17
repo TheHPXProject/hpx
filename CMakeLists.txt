@@ -1667,6 +1667,7 @@ hpx_option(
   CATEGORY "Modules"
   ADVANCED
 )
+
 include(HPX_ExternalModules)
 foreach(_hpx_external_entry ${HPX_WITH_EXTERNAL_MODULES})
   hpx_get_external_modules_dir("${_hpx_external_entry}" _hpx_external_dir)

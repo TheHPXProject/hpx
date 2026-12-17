@@ -35,6 +35,7 @@ function(hpx_add_external_modules name)
   cmake_parse_arguments(
     external "" "MINIMUM_HPX_VERSION" "CORE;FULL;PACKAGE_INCLUDES" ${ARGN}
   )
+
   # the directory of the file calling this function
   set(root "${CMAKE_CURRENT_LIST_DIR}")
 
@@ -43,14 +44,17 @@ function(hpx_add_external_modules name)
       "hpx_add_external_modules(${name}): unknown arguments: ${external_UNPARSED_ARGUMENTS}"
     )
   endif()
+
   if(NOT external_CORE AND NOT external_FULL)
     hpx_error(
       "hpx_add_external_modules(${name}): no modules are listed, CORE or FULL is needed"
     )
   endif()
+
   if(external_MINIMUM_HPX_VERSION AND HPX_VERSION VERSION_LESS
                                       external_MINIMUM_HPX_VERSION
   )
+
     hpx_error(
       "The external modules '${name}' need HPX V${external_MINIMUM_HPX_VERSION} or newer, this is V${HPX_VERSION}"
     )
@@ -66,13 +70,16 @@ function(hpx_add_external_modules name)
           "The external module '${module}' of '${name}' doesn't exist: there is no ${module_dir}/CMakeLists.txt"
         )
       endif()
+
       if(EXISTS "${HPX_SOURCE_DIR}/libs/core/${module}/CMakeLists.txt"
          OR EXISTS "${HPX_SOURCE_DIR}/libs/full/${module}/CMakeLists.txt"
       )
+
         hpx_error(
           "The external module '${module}' of '${name}' has the name of one of HPX's own modules"
         )
       endif()
+
       get_property(other_dir GLOBAL PROPERTY HPX_EXTERNAL_MODULE_DIR_${module})
       if(other_dir)
         hpx_error(
@@ -83,6 +90,7 @@ function(hpx_add_external_modules name)
       set_property(
         GLOBAL PROPERTY HPX_EXTERNAL_MODULE_DIR_${module} "${module_dir}"
       )
+
       set_property(
         GLOBAL APPEND PROPERTY HPX_EXTERNAL_${lib_upper}_MODULES ${module}
       )
@@ -95,18 +103,21 @@ function(hpx_add_external_modules name)
     RELATIVE "${root}/cmake"
     "${root}/cmake/*"
   )
+
   foreach(file ${cmake_files})
     if(EXISTS "${HPX_SOURCE_DIR}/cmake/${file}")
       hpx_error(
         "The file cmake/${file} of the external modules '${name}' has the name of one of HPX's own files"
       )
     endif()
+
     get_property(other_files GLOBAL PROPERTY HPX_EXTERNAL_MODULES_CMAKE_FILES)
     if("${file}" IN_LIST other_files)
       hpx_error(
         "The file cmake/${file} of the external modules '${name}' exists in another external repository as well"
       )
     endif()
+
     set_property(
       GLOBAL APPEND PROPERTY HPX_EXTERNAL_MODULES_CMAKE_FILES "${file}"
     )
@@ -118,6 +129,7 @@ function(hpx_add_external_modules name)
         "PACKAGE_INCLUDES of the external modules '${name}': there is no ${root}/cmake/${file}.cmake"
       )
     endif()
+
     set_property(
       GLOBAL APPEND PROPERTY HPX_EXTERNAL_MODULES_PACKAGE_INCLUDES "${file}"
     )
@@ -127,10 +139,12 @@ function(hpx_add_external_modules name)
     set_property(
       GLOBAL APPEND PROPERTY HPX_EXTERNAL_MODULES_CMAKE_DIRS "${root}/cmake"
     )
+
     set(CMAKE_MODULE_PATH
         ${CMAKE_MODULE_PATH} "${root}/cmake"
         PARENT_SCOPE
     )
+
     install(
       DIRECTORY "${root}/cmake/"
       DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/${HPX_PACKAGE_NAME}
@@ -180,6 +194,7 @@ function(hpx_get_external_modules_dir entry dir_variable)
         "HPX_WITH_EXTERNAL_MODULES: '${other_entry}' and '${entry}' have the same name"
       )
     endif()
+
     set_property(GLOBAL PROPERTY HPX_EXTERNAL_MODULES_URL_${name} "${entry}")
 
     hpx_info("Fetching external modules: ${url} (${tag_info})")
@@ -196,6 +211,7 @@ function(hpx_get_external_modules_dir entry dir_variable)
       GIT_TAG "${tag}"
       SOURCE_SUBDIR _hpx_skip_cmakelists
     )
+
     fetchcontent_makeavailable(${name})
     set(dir "${${name}_SOURCE_DIR}")
   else()
@@ -210,6 +226,7 @@ function(hpx_get_external_modules_dir entry dir_variable)
       "HPX_WITH_EXTERNAL_MODULES: there is no file hpx_external_modules.cmake in ${dir}"
     )
   endif()
+
   set(${dir_variable}
       "${dir}"
       PARENT_SCOPE
@@ -244,21 +261,26 @@ macro(hpx_add_external_module_directories lib module_list)
     _hpx_external_modules GLOBAL
     PROPERTY HPX_EXTERNAL_${_hpx_external_lib}_MODULES
   )
+
   if("${lib}" STREQUAL "full"
      AND NOT HPX_WITH_DISTRIBUTED_RUNTIME
      AND _hpx_external_modules
   )
+
     hpx_info(
       "External modules not added, as HPX_WITH_DISTRIBUTED_RUNTIME=OFF: ${_hpx_external_modules}"
     )
+
     set(_hpx_external_modules)
   endif()
+
   list(APPEND ${module_list} ${_hpx_external_modules})
   foreach(_hpx_external_module ${_hpx_external_modules})
     get_property(
       _hpx_external_dir GLOBAL
       PROPERTY HPX_EXTERNAL_MODULE_DIR_${_hpx_external_module}
     )
+
     add_subdirectory(
       "${_hpx_external_dir}"
       "${HPX_BINARY_DIR}/libs/${lib}/${_hpx_external_module}"

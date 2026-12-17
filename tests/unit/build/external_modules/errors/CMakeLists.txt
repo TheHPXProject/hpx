@@ -39,6 +39,7 @@ function(add_configure_test name expected)
       "-DHPX_REPOSITORY=${HPX_REPOSITORY}"
       "-DHPX_WITH_EXTERNAL_MODULES=${entries}" -DTEST_NAME=${name}
   )
+
   # an error message may be wrapped anywhere between two words
   string(REPLACE " " "[ \n]+" expected "${expected}")
   set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
@@ -47,10 +48,12 @@ endfunction()
 add_repository(
   good "hpx_add_external_modules(good CORE core_good FULL full_good)"
 )
+
 add_configure_test(
   works "added core_good.*added full_good.*configured successfully"
   "${repositories}/good"
 )
+
 add_configure_test(nothing_listed "configured successfully")
 
 # without the distributed runtime, the modules of the full library are left out
@@ -60,6 +63,7 @@ add_configure_test(
   "added core_good.*not added.*full_good.*configured successfully"
   "${repositories}/good"
 )
+
 set_tests_properties(
   local_runtime PROPERTIES FAIL_REGULAR_EXPRESSION "added full_good"
 )
@@ -69,19 +73,23 @@ set_tests_properties(
 add_repository(
   only_core "hpx_add_external_modules(only_core CORE core_only_core)"
 )
+
 file(REMOVE_RECURSE "${repositories}/only_core/libs/full")
 add_configure_test(
   only_core "added core_only_core.*configured successfully"
   "${repositories}/only_core"
 )
+
 add_repository(
   only_full "hpx_add_external_modules(only_full FULL full_only_full)"
 )
+
 file(REMOVE_RECURSE "${repositories}/only_full/libs/core")
 add_configure_test(
   only_full "added full_only_full.*configured successfully"
   "${repositories}/only_full"
 )
+
 add_configure_test(
   only_core_and_only_full
   "added core_only_core.*added full_only_full.*configured successfully"
@@ -132,6 +140,7 @@ add_repository(
   too_new
   "hpx_add_external_modules(too_new CORE core_too_new MINIMUM_HPX_VERSION 99.0)"
 )
+
 add_configure_test(
   hpx_too_old "need HPX V99.0 or newer, this is V[0-9]+[.][0-9]+[.][0-9]+"
   "${repositories}/too_new"
@@ -141,6 +150,7 @@ add_repository(
   too_early "hpx_add_external_modules(too_early FULL full_too_early)
 set(HPX_STATIC_PARCELPORT_PLUGINS parcelport_too_early CACHE INTERNAL \"\")"
 )
+
 add_configure_test(
   parcelport_too_early
   "changes HPX_STATIC_PARCELPORT_PLUGINS. This is too early"
@@ -156,6 +166,7 @@ add_repository(
   no_include
   "hpx_add_external_modules(no_include CORE core_no_include PACKAGE_INCLUDES not_there)"
 )
+
 add_configure_test(
   missing_package_include "there is no .*not_there.cmake"
   "${repositories}/no_include"
@@ -164,6 +175,7 @@ add_configure_test(
 add_repository(
   cmake_name "hpx_add_external_modules(cmake_name CORE core_cmake_name)"
 )
+
 file(WRITE "${repositories}/cmake_name/cmake/HPX_Message.cmake" "")
 add_configure_test(
   name_of_hpx_cmake_file "has the name of one of HPX's own files"
@@ -183,19 +195,23 @@ if(GIT_FOUND)
   foreach(arguments "init;-q" "checkout;-q;-b;trunk" "add;."
                     "commit;-q;-m;test;--no-gpg-sign" "tag;--no-sign;v1"
   )
+
     execute_process(
       COMMAND ${git} ${arguments}
       WORKING_DIRECTORY "${repositories}/fetched"
       RESULT_VARIABLE result
     )
+
     if(NOT result EQUAL 0)
       message(FATAL_ERROR "git ${arguments} failed")
     endif()
   endforeach()
+
   add_configure_test(
     git_repository "added core_fetched.*configured successfully"
     "file://${repositories}/fetched#v1"
   )
+
   add_configure_test(
     git_repository_default_branch
     "default branch.*added core_fetched.*configured successfully"

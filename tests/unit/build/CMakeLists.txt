@@ -293,12 +293,14 @@ add_custom_target(
     "${CMAKE_CTEST_COMMAND}" --output-on-failure
   VERBATIM
 )
+
 if(MSVC)
   set_target_properties(
     tests.unit.build.external_modules_errors PROPERTIES FOLDER
                                                         "Tests/Unit/Build"
   )
 endif()
+
 add_hpx_pseudo_dependencies(
   tests.unit.build tests.unit.build.external_modules_errors
 )
@@ -313,14 +315,17 @@ if(TARGET hpx_external_test AND with_cmake_tests)
       set(hpx_dir "${CMAKE_INSTALL_FULL_LIBDIR}/cmake/${HPX_PACKAGE_NAME}")
       set(using_install_dir TRUE)
     endif()
+
     create_cmake_test(
       external_modules_${dir}_test ${using_install_dir} "${hpx_dir}" TARGETS
       "${CMAKE_BUILD_TYPE}" "tests/unit/build/external_modules/application"
     )
+
     add_hpx_pseudo_target(tests.unit.build.external_modules.${dir})
     add_hpx_pseudo_dependencies(
       tests.unit.build.external_modules.${dir} external_modules_${dir}_test
     )
+
     add_hpx_pseudo_dependencies(
       tests.unit.build tests.unit.build.external_modules.${dir}
     )

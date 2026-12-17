@@ -19,6 +19,7 @@ hpx_option(
   "Enable the parcelport for testing external modules." ON
   CATEGORY "Parcelport"
 )
+
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_EXTERNAL_TEST)
   hpx_add_config_define(HPX_HAVE_PARCELPORT_EXTERNAL_TEST)
 endif()

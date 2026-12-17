@@ -97,13 +97,25 @@ else:
     dependencies = '  MODULE_DEPENDENCIES hpx_config'
 
 
-# add_hpx_pseudo_dependencies in the format of cmake-format
-def pseudo_dependencies(indent, arguments):
-    line = f'{indent}add_hpx_pseudo_dependencies({arguments})'
+# the call of a command in the format of cmake-format
+def command(indent, name, *arguments):
+    line = f'{indent}{name}({" ".join(arguments)})'
     if len(line) <= 80:
         return line
-    return (f'{indent}add_hpx_pseudo_dependencies(\n'
-            f'{indent}  {arguments}\n{indent})')
+
+    line = f'{indent}  {" ".join(arguments)}'
+    if len(line) >= 80:
+        line = '\n'.join(f'{indent}  {argument}' for argument in arguments)
+    return f'{indent}{name}(\n{line}\n{indent})'
+
+
+def pseudo_target(indent, kind):
+    return command(indent, 'add_hpx_pseudo_target', f'{kind}.{module_name}')
+
+
+def pseudo_dependencies(indent, kind):
+    return command(indent, 'add_hpx_pseudo_dependencies', kind,
+                   f'{kind}.{module_name}')
 
 
 root_cmakelists_template = cmake_header + distributed_only + f'''
@@ -132,11 +144,12 @@ add_hpx_module(
 
 examples_cmakelists_template = cmake_header + f'''
 if(HPX_WITH_EXAMPLES)
-  add_hpx_pseudo_target(examples.modules.{module_name})
-{pseudo_dependencies('  ', f'examples.modules examples.modules.{module_name}')}
+{pseudo_target('  ', 'examples.modules')}
+{pseudo_dependencies('  ', 'examples.modules')}
+
   if(HPX_WITH_TESTS AND HPX_WITH_TESTS_EXAMPLES)
-    add_hpx_pseudo_target(tests.examples.modules.{module_name})
-{pseudo_dependencies('    ', f'tests.examples.modules tests.examples.modules.{module_name}')}
+{pseudo_target('    ', 'tests.examples.modules')}
+{pseudo_dependencies('    ', 'tests.examples.modules')}
   endif()
 endif()
 '''
@@ -146,20 +159,23 @@ include(HPX_Message)
 
 if(HPX_WITH_TESTS)
   if(HPX_WITH_TESTS_UNIT)
-    add_hpx_pseudo_target(tests.unit.modules.{module_name})
-{pseudo_dependencies('    ', f'tests.unit.modules tests.unit.modules.{module_name}')}
+{pseudo_target('    ', 'tests.unit.modules')}
+{pseudo_dependencies('    ', 'tests.unit.modules')}
+
     add_subdirectory(unit)
   endif()
 
   if(HPX_WITH_TESTS_REGRESSIONS)
-    add_hpx_pseudo_target(tests.regressions.modules.{module_name})
-{pseudo_dependencies('    ', f'tests.regressions.modules tests.regressions.modules.{module_name}')}
+{pseudo_target('    ', 'tests.regressions.modules')}
+{pseudo_dependencies('    ', 'tests.regressions.modules')}
+
     add_subdirectory(regressions)
   endif()
 
   if(HPX_WITH_TESTS_BENCHMARKS)
-    add_hpx_pseudo_target(tests.performance.modules.{module_name})
-{pseudo_dependencies('    ', f'tests.performance.modules tests.performance.modules.{module_name}')}
+{pseudo_target('    ', 'tests.performance.modules')}
+{pseudo_dependencies('    ', 'tests.performance.modules')}
+
     add_subdirectory(performance)
   endif()
 

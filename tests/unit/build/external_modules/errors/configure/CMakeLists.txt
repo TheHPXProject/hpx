@@ -17,9 +17,11 @@ foreach(part MAJOR MINOR SUBMINOR)
   file(STRINGS "${HPX_SOURCE_DIR}/CMakeLists.txt" line
        REGEX "^set\\(HPX_VERSION_${part} [0-9]+\\)"
   )
+
   string(REGEX MATCH "[0-9]+" number "${line}")
   list(APPEND HPX_VERSION "${number}")
 endforeach()
+
 string(REPLACE ";" "." HPX_VERSION "${HPX_VERSION}")
 set(HPX_PACKAGE_NAME HPX)
 set(CMAKE_INSTALL_LIBDIR lib)
@@ -55,6 +57,7 @@ if("${TEST_NAME}" STREQUAL "parcelport_too_late")
       CACHE INTERNAL ""
   )
 endif()
+
 hpx_check_static_parcelports()
 
 message(STATUS "configured successfully")

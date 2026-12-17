@@ -537,6 +537,7 @@ if(HPX_WITH_CXX_MODULES)
       third_party_headers GLOBAL
       PROPERTY HPX_${uppercase_lib}_THIRD_PARTY_HEADERS
     )
+
     list(REMOVE_DUPLICATES third_party_headers)
     foreach(header ${third_party_headers})
       string(

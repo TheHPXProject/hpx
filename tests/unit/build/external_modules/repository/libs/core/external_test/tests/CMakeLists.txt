@@ -10,6 +10,7 @@ if(HPX_WITH_TESTS)
     add_hpx_pseudo_dependencies(
       tests.unit.modules tests.unit.modules.external_test
     )
+
     add_subdirectory(unit)
   endif()
 

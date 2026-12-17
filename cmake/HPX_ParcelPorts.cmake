@@ -22,13 +22,16 @@ function(hpx_check_static_parcelports)
   if(NOT "${HPX_STATIC_PARCELPORT_PLUGINS}" STREQUAL
      "${_hpx_used_parcelport_plugins}"
   )
+
     hpx_error(
       "HPX_STATIC_PARCELPORT_PLUGINS was changed too late, HPX uses: ${_hpx_used_parcelport_plugins}, the list is now: ${HPX_STATIC_PARCELPORT_PLUGINS}"
     )
   endif()
+
   if(NOT "${HPX_STATIC_DEVICE_CONDUIT_PLUGINS}" STREQUAL
      "${_hpx_used_device_conduit_plugins}"
   )
+
     hpx_error(
       "HPX_STATIC_DEVICE_CONDUIT_PLUGINS was changed too late, HPX uses: ${_hpx_used_device_conduit_plugins}, the list is now: ${HPX_STATIC_DEVICE_CONDUIT_PLUGINS}"
     )

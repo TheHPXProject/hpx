@@ -186,6 +186,24 @@ It creates the repository if needed, and adds the module to
 ``hpx_external_modules.cmake``. The skeleton of the module is the same as for the
 modules of |hpx|. Use ``--copyright`` to set the copyright holder.
 
+For a new repository, the tool also creates a ``CMakeLists.txt``. It fetches |hpx|
+and builds it with the modules of the repository, so that they can be developed
+and tested without any other preparation:
+
+.. code-block:: shell-session
+
+    $ cmake -S <repository> -B build -DHPX_WITH_TESTS=ON -DHPX_WITH_TESTS_HEADERS=ON
+    $ cmake --build build --target check
+
+The target ``check`` builds and runs the tests of these modules only. The file
+contains the commit of |hpx| to use, ``-DHPX_COMMIT=<commit>`` selects another one,
+and ``-DFETCHCONTENT_SOURCE_DIR_HPX=<directory>`` uses existing sources. |hpx|
+ignores this file if the repository is listed in ``HPX_WITH_EXTERNAL_MODULES``.
+
+The tool also creates a GitHub workflow, ``.github/workflows/tests.yml``, which
+does the same for each pull request. Every night, it tests the modules with the
+current ``master`` branch of |hpx|.
+
 The file ``hpx_external_modules.cmake`` lists the modules, and defines their
 options:
 

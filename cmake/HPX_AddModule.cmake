@@ -274,7 +274,7 @@ function(add_hpx_module libname modulename)
         ${modulename}
         SOURCES ${global_header}
         SOURCE_ROOT ${CMAKE_CURRENT_SOURCE_DIR}
-        GENERATED_ROOT ${CMAKE_BINARY_DIR}/libs/${libname}/${modulename}
+        GENERATED_ROOT ${CMAKE_CURRENT_BINARY_DIR}
         FOUND_HEADERS found_includes
       )
 

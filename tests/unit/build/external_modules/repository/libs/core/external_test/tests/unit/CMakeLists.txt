@@ -10,4 +10,5 @@ add_hpx_executable(
   EXCLUDE_FROM_ALL
   FOLDER "Tests/Unit/Modules/Core/ExternalTest"
 )
+
 add_hpx_unit_test("modules.external_test" external_test_answer)

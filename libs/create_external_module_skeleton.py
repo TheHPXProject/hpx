@@ -9,6 +9,8 @@ file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 create_external_module_skeleton.py - A tool to generate the skeleton of a module
 in a repository outside of HPX (see the CMake option HPX_WITH_EXTERNAL_MODULES).
 It creates the repository's hpx_external_modules.cmake, or adds the module to it.
+For a new repository, it also creates a CMakeLists.txt that fetches HPX and builds
+it with the modules, and a GitHub workflow that runs their tests.
 '''
 
 import argparse
@@ -19,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 
 hpx_libs = pathlib.Path(__file__).resolve().parent
 keywords = ['MINIMUM_HPX_VERSION', 'CORE', 'FULL', 'PACKAGE_INCLUDES']
@@ -45,6 +48,18 @@ def get_hpx_version():
         for part in ['MAJOR', 'MINOR', 'SUBMINOR'])
 
 
+# Returns the commit of this HPX, or master if GitHub may not have the commit.
+def get_hpx_commit():
+    def git(*arguments):
+        result = subprocess.run(['git', '-C', hpx_libs, *arguments],
+                                capture_output=True, text=True)
+        return result.stdout.strip() if result.returncode == 0 else ''
+
+    if git('branch', '--remotes', '--contains', 'HEAD'):
+        return git('rev-parse', 'HEAD')
+    return 'master'
+
+
 def license_header(holder, prefix):
     year = datetime.date.today().year
     lines = [
@@ -60,6 +75,157 @@ def readme(holder, title, text):
     line = '=' * len(title)
     return ('..\n' + license_header(holder, '    ') +
             f'\n{line}\n{title}\n{line}\n\n{text}')
+
+
+cmakelists = r'''
+# Builds HPX with the modules of this repository, to develop and to test them.
+# To use the modules, build HPX with HPX_WITH_EXTERNAL_MODULES instead.
+
+cmake_minimum_required(VERSION 3.18)
+project(@name@ CXX)
+
+# The version of HPX to use, -DHPX_REPOSITORY=... and -DHPX_COMMIT=... change
+# it. To use an existing directory instead, set FETCHCONTENT_SOURCE_DIR_HPX.
+if(NOT HPX_REPOSITORY)
+  set(HPX_REPOSITORY "https://github.com/TheHPXProject/hpx.git")
+endif()
+
+if(NOT HPX_COMMIT)
+  set(HPX_COMMIT "@commit@")
+endif()
+
+enable_testing()
+
+include(FetchContent)
+fetchcontent_declare(
+  hpx
+  GIT_REPOSITORY "${HPX_REPOSITORY}"
+  GIT_TAG "${HPX_COMMIT}"
+)
+
+# The options of HPX, set them here as cache variables. This repository is one
+# of HPX's external modules.
+if(NOT CMAKE_CURRENT_SOURCE_DIR IN_LIST HPX_WITH_EXTERNAL_MODULES)
+  set(HPX_WITH_EXTERNAL_MODULES
+      "${CMAKE_CURRENT_SOURCE_DIR}" ${HPX_WITH_EXTERNAL_MODULES}
+      CACHE STRING "List of repositories with additional modules" FORCE
+  )
+endif()
+
+fetchcontent_makeavailable(hpx)
+
+# The target 'check' builds and runs the tests of the modules in this repository
+file(
+  GLOB module_lists
+  RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/libs"
+  CONFIGURE_DEPENDS "libs/*/*/CMakeLists.txt"
+)
+
+set(modules)
+set(test_targets)
+foreach(module_list ${module_lists})
+  get_filename_component(module "${module_list}" DIRECTORY)
+  get_filename_component(module "${module}" NAME)
+  list(APPEND modules ${module})
+  foreach(kind unit regressions performance examples headers)
+    if(TARGET tests.${kind}.modules.${module})
+      list(APPEND test_targets tests.${kind}.modules.${module})
+    endif()
+  endforeach()
+endforeach()
+
+if(test_targets)
+  string(REPLACE ";" "|" modules "${modules}")
+  add_custom_target(
+    check
+    COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure --no-tests=error
+            --tests-regex "[.]modules[.](${modules})[.]"
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+    USES_TERMINAL VERBATIM
+  )
+
+  add_dependencies(check ${test_targets})
+endif()
+'''
+
+workflow = r'''
+# Builds HPX with the modules of this repository, and runs their tests. Changes are
+# tested with the commit of HPX that is set in CMakeLists.txt. The nightly run uses
+# the master branch of HPX, to find changes there that break the modules.
+
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  schedule:
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: stellargroup/build_env:17
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Configure
+      shell: bash
+      run: |
+          cmake \
+              -S . \
+              -B build \
+              -GNinja \
+              ${{ github.event_name == 'schedule' && '-DHPX_COMMIT=master' || '' }} \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DHPX_WITH_MALLOC=system \
+              -DHPX_WITH_FETCH_ASIO=ON \
+              -DHPX_WITH_EXAMPLES=ON \
+              -DHPX_WITH_TESTS=ON \
+              -DHPX_WITH_TESTS_HEADERS=ON \
+              -DHPX_WITH_COMPILER_WARNINGS=ON \
+              -DHPX_WITH_COMPILER_WARNINGS_AS_ERRORS=ON \
+              -DHPX_WITH_CHECK_MODULE_DEPENDENCIES=ON
+    - name: Build and test
+      shell: bash
+      run: |
+          cmake --build build --target check
+'''
+
+
+# Creates the files of a new repository that aren't there yet
+def create_repository_files(repository, name, holder):
+    def create(filename, text):
+        file = repository / filename
+        if not file.exists():
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text)
+
+    create('CMakeLists.txt', license_header(holder, '# ') +
+           cmakelists.replace('@name@', name)
+                     .replace('@commit@', get_hpx_commit()))
+    create('.github/workflows/tests.yml',
+           license_header(holder, '# ') + workflow)
+    if not any(repository.glob('README*')):
+        create('README.rst', readme(holder, repository.name, '''Modules for HPX. To build them as a part of HPX, configure HPX with:
+
+.. code-block:: shell-session
+
+    $ cmake -DHPX_WITH_EXTERNAL_MODULES=<path to this directory> ...
+
+To develop and to test the modules, this directory can be built as well. It
+fetches HPX and builds it with the modules:
+
+.. code-block:: shell-session
+
+    $ cmake -S . -B build -DHPX_WITH_TESTS=ON -DHPX_WITH_TESTS_HEADERS=ON ...
+    $ cmake --build build --target check
+'''))
 
 
 # Creates the module with the script for HPX's own modules. That script also
@@ -117,10 +283,16 @@ def format_call(name, values):
     result = f'hpx_add_external_modules(\n  {name}\n'
     for keyword in keywords:
         if keyword in values:
-            line = f'  {keyword} ' + ' '.join(values[keyword])
-            if len(line) > 80:
-                line = f'  {keyword}' + ''.join(
-                    f'\n    {value}' for value in values[keyword])
+            start = f'  {keyword} '
+            lines = textwrap.wrap(' '.join(values[keyword]), 80 - len(start),
+                                  break_long_words=False)
+            if len(values[keyword]) > 6 or len(lines) > 2:
+                lines = values[keyword]
+                # the values of a long keyword start on a new line
+                if keyword == 'PACKAGE_INCLUDES':
+                    start = ' ' * 4
+                    result += f'  {keyword}\n'
+            line = start + ('\n' + ' ' * len(start)).join(lines)
             result += line + '\n'
     return result + ')'
 
@@ -144,11 +316,12 @@ def main():
 
     # nothing is written before the checks have passed
     by_hand = False
-    if list_file.exists():
+    name = re.sub(r'\W', '_', repository.name)
+    new_repository = not list_file.exists()
+    if not new_repository:
         text = add_to_call(list_file.read_text(), lib_name, module_name)
         by_hand = text is None
     else:
-        name = re.sub(r'\W', '_', repository.name)
         text = license_header(args.copyright, '# ') + '''
 # Lists the modules for HPX, see the CMake option HPX_WITH_EXTERNAL_MODULES. The
 # options of the modules are defined here as well.
@@ -162,16 +335,8 @@ def main():
     if not by_hand:
         list_file.write_text(text)
 
-    readme_file = repository / 'README.rst'
-    if not any(repository.glob('README*')):
-        readme_file.write_text(
-            readme(
-                args.copyright, repository.name, '''Modules for HPX. To build them as a part of HPX, configure HPX with:
-
-.. code-block:: shell-session
-
-    $ cmake -DHPX_WITH_EXTERNAL_MODULES=<path to this directory> ...
-'''))
+    if new_repository:
+        create_repository_files(repository, name, args.copyright)
 
     print(f'Created {module_dir}')
     if by_hand:
