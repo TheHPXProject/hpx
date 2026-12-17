@@ -9,6 +9,7 @@
 #include <hpx/config.hpp>
 
 #include <ratio>
+#include <type_traits>
 
 // The factors of the iterations of the algorithms: what an iteration takes on
 // one core over the run time of the bytes of the elements it reads and writes
@@ -67,10 +68,23 @@ namespace hpx::experimental::iteration_factors {
     // bytes.
     HPX_CXX_CORE_EXPORT using replace = std::ratio<2>;
 
-    // 9: a reduction step combines each element with the running value. Each
-    // step waits for the one before it through that value, for the latency
-    // of the operation: the loop takes nine times as long as its bytes.
-    HPX_CXX_CORE_EXPORT using reduce = std::ratio<9>;
+    // 9: a reduction step (reduce, or transform_reduce with one range, where
+    // the conversion runs while the loop waits) combines each element with the
+    // running value. For floating point values each step waits for the one
+    // before it through that value, for the latency of the operation: the loop
+    // takes nine times as long as its bytes. Values of other types have the
+    // factor 1: the compiler may combine integers in any order, which it does
+    // with vector instructions, so that no step waits for the one before.
+    HPX_CXX_CORE_EXPORT template <typename T>
+    using reduce = std::conditional_t<std::is_floating_point_v<T>,
+        std::ratio<9>, memory_bound>;
+
+    // 9/2: transform_reduce with two ranges takes the same steps as reduce, but
+    // reads two elements in each.
+    HPX_CXX_CORE_EXPORT template <typename T>
+    using transform_reduce_binary =
+        std::conditional_t<std::is_floating_point_v<T>, std::ratio<9, 2>,
+            memory_bound>;
 
     // 14: remove (remove_if) compares each element and moves it only if it
     // is kept. The branch on the comparison mispredicts on unordered data,

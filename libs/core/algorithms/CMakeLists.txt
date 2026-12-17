@@ -274,6 +274,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/merge.hpp
       hpx/parallel/datapar/minmax.hpp
       hpx/parallel/datapar/mismatch.hpp
+      hpx/parallel/datapar/predicates.hpp
       hpx/parallel/datapar/reduce.hpp
       hpx/parallel/datapar/replace.hpp
       hpx/parallel/datapar/search.hpp
