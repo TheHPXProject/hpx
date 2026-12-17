@@ -294,18 +294,19 @@ localities if ``mtu`` or ``slots`` are invalid on any of them.
    receiver. ``0`` checks all of them in every pass. The default value is
    ``8``.
 
-.. option:: --hpx:ini=hpx.parcel.openshmem.worker_progress=<0|1>
+.. option:: --hpx:ini=hpx.parcel.openshmem.worker_progress=<n>
 
-   ``1`` (the default): the worker threads make progress on the network.
-   ``0``: dedicated I/O threads of the parcelport do instead; they poll the
-   network continuously, each on its own core.
+   Which threads make progress on the network: ``1`` (the default) all worker
+   threads, ``n`` > 1 the worker threads ``0`` to ``n-1``, ``0`` dedicated I/O
+   threads of the parcelport instead of the worker threads. The I/O threads
+   poll the network continuously, each on its own core.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.io_pool_size=<n>
 
    Number of I/O threads with ``worker_progress=0``; each of them serves a part
    of the source localities. The default value is ``2``; if the OpenSHMEM
    runtime provides only ``SHMEM_THREAD_SERIALIZED``, a single one is used.
-   Without I/O threads (``worker_progress=1``) the setting has no effect.
+   Without I/O threads (``worker_progress`` not ``0``) the setting has no effect.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.sendimm=<0|1>
 
