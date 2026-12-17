@@ -68,9 +68,10 @@ namespace hpx::tuning {
     /// the level below, four times the level below, at most half of the
     /// level; for memory (level 0) four times the largest cache. Only the
     /// shared level and memory become settings (task_size_chunk_size takes
-    /// a loop's rate from the shared level, for the loop's whole footprint
-    /// against the level's whole size, else from memory); the private
-    /// levels' rates are timed for the report.
+    /// a loop's rate from the shared level if the loop's whole footprint
+    /// fits it, or a core's own cache where only a few cores share that
+    /// level, else from memory); the private levels' rates are timed for the
+    /// report.
     HPX_CXX_CORE_EXPORT struct memory_footprint
     {
         int level = 0;            ///< 0 for memory

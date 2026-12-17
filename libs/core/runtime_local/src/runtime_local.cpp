@@ -859,10 +859,15 @@ namespace hpx {
         }
 
         // The rates from which a loop's run time and so its cores follow: that
-        // of the last cache level above the first processing unit, if the
-        // cores of the workers share it (is_cache_shared_by_pool), for loops
-        // whose whole footprint fits that cache, and that of memory for the
-        // others; a level without a configured rate takes copy_bytes_per_ns.
+        // of the last cache level above the first processing unit, if more
+        // than one core shares it, and that of memory; a level without a
+        // configured rate takes copy_bytes_per_ns. Which loops take the rate
+        // of the last level depends on the cores of the workers (see
+        // get_cache_rate_level): if they share it, all whose whole footprint
+        // fits it; if each few cores have a last level of their own, only
+        // those that fit the largest cache a core has to itself, as most of
+        // the data that other cores of the pool wrote is in other caches, as
+        // slow to reach as memory.
         // The rates of the levels a core has to itself (L1 and L2 on most
         // machines) don't take part: a loop's data is in them only if the same
         // cores touched it last, which a loop doesn't know, and with their
@@ -870,13 +875,10 @@ namespace hpx {
         // cores. The two errors cost very differently: a core too many costs
         // about a quarter to half a microsecond to start, while too few cores
         // for data that other cores wrote can make the loop two to five times
-        // slower. So a loop's rate is never one that only data in a core's own
-        // caches reaches, nor one that only data in the cache of a few of the
-        // pool's cores does. Each level and memory also has a rate for loops
-        // that change their data in place (in_place_bytes_per_ns_<level>),
-        // which takes that level's copy rate where it isn't configured.
-        // Without a rate for the last level and memory, copy_bytes_per_ns is
-        // the only rate.
+        // slower. Each level and memory also has a rate for loops that change
+        // their data in place (in_place_bytes_per_ns_<level>), which takes
+        // that level's copy rate where it isn't configured. Without a rate for
+        // the last level and memory, copy_bytes_per_ns is the only rate.
         void configure_memory_rates(hpx::util::runtime_configuration const& cfg)
         {
             auto const level_rate = [&](std::string const& key) {
@@ -889,26 +891,13 @@ namespace hpx {
             std::string const in_place_prefix =
                 "hpx.task_size_chunk_size.in_place_bytes_per_ns_";
 
-            // the last level, if the workers' cores share it
+            // the last level, for the loops that take its rates
             auto const& topo = threads::get_topology();
-            std::size_t const pool_cores =
-                resource::get_partitioner().get_num_worker_cores();
-            threads::cache_info shared;
-            int shared_level = 0;
-            for (int level = 3; level >= 1; --level)
-            {
-                threads::cache_info const info = topo.get_cache_info(0, level);
-                if (info.size != 0 && info.cores != 0)
-                {
-                    if (ex::detail::is_cache_shared_by_pool(
-                            info.cores, pool_cores))
-                    {
-                        shared = info;
-                        shared_level = level;
-                    }
-                    break;
-                }
-            }
+            auto const [shared_level, max_footprint] =
+                ex::detail::get_cache_rate_level(
+                    {{topo.get_cache_info(0, 1), topo.get_cache_info(0, 2),
+                        topo.get_cache_info(0, 3)}},
+                    resource::get_partitioner().get_num_worker_cores());
 
             std::size_t const shared_rate = shared_level != 0 ?
                 level_rate(prefix + "l" + std::to_string(shared_level)) :
@@ -930,7 +919,7 @@ namespace hpx {
                         .copy_bytes_per_ns;
                 if (shared_level != 0)
                 {
-                    rates.push_back({shared.size,
+                    rates.push_back({max_footprint,
                         shared_rate != 0 ? shared_rate : copy_bytes_per_ns,
                         shared_in_place});
                 }
