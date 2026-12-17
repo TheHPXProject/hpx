@@ -306,30 +306,49 @@ namespace {
 
     // a thread woken before its timer aborts the timer, which then doesn't
     // wake it in a later suspension
-    void test_timer_aborted()
+    bool test_timer_aborted()
     {
         std::atomic<bool> suspended(false);
+        std::atomic<bool> signaled(false);
         std::atomic<bool> suspended_again(false);
+        std::atomic<bool> too_late(false);
         std::atomic<thread_restart_state> second(thread_restart_state::unknown);
         hpx::threads::thread_id_type waiter_id;
 
         hpx::future<void> waiter = hpx::async(hpx::launch::task, [&] {
             waiter_id = hpx::threads::get_self_id();
 
+            constexpr std::chrono::milliseconds timeout(50);
+            auto const start = std::chrono::steady_clock::now();
             std::atomic<bool> started(false);
             hpx::threads::thread_id_ref_type const timer =
                 hpx::threads::set_thread_state(
-                    waiter_id, after(std::chrono::milliseconds(50)), &started);
+                    waiter_id, after(timeout), &started);
 
             suspended = true;
-            HPX_TEST(
-                hpx::this_thread::suspend(thread_schedule_state::suspended) ==
-                thread_restart_state::signaled);
+            thread_restart_state const first =
+                hpx::this_thread::suspend(thread_schedule_state::suspended);
 
             // woken before the timer: abort it
             wait_for_flag(started);
-            hpx::threads::set_thread_state(timer.noref(),
-                thread_schedule_state::pending, thread_restart_state::abort);
+            if (first == thread_restart_state::signaled)
+            {
+                hpx::threads::set_thread_state(timer.noref(),
+                    thread_schedule_state::pending,
+                    thread_restart_state::abort);
+            }
+
+            // The timer may have fired before it was aborted, or even before
+            // this thread was woken. Don't suspend again then, the timer could
+            // end that suspension.
+            if (!in_time(start, timeout))
+            {
+                // the other thread still uses the id of this one
+                wait_for_flag(signaled);
+                too_late = true;
+                return;
+            }
+            HPX_TEST(first == thread_restart_state::signaled);
 
             suspended_again = true;
             second =
@@ -340,8 +359,17 @@ namespace {
         hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
         hpx::threads::set_thread_state(waiter_id,
             thread_schedule_state::pending, thread_restart_state::signaled);
+        signaled = true;
 
-        wait_for_flag(suspended_again);
+        while (!suspended_again.load() && !too_late.load())
+        {
+            hpx::this_thread::yield();
+        }
+        if (too_late.load())
+        {
+            waiter.get();
+            return false;
+        }
 
         // well after the timer's time
         hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -351,6 +379,7 @@ namespace {
             thread_schedule_state::pending, thread_restart_state::signaled);
         waiter.get();
         HPX_TEST(second.load() == thread_restart_state::signaled);
+        return true;
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -424,7 +453,7 @@ int hpx_main()
 
     test_timer();
     run_in_time(test_timer_threads, "test_timer_threads");
-    test_timer_aborted();
+    run_in_time(test_timer_aborted, "test_timer_aborted");
 
     run_in_time(test_ready_future_after, "test_ready_future_after");
     test_interval_timer();
