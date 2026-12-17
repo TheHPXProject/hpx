@@ -891,11 +891,41 @@ namespace hpx::util {
                 }
             }
         }
+
+        // References that form a cycle (a = $[b], b = $[a]) and deeply
+        // nested references recurse until the stack overflows. Each nested
+        // expansion counts towards a limit and throws once it is reached.
+        constexpr std::size_t max_expansion_depth = 64;
+
+        struct expansion_depth_guard
+        {
+            static thread_local std::size_t depth;
+
+            expansion_depth_guard()
+            {
+                if (depth >= max_expansion_depth)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "section::expand",
+                        "Cyclic reference or too deeply nested ini expansion");
+                }
+                ++depth;
+            }
+
+            ~expansion_depth_guard()
+            {
+                --depth;
+            }
+        };
+
+        thread_local std::size_t expansion_depth_guard::depth = 0;
     }    // namespace
 
     void section::expand(std::unique_lock<mutex_type>& l, std::string& value,
         std::string::size_type begin) const
     {
+        expansion_depth_guard const guard;
+
         std::string::size_type p = value.find_first_of('$', begin + 1);
         while (p != std::string::npos && value.size() - 1 != p)
         {
@@ -1001,6 +1031,8 @@ namespace hpx::util {
         std::string& value, std::string::size_type begin,
         std::string const& expand_this) const
     {
+        expansion_depth_guard const guard;
+
         std::string::size_type p = value.find_first_of('$', begin + 1);
         while (p != std::string::npos && value.size() - 1 != p)
         {
