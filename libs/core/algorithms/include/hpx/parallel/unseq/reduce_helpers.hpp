@@ -216,7 +216,7 @@ namespace hpx::parallel::util::detail {
             {
                 alignas((std::max) (std::size_t(HPX_LANE_SIZE), alignof(T)))
                     std::uint8_t block[block_size * sizeof(T)] = {};
-                T* tblock = reinterpret_cast<T*>(block);
+                T* tblock = static_cast<T*>(static_cast<void*>(block));
 
                 // Initialize block[i] = r(f(2*i), f(2*i + 1))
                 for (std::size_t i = 0; i != 2 * block_size; i += 2)
@@ -425,7 +425,7 @@ namespace hpx::parallel::util::detail {
             {
                 alignas((std::max) (std::size_t(HPX_LANE_SIZE), alignof(T)))
                     std::uint8_t block[block_size * sizeof(T)] = {};
-                T* tblock = reinterpret_cast<T*>(block);
+                T* tblock = static_cast<T*>(static_cast<void*>(block));
 
                 // Initialize block[i] = r(f(2*i), f(2*i + 1))
                 for (std::size_t i = 0; i != block_size; ++i)

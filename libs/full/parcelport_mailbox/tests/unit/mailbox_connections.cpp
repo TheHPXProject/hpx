@@ -52,8 +52,8 @@ struct network
         auto* const q = reinterpret_cast<unsigned char*>(p);
         HPX_TEST(q >= memory[from].data() + scratch_bytes &&
             q < memory[from].data() + layout.bytes());
-        return reinterpret_cast<T*>(
-            memory[to].data() + (q - memory[from].data()));
+        void* const r = memory[to].data() + (q - memory[from].data());
+        return static_cast<T*>(r);
     }
 
     void deliver(std::size_t pe)
