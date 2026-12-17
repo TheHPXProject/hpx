@@ -437,7 +437,7 @@ struct fixture
                 HPX_TEST(!mailboxes1.transport().credit_in_flight(0));
                 if (!connection.failed())
                 {
-                    check(sent, connection.message());
+                    compare(sent, connection.message());
                 }
                 Policy::discard_received = true;
                 connection.dispatch_received();
@@ -448,7 +448,7 @@ struct fixture
         return false;
     }
 
-    static void check(message const& sent, buffer_type const& received)
+    static void compare(message const& sent, buffer_type const& received)
     {
         HPX_TEST(received.data_ == sent.data);
         HPX_TEST_EQ(received.chunks_.size(), sent.chunks.size());
