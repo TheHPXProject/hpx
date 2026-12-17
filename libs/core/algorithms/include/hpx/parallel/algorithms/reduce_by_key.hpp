@@ -524,10 +524,10 @@ namespace hpx::experimental {
     // clang-format off
         requires (
             hpx::is_execution_policy_v<ExPolicy> &&
-            hpx::traits::is_iterator_v<RanIter> &&
-            hpx::traits::is_iterator_v<RanIter2> &&
-            hpx::traits::is_iterator_v<FwdIter1> &&
-            hpx::traits::is_iterator_v<FwdIter2>
+            std::random_access_iterator<RanIter> &&
+            std::random_access_iterator<RanIter2> &&
+            std::forward_iterator<FwdIter1> &&
+            std::forward_iterator<FwdIter2>
         )
     // clang-format on
     decltype(auto) reduce_by_key(ExPolicy&& policy, RanIter key_first,
