@@ -65,6 +65,12 @@ void test_normal_expansion()
     HPX_TEST_EQ(sec.get_entry("a.copy"), std::string("value"));
     HPX_TEST_EQ(sec.get_entry("a.chain"), std::string("value"));
 
+    // nested key references
+    sec.add_entry("x.name", "x.value");
+    HPX_TEST_EQ(sec.expand("$[$[x.name]]"), std::string("value"));
+    HPX_TEST_EQ(sec.expand("${HPX_INI_CYCLE_TEST_UNSET:$[x.value]}"),
+        std::string("value"));
+
     // an expansion still works after a cyclic one has thrown
     sec.add_entry("cyc.a", "$[cyc.b]");
     sec.add_entry("cyc.b", "$[cyc.a]");
@@ -72,10 +78,43 @@ void test_normal_expansion()
     HPX_TEST_EQ(sec.expand("$[x.value]"), std::string("value"));
 }
 
+void test_flat_expressions()
+{
+    hpx::util::section sec;
+    sec.add_entry("x.value", "value");
+
+    std::string braces;
+    std::string brackets;
+    std::string expected_braces;
+    std::string expected_brackets;
+    for (int i = 0; i != 100; ++i)
+    {
+        braces += "${:x}";
+        brackets += "$[x.value]";
+        expected_braces += 'x';
+        expected_brackets += "value";
+    }
+
+    HPX_TEST_EQ(sec.expand(braces), expected_braces);
+    HPX_TEST_EQ(sec.expand(brackets), expected_brackets);
+
+    // add_entry and parse expand values through expand_only
+    sec.add_entry("a.braces", braces);
+    HPX_TEST_EQ(sec.get_entry("a.braces"), expected_braces);
+    sec.add_entry("a.brackets", brackets);
+    HPX_TEST_EQ(sec.get_entry("a.brackets"), expected_brackets);
+
+    sec.parse("test.ini", "a.parsed.braces=" + braces, false);
+    HPX_TEST_EQ(sec.get_entry("a.parsed.braces"), expected_braces);
+    sec.parse("test.ini", "a.parsed.brackets=" + brackets, false);
+    HPX_TEST_EQ(sec.get_entry("a.parsed.brackets"), expected_brackets);
+}
+
 int main()
 {
     test_mutual_reference();
     test_parse();
     test_normal_expansion();
+    test_flat_expressions();
     return hpx::util::report_errors();
 }
