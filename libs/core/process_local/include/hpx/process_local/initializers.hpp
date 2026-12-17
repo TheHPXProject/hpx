@@ -103,9 +103,9 @@ namespace hpx::process {
     ///
     /// The other initializers describe the program on the other host, which
     /// needs a POSIX shell. \a start_in_dir is its directory there. The
-    /// variables of \a set_env are added to its environment there (others of
-    /// that host may read them, they are part of a command line), the ones of
-    /// \a inherit_env aren't sent. The first argument, its name, is the path
+    /// variables of \a set_env are added to its environment there (other users
+    /// of both hosts may read them, they are part of the command lines), the
+    /// ones of \a inherit_env aren't sent. The first argument, its name, is the path
     /// of the program. It reads its standard input only if that was given by
     /// an initializer.
     ///

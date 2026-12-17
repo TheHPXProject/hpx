@@ -7,6 +7,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/asio.hpp>
 #include <hpx/modules/collectives.hpp>
+#include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/filesystem.hpp>
 #include <hpx/modules/runtime_components.hpp>
@@ -283,19 +284,30 @@ namespace hpx::components::process {
             std::to_string(next_launch_id++);
         set_connection(env, latch);
 
-        hpx::filesystem::path const exe(to_launch);
-        return connecting_locality_launch{to_launch,
-            hpx::filesystem::to_string(exe.parent_path()),
-            get_arguments(to_launch, outer_args), HPX_MOVE(env),
+        // The locality runs in the directory of the executable, so a relative
+        // path isn't valid there. (This is a path of the other host: a / at
+        // the start makes it absolute, also if this is Windows.)
+        std::size_t const name = to_launch.rfind('/') + 1;    // 0 if none
+        std::string directory = name == 0 ? "." : to_launch.substr(0, name);
+        std::string executable = to_launch.starts_with('/') ?
+            to_launch :
+            "./" + to_launch.substr(name);
+        std::vector<std::string> args = get_arguments(executable, outer_args);
+
+        return connecting_locality_launch{HPX_MOVE(executable),
+            HPX_MOVE(directory), HPX_MOVE(args), HPX_MOVE(env),
             HPX_MOVE(latch)};
     }
 
     child detail::wait_for_connecting_locality(
         child launched, std::string const& latch)
     {
-        // the new locality looks for this latch once it has connected
+        // The new locality looks for this latch once it has connected. AGAS
+        // keeps it alive, not this object: if the launcher ends early, the
+        // locality may still be starting and has to find the latch then.
         hpx::distributed::latch startup(2);
-        startup.register_as(latch);
+        hpx::agas::register_name(hpx::launch::sync, latch, startup.get_id());
+        startup.count_down(1);
 
         // the launcher runs on this locality
         std::shared_ptr<server::child> const launcher =
@@ -304,22 +316,22 @@ namespace hpx::components::process {
         // Wait for the latch by looking at it: waiting for it would block here
         // also if the launcher has ended, and waiting for the launcher needs an
         // OS thread as long as the locality runs.
-        startup.count_down(1);
         while (!startup.is_ready())
         {
             // (a locality that has connected may have exited already)
-            if (launcher->has_exited() && !startup.is_ready())
+            if (std::optional<int> const exit_code =
+                    launcher->try_get_exit_code();
+                exit_code && !startup.is_ready())
             {
-                startup.count_down(1);    // nobody else will arrive
-
                 HPX_THROW_EXCEPTION(hpx::error::network_error,
                     "hpx::components::process::launch_connecting_locality",
                     "the launcher ended with the exit code {} before the new "
                     "locality has connected",
-                    launched.wait_for_exit(hpx::launch::sync));
+                    *exit_code);
             }
             hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
+        hpx::agas::unregister_name(hpx::launch::sync, latch);
         return launched;
     }
 

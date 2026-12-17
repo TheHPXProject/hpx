@@ -202,7 +202,8 @@ namespace hpx::components::process {
     ///
     /// \throws hpx::exception (or a derived type) if the launcher could not be
     ///         started, if it ended before the new locality has connected, or
-    ///         if the new locality couldn't reach this one.
+    ///         if the new locality couldn't reach this one. A locality that
+    ///         still runs when its launcher ends may connect later.
     template <typename... Initializers>
     child launch_connecting_locality(on_host_ const& host,
         std::string const& to_launch,

@@ -239,6 +239,8 @@ namespace hpx::process::posix {
         // directory there in work_dir, the child doesn't change to it
         bool remote = false;
         char const* work_dir = nullptr;
+        // an initializer connected the standard input
+        bool binds_stdin = false;
         // Preserve child setup errors until the error initializers report them.
         int exec_error = 0;
         error_origin exec_error_origin = error_origin::none;

@@ -14,6 +14,7 @@
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_init.hpp>
 #include <hpx/include/process.hpp>
+#include <hpx/modules/filesystem.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include "components/launch_process_test_server.hpp"
@@ -58,6 +59,28 @@ void test_launch(process::remote_launcher const& launcher,
     HPX_TEST_EQ(hpx::async(launch_process_get_message_action(), t).get(),
         std::string("it's here"));
     HPX_TEST(wait_for_localities(1));
+}
+
+// the launcher ends, but the locality is started nevertheless
+void test_late_locality(std::string const& exe)
+{
+    hpx::components::client<launch_process::test_server> t =
+        hpx::new_<launch_process::test_server>(hpx::find_here());
+    t.register_as("test_server_late");
+
+    HPX_TEST_THROW(
+        process::launch_connecting_locality(
+            process::on_host("localhost",
+                process::launcher_command({"/bin/sh", "-c",
+                    R"((sleep 1; exec /bin/sh -c "$1") & exit 5)", "{host}"})),
+            exe, {"--component=test_server_late"}),
+        hpx::exception);
+
+    // it finds what it waits for, and disconnects
+    HPX_TEST(wait_for_localities(2));
+    HPX_TEST(wait_for_localities(1));
+    HPX_TEST_EQ(hpx::async(launch_process_get_message_action(), t).get(),
+        std::string("accessed"));
 }
 
 // nothing connects: this has to be reported
@@ -109,6 +132,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
     process::remote_launcher const shell = process::launcher_command(
         {"/bin/sh", "-c", R"(exec /bin/sh -c "$1")", "{host}"});
     test_launch(shell, exe, "test_server_shell");
+    test_launch(shell,
+        hpx::filesystem::to_string(hpx::filesystem::relative(exe)),
+        "test_server_relative");
+    test_late_locality(exe);
     test_failures(shell, exe);
 
     process::remote_launcher const ssh = process::ssh("-oConnectTimeout=10");

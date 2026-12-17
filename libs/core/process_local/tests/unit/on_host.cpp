@@ -166,7 +166,7 @@ namespace {
                     "--exclusive", "--nodelist=node1", "/bin/sh", "-c"}));
 
         // the host is added at the end if its place isn't given
-        HPX_TEST(process::launcher_command("launch 'a b'")
+        HPX_TEST(process::launcher_command(R"(launch "a b")")
                      .command_line("node1", true) ==
             strings({"launch", "a b", "node1"}));
         HPX_TEST(process::launcher_command("launch --on={host}:{host} -c")
@@ -191,7 +191,7 @@ namespace {
             process::set_env(std::vector<std::string>{"NAME=some value"}),
             process::start_in_dir("/some dir"));
         HPX_TEST_EQ(printed,
-            std::string(R"(node1|cd -- '/some dir' && exec env )"
+            std::string(R"(node1|cd -- '/some dir' && exec env -- )"
                         R"('NAME=some value' /bin/sh -c 'exec "$@"' sh )"
                         R"('/bin/program' 'a b' 'it'\''s' '"$x"')"));
     }
@@ -242,6 +242,13 @@ namespace {
                         process::set_args(std::vector<std::string>{
                             "sh", "-c", "echo found"})),
             std::string("found\n"));
+
+        // neither a variable nor a program is an option
+        HPX_TEST_EQ(
+            run(0, on_host, process::run_exe("/bin/echo"),
+                process::set_args(std::vector<std::string>{"echo", "variable"}),
+                process::set_env(std::vector<std::string>{"-X=1"})),
+            std::string("variable\n"));
 
         // a command longer than the stack of an HPX thread
         std::string const quotes(25000, '\'');

@@ -159,21 +159,30 @@ namespace hpx::components::process::server {
         return code;
     }
 
-    bool child::has_exited()
+    std::optional<int> child::try_get_exit_code()
     {
+        constexpr int unknown = -1;
+
         std::lock_guard<hpx::mutex> l(exit_mtx_);
         if (exit_code_.valid())
-            return exit_code_.is_ready();
+        {
+            if (!exit_code_.is_ready())
+                return std::nullopt;
+            return exit_code_.has_exception() ? unknown : exit_code_.get();
+        }
 
         std::lock_guard<hpx::spinlock> rl(reap_mtx_);
         hpx::error_code ec(hpx::throwmode::lightweight);
         std::optional<int> const code = hpx::process::wait_for_exit_for(
             child_, std::chrono::milliseconds(0), ec);
-        if (!code)
-            return static_cast<bool>(ec);    // wait_for_exit reports the error
+        if (ec)
+            return unknown;    // wait_for_exit reports the error
 
-        exited_ = true;
-        exit_code_ = hpx::make_ready_future(*code).share();
-        return true;
+        if (code)
+        {
+            exited_ = true;
+            exit_code_ = hpx::make_ready_future(*code).share();
+        }
+        return code;
     }
 }    // namespace hpx::components::process::server

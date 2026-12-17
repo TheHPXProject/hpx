@@ -87,16 +87,24 @@ namespace hpx::process::detail {
             write(" && ");
         }
 
+        // (a program whose name starts with a - isn't an option; not all
+        // shells know the -- otherwise)
+        bool const is_option = program.starts_with('-');
         write("exec");
         if (std::any_of(env.begin(), env.end(), is_variable))
         {
-            write(" env");
+            write(" env --");
             std::for_each(env.begin(), env.end(), [&](std::string_view s) {
                 if (is_variable(s))
                     write_quoted(s);
             });
             // (env would read a program with a = in its name as a variable)
-            write(R"( /bin/sh -c 'exec "$@"' sh)");
+            write(is_option ? R"( /bin/sh -c 'exec -- "$@"' sh)" :
+                              R"( /bin/sh -c 'exec "$@"' sh)");
+        }
+        else if (is_option)
+        {
+            write(" --");
         }
         write_quoted(program);
         std::for_each(args.begin(), args.end(), write_quoted);

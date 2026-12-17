@@ -116,6 +116,7 @@ namespace hpx::process::posix::initializers {
             std::transform(candidates_.begin(), candidates_.end(),
                 candidate_pointers_.begin(),
                 [](std::string const& s) { return s.c_str(); });
+            candidate_pointers_.back() = nullptr;
 
 #if defined(__FreeBSD__)
             environment_ = freebsd_environ;
@@ -163,11 +164,13 @@ namespace hpx::process::posix::initializers {
             *hpx::process::detail::write_remote_command(
                 command, e.work_dir, env, program, args) = '\0';
 
-            // the launcher may read the standard input only if it was
-            // connected to something for the program
+            // The launcher may read the standard input only if it was
+            // connected to something for the program. (Initializers defined
+            // elsewhere don't tell, they are noticed by the other file.)
             struct stat current = {};
             bool const has_input = ::fstat(STDIN_FILENO, &current) == 0 &&
-                !(has_stdin_ && is_same_file(current, stdin_));
+                (e.binds_stdin ||
+                    !(has_stdin_ && is_same_file(current, stdin_)));
 
             e.exe = candidate_pointers_.front();
             e.exe_candidates = candidate_pointers_.data();

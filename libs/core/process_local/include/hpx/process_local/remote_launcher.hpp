@@ -25,8 +25,9 @@
 namespace hpx::process {
 
     /// The arguments of a launcher, given one by one or as a single string,
-    /// which is split into them as the system does it for a command line (with
-    /// quotes and backslashes).
+    /// which is split into them as HPX does it for its command line options
+    /// (with quotes and backslashes). Give arguments that are empty or contain
+    /// quotes one by one.
     HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT launcher_options
     {
     public:
