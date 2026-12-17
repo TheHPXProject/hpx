@@ -30,6 +30,7 @@
 #include <hpx/numeric.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -238,24 +239,67 @@ namespace {
     static_assert(!shared_by_pool(1, 1));
     static_assert(!shared_by_pool(1, 2));
 
-    // The size of the last cache above the first processing unit if the
-    // cores of the workers share it, else 0.
-    std::size_t shared_cache_size()
+    // The level whose rates loops of a footprint of up to max_footprint take.
+    using hpx::execution::experimental::detail::get_cache_rate_level;
+
+    constexpr bool takes_rates_of(
+        std::array<hpx::threads::cache_info, 3> const& caches,
+        std::size_t const pool_cores, int const level,
+        std::size_t const max_footprint)
+    {
+        auto const result = get_cache_rate_level(caches, pool_cores);
+        return result.level == level && result.max_footprint == max_footprint;
+    }
+
+    constexpr hpx::threads::cache_info cache(
+        std::size_t const size, std::size_t const cores)
+    {
+        hpx::threads::cache_info info;
+        info.size = size;
+        info.cores = cores;
+        return info;
+    }
+
+    constexpr std::size_t KiB = 1024;
+    constexpr std::size_t MiB = 1024 * KiB;
+
+    // an L3 per 4 cores: the pools that share it take its rates up to its
+    // size, larger ones up to that of the L2
+    constexpr std::array<hpx::threads::cache_info, 3> l3_per_4_cores = {
+        {cache(32 * KiB, 1), cache(512 * KiB, 1), cache(16 * MiB, 4)}};
+    static_assert(takes_rates_of(l3_per_4_cores, 4, 3, 16 * MiB));
+    static_assert(takes_rates_of(l3_per_4_cores, 8, 3, 16 * MiB));
+    static_assert(takes_rates_of(l3_per_4_cores, 9, 3, 512 * KiB));
+    static_assert(takes_rates_of(l3_per_4_cores, 128, 3, 512 * KiB));
+    // an L3 per socket of 20 cores
+    constexpr std::array<hpx::threads::cache_info, 3> l3_per_socket = {
+        {cache(32 * KiB, 1), cache(1 * MiB, 1), cache(27 * MiB, 20)}};
+    static_assert(takes_rates_of(l3_per_socket, 1, 3, 27 * MiB));
+    static_assert(takes_rates_of(l3_per_socket, 40, 3, 27 * MiB));
+    // no L3, an L2 per 4 cores: larger pools take its rates up to the size of
+    // the L1
+    constexpr std::array<hpx::threads::cache_info, 3> l2_per_4_cores = {
+        {cache(128 * KiB, 1), cache(12 * MiB, 4), cache(0, 0)}};
+    static_assert(takes_rates_of(l2_per_4_cores, 4, 2, 12 * MiB));
+    static_assert(takes_rates_of(l2_per_4_cores, 12, 2, 128 * KiB));
+    // a last level per core, no caches known, and no cache of a core's own
+    static_assert(takes_rates_of(
+        {{cache(32 * KiB, 1), cache(1 * MiB, 1), cache(0, 0)}}, 1, 0, 0));
+    static_assert(
+        takes_rates_of({{cache(0, 0), cache(0, 0), cache(0, 0)}}, 4, 0, 0));
+    static_assert(takes_rates_of(
+        {{cache(0, 0), cache(0, 0), cache(16 * MiB, 4)}}, 128, 0, 0));
+
+    // The largest footprint of the loops that take the rate of the last cache
+    // above the first processing unit, 0 if none do.
+    std::size_t last_cache_footprint()
     {
         auto const& topo = hpx::threads::get_topology();
-        for (int level = 3; level >= 1; --level)
-        {
-            hpx::threads::cache_info const info = topo.get_cache_info(0, level);
-            if (info.size != 0 && info.cores != 0)
-            {
-                return shared_by_pool(info.cores,
-                           hpx::resource::get_partitioner()
-                               .get_num_worker_cores()) ?
-                    info.size :
-                    0;
-            }
-        }
-        return 0;
+        return get_cache_rate_level(
+            {{topo.get_cache_info(0, 1), topo.get_cache_info(0, 2),
+                topo.get_cache_info(0, 3)}},
+            hpx::resource::get_partitioner().get_num_worker_cores())
+            .max_footprint;
     }
 
     // The rates by the loop's footprint (step 3): the runtime builds them
@@ -271,11 +315,11 @@ namespace {
             (std::numeric_limits<std::size_t>::max)();
 
         // from the configuration: data in memory at 8 bytes per ns, data
-        // that fits the shared last cache (where the topology has one) at
-        // copy_bytes_per_ns (16); the private L1's 4096 bytes per ns don't
-        // take part
+        // that takes the rate of the last cache (where more than one core
+        // shares it) at copy_bytes_per_ns (16); the private L1's 4096 bytes
+        // per ns don't take part
         HPX_TEST_EQ(exd::get_copy_bytes_per_ns(any_footprint), std::size_t(8));
-        std::size_t const shared = shared_cache_size();
+        std::size_t const shared = last_cache_footprint();
         if (shared != 0)
         {
             HPX_TEST_EQ(exd::get_copy_bytes_per_ns(1), std::size_t(16));
@@ -287,9 +331,8 @@ namespace {
             HPX_TEST_EQ(exd::get_copy_bytes_per_ns(1), std::size_t(8));
         }
 
-        // data in memory changed in place at 32 bytes per ns; data that
-        // fits the shared last cache has no in-place rate and takes its
-        // copy rate
+        // data in memory changed in place at 32 bytes per ns; the last
+        // cache has no in-place rate, its data takes its copy rate
         HPX_TEST_EQ(
             exd::get_in_place_bytes_per_ns(any_footprint), std::size_t(32));
         if (shared != 0)
@@ -300,15 +343,16 @@ namespace {
                 exd::get_in_place_bytes_per_ns(shared + 1), std::size_t(32));
         }
         {
-            // a copy of 4000 doubles, data that fits a core's L1: at
-            // the shared level's 16 bytes per ns (0.5 ns) two cores, in
-            // memory (8 bytes per ns, 1 ns) four, never one as at 4096
+            // a copy of 4000 doubles (64 KB): at the last cache's 16 bytes
+            // per ns (0.5 ns) two cores, in memory (8 bytes per ns, 1 ns)
+            // four, never one as at 4096
+            bool const in_cache = 2 * count * sizeof(double) <= shared;
             std::vector<double> a(count, 1.0), c(count, 0.0);
             check_split(
                 [&](auto& policy) {
                     hpx::copy(policy, a.begin(), a.end(), c.begin());
                 },
-                shared != 0 ? 2 : 4, shared != 0 ? 2000 : 1000);
+                in_cache ? 2 : 4, in_cache ? 2000 : 1000);
         }
 
         exd::set_memory_rates(
