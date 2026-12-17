@@ -4,7 +4,7 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests atomic_ref extra_data relocate relocate_at
+set(tests atomic_ref atomic_thread_fence extra_data relocate relocate_at
           uninitialized_relocate_n_primitive
 )
 
