@@ -955,17 +955,19 @@ namespace hpx::util {
         {
             std::string to_expand = value.substr(begin + 2, end - begin - 2);
             std::string::size_type const colon = find_next(":", to_expand);
+            // an environment value is literal text: escape it like the value
+            // of a referenced entry, so that it is not expanded a second time
             if (colon == std::string::npos)
             {
                 char const* env = std::getenv(to_expand.c_str());
-                value = detail::replace_substr(
-                    value, begin, end - begin + 1, nullptr != env ? env : "");
+                value = detail::replace_substr(value, begin, end - begin + 1,
+                    nullptr != env ? escape_expansions(env) : std::string());
             }
             else
             {
                 char* env = std::getenv(to_expand.substr(0, colon).c_str());
                 value = detail::replace_substr(value, begin, end - begin + 1,
-                    nullptr != env ? std::string(env) :
+                    nullptr != env ? escape_expansions(env) :
                                      to_expand.substr(colon + 1));
             }
         }
@@ -1055,17 +1057,18 @@ namespace hpx::util {
         {
             std::string to_expand = value.substr(begin + 2, end - begin - 2);
             std::string::size_type const colon = find_next(":", to_expand);
+            // escape an environment value as in expand_brace (see there)
             if (colon == std::string::npos)
             {
                 char const* env = std::getenv(to_expand.c_str());
-                value = detail::replace_substr(
-                    value, begin, end - begin + 1, nullptr != env ? env : "");
+                value = detail::replace_substr(value, begin, end - begin + 1,
+                    nullptr != env ? escape_expansions(env) : std::string());
             }
             else
             {
                 char* env = std::getenv(to_expand.substr(0, colon).c_str());
                 value = detail::replace_substr(value, begin, end - begin + 1,
-                    nullptr != env ? std::string(env) :
+                    nullptr != env ? escape_expansions(env) :
                                      to_expand.substr(colon + 1));
             }
         }
