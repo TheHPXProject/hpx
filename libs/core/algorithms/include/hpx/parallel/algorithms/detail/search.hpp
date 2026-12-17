@@ -441,7 +441,8 @@ namespace hpx::parallel::detail {
             // an iteration compares up to count elements with the value
             auto const size = hpx::threads::bulk_task_size(
                 task_size_of_iteration<task_size_argument_t<FwdIter, Proj>,
-                    projected_type const&>(pred, first),
+                    projected_type const&>(pred, first)
+                    .size,
                 max_start == 0 ? 0 : static_cast<std::size_t>(count));
             auto f1 = [max_start, count, value_proj,
                           pred = HPX_FORWARD(Pred, pred),
