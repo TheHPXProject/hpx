@@ -9,6 +9,7 @@ set(tests
     annotation_property
     async_scope
     bulk_completion
+    bulk_scheduler_context
     created_executor
     execution_policy_mappings
     executor_scheduler
