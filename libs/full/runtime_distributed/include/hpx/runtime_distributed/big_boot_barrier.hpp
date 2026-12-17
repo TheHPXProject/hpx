@@ -26,7 +26,9 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <condition_variable>
 #include <mutex>
+#include <set>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -37,6 +39,7 @@
 namespace hpx::agas {
 
     HPX_CXX_EXPORT struct notification_header;
+    HPX_CXX_EXPORT struct registration_header;
 
     HPX_CXX_EXPORT struct HPX_EXPORT big_boot_barrier
     {
@@ -64,7 +67,19 @@ namespace hpx::agas {
 
         std::vector<parcelset::endpoints_type> localities;
 
+        // root locality: ids of all registrations handled so far
+        std::set<std::uint64_t> registrations;
+
+        // other localities: the registration has to be sent again
+        bool try_again = false;
+
         void spin();
+
+        void register_with_root(registration_header const& hdr);
+        void handle_registration_sent(
+            std::error_code const& ec, parcelset::parcel const& p);
+        void send_try_again(std::uint32_t target_locality_id,
+            parcelset::locality const& dest, std::size_t attempts);
 
         void notify();
 
@@ -112,6 +127,12 @@ namespace hpx::agas {
             std::uint32_t target_locality_id, parcelset::locality dest,
             Action act, Args&&... args);
 
+        // same as apply, invokes the given handler once the message was sent
+        template <typename Action, typename... Args>
+        void apply_cb(std::uint32_t source_locality_id,
+            std::uint32_t target_locality_id, parcelset::locality dest,
+            parcelset::write_handler_type handler, Action act, Args&&... args);
+
         template <typename Action, typename... Args>
         void apply_late(std::uint32_t source_locality_id,
             std::uint32_t target_locality_id, parcelset::locality const& dest,
@@ -120,6 +141,15 @@ namespace hpx::agas {
         void apply_notification(std::uint32_t source_locality_id,
             std::uint32_t target_locality_id, parcelset::locality const& dest,
             notification_header&& hdr);
+
+        // Ask the locality that has sent the given registration to repeat it.
+        void send_try_again(registration_header const& header);
+
+        // Returns false if the given registration was added before.
+        bool add_registration(std::uint64_t id);
+
+        // Called if the root locality could not register this locality yet.
+        void request_try_again();
 
         void wait_bootstrap();
 

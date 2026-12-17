@@ -256,6 +256,13 @@ namespace hpx::components::server {
             return stop_called_;
         }
 
+        /// Returns whether the shutdown of all localities has been started
+        /// (on the root locality only).
+        bool is_shutting_down() const noexcept
+        {
+            return shutdown_all_invoked_.load();
+        }
+
         void add_pre_startup_function(startup_function_type f);
         void add_startup_function(startup_function_type f);
         void add_pre_shutdown_function(shutdown_function_type f);
