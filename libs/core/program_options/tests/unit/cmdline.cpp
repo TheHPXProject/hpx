@@ -625,7 +625,7 @@ void test_invalid_style()
 
     char const* argv[] = {"program"};
     HPX_TEST_THROW(
-        parse_command_line(1, argv, options_description(), allow_long),
+        (void) parse_command_line(1, argv, options_description(), allow_long),
         invalid_command_line_style);
 }
 
