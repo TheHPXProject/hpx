@@ -11,6 +11,7 @@ if(NOT HPX_WITH_NETWORKING)
 endif()
 
 set(tests
+    configured_parcelports
     device_conduit
     fast_path_fallback
     inactive_parcelport_endpoint
@@ -28,6 +29,8 @@ if(HPX_WITH_THRUST AND (HPX_WITH_CUDA OR HPX_WITH_HIP))
   list(APPEND tests delayed_serialization)
 endif()
 
+# there are no parcelports without a second locality
+set(configured_parcelports_PARAMETERS LOCALITIES 2)
 set(device_conduit_PARAMETERS LOCALITIES 2)
 set(fast_path_fallback_PARAMETERS LOCALITIES 2)
 set(put_parcels_PARAMETERS LOCALITIES 2)
