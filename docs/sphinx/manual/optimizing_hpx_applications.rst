@@ -1513,13 +1513,15 @@ system and application performance.
 
        Please see :ref:`cmake_variables` for more details.
 
-.. list-table:: :term:`Parcel` layer performance counters ``/device_conduit/count/<conduit>/<operation>`` and ``/device_conduit/data/<conduit>/<operation>``
+.. list-table:: :term:`Parcel` layer performance counters ``/device_conduit/count/<conduit>/<operation>``, ``/device_conduit/data/<conduit>/<operation>``, and ``/device_conduit/time/<conduit>/<operation>``
    :widths: 20 80
 
    * * Counter type
      * ``/device_conduit/count/<conduit>/<operation>``
 
        ``/device_conduit/data/<conduit>/<operation>``
+
+       ``/device_conduit/time/<conduit>/<operation>``
 
        where:
 
@@ -1538,9 +1540,14 @@ system and application performance.
        :term:`locality`.
    * * Description
      * Returns the number of chunks (``count``) or bytes (``data``) the device
-       conduit has sent or received (see ``<operation>``): chunks of device
-       memory, and chunks of host memory where the conduit moves them (see
+       conduit has sent or received (see ``<operation>``), or the time this took
+       in nanoseconds (``time``): chunks of device memory, and chunks of host
+       memory where the conduit moves them (see
        ``hpx.parcel.conduit_host_chunks``).
+
+       The time of a chunk starts when it is handed to the conduit and ends when
+       the conduit has sent or received it. The times of chunks that are moved
+       concurrently add up.
 
        The performance counters exist only while a device conduit is in use.
        They are available only if the compile time constant
