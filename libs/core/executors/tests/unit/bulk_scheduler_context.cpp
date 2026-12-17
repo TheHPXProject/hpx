@@ -6,6 +6,7 @@
 
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
@@ -21,6 +22,7 @@
 #include <set>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -72,9 +74,60 @@ struct char_sized_shape
 
 static_assert(std::ranges::sized_range<char_sized_shape>);
 
+struct reference_value_sender
+{
+    using sender_concept = ex::sender_t;
+
+    std::atomic<int>* value;
+
+    template <typename Env>
+    static consteval auto get_completion_signatures() noexcept
+    {
+        return ex::completion_signatures<ex::set_value_t(std::atomic<int>&)>{};
+    }
+
+    ex::empty_env get_env() const noexcept
+    {
+        return {};
+    }
+
+    template <typename Receiver>
+    struct operation_state
+    {
+        using operation_state_concept = ex::operation_state_t;
+
+        std::decay_t<Receiver> receiver;
+        std::atomic<int>* value;
+
+        void start() & noexcept
+        {
+            ex::set_value(std::move(receiver), *value);
+        }
+    };
+
+    template <typename Receiver>
+    auto connect(Receiver&& receiver) const
+    {
+        return operation_state<Receiver>{
+            std::forward<Receiver>(receiver), value};
+    }
+};
+
 int hpx_main()
 {
     ex::thread_pool_scheduler scheduler;
+
+    std::atomic<int> referenced_value{0};
+    int reference_completions = 0;
+    hpx::this_thread::experimental::sync_wait(
+        ex::starts_on(scheduler, reference_value_sender{&referenced_value}) |
+        ex::bulk(4, [](int, std::atomic<int>& value) { ++value; }) |
+        ex::then([&](std::atomic<int>& value) {
+            HPX_TEST(&value == &referenced_value);
+            ++reference_completions;
+        }));
+    HPX_TEST_EQ(referenced_value.load(), 4);
+    HPX_TEST_EQ(reference_completions, 1);
 
     // The range-size check must accept narrow integral size() results.
     std::atomic<int> char_shape_sum{0};
@@ -164,18 +217,21 @@ int hpx_main()
         HPX_TEST(workers.size() > 1);
     };
 
-    check_parallel(ex::starts_on(scheduler, ex::just()) |
-        ex::bulk_chunked(ex::par, 100, work));
-    check_parallel(ex::starts_on(scheduler, ex::just()) |
-        ex::bulk_unchunked(ex::par, 100, work_one));
-    check_parallel(
-        ex::starts_on(scheduler, ex::just()) | ex::bulk(100, work_one));
+    if (hpx::get_num_worker_threads() > 1)
+    {
+        check_parallel(ex::starts_on(scheduler, ex::just()) |
+            ex::bulk_chunked(ex::par, 100, work));
+        check_parallel(ex::starts_on(scheduler, ex::just()) |
+            ex::bulk_unchunked(ex::par, 100, work_one));
+        check_parallel(
+            ex::starts_on(scheduler, ex::just()) | ex::bulk(100, work_one));
 
-    check_parallel(
-        ex::on(scheduler, ex::just() | ex::bulk_chunked(ex::par, 100, work)));
-    check_parallel(ex::on(
-        scheduler, ex::just() | ex::bulk_unchunked(ex::par, 100, work_one)));
-    check_parallel(ex::on(scheduler, ex::just() | ex::bulk(100, work_one)));
+        check_parallel(ex::on(
+            scheduler, ex::just() | ex::bulk_chunked(ex::par, 100, work)));
+        check_parallel(ex::on(scheduler,
+            ex::just() | ex::bulk_unchunked(ex::par, 100, work_one)));
+        check_parallel(ex::on(scheduler, ex::just() | ex::bulk(100, work_one)));
+    }
 
     hpx::this_thread::experimental::sync_wait(ex::on(scheduler,
         ex::just() | ex::bulk_chunked(ex::par, 100, [](int, int) noexcept {})));
