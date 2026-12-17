@@ -300,8 +300,9 @@ function(hpx_check_rvv_default result arch)
   endif()
 
   # an RVV library configured with a vector length is the default only on a
-  # machine with that length, unless the user's flags give one
-  if(NOT HPX_WITH_DATAPAR_ARCH
+  # machine with that length, unless the user's flags give one (AUTO uses the
+  # length of the machine whatever they give)
+  if((NOT HPX_WITH_DATAPAR_ARCH OR "${HPX_WITH_DATAPAR_ARCH}" STREQUAL "AUTO")
      AND NOT CMAKE_CROSSCOMPILING
      AND NOT HPX_WITH_BUILD_BINARY_PACKAGE
      AND TARGET RVV::rvv
@@ -309,7 +310,10 @@ function(hpx_check_rvv_default result arch)
     get_target_property(_definitions RVV::rvv INTERFACE_COMPILE_DEFINITIONS)
     if("${_definitions}" MATCHES "RVV_LEN=([0-9]+)")
       set(_library_length ${CMAKE_MATCH_1})
-      hpx_check_rvv_fixed_length(_user_length "" WITHOUT_LIBRARY)
+      set(_user_length OFF)
+      if(NOT HPX_WITH_DATAPAR_ARCH)
+        hpx_check_rvv_fixed_length(_user_length "" WITHOUT_LIBRARY)
+      endif()
       if(NOT _user_length)
         hpx_measure_rvv_length(_length)
         if(NOT "${_length}" STREQUAL "${_library_length}")

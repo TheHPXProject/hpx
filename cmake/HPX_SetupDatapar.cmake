@@ -58,20 +58,19 @@ if(NOT DEFINED HPX_WITH_DATAPAR_BACKEND AND (NOT DEFINED HPX_WITH_DATAPAR
     # checked with the instruction set HPX will be compiled for: the feature
     # test before didn't know it, and not every libstdc++ supports AVX-512 with
     # Clang
-    set(_hpx_datapar_cxx_flags "${CMAKE_CXX_FLAGS}")
+    set(_hpx_datapar_arch_flags "")
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
       if("${HPX_WITH_DATAPAR_ARCH}" STREQUAL "AVX512")
-        string(APPEND CMAKE_CXX_FLAGS
-               " -mavx512f -mavx512cd -mavx512vl -mavx512bw -mavx512dq -mfma"
+        set(_hpx_datapar_arch_flags
+            "-mavx512f -mavx512cd -mavx512vl -mavx512bw -mavx512dq -mfma"
         )
       elseif("${HPX_WITH_DATAPAR_ARCH}" MATCHES "^(AUTO|native)$")
-        string(APPEND CMAKE_CXX_FLAGS " -march=native")
+        set(_hpx_datapar_arch_flags "-march=native")
       endif()
     endif()
     hpx_check_for_cxx20_experimental_simd_packs(
-      _hpx_datapar_experimental_simd_packs
+      _hpx_datapar_experimental_simd_packs "${_hpx_datapar_arch_flags}"
     )
-    set(CMAKE_CXX_FLAGS "${_hpx_datapar_cxx_flags}")
   endif()
 endif()
 if(HPX_WITH_CXX26_SIMD AND HPX_WITH_CXX_STANDARD GREATER_EQUAL 26)
@@ -717,12 +716,12 @@ endif()
 if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "STD_EXPERIMENTAL_SIMD"
    AND HPX_WITH_DATAPAR
 )
-  set(_hpx_datapar_cxx_flags "${CMAKE_CXX_FLAGS}")
-  if(HPX_WITH_DATAPAR_ARCH)
-    string(APPEND CMAKE_CXX_FLAGS " ${_datapar_arch_flags_string}")
+  if(NOT HPX_WITH_DATAPAR_ARCH)
+    set(_datapar_arch_flags_string "")
   endif()
-  hpx_check_for_cxx20_experimental_simd_arch(_hpx_datapar_experimental_simd)
-  set(CMAKE_CXX_FLAGS "${_hpx_datapar_cxx_flags}")
+  hpx_check_for_cxx20_experimental_simd_arch(
+    _hpx_datapar_experimental_simd "${_datapar_arch_flags_string}"
+  )
   if(NOT _hpx_datapar_experimental_simd)
     hpx_error(
       "HPX_WITH_DATAPAR_BACKEND=STD_EXPERIMENTAL_SIMD: std::experimental::simd of this standard library doesn't work with ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} and the instruction set of the compiler flags (with Clang, AVX-512 needs a libstdc++ that supports it). Choose another instruction set (HPX_WITH_DATAPAR_ARCH or the compiler flags) or another backend."
