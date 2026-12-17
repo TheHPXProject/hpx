@@ -855,6 +855,12 @@ namespace hpx::execution::experimental::detail {
             work.chunks_remaining().store(
                 num_chunks + 1, std::memory_order_relaxed);
 
+            // Storing predecessor values can throw. Do it while the
+            // operation state still owns the only reference to work.
+            op_state->ts.template emplace<
+                typename OperationState::template stored_value_tuple<Ts...>>(
+                HPX_FORWARD(Ts, ts)...);
+
             // One reference for the operation state and one for the task of
             // each worker thread, this one included. The tasks adopt them, so
             // that spawning a task doesn't touch the counters while the
@@ -863,11 +869,6 @@ namespace hpx::execution::experimental::detail {
 
             HPX_ASSERT(hpx::threads::count(op_state->pu_mask) ==
                 op_state->num_worker_threads);
-
-            // Store sent values in the operation state
-            op_state->ts.template emplace<
-                typename OperationState::template stored_value_tuple<Ts...>>(
-                HPX_FORWARD(Ts, ts)...);
 
             // thread placement
             hpx::threads::thread_schedule_hint const hint =

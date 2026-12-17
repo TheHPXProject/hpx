@@ -113,6 +113,56 @@ struct reference_value_sender
     }
 };
 
+struct throwing_move_value
+{
+    throwing_move_value() = default;
+    throwing_move_value(throwing_move_value const&) = delete;
+    throwing_move_value(throwing_move_value&&)
+    {
+        throw std::runtime_error("bulk value move");
+    }
+};
+
+struct throwing_move_sender
+{
+    using sender_concept = ex::sender_t;
+
+    throwing_move_value* value;
+
+    template <typename Env>
+    static consteval auto get_completion_signatures() noexcept
+    {
+        return ex::completion_signatures<ex::set_value_t(
+            throwing_move_value&&)>{};
+    }
+
+    ex::empty_env get_env() const noexcept
+    {
+        return {};
+    }
+
+    template <typename Receiver>
+    struct operation_state
+    {
+        using operation_state_concept = ex::operation_state_t;
+
+        std::decay_t<Receiver> receiver;
+        throwing_move_value* value;
+
+        void start() & noexcept
+        {
+            ex::set_value(std::move(receiver), std::move(*value));
+        }
+    };
+
+    template <typename Receiver>
+    auto connect(Receiver&& receiver) const
+    {
+        return operation_state<Receiver>{
+            std::forward<Receiver>(receiver), value};
+    }
+};
+
 int hpx_main()
 {
     ex::thread_pool_scheduler scheduler;
@@ -128,6 +178,17 @@ int hpx_main()
         }));
     HPX_TEST_EQ(referenced_value.load(), 4);
     HPX_TEST_EQ(reference_completions, 1);
+
+    // An exception before launching workers must release their reserved
+    // work state and reach the receiver.
+    throwing_move_value throwing_value;
+    int throwing_value_calls = 0;
+    HPX_TEST_THROW(
+        hpx::this_thread::experimental::sync_wait(
+            ex::bulk(scheduler, throwing_move_sender{&throwing_value}, 4,
+                [&](int, throwing_move_value&) { ++throwing_value_calls; })),
+        std::runtime_error);
+    HPX_TEST_EQ(throwing_value_calls, 0);
 
     // The range-size check must accept narrow integral size() results.
     std::atomic<int> char_shape_sum{0};
