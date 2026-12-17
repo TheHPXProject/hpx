@@ -10,16 +10,69 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
+#include <cstdint>
 #include <mutex>
 #include <set>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
 namespace ex = hpx::execution::experimental;
 
+template <typename Sender>
+concept has_unscheduled_thread_pool_bulk_transform = requires(Sender&& sender) {
+    ex::thread_pool_domain<hpx::launch>{}.transform_sender(
+        ex::set_value_t{}, std::forward<Sender>(sender), ex::empty_env{});
+};
+
+struct copy_only_work
+{
+    int* calls;
+
+    explicit copy_only_work(int& calls_) noexcept
+      : calls(&calls_)
+    {
+    }
+
+    copy_only_work(copy_only_work const&) = default;
+    copy_only_work(copy_only_work&&) = delete;
+
+    void operator()(int) const noexcept
+    {
+        ++*calls;
+    }
+};
+
 int hpx_main()
 {
     ex::thread_pool_scheduler scheduler;
+
+    // A copy-only callable must retain the HPX bulk sender's lvalue path.
+    int copy_only_calls = 0;
+    copy_only_work copy_only(copy_only_calls);
+    auto copy_only_sender = ex::bulk(ex::just(), 10, copy_only);
+    hpx::this_thread::experimental::sync_wait(copy_only_sender);
+    HPX_TEST_EQ(copy_only_calls, 10);
+
+    auto unscheduled_sender = ex::bulk(ex::just(), 2, [](int) {});
+    static_assert(!has_unscheduled_thread_pool_bulk_transform<
+        decltype(unscheduled_sender)>);
+    hpx::this_thread::experimental::sync_wait(unscheduled_sender);
+
+    // The thread-pool sender uses 32-bit queue indices. Large shapes must
+    // fail instead of reporting success without invoking the callback.
+    if constexpr (sizeof(std::size_t) > sizeof(std::uint32_t))
+    {
+        int large_shape_calls = 0;
+        HPX_TEST_THROW(hpx::this_thread::experimental::sync_wait(
+                           ex::starts_on(scheduler, ex::just()) |
+                           ex::bulk(std::uint64_t{1} << 32,
+                               [&](std::uint64_t) { ++large_shape_calls; })),
+            std::length_error);
+        HPX_TEST_EQ(large_shape_calls, 0);
+    }
+
     std::mutex mutex;
     std::condition_variable condition;
     std::set<std::thread::id> workers;

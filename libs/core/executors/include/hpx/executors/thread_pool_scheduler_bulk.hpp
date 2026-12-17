@@ -31,9 +31,11 @@
 #include <cstdint>
 #include <exception>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -543,8 +545,13 @@ namespace hpx::execution::experimental::detail {
         void execute(Ts&&... ts)
         {
             // Don't spawn tasks if there is no work to be done
-            auto const size =
-                static_cast<std::uint32_t>(hpx::util::size(op_state->shape));
+            auto const shape_size = hpx::util::size(op_state->shape);
+            if (shape_size > (std::numeric_limits<std::uint32_t>::max)())
+            {
+                throw std::length_error(
+                    "bulk shape exceeds the supported range");
+            }
+            auto const size = static_cast<std::uint32_t>(shape_size);
             if (size == 0)
             {
                 hpx::execution::experimental::set_value(
