@@ -24,6 +24,12 @@ namespace hpx::process::windows::initializers {
         {
         }
 
+        // after on_CreateProcess_setup of all initializers
+        template <typename WindowsExecutor>
+        constexpr void on_CreateProcess_prepare(WindowsExecutor&) const noexcept
+        {
+        }
+
         template <typename WindowsExecutor>
         constexpr void on_CreateProcess_error(WindowsExecutor&) const noexcept
         {
