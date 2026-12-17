@@ -11,6 +11,7 @@
 #include <hpx/execution.hpp>
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/thread.hpp>
 
@@ -23,6 +24,7 @@
 #include <numeric>
 #include <ranges>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -33,10 +35,41 @@ struct launch_failed
 // the number of steps of an operation that can fail, up to the one that does
 std::atomic<int> steps_left(0);
 
+// temporary: print what ends the test, MSVC keeps the handler for each thread
+void report_terminate()
+{
+    std::set_terminate([]() {
+        std::cerr << "terminate called, exception: ";
+        try
+        {
+            if (std::exception_ptr const e = std::current_exception())
+            {
+                std::rethrow_exception(e);
+            }
+            std::cerr << "none" << std::endl;
+        }
+        catch (launch_failed const&)
+        {
+            std::cerr << "launch_failed" << std::endl;
+        }
+        catch (std::exception const& e)
+        {
+            std::cerr << e.what() << std::endl;
+        }
+        catch (...)
+        {
+            std::cerr << "unknown" << std::endl;
+        }
+        std::abort();
+    });
+}
+
 void take_step()
 {
     if (--steps_left == 0)
     {
+        report_terminate();
+        std::cerr << "  throwing" << std::endl;
         throw launch_failed();
     }
 }
@@ -64,6 +97,7 @@ struct function
 
     Result operator()(int i) const
     {
+        report_terminate();
         ++started;
         for (int n = 0; n != 10; ++n)
         {
@@ -149,6 +183,7 @@ void test_failing_steps(int const size, Operation&& operation)
         {
             failed = true;
         }
+        std::cerr << (failed ? "  caught" : "  succeeded") << std::endl;
 
         // none of the tasks is still running, or runs later
         int const num_finished = finished.load();
@@ -255,8 +290,69 @@ void test_single_pass_shape()
     HPX_TEST(results == expected);
 }
 
+// temporary: the steps of the crashing case that don't need an executor
+template <typename F>
+void capture_failing_copy(F&& f, std::vector<int> const& shape)
+{
+    std::size_t const begin = 0;
+    auto it = shape.begin();
+    auto spawn = [&, begin, f, it]() mutable { f(*it + int(begin)); };
+    spawn();
+}
+
+template <typename F>
+std::vector<hpx::future<int>> return_by_name(
+    F&& f, std::vector<int> const& shape)
+{
+    std::vector<hpx::future<int>> results;
+    results.resize(shape.size());
+
+    std::exception_ptr exception;
+    hpx::detail::try_catch_exception_ptr(
+        [&]() { capture_failing_copy(f, shape); },
+        [&](std::exception_ptr ep) { exception = std::move(ep); });
+    std::cerr << "  stored" << std::endl;
+
+    if (exception)
+    {
+        std::rethrow_exception(std::move(exception));
+    }
+    return results;
+}
+
+void test_without_executor()
+{
+    std::vector<int> const shape(64);
+    function<int> const f;
+
+    auto const run = [](char const* name, auto&& operation) {
+        std::cerr << name << std::endl;
+        steps_left = 1;
+        bool failed = false;
+        try
+        {
+            operation();
+        }
+        catch (launch_failed const&)
+        {
+            failed = true;
+        }
+        std::cerr << (failed ? "  caught" : "  succeeded") << std::endl;
+        HPX_TEST(failed);
+    };
+
+    run("failing capture", [&] { capture_failing_copy(f, shape); });
+    run("failing capture, results returned by name",
+        [&] { return_by_name(f, shape); });
+    run("failing capture, results unwrapped",
+        [&] { hpx::unwrap(return_by_name(f, shape)); });
+}
+
 int hpx_main()
 {
+    report_terminate();
+    test_without_executor();
+
     // 64 elements give parts larger than the hierarchical threshold of 7, their
     // tasks are launched by a task for each part. The tasks of the parts of 12
     // elements are launched by the calling thread.
@@ -284,30 +380,7 @@ int hpx_main()
 
 int main(int argc, char* argv[])
 {
-    std::set_terminate([]() {
-        std::cerr << "terminate called, exception: ";
-        try
-        {
-            if (std::exception_ptr const e = std::current_exception())
-            {
-                std::rethrow_exception(e);
-            }
-            std::cerr << "none" << std::endl;
-        }
-        catch (launch_failed const&)
-        {
-            std::cerr << "launch_failed" << std::endl;
-        }
-        catch (std::exception const& e)
-        {
-            std::cerr << e.what() << std::endl;
-        }
-        catch (...)
-        {
-            std::cerr << "unknown" << std::endl;
-        }
-        std::abort();
-    });
+    report_terminate();
 
     HPX_TEST_EQ_MSG(hpx::local::init(hpx_main, argc, argv), 0,
         "HPX main exited with non-zero status");
