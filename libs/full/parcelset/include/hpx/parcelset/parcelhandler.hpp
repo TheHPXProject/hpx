@@ -12,6 +12,7 @@
 
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/assert.hpp>
+#include <hpx/modules/cache.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/logging.hpp>
@@ -37,6 +38,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -65,8 +67,27 @@ namespace hpx::parcelset {
 
     public:
         using handler_key_type = std::pair<locality, std::string>;
+
+        // Allows to look up a handler without creating a handler_key_type,
+        // which would allocate memory for the locality and for the name.
+        struct handler_key_less
+        {
+            using is_transparent = void;
+
+            template <typename Key1, typename Key2>
+            bool operator()(Key1 const& lhs, Key2 const& rhs) const
+            {
+                if (lhs.first < rhs.first)
+                    return true;
+                if (rhs.first < lhs.first)
+                    return false;
+                return std::string_view(lhs.second) <
+                    std::string_view(rhs.second);
+            }
+        };
+
         using message_handler_map = std::map<handler_key_type,
-            std::shared_ptr<policies::message_handler>>;
+            std::shared_ptr<policies::message_handler>, handler_key_less>;
 
         using read_handler_type = parcelport::read_handler_type;
         using write_handler_type = parcelport::write_handler_type;
@@ -477,8 +498,13 @@ namespace hpx::parcelset {
         std::int64_t get_outgoing_queue_length(bool reset) const;
 
     protected:
-        std::pair<std::shared_ptr<parcelport>, locality>
-        find_appropriate_destination(naming::gid_type const& dest_gid);
+        /// The parcelport to use for a locality, and its address there
+        using destination_type =
+            std::pair<std::shared_ptr<parcelport>, locality>;
+        using destination_ptr = std::shared_ptr<destination_type const>;
+
+        destination_ptr find_appropriate_destination(
+            naming::gid_type const& dest_gid);
         static locality find_endpoint(
             endpoints_type const& eps, std::string const& name);
 
@@ -502,6 +528,16 @@ namespace hpx::parcelset {
         mutable std::mutex pports_mtx_;
 
         std::map<std::string, int> priority_;
+
+        /// The destinations found so far, by locality id. Filled only once all
+        /// parcelports can be used, they don't change anymore then.
+        using destination_cache_type =
+            hpx::util::cache::lru_cache<std::uint32_t, destination_ptr>;
+        mutex_type destinations_mtx_;
+        destination_cache_type destinations_;
+
+        // the number of times an entry was removed from destinations_
+        std::uint64_t destinations_removed_;
 
         /// the endpoints corresponding to the parcel-ports
         endpoints_type endpoints_;

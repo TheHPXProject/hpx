@@ -51,6 +51,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -264,7 +265,9 @@ namespace hpx::parcelset {
     }
 
     parcelhandler::parcelhandler(util::runtime_configuration const& cfg)
-      : tm_(nullptr)
+      : destinations_mtx_("parcelhandler::destinations_mtx")
+      , destinations_removed_(0)
+      , tm_(nullptr)
       , use_alternative_parcelports_(false)
       , enable_parcel_handling_(true)
       , handlers_mtx_("parcelhandler::handlers_mtx")
@@ -663,6 +666,14 @@ namespace hpx::parcelset {
 
         agas::remove_resolved_locality(gid);
 
+        {
+            std::uint32_t const id = naming::get_locality_id_from_gid(gid);
+            std::lock_guard<mutex_type> l(destinations_mtx_);
+            destinations_.erase(
+                [id](auto const& entry) { return entry.first == id; });
+            ++destinations_removed_;
+        }
+
 #if defined(HPX_HAVE_FORCE_DISCONNECT)
         // The locality may be gone without having sent the results of the
         // calls it received. A locality that leaves by itself finishes them
@@ -707,7 +718,7 @@ namespace hpx::parcelset {
         {
             std::unique_lock<mutex_type> l(handlers_mtx_, std::try_to_lock);
 
-            if (l.owns_lock())
+            if (l.owns_lock() && !handlers_.empty())
             {
                 using parcelset::policies::message_handler;
                 constexpr message_handler::flush_mode flush_mode =
@@ -807,15 +818,29 @@ namespace hpx::parcelset {
         return !locality_ids.empty();
     }
 
-    std::pair<std::shared_ptr<parcelport>, locality>
-    parcelhandler::find_appropriate_destination(
+    parcelhandler::destination_ptr parcelhandler::find_appropriate_destination(
         naming::gid_type const& dest_gid)
     {
+        std::uint32_t const id = naming::get_locality_id_from_gid(dest_gid);
+
+        // while this is false, only the bootstrap parcelport may be used
+        bool const use_alternative_parcelports = use_alternative_parcelports_;
+        std::uint64_t removed = 0;
+        if (use_alternative_parcelports)
+        {
+            destination_ptr destination;
+            std::lock_guard<mutex_type> l(destinations_mtx_);
+            if (destinations_.get_entry(id, destination))
+            {
+                return destination;
+            }
+            removed = destinations_removed_;
+        }
+
         endpoints_type const& dest_endpoints = agas::resolve_locality(dest_gid);
 
         // what the destination's endpoints can do, for the device conduit
-        detail::record_destination_capabilities(
-            naming::get_locality_id_from_gid(dest_gid), dest_endpoints);
+        detail::record_destination_capabilities(id, dest_endpoints);
 
         for (auto& [idx, pp] : pports_)
         {
@@ -823,9 +848,20 @@ namespace hpx::parcelset {
             {
                 if (locality const& dest =
                         find_endpoint(dest_endpoints, pp->type());
-                    dest && pp->can_connect(dest, use_alternative_parcelports_))
+                    dest && pp->can_connect(dest, use_alternative_parcelports))
                 {
-                    return std::make_pair(pp, dest);
+                    auto destination =
+                        std::make_shared<destination_type const>(pp, dest);
+                    if (use_alternative_parcelports)
+                    {
+                        // not if the locality may have been removed meanwhile
+                        std::lock_guard<mutex_type> l(destinations_mtx_);
+                        if (removed == destinations_removed_)
+                        {
+                            destinations_.insert(id, destination);
+                        }
+                    }
+                    return destination;
                 }
             }
         }
@@ -1045,10 +1081,9 @@ namespace hpx::parcelset {
         {
             // dispatch to the message handler which is associated with the
             // encapsulated action
-            using destination_pair =
-                std::pair<std::shared_ptr<parcelport>, locality>;
-            destination_pair const dest =
+            destination_ptr const destination =
                 find_appropriate_destination(addr.locality_);
+            destination_type const& dest = *destination;
 
             if (load_message_handlers_ && !hpx::is_stopped_or_shutting_down())
             {
@@ -1236,10 +1271,7 @@ namespace hpx::parcelset {
         std::vector<write_handler_type> resolved_handlers;
         resolved_handlers.reserve(num_parcels);
 
-        using destination_pair =
-            std::pair<std::shared_ptr<parcelport>, locality>;
-
-        destination_pair resolved_dest;
+        destination_ptr resolved_dest;
 
         std::vector<parcel> nonresolved_parcels;
         std::vector<write_handler_type> nonresolved_handlers;
@@ -1290,8 +1322,9 @@ namespace hpx::parcelset {
             {
                 // dispatch to the message handler which is associated with the
                 // encapsulated action
-                destination_pair dest =
+                destination_ptr const destination =
                     find_appropriate_destination(addr.locality_);
+                destination_type const& dest = *destination;
 
                 if (load_message_handlers_)
                 {
@@ -1305,13 +1338,13 @@ namespace hpx::parcelset {
 
                 resolved_parcels.emplace_back(HPX_MOVE(p));
                 resolved_handlers.emplace_back(HPX_MOVE(f));
-                if (!resolved_dest.second)
+                if (!resolved_dest)
                 {
-                    resolved_dest = dest;
+                    resolved_dest = destination;
                 }
                 else
                 {
-                    HPX_ASSERT(resolved_dest == dest);
+                    HPX_ASSERT(*resolved_dest == dest);
                 }
             }
             else
@@ -1324,8 +1357,8 @@ namespace hpx::parcelset {
         // handle parcel that have been locally resolved
         if (!resolved_parcels.empty())
         {
-            HPX_ASSERT(!!resolved_dest.first && !!resolved_dest.second);
-            resolved_dest.first->put_parcels(resolved_dest.second,
+            HPX_ASSERT(resolved_dest);
+            resolved_dest->first->put_parcels(resolved_dest->second,
                 HPX_MOVE(resolved_parcels), HPX_MOVE(resolved_handlers));
         }
 
@@ -1372,9 +1405,9 @@ namespace hpx::parcelset {
             return nullptr;
         }
 
-        std::unique_lock<mutex_type> l(handlers_mtx_);
+        std::pair<locality const&, std::string_view> const key(loc, action);
 
-        handler_key_type key(loc, action);
+        std::unique_lock<mutex_type> l(handlers_mtx_);
         auto it = handlers_.find(key);
         if (it == handlers_.end())
         {
@@ -1413,7 +1446,7 @@ namespace hpx::parcelset {
                 // this handler again
                 p.reset();
                 std::pair<message_handler_map::iterator, bool> const r =
-                    handlers_.emplace(key, p);
+                    handlers_.emplace(handler_key_type(loc, action), p);
 
                 l.unlock();
                 if (!r.second)
@@ -1427,7 +1460,7 @@ namespace hpx::parcelset {
             }
 
             std::pair<message_handler_map::iterator, bool> const r =
-                handlers_.emplace(key, p);
+                handlers_.emplace(handler_key_type(loc, action), p);
 
             l.unlock();
             if (!r.second)
