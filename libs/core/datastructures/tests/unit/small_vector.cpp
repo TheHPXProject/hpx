@@ -21,6 +21,7 @@
 #include <deque>
 #include <forward_list>
 #include <list>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -921,6 +922,188 @@ namespace test {
         }
     }
 
+    struct throwing_counted
+    {
+        static inline int live = 0;
+        int value = 0;
+
+        explicit throwing_counted(int v)
+          : value(v)
+        {
+            if (v < 0)
+            {
+                throw std::runtime_error("throwing_counted");
+            }
+            ++live;
+        }
+
+        throwing_counted(throwing_counted const& other)
+          : value(other.value)
+        {
+            if (other.value < 0)
+            {
+                throw std::runtime_error("throwing_counted copy");
+            }
+            ++live;
+        }
+
+        throwing_counted(throwing_counted&& other) noexcept
+          : value(other.value)
+        {
+            other.value = 0;
+            ++live;
+        }
+
+        throwing_counted& operator=(throwing_counted const&) = default;
+        throwing_counted& operator=(throwing_counted&&) noexcept = default;
+
+        ~throwing_counted()
+        {
+            --live;
+        }
+    };
+
+    void test_self_referential_push_and_emplace_back()
+    {
+        {
+            hpx::detail::small_vector<int, 2> sv;
+            for (std::size_t i = 0; i != sv.capacity(); ++i)
+            {
+                sv.push_back(static_cast<int>(42 + i));
+            }
+
+            // Direct -> indirect reallocation reading sv[0]
+            sv.push_back(sv[0]);
+            HPX_TEST_EQ(sv.back(), 42);
+            HPX_TEST_EQ(sv[0], 42);
+
+            while (sv.size() < sv.capacity())
+            {
+                sv.push_back(7);
+            }
+
+            // Indirect -> indirect reallocation reading sv[0]
+            sv.emplace_back(sv[0]);
+            HPX_TEST_EQ(sv.back(), 42);
+            HPX_TEST_EQ(sv[0], 42);
+        }
+
+        HPX_TEST_EQ(movable_and_copyable_int::count, 0U);
+        {
+            hpx::detail::small_vector<movable_and_copyable_int, 2> sv;
+            for (std::size_t i = 0; i != sv.capacity(); ++i)
+            {
+                sv.emplace_back(static_cast<int>(100 + i));
+            }
+
+            sv.push_back(sv[0]);
+            HPX_TEST_EQ(sv.back().get_int(), 100);
+            HPX_TEST_EQ(sv[0].get_int(), 100);
+
+            while (sv.size() < sv.capacity())
+            {
+                sv.emplace_back(5);
+            }
+
+            sv.emplace_back(sv.front());
+            HPX_TEST_EQ(sv.back().get_int(), 100);
+            HPX_TEST_EQ(sv.front().get_int(), 100);
+        }
+        HPX_TEST_EQ(movable_and_copyable_int::count, 0U);
+    }
+
+    void test_throwing_emplace_back()
+    {
+        HPX_TEST_EQ(throwing_counted::live, 0);
+        {
+            hpx::detail::small_vector<throwing_counted, 2> sv;
+            sv.emplace_back(10);
+            HPX_TEST_EQ(sv.size(), static_cast<std::size_t>(1));
+            HPX_TEST_EQ(throwing_counted::live, 1);
+
+            // Throw in direct mode without reallocation (s < N)
+            bool caught = false;
+            try
+            {
+                sv.emplace_back(-1);
+            }
+            catch (std::runtime_error const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+            HPX_TEST_EQ(sv.size(), static_cast<std::size_t>(1));
+            HPX_TEST_EQ(sv[0].value, 10);
+            HPX_TEST_EQ(throwing_counted::live, 1);
+
+            while (sv.size() < sv.capacity())
+            {
+                sv.emplace_back(20);
+            }
+            std::size_t const direct_cap = sv.capacity();
+
+            // Throw across direct -> indirect reallocation (s == N)
+            caught = false;
+            try
+            {
+                sv.emplace_back(-1);
+            }
+            catch (std::runtime_error const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+            HPX_TEST_EQ(sv.size(), direct_cap);
+            HPX_TEST_EQ(sv.capacity(), direct_cap);
+            HPX_TEST_EQ(sv[0].value, 10);
+            HPX_TEST_EQ(throwing_counted::live, static_cast<int>(direct_cap));
+
+            sv.emplace_back(30);
+            HPX_TEST_EQ(sv.size(), direct_cap + 1);
+
+            // Throw in indirect mode without reallocation (s < capacity)
+            if (sv.size() < sv.capacity())
+            {
+                std::size_t const before = sv.size();
+                caught = false;
+                try
+                {
+                    sv.emplace_back(-1);
+                }
+                catch (std::runtime_error const&)
+                {
+                    caught = true;
+                }
+                HPX_TEST(caught);
+                HPX_TEST_EQ(sv.size(), before);
+                HPX_TEST_EQ(throwing_counted::live, static_cast<int>(before));
+            }
+
+            while (sv.size() < sv.capacity())
+            {
+                sv.emplace_back(40);
+            }
+            std::size_t const indirect_cap = sv.capacity();
+
+            // Throw across indirect -> indirect reallocation (s == capacity)
+            caught = false;
+            try
+            {
+                sv.emplace_back(-1);
+            }
+            catch (std::runtime_error const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+            HPX_TEST_EQ(sv.size(), indirect_cap);
+            HPX_TEST_EQ(sv.capacity(), indirect_cap);
+            HPX_TEST_EQ(sv[0].value, 10);
+            HPX_TEST_EQ(throwing_counted::live, static_cast<int>(indirect_cap));
+        }
+        HPX_TEST_EQ(throwing_counted::live, 0);
+    }
+
 }    // namespace test
 
 int main()
@@ -939,6 +1122,9 @@ int main()
     // Initializer lists testing
     test::test_vector_methods_with_initializer_list_as_argument_for<
         hpx::detail::small_vector<int, 5>>();
+
+    test::test_self_referential_push_and_emplace_back();
+    test::test_throwing_emplace_back();
 
     return hpx::util::report_errors();
 }
