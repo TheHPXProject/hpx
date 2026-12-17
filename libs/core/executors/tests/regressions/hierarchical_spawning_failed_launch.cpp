@@ -16,6 +16,9 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdlib>
+#include <exception>
+#include <iostream>
 #include <iterator>
 #include <numeric>
 #include <ranges>
@@ -37,6 +40,8 @@ void take_step()
         throw launch_failed();
     }
 }
+
+int test_case = 0;
 
 std::atomic<int> started(0);
 std::atomic<int> finished(0);
@@ -123,12 +128,17 @@ struct failing_shape
 template <typename Operation>
 void test_failing_steps(int const size, Operation&& operation)
 {
+    ++test_case;
+
     int failures = 0;
     for (int n = 1; /**/; ++n)
     {
         started = 0;
         finished = 0;
         steps_left = n;
+
+        // shows where the test stopped if it crashes
+        std::cerr << test_case << ", step " << n << std::endl;
 
         bool failed = false;
         try
@@ -206,6 +216,8 @@ void test_failed_deferred_launch()
         started = 0;
         steps_left = n;
 
+        std::cerr << "deferred, step " << n << std::endl;
+
         failed = false;
         try
         {
@@ -272,6 +284,31 @@ int hpx_main()
 
 int main(int argc, char* argv[])
 {
+    std::set_terminate([]() {
+        std::cerr << "terminate called, exception: ";
+        try
+        {
+            if (std::exception_ptr const e = std::current_exception())
+            {
+                std::rethrow_exception(e);
+            }
+            std::cerr << "none" << std::endl;
+        }
+        catch (launch_failed const&)
+        {
+            std::cerr << "launch_failed" << std::endl;
+        }
+        catch (std::exception const& e)
+        {
+            std::cerr << e.what() << std::endl;
+        }
+        catch (...)
+        {
+            std::cerr << "unknown" << std::endl;
+        }
+        std::abort();
+    });
+
     HPX_TEST_EQ_MSG(hpx::local::init(hpx_main, argc, argv), 0,
         "HPX main exited with non-zero status");
 
