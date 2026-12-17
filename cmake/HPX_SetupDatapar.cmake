@@ -42,6 +42,7 @@ set(_hpx_datapar_eve_default OFF)
 set(_hpx_datapar_rvv_default OFF)
 set(_datapar_arch_default "")
 set(_hpx_datapar_choose_default OFF)
+set(_hpx_datapar_experimental_simd_packs OFF)
 if(NOT DEFINED HPX_WITH_DATAPAR_BACKEND AND (NOT DEFINED HPX_WITH_DATAPAR
                                              OR HPX_WITH_DATAPAR)
 )
@@ -67,7 +68,9 @@ if(NOT DEFINED HPX_WITH_DATAPAR_BACKEND AND (NOT DEFINED HPX_WITH_DATAPAR
         string(APPEND CMAKE_CXX_FLAGS " -march=native")
       endif()
     endif()
-    hpx_check_for_cxx20_experimental_simd_packs()
+    hpx_check_for_cxx20_experimental_simd_packs(
+      _hpx_datapar_experimental_simd_packs
+    )
     set(CMAKE_CXX_FLAGS "${_hpx_datapar_cxx_flags}")
   endif()
 endif()
@@ -78,7 +81,7 @@ elseif(_hpx_datapar_rvv_default)
 elseif(
   _hpx_datapar_choose_default
   AND HPX_WITH_CXX20_EXPERIMENTAL_SIMD
-  AND HPX_WITH_CXX20_EXPERIMENTAL_SIMD_PACKS
+  AND _hpx_datapar_experimental_simd_packs
 )
   set(DATAPAR_BACKEND "STD_EXPERIMENTAL_SIMD")
   if(HPX_WITH_FETCH_EVE)
@@ -706,6 +709,25 @@ int main() { return 0; }"
   hpx_info(
     "Compiling for the instruction set ${_datapar_arch} (${_datapar_arch_flags_string})"
   )
+endif()
+
+# std::experimental::simd may not work with the instruction set, which can have
+# changed since the backend was chosen (and neither the check for the default
+# backend nor an explicit choice knows all of the flags)
+if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "STD_EXPERIMENTAL_SIMD"
+   AND HPX_WITH_DATAPAR
+)
+  set(_hpx_datapar_cxx_flags "${CMAKE_CXX_FLAGS}")
+  if(HPX_WITH_DATAPAR_ARCH)
+    string(APPEND CMAKE_CXX_FLAGS " ${_datapar_arch_flags_string}")
+  endif()
+  hpx_check_for_cxx20_experimental_simd_arch(_hpx_datapar_experimental_simd)
+  set(CMAKE_CXX_FLAGS "${_hpx_datapar_cxx_flags}")
+  if(NOT _hpx_datapar_experimental_simd)
+    hpx_error(
+      "HPX_WITH_DATAPAR_BACKEND=STD_EXPERIMENTAL_SIMD: std::experimental::simd of this standard library doesn't work with ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} and the instruction set of the compiler flags (with Clang, AVX-512 needs a libstdc++ that supports it). Choose another instruction set (HPX_WITH_DATAPAR_ARCH or the compiler flags) or another backend."
+    )
+  endif()
 endif()
 
 # the RVV backend has no packs without a vector length known at compile time
