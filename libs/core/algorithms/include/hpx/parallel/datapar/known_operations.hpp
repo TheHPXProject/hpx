@@ -249,22 +249,22 @@ namespace hpx::parallel::detail {
         decltype(datapar_pack_function<T>(std::declval<F const&>()));
 
     // Whether the backend applies the operation of F to packs of T with vector
-    // instructions. EVE multiplies 64 bit integers lane by lane in packs of
-    // less than 512 bits, which is slower than a loop over the elements.
+    // instructions (see traits::vector_pack_has_fast_operation).
     template <typename F, typename T>
     constexpr bool datapar_has_fast_operation() noexcept
     {
-#if defined(HPX_HAVE_DATAPAR_EVE)
-        if constexpr ((hpx::traits::binary_operation_of_v<F, T> ==
-                              hpx::traits::binary_operation::multiplies ||
-                          hpx::traits::unary_operation_of_v<F, T> ==
-                              hpx::traits::unary_operation::square) &&
-            std::is_integral_v<T> && sizeof(T) == 8)
+        using pack = traits::vector_pack_type_t<T, 0>;
+        if constexpr (hpx::traits::unary_operation_of_v<F, T> ==
+            hpx::traits::unary_operation::square)
         {
-            return sizeof(traits::vector_pack_type_t<T, 0>) >= 64;
+            return traits::vector_pack_has_fast_operation_v<pack,
+                hpx::traits::binary_operation::multiplies>;
         }
-#endif
-        return true;
+        else
+        {
+            return traits::vector_pack_has_fast_operation_v<pack,
+                hpx::traits::binary_operation_of_v<F, T>>;
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////
