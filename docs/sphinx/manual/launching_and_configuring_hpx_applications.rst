@@ -1337,7 +1337,9 @@ should set that locale only after |hpx| has started.
        core, so they get fewer cores, with a table as well as without one: if
        the executor has a cost of a core (``core_cost_ns``), their work is
        multiplied by that cost over the cost plus 700 ns before it is looked
-       up. A value that is not such a table is ignored. Not set by default.
+       up (a table that gives longer loops fewer cores can give them more
+       cores). A value that is not such a table is ignored. Not set by
+       default.
 
 The ``hpx.components`` configuration section
 ............................................
