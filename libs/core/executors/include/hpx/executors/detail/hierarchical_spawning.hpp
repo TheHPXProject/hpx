@@ -258,8 +258,6 @@ namespace hpx::parallel::execution::detail {
                                          S const& shape,
                                          std::decay_t<Ts>... ts) {
                 std::size_t const size = hpx::util::size(shape);
-                auto post_policy = hpx::execution::experimental::with_stacksize(
-                    policy, threads::thread_stacksize::small_);
 
                 spawned_tasks tasks(size);
 
@@ -334,13 +332,14 @@ namespace hpx::parallel::execution::detail {
                         };
 
                         // launch a special thread to schedule work for each
-                        // core, except the last one
+                        // core, except the last one (it runs f as well, so it
+                        // needs the stack size of policy)
                         if (t != num_threads - 1 &&
                             hierarchical_threshold != 0 &&
                             part_size > hierarchical_threshold)
                         {
                             hpx::detail::post_policy_dispatch<Launch>::call(
-                                post_policy, desc, pool,
+                                policy, desc, pool,
                                 hpx::threads::small_task(HPX_MOVE(launcher)),
                                 true);
                         }

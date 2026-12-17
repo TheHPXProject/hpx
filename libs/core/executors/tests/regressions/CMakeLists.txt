@@ -14,6 +14,7 @@ set(tests
     future_then_async_executor
     hierarchical_spawning_7887
     hierarchical_spawning_failed_launch
+    hierarchical_spawning_stacksize
     parallel_executor_1781
     pu_count_6184
     wrapping_executor
