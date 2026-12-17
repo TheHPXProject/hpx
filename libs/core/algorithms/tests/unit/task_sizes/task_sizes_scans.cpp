@@ -19,19 +19,24 @@
 
 using hpx::threads::task_size;
 using task_size_checks::check_only_size;
+using task_size_checks::check_size_at_least;
 
-// The algorithms built on the scan partitioner run each chunk of their first
-// and third steps as a task of its own, which has the size of the iterations
-// of its chunk: 100 iterations of a nano operation make a small task. The
+// The algorithms built on the scan partitioner run their three steps as one
+// graph of dependent jobs: a job runs a chunk of the first or the third step,
+// or the second step, and has the size of the iterations of a chunk, 100
+// iterations of a nano operation make a small job. The worker tasks of the
+// graph run several jobs each, their size is at least that of a job. A first
+// step whose function has no size takes the size of the third step's. The
 // third step of copy_if, partition_copy and unique_copy only copies elements,
-// its tasks have no size.
+// its jobs have the size of the first step's.
 //
 // Without an initial value, the scans and unique_copy start at the second
 // element: they get one more element, so that all of their chunks have 100
 // iterations.
 //
-// The scan partitioner creates a thread for every chunk, with any policy. The
-// task policy is not needed here, it is used as in the other task size tests.
+// The test runs on four workers: with one, the calling thread runs all jobs
+// and no thread is created. The task policy is not needed here, it is used as
+// in the other task size tests.
 void test_scan_sizes()
 {
     auto const by_100 =
@@ -47,20 +52,20 @@ void test_scan_sizes()
     auto const is_zero = std::logical_not<>();
 
     // the scans call op with the result so far and an element
-    check_only_size(
+    check_size_at_least(
         [&] {
             hpx::inclusive_scan(by_100, v1.begin(), v1.end(), out.begin(), plus)
                 .get();
         },
         task_size::small_);
-    check_only_size(
+    check_size_at_least(
         [&] {
             hpx::inclusive_scan(
                 by_100, v.begin(), v.end(), out.begin(), plus, 0)
                 .get();
         },
         task_size::small_);
-    check_only_size(
+    check_size_at_least(
         [&] {
             hpx::exclusive_scan(
                 by_100, v.begin(), v.end(), out.begin(), 0, plus)
@@ -70,14 +75,14 @@ void test_scan_sizes()
 
     // the transform scans call the transformation in the first step and op
     // in the third
-    check_only_size(
+    check_size_at_least(
         [&] {
             hpx::transform_inclusive_scan(
                 by_100, v1.begin(), v1.end(), out.begin(), plus, negate)
                 .get();
         },
         task_size::small_);
-    check_only_size(
+    check_size_at_least(
         [&] {
             hpx::transform_exclusive_scan(
                 by_100, v.begin(), v.end(), out.begin(), 0, plus, negate)
@@ -87,20 +92,20 @@ void test_scan_sizes()
 
     // copy_if and partition_copy call the predicate, unique_copy compares
     // two elements
-    check_only_size(
+    check_size_at_least(
         [&] {
             hpx::copy_if(by_100, v.begin(), v.end(), out.begin(), is_zero)
                 .get();
         },
         task_size::small_);
-    check_only_size(
+    check_size_at_least(
         [&] {
             hpx::partition_copy(
                 by_100, v.begin(), v.end(), out.begin(), out2.begin(), is_zero)
                 .get();
         },
         task_size::small_);
-    check_only_size(
+    check_size_at_least(
         [&] {
             hpx::unique_copy(by_100, v1.begin(), v1.end(), out.begin()).get();
         },
@@ -108,7 +113,7 @@ void test_scan_sizes()
 
     // a size given to the operation wins, one without a size has none
     auto const add = [](int a, int b) { return a + b; };
-    check_only_size(
+    check_size_at_least(
         [&] {
             hpx::inclusive_scan(
                 by_100, v1.begin(), v1.end(), out.begin(), hpx::nano_task(add))
@@ -123,8 +128,8 @@ void test_scan_sizes()
         task_size::unknown);
 
     // an unsized transformation leaves the first step without a size, the
-    // third step still has the size of op
-    check_only_size(
+    // jobs take the size of op, which the third step calls
+    check_size_at_least(
         [&] {
             hpx::transform_inclusive_scan(by_100, v1.begin(), v1.end(),
                 out.begin(), plus, [](int i) { return -i; })
@@ -151,5 +156,5 @@ int hpx_main()
 
 int main(int argc, char* argv[])
 {
-    return task_size_checks::run(hpx_main, argc, argv);
+    return task_size_checks::run(hpx_main, argc, argv, 4);
 }

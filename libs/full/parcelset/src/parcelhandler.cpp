@@ -625,9 +625,10 @@ namespace hpx::parcelset {
 
         for (auto const& endpoint : endpoints | std::views::values)
         {
-            for (auto const& pport : pports_ | std::views::values)
+            for (auto const& [idx, pport] : pports_)
             {
-                if (std::string(pport->type()) == endpoint.type())
+                // inactive parcelports have no connections
+                if (idx > 0 && std::string(pport->type()) == endpoint.type())
                 {
                     pport->remove_from_connection_cache(endpoint);
                 }
@@ -661,6 +662,17 @@ namespace hpx::parcelset {
         }
 
         agas::remove_resolved_locality(gid);
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // The locality may be gone without having sent the results of the
+        // calls it received. A locality that leaves by itself finishes them
+        // first.
+        if (forced)
+        {
+            detail::abandon_outstanding_calls(
+                naming::get_locality_id_from_gid(gid));
+        }
+#endif
     }
 
     bool parcelhandler::locality_was_disconnected(std::uint32_t const id) const

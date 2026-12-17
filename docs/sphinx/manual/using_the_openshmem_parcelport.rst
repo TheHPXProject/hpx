@@ -93,13 +93,14 @@ Run |hpx| applications with the OpenSHMEM parcelport
 
 An |hpx| application built with the OpenSHMEM parcelport is started with
 ``oshrun``, one PE per locality. The OpenSHMEM parcelport is used only if it
-bootstraps the localities (``hpx.parcel.bootstrap=openshmem``), otherwise |hpx|
-doesn't start OpenSHMEM even when it is built with the parcelport. Select it for
-that, make it the parcelport that carries the parcels, and switch off the other
-parcelports of the build: the MPI, LCI and LCW parcelports would initialize MPI a
-second time inside the OpenSHMEM job, and the GASNet parcelport would start its
-own runtime. The ``key!=value`` form is accepted also for parcelports that are
-not part of the build:
+bootstraps the localities (``hpx.parcel.bootstrap=openshmem``) or connects some
+of them in addition to another parcelport (see below), otherwise |hpx| doesn't
+start OpenSHMEM even when it is built with the parcelport. Select it for that,
+make it the parcelport that carries the parcels, and switch off the other
+parcelports of the build: the MPI, LCI and LCW parcelports would initialize MPI
+a second time inside the OpenSHMEM job, and the GASNet parcelport would start
+its own runtime. The ``key!=value`` form is accepted also for parcelports that
+are not part of the build:
 
 .. code-block:: shell-session
 
@@ -154,6 +155,33 @@ With ``0``, the processes compare their mappings first and fall back together
 to Open MPI's default address if they don't match. Pass the same option when
 starting ``oshrun`` by hand; ``hpxrun.py`` leaves it out if
 ``OMPI_MCA_sshmem_base_start_address`` is set in the environment.
+
+Connect only some of the localities with OpenSHMEM
+--------------------------------------------------
+
+The localities of an application can use different parcelports for different
+destinations. |hpx| sends each parcel with the parcelport of the highest
+priority that both localities have. For example, the localities of one machine
+can exchange parcels through OpenSHMEM, and use TCP for a locality that
+OpenSHMEM doesn't reach. For that, a parcelport that all localities have
+bootstraps them, and OpenSHMEM gets the highest priority:
+
+.. code-block:: shell-session
+
+       --hpx:ini=hpx.parcel.bootstrap=tcp \
+       --hpx:ini=hpx.parcel.tcp.enable=1 \
+       --hpx:ini=hpx.parcel.openshmem.enable!=1 \
+       --hpx:ini=hpx.parcel.openshmem.priority!=1000
+
+All localities can use the same settings, also those that run a build without
+the OpenSHMEM parcelport. If another parcelport bootstraps the localities, |hpx|
+starts OpenSHMEM only in the processes that were started by ``oshrun`` (or a
+similar launcher), and only if no other enabled parcelport has the same or a
+higher priority. The number of localities and the role of each one then have to
+be given as without OpenSHMEM (for example with :option:`--hpx:localities`,
+:option:`--hpx:agas` and :option:`--hpx:worker`). All PEs have to belong to the
+same OpenSHMEM job and to the same application; the rank of a PE may differ from
+its locality id.
 
 How parcels are sent
 --------------------
@@ -215,8 +243,16 @@ localities if ``mtu`` or ``slots`` are invalid on any of them.
 .. option:: --hpx:ini=hpx.parcel.openshmem.enable=<0|1>
 
    Allow using the OpenSHMEM parcelport. It also has to bootstrap the localities
-   (``hpx.parcel.bootstrap=openshmem``). The default value is the one of
+   (``hpx.parcel.bootstrap=openshmem``) or to have the highest priority in a
+   process started by an OpenSHMEM launcher. The default value is the one of
    ``hpx.parcel.enable``.
+
+.. option:: --hpx:ini=hpx.parcel.openshmem.env=<names>
+
+   The environment variables that tell that an OpenSHMEM launcher has started
+   the process, separated by commas. Used only if another parcelport bootstraps
+   the localities. The default value has the variables set by Open MPI and by
+   launchers based on PMI or PMIx.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.mtu=<bytes>
 

@@ -200,6 +200,33 @@ namespace hpx {
 }    // namespace hpx
 
 ///////////////////////////////////////////////////////////////////////////////
+// The wrappers do what the function they wrap does. They don't declare it with
+// wrapped_function_traits, the size given to them would lose against the one
+// of that function.
+template <typename F, hpx::threads::task_size Size>
+struct hpx::traits::underlying_function<hpx::threads::sized_function<F, Size>>
+{
+    using type = F;
+
+    [[nodiscard]] static constexpr type const& unwrap(
+        hpx::threads::sized_function<F, Size> const& f) noexcept
+    {
+        return f.f;
+    }
+};
+
+template <typename F>
+struct hpx::traits::underlying_function<hpx::threads::timed_function<F>>
+{
+    using type = F;
+
+    [[nodiscard]] static constexpr type const& unwrap(
+        hpx::threads::timed_function<F> const& f) noexcept
+    {
+        return f.f;
+    }
+};
+
 // The size given to the wrapper wins over the default.
 template <typename F, hpx::threads::task_size Size,
     hpx::threads::task_size Default>
@@ -320,6 +347,20 @@ namespace hpx::threads::detail {
         hint.task_size(traits::get_task_size<F>::call(f));
     }
 }    // namespace hpx::threads::detail
+
+// The function does what it did before, whatever function gives its size.
+template <typename F>
+struct hpx::traits::underlying_function<
+    hpx::threads::detail::size_of_function<F>>
+{
+    using type = F;
+
+    [[nodiscard]] static constexpr type const& unwrap(
+        hpx::threads::detail::size_of_function<F> const& f) noexcept
+    {
+        return f.f;
+    }
+};
 
 template <typename F, hpx::threads::task_size Default>
 struct hpx::traits::get_task_size<hpx::threads::detail::size_of_function<F>,

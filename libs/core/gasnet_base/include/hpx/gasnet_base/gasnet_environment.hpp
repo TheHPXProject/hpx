@@ -71,6 +71,12 @@ namespace hpx::util {
                 2 * npes * npes * sizeof(std::uint32_t);
         }
 
+        // Returns the bytes the mailbox needs with the given settings. Throws
+        // on every locality if the settings of any locality are invalid or
+        // need more memory than is available there. Collective: all localities
+        // have to call this.
+        static std::size_t check_settings(runtime_configuration const& cfg);
+
         static bool enabled() noexcept;
         static bool has_called_init() noexcept;
 

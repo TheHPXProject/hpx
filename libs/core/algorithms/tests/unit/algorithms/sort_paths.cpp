@@ -589,14 +589,21 @@ namespace {
         return static_cast<T>(bits);
     }
 
+    // a Debug build leaves out the largest size, as for the other keys (see
+    // sizes), which it sorts for each width
+    std::vector<std::size_t> const wide_key_sizes = {1000, 70000,
+#if !defined(HPX_DEBUG)
+        300000
+#endif
+    };
+
     template <typename T, typename Policy>
     void test_wide_keys(Policy policy, std::mt19937_64& gen, char const* name)
     {
         for (unsigned width : {60u, 65u, 68u, 70u, 77u, 100u, 127u, 128u, 0u})
         {
             bool const around_64 = width == 0;
-            for (std::size_t n :
-                {std::size_t(1000), std::size_t(70000), std::size_t(300000)})
+            for (std::size_t n : wide_key_sizes)
             {
                 std::vector<T> input(n);
                 for (auto& x : input)

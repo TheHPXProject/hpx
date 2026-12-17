@@ -463,13 +463,28 @@ namespace hpx::parallel {
 
                 // step 1 performs first part of scan algorithm
                 auto f1 = [op, conv](zip_iterator part_begin,
-                              std::size_t part_size) mutable -> T {
-                    T part_init = HPX_INVOKE(conv, get<0>(*part_begin));
-                    get<1>(*part_begin++) = part_init;
+                              std::size_t part_size,
+                              auto const&... start) mutable -> T {
+                    // with a start value (a loop of a single chunk, see
+                    // scan_partitioner) the chunk is scanned from it, which
+                    // makes step 3 unnecessary
+                    if constexpr (sizeof...(start) != 0)
+                    {
+                        auto iters = part_begin.get_iterator_tuple();
+                        return sequential_transform_inclusive_scan_n(
+                            get<0>(iters), part_size, get<1>(iters), conv,
+                            T(start...), op);
+                    }
+                    else
+                    {
+                        T part_init = HPX_INVOKE(conv, get<0>(*part_begin));
+                        get<1>(*part_begin++) = part_init;
 
-                    auto iters = part_begin.get_iterator_tuple();
-                    return sequential_transform_inclusive_scan_n(get<0>(iters),
-                        part_size - 1, get<1>(iters), conv, part_init, op);
+                        auto iters = part_begin.get_iterator_tuple();
+                        return sequential_transform_inclusive_scan_n(
+                            get<0>(iters), part_size - 1, get<1>(iters), conv,
+                            part_init, op);
+                    }
                 };
 
                 auto f3 = [op](zip_iterator part_begin, std::size_t part_size,
@@ -544,14 +559,29 @@ namespace hpx::parallel {
                         task_size_argument_t<FwdIter2>>(op, initial_dest);
 
                 auto f1 = [op, conv](zip_iterator part_begin,
-                              std::size_t part_size) mutable -> value_type {
-                    value_type part_init =
-                        HPX_INVOKE(conv, get<0>(*part_begin));
-                    get<1>(*part_begin++) = part_init;
+                              std::size_t part_size,
+                              auto const&... start) mutable -> value_type {
+                    // with a start value (a loop of a single chunk, see
+                    // scan_partitioner) the chunk is scanned from it, which
+                    // makes step 3 unnecessary
+                    if constexpr (sizeof...(start) != 0)
+                    {
+                        auto iters = part_begin.get_iterator_tuple();
+                        return sequential_transform_inclusive_scan_n(
+                            get<0>(iters), part_size, get<1>(iters), conv,
+                            value_type(start...), op);
+                    }
+                    else
+                    {
+                        value_type part_init =
+                            HPX_INVOKE(conv, get<0>(*part_begin));
+                        get<1>(*part_begin++) = part_init;
 
-                    auto iters = part_begin.get_iterator_tuple();
-                    return sequential_transform_inclusive_scan_n(get<0>(iters),
-                        part_size - 1, get<1>(iters), conv, part_init, op);
+                        auto iters = part_begin.get_iterator_tuple();
+                        return sequential_transform_inclusive_scan_n(
+                            get<0>(iters), part_size - 1, get<1>(iters), conv,
+                            part_init, op);
+                    }
                 };
 
                 auto f3 = [op](zip_iterator part_begin, std::size_t part_size,

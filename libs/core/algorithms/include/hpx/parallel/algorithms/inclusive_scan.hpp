@@ -579,17 +579,30 @@ namespace hpx::parallel {
 
                 // step 1 performs first part of scan algorithm
                 auto f1 = [op, last](zip_iterator part_begin,
-                              std::size_t part_size) -> T {
-                    T part_init = get<0>(*part_begin);
-                    get<1>(*part_begin++) = part_init;
-
-                    auto iters = part_begin.get_iterator_tuple();
-                    if (get<0>(iters) != last)
+                              std::size_t part_size,
+                              auto const&... start) -> T {
+                    // with a start value (a loop of a single chunk, see
+                    // scan_partitioner) the chunk is scanned from it, which
+                    // makes step 3 unnecessary
+                    if constexpr (sizeof...(start) != 0)
                     {
+                        auto iters = part_begin.get_iterator_tuple();
                         return sequential_inclusive_scan_n(get<0>(iters),
-                            part_size - 1, get<1>(iters), part_init, op);
+                            part_size, get<1>(iters), T(start...), op);
                     }
-                    return part_init;
+                    else
+                    {
+                        T part_init = get<0>(*part_begin);
+                        get<1>(*part_begin++) = part_init;
+
+                        auto iters = part_begin.get_iterator_tuple();
+                        if (get<0>(iters) != last)
+                        {
+                            return sequential_inclusive_scan_n(get<0>(iters),
+                                part_size - 1, get<1>(iters), part_init, op);
+                        }
+                        return part_init;
+                    }
                 };
 
 #if defined(HPX_HAVE_DATAPAR)
@@ -673,17 +686,30 @@ namespace hpx::parallel {
                         task_size_argument_t<FwdIter2>>(op, initial_dest);
 
                 auto f1 = [op, last](zip_iterator part_begin,
-                              std::size_t part_size) -> value_type {
-                    value_type part_init = get<0>(*part_begin);
-                    get<1>(*part_begin++) = part_init;
-
-                    auto iters = part_begin.get_iterator_tuple();
-                    if (get<0>(iters) != last)
+                              std::size_t part_size,
+                              auto const&... start) -> value_type {
+                    // with a start value (a loop of a single chunk, see
+                    // scan_partitioner) the chunk is scanned from it, which
+                    // makes step 3 unnecessary
+                    if constexpr (sizeof...(start) != 0)
                     {
+                        auto iters = part_begin.get_iterator_tuple();
                         return sequential_inclusive_scan_n(get<0>(iters),
-                            part_size - 1, get<1>(iters), part_init, op);
+                            part_size, get<1>(iters), value_type(start...), op);
                     }
-                    return part_init;
+                    else
+                    {
+                        value_type part_init = get<0>(*part_begin);
+                        get<1>(*part_begin++) = part_init;
+
+                        auto iters = part_begin.get_iterator_tuple();
+                        if (get<0>(iters) != last)
+                        {
+                            return sequential_inclusive_scan_n(get<0>(iters),
+                                part_size - 1, get<1>(iters), part_init, op);
+                        }
+                        return part_init;
+                    }
                 };
 
 #if defined(HPX_HAVE_DATAPAR)

@@ -129,12 +129,20 @@ namespace {
     }
 
     // Large enough to go through the parallel distribution engine and the
-    // task-based recursion.
+    // task-based recursion. A Debug build sorts many times slower, so it uses
+    // fewer elements (the test would otherwise not reliably end within the
+    // time limit of the CI).
+#if defined(HPX_DEBUG)
+    constexpr std::size_t large_size = std::size_t(1) << 18;
+#else
+    constexpr std::size_t large_size = std::size_t(1) << 21;
+#endif
+
     template <typename T>
     void test_parallel_large(std::mt19937_64& gen)
     {
         using U = std::make_unsigned_t<T>;
-        std::size_t const n = std::size_t(1) << 21;
+        std::size_t const n = large_size;
 
         check_sorted_against_std<T>(hpx::execution::par, random_vec<T>(n, gen));
 
@@ -215,7 +223,7 @@ namespace {
             std::uint32_t payload;
         };
 
-        std::size_t const n = std::size_t(1) << 20;
+        std::size_t const n = large_size / 2;
         std::vector<item> v(n);
         for (std::size_t i = 0; i != n; ++i)
             v[i] = item{static_cast<std::uint32_t>(gen()),
