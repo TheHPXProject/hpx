@@ -23,7 +23,7 @@ endif()
 # hpx_check_eve_supported in HPX_SetupEve: an EVE found here is checked here, a
 # fetched one once it is fetched); where it doesn't, the backend is NONE.
 set(_hpx_datapar_backend_doc
-    "Define which vectorization library should be used. Options are: EVE, STD_SIMD (C++26 std::simd), STD_EXPERIMENTAL_SIMD, SVE, EMULATE, NONE (default: STD_SIMD if the standard library has <simd> with C++26, otherwise EVE if it is found or fetched and supports the target, NONE otherwise)"
+    "Define which vectorization library should be used. Options are: EVE, STD_SIMD (C++26 std::simd), STD_EXPERIMENTAL_SIMD, SVE, RVV, EMULATE, NONE (default: STD_SIMD if the standard library has <simd> with C++26, otherwise EVE if it is found or fetched and supports the target, NONE otherwise)"
 )
 set(_hpx_datapar_eve_default OFF)
 if(HPX_WITH_CXX26_SIMD AND HPX_WITH_CXX_STANDARD GREATER_EQUAL 26)
@@ -75,7 +75,7 @@ endif()
 hpx_option(
   HPX_WITH_DATAPAR_BACKEND STRING "${_hpx_datapar_backend_doc}"
   ${DATAPAR_BACKEND}
-  STRINGS "EVE;STD_SIMD;STD_EXPERIMENTAL_SIMD;SVE;EMULATE;NONE"
+  STRINGS "EVE;STD_SIMD;STD_EXPERIMENTAL_SIMD;SVE;RVV;EMULATE;NONE"
 )
 include(HPX_AddDefinitions)
 
@@ -199,6 +199,35 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
   hpx_add_config_define(HPX_HAVE_DATAPAR)
 endif()
 
+# ##############################################################################
+# HPX RVV configuration (the RISC-V vector extension)
+# ##############################################################################
+if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
+  hpx_option(
+    HPX_WITH_FETCH_RVV
+    BOOL
+    "Use FetchContent to fetch RVV. By default an installed RVV will be used. (default: OFF)"
+    OFF
+    CATEGORY "Build Targets"
+    ADVANCED
+  )
+  hpx_option(
+    HPX_WITH_RVV_TAG STRING "RVV repository tag or branch" "v0.1.0"
+    CATEGORY "Build Targets"
+    ADVANCED
+  )
+
+  # (the flags of the compiler are checked with the instruction set, see below)
+  include(HPX_SetupRVV)
+  hpx_option(
+    HPX_WITH_DATAPAR BOOL
+    "Enable data parallel algorithm support using RVV library (default: ON)" ON
+    ADVANCED
+  )
+  hpx_add_config_define(HPX_HAVE_DATAPAR_RVV)
+  hpx_add_config_define(HPX_HAVE_DATAPAR)
+endif()
+
 # Enable datapar emulation for unsupported backends
 if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EMULATE")
   hpx_add_config_define(HPX_HAVE_DATAPAR_EMULATION)
@@ -214,6 +243,7 @@ endif()
 
 if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "STD_EXPERIMENTAL_SIMD")
    OR ("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
+   OR ("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
    OR ("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EMULATE")
 )
   hpx_add_config_define(HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD)
@@ -230,12 +260,13 @@ endif()
 # (and what the compiler vectorizes by itself). The width is part of the ABI of
 # the datapar code, so HPX and the code using it must be compiled for the same
 # instruction set: the flags are public and reach the targets linking to HPX.
-# The values offered depend on the target: x86 and AArch64 each have their own.
+# The values offered depend on the target: x86, AArch64 and RISC-V each have
+# their own.
 #
 # Only the backends with packs of the hardware's width need it: the native packs
 # of the emulation have a fixed width, and without a backend there are no packs.
 if(NOT "${HPX_WITH_DATAPAR_BACKEND}" MATCHES
-   "^(EVE|STD_EXPERIMENTAL_SIMD|SVE)$"
+   "^(EVE|STD_EXPERIMENTAL_SIMD|SVE|RVV)$"
 )
   if(HPX_WITH_DATAPAR_ARCH)
     hpx_info(
@@ -260,11 +291,14 @@ if(CMAKE_CROSSCOMPILING AND (NOT _datapar_target_arch OR _datapar_target_arch
     set(_datapar_target_arch arm64)
   elseif(_datapar_processor MATCHES "^arm")
     set(_datapar_target_arch arm)
+  elseif(_datapar_processor MATCHES "^riscv64")
+    set(_datapar_target_arch riscv64)
   endif()
 endif()
 
 set(_datapar_arch_x86 OFF)
 set(_datapar_arch_aarch64 OFF)
+set(_datapar_arch_riscv64 OFF)
 if("${_datapar_target_arch}" MATCHES "^(x86_64|i386)$")
   set(_datapar_arch_x86 ON)
   set(_datapar_arch_values SSE2 SSE4.2 AVX AVX2 AVX512 AUTO)
@@ -295,6 +329,12 @@ elseif("${_datapar_target_arch}" MATCHES "^(arm|arm64)$" AND CMAKE_SIZEOF_VOID_P
         "NEON, SVE128, SVE256, SVE512, SVE1024, SVE2048 (SVE with a fixed vector length in bits), AUTO (SVE with the vector length of the configuring machine if it has SVE, NEON otherwise)"
     )
   endif()
+elseif("${_datapar_target_arch}" STREQUAL "riscv64")
+  set(_datapar_arch_riscv64 ON)
+  set(_datapar_arch_values RVV128 RVV256 RVV512 RVV1024 AUTO)
+  set(_datapar_arch_description
+      "RVV128, RVV256, RVV512, RVV1024 (the vector extension with a fixed vector length in bits), AUTO (the vector extension with the vector length of the configuring machine)"
+  )
 else()
   set(_datapar_arch_values)
   set(_datapar_arch_description "")
@@ -456,6 +496,29 @@ if(HPX_WITH_DATAPAR_ARCH)
     endif()
   endif()
 
+  if(_datapar_arch_riscv64 AND _datapar_arch MATCHES "^RVV([0-9]+)$")
+    set(_datapar_rvv_bits ${CMAKE_MATCH_1})
+    # as with SVE, the hardware chooses the vector length: -mrvv-vector-bits=zvl
+    # fixes it to the one of -march (zvl<bits>b)
+    set(_datapar_arch_flags -march=rv64gcv_zvl${_datapar_rvv_bits}b
+                            -mrvv-vector-bits=zvl
+    )
+    # an RVV library configured with a vector length of its own (its RVV_LEN and
+    # its flags) has to use the same one
+    if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
+      get_target_property(
+        _datapar_rvv_definitions RVV::rvv INTERFACE_COMPILE_DEFINITIONS
+      )
+      if("${_datapar_rvv_definitions}" MATCHES "RVV_LEN=([0-9]+)"
+         AND NOT CMAKE_MATCH_1 EQUAL _datapar_rvv_bits
+      )
+        hpx_error(
+          "HPX_WITH_DATAPAR_ARCH=${_datapar_arch}: the RVV library was configured for a vector length of ${CMAKE_MATCH_1} bits, use RVV${CMAKE_MATCH_1} or an RVV library for ${_datapar_rvv_bits} bits (or HPX_WITH_FETCH_RVV=ON)"
+        )
+      endif()
+    endif()
+  endif()
+
   string(REPLACE ";" " " _datapar_arch_flags_string "${_datapar_arch_flags}")
   if(_datapar_arch_flags)
     # the result is cached, one variable for each instruction set
@@ -571,4 +634,9 @@ int main() { return 0; }"
   hpx_info(
     "Compiling for the instruction set ${_datapar_arch} (${_datapar_arch_flags_string})"
   )
+endif()
+
+# the RVV backend has no packs without a vector length known at compile time
+if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
+  hpx_check_rvv_supported(${_datapar_arch_flags})
 endif()
