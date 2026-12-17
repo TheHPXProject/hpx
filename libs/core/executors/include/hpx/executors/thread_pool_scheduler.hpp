@@ -118,6 +118,15 @@ namespace hpx::execution::experimental {
     {
     private:
         template <typename Sender, typename Env>
+            requires(
+                requires(Sender const& sndr, Env const& env) {
+                    hpx::execution::experimental::get_completion_scheduler<
+                        hpx::execution::experimental::set_value_t>(
+                        hpx::execution::experimental::get_env(sndr), env);
+                } ||
+                requires(Env const& env) {
+                    hpx::execution::experimental::get_scheduler(env);
+                })
         static constexpr auto bulk_scheduler(
             Sender const& sndr, Env const& env) noexcept
         {

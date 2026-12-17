@@ -253,7 +253,8 @@ namespace hpx::execution::experimental {
             Sender&& sender, Shape const& shape, F&& f) const
         {
             if constexpr (stdexec::sender<std::decay_t<Sender>> &&
-                std::is_copy_constructible_v<std::decay_t<F>>)
+                std::is_copy_constructible_v<std::decay_t<F>> &&
+                std::is_move_constructible_v<std::decay_t<F>>)
             {
                 // The receiver environment may supply a completion scheduler
                 // only when the sender is connected (for example inside on).
