@@ -1452,9 +1452,9 @@ namespace hpx {
         // clang-format off
             requires (
                 hpx::is_execution_policy_v<ExPolicy> &&
-                hpx::traits::is_iterator_v<RandIter1> &&
-                hpx::traits::is_iterator_v<RandIter2> &&
-                hpx::traits::is_iterator_v<RandIter3> &&
+                std::random_access_iterator<RandIter1> &&
+                std::random_access_iterator<RandIter2> &&
+                std::random_access_iterator<RandIter3> &&
                 hpx::is_invocable_v<Comp,
                     typename std::iterator_traits<RandIter1>::value_type,
                     typename std::iterator_traits<RandIter2>::value_type
@@ -1486,9 +1486,9 @@ namespace hpx {
             typename Comp = hpx::parallel::detail::less>
         // clang-format off
             requires (
-                hpx::traits::is_iterator_v<RandIter1> &&
-                hpx::traits::is_iterator_v<RandIter2> &&
-                hpx::traits::is_iterator_v<RandIter3> &&
+                std::random_access_iterator<RandIter1> &&
+                std::random_access_iterator<RandIter2> &&
+                std::random_access_iterator<RandIter3> &&
                 hpx::is_invocable_v<Comp,
                     typename std::iterator_traits<RandIter1>::value_type,
                     typename std::iterator_traits<RandIter2>::value_type
