@@ -17,6 +17,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     container: stellargroup/crosscompile_riscv_build_env:1
+    env:
+      # the vector length has to match HPX_WITH_DATAPAR_ARCH (QEMU's default is
+      # 128 bits)
+      QEMU_CPU: rv64,v=true,vext_spec=v1.0,vlen=512
 
     steps:
     - uses: actions/checkout@v7
@@ -43,7 +47,9 @@ jobs:
               -DHPX_WITH_CHECK_MODULE_DEPENDENCIES=On \
               -DHPX_WITH_CXX_STANDARD=20 \
               -DHPX_WITH_GENERIC_CONTEXT_COROUTINES=On \
-              -DHPX_WITH_DATAPAR_BACKEND=EMULATE
+              -DHPX_WITH_DATAPAR_BACKEND=RVV \
+              -DHPX_WITH_FETCH_RVV=ON \
+              -DHPX_WITH_DATAPAR_ARCH=RVV512
     - name: Build
       shell: bash
       run: |
