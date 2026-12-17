@@ -62,6 +62,7 @@ if(HPX_WITH_DATAPAR)
       order_kernel_datapar_int
       order_kernel_datapar_uint8
       reduce_datapar
+      reduce_kernel_datapar
       replace_copy_if_datapar
       replace_copy_datapar
       replace_datapar

@@ -382,7 +382,8 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT struct plus
     {
         template <typename T1, typename T2>
-        constexpr auto operator()(T1 const& t1, T2 const& t2) const
+        HPX_HOST_DEVICE HPX_FORCEINLINE constexpr auto operator()(
+            T1 const& t1, T2 const& t2) const
             noexcept(noexcept(std::declval<T1>() + std::declval<T2>()))
                 -> decltype(t1 + t2)
         {
@@ -393,7 +394,8 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT struct minus
     {
         template <typename T1, typename T2>
-        constexpr auto operator()(T1 const& t1, T2 const& t2) const
+        HPX_HOST_DEVICE HPX_FORCEINLINE constexpr auto operator()(
+            T1 const& t1, T2 const& t2) const
             noexcept(noexcept(std::declval<T1>() - std::declval<T2>()))
                 -> decltype(t1 - t2)
         {
@@ -404,7 +406,8 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT struct multiplies
     {
         template <typename T1, typename T2>
-        constexpr auto operator()(T1 const& t1, T2 const& t2) const
+        HPX_HOST_DEVICE HPX_FORCEINLINE constexpr auto operator()(
+            T1 const& t1, T2 const& t2) const
             noexcept(noexcept(std::declval<T1>() * std::declval<T2>()))
                 -> decltype(t1 * t2)
         {
@@ -420,6 +423,18 @@ namespace hpx::parallel::detail {
                 -> decltype(t1 / t2)
         {
             return t1 / t2;
+        }
+    };
+
+    HPX_CXX_CORE_EXPORT struct square
+    {
+        template <typename T>
+        HPX_HOST_DEVICE HPX_FORCEINLINE constexpr auto operator()(
+            T const& t) const
+            noexcept(noexcept(std::declval<T>() * std::declval<T>()))
+                -> decltype(t * t)
+        {
+            return t * t;
         }
     };
 }    // namespace hpx::parallel::detail
@@ -444,6 +459,7 @@ HPX_TASK_SIZE_BUILTIN_OPERATION(plus);
 HPX_TASK_SIZE_BUILTIN_OPERATION(minus);
 HPX_TASK_SIZE_BUILTIN_OPERATION(multiplies);
 HPX_TASK_SIZE_BUILTIN_OPERATION(divides);
+HPX_TASK_SIZE_BUILTIN_OPERATION(square);
 
 #undef HPX_TASK_SIZE_BUILTIN_OPERATION
 
@@ -463,6 +479,7 @@ HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(less_equal);
 HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(plus);
 HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(minus);
 HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(multiplies);
+HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(square);
 
 #undef HPX_TASK_SIZE_MEMORY_BOUND_OPERATION
 
@@ -519,6 +536,14 @@ HPX_TRAITS_DETAIL_BINARY_OPERATION(multiplies);
 HPX_TRAITS_DETAIL_BINARY_OPERATION(divides);
 
 #undef HPX_TRAITS_DETAIL_BINARY_OPERATION
+
+// square multiplies any value with itself.
+template <typename T>
+struct hpx::traits::unary_operation_of<hpx::parallel::detail::square, T>
+  : std::integral_constant<hpx::traits::unary_operation,
+        hpx::traits::unary_operation::square>
+{
+};
 
 template <typename T>
 struct hpx::traits::binary_operation_of<hpx::parallel::detail::min_of<T>, T>

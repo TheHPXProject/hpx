@@ -74,7 +74,7 @@ namespace app {
     };
 
     // used at function scope
-    void test_assertions(int const i)
+    void test_assertions([[maybe_unused]] int const i)
     {
         HPX_ASSERT(i == 1);
         HPX_ASSERT_MSG(i == 1, "i is {}", i);

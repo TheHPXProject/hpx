@@ -18,6 +18,7 @@
 #include <array>
 #include <bit>
 #include <functional>
+#include <iterator>
 #include <numeric>
 #include <ostream>
 #include <type_traits>
@@ -436,7 +437,7 @@ namespace hpx::datapar::experimental {
                 "operator^ only works for integral types");
             simd result;
             std::transform(x.vec.begin(), x.vec.end(), y.vec.begin(),
-                result.vec.begin(), [](T lhs, T rhs) { return lhs | rhs; });
+                result.vec.begin(), [](T lhs, T rhs) { return lhs ^ rhs; });
             return result;
         }
 
@@ -494,7 +495,7 @@ namespace hpx::datapar::experimental {
             static_assert(std::is_integral_v<T>,
                 "operator^= only works for integral types");
             std::transform(x.vec.begin(), x.vec.end(), y.vec.begin(),
-                x.vec.begin(), [](T lhs, T rhs) { return lhs | rhs; });
+                x.vec.begin(), [](T lhs, T rhs) { return lhs ^ rhs; });
             return x;
         }
 
@@ -708,7 +709,9 @@ namespace hpx::datapar::experimental {
         typename Op = std::plus<>>
     T reduce(simd<T, Abi> const& x, Op op = {})
     {
-        return std::accumulate(x.vec.begin(), x.vec.end(), T(0), op);
+        // (no initial value: 0 is the neutral element of a sum only)
+        return std::accumulate(
+            std::next(x.vec.begin()), x.vec.end(), x.vec.front(), op);
     }
 
     //template <typename T_, typename Abi_, typename Op = std::plus<>>

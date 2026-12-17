@@ -18,6 +18,9 @@
 #include <hpx/modules/threading_base.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -88,12 +91,26 @@ namespace hpx::actions::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
+    // The id of an action is valid for one runtime only, it is stored together
+    // with the generation it belongs to and looked up again for the next runtime.
+    // This doesn't use a reinitializable_static: the functions that registers
+    // may be part of a component library, which is unloaded before they run.
     HPX_CXX_EXPORT template <typename Action>
     std::uint32_t get_action_id()
     {
-        static std::uint32_t id =
-            get_action_id_from_name(get_action_name<Action>());
-        return id;
+        static std::atomic<std::uint64_t> cached(0);    // generation | id
+
+        std::uint64_t const generation =
+            action_id_generation.load(std::memory_order_acquire);
+
+        std::uint64_t value = cached.load(std::memory_order_relaxed);
+        if ((value >> 32) != generation)
+        {
+            value = (generation << 32) |
+                get_action_id_from_name(get_action_name<Action>());
+            cached.store(value, std::memory_order_relaxed);
+        }
+        return static_cast<std::uint32_t>(value);
     }
     /// \endcond
 }    // namespace hpx::actions::detail

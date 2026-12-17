@@ -144,7 +144,7 @@ namespace hpx::agas::detail {
                     {
                         // this id is not registered yet
                         id = ++max_id;
-                        registry.register_typename(s, id);
+                        registry.assign_id(s, id);
                     }
                     serialization_ids.push_back(id);
                 }
@@ -161,7 +161,7 @@ namespace hpx::agas::detail {
                     {
                         // this id is not registered yet
                         id = ++max_id;
-                        registry.register_typename(s, id);
+                        registry.assign_id(s, id);
                     }
                     action_ids.push_back(id);
                 }
@@ -186,8 +186,7 @@ namespace hpx::agas::detail {
 
                 for (std::size_t k = 0; k < serialization_ids.size(); ++k)
                 {
-                    registry.register_typename(
-                        typenames[k], serialization_ids[k]);
+                    registry.assign_id(typenames[k], serialization_ids[k]);
                 }
 
                 // fill in holes which might have been caused by initialization
@@ -209,7 +208,7 @@ namespace hpx::agas::detail {
 
                 for (std::size_t k = 0; k < action_ids.size(); ++k)
                 {
-                    registry.register_typename(typenames[k], action_ids[k]);
+                    registry.assign_id(typenames[k], action_ids[k]);
                 }
 
                 // fill in holes which might have been caused by initialization

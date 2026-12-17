@@ -12,6 +12,8 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/errors.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -70,13 +72,45 @@ namespace hpx::actions::detail {
         }
     }
 
+    void action_registry::assign_id(
+        std::string const& type_name, std::uint32_t id)
+    {
+        register_typename(type_name, id);
+        assigned_.push_back(type_name);
+    }
+
+    void action_registry::reset_assigned_ids()
+    {
+        for (std::string const& type_name : assigned_)
+        {
+            typename_to_id_.erase(type_name);
+        }
+        assigned_.clear();
+
+        // only the predefined ids are left
+        max_id_ = 0;
+        cache_.clear();
+        for (auto const& [type_name, id] : typename_to_id_)
+        {
+            max_id_ = (std::max) (max_id_, id);
+            if (auto const it = typename_to_ctor_.find(type_name);
+                it != typename_to_ctor_.end())
+            {
+                cache_id(id, it->second.first, it->second.second);
+            }
+        }
+
+        // invalidate the ids stored by get_action_id()
+        action_id_generation.fetch_add(1, std::memory_order_release);
+    }
+
     // This makes sure that the registries are consistent.
     void action_registry::fill_missing_typenames()
     {
         // Register all type-names and assign missing ids
         for (std::string const& str : get_unassigned_typenames())
         {
-            register_typename(str, ++max_id_);
+            assign_id(str, max_id_ + 1);
         }
 
         // Go over all registered mappings from type-names to ids and
@@ -228,6 +262,9 @@ namespace hpx::actions::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // starts at one: get_action_id() has nothing stored for generation zero
+    std::atomic<std::uint32_t> action_id_generation(1);
+
     std::uint32_t get_action_id_from_name(char const* action_name)
     {
         using hpx::actions::detail::action_registry;

@@ -638,8 +638,8 @@ namespace hpx::traits {
 
     ///////////////////////////////////////////////////////////////////////////
     // A wrapper of a function (see wrapped_function_traits) has the size, the
-    // time and the bytes of the function it wraps, and performs the same
-    // builtin operation, if any.
+    // time, the bytes and the footprint of the function it wraps, and performs
+    // the same builtin operation, if any.
     template <typename F, threads::task_size Size>
         requires(wrapping_function<F>)
     struct get_task_size<F, Size>
@@ -685,6 +685,17 @@ namespace hpx::traits {
         [[nodiscard]] static constexpr float call(F const& f) noexcept
         {
             return get_task_bytes_factor<wrapped_function_t<F>>::call(
+                unwrap_function(f));
+        }
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct get_task_footprint<F>
+    {
+        [[nodiscard]] static constexpr std::size_t call(F const& f) noexcept
+        {
+            return get_task_footprint<wrapped_function_t<F>>::call(
                 unwrap_function(f));
         }
     };
