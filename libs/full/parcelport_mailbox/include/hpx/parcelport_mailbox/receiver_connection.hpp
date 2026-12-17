@@ -90,6 +90,14 @@ namespace hpx::parcelset::policies::mailbox {
             return state_ == connection_state::failed;
         }
 
+        // The received message, with its zero-copy chunks unless they went
+        // straight into the parcels. Valid after receive() returned true, until
+        // dispatch_received() is called.
+        buffer_type const& message() const noexcept
+        {
+            return buffer_;
+        }
+
         // Receive what has arrived. Returns true once the message is complete
         // (or lost), false if this has to be called again.
         bool receive() noexcept
