@@ -1180,9 +1180,10 @@ should set that locale only after |hpx| has started.
        of the last level (the cache above the first processing unit, if at
        least half of the cores the worker threads run on share it) if the
        whole loop's data fits that cache. Where each few cores have a last
-       level of their own, as on many AMD processors, only small pools use its
-       rate: most of the data of a larger one is in the caches of other cores,
-       as slow to reach as memory.
+       level of their own, as on many AMD processors, most of the data of a
+       larger pool is in the caches of other cores, as slow to reach as
+       memory: there, only loops whose whole data fits the largest cache a
+       core has to itself take the rate of the last level.
        The rates of the levels a core has to itself (``_l1`` and ``_l2`` on
        most machines) are accepted but not used: a loop's data is in them
        only if the same cores touched it last, which a loop doesn't know, and
@@ -1191,8 +1192,8 @@ should set that locale only after |hpx| has started.
        ``copy_bytes_per_ns``.
    * * ``hpx.task_size_chunk_size.copy_bytes_per_ns_memory``
      * The value of this property defines the number of bytes a core copies in
-       a nanosecond, from ``1`` up to ``4096``, if the whole loop's data
-       doesn't fit the last cache. Empty by default: such data is copied at
+       a nanosecond, from ``1`` up to ``4096``, for loops that don't take the
+       rate of the last level. Empty by default: such data is copied at
        ``copy_bytes_per_ns``. Without this entry and the one of the last
        level, ``copy_bytes_per_ns`` is the rate for all data.
    * * ``hpx.task_size_chunk_size.in_place_bytes_per_ns_l1``,
@@ -1203,8 +1204,8 @@ should set that locale only after |hpx| has started.
        core changes in place in a nanosecond, from ``1`` up to ``4096``, each
        byte read and written back (counted as for a copy, so that the rates
        compare), if the data is in the cache of that level or, for
-       ``_memory``, doesn't fit the last cache. The run time of a loop that
-       writes the elements it reads (``replace``, ``reverse``,
+       ``_memory``, in memory. The run time of a loop that writes the
+       elements it reads (``replace``, ``reverse``,
        ``swap_ranges``, ``transform`` into its input) takes this rate instead
        of the copy rate: such a loop skips the read for ownership of a
        separate output and runs faster than a copy where the data is in a
