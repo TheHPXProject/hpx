@@ -100,5 +100,5 @@ int main(int /*ac*/, char** /*av*/)
     test_unrecognize_config();
     test_config_empty_section();
 
-    return 0;
+    return hpx::util::report_errors();
 }
