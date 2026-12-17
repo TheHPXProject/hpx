@@ -318,7 +318,7 @@ function(hpx_check_rvv_default result arch)
         hpx_measure_rvv_length(_length)
         if(NOT "${_length}" STREQUAL "${_library_length}")
           hpx_warn(
-            "The RVV library was configured for a vector length of ${_library_length} bits, which isn't the one of this machine: it isn't used as the datapar backend. Set HPX_WITH_FETCH_RVV=ON to fetch the RVV library, or HPX_WITH_DATAPAR_BACKEND=RVV to use this one anyway."
+            "The RVV library was configured for a vector length of ${_library_length} bits, which isn't the one of this machine: it isn't used as the datapar backend. Set HPX_WITH_FETCH_RVV=ON to fetch the RVV library, or both HPX_WITH_DATAPAR_BACKEND=RVV and HPX_WITH_DATAPAR_ARCH=RVV${_library_length} to use this one anyway."
           )
           return()
         endif()
