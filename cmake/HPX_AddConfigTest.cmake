@@ -503,6 +503,15 @@ function(hpx_check_for_cxx20_experimental_simd)
 endfunction()
 
 # ##############################################################################
+function(hpx_check_for_cxx20_experimental_simd_packs)
+  add_hpx_config_test(
+    HPX_WITH_CXX20_EXPERIMENTAL_SIMD_PACKS
+    SOURCE cmake/tests/cxx20_experimental_simd_packs.cpp
+    FILE ${ARGN}
+  )
+endfunction()
+
+# ##############################################################################
 function(hpx_check_for_cxx20_no_unique_address_attribute)
   add_hpx_config_test(
     HPX_WITH_CXX20_NO_UNIQUE_ADDRESS_ATTRIBUTE
