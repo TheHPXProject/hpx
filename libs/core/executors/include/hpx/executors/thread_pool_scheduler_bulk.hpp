@@ -865,7 +865,8 @@ namespace hpx::execution::experimental::detail {
                 op_state->num_worker_threads);
 
             // Store sent values in the operation state
-            op_state->ts.template emplace<hpx::tuple<Ts...>>(
+            op_state->ts.template emplace<
+                typename OperationState::template stored_value_tuple<Ts...>>(
                 HPX_FORWARD(Ts, ts)...);
 
             // thread placement
@@ -1283,9 +1284,14 @@ namespace hpx::execution::experimental::detail {
 
             // the environment the predecessor sees: bulk_receiver forwards
             // the one of the receiver
+            template <typename... Ts>
+            using stored_value_tuple =
+                hpx::tuple<std::conditional_t<std::is_lvalue_reference_v<Ts>,
+                    Ts, std::decay_t<Ts>>...>;
+
             using value_types = value_types_of_t<Sender,
                 hpx::execution::experimental::env_of_t<std::decay_t<Receiver>>,
-                decayed_tuple, hpx::variant>;
+                stored_value_tuple, hpx::variant>;
             hpx::util::detail::prepend_t<value_types, hpx::monostate> ts;
             std::atomic<bool> bad_alloc_thrown{false};
             hpx::exception_list exceptions;

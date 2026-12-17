@@ -792,6 +792,12 @@ body in chunks, and the function they give to the executor has the size of
 a chunk, derived from the size of the loop body and the number of iterations
 in a chunk. A loop body without a size gives tasks without a size.
 
+The thread-pool scheduler's ``bulk``, ``bulk_chunked``, and
+``bulk_unchunked`` senders use 32-bit chunk indices. They support shapes of
+at most ``UINT32_MAX`` elements. A larger shape completes with
+``std::length_error`` before calling the bulk function. Split larger shapes
+across multiple bulk operations.
+
 The size of the loop body can also decide how a parallel algorithm divides
 its iterations: with the executor parameters
 ``hpx::execution::experimental::task_size_chunk_size``, the run time of one

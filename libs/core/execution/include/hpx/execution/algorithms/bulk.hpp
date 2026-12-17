@@ -188,6 +188,9 @@ namespace hpx::execution::experimental {
     // are run. All agents created by a single use of bulk execute with the same
     // guarantee. This allows, for instance, a scheduler to execute all
     // invocations of the function in parallel.
+    // When a thread_pool_scheduler handles the bulk operation, shapes with
+    // more than UINT32_MAX elements complete with std::length_error. Split
+    // larger shapes into multiple bulk operations.
     //
     // The bulk operation is intended to be used at the point where the number
     // of agents to be created is known and provided to bulk via its shape
