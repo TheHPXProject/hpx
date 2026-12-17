@@ -60,12 +60,12 @@ int main(int argc, char* argv[])
     // the command line selects the parcelport
     run(argc, argv, 2, {});
 
-    // each process on its own
+    // each process on its own, also if a batch system started two of them
     run(1, argv, 1,
         {"hpx.parcel.bootstrap!=tcp", "hpx.parcel.mpi.enable!=0",
             "hpx.parcel.lci.enable!=0", "hpx.parcel.lcw.enable!=0",
             "hpx.parcel.gasnet.enable!=0", "hpx.parcel.openshmem.enable!=0",
-            "hpx.os_threads!=1"});
+            "hpx.os_threads!=1", "hpx.ignore_batch_env!=1"});
 
     run(argc, argv, 2, {});
 
