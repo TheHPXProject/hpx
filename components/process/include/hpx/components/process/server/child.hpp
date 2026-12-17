@@ -82,8 +82,9 @@ namespace hpx::components::process::server {
 
         hpx::process::child child_;
         // shared by all waiters: the child's exit is collected once (by the
-        // first wait_for_exit, or by try_get_exit_code), and every wait_for_exit
-        // returns only after the child's output has been forwarded
+        // first wait_for_exit, or by try_get_exit_code), and every
+        // wait_for_exit returns only after the child's output has been
+        // forwarded
         hpx::mutex exit_mtx_;
         hpx::shared_future<int> exit_code_;
         hpx::shared_future<void> forwarded_;

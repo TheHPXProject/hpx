@@ -188,7 +188,8 @@ namespace hpx::components::process {
     /// \param outer_env    Additional environment entries (see above). The
     ///                     environment of this process isn't sent to the host,
     ///                     except for the search path of shared libraries
-    ///                     (`LD_LIBRARY_PATH`, on macOS `DYLD_LIBRARY_PATH`).
+    ///                     (`LD_LIBRARY_PATH`, on macOS `DYLD_LIBRARY_PATH`),
+    ///                     but \a hpx::process::srun does so itself.
     ///                     `HPX_PARCEL_SERVER_ADDRESS` is the address of the
     ///                     new locality, if it isn't the one the name of the
     ///                     host resolves to on this machine.

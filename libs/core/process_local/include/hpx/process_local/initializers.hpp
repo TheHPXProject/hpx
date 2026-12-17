@@ -105,9 +105,9 @@ namespace hpx::process {
     /// needs a POSIX shell. \a start_in_dir is its directory there. The
     /// variables of \a set_env are added to its environment there (other users
     /// of both hosts may read them, they are part of the command lines), the
-    /// ones of \a inherit_env aren't sent. The first argument, its name, is the path
-    /// of the program. It reads its standard input only if that was given by
-    /// an initializer.
+    /// ones of \a inherit_env aren't sent (but \a hpx::process::srun does so
+    /// itself). The first argument, its name, is the path of the program. It
+    /// reads its standard input only if that was given by an initializer.
     ///
     /// \param host     The name of the host.
     /// \param launcher What runs the program there: \a hpx::process::ssh (the

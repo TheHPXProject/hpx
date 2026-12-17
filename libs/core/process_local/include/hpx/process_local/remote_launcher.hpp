@@ -119,6 +119,9 @@ namespace hpx::process {
     /// allocation of this process. The new job step shares the resources with
     /// the running ones (--overlap).
     ///
+    /// Unlike ssh, srun gives the program the environment of this process as
+    /// well, unless told otherwise (for instance with "--export=NONE").
+    ///
     /// \param options Further options, for instance "--cpus-per-task=8".
     ///                They are used instead of the ones set here.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT remote_launcher srun(
