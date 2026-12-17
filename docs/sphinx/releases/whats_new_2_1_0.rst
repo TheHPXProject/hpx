@@ -149,6 +149,21 @@ Breaking changes
   its current state. The locality can still move on to a newer epoch before
   the dispatch arrives, in which case the dispatch is fenced.
 
+Process launch
+==============
+
+- The new initializer ``hpx::process::on_host`` runs a program on another host:
+  ``hpx::process::execute`` starts a launcher on this machine, which is
+  ``hpx::process::ssh`` by default, ``hpx::process::srun``, or any other command
+  given with ``hpx::process::launcher_command``. The other initializers (the
+  program, its arguments, its environment, and its directory) describe the
+  program on that host, which needs a POSIX shell.
+- ``hpx::components::process::launch_connecting_locality`` accepts ``on_host``
+  as its first argument. The new locality then runs on that host and connects
+  back to this application via TCP.
+- The new function ``hpx::string_util::shell_quote`` quotes a string for a POSIX
+  shell.
+
 Supervision Module
 ==================
 

@@ -38,6 +38,12 @@ namespace hpx::process::posix::initializers {
         {
         }
 
+        // in the child, after on_exec_setup of all initializers
+        template <class PosixExecutor>
+        void on_exec_prepare(PosixExecutor&) const
+        {
+        }
+
         template <class PosixExecutor>
         void on_exec_error(PosixExecutor&) const
         {

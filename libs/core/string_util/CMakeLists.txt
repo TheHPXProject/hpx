@@ -9,6 +9,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 set(string_util_headers
     hpx/string_util/case_conv.hpp
     hpx/string_util/classification.hpp
+    hpx/string_util/shell_quote.hpp
     hpx/string_util/split.hpp
     hpx/string_util/token_functions.hpp
     hpx/string_util/token_iterator.hpp

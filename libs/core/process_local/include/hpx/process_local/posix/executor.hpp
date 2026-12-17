@@ -113,6 +113,32 @@ namespace hpx::process::posix {
             }
         };
 
+        // after the setup by all initializers, so it doesn't depend on their
+        // order
+        struct call_on_exec_prepare
+        {
+            executor& e_;
+
+            explicit call_on_exec_prepare(executor& e)
+              : e_(e)
+            {
+            }
+
+            template <class Arg>
+            void operator()(Arg& arg) const
+            {
+                if constexpr (requires { arg.on_exec_prepare(e_); })
+                {
+                    if (e_.exec_error == 0)
+                    {
+                        arg.on_exec_prepare(e_);
+                        if (e_.exec_error != 0)
+                            e_.exec_error_origin = error_origin::setup;
+                    }
+                }
+            }
+        };
+
         struct call_on_exec_error
         {
             executor& e_;
@@ -144,6 +170,7 @@ namespace hpx::process::posix {
                 exec_error = 0;
                 exec_error_origin = error_origin::none;
                 (call_on_exec_setup(*this)(ts), ...);
+                (call_on_exec_prepare(*this)(ts), ...);
                 if (exec_error == 0)
                 {
                     exec_error_origin = error_origin::execve;
@@ -204,8 +231,14 @@ namespace hpx::process::posix {
         // the programs to try instead of exe, in their order, ended by a
         // nullptr (run_exe_from_path)
         char const* const* exe_candidates = nullptr;
+        // the name of the program if it is looked for (run_exe_from_path)
+        char const* exe_name = nullptr;
         char** cmd_line;
         char** env;
+        // the program runs on another host (on_host): start_in_dir gives its
+        // directory there in work_dir, the child doesn't change to it
+        bool remote = false;
+        char const* work_dir = nullptr;
         // Preserve child setup errors until the error initializers report them.
         int exec_error = 0;
         error_origin exec_error_origin = error_origin::none;
