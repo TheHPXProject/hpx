@@ -79,19 +79,30 @@ namespace hpx::parcelset::policies::mailbox {
         // steppable; otherwise it waits in its destination's queue until the
         // connection holding the reservation hands it over (per-destination
         // order is kept, and background_work never scans).
-        void add(connection_ptr const& ptr)
+        //
+        // With send_now the calling thread sends what the transport admits
+        // before it queues the connection, if the destination is free. The
+        // background work does the rest. It also calls the handlers: they may
+        // send more parcels, and the caller may hold locks.
+        void add(connection_ptr const& ptr, bool const send_now = false)
         {
             pending_.fetch_add(1, std::memory_order_acq_rel);
             std::unique_lock l(connections_mtx_);
-            if (busy_dsts_.insert(ptr->dst()).second)
-            {
-                ptr->reserved_dst_ = true;
-                connections_.push_back(ptr);
-            }
-            else
+            if (!busy_dsts_.insert(ptr->dst()).second)
             {
                 waiting_[ptr->dst()].push_back(ptr);
+                return;
             }
+
+            ptr->reserved_dst_ = true;
+            if (send_now)
+            {
+                // nobody else knows this connection yet
+                l.unlock();
+                ptr->send_chunks();
+                l.lock();
+            }
+            connections_.push_back(ptr);
         }
 
         // True while a transfer to the destination is in flight or waiting.
@@ -191,17 +202,17 @@ namespace hpx::parcelset::policies::mailbox {
         using callback_fn_type =
             hpx::move_only_function<void(error_code const&)>;
 
-        // Enqueue a parcel for sending; the actual transfer is driven by any
-        // progress thread.  Returns immediately (non-blocking), which is
+        // Send a parcel, see add() for send_now.  Never blocks, which is
         // required since this may be called from any HPX thread.
         bool send_immediate(parcelset::locality const& dest,
-            parcel_buffer_type buffer, callback_fn_type&& callbackFn)
+            parcel_buffer_type buffer, callback_fn_type&& callbackFn,
+            bool const send_now = false)
         {
             int dest_rank = dest.get<locality_type>().rank();
             auto connection = create_connection(dest_rank);
             connection->buffer_ = HPX_MOVE(buffer);
             connection->async_write(HPX_MOVE(callbackFn), nullptr);
-            add(connection);
+            add(connection, send_now);
             return true;
         }
 

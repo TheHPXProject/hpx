@@ -374,7 +374,7 @@ struct fixture
     {
     }
 
-    void send(buffer_type buffer)
+    void send(buffer_type buffer, bool send_now = false)
     {
         auto connection = sender.create_connection(1);
         connection->buffer_ = std::move(buffer);
@@ -382,7 +382,7 @@ struct fixture
             [this](
                 hpx::error_code const& ec) { ++(ec ? num_failed : num_sent); },
             nullptr);
-        sender.add(connection);
+        sender.add(connection, send_now);
     }
 
     // Receive one message, returns whether it has arrived.
@@ -580,9 +580,38 @@ void test_bad_destination()
     }
 }
 
+// The calling thread sends what fits into the mailbox, if nothing else is being
+// sent to the destination. It doesn't call the handlers.
+template <typename Policy>
+void test_send_now(std::size_t slots, int delay)
+{
+    fixture<Policy> f(slots, mtu, delay);
+
+    constexpr std::size_t size = 3 * payload;
+    std::size_t const pages = num_pages(size, mtu);
+    f.send(make_message(size), true);
+    HPX_TEST_LT(std::uint32_t(0), f.net.produced(0, 1));
+    HPX_TEST_LTE(std::size_t(f.net.produced(0, 1)), (std::min) (slots, pages));
+    HPX_TEST_EQ(f.num_sent, 0);
+    HPX_TEST(f.sender.has_pending());
+    HPX_TEST(f.sender.busy(1));
+
+    // has to wait for the first one
+    std::uint32_t const produced = f.net.produced(0, 1);
+    f.send(make_message(size), true);
+    HPX_TEST_EQ(f.net.produced(0, 1), produced);
+
+    HPX_TEST(f.receive());
+    HPX_TEST(f.receive());
+    f.check_idle();
+    HPX_TEST_EQ(f.num_sent, 2);
+    HPX_TEST_EQ(f.num_failed, 0);
+    HPX_TEST_EQ(std::size_t(f.net.produced(0, 1)), 2 * pages);
+}
+
 // All localities send to all, themselves included, with the queues.
 template <typename Policy>
-void test_queues(std::size_t slots, int delay)
+void test_queues(std::size_t slots, int delay, bool send_now)
 {
     constexpr std::size_t num_pes = 3;
     constexpr int num_messages = 20;
@@ -620,9 +649,11 @@ void test_queues(std::size_t slots, int delay)
                 senders[src]->send_immediate(
                     hpx::parcelset::locality(
                         test_locality(static_cast<std::int32_t>(dst))),
-                    make_message(size), [&completed, src, dst, i](auto const&) {
+                    make_message(size),
+                    [&completed, src, dst, i](auto const&) {
                         completed[src * num_pes + dst].push_back(i);
-                    });
+                    },
+                    send_now);
             }
         }
     }
@@ -668,7 +699,9 @@ void test_all()
             {
                 test_transport::credits = credits;
                 test_sizes<Policy>(slots, delay);
-                test_queues<Policy>(slots, delay);
+                test_send_now<Policy>(slots, delay);
+                test_queues<Policy>(slots, delay, false);
+                test_queues<Policy>(slots, delay, true);
             }
         }
         test_damaged_pages<Policy>(delay);

@@ -108,6 +108,10 @@ namespace hpx::parcelset::policies::mailbox {
         // the same destination.
         bool poll_send() noexcept;
 
+        // The first part of poll_send(): returns true when all chunks are sent,
+        // false if some remain. Doesn't call any handlers.
+        bool send_chunks() noexcept;
+
     private:
         void enqueue();
         void prepare() noexcept;
@@ -292,7 +296,7 @@ namespace hpx::parcelset::policies::mailbox {
     // the whole transfer, so this never interleaves with another concurrent
     // connection to the same destination.
     template <typename Policy>
-    bool sender_connection<Policy>::poll_send() noexcept
+    bool sender_connection<Policy>::send_chunks() noexcept
     {
         auto& mailboxes = *mailboxes_;
         std::size_t const dst = static_cast<std::size_t>(dst_);
@@ -326,6 +330,16 @@ namespace hpx::parcelset::policies::mailbox {
 
             chunk_idx_ += static_cast<std::uint32_t>(n);
         }
+        return true;
+    }
+
+    template <typename Policy>
+    bool sender_connection<Policy>::poll_send() noexcept
+    {
+        if (!send_chunks())
+        {
+            return false;
+        }
 
         // The final batch may still be in flight here: do_stop() derives
         // quiescence from the sender/receiver connection queues, so finishing
@@ -337,7 +351,7 @@ namespace hpx::parcelset::policies::mailbox {
         // source pages are reusable; that the pages arrive is guaranteed by
         // the barrier in do_stop()).  Always true for transports that don't
         // have to wait, and for what a locality sends to itself.
-        if (!mailboxes.send_ready(dst))
+        if (!mailboxes_->send_ready(static_cast<std::size_t>(dst_)))
         {
             return false;    // final batch in flight: requeue and retry later
         }

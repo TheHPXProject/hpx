@@ -366,8 +366,16 @@ namespace hpx::parcelset::policies::mailbox {
             typename sender_type::parcel_buffer_type buffer,
             typename sender_type::callback_fn_type&& callbackFn)
         {
+            // The calling thread sends the parcel itself if every thread may
+            // use the transport. It counts as being inside of the transport,
+            // as in background_work().
+            in_progress_guard const guard(threads_in_progress_);
+            bool const send_now = worker_progress_ == 1 &&
+                Policy::thread_multiple() &&
+                !stopped_.load(std::memory_order_seq_cst);
+
             return sender_.send_immediate(
-                dest, HPX_MOVE(buffer), HPX_MOVE(callbackFn));
+                dest, HPX_MOVE(buffer), HPX_MOVE(callbackFn), send_now);
         }
 
         mailbox_type& get_mailboxes() noexcept
