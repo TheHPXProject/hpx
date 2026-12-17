@@ -773,7 +773,7 @@ namespace hpx::execution::experimental::detail {
                     return std::ranges::distance(op_state->shape);
                 }
             }();
-            if (!std::in_range<std::uint32_t>(shape_size))
+            if (!std::in_range<std::uint32_t>(+shape_size))
             {
                 throw std::length_error(
                     "bulk shape exceeds the supported range");
