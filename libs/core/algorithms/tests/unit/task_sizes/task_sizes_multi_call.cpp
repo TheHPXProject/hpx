@@ -235,7 +235,7 @@ void test_operation_counts()
     using namespace std::chrono_literals;
 
     static_assert(factors::is_operation_count_v<factors::scan_chain>);
-    static_assert(!factors::is_operation_count_v<factors::reduce>);
+    static_assert(!factors::is_operation_count_v<factors::reduce<int>>);
 
     int const i = 0;
     auto const ints = detail::task_size_of_iteration_with<int*,
