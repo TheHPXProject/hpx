@@ -9,12 +9,15 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <mutex>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <thread>
@@ -47,9 +50,38 @@ struct copy_only_work
     }
 };
 
+struct char_sized_shape
+{
+    std::array<int, 2> values{{1, 2}};
+
+    auto begin() const noexcept
+    {
+        return values.begin();
+    }
+
+    auto end() const noexcept
+    {
+        return values.end();
+    }
+
+    char size() const noexcept
+    {
+        return 2;
+    }
+};
+
+static_assert(std::ranges::sized_range<char_sized_shape>);
+
 int hpx_main()
 {
     ex::thread_pool_scheduler scheduler;
+
+    // The range-size check must accept narrow integral size() results.
+    std::atomic<int> char_shape_sum{0};
+    char_sized_shape char_shape;
+    hpx::this_thread::experimental::sync_wait(ex::bulk(scheduler, ex::just(),
+        char_shape, [&](int value) { char_shape_sum.fetch_add(value); }));
+    HPX_TEST_EQ(char_shape_sum.load(), 3);
 
     // A copy-only callable must retain the HPX bulk sender's lvalue path.
     int copy_only_calls = 0;
