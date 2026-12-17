@@ -95,16 +95,16 @@ std::unique_ptr<T[]> make_array(std::size_t const size, T const init)
 }
 
 // The same bytes as the element-wise assignment (-0.0 and 0.0 compare equal).
-// A long double may have padding bytes, which an assignment doesn't have to
-// write: its values and signs are compared instead.
+// The padding bytes of long double are unspecified, its values and signs are
+// compared instead.
 template <typename T>
 bool same_bytes(std::unique_ptr<T[]> const& a, std::unique_ptr<T[]> const& b,
     std::size_t const size)
 {
     if constexpr (std::is_same_v<T, long double>)
     {
-        return std::equal(a.get(), a.get() + size, b.get(),
-            [](long double const x, long double const y) {
+        return std::equal(
+            a.get(), a.get() + size, b.get(), [](T const x, T const y) {
                 return x == y && std::signbit(x) == std::signbit(y);
             });
     }
