@@ -98,6 +98,15 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
       --hpx:ini=hpx.parcel.tcp.priority=1000
       --hpx:ini=hpx.parcel.bootstrap=tcp
   )
+
+  # the host a program is launched on needs a POSIX shell
+  if(NOT WIN32)
+    set(tests ${tests} launch_process_on_host)
+    set(launch_process_on_host_FLAGS ${launch_process_FLAGS})
+    set(launch_process_on_host_PARAMETERS TIMEOUT 300
+                                          ${launch_process_PARAMETERS}
+    )
+  endif()
 endif()
 
 foreach(test ${tests})
@@ -124,6 +133,12 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   add_hpx_pseudo_dependencies(
     tests.unit.modules.runtime_components.launch_process launched_process_test
   )
+  if(NOT WIN32)
+    add_hpx_pseudo_dependencies(
+      tests.unit.modules.runtime_components.launch_process_on_host
+      launched_process_test
+    )
+  endif()
 endif()
 
 if(HPX_WITH_COMPILE_ONLY_TESTS)

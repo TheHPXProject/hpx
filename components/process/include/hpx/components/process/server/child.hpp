@@ -46,6 +46,9 @@ namespace hpx::components::process::server {
         void terminate();
         int wait_for_exit();
 
+        // whether the child has exited, without waiting for it
+        bool has_exited();
+
         HPX_DEFINE_COMPONENT_ACTION(child, terminate)
         HPX_DEFINE_COMPONENT_ACTION(child, wait_for_exit)
 
@@ -77,8 +80,8 @@ namespace hpx::components::process::server {
 
         hpx::process::child child_;
         // shared by all waiters: the child's exit is collected once (by the
-        // first wait_for_exit), and every wait_for_exit returns only after
-        // the child's output has been forwarded
+        // first wait_for_exit, or by has_exited), and every wait_for_exit
+        // returns only after the child's output has been forwarded
         hpx::mutex exit_mtx_;
         hpx::shared_future<int> exit_code_;
         hpx::shared_future<void> forwarded_;

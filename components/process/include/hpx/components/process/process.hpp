@@ -110,6 +110,19 @@ namespace hpx::components::process {
             std::vector<std::string> const& outer_args,
             std::vector<std::string> const& outer_env,
             std::optional<std::uint64_t> spawn_id);
+
+        // the same for a locality on another host: only the variables it
+        // needs are sent there
+        HPX_PROCESS_EXPORT connecting_locality_launch
+        prepare_connecting_locality_on_host(std::string const& host,
+            std::string const& to_launch,
+            std::vector<std::string> const& outer_args,
+            std::vector<std::string> const& outer_env);
+
+        // waits until the locality has connected, throws if its launcher
+        // ended before
+        HPX_PROCESS_EXPORT child wait_for_connecting_locality(
+            child launched, std::string const& latch);
     }    // namespace detail
 
     /// \brief Launch an executable as a new HPX locality that connects to the
@@ -148,5 +161,64 @@ namespace hpx::components::process {
             HPX_FORWARD(Initializer, initializer),
             HPX_FORWARD(Initializers, initializers)..., throw_on_error(),
             wait_on_latch(launch.latch));
+    }
+
+    /// \brief Launch an executable on another host as a new HPX locality that
+    ///        connects to the currently running (bootstrap) locality via TCP.
+    ///
+    /// The same as the overloads above, for a locality on the given host, for
+    /// instance:
+    ///
+    /// \code
+    /// process::launch_connecting_locality(
+    ///     process::on_host("node07", process::ssh("-p 2222")),
+    ///     "/opt/app/bin/worker", {"--hpx:threads=4"});
+    /// \endcode
+    ///
+    /// The localities have to expect others to connect
+    /// (`--hpx:expect-connecting-localities`), and all of them need an address
+    /// (`--hpx:hpx`, `--hpx:agas`) that the new one can reach. Only a locality
+    /// launched on this machine can connect if that is `127.0.0.1`.
+    ///
+    /// \param host         The host and the launcher that starts the program
+    ///                     there (see \a hpx::process::on_host).
+    /// \param to_launch    Path to the executable on that host. It runs in the
+    ///                     directory of the executable.
+    /// \param outer_args   Additional command-line arguments (see above).
+    /// \param outer_env    Additional environment entries (see above). The
+    ///                     environment of this process isn't sent to the host,
+    ///                     except for the search path of shared libraries
+    ///                     (`LD_LIBRARY_PATH`, on macOS `DYLD_LIBRARY_PATH`).
+    ///                     `HPX_PARCEL_SERVER_ADDRESS` is the address of the
+    ///                     new locality, if it isn't the one the name of the
+    ///                     host resolves to on this machine.
+    /// \param initializers Further initializers of the child process, for
+    ///                     instance \a redirect_stdout.
+    ///
+    /// \returns A \c child object representing the launcher, once the new
+    ///          locality has signaled startup completion. The launcher runs as
+    ///          long as the locality, and its exit code is the one of the
+    ///          locality. It isn't ended when the \c child object goes away.
+    ///
+    /// \throws hpx::exception (or a derived type) if the launcher could not be
+    ///         started, if it ended before the new locality has connected, or
+    ///         if the new locality couldn't reach this one.
+    template <typename... Initializers>
+    child launch_connecting_locality(on_host_ const& host,
+        std::string const& to_launch,
+        std::vector<std::string> const& outer_args = {},
+        std::vector<std::string> const& outer_env = {},
+        Initializers&&... initializers)
+    {
+        detail::connecting_locality_launch const launch =
+            detail::prepare_connecting_locality_on_host(
+                host.host(), to_launch, outer_args, outer_env);
+
+        return detail::wait_for_connecting_locality(
+            execute(hpx::find_here(), host, run_exe(launch.executable),
+                set_args(launch.args), set_env(launch.env),
+                start_in_dir(launch.directory),
+                HPX_FORWARD(Initializers, initializers)..., throw_on_error()),
+            launch.latch);
     }
 }    // namespace hpx::components::process

@@ -16,13 +16,14 @@
 
 #include <hpx/modules/process_local.hpp>
 
+#include <chrono>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 #if !defined(HPX_WINDOWS)
 #include <cerrno>
-#include <chrono>
 #include <thread>
 
 #include <sys/types.h>
@@ -78,8 +79,8 @@ namespace hpx::components::process::server {
         int ret;
         do
         {
-            ret = ::waitid(P_PID, static_cast<id_t>(child_.pid), &info,
-                WEXITED | WNOWAIT);
+            ret = ::waitid(
+                P_PID, static_cast<id_t>(child_.pid), &info, WEXITED | WNOWAIT);
         } while (ret == -1 && errno == EINTR);
         if (ret != -1)
         {
@@ -141,9 +142,9 @@ namespace hpx::components::process::server {
             std::lock_guard<hpx::mutex> l(exit_mtx_);
             if (!exit_code_.valid())
             {
-                exit_code_ =
-                    hpx::run_as_os_thread([this]() { return collect_exit(); })
-                        .share();
+                exit_code_ = hpx::run_as_os_thread([this]() {
+                    return collect_exit();
+                }).share();
             }
             exit_code = exit_code_;
         }
@@ -156,5 +157,23 @@ namespace hpx::components::process::server {
         int const code = exit_code.get();
         forwarded_.get();
         return code;
+    }
+
+    bool child::has_exited()
+    {
+        std::lock_guard<hpx::mutex> l(exit_mtx_);
+        if (exit_code_.valid())
+            return exit_code_.is_ready();
+
+        std::lock_guard<hpx::spinlock> rl(reap_mtx_);
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        std::optional<int> const code = hpx::process::wait_for_exit_for(
+            child_, std::chrono::milliseconds(0), ec);
+        if (!code)
+            return static_cast<bool>(ec);    // wait_for_exit reports the error
+
+        exited_ = true;
+        exit_code_ = hpx::make_ready_future(*code).share();
+        return true;
     }
 }    // namespace hpx::components::process::server
