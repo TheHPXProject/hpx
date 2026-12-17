@@ -169,13 +169,16 @@ namespace hpx::parallel::execution::detail {
                     {
                         // this task only spawns the tasks running f, and it may
                         // run after this iteration has ended, so it needs its
-                        // own copy of the policy
-                        auto spawn = [&, async_policy, part_begin, part_size, f,
-                                         it]() mutable {
+                        // own copy of the policy and of f (copied here, as
+                        // MSVC may call terminate if copying f into the lambda
+                        // throws)
+                        std::decay_t<F> func(f);
+                        auto spawn = [&, async_policy, part_begin, part_size,
+                                         func = HPX_MOVE(func), it]() mutable {
                             hpx::detail::try_catch_exception_ptr(
                                 [&]() {
-                                    launch_part(async_policy, f, it, part_begin,
-                                        part_size);
+                                    launch_part(async_policy, func, it,
+                                        part_begin, part_size);
                                 },
                                 [&](std::exception_ptr ep) {
                                     tasks.set_exception(HPX_MOVE(ep));
