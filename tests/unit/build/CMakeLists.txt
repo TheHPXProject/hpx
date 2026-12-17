@@ -288,9 +288,9 @@ add_custom_target(
     "${CMAKE_CTEST_COMMAND}" --build-and-test
     "${PROJECT_SOURCE_DIR}/tests/unit/build/external_modules/errors"
     "${CMAKE_CURRENT_BINARY_DIR}/external_modules_errors" --build-generator
-    "${CMAKE_GENERATOR}" --build-noclean --build-options
-    -DHPX_REPOSITORY=${PROJECT_SOURCE_DIR} --test-command
-    "${CMAKE_CTEST_COMMAND}" --output-on-failure
+    "${CMAKE_GENERATOR}" --build-config $<CONFIGURATION> --build-noclean
+    --build-options -DHPX_REPOSITORY=${PROJECT_SOURCE_DIR} --test-command
+    "${CMAKE_CTEST_COMMAND}" --build-config $<CONFIGURATION> --output-on-failure
   VERBATIM
 )
 

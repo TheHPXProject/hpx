@@ -42,7 +42,8 @@ def parse_arguments():
 
 
 def get_hpx_version():
-    text = (hpx_libs.parent / 'CMakeLists.txt').read_text()
+    text = (hpx_libs.parent / 'CMakeLists.txt').read_text(
+        encoding='utf-8')
     return '.'.join(
         re.search(rf'^set\(HPX_VERSION_{part} (\d+)\)', text, re.M).group(1)
         for part in ['MAJOR', 'MINOR', 'SUBMINOR'])
@@ -138,8 +139,9 @@ if(test_targets)
   string(REPLACE ";" "|" modules "${modules}")
   add_custom_target(
     check
-    COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure --no-tests=error
-            --tests-regex "[.]modules[.](${modules})[.]"
+    COMMAND "${CMAKE_CTEST_COMMAND}" --build-config $<CONFIG>
+            --output-on-failure --no-tests=error --tests-regex
+            "[.]modules[.](${modules})[.]"
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     USES_TERMINAL VERBATIM
   )
@@ -204,7 +206,7 @@ def create_repository_files(repository, name, holder):
         file = repository / filename
         if not file.exists():
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(text)
+            file.write_text(text, encoding='utf-8')
 
     create('CMakeLists.txt', license_header(holder, '# ') +
            cmakelists.replace('@name@', name)
@@ -243,11 +245,12 @@ def create_module(module_dir, lib_name, module_name, holder):
             if file.is_file():
                 text = re.sub(r'Copyright \(c\) \d+ TheHPXProject',
                               lambda _: f'Copyright (c) {year} {holder}',
-                              file.read_text())
-                file.write_text(text)
+                              file.read_text(encoding='utf-8'))
+                file.write_text(text, encoding='utf-8')
         (created / 'README.rst').write_text(
             readme(holder, module_name,
-                   'TODO: High-level description of the module.\n'))
+                   'TODO: High-level description of the module.\n'),
+            encoding='utf-8')
 
         module_dir.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(created, module_dir)
@@ -256,7 +259,7 @@ def create_module(module_dir, lib_name, module_name, holder):
 # Returns the text of hpx_external_modules.cmake with the module added to the
 # call of hpx_add_external_modules, or None if the call is too unusual.
 def add_to_call(text, lib_name, module_name):
-    call = re.search(r'^hpx_add_external_modules\(([^()#"]*)\)', text, re.M)
+    call = re.search(r'^hpx_add_external_modules\(([^()#";]*)\)', text, re.M)
     if not call:
         return None
 
@@ -285,7 +288,8 @@ def format_call(name, values):
         if keyword in values:
             start = f'  {keyword} '
             lines = textwrap.wrap(' '.join(values[keyword]), 80 - len(start),
-                                  break_long_words=False)
+                                  break_long_words=False,
+                                  break_on_hyphens=False)
             if len(values[keyword]) > 6 or len(lines) > 2:
                 lines = values[keyword]
                 # the values of a long keyword start on a new line
@@ -319,7 +323,8 @@ def main():
     name = re.sub(r'\W', '_', repository.name)
     new_repository = not list_file.exists()
     if not new_repository:
-        text = add_to_call(list_file.read_text(), lib_name, module_name)
+        text = add_to_call(list_file.read_text(encoding='utf-8'), lib_name,
+                           module_name)
         by_hand = text is None
     else:
         text = license_header(args.copyright, '# ') + '''
@@ -333,7 +338,7 @@ def main():
 
     create_module(module_dir, lib_name, module_name, args.copyright)
     if not by_hand:
-        list_file.write_text(text)
+        list_file.write_text(text, encoding='utf-8')
 
     if new_repository:
         create_repository_files(repository, name, args.copyright)

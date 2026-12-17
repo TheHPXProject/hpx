@@ -28,21 +28,20 @@ function(add_repository name content)
 endfunction()
 
 # Configures with the given entries of HPX_WITH_EXTERNAL_MODULES. The output has
-# to match the regular expression.
+# to match the regular expression. Configuring has to fail, unless the
+# expression ends with 'configured successfully' (see run_configure.cmake).
 function(add_configure_test name expected)
   string(REPLACE ";" "$<SEMICOLON>" entries "${ARGN}")
   add_test(
     NAME ${name}
     COMMAND
-      "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_SOURCE_DIR}/configure" -B
-      "${CMAKE_CURRENT_BINARY_DIR}/${name}" -G "${CMAKE_GENERATOR}"
-      "-DHPX_REPOSITORY=${HPX_REPOSITORY}"
-      "-DHPX_WITH_EXTERNAL_MODULES=${entries}" -DTEST_NAME=${name}
+      "${CMAKE_COMMAND}" "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/configure"
+      "-DBINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/${name}"
+      "-DGENERATOR=${CMAKE_GENERATOR}" "-DHPX_REPOSITORY=${HPX_REPOSITORY}"
+      "-DHPX_WITH_EXTERNAL_MODULES=${entries}" "-DTEST_NAME=${name}"
+      "-DEXPECTED=${expected}" -P
+      "${CMAKE_CURRENT_SOURCE_DIR}/run_configure.cmake"
   )
-
-  # an error message may be wrapped anywhere between two words
-  string(REPLACE " " "[ \n]+" expected "${expected}")
-  set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
 endfunction()
 
 add_repository(

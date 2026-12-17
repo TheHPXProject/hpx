@@ -185,8 +185,9 @@ else()
 endif()
 
 # CMake files of external modules (see HPX_WITH_EXTERNAL_MODULES)
-foreach(_hpx_external_include @HPX_EXTERNAL_MODULES_PACKAGE_INCLUDES@)
-  include(${_hpx_external_include})
+set(_hpx_external_includes "@HPX_EXTERNAL_MODULES_PACKAGE_INCLUDES@")
+foreach(_hpx_external_include IN LISTS _hpx_external_includes)
+  include("${_hpx_external_include}")
 endforeach()
 
 include("${CMAKE_CURRENT_LIST_DIR}/HPXInternalTargets.cmake")
