@@ -114,6 +114,49 @@ struct lvalue_square
     void operator()(T&&) const = delete;
 };
 
+// gives the square for const elements and for packs
+struct square_of_const
+{
+    template <typename T>
+    constexpr auto operator()(T&& x) const
+    {
+        if constexpr (std::is_same_v<T, double&>)
+            return x;
+        else
+            return x * x;
+    }
+};
+
+// takes packs as lvalues only
+struct lvalue_add
+{
+    template <typename T>
+    constexpr T operator()(T const& a, T const& b) const
+    {
+        return a + b;
+    }
+
+    template <typename T>
+        requires(!std::is_reference_v<T> && !std::is_const_v<T> &&
+                    !std::is_arithmetic_v<T>)
+    void operator()(T const&, T&&) const = delete;
+};
+
+// noexcept for const elements and for packs, throws for other elements
+struct throwing_for_mutable
+{
+    template <typename T>
+    T operator()(T const& a, T const& b) noexcept
+    {
+        return a + b;
+    }
+
+    double operator()(double&, double)
+    {
+        throw std::runtime_error("throwing_for_mutable");
+    }
+};
+
 // throws for elements
 struct throwing_add
 {
@@ -432,6 +475,17 @@ void test_calls()
                     0.0, std::plus<>(), hpx::simd_safe(lvalue_square())),
         squares);
 
+    HPX_TEST_EQ(hpx::transform_reduce(hpx::execution::seq, a.begin(), a.end(),
+                    0.0, std::plus<>(), hpx::simd_safe(square_of_const())),
+        squares);
+    HPX_TEST_EQ(hpx::transform_reduce(hpx::execution::seq, a.begin(), a.end(),
+                    0.0, hpx::simd_safe(lvalue_add()), user_square()),
+        squares);
+    HPX_TEST_EQ(
+        hpx::transform_reduce(hpx::execution::seq, a.begin(), a.end(), 0.0,
+            hpx::simd_safe(lvalue_add()), hpx::simd_safe(user_square())),
+        squares);
+
     // one pair and all of them
     HPX_TEST_EQ(
         hpx::transform_reduce(hpx::execution::seq, a.begin(), a.begin() + 1,
@@ -462,7 +516,8 @@ void test_calls()
 
 // an exception of the reduction reaches the caller, also if it is thrown when
 // the lanes of the last pack are combined
-void test_exceptions()
+template <typename Reduce>
+void test_exception(Reduce const& r)
 {
     for (std::size_t const count : {lanes_of<double>, 10 * lanes_of<double>})
     {
@@ -471,7 +526,7 @@ void test_exceptions()
         try
         {
             hpx::reduce(hpx::execution::seq, v.begin(), v.end(), 0.0,
-                hpx::simd_safe(throwing_add()));
+                hpx::simd_safe(r));
         }
         catch (hpx::exception_list const&)
         {
@@ -479,6 +534,12 @@ void test_exceptions()
         }
         HPX_TEST(caught);
     }
+}
+
+void test_exceptions()
+{
+    test_exception(throwing_add());
+    test_exception(throwing_for_mutable());
 }
 
 ///////////////////////////////////////////////////////////////////////////////

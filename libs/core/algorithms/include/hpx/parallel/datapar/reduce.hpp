@@ -222,6 +222,12 @@ namespace hpx::parallel::detail {
         typename decltype(datapar_converted_pack_of<Convert, Pack, Iter,
             Iters...>())::type;
 
+    // How the scalar loops pass the elements to the conversion: as const for
+    // one range, as the iterators give them for two.
+    template <typename Iter, typename... Iters>
+    using datapar_element_t = std::conditional_t<sizeof...(Iters) == 0,
+        std::iter_value_t<Iter> const&, std::iter_reference_t<Iter>>;
+
     // Whether Convert, called with the elements of the Iters (one or two),
     // gives what the kernel computes for packs of them: T for elements, and a
     // pack of T with as many lanes for packs (Pack for each of the Iters). This
@@ -235,7 +241,7 @@ namespace hpx::parallel::detail {
     {
         using V = std::iter_value_t<Iter>;
         if constexpr (datapar_may_call_with_packs_v<ExPolicy, Convert, V> &&
-            datapar_gives<T, Convert const, std::iter_reference_t<Iter>,
+            datapar_gives<T, Convert const, datapar_element_t<Iter, Iters...>,
                 std::iter_reference_t<Iters>...>)
         {
             using result =
@@ -375,17 +381,15 @@ namespace hpx::parallel::detail {
     }
 
     // Combines init with the lanes of a pack. The reductions of the backends
-    // are noexcept: a function that may throw is called with one lane at a
-    // time, so that its exceptions reach the caller of the algorithm.
-    template <typename T, typename Reduce, typename Pack>
+    // are noexcept and may call the function in other ways than the kernel:
+    // only the operations the kernels know are given to them. Other functions
+    // are called with one lane at a time, so that their exceptions reach the
+    // caller of the algorithm.
+    template <bool KnownOperation, typename T, typename Reduce, typename Pack>
     HPX_HOST_DEVICE HPX_FORCEINLINE T datapar_collapse_pack(
         T init, Reduce& r, Pack pack)
     {
-        if constexpr (hpx::traits::binary_operation_of_v<Reduce, T> !=
-                hpx::traits::binary_operation::none ||
-            (std::is_nothrow_invocable_v<Reduce&, T const&, T const&> &&
-                std::is_nothrow_invocable_v<Reduce&, Pack const&,
-                    Pack const&>) )
+        if constexpr (KnownOperation)
         {
             return static_cast<T>(HPX_INVOKE(r, init, traits::reduce(r, pack)));
         }
@@ -395,10 +399,19 @@ namespace hpx::parallel::detail {
             {
                 // (as an element: get may give a proxy)
                 T const lane = static_cast<T>(traits::get(pack, i));
-                init = static_cast<T>(HPX_INVOKE(r, std::as_const(init), lane));
+                init = static_cast<T>(HPX_INVOKE(r, init, lane));
             }
             return init;
         }
+    }
+
+    // Combines two packs, as const lvalues: datapar_reduction_applies checks
+    // the reduction for these.
+    template <typename Pack, typename Reduce>
+    HPX_HOST_DEVICE HPX_FORCEINLINE Pack datapar_combine_packs(
+        Reduce& r, Pack const& a, Pack const& b)
+    {
+        return HPX_INVOKE(r, a, b);
     }
 
     // Reduces count elements into init. Four running packs: each step waits
@@ -407,10 +420,11 @@ namespace hpx::parallel::detail {
     //
     // Not inlined: the parallel algorithms inline their parts into large
     // functions, where gcc then stops inlining the operations on the packs.
-    // V and Vs are const for const ranges only, so that the conversion is
-    // called with the elements as in the scalar loop.
-    HPX_CXX_CORE_EXPORT template <typename Pack, typename T, typename Reduce,
-        typename Convert, typename V, typename... Vs>
+    // V and Vs are const where the scalar loop passes const elements to the
+    // conversion (see datapar_element_t).
+    HPX_CXX_CORE_EXPORT template <typename Pack, bool KnownOperation,
+        typename T, typename Reduce, typename Convert, typename V,
+        typename... Vs>
     HPX_HOST_DEVICE HPX_NOINLINE T datapar_reduce_kernel(
         std::size_t const count, T init, Reduce r, Convert conv, V* first,
         Vs*... firsts)
@@ -448,29 +462,30 @@ namespace hpx::parallel::detail {
                     conv, 3 * lanes, first, firsts...);
                 for (i = 4 * lanes; count - i >= 4 * lanes; i += 4 * lanes)
                 {
-                    acc = HPX_INVOKE(r, acc,
+                    acc = datapar_combine_packs<result>(r, acc,
                         datapar_converted_pack<Pack>(
                             conv, i, first, firsts...));
-                    acc1 = HPX_INVOKE(r, acc1,
+                    acc1 = datapar_combine_packs<result>(r, acc1,
                         datapar_converted_pack<Pack>(
                             conv, i + lanes, first, firsts...));
-                    acc2 = HPX_INVOKE(r, acc2,
+                    acc2 = datapar_combine_packs<result>(r, acc2,
                         datapar_converted_pack<Pack>(
                             conv, i + 2 * lanes, first, firsts...));
-                    acc3 = HPX_INVOKE(r, acc3,
+                    acc3 = datapar_combine_packs<result>(r, acc3,
                         datapar_converted_pack<Pack>(
                             conv, i + 3 * lanes, first, firsts...));
                 }
-                acc = HPX_INVOKE(r, acc, acc1);
-                acc2 = HPX_INVOKE(r, acc2, acc3);
-                acc = HPX_INVOKE(r, acc, acc2);
+                acc = datapar_combine_packs<result>(r, acc, acc1);
+                acc2 = datapar_combine_packs<result>(r, acc2, acc3);
+                acc = datapar_combine_packs<result>(r, acc, acc2);
             }
             for (/**/; count - i >= lanes; i += lanes)
             {
-                acc = HPX_INVOKE(r, acc,
+                acc = datapar_combine_packs<result>(r, acc,
                     datapar_converted_pack<Pack>(conv, i, first, firsts...));
             }
-            init = datapar_collapse_pack(HPX_MOVE(init), r, acc);
+            init =
+                datapar_collapse_pack<KnownOperation>(HPX_MOVE(init), r, acc);
         }
         for (/**/; i != count; ++i)
         {
@@ -491,10 +506,16 @@ namespace hpx::parallel::detail {
     {
         using pack = datapar_reduce_pack_t<Iter,
             hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes>;
-        return datapar_reduce_kernel<pack>(count, HPX_MOVE(init),
-            datapar_pack_function<T>(r),
+        constexpr bool known_operation =
+            hpx::traits::binary_operation_of_v<Reduce, T> !=
+            hpx::traits::binary_operation::none;
+        using element =
+            std::remove_reference_t<datapar_element_t<Iter, Iters...>>;
+        return datapar_reduce_kernel<pack, known_operation>(count,
+            HPX_MOVE(init), datapar_pack_function<T>(r),
             datapar_pack_function<std::iter_value_t<Iter>>(conv),
-            std::to_address(first), std::to_address(firsts)...);
+            static_cast<element*>(std::to_address(first)),
+            std::to_address(firsts)...);
     }
 
     // The same for a range given by its end.
