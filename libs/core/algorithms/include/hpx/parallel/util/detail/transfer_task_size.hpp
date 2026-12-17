@@ -50,9 +50,11 @@ namespace hpx::parallel::util::detail {
     memory_task_size(
         std::size_t const bytes, std::size_t const footprint = 0) noexcept
     {
-        namespace ex = hpx::execution::experimental;
-        hpx::chrono::picoseconds const time = ex::detail::time_of_bytes(bytes,
-            ex::detail::get_task_size_chunk_size_defaults().copy_bytes_per_ns);
+        hpx::chrono::picoseconds const time =
+            hpx::execution::experimental::detail::time_of_bytes(bytes,
+                hpx::execution::experimental::detail::
+                    get_task_size_chunk_size_defaults()
+                        .copy_bytes_per_ns);
         return {hpx::threads::task_size_of_duration(time), time, bytes, 0.f,
             footprint};
     }
@@ -69,12 +71,14 @@ namespace hpx::parallel::util::detail {
     iteration_memory_task_size(std::size_t const bytes, float const factor,
         std::size_t const footprint = 0) noexcept
     {
-        namespace ex = hpx::execution::experimental;
-        hpx::chrono::picoseconds const time = ex::detail::iteration_time(
-            ex::detail::time_of_bytes(bytes,
-                ex::detail::get_task_size_chunk_size_defaults()
-                    .copy_bytes_per_ns),
-            factor, ex::detail::get_min_iteration_time());
+        hpx::chrono::picoseconds const time =
+            hpx::execution::experimental::detail::iteration_time(
+                hpx::execution::experimental::detail::time_of_bytes(bytes,
+                    hpx::execution::experimental::detail::
+                        get_task_size_chunk_size_defaults()
+                            .copy_bytes_per_ns),
+                factor,
+                hpx::execution::experimental::detail::get_min_iteration_time());
         return {hpx::threads::task_size_of_duration(time), time, bytes, factor,
             footprint};
     }
