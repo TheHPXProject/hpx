@@ -28,6 +28,7 @@ function(add_hpx_module libname modulename)
       PRIVATE_DEPENDENCIES
       INCLUDE_DIRECTORIES
       MODULE_DEPENDENCIES
+      THIRD_PARTY_HEADERS
       CMAKE_SUBDIRS
       EXCLUDE_FROM_GLOBAL_HEADER
       ADD_TO_GLOBAL_HEADER
@@ -98,6 +99,16 @@ function(add_hpx_module libname modulename)
           "List of HPX modules that are exposed as a C++ module in the ${libname} library"
           FORCE
     )
+
+    # Headers of other libraries that the headers of the module include, they
+    # have to come before the module's interface (see
+    # third_party_headers.hpp.in)
+    foreach(header ${${modulename}_THIRD_PARTY_HEADERS})
+      set_property(
+        GLOBAL APPEND PROPERTY HPX_${libname_upper}_THIRD_PARTY_HEADERS
+                               "${header}"
+      )
+    endforeach()
   endif()
 
   # Main directories of the module
@@ -262,7 +273,7 @@ function(add_hpx_module libname modulename)
       hpx_collect_std_headers(
         ${modulename}
         SOURCES ${global_header}
-        SOURCE_ROOT ${HPX_SOURCE_DIR}/libs/${libname}/${modulename}
+        SOURCE_ROOT ${CMAKE_CURRENT_SOURCE_DIR}
         GENERATED_ROOT ${CMAKE_BINARY_DIR}/libs/${libname}/${modulename}
         FOUND_HEADERS found_includes
       )

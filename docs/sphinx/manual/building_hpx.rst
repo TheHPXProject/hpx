@@ -111,6 +111,12 @@ used CMake options.
    runtime. The default value is ``OFF`` because it requires a GASNet-EX installation. Please refer to
    :ref:`using_the_gasnet_parcelport` for how to build and run |hpx| with the GASNet parcelport.
 
+.. option:: HPX_WITH_EXTERNAL_MODULES
+
+   A list of repositories with additional modules, which are built as a part of |hpx|. Each entry is a directory,
+   or the URL of a git repository, optionally followed by ``#`` and a tag or a commit. The default is an empty
+   list. See :ref:`external_modules` for how such a repository is structured.
+
 .. option:: HPX_WITH_APEX
 
    Enable APEX integration. `APEX <https://uo-oaciss.github.io/apex/quickstarthpx/>`_ can be used to profile |hpx|
