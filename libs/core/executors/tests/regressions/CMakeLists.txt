@@ -13,6 +13,7 @@ set(tests
     fork_join_with_result
     future_then_async_executor
     hierarchical_spawning_7887
+    hierarchical_spawning_failed_launch
     parallel_executor_1781
     pu_count_6184
     wrapping_executor
