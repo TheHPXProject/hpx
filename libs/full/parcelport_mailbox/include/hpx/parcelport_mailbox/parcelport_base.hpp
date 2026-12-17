@@ -141,7 +141,7 @@ namespace hpx::parcelset::policies::mailbox {
                     0)
           , stop_timeout_(get_setting<std::size_t>(ini, "stop_timeout", 30))
           , mailboxes_(make_mailboxes(num_pes_, my_pe_))
-          , sender_(&mailboxes_)
+          , sender_(&mailboxes_, this)
           , receiver_(*this)
         {
             // The flag is process-global, do_stop() of an earlier runtime of

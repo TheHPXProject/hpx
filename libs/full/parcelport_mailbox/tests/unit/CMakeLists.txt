@@ -6,6 +6,11 @@
 
 set(tests mailbox_connections message_page)
 
+if(HPX_WITH_PARCELPORT_COUNTERS)
+  set(tests ${tests} data_counters)
+  set(data_counters_PARAMETERS LOCALITIES 2 PARCELPORTS gasnet openshmem)
+endif()
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 

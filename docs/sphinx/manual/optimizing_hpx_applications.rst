@@ -1124,7 +1124,8 @@ system and application performance.
        where:
        ``<operation>`` is one of the following: ``sent``, ``received``
 
-       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``
+       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``, ``lci``,
+       ``lcw``, ``gasnet``, ``openshmem``
    * * Counter instance formatting
      * ``locality#*/total``
 
@@ -1141,11 +1142,11 @@ system and application performance.
        core library (which is not defined by default). The corresponding cmake
        configuration constant is ``HPX_WITH_PARCELPORT_COUNTERS``.
 
-       The performance counters for the connection type ``mpi`` are available
-       only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` was defined
-       while compiling the |hpx| core library (which is not defined by default).
-       The corresponding cmake configuration constant is
-       ``HPX_WITH_PARCELPORT_MPI``.
+       The performance counters for a connection type other than ``tcp`` are
+       available only if |hpx| was configured with the corresponding parcelport
+       (``HPX_WITH_PARCELPORT_MPI``, ``HPX_WITH_PARCELPORT_LCI``,
+       ``HPX_WITH_PARCELPORT_LCW``, ``HPX_WITH_PARCELPORT_GASNET``, or
+       ``HPX_WITH_PARCELPORT_OPENSHMEM``, all off by default).
 
        Please see :ref:`cmake_variables` for more details.
 
@@ -1160,7 +1161,8 @@ system and application performance.
 
        ``<operation>`` is one of the following: ``sent``, ``received``
 
-       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``
+       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``, ``lci``,
+       ``lcw``, ``gasnet``, ``openshmem``
    * * Counter instance formatting
      * ``locality#*/total``
 
@@ -1178,11 +1180,11 @@ system and application performance.
        core library (which is not defined by default). The corresponding cmake
        configuration constant is ``HPX_WITH_PARCELPORT_COUNTERS``.
 
-       The performance counters for the connection type ``mpi`` are available
-       only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` was defined
-       while compiling the |hpx| core library (which is not defined by default).
-       The corresponding cmake configuration constant is
-       ``HPX_WITH_PARCELPORT_MPI``.
+       The performance counters for a connection type other than ``tcp`` are
+       available only if |hpx| was configured with the corresponding parcelport
+       (``HPX_WITH_PARCELPORT_MPI``, ``HPX_WITH_PARCELPORT_LCI``,
+       ``HPX_WITH_PARCELPORT_LCW``, ``HPX_WITH_PARCELPORT_GASNET``, or
+       ``HPX_WITH_PARCELPORT_OPENSHMEM``, all off by default).
 
        Please see :ref:`cmake_variables` for more details.
 
@@ -1196,7 +1198,8 @@ system and application performance.
 
        ``<operation>`` is one of the following: ``sent``, ``received``
 
-       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``
+       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``, ``lci``,
+       ``lcw``, ``gasnet``, ``openshmem``
    * * Counter instance formatting
      * ``locality#*/total``
 
@@ -1213,11 +1216,11 @@ system and application performance.
        core library (which is not defined by default). The corresponding cmake
        configuration constant is ``HPX_WITH_PARCELPORT_COUNTERS``.
 
-       The performance counters for the connection type ``mpi`` are available
-       only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` was defined
-       while compiling the |hpx| core library (which is not defined by default).
-       The corresponding cmake configuration constant is
-       ``HPX_WITH_PARCELPORT_MPI``.
+       The performance counters for a connection type other than ``tcp`` are
+       available only if |hpx| was configured with the corresponding parcelport
+       (``HPX_WITH_PARCELPORT_MPI``, ``HPX_WITH_PARCELPORT_LCI``,
+       ``HPX_WITH_PARCELPORT_LCW``, ``HPX_WITH_PARCELPORT_GASNET``, or
+       ``HPX_WITH_PARCELPORT_OPENSHMEM``, all off by default).
 
        Please see :ref:`cmake_variables` for more details.
    * * Description
@@ -1236,7 +1239,8 @@ system and application performance.
 
        ``<operation>`` is one of the following: ``sent``, ``received``
 
-       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``
+       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``, ``lci``,
+       ``lcw``, ``gasnet``, ``openshmem``
    * * Counter instance formatting
      * ``locality#*/total``
 
@@ -1253,11 +1257,11 @@ system and application performance.
        core library (which is not defined by default). The corresponding cmake
        configuration constant is ``HPX_WITH_PARCELPORT_COUNTERS``.
 
-       The performance counters for the connection type ``mpi`` are available
-       only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` was defined
-       while compiling the |hpx| core library (which is not defined by default).
-       The corresponding cmake configuration constant is
-       ``HPX_WITH_PARCELPORT_MPI``.
+       The performance counters for a connection type other than ``tcp`` are
+       available only if |hpx| was configured with the corresponding parcelport
+       (``HPX_WITH_PARCELPORT_MPI``, ``HPX_WITH_PARCELPORT_LCI``,
+       ``HPX_WITH_PARCELPORT_LCW``, ``HPX_WITH_PARCELPORT_GASNET``, or
+       ``HPX_WITH_PARCELPORT_OPENSHMEM``, all off by default).
 
        Please see :ref:`cmake_variables` for more details.
    * * Parameters
@@ -1304,7 +1308,8 @@ system and application performance.
 
        ``<operation>`` is one of the following: ``sent``, ``received``
 
-       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``
+       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``, ``lci``,
+       ``lcw``, ``gasnet``, ``openshmem``
    * * Counter instance formatting
      * ``locality#*/total``
 
@@ -1321,11 +1326,11 @@ system and application performance.
        core library (which is not defined by default). The corresponding cmake
        configuration constant is ``HPX_WITH_PARCELPORT_COUNTERS``.
 
-       The performance counters for the connection type ``mpi`` are available
-       only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` was defined
-       while compiling the |hpx| core library (which is not defined by default).
-       The corresponding cmake configuration constant is
-       ``HPX_WITH_PARCELPORT_MPI``.
+       The performance counters for a connection type other than ``tcp`` are
+       available only if |hpx| was configured with the corresponding parcelport
+       (``HPX_WITH_PARCELPORT_MPI``, ``HPX_WITH_PARCELPORT_LCI``,
+       ``HPX_WITH_PARCELPORT_LCW``, ``HPX_WITH_PARCELPORT_GASNET``, or
+       ``HPX_WITH_PARCELPORT_OPENSHMEM``, all off by default).
 
        Please see :ref:`cmake_variables` for more details.
 
@@ -1338,7 +1343,8 @@ system and application performance.
 
        ``<operation>`` is one of the following: ``sent``, ``received``
 
-       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``
+       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``, ``lci``,
+       ``lcw``, ``gasnet``, ``openshmem``
    * * Counter instance formatting
      * ``locality#*/total``
 
@@ -1355,11 +1361,11 @@ system and application performance.
        core library (which is not defined by default). The corresponding cmake
        configuration constant is ``HPX_WITH_PARCELPORT_COUNTERS``.
 
-       The performance counters for the connection type ``mpi`` are available
-       only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` was defined
-       while compiling the |hpx| core library (which is not defined by default).
-       The corresponding cmake configuration constant is
-       ``HPX_WITH_PARCELPORT_MPI``.
+       The performance counters for a connection type other than ``tcp`` are
+       available only if |hpx| was configured with the corresponding parcelport
+       (``HPX_WITH_PARCELPORT_MPI``, ``HPX_WITH_PARCELPORT_LCI``,
+       ``HPX_WITH_PARCELPORT_LCW``, ``HPX_WITH_PARCELPORT_GASNET``, or
+       ``HPX_WITH_PARCELPORT_OPENSHMEM``, all off by default).
 
        Please see :ref:`cmake_variables` for more details.
 
@@ -1373,7 +1379,8 @@ system and application performance.
 
        ``<operation>`` is one of the following: ``sent``, ``received``
 
-       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``
+       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``, ``lci``,
+       ``lcw``, ``gasnet``, ``openshmem``
    * * Counter instance formatting
      * ``locality#*/total``
 
@@ -1390,11 +1397,11 @@ system and application performance.
        core library (which is not defined by default). The corresponding cmake
        configuration constant is ``HPX_WITH_PARCELPORT_COUNTERS``.
 
-       The performance counters for the connection type ``mpi`` are available
-       only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` was defined
-       while compiling the |hpx| core library (which is not defined by default).
-       The corresponding cmake configuration constant is
-       ``HPX_WITH_PARCELPORT_MPI``.
+       The performance counters for a connection type other than ``tcp`` are
+       available only if |hpx| was configured with the corresponding parcelport
+       (``HPX_WITH_PARCELPORT_MPI``, ``HPX_WITH_PARCELPORT_LCI``,
+       ``HPX_WITH_PARCELPORT_LCW``, ``HPX_WITH_PARCELPORT_GASNET``, or
+       ``HPX_WITH_PARCELPORT_OPENSHMEM``, all off by default).
 
        Please see :ref:`cmake_variables` for more details.
 
@@ -1408,7 +1415,8 @@ system and application performance.
 
        ``<operation>`` is one of the following: ``sent``, ``received``
 
-       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``
+       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``, ``lci``,
+       ``lcw``, ``gasnet``, ``openshmem``
    * * Counter instance formatting
      * ``locality#*/total``
 
@@ -1425,11 +1433,11 @@ system and application performance.
        core library (which is not defined by default). The corresponding cmake
        configuration constant is ``HPX_WITH_PARCELPORT_COUNTERS``.
 
-       The performance counters for the connection type ``mpi`` are available
-       only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` was defined
-       while compiling the |hpx| core library (which is not defined by default).
-       The corresponding cmake configuration constant is
-       ``HPX_WITH_PARCELPORT_MPI``.
+       The performance counters for a connection type other than ``tcp`` are
+       available only if |hpx| was configured with the corresponding parcelport
+       (``HPX_WITH_PARCELPORT_MPI``, ``HPX_WITH_PARCELPORT_LCI``,
+       ``HPX_WITH_PARCELPORT_LCW``, ``HPX_WITH_PARCELPORT_GASNET``, or
+       ``HPX_WITH_PARCELPORT_OPENSHMEM``, all off by default).
 
        Please see :ref:`cmake_variables` for more details.
 
@@ -1443,7 +1451,8 @@ system and application performance.
 
        ``<operation>`` is one of the following: ``sent``, ``received``
 
-       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``
+       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``, ``lci``,
+       ``lcw``, ``gasnet``, ``openshmem``
    * * Counter instance formatting
      * ``locality#*/total``
 
@@ -1460,11 +1469,11 @@ system and application performance.
        core library (which is not defined by default). The corresponding cmake
        configuration constant is ``HPX_WITH_PARCELPORT_COUNTERS``.
 
-       The performance counters for the connection type ``mpi`` are available
-       only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` was defined
-       while compiling the |hpx| core library (which is not defined by default).
-       The corresponding cmake configuration constant is
-       ``HPX_WITH_PARCELPORT_MPI``.
+       The performance counters for a connection type other than ``tcp`` are
+       available only if |hpx| was configured with the corresponding parcelport
+       (``HPX_WITH_PARCELPORT_MPI``, ``HPX_WITH_PARCELPORT_LCI``,
+       ``HPX_WITH_PARCELPORT_LCW``, ``HPX_WITH_PARCELPORT_GASNET``, or
+       ``HPX_WITH_PARCELPORT_OPENSHMEM``, all off by default).
 
        Please see :ref:`cmake_variables` for more details.
 
@@ -1478,7 +1487,8 @@ system and application performance.
 
        ``<operation>`` is one of the following: ``sent``, ``received``
 
-       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``
+       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``, ``lci``,
+       ``lcw``, ``gasnet``, ``openshmem``
    * * Counter instance formatting
      * ``locality#*/total``
 
@@ -1495,11 +1505,11 @@ system and application performance.
        core library (which is not defined by default). The corresponding cmake
        configuration constant is ``HPX_WITH_PARCELPORT_COUNTERS``.
 
-       The performance counters for the connection type ``mpi`` are available
-       only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` was defined
-       while compiling the |hpx| core library (which is not defined by default).
-       The corresponding cmake configuration constant is
-       ``HPX_WITH_PARCELPORT_MPI``.
+       The performance counters for a connection type other than ``tcp`` are
+       available only if |hpx| was configured with the corresponding parcelport
+       (``HPX_WITH_PARCELPORT_MPI``, ``HPX_WITH_PARCELPORT_LCI``,
+       ``HPX_WITH_PARCELPORT_LCW``, ``HPX_WITH_PARCELPORT_GASNET``, or
+       ``HPX_WITH_PARCELPORT_OPENSHMEM``, all off by default).
 
        Please see :ref:`cmake_variables` for more details.
 
@@ -1552,7 +1562,8 @@ system and application performance.
        ``cache/evictions``, ``cache/hits``, ``cache/misses``,
        ``cache/reclaims``
 
-       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``
+       ``<connection_type>`` is one of the following: ``tcp``, ``mpi``, ``lci``,
+       ``lcw``, ``gasnet``, ``openshmem``
    * * Counter instance formatting
      * ``locality#*/total``
 
@@ -1566,11 +1577,11 @@ system and application performance.
        ``ache/insertions``, ``cache/evictions``, ``cache/hits``,
        ``cache/misses`` or``cache/reclaims``.
 
-       The performance counters for the connection type ``mpi`` are available
-       only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` was defined
-       while compiling the |hpx| core library (which is not defined by default).
-       The corresponding cmake configuration constant is
-       ``HPX_WITH_PARCELPORT_MPI``.
+       The performance counters for a connection type other than ``tcp`` are
+       available only if |hpx| was configured with the corresponding parcelport
+       (``HPX_WITH_PARCELPORT_MPI``, ``HPX_WITH_PARCELPORT_LCI``,
+       ``HPX_WITH_PARCELPORT_LCW``, ``HPX_WITH_PARCELPORT_GASNET``, or
+       ``HPX_WITH_PARCELPORT_OPENSHMEM``, all off by default).
 
        Please see :ref:`cmake_variables` for more details.
 
@@ -1580,7 +1591,8 @@ system and application performance.
    * * Counter type
      * ``/parcelport/count/<connection_type>/cache-reservation-failures``
 
-       where ``<connection_type>`` is one of the following: ``tcp``, ``mpi``
+       where ``<connection_type>`` is one of the following: ``tcp``, ``mpi``,
+       ``lci``, ``lcw``, ``gasnet``, ``openshmem``
    * * Counter instance formatting
      * ``locality#*/total``
 
@@ -1603,11 +1615,11 @@ system and application performance.
        ``parcelport connection cache exhausted: N/M connections in use, K
        deferred reservation(s) since last reset``.
 
-       The performance counters for the connection type ``mpi`` are available
-       only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` was defined
-       while compiling the |hpx| core library (which is not defined by default).
-       The corresponding cmake configuration constant is
-       ``HPX_WITH_PARCELPORT_MPI``.
+       The performance counters for a connection type other than ``tcp`` are
+       available only if |hpx| was configured with the corresponding parcelport
+       (``HPX_WITH_PARCELPORT_MPI``, ``HPX_WITH_PARCELPORT_LCI``,
+       ``HPX_WITH_PARCELPORT_LCW``, ``HPX_WITH_PARCELPORT_GASNET``, or
+       ``HPX_WITH_PARCELPORT_OPENSHMEM``, all off by default).
 
        Please see :ref:`cmake_variables` for more details.
 
@@ -1619,7 +1631,8 @@ system and application performance.
 
        ``/parcelport/count/<connection_type>/cache-max-connections``
 
-       where ``<connection_type>`` is one of the following: ``tcp``, ``mpi``
+       where ``<connection_type>`` is one of the following: ``tcp``, ``mpi``,
+       ``lci``, ``lcw``, ``gasnet``, ``openshmem``
    * * Counter instance formatting
      * ``locality#*/total``
 
@@ -1641,11 +1654,11 @@ system and application performance.
        and ``cache-reservation-failures`` is increasing, the connection pool is
        saturated and the limit should be raised.
 
-       The performance counters for the connection type ``mpi`` are available
-       only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` was defined
-       while compiling the |hpx| core library (which is not defined by default).
-       The corresponding cmake configuration constant is
-       ``HPX_WITH_PARCELPORT_MPI``.
+       The performance counters for a connection type other than ``tcp`` are
+       available only if |hpx| was configured with the corresponding parcelport
+       (``HPX_WITH_PARCELPORT_MPI``, ``HPX_WITH_PARCELPORT_LCI``,
+       ``HPX_WITH_PARCELPORT_LCW``, ``HPX_WITH_PARCELPORT_GASNET``, or
+       ``HPX_WITH_PARCELPORT_OPENSHMEM``, all off by default).
 
        Please see :ref:`cmake_variables` for more details.
 
