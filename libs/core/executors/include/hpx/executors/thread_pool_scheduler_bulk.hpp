@@ -78,7 +78,7 @@ namespace hpx::execution::experimental::detail {
             return static_cast<std::uint32_t>(n);
         // ceiling division: ceil(n / num_threads) -> one chunk per worker thread
         return static_cast<std::uint32_t>(
-            (n + static_cast<std::size_t>(num_threads) - 1) / num_threads);
+            n / num_threads + (n % num_threads != 0));
     }
 
     /// Round a chunk up to a multiple of 16 when it is
@@ -318,8 +318,9 @@ namespace hpx::execution::experimental::detail {
 
             auto const i_begin =
                 static_cast<std::size_t>(index) * op_state->chunk_size;
-            auto const i_end = (std::min) (i_begin + op_state->chunk_size,
-                static_cast<std::size_t>(op_state->size));
+            auto const i_end = i_begin +
+                (std::min) (static_cast<std::size_t>(op_state->chunk_size),
+                    op_state->size - i_begin);
 
             if constexpr (OperationState::is_chunked)
             {
@@ -762,8 +763,17 @@ namespace hpx::execution::experimental::detail {
         void execute(Ts&&... ts)
         {
             // Don't spawn tasks if there is no work to be done
-            auto const shape_size = hpx::util::size(op_state->shape);
-            if (shape_size > (std::numeric_limits<std::uint32_t>::max)())
+            auto const shape_size = [&]() {
+                if constexpr (std::ranges::sized_range<Shape>)
+                {
+                    return std::ranges::size(op_state->shape);
+                }
+                else
+                {
+                    return std::ranges::distance(op_state->shape);
+                }
+            }();
+            if (!std::in_range<std::uint32_t>(shape_size))
             {
                 throw std::length_error(
                     "bulk shape exceeds the supported range");
@@ -796,21 +806,26 @@ namespace hpx::execution::experimental::detail {
                 chunk_size = get_bulk_scheduler_chunk_size_chunked(
                     static_cast<std::uint32_t>(op_state->num_worker_threads),
                     size);
-                num_chunks = (size + chunk_size - 1) / chunk_size;
+                num_chunks = size / chunk_size + (size % chunk_size != 0);
             }
             else
             {
                 chunk_size = get_bulk_scheduler_chunk_size(
                     static_cast<std::uint32_t>(op_state->num_worker_threads),
                     size);
-                num_chunks = (size + chunk_size - 1) / chunk_size;
+                num_chunks = size / chunk_size + (size % chunk_size != 0);
             }
 
             if constexpr (OperationState::is_unsequenced &&
                 OperationState::is_parallel)
             {
                 chunk_size = align_chunk_for_vectorization(chunk_size, size);
-                num_chunks = (size + chunk_size - 1) / chunk_size;
+                num_chunks = size / chunk_size + (size % chunk_size != 0);
+            }
+
+            if (num_chunks == (std::numeric_limits<std::uint32_t>::max)())
+            {
+                throw std::length_error("bulk shape requires too many chunks");
             }
 
             // launch only as many tasks as we have chunks

@@ -8,15 +8,18 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <mutex>
 #include <set>
 #include <stdexcept>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace ex = hpx::execution::experimental;
 
@@ -62,16 +65,49 @@ int hpx_main()
 
     // The thread-pool sender uses 32-bit queue indices. Large shapes must
     // fail instead of reporting success without invoking the callback.
-    if constexpr (sizeof(std::size_t) > sizeof(std::uint32_t))
+    int large_shape_calls = 0;
+    HPX_TEST_THROW(hpx::this_thread::experimental::sync_wait(
+                       ex::starts_on(scheduler, ex::just()) |
+                       ex::bulk(std::uint64_t{1} << 32,
+                           [&](std::uint64_t) { ++large_shape_calls; })),
+        std::length_error);
+    HPX_TEST_EQ(large_shape_calls, 0);
+
+    // Check full-range coverage without processing billions of elements.
+    std::mutex boundary_mutex;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges;
+    auto record_boundary = [&](std::uint32_t first, std::uint32_t last) {
+        std::lock_guard lock(boundary_mutex);
+        ranges.emplace_back(first, last);
+    };
+    hpx::this_thread::experimental::sync_wait(
+        ex::starts_on(scheduler, ex::just()) |
+        ex::bulk_chunked(ex::par, (std::numeric_limits<std::uint32_t>::max)(),
+            record_boundary));
+    std::sort(ranges.begin(), ranges.end());
+    std::uint64_t covered = 0;
+    for (auto const& [first, last] : ranges)
     {
-        int large_shape_calls = 0;
-        HPX_TEST_THROW(hpx::this_thread::experimental::sync_wait(
-                           ex::starts_on(scheduler, ex::just()) |
-                           ex::bulk(std::uint64_t{1} << 32,
-                               [&](std::uint64_t) { ++large_shape_calls; })),
-            std::length_error);
-        HPX_TEST_EQ(large_shape_calls, 0);
+        HPX_TEST_EQ(first, covered);
+        HPX_TEST(last > first);
+        covered = last;
     }
+    HPX_TEST_EQ(covered, (std::numeric_limits<std::uint32_t>::max)());
+
+    auto fail_element = [](std::uint32_t) {
+        throw std::runtime_error("bulk boundary");
+    };
+    HPX_TEST_THROW(
+        hpx::this_thread::experimental::sync_wait(
+            ex::starts_on(scheduler, ex::just()) |
+            ex::bulk_unchunked(ex::par,
+                (std::numeric_limits<std::uint32_t>::max)(), fail_element)),
+        hpx::exception_list);
+    HPX_TEST_THROW(hpx::this_thread::experimental::sync_wait(
+                       ex::starts_on(scheduler, ex::just()) |
+                       ex::bulk((std::numeric_limits<std::uint32_t>::max)(),
+                           fail_element)),
+        hpx::exception_list);
 
     std::mutex mutex;
     std::condition_variable condition;
