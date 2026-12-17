@@ -8,6 +8,7 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/util.hpp>
 
+#include <regex>
 #include <string>
 
 namespace {
@@ -32,6 +33,16 @@ namespace {
         HPX_TEST(!ec);
         HPX_TEST_EQ(result, expected_regex);
     }
+
+    void test_matches(
+        std::string const& pattern, std::string const& input, bool expected)
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        std::string const result = hpx::util::regex_from_pattern(pattern, ec);
+
+        HPX_TEST(!ec);
+        HPX_TEST_EQ(std::regex_match(input, std::regex(result)), expected);
+    }
 }    // namespace
 
 int main()
@@ -53,6 +64,21 @@ int main()
     test_valid_pattern("[abc]", "[abc]");
     test_valid_pattern("[!abc]", "[^abc]");
     test_valid_pattern("foo*", "foo.*");
+
+    // backslash-escaped regex metacharacters must stay escaped
+    test_valid_pattern("a\\.b", "a\\.b");
+    test_valid_pattern("a\\*b", "a\\*b");
+    test_valid_pattern("a\\?b", "a\\?b");
+    test_valid_pattern("a\\\\b", "a\\\\b");
+    test_valid_pattern("a\\[b\\]", "a\\[b\\]");
+    test_valid_pattern("\\|", "\\|");
+    test_valid_pattern("\\a", "a");
+
+    test_matches("a\\.b", "axb", false);
+    test_matches("a\\.b", "a.b", true);
+    test_matches("a\\*b", "aaab", false);
+    test_matches("a\\*b", "a*b", true);
+    test_matches("a\\\\b", "a\\b", true);
 
     return hpx::util::report_errors();
 }
