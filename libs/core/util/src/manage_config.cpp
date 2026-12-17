@@ -37,11 +37,14 @@ namespace hpx::util {
         {
             std::string::size_type const p = s.find_first_of('=');
             std::string key(trim_whitespace(s.substr(0, p)));
-            if (key[key.size() - 1] == '!')
+            if (!key.empty() && key.back() == '!')
                 key.erase(key.size() - 1);
 
-            std::string value(trim_whitespace(s.substr(p + 1)));
-            config_.emplace(key, HPX_MOVE(value));
+            std::string value;
+            if (p != std::string::npos)
+                value = trim_whitespace(s.substr(p + 1));
+
+            config_.emplace(HPX_MOVE(key), HPX_MOVE(value));
         }
     }
 }    // namespace hpx::util
