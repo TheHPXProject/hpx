@@ -15,6 +15,9 @@
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/serialization.hpp>
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+#include <hpx/modules/timing.hpp>
+#endif
 #include <hpx/parcelport_mailbox/message_page.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -88,6 +91,9 @@ namespace hpx::parcelset::policies::mailbox {
             handler_ = HPX_MOVE(handler);
             postprocess_handler_ = HPX_MOVE(parcel_postprocess);
 
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+            timer_.restart();
+#endif
             prepare();
 
             // The queued (non send-immediate) path hands the
@@ -147,6 +153,10 @@ namespace hpx::parcelset::policies::mailbox {
         std::size_t available_payload_ = 0;
         std::uint64_t message_id_ = 0;
         error_code error_;    // the message can't be sent
+
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+        hpx::chrono::high_resolution_timer timer_;
+#endif
 
         // True while this connection holds the single-flight reservation on
         // its destination (see sender::busy_dsts_).  Only manipulated by the
@@ -358,6 +368,17 @@ namespace hpx::parcelset::policies::mailbox {
         // The handlers may reuse this connection right away (async_write),
         // so they are moved out before they are called.
         error_code const ec = error_;
+
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+        // before the handlers run: the counters include the message once the
+        // caller knows that it was sent
+        if (!ec)
+        {
+            this->buffer_.data_point_.time_ = timer_.elapsed_nanoseconds();
+            sender_->add_sent_data(this->buffer_.data_point_);
+        }
+#endif
+
         handler_type handler;
         std::swap(handler, handler_);
         handler(ec);

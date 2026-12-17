@@ -13,6 +13,9 @@
 #include <hpx/modules/logging.hpp>
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/runtime_local.hpp>
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+#include <hpx/modules/timing.hpp>
+#endif
 #include <hpx/parcelport_mailbox/message_page.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -85,6 +88,14 @@ namespace hpx::parcelset::policies::mailbox {
         constexpr bool failed() const noexcept
         {
             return state_ == connection_state::failed;
+        }
+
+        // The received message, with its zero-copy chunks unless they went
+        // straight into the parcels. Valid after receive() returned true, until
+        // dispatch_received() is called.
+        buffer_type const& message() const noexcept
+        {
+            return buffer_;
         }
 
         // Receive what has arrived. Returns true once the message is complete
@@ -167,6 +178,9 @@ namespace hpx::parcelset::policies::mailbox {
                 return handle_malformed_header(header);
             }
 
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+            timer_.restart();
+#endif
             expected_message_id_ = header.message_id;
             buffer_.num_chunks_ = std::make_pair(0u, 0u);
 
@@ -478,6 +492,10 @@ namespace hpx::parcelset::policies::mailbox {
             buffer_.data_size_ = dsize;
             buffer_.data_.resize(dsize);
             buffer_.num_chunks_ = std::make_pair(counts_[0], counts_[1]);
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+            // the same number the sender counts
+            buffer_.data_point_.bytes_ = dsize;
+#endif
             if (dsize == 0)
             {
                 // (decode requires a non-empty data buffer, so this is
@@ -512,6 +530,10 @@ namespace hpx::parcelset::policies::mailbox {
                             static_cast<std::size_t>(
                                 buffer_.transmission_chunks_[i].second));
                 }
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+                // decoding counts the message, the chunks are not here yet
+                buffer_.data_point_.time_ = timer_.elapsed_nanoseconds();
+#endif
                 try
                 {
                     parcels_ = hpx::parcelset::decode_parcels_zero_copy(
@@ -609,6 +631,9 @@ namespace hpx::parcelset::policies::mailbox {
                 // and the reservation of its source is released (see
                 // dispatch_received).
                 has_received_ = true;
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+                buffer_.data_point_.time_ = timer_.elapsed_nanoseconds();
+#endif
             }
 
             return finish(
@@ -756,6 +781,11 @@ namespace hpx::parcelset::policies::mailbox {
 
         // Pages left to skip while draining a discarded message.
         std::size_t to_drain_ = 0;
+
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+        // started with the first page of the message
+        hpx::chrono::high_resolution_timer timer_;
+#endif
     };
 }    // namespace hpx::parcelset::policies::mailbox
 
