@@ -74,18 +74,7 @@ runs:
     - name: Check out and bootstrap vcpkg
       shell: pwsh
       run: |
-        # downloads fail now and then, try again before giving up
-        function Invoke-WithRetry([string] $what, [scriptblock] $command) {
-          foreach ($delay in 10, 30, 60, 0) {
-            & $command
-            if ($LASTEXITCODE -eq 0) { return }
-            if ($delay -ne 0) {
-              Write-Host "$what failed, next attempt in $delay seconds"
-              Start-Sleep -Seconds $delay
-            }
-          }
-          throw "$what failed"
-        }
+        . "$env:GITHUB_ACTION_PATH\retry.ps1"
 
         $root = "C:\projects\vcpkg"
         git init -q $root
@@ -124,13 +113,19 @@ runs:
       id: install
       shell: pwsh
       run: |
+        . "$env:GITHUB_ACTION_PATH\retry.ps1"
+
         $cache = "${{ steps.setup.outputs.path }}"
         $before = @(Get-ChildItem -Recurse -File $cache).Count
-        C:\projects\vcpkg\vcpkg.exe install `
-          --x-manifest-root=.github/vcpkg `
-          --x-install-root=C:\projects\vcpkg\installed `
-          --triplet ${{ inputs.triplet }}
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        # Building Boost fails now and then ("The parameter is incorrect" when
+        # a directory is renamed). The next attempt keeps the packages that
+        # were built before.
+        Invoke-WithRetry "Installing the dependencies" {
+          C:\projects\vcpkg\vcpkg.exe install `
+            --x-manifest-root=.github/vcpkg `
+            --x-install-root=C:\projects\vcpkg\installed `
+            --triplet ${{ inputs.triplet }}
+        }
         if (@(Get-ChildItem -Recurse -File $cache).Count -ne $before) {
           # keep only the packages of this run, the others were built for an
           # older manifest or compiler
