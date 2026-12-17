@@ -26,6 +26,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/algorithm_value.hpp
     hpx/parallel/algorithms/detail/contains.hpp
     hpx/parallel/algorithms/detail/copy_if.hpp
+    hpx/parallel/algorithms/detail/count.hpp
     hpx/parallel/algorithms/detail/dispatch.hpp
     hpx/parallel/algorithms/detail/distance.hpp
     hpx/parallel/algorithms/detail/equal.hpp
@@ -257,6 +258,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/adjacent_find.hpp
       hpx/parallel/datapar/bitonic.hpp
       hpx/parallel/datapar/copy_if.hpp
+      hpx/parallel/datapar/count.hpp
       hpx/parallel/datapar/elements_per_call.hpp
       hpx/parallel/datapar/equal.hpp
       hpx/parallel/datapar/fill.hpp

@@ -59,6 +59,8 @@ set(execution_headers
     hpx/execution/traits/detail/eve/vector_pack_compress.hpp
     hpx/execution/traits/detail/eve/vector_pack_conditionals.hpp
     hpx/execution/traits/detail/eve/vector_pack_count_bits.hpp
+    hpx/execution/traits/detail/eve/vector_pack_counter.hpp
+    hpx/execution/traits/detail/eve/vector_pack_fast_operation.hpp
     hpx/execution/traits/detail/eve/vector_pack_find.hpp
     hpx/execution/traits/detail/eve/vector_pack_get_set.hpp
     hpx/execution/traits/detail/eve/vector_pack_load_store.hpp
@@ -102,6 +104,8 @@ set(execution_headers
     hpx/execution/traits/vector_pack_compress.hpp
     hpx/execution/traits/vector_pack_conditionals.hpp
     hpx/execution/traits/vector_pack_count_bits.hpp
+    hpx/execution/traits/vector_pack_counter.hpp
+    hpx/execution/traits/vector_pack_fast_operation.hpp
     hpx/execution/traits/vector_pack_find.hpp
     hpx/execution/traits/vector_pack_get_set.hpp
     hpx/execution/traits/vector_pack_load_store.hpp
