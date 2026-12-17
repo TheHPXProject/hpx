@@ -16,10 +16,10 @@
 
 namespace hpx::collectives::detail::engine {
 
-    HPX_CXX_EXPORT enum class combine_kind : std::uint8_t
-    {
+    HPX_CXX_EXPORT enum class combine_kind : std::uint8_t {
         none = 0,    ///< Wait for all listed receives, ignoring their values.
-        reduce,      ///< Fold incoming values into the accumulator.
+        /// Fold incoming values and local value in ascending rank order.
+        reduce,
         ordered_left,    ///< Apply op(incoming, accumulator).
         place,           ///< Store by sender index.
         take             ///< Replace the accumulator with the received value.
