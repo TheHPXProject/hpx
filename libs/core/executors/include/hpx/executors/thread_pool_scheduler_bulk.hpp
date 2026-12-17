@@ -639,13 +639,13 @@ namespace hpx::execution::experimental::detail {
             op_state->size = size;
             op_state->chunk_size = chunk_size;
 
-            HPX_ASSERT(hpx::threads::count(op_state->pu_mask) ==
-                op_state->num_worker_threads);
-
-            // Store sent values in the operation state
+            // Storing predecessor values can throw.
             op_state->ts.template emplace<
                 typename OperationState::template stored_value_tuple<Ts...>>(
                 HPX_FORWARD(Ts, ts)...);
+
+            HPX_ASSERT(hpx::threads::count(op_state->pu_mask) ==
+                op_state->num_worker_threads);
 
             // thread placement
             hpx::threads::thread_schedule_hint const hint =
