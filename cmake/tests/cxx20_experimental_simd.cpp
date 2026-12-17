@@ -20,7 +20,7 @@
 // The operations HPX needs: some standard libraries have the header without
 // all of them.
 template <typename Pack>
-bool test_operations(Pack x, Pack y)
+bool test_operations(Pack const& x, Pack const& y)
 {
     using value_type = typename Pack::value_type;
 
