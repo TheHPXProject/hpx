@@ -252,9 +252,21 @@ namespace hpx::execution::experimental {
         constexpr HPX_FORCEINLINE auto operator()(
             Sender&& sender, Shape const& shape, F&& f) const
         {
-            return detail::bulk_sender<Sender, hpx::util::counting_shape<Shape>,
-                F>{HPX_FORWARD(Sender, sender),
-                hpx::util::counting_shape(shape), HPX_FORWARD(F, f)};
+            if constexpr (stdexec::sender<std::decay_t<Sender>> &&
+                std::is_copy_constructible_v<std::decay_t<F>>)
+            {
+                // The receiver environment may supply a completion scheduler
+                // only when the sender is connected (for example inside on).
+                return stdexec::bulk(HPX_FORWARD(Sender, sender), stdexec::par,
+                    shape, HPX_FORWARD(F, f));
+            }
+            else
+            {
+                return detail::bulk_sender<Sender,
+                    hpx::util::counting_shape<Shape>, F>{
+                    HPX_FORWARD(Sender, sender),
+                    hpx::util::counting_shape(shape), HPX_FORWARD(F, f)};
+            }
         }
 
         // Default: non-integral shape
