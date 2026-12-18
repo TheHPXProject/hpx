@@ -58,6 +58,12 @@ namespace hpx::parcelset::detail {
 
     private:
         friend HPX_EXPORT void abandon_outstanding_calls(std::uint32_t);
+        friend HPX_EXPORT void abandon_all_outstanding_calls();
+
+        // Completes the tracked calls pred selects, see
+        // abandon_outstanding_calls()
+        template <typename Pred, typename MakeException>
+        static void abandon(Pred&& pred, MakeException&& make_exception);
 
         virtual void add_call_reference() noexcept = 0;
         virtual void release_call_reference() noexcept = 0;
@@ -80,6 +86,18 @@ namespace hpx::parcelset::detail {
     // fails when its parcel is sent.
     HPX_CXX_EXPORT HPX_EXPORT void abandon_outstanding_calls(
         std::uint32_t locality_id);
+
+    // Complete all calls waiting for a reply from any other locality with
+    // hpx::error::locality_was_disconnected, as abandon_outstanding_calls()
+    // does for one locality. For a locality that has left all others (see
+    // hpx::disconnect): no reply can reach it anymore. Calls tracked after
+    // this was called are completed the same way right away, until
+    // resume_outstanding_calls() is called.
+    HPX_CXX_EXPORT HPX_EXPORT void abandon_all_outstanding_calls();
+
+    // Ends the effect of abandon_all_outstanding_calls() on calls tracked from
+    // now on, for a runtime that is started again in the same process.
+    HPX_CXX_EXPORT HPX_EXPORT void resume_outstanding_calls() noexcept;
 
     /// \endcond
 }    // namespace hpx::parcelset::detail
