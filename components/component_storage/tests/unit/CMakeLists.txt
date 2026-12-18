@@ -1,4 +1,4 @@
-# Copyright (c) 2019-2021 The STE||AR-Group
+# Copyright (c) 2019-2026 The STE||AR-Group
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -6,8 +6,12 @@
 
 set(tests migrate_component_to_storage)
 
-set(migrate_component_to_storage_FLAGS DEPENDENCIES unordered_component
-                                       component_storage_component
+set(migrate_component_to_storage_FLAGS DEPENDENCIES component_storage_component)
+
+# With a single locality, a migrated component is called through the parcel
+# layer, which only runs if localities are expected to connect.
+set(migrate_component_to_storage_PARAMETERS ARGS
+                                            --hpx:expect-connecting-localities
 )
 
 foreach(test ${tests})
