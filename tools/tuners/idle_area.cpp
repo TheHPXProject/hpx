@@ -51,11 +51,15 @@ namespace hpx_tune {
             std::string tuner;
         };
 
-        // the scheduler whose tuner is named in its rows; all other
+        // the schedulers whose tuner is named in their rows; all other
         // schedulers' rows have the tuner "none" (see #8259)
-        char const* const tuned_scheduler = "local-priority-tuned-fifo";
+        bool is_tuned_scheduler(std::string const& name)
+        {
+            return name == "local-priority-tuned-fifo" ||
+                name == "local-workrequesting-tuned-fifo";
+        }
 
-        // The tuner the runtime gives the tuned scheduler where none is
+        // The tuner the runtime gives the tuned schedulers where none is
         // configured: hpx.scheduler_tuner's default,
         // ${HPX_SCHEDULER_TUNER:static}. This process starts no runtime, so
         // it reads the environment as the runtime's defaults do; the
@@ -67,18 +71,18 @@ namespace hpx_tune {
                                                     std::string("static");
         }
 
-        // <scheduler>[:<tuner>]: the tuned scheduler without a tuner gets
-        // the runtime's default tuner, so that its rows are named for the
-        // tuner its pools run (a row of the tuner "none" is never read for
-        // it); another scheduler can't have one, as its rows are read for
-        // "none" only
+        // <scheduler>[:<tuner>]: a tuned scheduler without a tuner gets the
+        // runtime's default tuner, so that its rows are named for the tuner
+        // its pools run (a row of the tuner "none" is never read for it);
+        // another scheduler can't have one, as its rows are read for "none"
+        // only
         configuration parse_configuration(std::string const& text)
         {
             auto const colon = text.find(':');
             configuration c = colon == std::string::npos ?
                 configuration{text, ""} :
                 configuration{text.substr(0, colon), text.substr(colon + 1)};
-            if (c.scheduler == tuned_scheduler)
+            if (is_tuned_scheduler(c.scheduler))
             {
                 if (c.tuner.empty())
                     c.tuner = default_tuner();
@@ -86,10 +90,12 @@ namespace hpx_tune {
             else if (!c.tuner.empty())
             {
                 throw std::invalid_argument(hpx::util::format(
-                    "hpx_tune: --configuration {}: only {} has a tuner; the "
+                    "hpx_tune: --configuration {}: only "
+                    "local-priority-tuned-fifo and "
+                    "local-workrequesting-tuned-fifo have a tuner; the "
                     "runtime never reads the rows of another scheduler's "
                     "tuner",
-                    text, tuned_scheduler));
+                    text));
             }
             return c;
         }
@@ -308,9 +314,10 @@ namespace hpx_tune {
             ("configuration,c", po::value<std::vector<std::string>>(),
                 "a scheduler and its tuner as <scheduler>[:<tuner>], as "
                 "--hpx:queuing and hpx.scheduler_tuner name them; only "
-                "local-priority-tuned-fifo has a tuner, by default the "
-                "runtime's (HPX_SCHEDULER_TUNER, else static); may be given "
-                "more than once (default: local-priority-fifo)")
+                "local-priority-tuned-fifo and local-workrequesting-tuned-fifo "
+                "have a tuner, by default the runtime's (HPX_SCHEDULER_TUNER, "
+                "else static); may be given more than once (default: "
+                "local-priority-fifo)")
             ("pool-size,p", po::value<std::vector<std::size_t>>(),
                 "a pool size in workers to measure the cap of the fast idle "
                 "rounds for; may be given more than once (default: the "
@@ -576,7 +583,7 @@ namespace hpx_tune {
         constexpr double plain_longest = 777.0;
         constexpr double plain_spin = 33.0;
         constexpr double plain_cap = 7.5;
-        // and for the tuned scheduler: the starting scale of the rounds and
+        // and for the tuned schedulers: the starting scale of the rounds and
         // the tuner's wake cost
         constexpr double plain_rounds_scale = 0.75;
         constexpr double plain_wake_cost = 3.3;
@@ -589,8 +596,8 @@ namespace hpx_tune {
             std::optional<double> longest;
             std::optional<double> spin;
             std::optional<double> cap;
-            // the tuned scheduler's: the starting scale of the rounds and
-            // its tuner's wake cost
+            // the tuned schedulers': the starting scale of the rounds and
+            // their tuner's wake cost
             std::optional<double> rounds_scale;
             std::optional<double> wake_cost;
         };
@@ -737,7 +744,7 @@ namespace hpx_tune {
         };
 
         // the child's lines: "pool <name> <workers> <longest> <spin> <cap>"
-        // per pool, and for the tuned scheduler "tuned <name> <workers> <same>
+        // per pool, and for a tuned scheduler "tuned <name> <workers> <same>
         // <longest> <spin>", its tuning parameters of worker 0 and whether
         // every worker has the same ("tuned <name> <workers> none" if it has
         // no idle parameters)
@@ -762,12 +769,10 @@ namespace hpx_tune {
                     hpx::resource::get_thread_pool(name)
                         .get_fast_idle_cap_time());
 
-                auto const* const tuned = dynamic_cast<
-                    policies::local_priority_tuned_scheduler<> const*>(
-                    scheduler);
+                auto const* const tuned = scheduler->find_tuning_parameters();
                 if (tuned == nullptr)
                     continue;
-                auto const& parameters = tuned->get_tuning_parameters();
+                auto const& parameters = *tuned;
                 std::size_t const longest_id =
                     parameters.find("hpx.max_idle_backoff_time");
                 std::size_t const spin_id =
@@ -804,7 +809,7 @@ namespace hpx_tune {
                     static_cast<double>(parameters.get<float>(0, scale_id));
                 auto const* const adaptive =
                     dynamic_cast<policies::adaptive_spin_tuner const*>(
-                        tuned->get_tuner());
+                        scheduler->find_tuner());
                 double const wake = adaptive == nullptr ?
                     -1.0 :
                     static_cast<double>(adaptive->wake_cost(0));
@@ -954,12 +959,13 @@ namespace hpx_tune {
             auto const& [scheduler, tuner] = key;
             std::string const row_name =
                 hpx::util::format("{}.{}", scheduler, tuner);
-            bool const tuned = scheduler == tuned_scheduler;
+            bool const tuned = is_tuned_scheduler(scheduler);
             if (!tuned && tuner != "none")
             {
                 result.lines.push_back(hpx::util::format(
-                    "{}: never taken (only {} has tuners), not checked",
-                    row_name, tuned_scheduler));
+                    "{}: never taken (only the tuned schedulers have "
+                    "tuners), not checked",
+                    row_name));
                 continue;
             }
 
