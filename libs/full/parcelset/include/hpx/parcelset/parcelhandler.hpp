@@ -219,10 +219,12 @@ namespace hpx::parcelset {
         void put_parcels(std::vector<parcel> parcels);
 
         /// \brief Factory function used in serialization to create a given
-        /// locality endpoint
+        /// locality endpoint, returns an empty locality if the given
+        /// parcelport is not active
         locality create_locality(std::string const& name) const
         {
-            return find_parcelport(name)->create_locality();
+            parcelport const* pp = find_parcelport(name);
+            return pp != nullptr ? pp->create_locality() : locality();
         }
 
         /// \brief return whether the given locality was disconnected
@@ -481,25 +483,23 @@ namespace hpx::parcelset {
             endpoints_type const& eps, std::string const& name);
 
     private:
-        int get_priority(std::string const& name) const;
-
         parcelport* find_parcelport(
             std::string const& type, error_code& = throws) const;
 
         /// \brief Attach the given parcel port to this handler
         void attach_parcelport(std::shared_ptr<parcelport> const& pp);
 
-        /// the parcelport this handler is associated with
+        /// The parcelports this handler is associated with, ordered by
+        /// priority (negative if disabled). Several may have the same one, the
+        /// first one attached comes first.
         using pports_type =
-            std::map<int, std::shared_ptr<parcelport>, std::greater<int>>;
+            std::multimap<int, std::shared_ptr<parcelport>, std::greater<int>>;
         pports_type pports_;
 
         // guards the traversal of pports_ in on_start_thread, which runs on
         // the threads of the parcelports, against the removal of parcelports
         // that failed to initialize
         mutable std::mutex pports_mtx_;
-
-        std::map<std::string, int> priority_;
 
         /// the endpoints corresponding to the parcel-ports
         endpoints_type endpoints_;

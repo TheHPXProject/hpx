@@ -337,6 +337,12 @@ namespace hpx::parallel::detail {
             }
         };
 
+// GCC 14 takes the loads of the packs for reads past the end of a range of
+// fewer elements than a block, which never reaches them (count - i >= block)
+#if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 140000
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+#endif
         // The position of the first smallest element (0 if count < 2), as
         // the scalar loop of min_element finds it. This finds the position
         // the scalar loop finds where f is a strict weak order, and also for
@@ -391,12 +397,6 @@ namespace hpx::parallel::detail {
             std::size_t largest = 0;
         };
 
-// GCC 14 takes the loads of the packs for reads past the end of a range of
-// fewer elements than a block, which never reaches them (count - i >= block)
-#if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 140000
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Warray-bounds"
-#endif
         template <typename F, typename Proj>
         [[nodiscard]] static std::optional<min_max_positions>
         smallest_and_largest(T const* first, std::size_t const count,

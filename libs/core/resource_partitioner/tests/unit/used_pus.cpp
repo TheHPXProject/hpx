@@ -11,7 +11,9 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/thread.hpp>
 
+#include <algorithm>
 #include <cstddef>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,6 +33,30 @@ int hpx_main()
         HPX_TEST(hpx::threads::bit_or(used_pu_mask, thread_mask));
     }
 
+    // the number of different cores the worker threads are bound to
+    auto const& rp = hpx::resource::get_partitioner();
+    auto const& topo = hpx::threads::get_topology();
+    std::size_t const num_workers = hpx::get_os_thread_count();
+    if (rp.get_affinity_data().affinities_disabled())
+    {
+        HPX_TEST_EQ(rp.get_num_worker_cores(),
+            (std::min) (num_workers, topo.get_number_of_cores()));
+    }
+    else
+    {
+        std::set<std::size_t> cores;
+        for (std::size_t t = 0; t < num_workers; ++t)
+        {
+            auto const mask = rp.get_pu_mask(t);
+            for (std::size_t pu = 0; pu != topo.get_number_of_pus(); ++pu)
+            {
+                if (hpx::threads::test(mask, pu))
+                    cores.insert(topo.get_core_number(pu));
+            }
+        }
+        HPX_TEST_EQ(rp.get_num_worker_cores(), cores.size());
+    }
+
     return hpx::local::finalize();
 }
 
@@ -43,5 +69,15 @@ int main(int argc, char* argv[])
 
     // now run the test
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, init_args), 0);
+
+    // with more than one processing unit per core, compact puts several worker
+    // threads on each core
+    auto const cfg = init_args.cfg;
+    for (char const* bind : {"compact", "scatter", "none"})
+    {
+        init_args.cfg = cfg;
+        init_args.cfg.push_back(std::string("hpx.bind!=") + bind);
+        HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, init_args), 0);
+    }
     return hpx::util::report_errors();
 }

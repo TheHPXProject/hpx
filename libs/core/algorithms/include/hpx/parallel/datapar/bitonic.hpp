@@ -23,7 +23,8 @@
 // datapar_merge_value_type_v in datapar/merge.hpp).
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
     defined(HPX_HAVE_DATAPAR_STD_SIMD) ||                                      \
-    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_EVE)
+    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_EVE) ||    \
+    defined(HPX_HAVE_DATAPAR_RVV)
 #define HPX_HAVE_DATAPAR_BITONIC_NETWORK 1
 #endif
 

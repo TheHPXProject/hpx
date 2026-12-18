@@ -400,6 +400,14 @@ namespace hpx {
         // unload libraries
         runtime_support_->tidy();
 
+#if defined(HPX_HAVE_NETWORKING)
+        // The ids were agreed on with the localities of this runtime, the next
+        // one in this process may have others.
+        hpx::actions::detail::action_registry::instance().reset_assigned_ids();
+        hpx::serialization::detail::id_registry::instance()
+            .reset_assigned_ids();
+#endif
+
         LRT_(debug).format("~runtime_distributed(finished)");
 
         LPROGRESS_;
@@ -1924,9 +1932,18 @@ namespace hpx {
             return hpx::invalid_id;
         }
 
-        static hpx::id_type here =
-            naming::get_id_from_locality_id(rt->get_locality_id(ec));
-        return here;
+        std::uint32_t const locality_id = rt->get_locality_id(ec);
+
+        // Creating the id allocates memory, so keep the one of the first
+        // runtime. A later runtime in the same process may be a different
+        // locality.
+        static hpx::id_type const here =
+            naming::get_id_from_locality_id(locality_id);
+        if (naming::get_locality_id_from_id(here) == locality_id)
+        {
+            return here;
+        }
+        return naming::get_id_from_locality_id(locality_id);
     }
 
     hpx::id_type find_root_locality(error_code& ec)

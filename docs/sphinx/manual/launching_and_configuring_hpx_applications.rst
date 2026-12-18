@@ -1226,8 +1226,13 @@ should set that locale only after |hpx| has started.
      * The value of each of these properties defines the number of bytes a
        core copies in a nanosecond, from ``1`` up to ``4096``, if the data
        is in the cache of that level. The run time of a loop takes the rate
-       of the last level (the cache above the first processing unit, if more
-       than one core shares it) if the whole loop's data fits that cache.
+       of the last level (the cache above the first processing unit, if at
+       least half of the cores the worker threads run on share it) if the
+       whole loop's data fits that cache. Where each few cores have a last
+       level of their own, as on many AMD processors, most of the data of a
+       larger pool is in the caches of other cores, as slow to reach as
+       memory: there, only loops whose whole data fits the largest cache a
+       core has to itself take the rate of the last level.
        The rates of the levels a core has to itself (``_l1`` and ``_l2`` on
        most machines) are accepted but not used: a loop's data is in them
        only if the same cores touched it last, which a loop doesn't know, and
@@ -1236,8 +1241,8 @@ should set that locale only after |hpx| has started.
        ``copy_bytes_per_ns``.
    * * ``hpx.task_size_chunk_size.copy_bytes_per_ns_memory``
      * The value of this property defines the number of bytes a core copies in
-       a nanosecond, from ``1`` up to ``4096``, if the whole loop's data
-       doesn't fit the last cache. Empty by default: such data is copied at
+       a nanosecond, from ``1`` up to ``4096``, for loops that don't take the
+       rate of the last level. Empty by default: such data is copied at
        ``copy_bytes_per_ns``. Without this entry and the one of the last
        level, ``copy_bytes_per_ns`` is the rate for all data.
    * * ``hpx.task_size_chunk_size.in_place_bytes_per_ns_l1``,
@@ -1248,8 +1253,8 @@ should set that locale only after |hpx| has started.
        core changes in place in a nanosecond, from ``1`` up to ``4096``, each
        byte read and written back (counted as for a copy, so that the rates
        compare), if the data is in the cache of that level or, for
-       ``_memory``, doesn't fit the last cache. The run time of a loop that
-       writes the elements it reads (``replace``, ``reverse``,
+       ``_memory``, in memory. The run time of a loop that writes the
+       elements it reads (``replace``, ``reverse``,
        ``swap_ranges``, ``transform`` into its input) takes this rate instead
        of the copy rate: such a loop skips the read for ownership of a
        separate output and runs faster than a copy where the data is in a
@@ -1377,8 +1382,14 @@ should set that locale only after |hpx| has started.
        one of 8 to 32 us on four and longer ones on 16. The table replaces
        the number of cores computed from the costs above; it is looked up
        like them, for the executor's composition, else its number of worker
-       threads, else for all numbers. A value that is not such a table is
-       ignored. Not set by default.
+       threads, else for all numbers. The table describes ordinary loops.
+       ``inclusive_scan`` and ``exclusive_scan`` pay 700 ns more for each
+       core, so they get fewer cores, with a table as well as without one: if
+       the executor has a cost of a core (``core_cost_ns``), their work is
+       multiplied by that cost over the cost plus 700 ns before it is looked
+       up (a table that gives longer loops fewer cores can give them more
+       cores). A value that is not such a table is ignored. Not set by
+       default.
 
 The ``hpx.components`` configuration section
 ............................................
@@ -1815,6 +1826,28 @@ equivalent CMake variable is ``HPX_WITH_PARCELPORT_MPI`` and has to be set to
      * This property defines whether the MPI parcelport receives into device
        memory directly (if ``hpx.parcel.mpi.device_memory`` allows it),
        whatever memory the sender sent the data from. The default is ``1``.
+
+The following settings relate to the OpenSHMEM parcelport. These settings take
+effect only if the compile time constant ``HPX_HAVE_PARCELPORT_OPENSHMEM`` is set
+(the equivalent CMake variable is ``HPX_WITH_PARCELPORT_OPENSHMEM`` and has to be
+set to ``ON``). See :ref:`openshmem_pp_settings` for their description.
+
+.. code-block:: ini
+
+   [hpx.parcel.openshmem]
+   enable = $[hpx.parcel.enable]
+   mtu = ${HPX_HAVE_PARCELPORT_OPENSHMEM_MTU:<hpx_with_parcelport_openshmem_mtu>}
+   slots = ${HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS:<hpx_with_parcelport_openshmem_slots>}
+   symmetric_memory_size = 268435456
+   stop_timeout = 30
+   checksum = 1
+   uniform_check = 1
+   scan_window = 8
+   worker_progress = 1
+   sendimm = 1
+   remote_delivery = 0
+   progress_interval = 16
+   io_pool_size = 2
 
 The ``hpx.agas`` configuration section
 ......................................

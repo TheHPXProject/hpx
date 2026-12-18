@@ -639,7 +639,8 @@ To build |hpx| with |apex|_, add :option:`HPX_WITH_APEX`\ ``=ON`` to your
 
 * set ``HPX_WITH_FETCH_APEX=ON`` to let CMake download |apex| and build it
   together with |hpx|. ``HPX_WITH_APEX_TAG`` selects the version (default
-  ``hpx_v1.11.0``) and ``HPX_WITH_APEX_REPOSITORY`` the repository, or
+  ``hpx_v2.1.0``) and ``HPX_WITH_APEX_REPOSITORY`` the repository (default
+  ``https://github.com/TheHPXProject/apex.git``), or
 * set ``Apex_ROOT`` to an existing |apex| installation.
 
 Optionally, add ``Tau_ROOT=$PATH_TO_TAU`` as well. With |apex| enabled,

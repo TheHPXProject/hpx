@@ -19,6 +19,7 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
+#include <hpx/parallel/datapar/predicates.hpp>
 #include <hpx/parallel/util/invoke_projected.hpp>
 
 #include <cstddef>
@@ -155,6 +156,116 @@ namespace hpx::parallel::detail {
     inline constexpr bool datapar_minus_v =
         hpx::traits::binary_operation_of_v<Op, T> ==
         hpx::traits::binary_operation::minus;
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Whether a kernel run with ExPolicy may give a function packs of T, what
+    // an algorithm needs to know of it can be asked separately (see
+    // hpx::traits::binary_operation_of, hpx::traits::unary_operation_of and
+    // hpx::traits::comparison_of): the vectorpack policies say so for all
+    // functions they are used with, for the other policies the function has to
+    // (see hpx::traits::is_simd_safe).
+    template <typename ExPolicy, typename F, typename T>
+    inline constexpr bool datapar_may_call_with_packs_v =
+        hpx::is_vectorpack_execution_policy_v<std::decay_t<ExPolicy>> ||
+        hpx::traits::is_simd_safe_v<F, T>;
+
+    // The function that applies a known operation to values and to packs; void
+    // for the operations the kernels have none for.
+    template <hpx::traits::binary_operation Operation>
+    struct datapar_operation
+    {
+        using type = void;
+    };
+
+#define HPX_DATAPAR_OPERATION(operation, function)                             \
+    template <>                                                                \
+    struct datapar_operation<hpx::traits::binary_operation::operation>         \
+    {                                                                          \
+        using type = function;                                                 \
+    } /**/
+
+    HPX_DATAPAR_OPERATION(plus, hpx::parallel::detail::plus);
+    HPX_DATAPAR_OPERATION(minus, hpx::parallel::detail::minus);
+    HPX_DATAPAR_OPERATION(multiplies, hpx::parallel::detail::multiplies);
+    HPX_DATAPAR_OPERATION(bit_and, std::bit_and<>);
+    HPX_DATAPAR_OPERATION(bit_or, std::bit_or<>);
+    HPX_DATAPAR_OPERATION(bit_xor, std::bit_xor<>);
+    HPX_DATAPAR_OPERATION(minimum, datapar_minimum);
+    HPX_DATAPAR_OPERATION(maximum, datapar_maximum);
+
+#undef HPX_DATAPAR_OPERATION
+
+    // The same for the operations on one value.
+    template <hpx::traits::unary_operation Operation>
+    struct datapar_unary_operation
+    {
+        using type = void;
+    };
+
+    template <>
+    struct datapar_unary_operation<hpx::traits::unary_operation::negate>
+    {
+        using type = std::negate<>;
+    };
+
+    template <>
+    struct datapar_unary_operation<hpx::traits::unary_operation::bit_not>
+    {
+        using type = datapar_complement;
+    };
+
+    template <>
+    struct datapar_unary_operation<hpx::traits::unary_operation::square>
+    {
+        using type = hpx::parallel::detail::square;
+    };
+
+    // The function a kernel calls with packs of T in place of F: the one that
+    // applies the operation where it is known (std::plus<int> takes no packs),
+    // an identity for a known identity, otherwise the function inside all
+    // wrappers (an annotated function would set its name for each pack).
+    template <typename T, typename F>
+    HPX_HOST_DEVICE constexpr auto datapar_pack_function(F const& f)
+    {
+        using operation = typename datapar_operation<
+            hpx::traits::binary_operation_of_v<F, T>>::type;
+        using unary_operation = typename datapar_unary_operation<
+            hpx::traits::unary_operation_of_v<F, T>>::type;
+        if constexpr (!std::is_void_v<operation>)
+            return operation{};
+        else if constexpr (!std::is_void_v<unary_operation>)
+            return unary_operation{};
+        else if constexpr (hpx::traits::is_identity_projection_v<F>)
+            return hpx::identity{};
+        else if constexpr (hpx::traits::has_underlying_function<F>)
+            return datapar_pack_function<T>(
+                hpx::traits::get_underlying_function(f));
+        else
+            return f;
+    }
+
+    template <typename F, typename T>
+    using datapar_pack_function_t =
+        decltype(datapar_pack_function<T>(std::declval<F const&>()));
+
+    // Whether the backend applies the operation of F to packs of T with vector
+    // instructions (see traits::vector_pack_has_fast_operation).
+    template <typename F, typename T>
+    constexpr bool datapar_has_fast_operation() noexcept
+    {
+        using pack = traits::vector_pack_type_t<T, 0>;
+        if constexpr (hpx::traits::unary_operation_of_v<F, T> ==
+            hpx::traits::unary_operation::square)
+        {
+            return traits::vector_pack_has_fast_operation_v<pack,
+                hpx::traits::binary_operation::multiplies>;
+        }
+        else
+        {
+            return traits::vector_pack_has_fast_operation_v<pack,
+                hpx::traits::binary_operation_of_v<F, T>>;
+        }
+    }
 
     ///////////////////////////////////////////////////////////////////////////
     // Projections known to leave the values unchanged (see

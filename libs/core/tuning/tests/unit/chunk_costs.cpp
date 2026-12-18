@@ -405,7 +405,9 @@ namespace {
             HPX_TEST(t.cores == t.pool_size || t.cores == 1 || t.cores == 2);
             HPX_TEST(t.indices == t.cores || t.indices == 2 * t.cores);
             HPX_TEST_EQ(t.time_us.count, std::size_t(3));
-            HPX_TEST(t.time_us.median > 0.0);
+            // a short region on one core can end within one tick of the
+            // clock (0.1 us on Windows), measured as 0
+            HPX_TEST(t.time_us.median >= 0.0);
         }
         HPX_TEST_EQ(tuning::fit_chunk_costs(times).size(),
             tuning::chunk_executors().size() * widths);
@@ -533,7 +535,9 @@ namespace {
             HPX_TEST(t.pool_size > 0);
             HPX_TEST(t.length == 2 || t.length == 4);
             HPX_TEST_EQ(t.time_us.count, std::size_t(3));
-            HPX_TEST(t.time_us.median > 0.0);
+            // a short chain on one core can end within one tick of the
+            // clock (0.1 us on Windows), measured as 0
+            HPX_TEST(t.time_us.median >= 0.0);
         }
         HPX_TEST_EQ(
             tuning::fit_continuation_costs(times).size(), times.size() / 2);

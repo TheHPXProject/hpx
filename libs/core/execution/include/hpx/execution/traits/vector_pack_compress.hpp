@@ -17,10 +17,10 @@
 // vector_pack_compress_store_unsafe may write up to as many elements as the
 // pack has lanes, the ones after the returned pointer with unspecified
 // values (dest has to point to room for all lanes), which can be faster.
-// EVE (HPX_HAVE_DATAPAR_EVE) and SVE (HPX_HAVE_DATAPAR_SVE, with compress()
-// of the SVE library, or compact() of older versions for elements of 4 and 8
-// bytes) compress with their pack operations; the other backends store the
-// lanes one at a time.
+// EVE (HPX_HAVE_DATAPAR_EVE), RVV (HPX_HAVE_DATAPAR_RVV) and SVE
+// (HPX_HAVE_DATAPAR_SVE, with compress() of the SVE library, or compact() of
+// older versions for elements of 4 and 8 bytes) compress with their pack
+// operations; the other backends store the lanes one at a time.
 
 #pragma once
 

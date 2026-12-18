@@ -47,8 +47,12 @@ namespace hpx::util::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // HPX_INVOKE calls a member pointer through a temporary of one of these
+    // two classes. A reference they return is one to the object they are
+    // called with or what its member function returned, never one to the
+    // temporary (HPX_NO_DANGLING).
     template <typename T, typename C>
-    struct invoke_mem_obj
+    struct HPX_NO_DANGLING invoke_mem_obj
     {
         T C::* pm;
 
@@ -79,7 +83,7 @@ namespace hpx::util::detail {
     };
 
     template <typename T, typename C>
-    struct invoke_mem_fun
+    struct HPX_NO_DANGLING invoke_mem_fun
     {
         T C::* pm;
 

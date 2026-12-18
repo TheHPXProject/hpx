@@ -21,8 +21,8 @@ namespace hpx::traits {
     /// Tells HPX that the function objects of the type \a F wrap another
     /// function object and call it with their arguments unchanged, as the
     /// wrappers other libraries put around the functions users give them do.
-    /// What HPX knows about the wrapped function (its task size, the
-    /// operation it performs, see is_typed_builtin_operation and
+    /// What HPX knows about the wrapped function (its task size and stack
+    /// size, the operation it performs, see is_typed_builtin_operation and
     /// comparator_order) then holds for the wrapper too.
     ///
     /// A wrapper type declares this with the members
@@ -94,5 +94,58 @@ namespace hpx::traits {
         F const& f) noexcept
     {
         return wrapped_function_traits<F>::unwrap(f);
+    }
+
+    /// The function object that does the work of a call of \a F, one wrapper
+    /// further in. The traits that say what a function does (which operation
+    /// or comparison it performs, whether it is an identity, see
+    /// binary_operation_of, comparator_order and is_identity_projection) look
+    /// through every wrapper this way.
+    ///
+    /// All wrappers that declare the function they wrap have one (see
+    /// wrapped_function_traits). The wrappers of HPX that give a function a
+    /// task size or a name (nano_task, timed_task, annotated_function, ...)
+    /// specialize it instead of wrapped_function_traits: they do what the
+    /// function they wrap does, but its size or its name is for them to say.
+    /// The traits that give those (get_task_size, get_task_time,
+    /// get_function_annotation, ...) look through wrapping_function only, so
+    /// that what is given to a wrapper wins over what the function inside has.
+    ///
+    /// A specialization has the members
+    ///
+    ///     using type = <the type of the function object>;
+    ///     static type const& unwrap(F const& f) noexcept;
+    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
+    struct underlying_function
+    {
+    };
+
+    template <typename F>
+        requires(wrapping_function<F>)
+    struct underlying_function<F> : wrapped_function_traits<F>
+    {
+    };
+
+    /// Whether \a F is a wrapper that does what another function object does
+    /// (see underlying_function). A qualified type is not, as for
+    /// wrapping_function.
+    HPX_CXX_CORE_EXPORT template <typename F>
+    concept has_underlying_function =
+        requires { typename underlying_function<F>::type; };
+
+    /// The type of the function object one wrapper further in than \a F,
+    /// without qualifiers (see wrapped_function_t).
+    HPX_CXX_CORE_EXPORT template <typename F>
+        requires(has_underlying_function<F>)
+    using underlying_function_t =
+        std::remove_cvref_t<typename underlying_function<F>::type>;
+
+    /// The function object one wrapper further in than \a f.
+    HPX_CXX_CORE_EXPORT template <typename F>
+        requires(has_underlying_function<F>)
+    [[nodiscard]] constexpr underlying_function_t<F> const&
+    get_underlying_function(F const& f) noexcept
+    {
+        return underlying_function<F>::unwrap(f);
     }
 }    // namespace hpx::traits

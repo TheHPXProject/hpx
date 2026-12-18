@@ -1494,10 +1494,11 @@ namespace hpx::parallel {
                 // an unknown or large size, so it isn't counted then (for a
                 // forward iterator that would walk the whole range before
                 // the search starts)
-                auto const compare_size =
+                hpx::threads::task_size const compare_size =
                     task_size_of_iteration<task_size_argument_t<FwdIter, Proj1>,
                         task_size_argument_t<FwdIter2, Proj2>>(
-                        op, first, s_first);
+                        op, first, s_first)
+                        .size;
                 auto const size =
                     compare_size == hpx::threads::task_size::unknown ||
                         compare_size == hpx::threads::task_size::large ?
