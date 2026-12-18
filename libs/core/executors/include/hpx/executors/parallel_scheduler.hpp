@@ -295,7 +295,8 @@ namespace hpx::execution::experimental {
 
             proxy_t& active_proxy() noexcept
             {
-                return *std::launder(reinterpret_cast<proxy_t*>(proxy_buf_));
+                void* const storage = proxy_buf_;
+                return *std::launder(static_cast<proxy_t*>(storage));
             }
 
             // ---- Child receiver -----------------------------------------

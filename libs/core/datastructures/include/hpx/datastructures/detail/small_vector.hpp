@@ -153,9 +153,10 @@ namespace hpx::detail {
 
         auto data() noexcept -> T*
         {
-            auto ptr_to_data =
+            // the data is aligned, see offset_to_data
+            void* ptr_to_data =
                 reinterpret_cast<std::byte*>(this) + offset_to_data;
-            return std::launder(reinterpret_cast<T*>(ptr_to_data));
+            return std::launder(static_cast<T*>(ptr_to_data));
         }
 
         static auto alloc(std::size_t capacity) -> storage<T>*
@@ -299,8 +300,9 @@ namespace hpx::detail {
 
         [[nodiscard]] auto direct_data() noexcept -> T*
         {
-            return std::launder(
-                reinterpret_cast<T*>(m_data.data() + std::alignment_of_v<T>));
+            // m_data is aligned for T
+            void* ptr_to_data = m_data.data() + std::alignment_of_v<T>;
+            return std::launder(static_cast<T*>(ptr_to_data));
         }
 
         static void uninitialized_move_and_destroy(
