@@ -92,6 +92,18 @@ struct scalar_square
     }
 };
 
+// double to float, for elements and for packs (of the lanes of the packs of
+// double): only declared, for the checks of the types
+struct to_float
+{
+    float operator()(double v) const;
+
+    template <typename Pack>
+        requires(ptraits::is_vector_pack_v<Pack>)
+    auto operator()(Pack const& v) const -> ptraits::vector_pack_type_t<float,
+        ptraits::vector_pack_size_v<Pack>>;
+};
+
 using marked_square = decltype(hpx::simd_safe(user_square{}));
 using marked_add = decltype(hpx::simd_safe(user_add{}));
 
@@ -134,6 +146,11 @@ static_assert(applies<seq_policy, std::bit_not<>, unsigned> == takes_kernel);
 static_assert(applies<seq_policy, hpx::identity, int> == takes_kernel);
 static_assert(applies_binary<seq_policy, std::plus<>, int> == takes_kernel);
 static_assert(applies_binary<par_policy, std::multiplies<double>, double> ==
+    takes_kernel);
+
+// another output type, with the lanes of the input's packs
+static_assert(
+    applies<seq_policy, decltype(hpx::simd_safe(to_float{})), double, float> ==
     takes_kernel);
 
 // not marked, or not for packs
@@ -333,6 +350,18 @@ void test_elements_per_call()
     HPX_TEST_EQ(elements_per_size(hpx::simd_safe(user_square{}), nano), lanes);
     HPX_TEST_EQ(
         elements_per_size(hpx::nano_task(hpx::simd_safe(user_square{})), nano),
+        lanes);
+
+    // the lanes of the packs of the input, also where those of the output
+    // differ (the packs of float have twice as many)
+    using zip_to_float = hpx::util::zip_iterator<double const*, float*>;
+    using to_float_iteration = detail::transform_iteration<par_policy,
+        decltype(hpx::simd_safe(to_float{})), hpx::identity>;
+    HPX_TEST_EQ((hpx::parallel::util::detail::elements_per_call<par_policy,
+                    zip_to_float, to_float_iteration>::
+                        call(to_float_iteration{hpx::simd_safe(to_float{}),
+                                 hpx::identity{}},
+                            nano)),
         lanes);
 
     using zip = hpx::util::zip_iterator<double const*, double const*, double*>;

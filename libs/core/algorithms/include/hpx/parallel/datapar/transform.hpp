@@ -266,12 +266,17 @@ namespace hpx::parallel::util {
 }    // namespace hpx::parallel::util
 
 // A call of the function in a part that runs the kernel handles a pack of
-// elements, as with the vectorpack policies (see policy_elements_per_call).
-template <typename ExPolicy, typename Iter, typename Iteration>
+// the elements of the first input range, as with the vectorpack policies
+// (see policy_elements_per_call). (Not the zip of the ranges: it can't be
+// loaded in packs where the input and the output have different numbers of
+// lanes, double and float for instance, which the kernel allows.)
+template <typename ExPolicy, typename Iter, typename... Iters,
+    typename Iteration>
     requires(
         hpx::parallel::detail::datapar_transform_iteration_applies_v<ExPolicy,
-            Iter, Iteration>)
-struct hpx::parallel::util::detail::elements_per_call<ExPolicy, Iter, Iteration>
+            hpx::util::zip_iterator<Iter, Iters...>, Iteration>)
+struct hpx::parallel::util::detail::elements_per_call<ExPolicy,
+    hpx::util::zip_iterator<Iter, Iters...>, Iteration>
 {
     [[nodiscard]] static constexpr std::size_t call(
         Iteration const&, hpx::threads::task_size const size) noexcept
