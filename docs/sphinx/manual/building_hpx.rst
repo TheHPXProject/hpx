@@ -229,14 +229,27 @@ used CMake options.
    with ``EMULATE``, see below).
    Possible values are ``STD_SIMD`` (the C++26 ``std::simd`` of ``<simd>``, so far only in
    libstdc++ 16 and later, on x86), ``STD_EXPERIMENTAL_SIMD`` (``<experimental/simd>`` from
-   libstdc++), ``EVE``, ``SVE``, ``RVV``, ``EMULATE`` and ``NONE`` (no data-parallel support). The default
-   is ``STD_SIMD`` if :option:`HPX_WITH_CXX_STANDARD` is 26 or later and the standard library has
-   ``<simd>``. Otherwise it is ``EVE`` if neither a backend nor ``HPX_WITH_DATAPAR=OFF`` was given,
-   EVE is found (``Eve_ROOT`` as a CMake or environment variable, or the prefix paths) or fetched
-   (``HPX_WITH_FETCH_EVE=ON``), and EVE supports the target: it knows the instruction set the
-   compiler targets and, unless cross-compiling, the configuring machine has it. Where EVE isn't
-   found or doesn't support the target, the default is ``NONE``, and the configuration says why;
-   it doesn't when ``HPX_WITH_DATAPAR_BACKEND`` is set (``NONE`` included).
+   libstdc++), ``EVE``, ``SVE``, ``RVV``, ``EMULATE`` and ``NONE`` (no data-parallel support).
+
+   The default is the first of these that is supported:
+
+   #. ``STD_SIMD``, if :option:`HPX_WITH_CXX_STANDARD` is 26 or later and the standard library has
+      ``<simd>``.
+   #. ``RVV``, on RISC-V only, if the library is found or fetched (``HPX_WITH_FETCH_RVV=ON``) and the
+      vector length is known: given, for instance with ``HPX_WITH_DATAPAR_ARCH=RVV256``, or, unless
+      cross-compiling, detected on the configuring machine. Otherwise the configuration prints a
+      warning. The length has to be the one of the hardware |hpx| will run on.
+   #. ``STD_EXPERIMENTAL_SIMD``, if the standard library has a complete ``<experimental/simd>`` whose
+      native packs have more than one lane (with libstdc++ they have a single one on RISC-V). With
+      Clang, only some versions of libstdc++ support AVX-512, which the configuration checks.
+   #. ``EVE``, if it is found (``Eve_ROOT`` as a CMake or environment variable, or the prefix paths)
+      or fetched (``HPX_WITH_FETCH_EVE=ON``), and supports the target: it knows the instruction set
+      the compiler targets and, unless cross-compiling, the configuring machine has it.
+   #. ``NONE``. The configuration says why; it doesn't when ``HPX_WITH_DATAPAR_BACKEND`` is set
+      (``NONE`` included).
+
+   ``HPX_WITH_DATAPAR=OFF`` turns the data-parallel support off whatever the default is. To use
+   ``EVE`` where ``std::experimental::simd`` is supported, set ``HPX_WITH_DATAPAR_BACKEND=EVE``.
 
    ``RVV`` uses the library `rvv <https://github.com/TheHPXProject/rvv>`_, an implementation of
    ``std::experimental::simd`` for the RISC-V vector extension (RVV 1.0). It is fetched with
@@ -258,7 +271,9 @@ used CMake options.
    of the native vector packs (``simd`` and ``par_simd``) of the data-parallel backends ``EVE``,
    ``STD_EXPERIMENTAL_SIMD``, ``SVE`` and ``RVV``. It isn't offered with ``EMULATE``, whose native packs
    are always 32 bytes wide, nor without a backend (``NONE``); a value given there is ignored.
-   Empty (the default) leaves the compiler's default. The values depend on the target:
+   Empty (the default) leaves the compiler's default. With ``RVV`` the default is the vector length
+   of the configuring machine, unless cross-compiling or building a binary package. The values
+   depend on the target:
 
    * x86 (64 and 32 bit): ``SSE2``, ``SSE4.2``, ``AVX``, ``AVX2``, ``AVX512`` and ``AUTO``. On
      32-bit x86, GCC and Clang also get ``-mfpmath=sse``, so that the scalar floating-point math

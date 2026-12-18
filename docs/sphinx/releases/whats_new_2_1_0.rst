@@ -130,16 +130,18 @@ Breaking changes
   (``HPX_WITH_DATAPAR_BACKEND=RVV``, ``HPX_HAVE_DATAPAR_RVV``) using the
   library `rvv <https://github.com/TheHPXProject/rvv>`_, which can be fetched
   with ``HPX_WITH_FETCH_RVV=ON``. The vector length is fixed at compile time,
-  for instance with ``HPX_WITH_DATAPAR_ARCH=RVV512``. It isn't chosen by
-  default.
-- Without C++26 ``std::simd``, ``EVE`` is the default backend of the
-  data-parallel algorithms where EVE is found (``Eve_ROOT`` as a CMake or
-  environment variable, or the prefix paths) or fetched
-  (``HPX_WITH_FETCH_EVE=ON``) and supports the target; such builds had no
-  data-parallel support before unless a backend was chosen. Where EVE isn't
-  found, the configuration says so and the backend stays ``NONE``. Set
-  ``HPX_WITH_DATAPAR_BACKEND=NONE`` to keep the earlier behavior without the
-  message.
+  for instance with ``HPX_WITH_DATAPAR_ARCH=RVV512``; unless cross-compiling,
+  it is detected if it isn't given. It is the default backend on RISC-V where
+  the library is found or fetched and the vector length is known.
+- Without C++26 ``std::simd``, ``STD_EXPERIMENTAL_SIMD`` is the default backend
+  of the data-parallel algorithms where the standard library supports
+  ``<experimental/simd>`` (libstdc++, except on RISC-V). Otherwise it is
+  ``EVE``, where EVE is found (``Eve_ROOT`` as a CMake or environment variable,
+  or the prefix paths) or fetched (``HPX_WITH_FETCH_EVE=ON``) and supports the
+  target. Such builds had no data-parallel support before unless a backend was
+  chosen. Where none of them is available, the configuration says so and the
+  backend stays ``NONE``. Set ``HPX_WITH_DATAPAR_BACKEND=NONE`` to keep the
+  earlier behavior without the message.
 - ``hpx::supervision::check_admission()`` now rejects an epoch older than the
   target's current one (see "Supervision Module" below). In particular,
   ``check_admission(target)`` with the default epoch ``0`` now returns
