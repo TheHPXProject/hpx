@@ -891,11 +891,86 @@ namespace hpx::util {
                 }
             }
         }
+
+        // Returns the position of the closing delimiter matching the opening
+        // one at 'begin', or npos if there is none. Nested expansions and
+        // escaped delimiters are skipped.
+        std::string::size_type find_expansion_end(
+            std::string const& value, std::string::size_type begin)
+        {
+            std::string closers(1, value[begin + 1] == '[' ? ']' : '}');
+            for (std::string::size_type i = begin + 2; i != value.size(); ++i)
+            {
+                if (value[i] == '\\' && i + 1 != value.size() &&
+                    (value[i + 1] == ']' || value[i + 1] == '}'))
+                {
+                    ++i;
+                    continue;
+                }
+                if (is_escape(value, i))
+                {
+                    i += 2;
+                    continue;
+                }
+                if (value[i] == '$' && i + 1 != value.size())
+                {
+                    if (value[i + 1] == '[')
+                    {
+                        closers += ']';
+                        ++i;
+                        continue;
+                    }
+                    if (value[i + 1] == '{')
+                    {
+                        closers += '}';
+                        ++i;
+                        continue;
+                    }
+                }
+                if (value[i] == closers.back())
+                {
+                    closers.pop_back();
+                    if (closers.empty())
+                        return i;
+                }
+            }
+            return std::string::npos;
+        }
+
+        // References that form a cycle (a = $[b], b = $[a]) and deeply
+        // nested references recurse until the stack overflows. Each nested
+        // expansion counts towards a limit and throws once it is reached.
+        constexpr std::size_t max_expansion_depth = 64;
+
+        struct expansion_depth_guard
+        {
+            static thread_local std::size_t depth;
+
+            expansion_depth_guard()
+            {
+                if (depth >= max_expansion_depth)
+                {
+                    HPX_THROW_EXCEPTION_MODE(hpx::error::bad_parameter,
+                        hpx::throwmode::lightweight, "section::expand",
+                        "Cyclic reference or too deeply nested ini expansion");
+                }
+                ++depth;
+            }
+
+            ~expansion_depth_guard()
+            {
+                --depth;
+            }
+        };
+
+        thread_local std::size_t expansion_depth_guard::depth = 0;
     }    // namespace
 
     void section::expand(std::unique_lock<mutex_type>& l, std::string& value,
         std::string::size_type begin) const
     {
+        expansion_depth_guard const guard;
+
         std::string::size_type p = value.find_first_of('$', begin + 1);
         while (p != std::string::npos && value.size() - 1 != p)
         {
@@ -919,14 +994,17 @@ namespace hpx::util {
         std::unique_lock<mutex_type>& l, std::string& value,
         std::string::size_type begin) const
     {
-        // expand all keys embedded inside this key
-        expand(l, value, begin);
-
-        // now expand the key itself
-        std::string::size_type const end = find_next("]", value, begin + 1);
+        std::string::size_type const end = find_expansion_end(value, begin);
         if (end != std::string::npos)
         {
             std::string to_expand = value.substr(begin + 2, end - begin - 2);
+
+            // expand all keys embedded inside this key, without scanning
+            // adjacent expressions
+            expand(l, to_expand, static_cast<std::string::size_type>(-1));
+
+            (void) find_next("]", to_expand);
+
             std::string::size_type const colon = find_next(":", to_expand);
 
             // the entry's value is fully expanded; escaped again, so that
@@ -946,14 +1024,17 @@ namespace hpx::util {
     void section::expand_brace(std::unique_lock<mutex_type>& l,
         std::string& value, std::string::size_type begin) const
     {
-        // expand all keys embedded inside this key
-        expand(l, value, begin);
-
-        // now expand the key itself
-        std::string::size_type const end = find_next("}", value, begin + 1);
+        std::string::size_type const end = find_expansion_end(value, begin);
         if (end != std::string::npos)
         {
             std::string to_expand = value.substr(begin + 2, end - begin - 2);
+
+            // expand all keys embedded inside this key, without scanning
+            // adjacent expressions
+            expand(l, to_expand, static_cast<std::string::size_type>(-1));
+
+            (void) find_next("}", to_expand);
+
             std::string::size_type const colon = find_next(":", to_expand);
             if (colon == std::string::npos)
             {
@@ -993,6 +1074,8 @@ namespace hpx::util {
         std::string& value, std::string::size_type begin,
         std::string const& expand_this) const
     {
+        expansion_depth_guard const guard;
+
         std::string::size_type p = value.find_first_of('$', begin + 1);
         while (p != std::string::npos && value.size() - 1 != p)
         {
@@ -1015,14 +1098,18 @@ namespace hpx::util {
         std::unique_lock<mutex_type>& l, std::string& value,
         std::string::size_type begin, std::string const& expand_this) const
     {
-        // expand all keys embedded inside this key
-        expand_only(l, value, begin, expand_this);
-
-        // now expand the key itself
-        std::string::size_type const end = find_next("]", value, begin + 1);
+        std::string::size_type const end = find_expansion_end(value, begin);
         if (end != std::string::npos)
         {
             std::string to_expand = value.substr(begin + 2, end - begin - 2);
+
+            // expand all keys embedded inside this key, without scanning
+            // adjacent expressions
+            expand_only(l, to_expand, static_cast<std::string::size_type>(-1),
+                expand_this);
+
+            (void) find_next("]", to_expand);
+
             std::string::size_type const colon = find_next(":", to_expand);
             if (colon == std::string::npos ?
                     to_expand == expand_this :
@@ -1046,14 +1133,18 @@ namespace hpx::util {
         std::string& value, std::string::size_type begin,
         std::string const& expand_this) const
     {
-        // expand all keys embedded inside this key
-        expand_only(l, value, begin, expand_this);
-
-        // now expand the key itself
-        std::string::size_type const end = find_next("}", value, begin + 1);
+        std::string::size_type const end = find_expansion_end(value, begin);
         if (end != std::string::npos)
         {
             std::string to_expand = value.substr(begin + 2, end - begin - 2);
+
+            // expand all keys embedded inside this key, without scanning
+            // adjacent expressions
+            expand_only(l, to_expand, static_cast<std::string::size_type>(-1),
+                expand_this);
+
+            (void) find_next("}", to_expand);
+
             std::string::size_type const colon = find_next(":", to_expand);
             if (colon == std::string::npos)
             {
