@@ -753,10 +753,10 @@ namespace hpx { namespace experimental {
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <iterator>
 #include <ranges>
 #include <type_traits>
