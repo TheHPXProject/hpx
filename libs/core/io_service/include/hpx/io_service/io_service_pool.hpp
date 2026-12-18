@@ -10,7 +10,6 @@
 #pragma once
 
 #include <hpx/config.hpp>
-#include <hpx/io_service/io_service_pool_fwd.hpp>
 #include <hpx/modules/threading_base.hpp>
 
 #include <cstddef>
@@ -26,6 +25,8 @@ namespace hpx::util {
 
     namespace detail {
 
+        struct io_service_pool_test_access;
+
         struct HPX_CORE_EXPORT io_service_pool_base
         {
             virtual ~io_service_pool_base() = default;
@@ -38,6 +39,8 @@ namespace hpx::util {
             virtual void join() = 0;
             virtual void clear() = 0;
             virtual void wait() = 0;
+            virtual bool is_waiting() const noexcept = 0;
+            virtual bool is_waiting_for_active_workers() const noexcept = 0;
             virtual bool stopped() = 0;
             virtual ::asio::io_context& get_io_service(int index = -1) = 0;
             virtual std::thread& get_os_thread_handle(
@@ -57,10 +60,17 @@ namespace hpx::util {
         threads::policies::callback_notifier const&
         default_io_service_pool_notifier() noexcept;
 
-    // (exported by its declaration in io_service_pool_fwd.hpp, which comes
-    // first)
     /// A pool of io_service objects.
-    HPX_CXX_CORE_EXPORT class io_service_pool
+    ///
+    /// \note Calls to \a run, \a join, and \a clear must be externally
+    ///       serialized. Do not call them from this pool's worker-start or
+    ///       worker-stop callback. In particular, a worker-start callback must
+    ///       not call \a join, including after \a stop, because \a join waits
+    ///       for that worker to exit. Caller-owned workers must have exited
+    ///       before restarting the pool. \a stop may be called from another
+    ///       thread to stop it, except while a blocking \a run or \a join holds
+    ///       the pool mutex.
+    HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT io_service_pool
     {
     public:
         /// \brief Construct the io_service pool.
@@ -131,6 +141,10 @@ namespace hpx::util {
         void clear() const;
 
         /// \brief Wait for all work to be done
+        ///
+        /// \note If workers are caller-owned, all workers must have passed
+        ///       their startup barriers and be ready to run before this
+        ///       function is called.
         void wait() const;
 
         bool stopped() const;
@@ -154,6 +168,8 @@ namespace hpx::util {
         void init(std::size_t pool_size) const;
 
     private:
+        friend struct detail::io_service_pool_test_access;
+
         detail::io_service_pool_base* pool_;
     };
 }    // namespace hpx::util
