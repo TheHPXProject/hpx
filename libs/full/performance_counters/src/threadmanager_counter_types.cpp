@@ -106,11 +106,19 @@ namespace hpx::performance_counters::detail {
                 threads::thread_pool_base& pool_instance =
                     hpx::resource::get_thread_pool(index);
 
-                using detail::create_raw_counter;
-                hpx::function<std::int64_t(bool)> f =
-                    hpx::bind_front(pool_func, &pool_instance,
-                        static_cast<std::size_t>(paths.subinstanceindex_));
-                return create_raw_counter(info, HPX_MOVE(f), ec);
+                // -1 stands for the whole pool; a worker the pool doesn't
+                // have would index past its queues
+                if (paths.subinstanceindex_ == -1 ||
+                    (paths.subinstanceindex_ >= 0 &&
+                        static_cast<std::size_t>(paths.subinstanceindex_) <
+                            pool_instance.get_os_thread_count()))
+                {
+                    using detail::create_raw_counter;
+                    hpx::function<std::int64_t(bool)> f =
+                        hpx::bind_front(pool_func, &pool_instance,
+                            static_cast<std::size_t>(paths.subinstanceindex_));
+                    return create_raw_counter(info, HPX_MOVE(f), ec);
+                }
             }
         }
         else if (paths.instancename_ == "worker-thread" &&
@@ -757,11 +765,19 @@ namespace hpx::performance_counters::detail {
                 threads::thread_pool_base& pool_instance =
                     hpx::resource::get_thread_pool(index);
 
-                using detail::create_raw_counter;
-                hpx::function<std::int64_t(bool)> f =
-                    hpx::bind_front(pool_func, &pool_instance,
-                        static_cast<std::size_t>(paths.subinstanceindex_));
-                return create_raw_counter(info, HPX_MOVE(f), ec);
+                // -1 stands for the whole pool; a worker the pool doesn't
+                // have would index past its queues
+                if (paths.subinstanceindex_ == -1 ||
+                    (paths.subinstanceindex_ >= 0 &&
+                        static_cast<std::size_t>(paths.subinstanceindex_) <
+                            pool_instance.get_os_thread_count()))
+                {
+                    using detail::create_raw_counter;
+                    hpx::function<std::int64_t(bool)> f =
+                        hpx::bind_front(pool_func, &pool_instance,
+                            static_cast<std::size_t>(paths.subinstanceindex_));
+                    return create_raw_counter(info, HPX_MOVE(f), ec);
+                }
             }
         }
         else if (paths.instancename_ == "worker-thread" &&
