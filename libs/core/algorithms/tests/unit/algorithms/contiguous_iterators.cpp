@@ -131,6 +131,20 @@ void test_copy(ExPolicy const& policy)
     HPX_TEST(result == values);
 }
 
+// relocates empty ranges of value-initialized iterators: nothing is relocated,
+// and dest is returned unchanged
+template <typename T, typename ExPolicy>
+void test_relocate_value_initialized(ExPolicy const& policy, T* const dst)
+{
+    using iterator = typename std::vector<T>::iterator;
+    HPX_TEST(hpx::experimental::uninitialized_relocate(
+                 policy, iterator{}, iterator{}, dst) == dst);
+    HPX_TEST(hpx::experimental::uninitialized_relocate_n(
+                 policy, iterator{}, 0, dst) == dst);
+    HPX_TEST(hpx::experimental::uninitialized_relocate_backward(
+                 policy, iterator{}, iterator{}, dst) == dst);
+}
+
 // relocates from a std::span of std::string (not trivially relocatable) to
 // raw storage
 template <typename ExPolicy>
@@ -158,6 +172,12 @@ void test_relocate(ExPolicy const& policy)
     std::span<std::string> const empty;
     HPX_TEST(hpx::experimental::uninitialized_relocate(
                  policy, empty.begin(), empty.end(), dst) == dst);
+
+    // nor one of value-initialized iterators, which may not be advanced (a
+    // checked iterator rejects that); int takes the memmove path
+    test_relocate_value_initialized<std::string>(policy, dst);
+    int ints[1] = {};
+    test_relocate_value_initialized<int>(policy, ints);
 
     std::destroy(dst, dst + size);
     alloc.deallocate(dst, size);

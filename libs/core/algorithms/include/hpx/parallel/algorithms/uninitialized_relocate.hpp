@@ -1118,9 +1118,11 @@ namespace hpx::experimental {
                         FwdIter>::is_memcpyable;
                 if constexpr (is_trivially_relocatable)
                 {
-                    auto last = std::next(first, count);
-                    if (hpx::parallel::detail::address_inside(
-                            first, last, dest))
+                    // (advance only a non-empty range, whose iterators may be
+                    // value-initialized)
+                    if (count != 0 &&
+                        hpx::parallel::detail::address_inside(
+                            first, std::next(first, count), dest))
                     {
                         using value_type = std::iter_value_t<InIter>;
                         // NOLINTNEXTLINE(bugprone-undefined-memory-manipulation)
@@ -1150,10 +1152,9 @@ namespace hpx::experimental {
                 if constexpr (hpx::traits::is_contiguous_iterator_v<InIter> &&
                     hpx::traits::is_contiguous_iterator_v<FwdIter>)
                 {
-                    auto last = std::next(first, count);
-                    auto dest_last = std::next(dest, count);
-                    has_overlap = hpx::parallel::detail::address_inside(
-                        first, last, dest_last);
+                    has_overlap = count != 0 &&
+                        hpx::parallel::detail::address_inside(first,
+                            std::next(first, count), std::next(dest, count));
 
                     if (has_overlap)
                     {
@@ -1325,9 +1326,11 @@ namespace hpx::experimental {
                         FwdIter>::is_memcpyable;
                 if constexpr (is_trivially_relocatable)
                 {
-                    auto src_last = std::next(first, count);
-                    if (hpx::parallel::detail::address_inside(
-                            first, src_last, dest))
+                    // (advance only a non-empty range, whose iterators may be
+                    // value-initialized)
+                    if (count != 0 &&
+                        hpx::parallel::detail::address_inside(
+                            first, std::next(first, count), dest))
                     {
                         using value_type = std::iter_value_t<InIter1>;
                         // NOLINTNEXTLINE(bugprone-undefined-memory-manipulation)
@@ -1358,10 +1361,9 @@ namespace hpx::experimental {
                     hpx::traits::is_contiguous_iterator_v<InIter2> &&
                     hpx::traits::is_contiguous_iterator_v<FwdIter>)
                 {
-                    auto src_last = std::next(first, count);
-                    auto dest_last = std::next(dest, count);
-                    has_overlap = hpx::parallel::detail::address_inside(
-                        first, src_last, dest_last);
+                    has_overlap = count != 0 &&
+                        hpx::parallel::detail::address_inside(first,
+                            std::next(first, count), std::next(dest, count));
 
                     if (has_overlap)
                     {
@@ -1524,9 +1526,15 @@ namespace hpx::experimental {
                 if constexpr (hpx::traits::is_contiguous_iterator_v<BiIter1> &&
                     hpx::traits::is_contiguous_iterator_v<BiIter2>)
                 {
-                    auto dest_first = std::prev(dest_last, count);
-                    has_overlap = hpx::parallel::detail::address_inside(
-                        first, last, dest_first);
+                    // (move only the end of a non-empty range, whose
+                    // iterators may be value-initialized)
+                    auto dest_first = dest_last;
+                    if (count != 0)
+                    {
+                        dest_first = std::prev(dest_last, count);
+                        has_overlap = hpx::parallel::detail::address_inside(
+                            first, last, dest_first);
+                    }
 
                     if (has_overlap)
                     {
