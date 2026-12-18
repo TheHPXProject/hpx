@@ -112,6 +112,9 @@ namespace hpx::parcelset {
         template <typename Impl>
         class impl;
 
+        // the endpoint of a parcelport that is not active in this process
+        class inactive_impl;
+
         class impl_base
         {
         public:

@@ -33,6 +33,7 @@ set(tests
     local_event
     local_mutex
     sliding_semaphore
+    spinlock_pool
     stop_token
     stop_token_cb2
 )
@@ -63,6 +64,7 @@ set(local_event_PARAMETERS THREADS_PER_LOCALITY 4)
 set(local_mutex_PARAMETERS THREADS_PER_LOCALITY 4)
 
 set(sliding_semaphore_PARAMETERS THREADS_PER_LOCALITY 4)
+set(spinlock_pool_PARAMETERS THREADS_PER_LOCALITY 4)
 
 set(stop_token_cb2_PARAMETERS THREADS_PER_LOCALITY 4)
 set(stop_token_PARAMETERS THREADS_PER_LOCALITY 4)

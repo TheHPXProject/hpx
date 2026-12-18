@@ -20,6 +20,7 @@ set(tests
     thread_exit_callbacks
     thread_data_is_background
     timed_function
+    underlying_function
     with_annotations
     yield_while_abort
 )

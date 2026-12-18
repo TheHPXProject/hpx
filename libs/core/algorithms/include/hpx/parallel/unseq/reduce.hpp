@@ -27,8 +27,8 @@ namespace hpx::parallel::detail {
         typename InIterE, typename T, typename Reduce>
         requires(hpx::is_unsequenced_execution_policy_v<ExPolicy>)
     HPX_HOST_DEVICE HPX_FORCEINLINE constexpr T hpx_invoke(
-        sequential_reduce_t<ExPolicy>, ExPolicy&&, InIterB first, InIterE last,
-        T init, Reduce&& r)
+        sequential_reduce_t<ExPolicy>, InIterB first, InIterE last, T init,
+        Reduce&& r)
     {
         if constexpr (std::random_access_iterator<InIterB>)
         {
@@ -39,9 +39,8 @@ namespace hpx::parallel::detail {
         }
         else
         {
-            using sequenced_policy = hpx::execution::sequenced_policy;
-            return sequential_reduce<sequenced_policy>(
-                sequenced_policy{}, first, last, init, HPX_FORWARD(Reduce, r));
+            return sequential_reduce<hpx::execution::sequenced_policy>(
+                first, last, init, HPX_FORWARD(Reduce, r));
         }
     }
 
@@ -69,8 +68,8 @@ namespace hpx::parallel::detail {
         typename Sent, typename T, typename Reduce, typename Convert>
         requires(hpx::is_unsequenced_execution_policy_v<ExPolicy>)
     HPX_HOST_DEVICE HPX_FORCEINLINE constexpr T hpx_invoke(
-        sequential_reduce_t<ExPolicy>, ExPolicy&&, Iter first, Sent last,
-        T init, Reduce&& r, Convert&& conv)
+        sequential_reduce_t<ExPolicy>, Iter first, Sent last, T init,
+        Reduce&& r, Convert&& conv)
     {
         if constexpr (std::random_access_iterator<Iter>)
         {
@@ -81,10 +80,8 @@ namespace hpx::parallel::detail {
         }
         else
         {
-            using sequenced_policy = hpx::execution::sequenced_policy;
-            return sequential_reduce<sequenced_policy>(sequenced_policy{},
-                first, last, init, HPX_FORWARD(Reduce, r),
-                HPX_FORWARD(Convert, conv));
+            return sequential_reduce<hpx::execution::sequenced_policy>(first,
+                last, init, HPX_FORWARD(Reduce, r), HPX_FORWARD(Convert, conv));
         }
     }
 

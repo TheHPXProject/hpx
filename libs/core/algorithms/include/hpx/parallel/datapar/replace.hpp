@@ -588,7 +588,7 @@ struct hpx::parallel::util::detail::elements_per_call<ExPolicy, Iter, Iteration>
     [[nodiscard]] static constexpr std::size_t call(
         Iteration const&, hpx::threads::task_size const size) noexcept
     {
-        return policy_elements_per_call<
+        return hpx::parallel::util::detail::policy_elements_per_call<
             hpx::parallel::detail::datapar_kernel_policy_t<ExPolicy>,
             Iter>::call(size);
     }

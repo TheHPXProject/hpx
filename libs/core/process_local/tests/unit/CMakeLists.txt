@@ -4,7 +4,9 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests bind_std_streams process_group set_args_quoting wait_for_exit_for)
+set(tests bind_std_streams on_host process_group set_args_quoting
+          wait_for_exit_for
+)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)

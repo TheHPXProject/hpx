@@ -28,9 +28,10 @@ namespace hpx::process::posix::initializers {
         }
 
         template <class PosixExecutor>
-        void on_exec_setup(PosixExecutor&) const
+        void on_exec_setup(PosixExecutor& e) const
         {
-            ::dup2(source_.handle(), STDIN_FILENO);
+            if (::dup2(source_.handle(), STDIN_FILENO) != -1)
+                e.binds_stdin = true;
         }
 
     private:

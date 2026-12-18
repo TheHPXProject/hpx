@@ -1,0 +1,12 @@
+# Copyright (c) 2026 The STE||AR Group
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+# Tests that the CIs running the distributed tests over one parcelport leave
+# out, as regular expressions (see generate_test_matrix.py). These send parcels
+# of 2 GB and more and need over 20 GB of memory, the GitHub runners have 16 GB
+# (exclude.targets has the same tests for the TCP parcelport).
+\.parcelset\.distributed\.[a-z]+\.nested_vectors_6623$
+\.parcelset\.distributed\.[a-z]+\.very_big_

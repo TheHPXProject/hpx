@@ -377,6 +377,7 @@ namespace hpx::parallel::execution::detail {
             this->count_.store(
                 static_cast<long>(num_threads) + 1, std::memory_order_release);
             std::uint32_t adopted = 0;
+            bool main_pu_skipped = false;
 
             try
             {
@@ -397,12 +398,15 @@ namespace hpx::parallel::execution::detail {
                         local_worker_thread = worker_thread++;
                         main_pu_num =
                             rp.get_pu_num(pool_worker(local_worker_thread));
+                        main_pu_skipped = true;
                         continue;
                     }
 
                     // don't double-book the core that runs the main thread
-                    if (main_thread_ok && main_pu_num == pu_num)
+                    if (main_thread_ok && !main_pu_skipped &&
+                        main_pu_num == pu_num)
                     {
+                        main_pu_skipped = true;
                         continue;
                     }
 

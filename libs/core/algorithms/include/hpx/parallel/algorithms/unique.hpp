@@ -1022,8 +1022,24 @@ namespace hpx::parallel {
                 }
 
                 auto f1 = [first, dest, flags, pred, proj](FwdIter1 part_begin,
-                              std::size_t part_size) mutable -> std::size_t {
-                    if constexpr (compares_twice)
+                              std::size_t part_size,
+                              auto const&... start) mutable -> std::size_t {
+                    // with a start value (a loop of a single chunk, see
+                    // scan_partitioner) the part is copied to its place in
+                    // step 1, which makes step 3 unnecessary
+                    if constexpr (sizeof...(start) != 0)
+                    {
+                        HPX_UNUSED(first);
+                        HPX_UNUSED(flags);
+                        std::size_t const val(start...);
+                        auto part_dest = dest;
+                        std::advance(part_dest, val);
+                        return val +
+                            static_cast<std::size_t>(std::distance(part_dest,
+                                sequential_unique_copy<policy_type>(part_begin,
+                                    part_size, part_dest, pred, proj)));
+                    }
+                    else if constexpr (compares_twice)
                     {
                         HPX_UNUSED(first);
                         HPX_UNUSED(dest);
