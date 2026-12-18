@@ -226,8 +226,10 @@ namespace hpx::threads::policies::detail {
     mask_type affinity_data::get_binding_mask(threads::topology const& topo,
         std::size_t const global_thread_num) const
     {
-        // --hpx:bind=none disables all affinity
-        if (threads::test(no_affinity_, global_thread_num))
+        // --hpx:bind=none disables all affinity, also for worker threads
+        // beyond the number of processing units (oversubscription), which
+        // no_affinity_ has no bit for
+        if (disable_affinities_)
         {
             return mask_type();
         }
