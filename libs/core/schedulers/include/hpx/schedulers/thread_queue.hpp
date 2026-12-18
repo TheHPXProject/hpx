@@ -30,7 +30,8 @@
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/util.hpp>
 #endif
-#ifdef HPX_HAVE_THREAD_STEALING_COUNTS
+#if defined(HPX_HAVE_THREAD_STEALING_COUNTS) ||                                \
+    defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
 #include <hpx/modules/util.hpp>
 #endif
 
@@ -148,6 +149,9 @@ namespace hpx::threads::policies {
             {
                 p = threads::thread_data_stackful::create(
                     data, this, stacksize);
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+                stack_allocations_.fetch_add(1, std::memory_order_relaxed);
+#endif
             }
             return thread_id_ref_type(p, thread_id_addref::no);
         }
@@ -452,6 +456,13 @@ namespace hpx::threads::policies {
                 return;
             }
 
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+            // The heap for this size was full. A stackless object has no
+            // stack of its own, so it is not counted, the same as in
+            // allocate_thread_object.
+            if (thrd_data->get_stack_size() != parameters_.nostack_stacksize_)
+                stack_cache_overflows_.fetch_add(1, std::memory_order_relaxed);
+#endif
             deallocate(thrd_data);
         }
 
@@ -666,6 +677,10 @@ namespace hpx::threads::policies {
           , stolen_to_pending_(0)
           , stolen_to_staged_(0)
 #endif
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+          , stack_allocations_(0)
+          , stack_cache_overflows_(0)
+#endif
         {
             new_tasks_count_.data_.store(0, std::memory_order_relaxed);
             work_items_count_.data_.store(0, std::memory_order_relaxed);
@@ -860,6 +875,18 @@ namespace hpx::threads::policies {
         static constexpr void increment_num_stolen_to_staged(
             std::size_t /* num */ = 1) noexcept
         {
+        }
+#endif
+
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+        std::int64_t get_num_stack_allocations(bool reset) noexcept
+        {
+            return util::get_and_reset_value(stack_allocations_, reset);
+        }
+
+        std::int64_t get_num_stack_cache_overflows(bool reset) noexcept
+        {
+            return util::get_and_reset_value(stack_cache_overflows_, reset);
         }
 #endif
 
@@ -1537,6 +1564,9 @@ namespace hpx::threads::policies {
                     threads::thread_data_stackful::create(init_data, this,
                         parameters_.small_stacksize_, thread_id_addref::no);
                 HPX_ASSERT(p);
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+                stack_allocations_.fetch_add(1, std::memory_order_relaxed);
+#endif
 
                 // Finally, store the thread for later use
                 thread_heap_small_.emplace_back(p);
@@ -1637,6 +1667,14 @@ namespace hpx::threads::policies {
         std::atomic<std::int64_t> stolen_to_pending_;
         // count of new_tasks stolen to this queue from other queues
         std::atomic<std::int64_t> stolen_to_staged_;
+#endif
+
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+        // Atomic since thread objects are created with the queue unlocked
+        // (create_thread_object) and the counters are read without the lock.
+        // The overflows are counted under the lock but read without it.
+        std::atomic<std::int64_t> stack_allocations_;
+        std::atomic<std::int64_t> stack_cache_overflows_;
 #endif
 
         void pending_added(std::uint64_t const previous) noexcept
