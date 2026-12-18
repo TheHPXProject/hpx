@@ -9,7 +9,9 @@
 #include <hpx/config.hpp>
 
 /// See N4071: 1.3/3
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#endif
 
 #include <hpx/parallel/algorithms/destroy.hpp>
 #include <hpx/parallel/algorithms/uninitialized_copy.hpp>

@@ -17,9 +17,11 @@
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/futures.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <concepts>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::util {
 

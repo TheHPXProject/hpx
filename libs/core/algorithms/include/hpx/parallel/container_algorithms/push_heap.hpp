@@ -12,12 +12,14 @@
 #include <hpx/config.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <concepts>
 #include <functional>
 #include <iterator>
 #include <ranges>
 #include <utility>
+#endif
 
 namespace hpx::ranges {
 

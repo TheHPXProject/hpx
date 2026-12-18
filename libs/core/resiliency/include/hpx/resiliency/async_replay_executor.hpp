@@ -22,11 +22,13 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::resiliency::experimental {
 

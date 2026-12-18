@@ -16,8 +16,10 @@
 #include <hpx/parallel/util/transfer.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::util {
 
