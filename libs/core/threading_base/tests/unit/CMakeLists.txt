@@ -29,6 +29,10 @@ if(HPX_WITH_TRACY)
   set(tests ${tests} task_sampling)
 endif()
 
+if(HPX_WITH_THREAD_IDLE_RATES)
+  set(tests ${tests} idle_rate_tracker)
+endif()
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 

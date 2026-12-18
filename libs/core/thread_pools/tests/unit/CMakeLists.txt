@@ -8,6 +8,10 @@ set(tests bound_thread_yield create_background_thread fast_idle_cap
           scheduler_utilization stop_background_thread thread_pool_startup
 )
 
+if(HPX_WITH_THREAD_IDLE_RATES)
+  set(tests ${tests} idle_rate_no_data)
+endif()
+
 set(bound_thread_yield_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_pool_startup_PARAMETERS TIMEOUT 30)
 
