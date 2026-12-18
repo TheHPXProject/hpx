@@ -68,14 +68,22 @@ namespace hpx::components::server {
             using serialization::detail::preprocess_futures;
             using serialization::detail::preprocess_gid_types;
 
-            preprocess_container size;
-            serialization::output_archive preprocess(size);
+            // The preprocessing archive is allocated on its own: the futures
+            // it has seen refer to it until they are ready (see below).
+            struct preprocessing
+            {
+                preprocess_container size;
+                serialization::output_archive archive{size};
+            };
+            auto state = std::make_unique<preprocessing>();
+            preprocess_container& size = state->size;
+            serialization::output_archive& preprocess = state->archive;
 
             // Suspend this thread until all futures the preprocessing has seen
             // are ready. Each of them refers to the archive until then. The
             // promise is shared as the callback may still use it when this
             // thread continues.
-            auto const wait_for_futures = [&preprocess]() {
+            auto const wait_for_futures = [&state, &preprocess]() {
                 auto* futures =
                     preprocess.try_get_extra_data<preprocess_futures>();
                 if (futures == nullptr || !futures->has_futures())
@@ -83,10 +91,22 @@ namespace hpx::components::server {
                     return false;
                 }
 
-                auto ready = std::make_shared<hpx::promise<void>>();
-                hpx::future<void> f = ready->get_future();
-                (*futures)([ready]() { ready->set_value(); });
-                f.get();
+                try
+                {
+                    auto ready = std::make_shared<hpx::promise<void>>();
+                    hpx::future<void> f = ready->get_future();
+                    (*futures)([ready]() { ready->set_value(); });
+                    f.get();
+                }
+                catch (...)
+                {
+                    // The wait couldn't be set up (e.g. an allocation
+                    // failed), the futures may still call into the archive
+                    // later. It is not destroyed: leaking it (and the credits
+                    // it may hold) is safe, freeing it is not.
+                    [[maybe_unused]] auto* leaked = state.release();
+                    throw;
+                }
                 return true;
             };
 
