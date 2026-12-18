@@ -12,6 +12,8 @@
 
 #include <hpx/coroutines/detail/posix_utility.hpp>
 
+#include <cstddef>
+
 namespace hpx::threads::coroutines::detail::posix {
 
     ///////////////////////////////////////////////////////////////////////////
@@ -22,6 +24,9 @@ namespace hpx::threads::coroutines::detail::posix {
     // Default to MADV_FREE (or keep-resident) when recycling mmap'd stacks.
     // See hpx.stacks.unbind_on_reset and #6793.
     int unbind_on_reset = 1;
+
+    // See hpx.stacks.unbind_keep_size.
+    std::size_t unbind_keep_size = 0x4000;
 }    // namespace hpx::threads::coroutines::detail::posix
 
 #endif

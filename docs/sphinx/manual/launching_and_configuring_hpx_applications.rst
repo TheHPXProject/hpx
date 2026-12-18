@@ -209,6 +209,7 @@ The |hpx| configuration section
    huge_size = ${HPX_HUGE_STACK_SIZE:<hpx_huge_stack_size>}
    use_guard_pages = ${HPX_THREAD_GUARD_PAGE:1}
    unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:1}
+   unbind_keep_size = ${HPX_STACKS_UNBIND_KEEP_SIZE:0x4000}
 
 .. _ini_hpx:
 
@@ -482,6 +483,19 @@ The |hpx| configuration section
        watermark skips advice, and failed advice leaves old contents in place
        for reuse. Do not rely on any stack recycling mode to scrub secrets;
        clear sensitive data explicitly before its lifetime ends.
+   * * ``hpx.stacks.unbind_keep_size``
+     * The size in bytes at the top of a recycled stack that mode ``1`` of
+       ``hpx.stacks.unbind_on_reset`` never advises (``0x4000`` by default,
+       rounded up to whole pages, at least one page). Parsed like
+       ``hpx.stacks.small_size`` (decimal or ``0x`` hexadecimal; invalid or
+       negative values fall back to ``0x4000``). When the rounded size exceeds
+       one page, a stack is advised once on its first recycle past the first
+       page, and subsequent recycles whose HPX thread stayed in the kept pages
+       skip ``madvise``. A stack with no whole page below the kept pages is
+       never advised in mode ``1``. Values up to one page (including ``0``)
+       advise every stack whose thread went past its first page. A thread that
+       stays in the first page touches no other page because of this setting.
+       Not used in modes ``0`` and ``2``.
 
 The ``hpx.tracing`` configuration section
 .........................................

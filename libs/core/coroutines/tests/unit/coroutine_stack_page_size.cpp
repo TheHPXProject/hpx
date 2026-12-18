@@ -16,6 +16,7 @@
 #if defined(__linux__) && defined(HPX_HAVE_THREAD_STACK_MMAP) &&               \
     defined(HPX_HAVE_THREAD_GUARD_PAGE)
 
+#include <sys/mman.h>
 #include <unistd.h>
 
 #include <cstddef>
@@ -23,6 +24,7 @@
 #include <cstring>
 #include <fstream>
 #include <initializer_list>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -108,6 +110,83 @@ namespace {
 
         posix::free_stack(stack, size);
     }
+
+#if defined(MADV_FREE)
+    // true if the page that holds addr is resident
+    bool resident(void const* addr)
+    {
+        auto const begin = reinterpret_cast<std::uintptr_t>(addr) / page * page;
+        unsigned char vec = 0;
+        HPX_TEST_EQ(::mincore(reinterpret_cast<void*>(begin), page, &vec), 0);
+        return (static_cast<unsigned int>(vec) & 1u) != 0;
+    }
+
+    // Mode 1 with unbind_keep_size rounded up to whole pages: when more than
+    // one page is kept, a stack is advised the first time its thread goes past
+    // the first page and every time it goes below the kept pages, and only
+    // then. Values up to one page advise every time the thread goes past the
+    // first page.
+    void test_keep_size(std::size_t size, std::size_t keep_size)
+    {
+        void* stack = posix::alloc_stack(size);
+        posix::watermark_stack(stack, size);
+        auto* bytes = static_cast<unsigned char*>(stack);
+
+        int const old_mode = posix::unbind_on_reset;
+        std::size_t const old_keep_size = posix::unbind_keep_size;
+        posix::unbind_on_reset = 1;
+        posix::unbind_keep_size = keep_size;
+
+        std::size_t const keep_pages =
+            keep_size > page ? (keep_size - 1) / page + 1 : std::size_t(1);
+        // no whole page is left below the kept pages
+        bool const covered = keep_pages >= size / page;
+        std::size_t const deep = covered ? 0 : size - keep_pages * page;
+
+        // a thread that stays in the first page touches no other page
+        bytes[size - 1] = 0xab;
+        HPX_TEST(!posix::reset_stack(stack, size));
+        if (!covered && keep_pages > 1)
+        {
+            HPX_TEST(!resident(bytes + deep));
+        }
+
+        // the first time past the first page: the second page (above any
+        // two-page deep watermark) and the first-page watermark
+        std::memset(bytes + size - 2 * page + sizeof(void*), 0xab, page);
+        HPX_TEST_EQ(posix::reset_stack(stack, size), !covered);
+
+        // past the first page again, inside the kept pages
+        std::memset(bytes + size - 2 * page + sizeof(void*), 0xab, page);
+        if (!covered && keep_pages > 1)
+        {
+            bytes[deep + sizeof(void*)] = 0xab;
+        }
+        HPX_TEST_EQ(
+            posix::reset_stack(stack, size), keep_pages == 1 && !covered);
+
+        // the whole stack
+        std::memset(bytes, 0xab, size);
+        HPX_TEST_EQ(posix::reset_stack(stack, size), !covered);
+        if (!covered && keep_pages > 1)
+        {
+            // the deep watermark is restored at the bottom of the kept pages
+            std::uintptr_t deep_word = 0;
+            std::memcpy(&deep_word, bytes + deep, sizeof(deep_word));
+            HPX_TEST_EQ(
+                deep_word, static_cast<std::uintptr_t>(0xDEADBEEFDEADBEEFull));
+        }
+
+        // in the kept pages again
+        std::memset(bytes + size - 2 * page + sizeof(void*), 0xab, page);
+        HPX_TEST_EQ(
+            posix::reset_stack(stack, size), keep_pages == 1 && !covered);
+
+        posix::unbind_keep_size = old_keep_size;
+        posix::unbind_on_reset = old_mode;
+        posix::free_stack(stack, size);
+    }
+#endif
 }    // namespace
 
 int main()
@@ -117,10 +196,19 @@ int main()
 
     // A stack size that is not a whole number of pages is allowed by the
     // generic and ucontext contexts.
-    for (std::size_t size : {2 * page, 16 * page, 16 * page + page / 2})
+    for (std::size_t size :
+        {2 * page, 4 * page + page / 2, 16 * page, 16 * page + page / 2})
     {
         test_guard_page(size);
         test_reset(size);
+#if defined(MADV_FREE)
+        for (std::size_t keep_size :
+            {std::size_t(0), page, page + 1, 3 * page + 1, 4 * page,
+                (std::numeric_limits<std::size_t>::max)()})
+        {
+            test_keep_size(size, keep_size);
+        }
+#endif
     }
 
     posix::use_guard_pages = old_guard_pages;
