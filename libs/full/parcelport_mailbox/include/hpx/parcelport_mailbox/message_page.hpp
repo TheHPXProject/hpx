@@ -101,8 +101,8 @@ namespace hpx::parcelset::policies::mailbox {
             reinterpret_cast<std::uintptr_t>(data) % sizeof(std::uint64_t) ==
             0);
 
-        auto const* words =
-            static_cast<std::uint64_t const*>(static_cast<void const*>(data));
+        void const* const aligned = data;
+        auto const* words = static_cast<std::uint64_t const*>(aligned);
         std::size_t num_words = size / sizeof(std::uint64_t);
 
         std::uint64_t sum = size;

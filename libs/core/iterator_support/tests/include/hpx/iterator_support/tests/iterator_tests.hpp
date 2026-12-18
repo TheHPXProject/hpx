@@ -468,7 +468,8 @@ namespace tests {
         static T& get()
         {
             alignas(T) static char d[sizeof(T)];
-            return *static_cast<T*>(static_cast<void*>(d));
+            void* const storage = d;
+            return *static_cast<T*>(storage);
         }
     };
 

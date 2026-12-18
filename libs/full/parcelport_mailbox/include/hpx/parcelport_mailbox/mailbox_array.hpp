@@ -160,10 +160,11 @@ namespace hpx::parcelset::policies::mailbox {
             base_ = transport_.allocate(layout_);
             tx_beg_ = base_ + layout_.tx_offset();
             rx_beg_ = base_ + layout_.rx_offset();
-            produced_beg_ = static_cast<std::uint32_t*>(
-                static_cast<void*>(base_ + layout_.produced_offset()));
-            consumed_beg_ = static_cast<std::uint32_t*>(
-                static_cast<void*>(base_ + layout_.consumed_offset()));
+            // the counters are aligned, see mailbox_layout
+            void* const produced = base_ + layout_.produced_offset();
+            void* const consumed = base_ + layout_.consumed_offset();
+            produced_beg_ = static_cast<std::uint32_t*>(produced);
+            consumed_beg_ = static_cast<std::uint32_t*>(consumed);
         }
 
         ~mailbox_array() = default;

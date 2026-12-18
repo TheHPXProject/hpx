@@ -67,7 +67,8 @@ void test1()
     };
 
     alignas(forensic) char K[80];
-    forensic* PAux = static_cast<forensic*>(static_cast<void*>(K));
+    void* const storage = K;
+    forensic* PAux = static_cast<forensic*>(storage);
 
     for (std::uint32_t i = 0; i < 10; ++i)
         construct(PAux + i, i);
@@ -199,7 +200,8 @@ void test5()
     };
 
     alignas(forensic) char K[1600];
-    forensic* PAux = static_cast<forensic*>(static_cast<void*>(K));
+    void* const storage = K;
+    forensic* PAux = static_cast<forensic*>(storage);
 
     typedef std::less<forensic> compare;
     std::vector<forensic> A;

@@ -443,7 +443,8 @@ namespace details
     static inline U* align_for(char* ptr)
     {
         const std::size_t alignment = std::alignment_of<U>::value;
-        return static_cast<U*>(static_cast<void*>(ptr + (alignment - (reinterpret_cast<std::uintptr_t>(ptr) % alignment)) % alignment));
+        void* const aligned = ptr + (alignment - (reinterpret_cast<std::uintptr_t>(ptr) % alignment)) % alignment;
+        return static_cast<U*>(aligned);
     }
 
     template<typename T>
