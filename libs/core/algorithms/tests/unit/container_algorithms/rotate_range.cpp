@@ -303,7 +303,7 @@ void test_rotate_small_sizes(ExPolicy policy, IteratorTag)
             HPX_TEST_EQ(
                 std::distance(std::begin(c.base()), result.begin().base()),
                 std::distance(std::begin(d1), expected));
-            HPX_TEST(result.end().get() == iterator(std::end(c.base())));
+            HPX_TEST(result.end() == iterator(std::end(c.base())));
             HPX_TEST(c.base() == d1);
         }
     }

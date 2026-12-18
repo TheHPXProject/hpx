@@ -66,7 +66,7 @@ namespace hpx { namespace ranges {
     /// an execution policy object execute in sequential order in the
     /// calling thread.
     ///
-    /// \returns  The \a unique algorithm returns \a subrange_t<FwdIter, Sent>.
+    /// \returns  The \a unique algorithm returns \a subrange_t<FwdIter>.
     ///           The \a unique algorithm returns an object {ret, last},
     ///           where ret is a past-the-end iterator for a new
     ///           subrange.
@@ -74,7 +74,7 @@ namespace hpx { namespace ranges {
     template <typename FwdIter, typename Sent,
         typename Pred = ranges::equal_to,
         typename Proj = hpx::identity>
-    subrange_t<FwdIter, Sent> unique(FwdIter first, Sent last,
+    subrange_t<FwdIter> unique(FwdIter first, Sent last,
         Pred&& pred = Pred(), Proj&& proj = Proj());
 
     ///////////////////////////////////////////////////////////////////////////
@@ -140,7 +140,7 @@ namespace hpx { namespace ranges {
     /// fashion in unspecified threads, and indeterminately sequenced
     /// within each thread.
     ///
-    /// \returns  The \a unique algorithm returns \a subrange_t<FwdIter, Sent>.
+    /// \returns  The \a unique algorithm returns \a subrange_t<FwdIter>.
     ///           The \a unique algorithm returns an object {ret, last},
     ///           where ret is a past-the-end iterator for a new
     ///           subrange.
@@ -149,7 +149,7 @@ namespace hpx { namespace ranges {
         typename Pred = ranges::equal_to,
         typename Proj = hpx::identity>
     typename parallel::util::detail::algorithm_result<ExPolicy,
-        subrange_t<FwdIter, Sent>>::type
+        subrange_t<FwdIter>>::type
     unique(ExPolicy&& policy, FwdIter first, Sent last, Pred&& pred = Pred(),
         Proj&& proj = Proj());
 
@@ -200,8 +200,7 @@ namespace hpx { namespace ranges {
     /// calling thread.
     ///
     /// \returns  The \a unique algorithm returns
-    ///           \a subrange_t<std::ranges::iterator_t<Rng>,
-    ///           std::ranges::iterator_t<Rng>>.
+    ///           \a subrange_t<std::ranges::iterator_t<Rng>>.
     ///           The \a unique algorithm returns an object {ret, last},
     ///           where ret is a past-the-end iterator for a new
     ///           subrange.
@@ -209,8 +208,7 @@ namespace hpx { namespace ranges {
     template <typename Rng,
         typename Pred = ranges::equal_to,
         typename Proj = hpx::identity>
-    subrange_t<std::ranges::iterator_t<Rng>,
-        std::ranges::iterator_t<Rng>>
+    subrange_t<std::ranges::iterator_t<Rng>>
     unique(Rng&& rng, Pred&& pred = Pred(), Proj&& proj = Proj());
 
     ///////////////////////////////////////////////////////////////////////////
@@ -272,12 +270,10 @@ namespace hpx { namespace ranges {
     /// within each thread.
     ///
     /// \returns  The \a unique algorithm returns a \a hpx::future
-    ///           <subrange_t<std::ranges::iterator_t<Rng>,
-    ///           std::ranges::iterator_t<Rng>>>
+    ///           <subrange_t<std::ranges::iterator_t<Rng>>>
     ///           if the execution policy is of type \a sequenced_task_policy
     ///           or \a parallel_task_policy and returns \a
-    ///           subrange_t<std::ranges::iterator_t<Rng>,
-    ///           std::ranges::iterator_t<Rng>> otherwise.
+    ///           subrange_t<std::ranges::iterator_t<Rng>> otherwise.
     ///           The \a unique algorithm returns an object {ret, last},
     ///           where ret is a past-the-end iterator for a new
     ///           subrange.
@@ -286,8 +282,7 @@ namespace hpx { namespace ranges {
         typename Pred = ranges::equal_to,
         typename Proj = hpx::identity>
     typename parallel::util::detail::algorithm_result<ExPolicy,
-        subrange_t<std::ranges::iterator_t<Rng>,
-            std::ranges::iterator_t<Rng>>>
+        subrange_t<std::ranges::iterator_t<Rng>>>
     unique(ExPolicy&& policy, Rng&& rng, Pred&& pred = Pred(),
         Proj&& proj = Proj());
 
@@ -638,17 +633,18 @@ namespace hpx::ranges {
                 >
             )
         // clang-format on
-        static subrange_t<FwdIter, Sent> invoke_default(
+        static subrange_t<FwdIter> invoke_default(
             FwdIter first, Sent last, Pred pred = Pred(), Proj proj = Proj())
         {
             static_assert(std::forward_iterator<FwdIter>,
                 "Requires at least forward iterator.");
 
-            return hpx::parallel::util::make_subrange<FwdIter, Sent>(
+            FwdIter const last_iter = std::ranges::next(first, last);
+            return hpx::parallel::util::make_subrange<FwdIter>(
                 hpx::parallel::detail::unique<FwdIter>().call(
                     hpx::execution::seq, first, last, HPX_MOVE(pred),
                     HPX_MOVE(proj)),
-                last);
+                last_iter);
         }
 
         template <typename ExPolicy, typename FwdIter, typename Sent,
@@ -667,18 +663,19 @@ namespace hpx::ranges {
             )
         // clang-format on
         static typename parallel::util::detail::algorithm_result<ExPolicy,
-            subrange_t<FwdIter, Sent>>::type
+            subrange_t<FwdIter>>::type
         invoke_default(ExPolicy&& policy, FwdIter first, Sent last,
             Pred pred = Pred(), Proj proj = Proj())
         {
             static_assert(std::forward_iterator<FwdIter>,
                 "Requires at least forward iterator.");
 
-            return hpx::parallel::util::make_subrange<FwdIter, Sent>(
+            FwdIter const last_iter = std::ranges::next(first, last);
+            return hpx::parallel::util::make_subrange<FwdIter>(
                 hpx::parallel::detail::unique<FwdIter>().call(
                     HPX_FORWARD(ExPolicy, policy), first, last, HPX_MOVE(pred),
                     HPX_MOVE(proj)),
-                last);
+                last_iter);
         }
 
         template <typename Rng, typename Pred = ranges::equal_to,
@@ -694,21 +691,22 @@ namespace hpx::ranges {
                 >
             )
         // clang-format on
-        static subrange_t<std::ranges::iterator_t<Rng>,
-            std::ranges::sentinel_t<Rng>>
-        invoke_default(Rng&& rng, Pred pred = Pred(), Proj proj = Proj())
+        static subrange_t<std::ranges::iterator_t<Rng>> invoke_default(
+            Rng&& rng, Pred pred = Pred(), Proj proj = Proj())
         {
             using iterator_type = std::ranges::iterator_t<Rng>;
 
             static_assert(std::forward_iterator<iterator_type>,
-                "Requires at least input iterator.");
+                "Requires at least forward iterator.");
 
+            auto const last =
+                std::ranges::next(hpx::util::begin(rng), hpx::util::end(rng));
             return hpx::parallel::util::make_subrange<
-                std::ranges::iterator_t<Rng>, std::ranges::sentinel_t<Rng>>(
+                std::ranges::iterator_t<Rng>>(
                 hpx::parallel::detail::unique<std::ranges::iterator_t<Rng>>()
                     .call(hpx::execution::seq, hpx::util::begin(rng),
                         hpx::util::end(rng), HPX_MOVE(pred), HPX_MOVE(proj)),
-                hpx::util::end(rng));
+                last);
         }
 
         template <typename ExPolicy, typename Rng,
@@ -726,8 +724,7 @@ namespace hpx::ranges {
             )
         // clang-format on
         static parallel::util::detail::algorithm_result_t<ExPolicy,
-            subrange_t<std::ranges::iterator_t<Rng>,
-                std::ranges::sentinel_t<Rng>>>
+            subrange_t<std::ranges::iterator_t<Rng>>>
         invoke_default(ExPolicy&& policy, Rng&& rng, Pred pred = Pred(),
             Proj proj = Proj())
         {
@@ -736,12 +733,14 @@ namespace hpx::ranges {
             static_assert(std::forward_iterator<iterator_type>,
                 "Requires at least forward iterator.");
 
+            auto const last =
+                std::ranges::next(hpx::util::begin(rng), hpx::util::end(rng));
             return hpx::parallel::util::make_subrange<
-                std::ranges::iterator_t<Rng>, std::ranges::sentinel_t<Rng>>(
+                std::ranges::iterator_t<Rng>>(
                 hpx::parallel::detail::unique<std::ranges::iterator_t<Rng>>()
                     .call(HPX_FORWARD(ExPolicy, policy), hpx::util::begin(rng),
                         hpx::util::end(rng), HPX_MOVE(pred), HPX_MOVE(proj)),
-                hpx::util::end(rng));
+                last);
         }
     } unique{};
 

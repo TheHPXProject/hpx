@@ -104,6 +104,7 @@ set(tests
     rotate_copy_range
     search_range
     search_n_range
+    sentinel_return_types
     set_difference_range
     set_intersection_range
     set_operations_sentinel_range
