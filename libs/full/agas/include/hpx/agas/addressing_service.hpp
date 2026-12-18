@@ -44,6 +44,7 @@ namespace hpx::agas {
     HPX_CXX_EXPORT HPX_EXPORT void destroy_big_boot_barrier();
 #endif
 
+    /// \cond NOINTERNAL
     /// Provides address resolution and registration services for AGAS.
     HPX_CXX_EXPORT struct addressing_service
     {
@@ -1316,6 +1317,7 @@ namespace hpx::agas {
         // Pre-cache locality endpoints in hosted locality namespace
         void pre_cache_endpoints(std::vector<parcelset::endpoints_type> const&);
     };
+    /// \endcond
 }    // namespace hpx::agas
 
 #include <hpx/config/warnings_suffix.hpp>
