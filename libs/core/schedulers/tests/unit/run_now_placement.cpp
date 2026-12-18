@@ -194,10 +194,18 @@ int main(int argc, char* argv[])
         std::to_string(default_cached_threads)};
     init_args.rp_callback = [](hpx::resource::partitioner& rp,
                                 hpx::program_options::variables_map const& vm) {
+        using hpx::threads::policies::scheduler_mode;
+
+        // Worker 1 would otherwise steal the busy worker's normal priority
+        // threads whenever it runs out of work, so that the counts depend on
+        // timing, not only on placement.
         rp.create_thread_pool("default",
             vm["scheduler"].as<std::string>() == "tuned" ?
                 hpx::resource::scheduling_policy::local_priority_tuned_fifo :
-                hpx::resource::scheduling_policy::local_priority_fifo);
+                hpx::resource::scheduling_policy::local_priority_fifo,
+            scheduler_mode(scheduler_mode::default_ &
+                ~(scheduler_mode::enable_stealing |
+                    scheduler_mode::enable_stealing_numa)));
     };
 
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, init_args), 0);
