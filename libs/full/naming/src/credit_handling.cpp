@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2011      Bryce Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -22,6 +22,7 @@
 #include <hpx/modules/thread_support.hpp>
 
 #include <hpx/naming/credit_handling.hpp>
+#include <hpx/naming/detail/loaded_gid_types.hpp>
 #include <hpx/naming/detail/preprocess_gid_types.hpp>
 #include <hpx/naming/split_gid.hpp>
 
@@ -689,6 +690,19 @@ namespace hpx::naming {
                 HPX_THROW_EXCEPTION(hpx::error::version_too_new,
                     "id_type::load",
                     "trying to load id_type with unknown deleter");
+            }
+
+            // Tell whoever asked for it that this id owns the credit loaded
+            // with it (see loaded_gid_types). This is done before the id
+            // takes it over: if recording fails, the id doesn't own the
+            // credit either, so nothing gives it back twice.
+            if (hpx::id_type::management_type::managed == data.type_)
+            {
+                if (auto* loaded = ar.try_get_extra_data<
+                        serialization::detail::loaded_gid_types>())
+                {
+                    loaded->add(data.gid_);
+                }
             }
 
             static_cast<gid_type&>(id_impl) = data.gid_;

@@ -1,4 +1,4 @@
-# Copyright (c) 2015-2023 Hartmut Kaiser
+# Copyright (c) 2015-2026 Hartmut Kaiser
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -39,7 +39,6 @@ add_hpx_component(
   ${HPX_WITH_CXX_MODULES_OPTION}
   SOURCE_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/src
   SOURCES ${component_storage_sources}
-  DEPENDENCIES unordered_component
 )
 
 target_compile_definitions(
