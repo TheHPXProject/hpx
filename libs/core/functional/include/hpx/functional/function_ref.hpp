@@ -183,7 +183,12 @@ namespace hpx {
         template <typename T>
         void assign(std::reference_wrapper<T> f_ref) noexcept
         {
-            assign(f_ref.get());
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+            vptr = get_vtable<T>();
+#else
+            vptr = get_vtable<T>()->invoke;
+#endif
+            object = util::detail::to_void_ptr(std::addressof(f_ref.get()));
         }
 
         template <typename T>

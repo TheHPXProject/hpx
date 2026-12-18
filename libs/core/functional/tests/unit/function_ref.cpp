@@ -15,6 +15,7 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <cstddef>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -699,6 +700,17 @@ static void test_const_and_reference_wrappers()
     hpx::function_ref<int(int)> f_rebound(hpx_rw);
     hpx_rw = hpx::ref(target_b);
     HPX_TEST_EQ(f_rebound(5), 15);
+
+    // std::ref and hpx::ref to a function pointer variable must preserve
+    // reference semantics to that variable
+    int (*fn_ptr)() = &generate_five;
+    hpx::function_ref<int()> f_std_ref_ptr(std::ref(fn_ptr));
+    hpx::function_ref<int()> f_hpx_ref_ptr(hpx::ref(fn_ptr));
+    HPX_TEST_EQ(f_std_ref_ptr(), 5);
+    HPX_TEST_EQ(f_hpx_ref_ptr(), 5);
+    fn_ptr = &generate_three;
+    HPX_TEST_EQ(f_std_ref_ptr(), 3);
+    HPX_TEST_EQ(f_hpx_ref_ptr(), 3);
 
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
     annotated_const_callable const annotated{};
