@@ -22,7 +22,7 @@
 // target; calling force_disconnect on a worker locality, which asks the console
 // to do the removal; and disconnecting a locality whose process has already
 // been killed outright (rather than one that is cooperatively still running),
-// after checking that parcels sent to it report network_error.
+// after checking that parcels sent to it report locality_was_disconnected.
 //
 // The remote localities are spawned as separate worker processes (see
 // force_disconnect_worker.cpp) via process::launch_connecting_locality(), since
@@ -39,7 +39,6 @@
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/filesystem.hpp>
-#include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/prefix.hpp>
@@ -673,40 +672,50 @@ void test_disconnect_unreachable_locality(
         return get_cache_evictions() > previous;
     };
 
-    // Exercise normal async error delivery. Fault-tolerant sends deliberately
-    // keep an unsent parcel queued for a possible reconnect.
-    hpx::get_config().tolerate_node_faults(false);
-    auto const restore_fault_tolerance = hpx::experimental::scope_exit(
-        []() noexcept { hpx::get_config().tolerate_node_faults(true); });
+    // The parcel layer reports locality_was_disconnected to write handlers
+    // as a lightweight error code, accept it in either throw mode.
+    auto const is_disconnected = [](std::error_code const& ec) {
+        constexpr auto e = hpx::error::locality_was_disconnected;
+        return ec == hpx::make_system_error_code(e) ||
+            ec == hpx::make_system_error_code(e, hpx::throwmode::lightweight);
+    };
 
     // A probe that times out leaves its write callback pending, so each probe
     // owns its state and the callback keeps that state alive on its own.
     struct probe_state
     {
         std::atomic<bool> write_completed = false;
-        std::atomic<bool> connection_failed = false;
+        std::atomic<bool> disconnected = false;
     };
 
-    bool connection_failure_received = false;
-
-    // Every connection still cached for the killed locality fails its first
-    // write with the socket's own error and is evicted, so up to
+    // Every connection still cached for the killed locality fails on its
+    // first use with the socket's own error and is evicted, so up to
     // HPX_PARCEL_MAX_CONNECTIONS_PER_LOCALITY probes can be spent that way.
-    // The probe after those has to open a new connection, and that is the one
-    // that reports network_error.
-    constexpr std::size_t max_probe_attempts =
+    // The write of such a probe can still succeed: the reset of the socket
+    // shows only when TCP reads the acknowledgment. A probe after those has
+    // to open a new connection, and its connect is refused. Fault tolerance
+    // is enabled (see hpx_main), so the parcel layer reports that as
+    // locality_was_disconnected. A refused connect must not keep the probe's
+    // parcel queued: its write callback would never run, and the probe would
+    // time out. The cache statistics can't tell which probe opened a new
+    // connection (sending the parcels that are still queued reserves new
+    // connections in the background), so send enough probes that the last one
+    // has to open a new connection.
+    constexpr std::size_t num_probes =
         HPX_PARCEL_MAX_CONNECTIONS_PER_LOCALITY + 1;
 
-    for (std::size_t i = 0; i != max_probe_attempts; ++i)
+    bool last_probe_disconnected = false;
+    for (std::size_t i = 0; i != num_probes; ++i)
     {
+        last_probe_disconnected = false;
+
         std::int64_t const evictions_before = get_cache_evictions();
         auto probe = std::make_shared<probe_state>();
 
-        hpx::post_cb<ping_locality_action>(
-            target, [probe](std::error_code const& ec, auto const&) {
-                probe->connection_failed.store(ec ==
-                        hpx::make_system_error_code(hpx::error::network_error),
-                    std::memory_order_relaxed);
+        hpx::post_cb<ping_locality_action>(target,
+            [probe, is_disconnected](std::error_code const& ec, auto const&) {
+                probe->disconnected.store(
+                    is_disconnected(ec), std::memory_order_relaxed);
                 probe->write_completed.store(true, std::memory_order_release);
             });
 
@@ -737,22 +746,17 @@ void test_disconnect_unreachable_locality(
             break;
         }
 
-        connection_failure_received =
-            probe->connection_failed.load(std::memory_order_relaxed);
-        if (connection_failure_received)
-        {
-            break;
-        }
+        last_probe_disconnected =
+            probe->disconnected.load(std::memory_order_relaxed);
     }
-    HPX_TEST(connection_failure_received);
+    HPX_TEST(last_probe_disconnected);
 
     // A connection that was checked out while the probes ran can return to the
-    // cache after the probe that reported network_error. An async that picks
-    // it up fails with the reset of the socket, which the parcel layer reports
-    // as locality_was_disconnected, and that connection is evicted as well.
-    // Retry in that case, the async after it has to open a new connection.
-    hpx::error thrown_error = hpx::error::success;
-    for (std::size_t i = 0; i != max_probe_attempts; ++i)
+    // cache after the last probe. An async that picks it up fails with the
+    // reset of the socket, and that connection is evicted as well. The async
+    // after it has to open a new connection. Either way, its future reports
+    // locality_was_disconnected.
+    for (std::size_t i = 0; i != num_probes; ++i)
     {
         std::int64_t const evictions_before = get_cache_evictions();
 
@@ -764,7 +768,7 @@ void test_disconnect_unreachable_locality(
             break;
         }
 
-        thrown_error = hpx::error::success;
+        hpx::error thrown_error = hpx::error::success;
         try
         {
             f.get();
@@ -773,21 +777,17 @@ void test_disconnect_unreachable_locality(
         {
             thrown_error = e.get_error();
         }
-
-        if (thrown_error != hpx::error::locality_was_disconnected)
-        {
-            break;
-        }
+        HPX_TEST_EQ(thrown_error, hpx::error::locality_was_disconnected);
 
         bool const connection_evicted =
             wait_for_cache_eviction(evictions_before);
         HPX_TEST(connection_evicted);
-        if (!connection_evicted)
+        if (thrown_error != hpx::error::locality_was_disconnected ||
+            !connection_evicted)
         {
             break;
         }
     }
-    HPX_TEST_EQ(thrown_error, hpx::error::network_error);
 
     auto const start = std::chrono::steady_clock::now();
 
