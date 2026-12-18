@@ -23,6 +23,7 @@ set(tests
     collectives_throwing_op
     cross_collective_hierarchical
     cross_collective_hierarchical_mixed
+    engine_schedules
     fold
     global_spmd_block
     hierarchical_helpers
@@ -95,6 +96,9 @@ if(HPX_WITH_NETWORKING)
   # Below three sites the direct exchange collapses into the routed one, so the
   # dispatch has nothing left to choose between.
   set(pairwise_all_to_all_dispatch_PARAMETERS LOCALITIES 3)
+
+  # Pure schedule simulator test runs in a single process.
+  set(engine_schedules_PARAMETERS LOCALITIES 1)
 endif()
 foreach(test ${tests})
   set(sources ${test}.cpp)
