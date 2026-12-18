@@ -148,10 +148,18 @@ static_assert(applies_binary<seq_policy, std::plus<>, int> == takes_kernel);
 static_assert(applies_binary<par_policy, std::multiplies<double>, double> ==
     takes_kernel);
 
-// another output type, with the lanes of the input's packs
+// another output type, with the lanes of the input's packs, where the backend
+// has packs of float with the lanes of the packs of double (SVE's packs have
+// the length of the hardware's vectors, the packs of float twice the lanes)
+inline constexpr std::size_t double_lanes =
+    ptraits::vector_pack_size_v<ptraits::vector_pack_type_t<double, 0>>;
+inline constexpr bool to_float_takes_kernel = takes_kernel &&
+    ptraits::vector_pack_size_v<
+        ptraits::vector_pack_type_t<float, double_lanes>> == double_lanes;
+
 static_assert(
     applies<seq_policy, decltype(hpx::simd_safe(to_float{})), double, float> ==
-    takes_kernel);
+    to_float_takes_kernel);
 
 // not marked, or not for packs
 static_assert(!applies<seq_policy, user_square, double>);
@@ -353,7 +361,7 @@ void test_elements_per_call()
         lanes);
 
     // the lanes of the packs of the input, also where those of the output
-    // differ (the packs of float have twice as many)
+    // differ (the packs of float have twice as many), where the kernel runs
     using zip_to_float = hpx::util::zip_iterator<double const*, float*>;
     using to_float_iteration = detail::transform_iteration<par_policy,
         decltype(hpx::simd_safe(to_float{})), hpx::identity>;
@@ -362,7 +370,7 @@ void test_elements_per_call()
                         call(to_float_iteration{hpx::simd_safe(to_float{}),
                                  hpx::identity{}},
                             nano)),
-        lanes);
+        to_float_takes_kernel ? lanes : std::size_t(1));
 
     using zip = hpx::util::zip_iterator<double const*, double const*, double*>;
     using binary = detail::transform_binary_iteration<par_policy, marked_add,
