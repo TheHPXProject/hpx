@@ -103,12 +103,37 @@ namespace hpx::serialization::detail {
         max_id = (std::max) (id, max_id);
     }
 
+    void id_registry::assign_id(std::string const& type_name, std::uint32_t id)
+    {
+        register_typename(type_name, id);
+        assigned.push_back(type_name);
+    }
+
+    void id_registry::reset_assigned_ids()
+    {
+        for (std::string const& type_name : assigned)
+            typename_to_id.erase(type_name);
+        assigned.clear();
+
+        // only the predefined ids are left
+        max_id = 0;
+        cache.clear();
+        for (auto const& [type_name, id] : typename_to_id)
+        {
+            max_id = (std::max) (max_id, id);
+
+            auto const it = typename_to_ctor.find(type_name);
+            if (it != typename_to_ctor.end())
+                cache_id(id, it->second);
+        }
+    }
+
     // This makes sure that the registries are consistent.
     void id_registry::fill_missing_typenames()
     {
         // Register all type-names and assign missing ids
         for (std::string const& str : get_unassigned_typenames())
-            register_typename(str, ++max_id);
+            assign_id(str, max_id + 1);
 
         // Go over all registered mappings from type-names to ids and
         // fill in missing id to constructor mappings.

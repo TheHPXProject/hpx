@@ -35,6 +35,7 @@ add_hpx_module(
   DEPENDENCIES PkgConfig::GASNET ${gasnet_additional_dependencies}
   MODULE_DEPENDENCIES
     hpx_errors
+    hpx_format
     hpx_logging
     hpx_runtime_configuration
     hpx_string_util

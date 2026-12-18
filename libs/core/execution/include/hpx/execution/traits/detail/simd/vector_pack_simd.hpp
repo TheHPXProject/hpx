@@ -30,6 +30,26 @@ namespace hpx::datapar::experimental {
 
 #endif
 
+#if defined(HPX_HAVE_DATAPAR_RVV)
+#include <rvv/rvv.hpp>
+
+namespace hpx::datapar::experimental {
+
+    HPX_CXX_CORE_EXPORT using namespace rvv::experimental;
+
+    HPX_CXX_CORE_EXPORT template <typename Vector, typename T>
+    HPX_HOST_DEVICE HPX_FORCEINLINE auto set(
+        Vector& vec, std::size_t const index, T val) noexcept
+    {
+        vec.set(index, val);
+    }
+
+    HPX_CXX_CORE_EXPORT using simd_abi::native;
+    HPX_CXX_CORE_EXPORT using simd_abi::max_fixed_size;
+}    // namespace hpx::datapar::experimental
+
+#endif
+
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <experimental/simd>

@@ -68,6 +68,9 @@ std::filesystem::path get_chunk_directory()
 class file_conduit : public hpx::parcelset::device_conduit_impl<file_conduit>
 {
 public:
+    // each send takes at least this long
+    static constexpr std::chrono::milliseconds send_delay{20};
+
     explicit file_conduit(hpx::util::runtime_configuration const&) {}
 
     static std::string name_impl()
@@ -89,7 +92,7 @@ public:
         // complete the send late, after the parcel has left (the conduit
         // must stay alive until then, also at shutdown)
         std::thread([sent = HPX_MOVE(sent), error]() mutable {
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            std::this_thread::sleep_for(send_delay);
             sent(HPX_MOVE(error));
         }).detach();
     }
@@ -303,6 +306,17 @@ int hpx_main()
             after.chunks_received - before.chunks_received, std::uint64_t(2));
         HPX_TEST_EQ(
             chunks_received_action()(id) - remote_before, std::uint64_t(2));
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+        // the time covers both transfers until they have completed
+        if (conduit->name() == file_conduit::name_impl())
+        {
+            std::chrono::nanoseconds const two_sends =
+                2 * file_conduit::send_delay;
+            HPX_TEST_LTE(static_cast<std::uint64_t>(two_sends.count()),
+                after.send_time - before.send_time);
+        }
+        HPX_TEST_LT(before.receive_time, after.receive_time);
+#endif
     }
 
     // the files are gone once received; the sends of the last results may

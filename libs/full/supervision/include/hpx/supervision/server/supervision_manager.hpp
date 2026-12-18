@@ -415,9 +415,9 @@ namespace hpx::supervision::server {
 
         // Shared implementation of publish_event()/publish_event_no_notify():
         // performs the epoch/terminal-latch state mutation and resolves any
-        // await_terminal() waiters affected by it, but stops short of
-        // delivering anything to observers_/activity_observers_, which is left
-        // to the caller.
+        // await_terminal() waiters affected by it (on a new thread, as their
+        // continuations may block), but stops short of delivering anything to
+        // observers_/activity_observers_, which is left to the caller.
         apply_event_outcome apply_event_and_resolve(
             hpx::id_type const& target, event ev, std::uint64_t epoch);
 

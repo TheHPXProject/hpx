@@ -365,7 +365,7 @@ namespace hpx::parallel::detail {
         return util::detail::algorithm_result<ExPolicy,
             util::in_out_result<SegIter, SegOutIter>>::
             get(hpx::dataflow(
-                [=](std::vector<hpx::future<void>>&& operations)
+                [=](std::vector<hpx::future<void>>&& operations) mutable
                     -> util::in_out_result<SegIter, SegOutIter> {
                     (void) hpx::wait_all_nothrow(operations);
                     std::list<std::exception_ptr> errors;

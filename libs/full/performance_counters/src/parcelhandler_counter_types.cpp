@@ -729,6 +729,10 @@ namespace hpx::performance_counters {
                 device_conduit_statistic<&statistics::bytes_sent>();
             hpx::function<std::int64_t(bool)> bytes_received =
                 device_conduit_statistic<&statistics::bytes_received>();
+            hpx::function<std::int64_t(bool)> send_time =
+                device_conduit_statistic<&statistics::send_time>();
+            hpx::function<std::int64_t(bool)> receive_time =
+                device_conduit_statistic<&statistics::receive_time>();
 
             performance_counters::generic_counter_type_data const
                 counter_types[] = {
@@ -784,7 +788,31 @@ namespace hpx::performance_counters {
                             &performance_counters::locality_raw_counter_creator,
                             _1, HPX_MOVE(bytes_received), _2),
                         &performance_counters::locality_counter_discoverer,
-                        "bytes"}};
+                        "bytes"},
+                    {hpx::util::format(
+                         "/device_conduit/time/{}/sent", conduit_name),
+                        performance_counters::counter_type::elapsed_time,
+                        hpx::util::format("returns the time the {} device "
+                                          "conduit took to send its chunks",
+                            conduit_name),
+                        HPX_PERFORMANCE_COUNTER_V1,
+                        hpx::bind(
+                            &performance_counters::locality_raw_counter_creator,
+                            _1, HPX_MOVE(send_time), _2),
+                        &performance_counters::locality_counter_discoverer,
+                        "ns"},
+                    {hpx::util::format(
+                         "/device_conduit/time/{}/received", conduit_name),
+                        performance_counters::counter_type::elapsed_time,
+                        hpx::util::format("returns the time the {} device "
+                                          "conduit took to receive its chunks",
+                            conduit_name),
+                        HPX_PERFORMANCE_COUNTER_V1,
+                        hpx::bind(
+                            &performance_counters::locality_raw_counter_creator,
+                            _1, HPX_MOVE(receive_time), _2),
+                        &performance_counters::locality_counter_discoverer,
+                        "ns"}};
 
             performance_counters::install_counter_types(
                 counter_types, std::size(counter_types));

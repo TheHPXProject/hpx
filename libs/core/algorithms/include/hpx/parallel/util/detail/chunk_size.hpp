@@ -22,9 +22,11 @@
 #include <hpx/parallel/util/detail/elements_per_task_size.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <concepts>
 #include <cstddef>
 #include <optional>
+#include <ratio>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -275,6 +277,59 @@ namespace hpx::parallel::util::detail {
             policy.parameters(), policy.executor(), iteration_duration, count);
     }
 
+    // The run time of an iteration that the cores of the loop are chosen by.
+    // It is the one get_iteration_duration returned, except for a loop body
+    // whose cores cost more than those of other loops (see
+    // task_size_and_time::core_cost): the parameters compare the loop's time
+    // on one core with the executor's cost of a core, so that time is scaled
+    // down by as much as the loop's cost of a core is above the executor's.
+    // The chunk size still follows from the unscaled time. Nothing is scaled
+    // on an executor without a cost of a core.
+    //
+    // A loop of count iterations that runs on one core with the unscaled time
+    // would do so with the shorter one as well. Its time isn't scaled, so
+    // that the executor isn't asked for its costs: that takes about 0.1 to
+    // 0.2 us, which shows in the run time of a small loop, while
+    // runs_on_one_core can mostly tell without asking.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F>
+    hpx::chrono::steady_duration get_iteration_duration_for_cores(
+        [[maybe_unused]] ExPolicy const& policy, [[maybe_unused]] F const& f,
+        hpx::chrono::steady_duration const& iteration_duration,
+        [[maybe_unused]] std::size_t const count)
+    {
+        using parameters_type =
+            hpx::execution::experimental::extract_executor_parameters_t<
+                std::decay_t<ExPolicy>>;
+        if constexpr (hpx::execution::experimental::extract_uses_task_size_v<
+                          parameters_type>)
+        {
+            auto const loop_cost = hpx::traits::get_task_core_cost<F>::call(f);
+            if (loop_cost.count() > 0 && iteration_duration &&
+                !runs_on_one_core(policy, iteration_duration, count))
+            {
+                auto const core_cost =
+                    hpx::execution::experimental::get_chunking_costs(
+                        policy.executor())
+                        .core_cost;
+                if (core_cost.count() > 0)
+                {
+                    // the executor's share of what a core costs this loop
+                    using nanoseconds =
+                        std::chrono::duration<double, std::nano>;
+                    double const share =
+                        core_cost / nanoseconds(core_cost + loop_cost);
+
+                    // (no time at all would stand for an unknown one)
+                    using hpx::chrono::picoseconds;
+                    return (std::max) (picoseconds(1),
+                        std::chrono::round<picoseconds>(
+                            share * iteration_duration.as_picoseconds()));
+                }
+            }
+        }
+        return iteration_duration;
+    }
+
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
         typename IterOrR, typename Stride = std::size_t>
     hpx::util::iterator_range<chunk_size_iterator<IterOrR>>
@@ -294,17 +349,20 @@ namespace hpx::parallel::util::detail {
             get_iteration_elements<ExPolicy, IterOrR>(f, iteration_duration);
         std::size_t const groups = (count + elements - 1) / elements;
 
+        auto const duration_for_cores = get_iteration_duration_for_cores(
+            policy, f, iteration_duration, groups);
+
         // one chunk on one core, what the parameters would choose
         std::size_t max_chunks = 1;
         std::size_t chunk_size = groups;
-        if (runs_on_one_core(policy, iteration_duration, groups))
+        if (runs_on_one_core(policy, duration_for_cores, groups))
         {
             cores = 1;
         }
         else
         {
             cores = hpx::execution::experimental::processing_units_count(
-                policy.parameters(), policy.executor(), iteration_duration,
+                policy.parameters(), policy.executor(), duration_for_cores,
                 groups);
 
             max_chunks = hpx::execution::experimental::maximal_number_of_chunks(
@@ -578,17 +636,20 @@ namespace hpx::parallel::util::detail {
             get_iteration_elements<ExPolicy, FwdIter>(f, iteration_duration);
         std::size_t const groups = (count + elements - 1) / elements;
 
+        auto const duration_for_cores = get_iteration_duration_for_cores(
+            policy, f, iteration_duration, groups);
+
         // one chunk on one core, what the parameters would choose
         std::size_t max_chunks = 1;
         std::size_t chunk_size = groups;
-        if (runs_on_one_core(policy, iteration_duration, groups))
+        if (runs_on_one_core(policy, duration_for_cores, groups))
         {
             cores = 1;
         }
         else
         {
             cores = hpx::execution::experimental::processing_units_count(
-                policy.parameters(), policy.executor(), iteration_duration,
+                policy.parameters(), policy.executor(), duration_for_cores,
                 groups);
 
             max_chunks = hpx::execution::experimental::maximal_number_of_chunks(
@@ -610,8 +671,7 @@ namespace hpx::parallel::util::detail {
         if (stride != 1)
         {
             chunk_size = (std::max) (static_cast<std::size_t>(stride),
-                static_cast<std::size_t>(
-                    (chunk_size + stride - 1) / stride * stride));
+                (chunk_size + stride - 1) / stride * stride);
         }
 
         // Report the calculated parameters to the corresponding parameters
@@ -654,8 +714,11 @@ namespace hpx::parallel::util::detail {
             get_iteration_duration(policy, f, count);
         std::size_t const elements =
             get_iteration_elements<ExPolicy, IterOrR>(f, iteration_duration);
-        if (!runs_on_one_core(
-                policy, iteration_duration, (count + elements - 1) / elements))
+        std::size_t const groups = (count + elements - 1) / elements;
+        if (!runs_on_one_core(policy,
+                get_iteration_duration_for_cores(
+                    policy, f, iteration_duration, groups),
+                groups))
         {
             return false;
         }
@@ -699,8 +762,7 @@ namespace hpx::parallel::util::detail {
         if (stride != 1)
         {
             chunk_size = (std::max) (static_cast<std::size_t>(stride),
-                static_cast<std::size_t>(
-                    (chunk_size + stride - 1) / stride * stride));
+                (chunk_size + stride - 1) / stride * stride);
         }
 
         if (!is_one_core_loop<ExPolicy, FwdIter>(policy, f, count, chunk_size))
