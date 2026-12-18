@@ -25,6 +25,7 @@ set(tests
     suspend_thread
     suspend_thread_external
     # suspend_thread_timed
+    unknown_pool_name
     used_pus
     worker_thread_num_pools
 )
@@ -37,6 +38,8 @@ set(scheduler_binding_check_PARAMETERS THREADS_PER_LOCALITY -1)
 
 set(named_pool_executor_PARAMETERS THREADS_PER_LOCALITY 4)
 set(resource_partitioner_info_PARAMETERS THREADS_PER_LOCALITY 4)
+# the pool "custom" and the default pool
+set(unknown_pool_name_PARAMETERS THREADS_PER_LOCALITY 2)
 set(used_pus_PARAMETERS THREADS_PER_LOCALITY 4 RUN_SERIAL)
 
 set(scheduler_pool_pus_PARAMETERS THREADS_PER_LOCALITY -1)
