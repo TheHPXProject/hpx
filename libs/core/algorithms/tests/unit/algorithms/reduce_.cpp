@@ -5,12 +5,17 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/algorithm.hpp>
+#include <hpx/functional.hpp>
 #include <hpx/init.hpp>
+#include <hpx/numeric.hpp>
 
 #include <climits>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <iostream>
+#include <list>
+#include <numeric>
 #include <random>
 #include <string>
 #include <utility>
@@ -308,6 +313,346 @@ void test_reduce_final_fold_calls()
     }
 }
 
+// any reduction on floating point values
+auto const plus_lambda = [](double a, double b) { return a + b; };
+auto const max_lambda = [](double a, double b) { return a < b ? b : a; };
+
+// takes a non-const lvalue, so the blocks can't give it their temporaries
+struct reduce_non_const_ref
+{
+    double operator()(double& lhs, double const& rhs) const
+    {
+        return lhs + rhs;
+    }
+};
+
+// the seq versions combine blocks of 4 first for any reduction on floating
+// point values, sizes 0 to 9 cover the rest after the last block (all values
+// and results are exact, so the order doesn't matter)
+template <typename Reduce>
+void test_reduce_seq_blocks(Reduce r, std::vector<double> const& c)
+{
+    using hpx::execution::seq;
+
+    for (std::size_t n = 0; n <= c.size(); ++n)
+    {
+        auto first = c.begin();
+        auto last = c.begin() + static_cast<std::ptrdiff_t>(n);
+
+        double const result = std::accumulate(first, last, 3.0, r);
+        double const result_of_squares =
+            std::inner_product(first, last, first, 3.0, r, std::multiplies<>());
+
+        HPX_TEST_EQ(hpx::reduce(seq, first, last, 3.0, r), result);
+        HPX_TEST_EQ(hpx::transform_reduce(seq, first, last, 3.0, r,
+                        [](double x) { return x * x; }),
+            result_of_squares);
+        HPX_TEST_EQ(hpx::transform_reduce(
+                        seq, first, last, first, 3.0, r, std::multiplies<>()),
+            result_of_squares);
+    }
+}
+
+void test_reduce_seq_blocks()
+{
+    using hpx::execution::seq;
+
+    std::vector<double> c{1, 2, 3, 4, 5, 6, 7, 8, 9};
+    for (std::size_t n = 0; n <= c.size(); ++n)
+    {
+        auto first = c.begin();
+        auto last = c.begin() + static_cast<std::ptrdiff_t>(n);
+
+        double const sum = std::accumulate(first, last, 100.0);
+        double const sum_of_squares =
+            std::inner_product(first, last, first, 100.0);
+
+        HPX_TEST_EQ(hpx::reduce(seq, first, last, 100.0), sum);
+        HPX_TEST_EQ(hpx::transform_reduce(seq, first, last, 100.0,
+                        std::plus<>(), [](double x) { return x * x; }),
+            sum_of_squares);
+        HPX_TEST_EQ(hpx::transform_reduce(seq, first, last, first, 100.0),
+            sum_of_squares);
+    }
+
+    // powers of two keep the products exact
+    std::vector<double> const powers{0.5, 4, 2, 0.25, 8, 1, 16, 0.5, 2};
+    test_reduce_seq_blocks(plus_lambda, c);
+    test_reduce_seq_blocks(std::multiplies<>(), powers);
+    test_reduce_seq_blocks(max_lambda, powers);
+
+    // minus can't be regrouped, it keeps the left-to-right result
+    for (std::size_t n = 0; n <= c.size(); ++n)
+    {
+        auto last = c.begin() + static_cast<std::ptrdiff_t>(n);
+        HPX_TEST_EQ(hpx::reduce(seq, c.begin(), last, 100.0, std::minus<>()),
+            std::accumulate(c.begin(), last, 100.0, std::minus<>()));
+    }
+
+    // reduce only: transform_reduce passes temporaries to the reduction
+    for (std::size_t n = 0; n <= c.size(); ++n)
+    {
+        auto last = c.begin() + static_cast<std::ptrdiff_t>(n);
+        HPX_TEST_EQ(
+            hpx::reduce(seq, c.begin(), last, 3.0, reduce_non_const_ref{}),
+            std::accumulate(c.begin(), last, 3.0));
+    }
+}
+
+// par reduce and both transform_reduce combine blocks of 4 in their chunks
+// too, chunk sizes 1 to 9 cover every remainder after a block
+template <typename ExPolicy>
+void test_reduce_par_blocks(ExPolicy&& policy)
+{
+    for (std::size_t n : {0, 1, 5, 99, 1000, 10007})
+    {
+        std::vector<double> c(n);
+        std::iota(c.begin(), c.end(), 1.0);
+
+        double const sum = std::accumulate(c.begin(), c.end(), 100.0);
+        double const sum_of_squares =
+            std::inner_product(c.begin(), c.end(), c.begin(), 100.0);
+
+        HPX_TEST_EQ(hpx::reduce(policy, c.begin(), c.end(), 100.0), sum);
+        HPX_TEST_EQ(hpx::transform_reduce(policy, c.begin(), c.end(), 100.0,
+                        std::plus<>(), [](double x) { return x * x; }),
+            sum_of_squares);
+        HPX_TEST_EQ(
+            hpx::transform_reduce(policy, c.begin(), c.end(), c.begin(), 100.0),
+            sum_of_squares);
+    }
+}
+
+// c holds exact values, so that any order gives the same result
+template <typename ExPolicy, typename Reduce>
+void test_reduce_par_blocks(
+    ExPolicy&& policy, Reduce r, std::vector<double> const& c)
+{
+    double const result = std::accumulate(c.begin(), c.end(), 3.0, r);
+    double const result_of_squares = std::inner_product(
+        c.begin(), c.end(), c.begin(), 3.0, r, std::multiplies<>());
+
+    HPX_TEST_EQ(hpx::reduce(policy, c.begin(), c.end(), 3.0, r), result);
+    HPX_TEST_EQ(hpx::transform_reduce(policy, c.begin(), c.end(), 3.0, r,
+                    [](double x) { return x * x; }),
+        result_of_squares);
+    HPX_TEST_EQ(hpx::transform_reduce(policy, c.begin(), c.end(), c.begin(),
+                    3.0, r, std::multiplies<>()),
+        result_of_squares);
+}
+
+template <typename ExPolicy>
+void test_reduce_par_blocks_ops(ExPolicy&& policy)
+{
+    std::vector<double> c(1007);
+    std::iota(c.begin(), c.end(), 1.0);
+    test_reduce_par_blocks(policy, plus_lambda, c);
+
+    // products of these powers of two stay exact in any order
+    std::vector<double> powers(1007);
+    double const factors[] = {2, 0.5, 4, 0.25, 1};
+    for (std::size_t i = 0; i != powers.size(); ++i)
+    {
+        powers[i] = factors[i % 5];
+    }
+    test_reduce_par_blocks(policy, std::multiplies<>(), powers);
+
+    // the maximum is somewhere in the middle
+    for (std::size_t i = 0; i != c.size(); ++i)
+    {
+        c[i] = static_cast<double>((i * 37) % 1009);
+    }
+    test_reduce_par_blocks(policy, max_lambda, c);
+
+    // reduce only: transform_reduce passes temporaries to the reduction
+    HPX_TEST_EQ(
+        hpx::reduce(policy, c.begin(), c.end(), 3.0, reduce_non_const_ref{}),
+        std::accumulate(c.begin(), c.end(), 3.0));
+}
+
+void test_reduce_par_blocks()
+{
+    using hpx::execution::par;
+    using hpx::execution::experimental::static_chunk_size;
+
+    test_reduce_par_blocks(par);
+    test_reduce_par_blocks_ops(par);
+    for (std::size_t chunk_size = 1; chunk_size <= 9; ++chunk_size)
+    {
+        test_reduce_par_blocks(par.with(static_chunk_size(chunk_size)));
+        test_reduce_par_blocks_ops(par.with(static_chunk_size(chunk_size)));
+    }
+}
+
+// these give the same result with and without the blocks
+struct convert_const_only
+{
+    double operator()(double const& x) const
+    {
+        return 2 * x;
+    }
+    double operator()(double&) const = delete;
+};
+
+// gives another value for a non-const element
+struct convert_by_reference_kind
+{
+    double operator()(double& x) const
+    {
+        return 2 * x;
+    }
+    double operator()(double const& x) const
+    {
+        return x;
+    }
+};
+
+struct value_holder
+{
+    double value;
+};
+
+// ends a range at the first 0
+struct end_at_zero
+{
+    friend bool operator==(std::vector<double>::const_iterator it, end_at_zero)
+    {
+        return *it == 0.0;
+    }
+};
+
+// conversions and init types, with and without the blocks
+void test_reduce_seq_conversions()
+{
+    using hpx::execution::seq;
+
+    std::vector<double> c{1, 2, 3, 4, 5, 6, 7, 8, 9};
+
+    // a conversion which takes only const arguments
+    std::list<double> l{1, 2, 3, 4, 5};
+    HPX_TEST_EQ(hpx::transform_reduce(seq, l.begin(), l.end(), 0.0,
+                    std::plus<>(), convert_const_only{}),
+        30.0);
+    HPX_TEST_EQ(hpx::transform_reduce(seq, c.begin(), c.end(), 0.0,
+                    std::plus<>(), convert_const_only{}),
+        90.0);
+
+    // the conversion gets const elements, as before
+    HPX_TEST_EQ(hpx::transform_reduce(seq, c.begin(), c.end(), 0.0,
+                    std::plus<>(), convert_by_reference_kind{}),
+        45.0);
+
+    // hpx::reference_wrapper elements with a pointer to member
+    std::vector<value_holder> values{{1}, {2}, {3}, {4}, {5}};
+    std::vector<hpx::reference_wrapper<value_holder>> refs(
+        values.begin(), values.end());
+    HPX_TEST_EQ(hpx::transform_reduce(seq, refs.begin(), refs.end(), 0.0,
+                    std::plus<>(), &value_holder::value),
+        15.0);
+
+    // elements which are converted to a narrower init type one by one
+    std::vector<double> d(8, 1.5);
+    HPX_TEST_EQ(
+        hpx::reduce(seq, d.begin(), d.begin() + 4, 16, std::multiplies<>()),
+        81);
+    HPX_TEST_EQ(hpx::reduce(seq, d.begin(), d.end(), 0, std::plus<>()), 8);
+
+    // float elements are added in double, the type of init
+    std::vector<float> f{16777216.f, 1.f, 1.f, 1.f, 1.f};
+    HPX_TEST_EQ(hpx::reduce(seq, f.begin(), f.end(), 0.0) - 16777216.0, 4.0);
+
+    // double elements are added to a float init one by one, each 1 is lost
+    std::vector<double> g{16777216.0, 1.0, 1.0, 1.0, 1.0};
+    HPX_TEST_EQ(hpx::reduce(seq, g.begin(), g.end(), 0.f), 16777216.f);
+
+    // signed integers keep adding in order, so this doesn't overflow
+    auto plus_no_overflow = [](int a, int b) {
+        std::int64_t const sum = std::int64_t(a) + b;
+        HPX_TEST(sum >= INT_MIN && sum <= INT_MAX);
+        return static_cast<int>(sum);
+    };
+    std::vector<int> ints{INT_MAX, INT_MAX, 0, 0, 0};
+    HPX_TEST_EQ(
+        hpx::reduce(seq, ints.begin(), ints.end(), -INT_MAX, plus_no_overflow),
+        INT_MAX);
+
+    // an end which can't be subtracted from the iterator
+    std::vector<double> z{1, 2, 3, 4, 5, 0};
+    HPX_TEST_EQ(
+        hpx::ranges::reduce(seq, z.cbegin(), end_at_zero{}, 0.0, plus_lambda),
+        15.0);
+}
+
+// generic reductions which add to their first argument, as master accepts
+auto const accumulate_lvalue = [](auto& acc, auto const& x) {
+    acc += x;
+    return acc;
+};
+auto const accumulate_forwarding = [](auto&& acc, auto&& x) {
+    acc += x;
+    return acc;
+};
+
+template <typename T, typename ExPolicy>
+void test_reduce_accumulating(ExPolicy&& policy)
+{
+    for (std::size_t n : {0, 1, 5, 9, 1007})
+    {
+        std::vector<T> c(n);
+        std::iota(c.begin(), c.end(), T(1));
+
+        T const sum = std::accumulate(c.begin(), c.end(), T(3));
+        T const sum_of_squares =
+            std::inner_product(c.begin(), c.end(), c.begin(), T(3));
+
+        HPX_TEST_EQ(
+            hpx::reduce(policy, c.begin(), c.end(), T(3), accumulate_lvalue),
+            sum);
+        HPX_TEST_EQ(hpx::reduce(policy, c.begin(), c.end(), T(3),
+                        accumulate_forwarding),
+            sum);
+
+        // accumulate_lvalue doesn't compile with transform_reduce
+        HPX_TEST_EQ(hpx::transform_reduce(policy, c.begin(), c.end(), T(3),
+                        accumulate_forwarding, [](T x) { return x * x; }),
+            sum_of_squares);
+        HPX_TEST_EQ(hpx::transform_reduce(policy, c.begin(), c.end(), c.begin(),
+                        T(3), accumulate_forwarding, std::multiplies<>()),
+            sum_of_squares);
+    }
+}
+
+void test_reduce_accumulating()
+{
+    using hpx::execution::par;
+    using hpx::execution::seq;
+
+    test_reduce_accumulating<int>(seq);
+    test_reduce_accumulating<int>(par);
+    test_reduce_accumulating<double>(seq);
+    test_reduce_accumulating<double>(par);
+}
+
+// a reducer which needs a std::string as second argument, the plain loop
+// never calls it with two values of init's type
+void test_reduce_element_only_op()
+{
+    using hpx::execution::seq;
+
+    std::vector<std::string> const c{"ab", "cde", "f", "ghij", "k"};
+    std::size_t size = 0;
+    for (auto const& s : c)
+        size += s.size();
+
+    auto const add_size = [](auto& acc, auto const& x) {
+        return acc + x.size();
+    };
+    HPX_TEST_EQ(
+        hpx::reduce(seq, c.begin(), c.end(), std::size_t(0), add_size), size);
+    HPX_TEST_EQ(hpx::reduce(seq, c.begin(), c.end(), 0.0, add_size),
+        static_cast<double>(size));
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
@@ -325,6 +670,11 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_reduce_init_wider_than_value_type();
     test_reduce_non_const_op();
     test_reduce_final_fold_calls();
+    test_reduce_seq_blocks();
+    test_reduce_par_blocks();
+    test_reduce_seq_conversions();
+    test_reduce_accumulating();
+    test_reduce_element_only_op();
 
     reduce_exception_test();
     reduce_bad_alloc_test();
