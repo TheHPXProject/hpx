@@ -7,6 +7,7 @@
 // A reset of the creation and cleanup idle rates starts a new interval. While
 // every worker runs a thread that has not returned no time moves, so a read
 // right after a reset sees an empty interval and gets 10000 (no idle time).
+// Reads with a reset while threads return must not give a negative rate.
 
 #include <hpx/execution.hpp>
 #include <hpx/future.hpp>
@@ -24,6 +25,32 @@
 #include <mutex>
 #include <thread>
 #include <utility>
+
+#if defined(HPX_HAVE_THREAD_IDLE_RATES) &&                                     \
+    defined(HPX_HAVE_THREAD_CREATION_AND_CLEANUP_RATES)
+template <typename Pool>
+hpx::execution::parallel_executor on_worker(Pool& pool, std::size_t i)
+{
+    return hpx::execution::parallel_executor(&pool,
+        hpx::threads::thread_priority::default_,
+        hpx::threads::thread_stacksize::default_,
+        hpx::threads::thread_schedule_hint(static_cast<std::int16_t>(i)));
+}
+
+// runs empty threads on worker i, one after the other, until stop is set
+template <typename Pool>
+void run_chain(Pool& pool, std::size_t i, std::atomic<bool>& stop,
+    std::atomic<std::size_t>& running)
+{
+    if (stop)
+    {
+        --running;
+        return;
+    }
+    hpx::post(on_worker(pool, i),
+        [&pool, i, &stop, &running] { run_chain(pool, i, stop, running); });
+}
+#endif
 
 int main()
 {
@@ -67,18 +94,11 @@ int main()
 
     auto const all = static_cast<std::size_t>(-1);
 
-    auto const on_worker = [&pool](std::size_t i) {
-        return hpx::execution::parallel_executor(&pool,
-            hpx::threads::thread_priority::default_,
-            hpx::threads::thread_stacksize::default_,
-            hpx::threads::thread_schedule_hint(static_cast<std::int16_t>(i)));
-    };
-
     // A worker's times move only when one of its threads returns, so run one
     // thread on each worker first. Without time to reset from, the reset
     // would copy only zeros and the test could not tell the fields apart.
     for (std::size_t i = 0; i != num_threads; ++i)
-        hpx::post(on_worker(i), [] {});
+        hpx::post(on_worker(pool, i), [] {});
     for (std::size_t i = 0; i != num_threads; ++i)
     {
         auto const deadline =
@@ -97,7 +117,7 @@ int main()
     std::atomic<bool> release(false);
     for (std::size_t i = 0; i != num_threads; ++i)
     {
-        hpx::post(on_worker(i), [&] {
+        hpx::post(on_worker(pool, i), [&] {
             ++started;
             while (!release)
             {
@@ -114,6 +134,33 @@ int main()
     HPX_TEST_EQ(pool.avg_cleanup_idle_rate(all, false), std::int64_t(10000));
 
     release = true;
+
+    // A worker adds a thread's time to exec before it moves tfunc, and the
+    // two are read separately, so a read can see more exec than tfunc time.
+    // Read with a reset while the workers run short threads back to back.
+    std::atomic<bool> stop(false);
+    std::atomic<std::size_t> running(num_threads);
+    for (std::size_t i = 0; i != num_threads; ++i)
+    {
+        hpx::post(on_worker(pool, i),
+            [&pool, i, &stop, &running] { run_chain(pool, i, stop, running); });
+    }
+
+    std::size_t negative = 0;
+    auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (std::chrono::steady_clock::now() < end)
+    {
+        if (pool.avg_creation_idle_rate(all, true) < 0)
+            ++negative;
+        if (pool.avg_cleanup_idle_rate(all, true) < 0)
+            ++negative;
+    }
+    HPX_TEST_EQ(negative, std::size_t(0));
+
+    stop = true;
+    while (running != 0)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
     pool.stop(l, true);
 #endif
 
