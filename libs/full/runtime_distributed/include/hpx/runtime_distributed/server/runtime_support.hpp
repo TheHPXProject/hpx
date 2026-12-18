@@ -52,7 +52,10 @@ namespace hpx::components::server {
 
     ///////////////////////////////////////////////////////////////////////////
     /// Implements runtime-support operations on a locality.
-    HPX_CXX_EXPORT class runtime_support
+    ///
+    /// A locality hosts the components living on it: AGAS asks it to delete
+    /// them once they have no references anymore (see component_host).
+    HPX_CXX_EXPORT class runtime_support : public component_host
     {
     private:
         using plugin_map_mutex_type = hpx::spinlock;
@@ -91,10 +94,15 @@ namespace hpx::components::server {
         // constructor
         explicit runtime_support(hpx::util::runtime_configuration& cfg);
 
-        ~runtime_support()
+        ~runtime_support() override
         {
             tidy();
         }
+
+        // Delete the given component living on this locality, it has no
+        // references anymore
+        void destroy_component(
+            naming::gid_type const& gid, naming::address const& addr) override;
 
         /// \brief finalize() will be called just before the instance gets
         ///        destructed
