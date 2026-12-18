@@ -13,6 +13,7 @@
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/naming.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
 
 #include <hpx/components/component_storage/export_definitions.hpp>
@@ -25,6 +26,24 @@
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::components::server {
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The credits component_storage::renew_credits has taken from AGAS. They
+    // are wrapped as plain data: an action that returns gid_types hands them
+    // to managed id_types of the caller, which would give them back when they
+    // go away.
+    struct renewed_credits
+    {
+        std::vector<naming::gid_type> gids;
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned)
+        {
+            // clang-format off
+            ar & gids;
+            // clang-format on
+        }
+    };
 
     ///////////////////////////////////////////////////////////////////////////
     // Holds the serialized state of components. All of it is kept on the
@@ -94,10 +113,11 @@ namespace hpx::components::server {
         std::vector<char> get_data(naming::gid_type const&) const;
 
         // Take the credits of the data stored for the given id once more from
-        // AGAS. A re-creation calls this right before it de-serializes the
-        // data, as the managed ids of that copy own the credits of the data
-        // then.
-        void renew_credits(naming::gid_type const&) const;
+        // AGAS, and return them. A re-creation calls this right before it
+        // de-serializes the data, as the managed ids of that copy own the
+        // credits of the data then. The re-creation gives back those of the
+        // returned credits that no loaded id owns.
+        renewed_credits renew_credits(naming::gid_type const&) const;
 
         // Return the number of stored components.
         std::size_t size() const;

@@ -21,10 +21,73 @@
 
 #include <hpx/components/component_storage/server/component_storage.hpp>
 
+#include <algorithm>
 #include <memory>
 #include <vector>
 
 namespace hpx::components::server {
+
+    namespace detail {
+
+        // Gives back those of the credits a re-creation has renewed that no
+        // managed id it has loaded owns: the de-serialization failed before it
+        // got to them (or skipped them). The others are given back by the
+        // loaded ids themselves.
+        //
+        // Each loaded id is matched to one renewed credit of the same gid, of
+        // the same amount if there is one (they are the same normally, the
+        // data was written with the stored credits). A credit matched wrongly
+        // is kept, which only keeps the object it refers to alive too long. A
+        // credit given back although a loaded id owns it could delete an
+        // object that is still used, so nothing is given back if this fails.
+        inline void return_not_loaded_credits(
+            std::vector<naming::gid_type> const& renewed,
+            std::vector<naming::gid_type> const& loaded) noexcept
+        {
+            try
+            {
+                std::vector<naming::gid_type> left(renewed);
+                for (naming::gid_type const& gid : loaded)
+                {
+                    naming::gid_type const stripped =
+                        naming::detail::get_stripped_gid(gid);
+                    auto match = left.end();
+                    for (auto it = left.begin(); it != left.end(); ++it)
+                    {
+                        if (*it == naming::invalid_gid ||
+                            naming::detail::get_stripped_gid(*it) != stripped)
+                        {
+                            continue;
+                        }
+                        if (naming::detail::get_credit_from_gid(*it) ==
+                            naming::detail::get_credit_from_gid(gid))
+                        {
+                            match = it;
+                            break;
+                        }
+                        if (match == left.end())
+                        {
+                            match = it;
+                        }
+                    }
+                    if (match != left.end())
+                    {
+                        *match = naming::invalid_gid;
+                    }
+                }
+
+                left.erase(
+                    std::remove(left.begin(), left.end(), naming::invalid_gid),
+                    left.end());
+                component_storage::return_credits(left);
+            }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
+            catch (...)
+            {
+                // the credits are kept, the objects they refer to stay alive
+            }
+        }
+    }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
     // Migrate given component from the storage it is stored in
@@ -55,20 +118,36 @@ namespace hpx::components::server {
     void resurrect_component_here(std::vector<char> const& data,
         hpx::id_type const& to_resurrect, hpx::id_type const& storage)
     {
-        // The managed ids in the data get the credits the data owns, as soon
-        // as they are de-serialized. If the re-creation fails, also in the
-        // middle of the de-serialization, they give them back. So the storage
-        // takes the same credits once more, right before: it owns them,
-        // whatever happens to the ids of this try, and gives them back when it
-        // removes the data after a successful re-creation. A try that fails
-        // before it gets here renews nothing.
-        hpx::async<component_storage::renew_credits_action>(
-            storage, naming::detail::get_stripped_gid(to_resurrect.get_gid()))
-            .get();
-
         std::shared_ptr<Component> ptr;
         {
             serialization::input_archive archive(data, data.size(), nullptr);
+
+            // the de-serialization records the managed ids it loads here
+            auto const& loaded =
+                archive
+                    .get_extra_data<serialization::detail::loaded_gid_types>()
+                    .gids();
+
+            // The managed ids in the data get the credits the data owns, as
+            // soon as they are de-serialized. If the re-creation fails, also
+            // in the middle of the de-serialization, they give them back. So
+            // the storage takes the same credits once more, right before: it
+            // owns them, whatever happens to the ids of this try, and gives
+            // them back when it removes the data after a successful
+            // re-creation. A try that fails before it gets here renews
+            // nothing.
+            renewed_credits const renewed =
+                hpx::async<component_storage::renew_credits_action>(storage,
+                    naming::detail::get_stripped_gid(to_resurrect.get_gid()))
+                    .get();
+
+            // Whether it succeeds or fails, the renewed credits of the ids the
+            // de-serialization hasn't loaded are owned by nobody: give them
+            // back. The loaded ids give back their own if they go away.
+            auto const give_back = hpx::experimental::scope_exit([&]() {
+                detail::return_not_loaded_credits(renewed.gids, loaded);
+            });
+
             archive >> ptr;
         }
 

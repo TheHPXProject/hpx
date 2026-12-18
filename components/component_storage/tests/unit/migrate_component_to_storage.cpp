@@ -405,7 +405,21 @@ struct state_server
     void serialize(Archive& ar, unsigned)
     {
         // clang-format off
-        ar & data_ & other_;
+        ar & data_;
+        // clang-format on
+
+        // fails once on request, right before loading a managed id
+        if constexpr (std::is_same_v<Archive,
+                          hpx::serialization::input_archive>)
+        {
+            if (fail_before_load.exchange(false))
+            {
+                throw std::runtime_error("failed to load on request");
+            }
+        }
+
+        // clang-format off
+        ar & other_;
         // clang-format on
 
         // fails once on request, right after loading a managed id
@@ -428,6 +442,11 @@ struct state_server
         fail_next_load = true;
     }
 
+    static void set_fail_before_load()
+    {
+        fail_before_load = true;
+    }
+
     static int get_finished()
     {
         return finished;
@@ -440,6 +459,7 @@ struct state_server
     static std::atomic<int> finished;
     static std::atomic<int> started;
     static std::atomic<bool> fail_next_load;
+    static std::atomic<bool> fail_before_load;
 
 private:
     std::vector<int> data_;
@@ -449,6 +469,7 @@ private:
 std::atomic<int> state_server::finished(0);
 std::atomic<int> state_server::started(0);
 std::atomic<bool> state_server::fail_next_load(false);
+std::atomic<bool> state_server::fail_before_load(false);
 
 using state_server_type = hpx::components::component<state_server>;
 HPX_REGISTER_COMPONENT(state_server_type, state_server)
@@ -469,6 +490,8 @@ HPX_REGISTER_ACTION(busy_work_action)
 HPX_PLAIN_ACTION(state_server::get_finished, get_finished_action)
 HPX_PLAIN_ACTION(state_server::get_started, get_started_action)
 HPX_PLAIN_ACTION(state_server::set_fail_next_load, set_fail_next_load_action)
+HPX_PLAIN_ACTION(
+    state_server::set_fail_before_load, set_fail_before_load_action)
 
 namespace {
 
@@ -628,7 +651,9 @@ namespace {
 
     // A re-creation that fails while de-serializing, after it has loaded a
     // managed id, must not give back the reference the stored data owns. The
-    // object stays stored, and a second try succeeds.
+    // object stays stored, and a second try succeeds. One that fails before
+    // it has loaded the id gives back the reference it has taken for it: the
+    // object it refers to is deleted in the end.
     void test_failed_load(hpx::id_type const& source,
         hpx::id_type const& target,
         hpx::components::component_storage const& storage)
@@ -659,6 +684,25 @@ namespace {
             HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(1));
 
             // give a wrongly returned reference the time to delete the object
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
+            HPX_TEST_EQ(get_alive_action()(hpx::find_here()), 1);
+
+            // A re-creation that fails before it has loaded the managed id
+            // must give back the credit renewed for it: nobody else does, and
+            // the object it refers to would never be deleted.
+            set_fail_before_load_action()(target);
+            caught = false;
+            try
+            {
+                hpx::components::migrate_from_storage<state_server>(id, target)
+                    .get();
+            }
+            catch (std::exception const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+            HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(1));
             hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
             HPX_TEST_EQ(get_alive_action()(hpx::find_here()), 1);
 

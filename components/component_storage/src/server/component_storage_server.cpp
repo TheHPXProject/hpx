@@ -186,9 +186,10 @@ namespace hpx::components::server {
         e.host = hpx::id_type();
     }
 
-    void component_storage::renew_credits(naming::gid_type const& id) const
+    renewed_credits component_storage::renew_credits(
+        naming::gid_type const& id) const
     {
-        std::vector<naming::gid_type> credits;
+        renewed_credits credits;
         {
             std::lock_guard<mutex_type> l(mtx_);
             auto const it = data_.find(naming::detail::get_stripped_gid(id));
@@ -198,16 +199,17 @@ namespace hpx::components::server {
                     "component_storage::renew_credits",
                     "no component with the id {} is stored here", id);
             }
-            credits = it->second.credits;
+            credits.gids = it->second.credits;
         }
 
         // The stored gids keep their credits: this only adds as many as each
         // of them has to the count of AGAS, for the copy to give back.
-        for (naming::gid_type const& gid : credits)
+        for (naming::gid_type const& gid : credits.gids)
         {
             agas::incref(launch::sync, naming::detail::get_stripped_gid(gid),
                 naming::detail::get_credit_from_gid(gid));
         }
+        return credits;
     }
 
     std::vector<char> component_storage::get_data(
