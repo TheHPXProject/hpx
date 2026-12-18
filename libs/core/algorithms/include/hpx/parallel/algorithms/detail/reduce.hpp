@@ -22,10 +22,9 @@
 
 namespace hpx::parallel::detail {
 
-    // Combine blocks of 4 first (util::detail::reduce_n_ind_helper) only for
-    // floating point elements of init's type and an r that may be regrouped:
-    // only the grouping of the calls of r changes. r always gets a T& first,
-    // as in the plain loop, std::conjunction probes it only if the rest holds.
+    // Whether r may be regrouped: not minus, divides or modulus, also when
+    // their type argument isn't T or they are wrapped (std::ref, wrappers
+    // that declare the function they wrap).
     template <typename T, typename Reduce>
     struct reduce_may_regroup
       : std::bool_constant<hpx::traits::binary_operation_of_v<Reduce, T> !=
@@ -37,22 +36,38 @@ namespace hpx::parallel::detail {
     {
     };
 
-    // std::minus<U> and friends for any U, which binary_operation_of only
-    // knows for U == T
-    template <typename T, template <typename> typename Op, typename U>
-    struct reduce_may_regroup<T, Op<U>>
-      : std::bool_constant<!std::is_same_v<Op<U>, std::minus<U>> &&
-            !std::is_same_v<Op<U>, std::divides<U>> &&
-            !std::is_same_v<Op<U>, std::modulus<U>> &&
-            hpx::traits::binary_operation_of_v<Op<U>, T> !=
-                hpx::traits::binary_operation::minus &&
-            hpx::traits::binary_operation_of_v<Op<U>, T> !=
-                hpx::traits::binary_operation::divides &&
-            hpx::traits::binary_operation_of_v<Op<U>, T> !=
-                hpx::traits::binary_operation::modulus>
+    template <typename T, typename Reduce>
+        requires(hpx::traits::has_underlying_function<Reduce>)
+    struct reduce_may_regroup<T, Reduce>
+      : reduce_may_regroup<T, hpx::traits::underlying_function_t<Reduce>>
     {
     };
 
+    template <typename T, typename Op>
+    struct reduce_may_regroup<T, std::reference_wrapper<Op>>
+      : reduce_may_regroup<T, std::remove_cv_t<Op>>
+    {
+    };
+
+    template <typename T, typename U>
+    struct reduce_may_regroup<T, std::minus<U>> : std::false_type
+    {
+    };
+
+    template <typename T, typename U>
+    struct reduce_may_regroup<T, std::divides<U>> : std::false_type
+    {
+    };
+
+    template <typename T, typename U>
+    struct reduce_may_regroup<T, std::modulus<U>> : std::false_type
+    {
+    };
+
+    // Combine blocks of 4 first (util::detail::reduce_n_ind_helper) only for
+    // floating point elements of init's type and an r that may be regrouped:
+    // only the grouping of the calls of r changes. r always gets a T& first,
+    // as in the plain loop, std::conjunction probes it only if the rest holds.
     template <typename T, typename Reduce, typename Elem>
     inline constexpr bool reduce_in_blocks =
         std::conjunction_v<std::is_floating_point<T>,
