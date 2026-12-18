@@ -1,5 +1,5 @@
 //  Copyright (c) 2018 Christopher Ogle
-//  Copyright (c) 2020-2025 Hartmut Kaiser
+//  Copyright (c) 2020-2026 Hartmut Kaiser
 //  Copyright (c) 2021 Akhil J Nair
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -44,7 +44,8 @@ void test_shift_right_sent(IteratorTag)
         std::begin(c), sentinel<std::size_t>{*std::rbegin(c)}, -4);
     HPX_TEST(std::equal(std::begin(c), std::end(c) - 1, std::begin(d)));
 
-    std::size_t n = (std::rand() % (std::size_t) ARR_SIZE) + 1;
+    // the sentinel leaves ARR_SIZE - 1 elements to shift
+    std::size_t n = (std::rand() % ((std::size_t) ARR_SIZE - 1)) + 1;
     hpx::ranges::shift_right(
         std::begin(c), sentinel<std::size_t>{*std::rbegin(c)}, n);
 
@@ -80,7 +81,8 @@ void test_shift_right_sent(ExPolicy policy, IteratorTag)
         policy, std::begin(c), sentinel<std::size_t>{*std::rbegin(c)}, -4);
     HPX_TEST(std::equal(std::begin(c), std::end(c) - 1, std::begin(d)));
 
-    std::size_t n = (std::rand() % (std::size_t) ARR_SIZE) + 1;
+    // the sentinel leaves ARR_SIZE - 1 elements to shift
+    std::size_t n = (std::rand() % ((std::size_t) ARR_SIZE - 1)) + 1;
     hpx::ranges::shift_right(
         policy, std::begin(c), sentinel<std::size_t>{*std::rbegin(c)}, n);
 
