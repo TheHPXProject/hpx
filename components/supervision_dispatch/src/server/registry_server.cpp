@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming_base.hpp>
@@ -15,6 +16,7 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <hpx/supervision_dispatch/dispatch_api.hpp>
+#include <hpx/supervision_dispatch/registry.hpp>
 #include <hpx/supervision_dispatch/server/registry.hpp>
 
 #include <atomic>
@@ -803,6 +805,54 @@ namespace hpx::supervision::server {
         // peer did report (see register_observers()).
         cleanup_peer(
             peer_locality, lifecycle_observer, activity_observer, true);
+
+        // A peer that failed (was fenced) is lost, it can't remove its
+        // registry name anymore. A peer that completed did so in its own
+        // finalize() and may have registered the name again since.
+        if (state.last_event == hpx::supervision::event::failed)
+        {
+            unregister_lost_peer_name(peer_locality);
+        }
+    }
+
+    void registry::unregister_lost_peer_name(hpx::id_type const& peer_locality)
+    {
+        // A registry may join its own locality; that locality is not lost as
+        // long as this code runs, and its name belongs to the live registry.
+        std::uint32_t const peer_locality_id =
+            hpx::naming::get_locality_id_from_id(peer_locality);
+        if (peer_locality_id == hpx::get_locality_id())
+        {
+            return;
+        }
+
+        // The name is kept by locality 0 (see registry_name()), which stays
+        // reachable, so this neither waits for nor sends anything to the lost
+        // peer itself. Every locality that fenced the peer does this, and all
+        // but the first attempt fail because the name is gone already, as
+        // does an attempt for a peer that never registered its name. All of
+        // that is harmless, so the outcome is ignored and nobody waits for it.
+        //
+        // Removing the name hands its global reference back, and dropping
+        // that releases the credits it held: a decrement_credit request
+        // posted (fire-and-forget) to the AGAS service on the lost locality.
+        // Sending it fails like any parcel to a lost locality does, without
+        // leaving a thread behind that waits for a reply.
+        //
+        // Locality 0 would be the natural single owner of this cleanup, as it
+        // keeps the name, but it only learns about the loss if it
+        // supervises the peer itself. Doing it here instead covers every
+        // locality that does supervise the peer.
+        try
+        {
+            // the returned future is dropped: this is fire-and-forget
+            [[maybe_unused]] auto f = hpx::agas::unregister_name(
+                hpx::supervision::registry_name(peer_locality_id));
+        }
+        catch (...)
+        {
+            // best effort only, see above
+        }
     }
 
     void registry::evict_peer(hpx::id_type const& peer_locality,

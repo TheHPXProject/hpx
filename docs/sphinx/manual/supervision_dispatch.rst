@@ -53,7 +53,11 @@ Supervision dispatch is brought up with a single call to
 #. Publication of ``event::started`` on the locality - *before* the
    component's symbol name is registered with AGAS, so that no peer can
    discover and join a not-yet-started locality.
-#. Registration of the symbol name.
+#. Registration of the symbol name,
+   ``/0/supervision_dispatch/registry/<locality id>`` (see
+   :hpx:func:`registry_name() <hpx::supervision::registry_name>`). All registry names are kept by locality 0,
+   which hosts the AGAS root, rather than by the locality the registry lives
+   on, so the names of lost localities stay resolvable and can be removed.
 #. A single :hpx:func:`hpx::supervision::discover_and_join` pass that joins
    every peer registry discovered and joined within ``discovery_timeout``.
    Its result is a list of :hpx:struct:`discovered_peer <hpx::supervision::discovered_peer>` (the peer's locality paired
@@ -466,6 +470,16 @@ removed observers are gone, so the registry follows the peer again only once
 the peer is joined again.
 The failure-detection loop does not wait for the eviction to unregister the
 observers on the peer's locality, since that locality may be gone.
+The eviction of a peer whose shadow latched ``event::failed`` also
+unregisters the peer's registry name, which the lost peer can't do itself
+anymore, so that later discovery passes, on any locality, don't find a dead
+registry. Every locality that evicts the peer tries this, all but one attempt
+fail harmlessly, and nothing waits for the outcome. Locality 0, which keeps
+the name, would be the natural single owner of this cleanup, but it only
+learns about the loss if it supervises the peer itself. A peer that completed
+removed its name itself in :hpx:func:`finalize() <hpx::supervision::finalize>`, its name is left alone.
+Discovery also skips localities whose shadow latched ``event::failed``, so it
+doesn't wait for the registry name of a locality known to be lost.
 
 A fenced peer can come back with a new epoch while the failure-detection loop
 evicts it. The eviction checks whether a lifecycle event of the peer was

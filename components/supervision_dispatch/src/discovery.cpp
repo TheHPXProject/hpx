@@ -8,6 +8,7 @@
 #include <hpx/modules/async_combinators.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/supervision.hpp>
 
 #include <hpx/supervision_dispatch/discovery.hpp>
 #include <hpx/supervision_dispatch/dispatch_api.hpp>
@@ -26,22 +27,32 @@ namespace hpx::supervision {
     std::vector<hpx::supervision::discovered_peer> discover_peers(
         hpx::chrono::steady_duration const& timeout)
     {
-        std::vector<hpx::id_type> const remote_localities =
+        // Skip the localities this locality already knows to be lost: their
+        // local supervision state latched event::failed, because failure
+        // detection fenced them, or because they reported the failure
+        // themselves. A lost locality never registers its registry name
+        // again, so looking it up would only hold this whole pass for its
+        // full timeout. query_state() only reads the local state, it never
+        // talks to the locality in question.
+        std::vector<hpx::id_type> remote_localities =
             hpx::find_remote_localities();
+        std::erase_if(remote_localities, [](hpx::id_type const& locality) {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            auto const state = hpx::supervision::query_state(locality, ec);
+            return !ec && state.last_event == hpx::supervision::event::failed;
+        });
 
         std::vector<registry> registry_clients;
         registry_clients.reserve(remote_localities.size());
 
         // Fire off all registry lookups concurrently, up front, rather than
-        // resolving them one locality at a time.
+        // resolving them one locality at a time. All names are kept by
+        // locality 0 (see registry_name()), so a lookup never waits for a
+        // reply from the locality it is about.
         for (hpx::id_type const& remote_locality : remote_localities)
         {
-            std::uint32_t const locality_id =
-                hpx::naming::get_locality_id_from_id(remote_locality);
-            std::string const prefix =
-                "/" + std::to_string(locality_id) + "/supervision_dispatch/";
-
-            registry_clients.emplace_back(prefix + "registry");
+            registry_clients.emplace_back(registry_name(
+                hpx::naming::get_locality_id_from_id(remote_locality)));
         }
 
         // Bound the whole pass with a single suspend/wake across every

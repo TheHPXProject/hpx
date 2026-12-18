@@ -199,6 +199,15 @@ namespace hpx::supervision::server {
         /// No lock is held while the local supervision state is queried or
         /// while the observers are unregistered on the peer's locality.
         ///
+        /// If the latched terminal event is event::failed, i.e. the peer was
+        /// lost, the peer's registry name (see registry_name()) is
+        /// unregistered as well, fire-and-forget: the lost peer can't remove
+        /// it anymore, and later discover_peers() calls must not find its
+        /// dead registry. A peer that completed (event::completed) removed
+        /// its name itself in hpx::supervision::finalize() and may have
+        /// registered it again since, for a new init() cycle, so its name is
+        /// left alone.
+        ///
         /// \param peer_locality The peer locality to remove.
         /// \param generation The peer_snapshot::generation of the entry to
         ///        remove. If \p peer_locality has since been evicted, or left
@@ -293,6 +302,14 @@ namespace hpx::supervision::server {
             bool preserve_terminal_state);
 
     private:
+        /// Unregisters the registry name (see registry_name()) of a peer
+        /// that evict_fenced() found lost, fire-and-forget. Never removes the
+        /// name of this registry's own locality.
+        ///
+        /// \param peer_locality The lost peer locality.
+        static void unregister_lost_peer_name(
+            hpx::id_type const& peer_locality);
+
         /// Internal bookkeeping for a single joined (or joining) peer.
         ///
         /// Not exposed outside the registry; see peer_snapshot for the
