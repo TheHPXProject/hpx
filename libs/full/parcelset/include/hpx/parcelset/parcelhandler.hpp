@@ -453,7 +453,11 @@ namespace hpx::parcelset {
         ///          \c f.target<void(*)(std::error_code const&, parcel const&)>()
         ///          against \c &default_write_handler; any other target
         ///          (including handlers with no such target, e.g. lambdas or
-        ///          functors) causes \a f to be invoked normally.
+        ///          functors) causes \a f to be invoked normally. This only
+        ///          recognizes a handler made in this module: the vtables of
+        ///          hpx::function are not shared between modules, so
+        ///          f.target() finds nothing in one made elsewhere (see
+        ///          parcelset::put_parcel(parcel&&)).
         static void invoke_if_not_default_handler(write_handler_type const& f,
             std::error_code const& ec, parcel const& p);
 
