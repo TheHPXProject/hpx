@@ -366,6 +366,8 @@ Other data
   Use ``--hpx:print-counter-interval`` to get more than one value. This also
   works with ``--hpx:print-counter-destination=none``, which prints nothing.
   Histogram counters and other counters with several values are not sent.
+  The thread pool sampler sends its samples as plots too, also in builds
+  without performance counters (see :ref:`thread_pool_sampler`).
 * **Locks**: if |hpx| was built with :option:`HPX_WITH_TRACING_LOCK_EVENTS`
   set to ``ON`` (the default is ``OFF``), ``hpx::mutex``, ``hpx::spinlock``
   and ``hpx::util::spinlock`` are reported to Tracy as locks, which the
