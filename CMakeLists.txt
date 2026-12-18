@@ -1656,6 +1656,26 @@ else(HPX_WITH_NETWORKING)
   )
 endif(HPX_WITH_NETWORKING)
 
+# ##############################################################################
+# Modules from outside of HPX's source tree
+# ##############################################################################
+hpx_option(
+  HPX_WITH_EXTERNAL_MODULES
+  STRING
+  "List of repositories with additional modules to build as a part of HPX. Each is a directory, or the URL of a git repository, optionally with a tag or commit: <url>#<tag> (default: empty)"
+  ""
+  CATEGORY "Modules"
+  ADVANCED
+)
+
+include(HPX_ExternalModules)
+foreach(_hpx_external_entry ${HPX_WITH_EXTERNAL_MODULES})
+  hpx_get_external_modules_dir("${_hpx_external_entry}" _hpx_external_dir)
+  # not in a function: the file may define options
+  include("${_hpx_external_dir}/hpx_external_modules.cmake")
+  hpx_check_external_modules("${_hpx_external_dir}")
+endforeach()
+
 if((HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_MPI)
    OR HPX_WITH_ASYNC_MPI
    OR ("${HPX_WITH_PARCELPORT_GASNET_CONDUIT}" STREQUAL "mpi")
@@ -3283,6 +3303,9 @@ hpx_option(
 if(HPX_WITH_RPM)
   add_subdirectory(cmake/packaging/rpm)
 endif()
+
+# a parcelport or device conduit registered too late would not be used
+hpx_check_static_parcelports()
 
 # ##############################################################################
 # print overall configuration summary

@@ -20,6 +20,14 @@ Their ``hpx::ranges`` counterparts accept iterator/sentinel pairs or ranges,
 with optional comparators and projections. The range overloads return a
 ``std::ranges::dangling`` result for non-borrowed temporary ranges.
 
+Modules in other repositories
+=============================
+
+The new CMake option ``HPX_WITH_EXTERNAL_MODULES`` lists directories or git
+repositories with additional modules that are built as a part of |hpx|, including
+parcelports. The script ``libs/create_external_module_skeleton.py`` generates the
+skeleton of such a module. See :ref:`external_modules`.
+
 Breaking changes
 ================
 
