@@ -6,10 +6,12 @@
 
 #include <hpx/init.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/runtime.hpp>
 
 #include <cstddef>
+#include <latch>
 #include <string>
 #include <thread>
 #include <vector>
@@ -68,10 +70,53 @@ namespace {
                         hpx::os_thread_type::custom_thread)],
             num_custom_threads);
     }
+
+    void test_unregister()
+    {
+        hpx::util::thread_mapper mapper;
+        constexpr auto type = hpx::os_thread_type::custom_thread;
+        auto const first = mapper.register_thread("first", type);
+        std::latch registered(1);
+        std::latch can_unregister(1);
+
+        std::thread second([&] {
+            mapper.register_thread("second", type);
+            registered.count_down();
+            can_unregister.wait();
+            HPX_TEST(mapper.unregister_thread());
+        });
+        registered.wait();
+
+        auto const second_index = mapper.get_thread_index("second");
+        HPX_TEST(mapper.unregister_thread());
+        HPX_TEST_EQ(mapper.get_thread_index("second"), second_index);
+        HPX_TEST(mapper.get_thread_label(first).empty());
+        HPX_TEST_EQ(mapper.get_thread_id(first), std::thread::id{});
+
+        std::size_t count = 0;
+        mapper.enumerate_os_threads([&](hpx::os_thread_data const& data) {
+            HPX_TEST_EQ(data.label_, "second");
+            ++count;
+            return true;
+        });
+        HPX_TEST_EQ(count, std::size_t(1));
+
+        can_unregister.count_down();
+        second.join();
+
+        // An old index must never act on a later registration.
+        auto const third = mapper.register_thread("third", type);
+        HPX_TEST_NEQ(third, first);
+        HPX_TEST_NEQ(third, second_index);
+        HPX_TEST(!mapper.revoke_callback(first));
+        HPX_TEST(!mapper.revoke_callback(second_index));
+        HPX_TEST(mapper.unregister_thread());
+    }
 }    // namespace
 
 int hpx_main()
 {
+    test_unregister();
     enumerate_threads(0);
 
     auto* rt = hpx::get_runtime_ptr();
@@ -82,6 +127,13 @@ int hpx_main()
         hpx::unregister_thread(rt);
     });
     t.join();
+
+    std::thread later([rt]() {
+        hpx::register_thread(rt, "later_custom");
+        enumerate_threads(1);
+        hpx::unregister_thread(rt);
+    });
+    later.join();
 
     return hpx::local::finalize();
 }
