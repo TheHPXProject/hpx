@@ -15,6 +15,7 @@
 
 #include <hpx/parcelset_base/detail/outstanding_call.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <exception>
 #include <mutex>
@@ -28,7 +29,96 @@ namespace hpx::parcelset::detail {
         // list, the data of an entry is the first call of the list.
         using call_lists = hpx::spinlock_pool<outstanding_call,
             HPX_HAVE_SPINLOCK_POOL_NUM, outstanding_call*>;
+
+        // Set by abandon_all_outstanding_calls(): this locality left the
+        // others, no reply can arrive anymore, so every call tracked from then
+        // on is abandoned right away as well. Sequentially consistent, see
+        // outstanding_call::track().
+        std::atomic<bool> abandon_new_calls{false};
+
+        std::exception_ptr make_abandoned_exception(
+            std::uint32_t const locality_id)
+        {
+            return HPX_GET_EXCEPTION(hpx::error::locality_was_disconnected,
+                "abandon_outstanding_calls",
+                hpx::util::format("locality {} was disconnected or stopped "
+                                  "responding before the result of a call to "
+                                  "it arrived",
+                    locality_id));
+        }
+
+        std::exception_ptr make_left_exception(std::uint32_t const locality_id)
+        {
+            return HPX_GET_EXCEPTION(hpx::error::locality_was_disconnected,
+                "abandon_all_outstanding_calls",
+                hpx::util::format("this locality was disconnected from all "
+                                  "others before the result of a call to "
+                                  "locality {} arrived",
+                    locality_id));
+        }
     }    // namespace
+
+    // Completes the calls pred selects with the exception make_exception
+    // returns for their locality.
+    template <typename Pred, typename MakeException>
+    void outstanding_call::abandon(Pred&& pred, MakeException&& make_exception)
+    {
+        // Move the calls to a list of their own (linked through next_), as
+        // completing them may run arbitrary code. The references held by the
+        // lists go with them.
+        outstanding_call* abandoned = nullptr;
+        call_lists::for_each_entry([&](auto& list) {
+            std::lock_guard<hpx::spinlock> l(list.mtx);
+            for (outstanding_call* call = list.data; call != nullptr; /**/)
+            {
+                outstanding_call* const next = call->next_;
+                if (pred(call))
+                {
+                    call->unlink(list.data);
+                    call->abandoned_ = true;
+                    call->next_ = abandoned;
+                    abandoned = call;
+                }
+                call = next;
+            }
+        });
+
+        // The calls of one locality share their exception, the list is in no
+        // particular order though.
+        std::uint32_t exception_locality_id = 0;
+        std::exception_ptr e;
+
+        while (abandoned != nullptr)
+        {
+            outstanding_call* const call = abandoned;
+            abandoned = call->next_;
+            call->next_ = nullptr;
+
+            if (!e || exception_locality_id != call->locality_id_)
+            {
+                exception_locality_id = call->locality_id_;
+                e = make_exception(exception_locality_id);
+            }
+
+            auto complete = [call, e]() {
+                call->complete_abandoned(e);
+                call->release_call_reference();
+            };
+
+            // Completing a call may run continuations inline, which may wait
+            // for another one of these calls: none of them may hold up the
+            // others, or the caller.
+            try
+            {
+                hpx::post(complete);
+            }
+            catch (...)
+            {
+                // no thread could be created
+                complete();
+            }
+        }
+    }
 
     void outstanding_call::track(std::uint32_t const locality_id)
     {
@@ -39,7 +129,7 @@ namespace hpx::parcelset::detail {
         add_call_reference();
 
         auto& list = call_lists::entry_for(this);
-        std::lock_guard<hpx::spinlock> l(list.mtx);
+        std::unique_lock<hpx::spinlock> l(list.mtx);
         next_ = list.data;
         if (next_ != nullptr)
         {
@@ -47,6 +137,19 @@ namespace hpx::parcelset::detail {
         }
         list.data = this;
         linked_ = true;
+        l.unlock();
+
+        // If this locality has left the others already, the reply can't
+        // arrive. Checked after linking the call: either the call is linked
+        // before abandon_all_outstanding_calls() looks at its list, or this
+        // sees the flag (both atomics are sequentially consistent). If both
+        // happen, only the first to unlink the call completes it.
+        if (abandon_new_calls.load())
+        {
+            abandon(
+                [this](outstanding_call const* call) { return call == this; },
+                &make_left_exception);
+        }
     }
 
     // first is the head of the call's list, whose lock has to be held
@@ -94,62 +197,26 @@ namespace hpx::parcelset::detail {
 
     void abandon_outstanding_calls(std::uint32_t const locality_id)
     {
-        // Move the calls to a list of their own (linked through next_), as
-        // completing them may run arbitrary code. The references held by the
-        // lists go with them.
-        outstanding_call* abandoned = nullptr;
-        call_lists::for_each_entry([&](auto& list) {
-            std::lock_guard<hpx::spinlock> l(list.mtx);
-            for (outstanding_call* call = list.data; call != nullptr; /**/)
-            {
-                outstanding_call* const next = call->next_;
-                if (call->locality_id_ == locality_id)
-                {
-                    call->unlink(list.data);
-                    call->abandoned_ = true;
-                    call->next_ = abandoned;
-                    abandoned = call;
-                }
-                call = next;
-            }
-        });
+        outstanding_call::abandon(
+            [locality_id](outstanding_call const* call) {
+                return call->locality_id_ == locality_id;
+            },
+            &make_abandoned_exception);
+    }
 
-        if (abandoned == nullptr)
-        {
-            return;
-        }
+    void abandon_all_outstanding_calls()
+    {
+        // Set the flag first: a call tracked concurrently is either found
+        // below or abandons itself (see track()).
+        abandon_new_calls.store(true);
 
-        std::exception_ptr const e = HPX_GET_EXCEPTION(
-            hpx::error::locality_was_disconnected, "abandon_outstanding_calls",
-            hpx::util::format("locality {} was disconnected or stopped "
-                              "responding before the result of a call to it "
-                              "arrived",
-                locality_id));
+        outstanding_call::abandon(
+            [](outstanding_call const*) { return true; }, &make_left_exception);
+    }
 
-        while (abandoned != nullptr)
-        {
-            outstanding_call* const call = abandoned;
-            abandoned = call->next_;
-            call->next_ = nullptr;
-
-            auto complete = [call, e]() {
-                call->complete_abandoned(e);
-                call->release_call_reference();
-            };
-
-            // Completing a call may run continuations inline, which may wait
-            // for another one of these calls: none of them may hold up the
-            // others, or the caller.
-            try
-            {
-                hpx::post(complete);
-            }
-            catch (...)
-            {
-                // no thread could be created
-                complete();
-            }
-        }
+    void resume_outstanding_calls() noexcept
+    {
+        abandon_new_calls.store(false);
     }
 }    // namespace hpx::parcelset::detail
 

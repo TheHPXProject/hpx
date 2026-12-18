@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2013-2014 Thomas Heller
 //  Copyright (c) 2007      Richard D Guidry Jr
 //  Copyright (c) 2011      Bryce Lelbach & Katelyn Kufahl
@@ -282,6 +282,11 @@ namespace hpx::parcelset {
       , is_networking_enabled_(false)
 #endif
     {
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // A runtime started again after an earlier one in this process left
+        // the other localities (hpx::disconnect) waits for its replies again.
+        detail::resume_outstanding_calls();
+#endif
         LPROGRESS_;
     }
 
