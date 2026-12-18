@@ -528,6 +528,15 @@ namespace hpx::supervision {
     ///                 \a locality) is therefore taken for a failed send, and
     ///                 the observer is unregistered although it is still
     ///                 reachable.
+    /// \note           If \a target already has a lifecycle state, the
+    ///                 callback is invoked with it (see \a query_state()).
+    ///                 Registration does not wait for that: the callback may
+    ///                 be invoked after the returned future became ready.
+    ///                 It is invoked with the current state before it is
+    ///                 invoked for any event published later.
+    /// \note           A locality that is leaving (see
+    ///                 \a hpx::supervision::finalize()) refuses new observers
+    ///                 with \c hpx::error::service_unavailable.
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<hpx::id_type> register_observer(
         hpx::id_type const& locality, hpx::id_type const& target,
         lifecycle_callback const& callback,

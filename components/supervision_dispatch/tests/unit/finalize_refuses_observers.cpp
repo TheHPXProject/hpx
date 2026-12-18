@@ -1,0 +1,208 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// Once hpx::supervision::finalize() has started on a locality, the locality is
+// leaving: its supervision manager refuses new observers (per-target and
+// activity observers) and its registry refuses new joins, all with
+// hpx::error::service_unavailable, so that it starts no new deliveries that
+// might have to wait for a locality dying meanwhile. Another locality trying
+// to join it gets the same error from join(), and fan_out_join() just drops
+// it. A later init() accepts observers again.
+//
+// Locality 0 drives the test, locality 1 only runs the actions below.
+
+#include <hpx/config.hpp>
+
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+
+#include <hpx/hpx_init.hpp>
+#include <hpx/modules/actions.hpp>
+#include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/supervision.hpp>
+#include <hpx/modules/testing.hpp>
+
+#include <hpx/supervision_dispatch.hpp>
+
+#include <chrono>
+#include <cstddef>
+#include <vector>
+
+namespace {
+
+    // short: the other locality may not have registered its registry yet,
+    // discovery waits for it until this ran out
+    constexpr std::chrono::milliseconds discovery_timeout{500};
+
+    // the registry of locality 1, see init_here()
+    hpx::supervision::registry& peer_registry()
+    {
+        static hpx::supervision::registry registry;
+        return registry;
+    }
+}    // namespace
+
+///////////////////////////////////////////////////////////////////////////////
+// Actions run on locality 1
+
+void init_here()
+{
+    peer_registry() =
+        hpx::supervision::init(hpx::launch::sync, discovery_timeout);
+}
+HPX_PLAIN_ACTION(init_here, init_here_action)
+
+void finalize_here()
+{
+    hpx::supervision::finalize();
+    peer_registry() = hpx::supervision::registry();
+}
+HPX_PLAIN_ACTION(finalize_here, finalize_here_action)
+
+// Registers a per-target observer with the supervision manager on manager
+// (for manager's own lifecycle), and unregisters it again if that worked.
+// Returns the error the registration reported.
+int register_observer_with(hpx::id_type const& manager)
+{
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    hpx::id_type const handle = hpx::supervision::register_observer(
+        hpx::launch::sync, manager, manager,
+        [](hpx::supervision::lifecycle_event_notification const&) {
+            return true;
+        },
+        std::nullopt, ec);
+    if (!ec)
+    {
+        hpx::supervision::unregister_observer(
+            hpx::launch::sync, manager, handle);
+    }
+    return ec.value();
+}
+HPX_PLAIN_ACTION(register_observer_with, register_observer_with_action)
+
+// The same for an activity observer.
+int register_activity_observer_with(hpx::id_type const& manager)
+{
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    hpx::id_type const handle = hpx::supervision::register_activity_observer(
+        hpx::launch::sync, manager,
+        [](hpx::supervision::activity_notification const&) { return true; },
+        std::nullopt, ec);
+    if (!ec)
+    {
+        hpx::supervision::unregister_activity_observer(
+            hpx::launch::sync, manager, handle);
+    }
+    return ec.value();
+}
+HPX_PLAIN_ACTION(
+    register_activity_observer_with, register_activity_observer_with_action)
+
+// Joins peer with the registry of this locality, returns the error reported.
+int join_from_here(hpx::id_type const& peer)
+{
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    peer_registry().join(hpx::launch::sync, peer, ec);
+    return ec.value();
+}
+HPX_PLAIN_ACTION(join_from_here, join_from_here_action)
+
+// Joins peer through fan_out_join(), returns how many peers it joined.
+std::size_t fan_out_join_from_here(hpx::id_type const& peer)
+{
+    std::vector<hpx::supervision::discovered_peer> const peers = {
+        hpx::supervision::discovered_peer{.locality = peer}};
+    return hpx::supervision::fan_out_join(
+        peer_registry(), peers, std::chrono::seconds(10))
+        .size();
+}
+HPX_PLAIN_ACTION(fan_out_join_from_here, fan_out_join_from_here_action)
+
+///////////////////////////////////////////////////////////////////////////////
+void test_finalize_refuses_observers(hpx::id_type const& peer)
+{
+    hpx::id_type const here = hpx::find_here();
+    constexpr auto service_unavailable =
+        static_cast<int>(hpx::error::service_unavailable);
+
+    // The peer starts first: this locality isn't registered yet, so the peer
+    // doesn't join it and its join() below has to contact this locality.
+    init_here_action()(peer);
+
+    hpx::supervision::registry local_registry =
+        hpx::supervision::init(hpx::launch::sync, discovery_timeout);
+
+    // an active locality accepts observers
+    HPX_TEST_EQ(register_observer_with_action()(peer, here), 0);
+    HPX_TEST_EQ(register_activity_observer_with_action()(peer, here), 0);
+
+    bool hook_ran = false;
+    hpx::supervision::testing::set_finalize_hook_for_testing([&] {
+        hook_ran = true;
+
+        // requests from other localities
+        HPX_TEST_EQ(
+            register_observer_with_action()(peer, here), service_unavailable);
+        HPX_TEST_EQ(register_activity_observer_with_action()(peer, here),
+            service_unavailable);
+
+        // the registry of this locality joins nobody anymore
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        local_registry.join(hpx::launch::sync, peer, ec);
+        HPX_TEST_EQ(ec.value(), service_unavailable);
+
+        // the peer can't join this locality, its fan_out_join() drops it
+        // without reporting an error
+        HPX_TEST_EQ(join_from_here_action()(peer, here), service_unavailable);
+        HPX_TEST_EQ(
+            fan_out_join_from_here_action()(peer, here), std::size_t(0));
+    });
+
+    hpx::supervision::finalize();
+    hpx::supervision::testing::set_finalize_hook_for_testing({});
+    HPX_TEST(hook_ran);
+
+    // after finalize() returned, until the next init()
+    HPX_TEST_EQ(
+        register_observer_with_action()(peer, here), service_unavailable);
+
+    // init() accepts observers again
+    local_registry =
+        hpx::supervision::init(hpx::launch::sync, discovery_timeout);
+    HPX_TEST_EQ(register_observer_with_action()(peer, here), 0);
+    HPX_TEST_EQ(register_activity_observer_with_action()(peer, here), 0);
+    HPX_TEST_EQ(join_from_here_action()(peer, here), 0);
+
+    hpx::supervision::finalize();
+    finalize_here_action()(peer);
+}
+
+int hpx_main()
+{
+    std::vector<hpx::id_type> const peers = hpx::find_remote_localities();
+    HPX_TEST_EQ(peers.size(), static_cast<std::size_t>(1));
+    if (!peers.empty())
+    {
+        test_finalize_refuses_observers(peers.front());
+    }
+    return hpx::finalize();
+}
+
+int main(int argc, char* argv[])
+{
+    HPX_TEST_EQ(hpx::init(argc, argv), 0);
+    return hpx::util::report_errors();
+}
+
+#else
+
+int main(int, char*[])
+{
+    return 0;
+}
+
+#endif
