@@ -530,10 +530,6 @@ namespace hpx::parcelset::policies::mailbox {
                             static_cast<std::size_t>(
                                 buffer_.transmission_chunks_[i].second));
                 }
-#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
-                // decoding counts the message, the chunks are not here yet
-                buffer_.data_point_.time_ = timer_.elapsed_nanoseconds();
-#endif
                 try
                 {
                     parcels_ = hpx::parcelset::decode_parcels_zero_copy(
@@ -670,6 +666,9 @@ namespace hpx::parcelset::policies::mailbox {
             {
                 if (optimized_)
                 {
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+                    pp_->add_received_data(buffer_.data_point_);
+#endif
                     hpx::parcelset::handle_received_parcels(
                         HPX_MOVE(parcels_), static_cast<std::size_t>(-1));
                 }
