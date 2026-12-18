@@ -12,11 +12,13 @@
 #include <hpx/modules/async_local.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/runtime_local.hpp>
+#include <hpx/modules/supervision.hpp>
 #include <hpx/modules/synchronization.hpp>
 
 #include <hpx/supervision_dispatch/discovery.hpp>
@@ -165,6 +167,14 @@ namespace {
         // before it is registered, so no peer can ever discover and join a
         // not-yet-started locality.
         hpx::id_type const& here = hpx::find_here();
+
+        // A finalize() before refused new observers, accept them again.
+        {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            hpx::supervision::get_supervision_manager().refuse_new_observers(
+                false, ec);
+        }
+
         auto local_registry = hpx::supervision::registry(here);
 
         hpx::detail::try_catch_exception_ptr(
@@ -195,6 +205,23 @@ namespace {
 
                 std::rethrow_exception(e);
             });
+    }
+
+    // See hpx::supervision::testing::set_finalize_hook_for_testing().
+    hpx::spinlock finalize_hook_mtx;
+    hpx::function<void()> finalize_hook;
+
+    void run_finalize_hook()
+    {
+        hpx::function<void()> hook;
+        {
+            std::scoped_lock<hpx::spinlock> l(finalize_hook_mtx);
+            hook = finalize_hook;
+        }
+        if (hook)
+        {
+            hook();
+        }
     }
 
     bool needs_stopping(std::atomic<bool> const& flag,
@@ -842,6 +869,12 @@ namespace hpx::supervision {
             }
         }
 
+        void set_finalize_hook_for_testing(hpx::function<void()> hook)
+        {
+            std::scoped_lock<hpx::spinlock> l(finalize_hook_mtx);
+            finalize_hook = HPX_MOVE(hook);
+        }
+
         bool failure_detection_sweep_in_flight_for_testing()
         {
             if (!hpx::supervision::is_initialized())
@@ -1014,6 +1047,21 @@ namespace hpx::supervision {
             return;
         }
 
+        // This locality is leaving: refuse new observers right away, so that
+        // no other locality starts waiting for it, and it starts no new
+        // deliveries (which would wait for the new observer), while it leaves.
+        // The registry refuses new joins for the same reason (see
+        // detail::is_finalizing()). Observers registered before still get the
+        // completed event below.
+        {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            hpx::supervision::get_supervision_manager().refuse_new_observers(
+                true, ec);
+        }
+
+        // testing support
+        run_finalize_hook();
+
         // Signal the loops to stop as early as possible, before any teardown of
         // the state the loops still reference.
         ds.stop_failure_detection_.store(true, std::memory_order_release);
@@ -1098,6 +1146,13 @@ namespace hpx::supervision {
         {
             std::rethrow_exception(publish_failure);
         }
+    }
+
+    bool detail::is_finalizing() noexcept
+    {
+        dispatch_state const& ds = get_dispatch_state();
+        return ds.state_.load(std::memory_order_acquire) ==
+            dispatcher_lifecycle_state::finalizing;
     }
 
     bool is_initialized() noexcept
