@@ -67,6 +67,12 @@ namespace hpx_tune {
         std::vector<earlier_area> const& earlier;
     };
 
+    // The settings of the given sections as options of an HPX application
+    // ("--hpx:ini=<key>!=<value>"), for a child that has to run with them
+    // (see print_earlier_settings and missing_earlier_settings).
+    std::vector<std::string> settings_options(
+        std::vector<hpx::tuning::ini_section> const& sections);
+
     // The settings the given areas wrote, if they ran before the area of
     // the context, as options of an HPX application
     // ("--hpx:ini=<key>!=<value>"): for an area whose children have to

@@ -15,6 +15,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/memory.hpp>
@@ -42,21 +43,23 @@
 namespace hpx::parallel::execution::detail {
 
     ///////////////////////////////////////////////////////////////////////////
-    // The jobs of a plain bulk operation: the elements of a shape in chunks,
-    // a job for each chunk, on a per_worker_graph. Result is the result type
-    // of the bulk function: void, or the type of the elements of the vector
-    // the operation returns.
-    template <typename Result, typename Shape>
-    struct chunked_shape_jobs
+    // The part of the jobs of a plain bulk operation that doesn't depend on
+    // the types of the shape and the function: the elements of a shape in
+    // chunks, a job for each chunk, on a per_worker_graph.
+    struct chunked_jobs
     {
         using graph_type = per_worker_graph;
-        using result_type = std::conditional_t<std::is_void_v<Result>, void,
-            std::vector<Result>>;
-        static constexpr bool returns_void = std::is_void_v<Result>;
 
-        explicit chunked_shape_jobs(Shape const& shape)
-          : shape(shape)
+        template <typename Shape>
+        static std::uint32_t shape_size(Shape const& shape)
         {
+            HPX_ASSERT_MSG(hpx::util::size(shape) <=
+                    static_cast<std::size_t>(
+                        (std::numeric_limits<std::uint32_t>::max)()),
+                "index_queue_bulk_execute: shapes larger than UINT32_MAX "
+                "are not supported");
+
+            return static_cast<std::uint32_t>(hpx::util::size(shape));
         }
 
         // A chunk size for the given number of worker threads: at least 32
@@ -77,19 +80,7 @@ namespace hpx::parallel::execution::detail {
         // The number of jobs, for the given number of worker threads.
         std::uint32_t count_jobs(std::uint32_t const num_threads)
         {
-            HPX_ASSERT_MSG(hpx::util::size(shape) <=
-                    static_cast<std::size_t>(
-                        (std::numeric_limits<std::uint32_t>::max)()),
-                "index_queue_bulk_execute: shapes larger than UINT32_MAX "
-                "are not supported");
-
-            size = static_cast<std::uint32_t>(hpx::util::size(shape));
             chunk_size = get_chunk_size(size, num_threads);
-            if constexpr (!returns_void)
-            {
-                // make room for generated results
-                results.resize(size);
-            }
             return (size + chunk_size - 1) / chunk_size;
         }
 
@@ -100,35 +91,170 @@ namespace hpx::parallel::execution::detail {
             graph = per_worker_graph(jobs, workers, breadth_first);
         }
 
-        // Run the elements of the chunk of a job.
-        template <typename F, typename Tuple>
-        void run(F& f, Tuple& ts, std::uint32_t const job)
+        // The elements [first, last) of the chunk of a job.
+        void get_elements(std::uint32_t const job, std::uint32_t& first,
+            std::uint32_t& last) const noexcept
         {
-            using index_pack_type = hpx::detail::fused_index_pack_t<Tuple>;
+            first = graph.chunk_of(job) * chunk_size;
+            last = (std::min) (first + chunk_size, size);
+        }
 
-            std::uint32_t const i_begin = graph.chunk_of(job) * chunk_size;
-            std::uint32_t const i_end = (std::min) (i_begin + chunk_size, size);
-
-            auto it = std::next(hpx::util::begin(shape), i_begin);
-            for (std::uint32_t i = i_begin; i != i_end; (void) ++it, ++i)
-            {
-                if constexpr (returns_void)
-                {
-                    hpx::execution::experimental::detail::bulk_invoke_helper(
-                        index_pack_type{}, f, *it, ts);
-                }
-                else
-                {
-                    results[i] = hpx::execution::experimental::detail::
-                        bulk_invoke_helper(index_pack_type{}, f, *it, ts);
-                }
-            }
+        chunked_jobs const* chunks() const noexcept
+        {
+            return this;
         }
 
         // About the number of calls of the bulk function a worker makes.
         std::size_t calls_per_worker(std::uint32_t const workers) const noexcept
         {
             return workers == 0 ? size : (size + workers - 1) / workers;
+        }
+
+        graph_type graph;
+        std::uint32_t size = 0;
+        std::uint32_t chunk_size = 0;
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Gives a worker its ranges of elements, one job after the other.
+    //
+    // next is inlined into the body (see bulk_body::run) and touches only the
+    // entry the worker takes jobs from: many jobs may be small. What needs
+    // the state of the operation (going on to another entry, the jobs left
+    // after an exception) is behind next_entry, which is not inlined.
+    class job_ranges
+    {
+    public:
+        using range_type = hpx::concurrency::detail::atomic_index_range<>;
+
+        // Goes on to another entry and takes the first job of it. Returns
+        // false if there is none.
+        using next_entry_type = hpx::function_ref<bool(
+            job_ranges&, std::uint32_t&, std::uint32_t&)>;
+
+        // Without chunks each job is one element.
+        job_ranges(next_entry_type const next_entry,
+            std::atomic<bool> const& skip_jobs,
+            chunked_jobs const* const chunks = nullptr) noexcept
+          : next_entry_(next_entry)
+          , skip_jobs_(skip_jobs)
+          , chunks_(chunks)
+        {
+        }
+
+        // Take the jobs of the current entry of a position from now on.
+        template <typename Layout>
+        void enter(Layout& layout, typename Layout::position& p) noexcept
+        {
+            range_ = std::addressof(layout[p.entry].range);
+            from_left_ = p.from_left;
+            taken_ = std::addressof(p.taken);
+        }
+
+        // The elements of a job.
+        void get_elements(std::uint32_t const job, std::uint32_t& first,
+            std::uint32_t& last) const noexcept
+        {
+            if (chunks_ != nullptr)
+            {
+                chunks_->get_elements(job, first, last);
+                return;
+            }
+            first = job;
+            last = job + 1;
+        }
+
+        // The next range of elements. Returns false if there is none.
+        bool next(std::uint32_t& first, std::uint32_t& last)
+        {
+            if (range_ != nullptr &&
+                !skip_jobs_.load(std::memory_order_relaxed))
+            {
+                if (auto const job =
+                        from_left_ ? range_->pop_left() : range_->pop_right())
+                {
+                    ++*taken_;
+                    get_elements(*job, first, last);
+                    return true;
+                }
+            }
+            return next_entry_(*this, first, last);
+        }
+
+    private:
+        range_type* range_ = nullptr;
+        bool from_left_ = true;
+        std::uint32_t* taken_ = nullptr;
+
+        next_entry_type next_entry_;
+        std::atomic<bool> const& skip_jobs_;
+        chunked_jobs const* chunks_;
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Refers to the body of a bulk operation (see bulk_body and graph_body),
+    // without depending on its type: what schedules the jobs is compiled once
+    // for each launch policy and kind of jobs, not for each call of an
+    // algorithm. The body has to outlive the operation.
+    class erased_body
+    {
+    public:
+        template <typename Body>
+        void set_body(Body& body)
+        {
+            function_size = body.function_size();
+            body_ = std::addressof(body);
+            run_ = &Body::run;
+        }
+
+        // Run a range of elements, and then all that ranges gives.
+        void run(std::uint32_t const first, std::uint32_t const last,
+            job_ranges& ranges) const
+        {
+            run_(body_, first, last, ranges);
+        }
+
+        // Run one range of elements.
+        void run(std::uint32_t const first, std::uint32_t const last) const
+        {
+            auto no_entry = [](job_ranges&, std::uint32_t&, std::uint32_t&) {
+                return false;
+            };
+            std::atomic<bool> const skip_jobs(false);
+            job_ranges ranges(no_entry, skip_jobs);
+            run_(body_, first, last, ranges);
+        }
+
+        // the task size of the bulk function
+        threads::task_size function_size = threads::task_size::unknown;
+
+    private:
+        void* body_ = nullptr;
+        void (*run_)(
+            void*, std::uint32_t, std::uint32_t, job_ranges&) = nullptr;
+    };
+
+    // The jobs of a plain bulk operation. Results is the value of the future
+    // the operation sets: void, or a vector, which is taken from the body. It
+    // is void for all synchronous operations: their caller takes the results
+    // from the body itself.
+    template <typename Results>
+    struct shape_jobs
+      : chunked_jobs
+      , erased_body
+    {
+        using result_type = Results;
+        static constexpr bool returns_void = std::is_void_v<Results>;
+
+        template <typename Body>
+        void set_body(Body& body)
+        {
+            erased_body::set_body(body);
+            size = shape_size(body.shape);
+            if constexpr (!returns_void)
+            {
+                results_ = std::addressof(body.results);
+            }
         }
 
         auto take_result() noexcept
@@ -139,24 +265,137 @@ namespace hpx::parallel::execution::detail {
             }
             else
             {
-                return HPX_MOVE(results);
+                return HPX_MOVE(*results_);
             }
         }
 
+    private:
+        std::add_pointer_t<Results> results_ = nullptr;
+    };
+
+    // What depends on the types in a plain bulk operation. For a synchronous
+    // operation it lives on the stack of the calling thread, which waits for
+    // all workers that ran a part of it, and Shape is a reference. For an
+    // asynchronous one it is part of the state (see index_queue_async_state),
+    // and Shape is a copy. Result is the result type of the bulk function.
+    template <typename Result, typename Shape, typename F, typename... Ts>
+    struct bulk_body
+    {
+        static constexpr bool returns_void = std::is_void_v<Result>;
+
+        template <typename F_, typename... Ts_>
+        explicit bulk_body(
+            std::remove_reference_t<Shape> const& shape, F_&& f_, Ts_&&... ts_)
+          : shape(shape)
+          , f(HPX_FORWARD(F_, f_))
+          , ts(HPX_FORWARD(Ts_, ts_)...)
+        {
+            if constexpr (!returns_void)
+            {
+                // make room for generated results
+                results.resize(hpx::util::size(shape));
+            }
+        }
+
+        threads::task_size function_size() const noexcept
+        {
+            return hpx::traits::get_task_size<F>::call(f);
+        }
+
+        // Run the ranges of elements of one worker, on its own copies of the
+        // function (object) and the arguments: functions with state can't be
+        // called by several threads at the same time.
+        static void run(void* self, std::uint32_t first, std::uint32_t last,
+            job_ranges& ranges)
+        {
+            using index_pack_type = hpx::util::make_index_pack_t<sizeof...(Ts)>;
+
+            auto& body = *static_cast<bulk_body*>(self);
+            F func(body.f);
+            hpx::tuple<Ts...> args(body.ts);
+
+            do
+            {
+                HPX_TRACING_MARK_EVENT("do_work_job");
+
+                auto it = std::next(hpx::util::begin(body.shape), first);
+                for (std::uint32_t i = first; i != last; (void) ++it, ++i)
+                {
+                    if constexpr (returns_void)
+                    {
+                        hpx::execution::experimental::detail::
+                            bulk_invoke_helper(
+                                index_pack_type{}, func, *it, args);
+                    }
+                    else
+                    {
+                        body.results[i] = hpx::execution::experimental::detail::
+                            bulk_invoke_helper(
+                                index_pack_type{}, func, *it, args);
+                    }
+                }
+            } while (ranges.next(first, last));
+        }
+
         Shape shape;
-        graph_type graph;
-        std::uint32_t size = 0;
-        std::uint32_t chunk_size = 0;
+        HPX_NO_UNIQUE_ADDRESS F f;
+        HPX_NO_UNIQUE_ADDRESS hpx::tuple<Ts...> ts;
         HPX_NO_UNIQUE_ADDRESS std::conditional_t<returns_void,
             hpx::util::unused_type, std::vector<Result>>
             results;
     };
 
     ///////////////////////////////////////////////////////////////////////////
+    // What depends on the types in a dependent bulk operation: it calls
+    // f(job, ts...) for each job. F and Ts are references for an operation
+    // that uses the ones of its caller.
+    template <typename F, typename... Ts>
+    struct graph_body
+    {
+        template <typename F_, typename... Ts_>
+        explicit graph_body(F_&& f_, Ts_&&... ts_)
+          : f(HPX_FORWARD(F_, f_))
+          , ts(HPX_FORWARD(Ts_, ts_)...)
+        {
+        }
+
+        threads::task_size function_size() const noexcept
+        {
+            return hpx::traits::get_task_size<std::decay_t<F>>::call(f);
+        }
+
+        // Run the jobs of one worker, on its own copies of the function
+        // (object) and the arguments (see bulk_body::run).
+        static void run(void* self, std::uint32_t first, std::uint32_t last,
+            job_ranges& ranges)
+        {
+            using index_pack_type = hpx::util::make_index_pack_t<sizeof...(Ts)>;
+
+            auto& body = *static_cast<graph_body*>(self);
+            std::decay_t<F> func(body.f);
+            hpx::tuple<Ts...> args(body.ts);
+
+            do
+            {
+                HPX_TRACING_MARK_EVENT("do_work_job");
+
+                for (/**/; first != last; ++first)
+                {
+                    std::uint32_t const job = first;
+                    hpx::execution::experimental::detail::bulk_invoke_helper(
+                        index_pack_type{}, func, job, args);
+                }
+            } while (ranges.next(first, last));
+        }
+
+        HPX_NO_UNIQUE_ADDRESS F f;
+        HPX_NO_UNIQUE_ADDRESS hpx::tuple<Ts...> ts;
+    };
+
     // The jobs of a dependent bulk operation: the jobs of a static job graph,
-    // f(job, ts...) for each.
+    // one element each.
     template <typename Graph>
-    struct graph_jobs
+    struct graph_jobs : erased_body
     {
         using graph_type = Graph;
         using result_type = void;
@@ -177,12 +416,10 @@ namespace hpx::parallel::execution::detail {
         {
         }
 
-        template <typename F, typename Tuple>
-        static void run(F& f, Tuple& ts, std::uint32_t const job)
+        // each job is one element
+        static constexpr chunked_jobs const* chunks() noexcept
         {
-            using index_pack_type = hpx::detail::fused_index_pack_t<Tuple>;
-            hpx::execution::experimental::detail::bulk_invoke_helper(
-                index_pack_type{}, f, job, ts);
+            return nullptr;
         }
 
         std::size_t calls_per_worker(std::uint32_t const workers) const noexcept
@@ -261,43 +498,43 @@ namespace hpx::parallel::execution::detail {
                 }
             };
 
-            // A worker that finds no job doesn't copy the function and its
-            // arguments.
-            auto job = next_job();
-            if (!job)
-            {
-                return;
-            }
+            // The next elements to run. After an exception the jobs left are
+            // taken without running them.
+            auto next_entry = [&](job_ranges& ranges, std::uint32_t& first,
+                                  std::uint32_t& last) {
+                while (auto const job = next_job())
+                {
+                    if (!state.skip_jobs.load(std::memory_order_relaxed))
+                    {
+                        ranges.enter(layout, p);
+                        ranges.get_elements(*job, first, last);
+                        return true;
+                    }
+                    layout.take_rest(p);
+                }
+                return false;
+            };
+            job_ranges ranges(next_entry, state.skip_jobs, state.jobs.chunks());
 
-            // explicitly copy function (object) and arguments; if that
-            // throws, the job taken is skipped and released
-            auto copies = [&] {
+            // A worker that finds no job doesn't run the body, which copies
+            // the function and its arguments.
+            std::uint32_t first = 0;
+            std::uint32_t last = 0;
+            while (ranges.next(first, last))
+            {
                 try
                 {
-                    return hpx::tuple<std::decay_t<decltype(state.f)>,
-                        std::decay_t<decltype(state.ts)>>(state.f, state.ts);
+                    state.jobs.run(first, last, ranges);
+                    return;
                 }
                 catch (...)
                 {
-                    // skip the other jobs before the taken ones are
-                    // released, as run_job does: a successor released
-                    // here must not run
-                    state.skip_jobs.store(true, std::memory_order_relaxed);
-                    layout.take_rest(p);
-                    done += state.leave(p, self);
-                    throw;
+                    state.job_failed();
                 }
-            }();
-            auto& f = hpx::get<0>(copies);
-            auto& ts = hpx::get<1>(copies);
-
-            do
-            {
-                state.run_job(f, ts, p, *job);
-            } while ((job = next_job()));
+            }
         }
 
-        // Copying the function or its arguments threw: the jobs aren't run,
+        // The task threw outside of the jobs: the jobs aren't run any more,
         // and the jobs of this worker are counted as done.
         template <hpx::concurrency::detail::queue_end>
         void skip_work(std::uint32_t&) const noexcept
@@ -310,9 +547,12 @@ namespace hpx::parallel::execution::detail {
     ////////////////////////////////////////////////////////////////////////////
     // The state of a bulk operation over the jobs of a static job graph: a job
     // runs once all jobs of the nodes its node waits for have finished. It is
-    // the shared state of the returned future. Jobs is chunked_shape_jobs for
-    // a plain bulk operation (a graph of one node per worker thread) or
-    // graph_jobs for a dependent one.
+    // the shared state of the returned future. Jobs is shape_jobs for a plain
+    // bulk operation (a graph of one node per worker thread) or graph_jobs for
+    // a dependent one. The state doesn't know the types of the operation's
+    // function and arguments, only the body does, which the jobs refer to: it
+    // is on the stack of the caller of a synchronous operation, or part of
+    // the state of an asynchronous one (see index_queue_async_state).
     //
     // The jobs are laid out over the worker threads when the operation
     // starts (see dependent_jobs_layout), and nothing is pushed while it
@@ -323,11 +563,10 @@ namespace hpx::parallel::execution::detail {
     // of each entry is taken at once and counted as done, and its node
     // releases its successors as before, so that the operation completes and
     // reports the exception (all exceptions thrown until then).
-    template <bool Sync, typename Launch, typename Jobs, typename F,
-        typename... Ts>
-    struct index_queue_jobs_state final
-      : index_queue_spawning_base<
-            index_queue_jobs_state<Sync, Launch, Jobs, F, Ts...>, Sync, Launch,
+    template <bool Sync, typename Launch, typename Jobs>
+    struct index_queue_jobs_state
+      : index_queue_spawning_base<index_queue_jobs_state<Sync, Launch, Jobs>,
+            Sync, Launch,
             std::conditional_t<std::is_void_v<typename Jobs::result_type>,
                 lcos::detail::future_data<void>,
                 lcos::detail::future_data_base<typename Jobs::result_type>>>
@@ -396,35 +635,13 @@ namespace hpx::parallel::execution::detail {
             this->set_data(jobs.take_result());
         }
 
-        // Run a job, unless an exception was thrown before: then take the
-        // rest of the entry as well, without running it.
-        template <typename F_, typename Tuple>
-        void run_job(F_& f_, Tuple& ts_, typename layout_type::position& p,
-            std::uint32_t const job) noexcept
+        // Store the current exception, which was thrown by a job: the jobs
+        // left are not run.
+        void job_failed() noexcept
         {
-            if (skip_jobs.load(std::memory_order_relaxed))
-            {
-                layout.take_rest(p);
-                return;
-            }
-
-            try
-            {
-                HPX_TRACING_MARK_EVENT("do_work_job");
-                jobs.run(f_, ts_, job);
-            }
-            catch (std::bad_alloc const&)
-            {
-                this->bad_alloc_thrown = true;
-                skip_jobs.store(true, std::memory_order_relaxed);
-                steal_all.store(true, std::memory_order_relaxed);
-            }
-            catch (...)
-            {
-                this->store_exception(std::current_exception());
-                skip_jobs.store(true, std::memory_order_relaxed);
-                steal_all.store(true, std::memory_order_relaxed);
-            }
+            this->store_current_exception();
+            skip_jobs.store(true, std::memory_order_relaxed);
+            steal_all.store(true, std::memory_order_relaxed);
         }
 
         // Leave the current entry of a worker: release the jobs it took, and
@@ -515,16 +732,13 @@ namespace hpx::parallel::execution::detail {
         }
 
     public:
-        template <typename Jobs_, typename F_, typename... Ts_>
         index_queue_jobs_state(std::size_t const first_thread_,
             std::size_t const num_threads_,
-            std::size_t const available_threads_, Launch l, Jobs_&& jobs_,
-            F_&& f_, hpx::threads::mask_cref_type mask, Ts_&&... ts_)
+            std::size_t const available_threads_, Launch l, Jobs const& jobs_,
+            hpx::threads::mask_cref_type mask)
           : base_type(first_thread_, num_threads_, available_threads_,
                 HPX_MOVE(l), mask)
-          , f(HPX_FORWARD(F_, f_))
-          , ts(HPX_FORWARD(Ts_, ts_)...)
-          , jobs(HPX_FORWARD(Jobs_, jobs_))
+          , jobs(jobs_)
           , layout(jobs.graph)
         {
         }
@@ -575,8 +789,6 @@ namespace hpx::parallel::execution::detail {
             this->spawn(desc, pool, num_pus);
         }
 
-        HPX_NO_UNIQUE_ADDRESS std::decay_t<F> f;
-        HPX_NO_UNIQUE_ADDRESS hpx::tuple<std::decay_t<Ts>...> ts;
         Jobs jobs;
 
         // the jobs laid out over the worker threads
@@ -597,30 +809,103 @@ namespace hpx::parallel::execution::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    // Create the state of an operation and start it. The state is the shared
-    // state of the returned future: no future is created for each task, and
-    // no further allocation is needed for the result.
-    template <bool Sync, typename Jobs, typename Launch, typename F,
-        typename... Ts>
-    auto index_queue_start_jobs(hpx::threads::thread_description const& desc,
+    // The state of an asynchronous bulk operation: it adds the body to the
+    // state that schedules the jobs, so that both are one allocation.
+    template <typename Launch, typename Jobs, typename Body>
+    struct index_queue_async_state final
+      : index_queue_jobs_state<false, Launch, Jobs>
+    {
+        template <typename... Args>
+        index_queue_async_state(std::size_t const first_thread,
+            std::size_t const num_threads, std::size_t const available_threads,
+            Launch l, Jobs const& jobs_, hpx::threads::mask_cref_type mask,
+            Args&&... args)
+          : index_queue_jobs_state<false, Launch, Jobs>(first_thread,
+                num_threads, available_threads, HPX_MOVE(l), jobs_, mask)
+          , body(HPX_FORWARD(Args, args)...)
+        {
+            this->jobs.set_body(body);
+        }
+
+        Body body;
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Wait for an operation (a future or its shared state) whose workers use
+    // objects on the stack of the calling thread: this doesn't return, or
+    // throw, before the operation is done. If the calling thread is
+    // interrupted meanwhile, it waits again and rethrows that at the end. The
+    // exceptions of the operation itself aren't reported.
+    template <typename Operation>
+    void wait_for_workers(Operation& operation)
+    {
+        std::exception_ptr interrupted;
+        while (!operation.is_ready())
+        {
+            try
+            {
+                operation.wait();
+            }
+            catch (...)
+            {
+                if (!interrupted)
+                {
+                    interrupted = std::current_exception();
+                }
+            }
+        }
+
+        if (interrupted)
+        {
+            std::rethrow_exception(HPX_MOVE(interrupted));
+        }
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Run the jobs and wait for them. Rethrows their exceptions, if any.
+    template <typename Jobs, typename Launch>
+    void index_queue_run_jobs(hpx::threads::thread_description const& desc,
         threads::thread_pool_base* pool, std::size_t const first_thread,
-        std::size_t const num_threads, Launch policy, Jobs&& jobs, F&& f,
-        hpx::threads::mask_cref_type mask, Ts&&... ts)
+        std::size_t const num_threads, Launch policy, Jobs const& jobs,
+        hpx::threads::mask_cref_type mask)
     {
         HPX_ASSERT(pool);
 
-        std::size_t const available_threads =
-            pool->get_active_os_thread_count();
-        using shared_state =
-            index_queue_jobs_state<Sync, Launch, std::decay_t<Jobs>, F, Ts...>;
+        using shared_state = index_queue_jobs_state<true, Launch, Jobs>;
         hpx::intrusive_ptr<shared_state> p(
-            new shared_state(first_thread, num_threads, available_threads,
-                HPX_MOVE(policy), HPX_FORWARD(Jobs, jobs), HPX_FORWARD(F, f),
-                mask, HPX_FORWARD(Ts, ts)...),
+            new shared_state(first_thread, num_threads,
+                pool->get_active_os_thread_count(), HPX_MOVE(policy), jobs,
+                mask),
             false);
 
         p->execute(desc, pool);
-        return p;
+
+        wait_for_workers(*p);
+        p->get_result_void();
+    }
+
+    // Start the jobs on a body created from the given arguments. The state is
+    // the shared state of the returned future: no future is created for each
+    // task, and no further allocation is needed for the result.
+    template <typename Body, typename Jobs, typename Launch, typename... Args>
+    hpx::future<typename Jobs::result_type> index_queue_start_jobs(
+        hpx::threads::thread_description const& desc,
+        threads::thread_pool_base* pool, std::size_t const first_thread,
+        std::size_t const num_threads, Launch policy, Jobs const& jobs,
+        hpx::threads::mask_cref_type mask, Args&&... args)
+    {
+        HPX_ASSERT(pool);
+
+        hpx::intrusive_ptr<index_queue_jobs_state<false, Launch, Jobs>> p(
+            new index_queue_async_state<Launch, Jobs, Body>(first_thread,
+                num_threads, pool->get_active_os_thread_count(),
+                HPX_MOVE(policy), jobs, mask, HPX_FORWARD(Args, args)...),
+            false);
+
+        p->execute(desc, pool);
+
+        return hpx::traits::future_access<
+            hpx::future<typename Jobs::result_type>>::create(HPX_MOVE(p));
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -657,7 +942,6 @@ namespace hpx::parallel::execution::detail {
         hpx::threads::mask_cref_type mask, Ts&&... ts)
     {
         using result_type = detail::bulk_function_result_t<F, S, Ts...>;
-        using jobs_type = chunked_shape_jobs<result_type, S>;
 
         // Don't spawn tasks if there is no work to be done
         if (hpx::util::begin(shape) == hpx::util::end(shape))
@@ -713,18 +997,17 @@ namespace hpx::parallel::execution::detail {
             }
         }
 
-        auto p = index_queue_start_jobs<true>(desc, pool, first_thread,
-            num_threads, HPX_MOVE(policy), jobs_type(shape), HPX_FORWARD(F, f),
-            mask, HPX_FORWARD(Ts, ts)...);
+        bulk_body<result_type, S const&, std::decay_t<F>, std::decay_t<Ts>...>
+        body(shape, HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...);
+        shape_jobs<void> jobs;
+        jobs.set_body(body);
 
-        // waits and rethrows, if needed
-        if constexpr (std::is_void_v<result_type>)
+        index_queue_run_jobs(desc, pool, first_thread, num_threads,
+            HPX_MOVE(policy), jobs, mask);
+
+        if constexpr (!std::is_void_v<result_type>)
         {
-            p->get_result_void();
-        }
-        else
-        {
-            return HPX_MOVE(*p->get_result());
+            return HPX_MOVE(body.results);
         }
     }
 
@@ -736,9 +1019,8 @@ namespace hpx::parallel::execution::detail {
         hpx::threads::mask_cref_type mask, Ts&&... ts)
     {
         using result_type = detail::bulk_function_result_t<F, S, Ts...>;
-        using jobs_type = chunked_shape_jobs<result_type, S>;
-        using future_type = std::conditional_t<std::is_void_v<result_type>,
-            hpx::future<void>, hpx::future<std::vector<result_type>>>;
+        using results_type = std::conditional_t<std::is_void_v<result_type>,
+            void, std::vector<result_type>>;
 
         // Don't spawn tasks if there is no work to be done
         if (hpx::util::begin(shape) == hpx::util::end(shape))
@@ -753,11 +1035,11 @@ namespace hpx::parallel::execution::detail {
             }
         }
 
-        auto p = index_queue_start_jobs<false>(desc, pool, first_thread,
-            num_threads, HPX_MOVE(policy), jobs_type(shape), HPX_FORWARD(F, f),
-            mask, HPX_FORWARD(Ts, ts)...);
-
-        return hpx::traits::future_access<future_type>::create(HPX_MOVE(p));
+        using body_type =
+            bulk_body<result_type, S, std::decay_t<F>, std::decay_t<Ts>...>;
+        return index_queue_start_jobs<body_type>(desc, pool, first_thread,
+            num_threads, HPX_MOVE(policy), shape_jobs<results_type>(), mask,
+            shape, HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...);
     }
 
     template <typename Launch, typename F, typename Graph, typename... Ts>
@@ -809,12 +1091,13 @@ namespace hpx::parallel::execution::detail {
             }
         }
 
-        auto p = index_queue_start_jobs<true>(desc, pool, first_thread,
-            num_threads, HPX_MOVE(policy), graph_jobs<Graph>(graph),
-            HPX_FORWARD(F, f), mask, HPX_FORWARD(Ts, ts)...);
+        graph_body<std::decay_t<F>, std::decay_t<Ts>...> body(
+            HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...);
+        graph_jobs<Graph> jobs(graph);
+        jobs.set_body(body);
 
-        // waits and rethrows, if needed
-        p->get_result_void();
+        index_queue_run_jobs(desc, pool, first_thread, num_threads,
+            HPX_MOVE(policy), jobs, mask);
     }
 
     template <typename Launch, typename F, typename Graph, typename... Ts>
@@ -832,12 +1115,10 @@ namespace hpx::parallel::execution::detail {
             return hpx::make_ready_future();
         }
 
-        auto p = index_queue_start_jobs<false>(desc, pool, first_thread,
-            num_threads, HPX_MOVE(policy), graph_jobs<Graph>(graph),
-            HPX_FORWARD(F, f), mask, HPX_FORWARD(Ts, ts)...);
-
-        return hpx::traits::future_access<hpx::future<void>>::create(
-            HPX_MOVE(p));
+        using body_type = graph_body<std::decay_t<F>, std::decay_t<Ts>...>;
+        return index_queue_start_jobs<body_type>(desc, pool, first_thread,
+            num_threads, HPX_MOVE(policy), graph_jobs<Graph>(graph), mask,
+            HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...);
     }
 }    // namespace hpx::parallel::execution::detail
 
@@ -853,11 +1134,9 @@ struct hpx::traits::get_task_size<
         hpx::parallel::execution::detail::index_queue_jobs_task<
             SharedState> const& f) noexcept
     {
-        using function_type = std::decay_t<decltype(f.state->f)>;
-
-        threads::task_size const size = threads::bulk_task_size(
-            get_task_size<function_type>::call(f.state->f),
-            f.state->jobs.calls_per_worker(f.state->num_threads));
+        threads::task_size const size =
+            threads::bulk_task_size(f.state->jobs.function_size,
+                f.state->jobs.calls_per_worker(f.state->num_threads));
         return size == threads::task_size::unknown ? Size : size;
     }
 };

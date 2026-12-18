@@ -182,6 +182,9 @@ messages. The parcelport starts no threads of its own for this unless
 Each pair of localities has a ring of pages for each direction, and only one
 message is in flight to a destination at a time. A parcel to a destination
 that nothing is being sent to goes out immediately as a message of its own.
+With ``hpx.parcel.gasnet.worker_progress=1`` (the default) the thread that sends
+the parcel hands as much of it to the network as there are free pages, and the
+background work does the rest.
 While a message to a destination is in flight, further parcels to it are
 queued, and once the destination is free, all queued parcels are encoded into
 one message and sent together. Isolated parcels so get the lowest latency, and
@@ -222,19 +225,21 @@ Runtime settings
 The following settings configure the parcelport at runtime. ``mtu``, ``slots``
 and ``checksum`` are part of the wire protocol and must be the same on all
 localities; at startup the parcelport compares them across all localities
-unless ``hpx.parcel.gasnet.uniform_check`` is ``0``.
+unless ``hpx.parcel.gasnet.uniform_check`` is ``0``. Invalid values of ``mtu`` and
+``slots`` on any locality end the whole job.
 
 .. option:: --hpx:ini=hpx.parcel.gasnet.mtu=<bytes>
 
    Size of a page, the unit in which parcels are transferred. The default value
    ``0`` selects it automatically: as large as 1 MiB, but smaller for large jobs,
    so that the receive and send rings stay within about 256 MiB of the
-   registered segment.
+   registered segment. Other values must be a multiple of 64 and at least 4096.
+   A parcel that needs more than 1048576 pages can't be sent.
 
 .. option:: --hpx:ini=hpx.parcel.gasnet.slots=<n>
 
-   Number of pages in flight between each pair of localities. The default value
-   is ``8``.
+   Number of pages in flight between each pair of localities. The value must be
+   a power of two, ``0`` is the same as ``1``. The default value is ``8``.
 
 .. option:: --hpx:ini=hpx.parcel.gasnet.checksum=<0|1>
 

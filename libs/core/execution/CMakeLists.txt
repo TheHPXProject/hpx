@@ -59,6 +59,8 @@ set(execution_headers
     hpx/execution/traits/detail/eve/vector_pack_compress.hpp
     hpx/execution/traits/detail/eve/vector_pack_conditionals.hpp
     hpx/execution/traits/detail/eve/vector_pack_count_bits.hpp
+    hpx/execution/traits/detail/eve/vector_pack_counter.hpp
+    hpx/execution/traits/detail/eve/vector_pack_fast_operation.hpp
     hpx/execution/traits/detail/eve/vector_pack_find.hpp
     hpx/execution/traits/detail/eve/vector_pack_get_set.hpp
     hpx/execution/traits/detail/eve/vector_pack_load_store.hpp
@@ -102,6 +104,8 @@ set(execution_headers
     hpx/execution/traits/vector_pack_compress.hpp
     hpx/execution/traits/vector_pack_conditionals.hpp
     hpx/execution/traits/vector_pack_count_bits.hpp
+    hpx/execution/traits/vector_pack_counter.hpp
+    hpx/execution/traits/vector_pack_fast_operation.hpp
     hpx/execution/traits/vector_pack_find.hpp
     hpx/execution/traits/vector_pack_get_set.hpp
     hpx/execution/traits/vector_pack_load_store.hpp
@@ -151,12 +155,14 @@ set(execution_compat_headers
 # cmake-format: on
 
 # the target of the chosen datapar backend, if it has one: a parent project may
-# define eve::eve or SVE::sve while that library isn't the backend (see
-# hpx_check_eve_supported)
+# define eve::eve, SVE::sve or RVV::rvv while that library isn't the backend
+# (see hpx_check_eve_supported)
 if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND TARGET eve::eve)
   set(execution_optional_dependencies eve::eve)
 elseif(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE") AND TARGET SVE::sve)
   set(execution_optional_dependencies SVE::sve)
+elseif(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV") AND TARGET RVV::rvv)
+  set(execution_optional_dependencies RVV::rvv)
 endif()
 
 if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EMULATE")

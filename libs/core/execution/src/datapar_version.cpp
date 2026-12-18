@@ -48,6 +48,8 @@ namespace hpx::execution::detail {
 #endif
 #elif defined(HPX_HAVE_DATAPAR_SVE)
             return "SVE";
+#elif defined(HPX_HAVE_DATAPAR_RVV)
+            return "RVV";
 #elif defined(HPX_HAVE_DATAPAR_EMULATION)
             return "emulation";
 #else

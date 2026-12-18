@@ -103,7 +103,8 @@ namespace hpx::parallel::util {
                         try
                         {
                             run_one_chunk(policy, first, count, results,
-                                HPX_FORWARD(T, init), f1, f2, f3);
+                                HPX_FORWARD(T, init), HPX_FORWARD(F1, f1), f2,
+                                HPX_FORWARD(F3, f3));
                         }
                         catch (...)
                         {
@@ -125,6 +126,26 @@ namespace hpx::parallel::util {
             }
 
         private:
+            // Runs a step on a chunk, in a function that must not be inlined.
+            //
+            // Why: without it, the loop over the elements is inlined into
+            // run_one_chunk and from there into the algorithm. That code also
+            // calls other functions, and GCC 14 then allocates the registers
+            // badly: it keeps the running sum of a floating point scan in an
+            // integer register and moves it to a floating point register and
+            // back for each element. This made scans of float and double on
+            // one core up to 3.5 times slower. In a function of its own the
+            // loop gets its registers to itself, for the cost of one call per
+            // step.
+            //
+            // The step is taken by value, as each job of the graph runs its
+            // own copy as well.
+            template <typename F, typename... Args>
+            HPX_NOINLINE static auto run_step(F step, Args const&... args)
+            {
+                return HPX_INVOKE(step, args...);
+            }
+
             // Runs the steps of a loop of a single chunk on the calling
             // thread, one after the other, leaving init and the combined
             // result of the chunk in results. A step 1 that also takes a
@@ -134,24 +155,26 @@ namespace hpx::parallel::util {
                 typename F1, typename F2, typename F3>
             static void run_one_chunk(ExPolicy_& policy, FwdIter first,
                 std::size_t count, std::vector<Result1>& results, T&& init,
-                F1& f1, F2& f2, F3& f3)
+                F1&& f1, F2& f2, F3&& f3)
             {
                 // Each step runs through the executor as a function returning
                 // void, which every executor runs (the fork_join_executor runs
                 // only those); its result is kept on the calling thread.
-                auto const run = [&](auto& f, auto const&... args) {
-                    using result_type =
-                        std::invoke_result_t<decltype(f), decltype(args)...>;
+                auto const run = [&]<typename F>(F&& f, auto const&... args) {
+                    using result_type = std::invoke_result_t<std::decay_t<F>&,
+                        decltype(args)...>;
                     if constexpr (std::is_void_v<result_type>)
                     {
                         execution::sync_execute(policy.executor(),
-                            [&]() { HPX_INVOKE(f, args...); });
+                            [&]() { run_step(HPX_FORWARD(F, f), args...); });
                     }
                     else
                     {
                         std::optional<result_type> result;
-                        execution::sync_execute(policy.executor(),
-                            [&]() { result.emplace(HPX_INVOKE(f, args...)); });
+                        execution::sync_execute(policy.executor(), [&]() {
+                            result.emplace(
+                                run_step(HPX_FORWARD(F, f), args...));
+                        });
                         return HPX_MOVE(*result);
                     }
                 };
@@ -163,16 +186,17 @@ namespace hpx::parallel::util {
                     hpx::is_invocable_v<F1&, FwdIter const&, std::size_t,
                         Result1 const&>)
                 {
-                    results.push_back(run(f1, first, count, results[0]));
+                    results.push_back(
+                        run(HPX_FORWARD(F1, f1), first, count, results[0]));
                 }
                 else
                 {
-                    Result1 const part = run(f1, first, count);
+                    Result1 const part = run(HPX_FORWARD(F1, f1), first, count);
                     results.push_back(
                         static_cast<Result1>(HPX_INVOKE(f2, results[0], part)));
 
                     // as in the graph, the results of f3 are not passed on
-                    (void) run(f3, first, count, results[0]);
+                    (void) run(HPX_FORWARD(F3, f3), first, count, results[0]);
                 }
             }
 
@@ -251,7 +275,8 @@ namespace hpx::parallel::util {
                         {
                             run_one_chunk(policy, hpx::get<0>(chunks[0]),
                                 hpx::get<1>(chunks[0]), results,
-                                HPX_FORWARD(T, init), f1, f2, f3);
+                                HPX_FORWARD(T, init), HPX_FORWARD(F1, f1), f2,
+                                HPX_FORWARD(F3, f3));
 
                             scoped_params.mark_end_of_scheduling();
                             return reduce(HPX_MOVE(results), HPX_MOVE(errors),

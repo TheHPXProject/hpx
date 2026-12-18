@@ -851,7 +851,10 @@ How fast a core moves data depends on where the data is. With the entries
 ``hpx.task_size_chunk_size`` (see :ref:`ini_hpx_task_size_chunk_size`),
 ``task_size_chunk_size`` takes the rate from the loop's footprint: the rate of
 the last cache (``hpx::threads::topology::get_cache_info``) if the whole
-loop's data fits it, else that of memory, whatever cores the loop runs on. The
+loop's data fits it and at least half of the cores the worker threads run on
+share it, else that of memory, whatever cores the loop runs on. Where only a
+few of the cores share a last cache, a loop takes its rate if the loop's data
+fits the largest cache a core has to itself. The
 caches a core has to itself hold its share of the data only if the same core
 touched it last, so their rates are not used. A loop that writes the elements
 it reads (``replace``, ``reverse``, ``swap_ranges``, ``transform`` into its

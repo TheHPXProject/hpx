@@ -527,6 +527,29 @@ if(HPX_WITH_CXX_MODULES)
     endif()
   endforeach()
 
+  # Generate list of the headers that the modules have passed to add_hpx_module
+  # as THIRD_PARTY_HEADERS. Code that only uses a module may not be able to find
+  # them, it doesn't need them then.
+  set(module_third_party_headers "")
+  foreach(lib ${HPX_LIBS})
+    string(TOUPPER ${lib} uppercase_lib)
+    get_property(
+      third_party_headers GLOBAL
+      PROPERTY HPX_${uppercase_lib}_THIRD_PARTY_HEADERS
+    )
+
+    list(REMOVE_DUPLICATES third_party_headers)
+    foreach(header ${third_party_headers})
+      string(
+        APPEND
+        module_third_party_headers
+        "#if defined(HPX_COMPILE_${uppercase_lib}_WITH_MODULES) || __has_include(<${header}>)\n"
+        "#include <${header}>\n"
+        "#endif\n"
+      )
+    endforeach()
+  endforeach()
+
   hpx_configure_if_changed(
     INPUT "${HPX_SOURCE_DIR}/cmake/templates/std_headers.hpp.in"
     OUTPUT
@@ -568,6 +591,10 @@ endif()
 
 if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
   target_link_libraries(hpx_core PUBLIC SVE::sve)
+endif()
+
+if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
+  target_link_libraries(hpx_core PUBLIC RVV::rvv)
 endif()
 
 if(HPX_WITH_ITTNOTIFY)

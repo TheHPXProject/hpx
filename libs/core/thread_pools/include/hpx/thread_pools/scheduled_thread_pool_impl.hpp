@@ -1,5 +1,5 @@
 //  Copyright (c) 2017 Shoshana Jakobovits
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -507,9 +507,9 @@ namespace hpx::threads::detail {
     {
         topology const& topo = create_topology();
 
-        // Set the affinity for the current thread.
-        threads::mask_cref_type mask =
-            affinity_data_.get_pu_mask(topo, global_thread_num);
+        // Set the affinity for the current thread, unless it is not bound.
+        threads::mask_type const mask =
+            affinity_data_.get_binding_mask(topo, global_thread_num);
 
         if (LHPX_ENABLED(debug))
             topo.write_to_log();
