@@ -282,6 +282,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/search.hpp
       hpx/parallel/datapar/sort.hpp
       hpx/parallel/datapar/transfer.hpp
+      hpx/parallel/datapar/transform.hpp
       hpx/parallel/datapar/transform_loop.hpp
       hpx/parallel/datapar/unique.hpp
       hpx/parallel/datapar/zip_iterator.hpp
