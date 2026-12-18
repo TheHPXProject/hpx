@@ -171,7 +171,7 @@ namespace hpx::traits {
     //
     //      [hpx.parcel.lcw]
     //      ...
-    //      priority = 200
+    //      priority = 50
     //
     template <>
     struct plugin_config_data<hpx::parcelset::policies::lcw::parcelport>
