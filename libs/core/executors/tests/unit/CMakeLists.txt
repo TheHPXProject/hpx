@@ -38,6 +38,7 @@ set(tests
     slot_domains
     standalone_thread_pool_executor
     suspending_fork_join_executor
+    suspending_fork_join_executor_interruption
     suspending_fork_join_executor_shutdown
     task_scheduler
     thread_pool_scheduler
