@@ -5,6 +5,7 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 set(tests
+    algorithm_affine_on
     algorithm_as_sender
     algorithm_as_sender_with_scheduler
     algorithm_bulk
