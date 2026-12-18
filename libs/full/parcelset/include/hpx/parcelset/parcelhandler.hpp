@@ -457,7 +457,10 @@ namespace hpx::parcelset {
         ///          recognizes a handler made in this module: the vtables of
         ///          hpx::function are not shared between modules, so
         ///          f.target() finds nothing in one made elsewhere (see
-        ///          parcelset::put_parcel(parcel&&)).
+        ///          parcelset::put_parcel(parcel&&)). If \a f is skipped and
+        ///          \a ec still reports an error, the error is logged
+        ///          instead of rethrown: this runs on a thread of the
+        ///          parcelport, where an exception would end the program.
         static void invoke_if_not_default_handler(write_handler_type const& f,
             std::error_code const& ec, parcel const& p);
 

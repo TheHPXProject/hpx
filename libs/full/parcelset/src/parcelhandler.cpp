@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2013-2014 Thomas Heller
 //  Copyright (c) 2007      Richard D Guidry Jr
 //  Copyright (c) 2011      Bryce Lelbach & Katelyn Kufahl
@@ -893,6 +893,21 @@ namespace hpx::parcelset {
         if (target == nullptr || *target != &default_write_handler)
         {
             f(ec, p);
+            return;
+        }
+
+        // default_write_handler isn't run: the caller has already run the
+        // installed parcel write handler, which is what it would run first.
+        // Its other part, rethrowing an error that handler hasn't taken, would
+        // end the program, as this runs on a thread of the parcelport, and
+        // nobody waits for this parcel. Report such an error instead, so it
+        // isn't lost.
+        if (ec)
+        {
+            LPT_(error).format(
+                "parcelhandler: sending a parcel failed, and the error wasn't "
+                "handled: {}, {}",
+                ec.message(), parcelset::dump_parcel(p));
         }
     }
 
