@@ -461,6 +461,22 @@ namespace hpx::supervision::server {
                 "locality");
         }
 
+        // A locality that is leaving joins no peers anymore: a join registers
+        // observers with the peer, which then sends notifications here that
+        // nobody needs anymore. A peer that is leaving refuses the
+        // registrations below with the same error, see
+        // hpx::supervision::finalize(): the join fails, and the callers
+        // (fan_out_join()) drop the peer, as they do for every peer that
+        // couldn't be joined.
+        if (hpx::supervision::detail::is_finalizing())
+        {
+            HPX_THROW_EXCEPTION(hpx::error::service_unavailable,
+                "hpx::supervision::server::registry::join",
+                "locality {} does not join peers anymore: it is leaving "
+                "(hpx::supervision::finalize() was called)",
+                hpx::get_locality_id());
+        }
+
         // Reserve ownership of peer_locality before performing any of
         // the remote registration calls.
         auto [original_peer_locality, join_epoch, reserved] =
