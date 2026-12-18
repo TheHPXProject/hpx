@@ -110,9 +110,12 @@ namespace hpx::parallel {
         // clang-format off
             requires (
                 hpx::is_execution_policy_v<ExPolicy> &&
-                hpx::traits::is_iterator_v<FwdIter1> &&
+                std::forward_iterator<FwdIter1> &&
                 std::sentinel_for<Sent1, FwdIter1> &&
-                hpx::traits::is_iterator_v<FwdIter2>
+                (std::forward_iterator<FwdIter2> ||
+                    (hpx::is_sequenced_execution_policy_v<ExPolicy> &&
+                        std::output_iterator<
+                            hpx::traits::iter_value_t<FwdIter1>, FwdIter2>))
             )
         // clang-format on
         decltype(auto) transfer(
