@@ -357,9 +357,10 @@ struct state_server
     {
     }
 
-    state_server(state_server const&) = default;
+    // migration moves the state, the base (migration_support) can't be copied
+    state_server(state_server const&) = delete;
     state_server(state_server&&) = default;
-    state_server& operator=(state_server const&) = default;
+    state_server& operator=(state_server const&) = delete;
     state_server& operator=(state_server&&) = default;
 
     hpx::id_type where() const
