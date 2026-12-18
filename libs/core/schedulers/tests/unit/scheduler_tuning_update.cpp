@@ -234,6 +234,9 @@ std::uint64_t check_records(std::string const& text, std::size_t const workers,
     HPX_TEST_EQ(header[3],
         std::string(policies::get_scheduler_counter_name(
             policies::scheduler_counter::created_unknown)));
+    // every counter has a column, the steal requests of the work-requesting
+    // scheduler included (0 for other schedulers)
+    column_of(header, "steal_request_woke_sleeper");
 
     std::size_t const per_update = workers + 1;
     HPX_TEST_EQ((rows.size() - 1) % per_update, std::size_t(0));
