@@ -1002,11 +1002,18 @@ namespace hpx::parallel {
         // Whether the element it points to lies inside [first, last), with
         // first < it: compares the addresses of the elements, as the
         // iterators of two contiguous ranges may be of different types or
-        // belong to different containers.
+        // belong to different containers. An empty range holds no element,
+        // and its iterators need not have an address (a value-initialized
+        // checked iterator may reject std::to_address).
         HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2>
         [[nodiscard]] bool address_inside(
             Iter1 first, Iter1 last, Iter2 it) noexcept
         {
+            if (first == last)
+            {
+                return false;
+            }
+
             constexpr std::less<> less{};
             auto const* const address = std::to_address(it);
             return less(std::to_address(first), address) &&

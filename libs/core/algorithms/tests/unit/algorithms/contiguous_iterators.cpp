@@ -154,6 +154,11 @@ void test_relocate(ExPolicy const& policy)
         HPX_TEST_EQ(dst[i], std::to_string(i));
     }
 
+    // an empty range has nothing to relocate
+    std::span<std::string> const empty;
+    HPX_TEST(hpx::experimental::uninitialized_relocate(
+                 policy, empty.begin(), empty.end(), dst) == dst);
+
     std::destroy(dst, dst + size);
     alloc.deallocate(dst, size);
     alloc.deallocate(src, size);
