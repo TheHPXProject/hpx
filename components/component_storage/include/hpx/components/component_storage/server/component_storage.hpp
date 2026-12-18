@@ -96,6 +96,11 @@ namespace hpx::components::server {
         // Return the number of stored components.
         std::size_t size() const;
 
+        // Gives back the given credits to AGAS. The storage does this for the
+        // data it drops, and the caller of store for data the storage refused.
+        static void return_credits(
+            std::vector<naming::gid_type> const& credits) noexcept;
+
         HPX_DEFINE_COMPONENT_ACTION(component_storage, store)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_to_here)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_from_here)
@@ -111,9 +116,6 @@ namespace hpx::components::server {
             // keeps this storage alive while the component is stored here
             hpx::id_type host;
         };
-
-        static void return_credits(
-            std::vector<naming::gid_type> const& credits) noexcept;
 
         entry extract(naming::gid_type const& id, char const* function);
 

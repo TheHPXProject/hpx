@@ -385,6 +385,7 @@ struct state_server
 
     void busy_work() const
     {
+        ++started;
         hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
         ++finished;
     }
@@ -408,7 +409,13 @@ struct state_server
     {
         return finished;
     }
+
+    static int get_started()
+    {
+        return started;
+    }
     static std::atomic<int> finished;
+    static std::atomic<int> started;
 
 private:
     std::vector<int> data_;
@@ -416,6 +423,7 @@ private:
     hpx::shared_future<int> later_ = hpx::make_ready_future(0);
 };
 std::atomic<int> state_server::finished(0);
+std::atomic<int> state_server::started(0);
 
 using state_server_type = hpx::components::component<state_server>;
 HPX_REGISTER_COMPONENT(state_server_type, state_server)
@@ -434,6 +442,7 @@ HPX_REGISTER_ACTION(get_later_action)
 HPX_REGISTER_ACTION(busy_work_action)
 
 HPX_PLAIN_ACTION(state_server::get_finished, get_finished_action)
+HPX_PLAIN_ACTION(state_server::get_started, get_started_action)
 
 namespace {
 
@@ -518,8 +527,14 @@ namespace {
                 .get();
 
         int const before = get_finished_action()(source);
+        int const started = get_started_action()(source);
         hpx::future<void> const busy = hpx::async(busy_work_action(), id);
-        hpx::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+        // store only once the action runs (and so has pinned the object)
+        while (get_started_action()(source) == started)
+        {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
 
         store(id, storage);
         HPX_TEST_EQ(get_finished_action()(source), before + 1);

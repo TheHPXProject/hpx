@@ -13,7 +13,9 @@
 #include <hpx/components/component_storage/server/component_storage.hpp>
 
 #include <cstddef>
+#include <exception>
 #include <mutex>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -68,19 +70,30 @@ namespace hpx::components::server {
         // object was living on, this is where it is re-created by default.
         naming::address addr(current_lva);
         addr.address_ = nullptr;    // invalidate lva
-        if (!agas::bind(launch::sync, gid, addr, this->gid_))
-        {
-            // The data stays with the caller, which gives back its credits.
-            // The entry, and with it the reference to this storage, is
-            // released after the exception has been created. The caller holds
-            // another one.
-            entry const e = extract(gid, "component_storage::store");
 
-            HPX_THROW_EXCEPTION(hpx::error::duplicate_component_address,
-                "component_storage::store",
-                "failed to rebind id {} to storage locality: {}", id, gid_);
+        std::string reason = "AGAS refused the binding";
+        try
+        {
+            if (agas::bind(launch::sync, gid, addr, this->gid_))
+            {
+                return naming::invalid_gid;
+            }
         }
-        return naming::invalid_gid;
+        catch (std::exception const& e)
+        {
+            reason = e.what();
+        }
+
+        // The storage refuses the data, whether AGAS refused the binding or
+        // failed: the caller gives back its credits when it sees this error
+        // (see component_storage_policy). The entry, and with it the reference
+        // to this storage, is released after the exception has been created.
+        // The caller holds another one.
+        entry const e = extract(gid, "component_storage::store");
+
+        HPX_THROW_EXCEPTION(hpx::error::duplicate_component_address,
+            "component_storage::store",
+            "failed to rebind id {} to storage {}: {}", id, gid_, reason);
     }
 
     naming::gid_type component_storage::migrate_to_here(

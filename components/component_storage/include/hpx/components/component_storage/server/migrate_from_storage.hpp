@@ -69,11 +69,26 @@ namespace hpx::components::server {
         // reference of its argument to its result. On the same locality that is
         // the one of the original caller.
         using components::stubs::runtime_support;
-        runtime_support::migrate_component_async<Component>(hpx::find_here(),
-            ptr,
-            hpx::id_type(to_resurrect.get_gid(),
-                hpx::id_type::management_type::unmanaged))
-            .get();
+        try
+        {
+            runtime_support::migrate_component_async<Component>(
+                hpx::find_here(), ptr,
+                hpx::id_type(to_resurrect.get_gid(),
+                    hpx::id_type::management_type::unmanaged))
+                .get();
+        }
+        catch (...)
+        {
+            // The object couldn't be re-created. The managed ids it holds have
+            // the credits that the stored data still owns, and the data stays
+            // in the storage for another try. Destroying the object would give
+            // them back now, and the storage would give them back again later.
+            // So it is kept instead: this leaks the object, but leaves the
+            // references with the stored data.
+            [[maybe_unused]] auto const* kept =
+                new std::shared_ptr<Component>(HPX_MOVE(ptr));
+            throw;
+        }
     }
 
     template <typename Component>

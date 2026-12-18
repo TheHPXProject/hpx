@@ -9,10 +9,14 @@ set(tests migrate_component_to_storage)
 set(migrate_component_to_storage_FLAGS DEPENDENCIES component_storage_component)
 
 # With a single locality, a migrated component is called through the parcel
-# layer, which only runs if localities are expected to connect.
-set(migrate_component_to_storage_PARAMETERS ARGS
-                                            --hpx:expect-connecting-localities
-)
+# layer, which only runs if localities are expected to connect. The option
+# exists only with networking.
+set(migrate_component_to_storage_PARAMETERS)
+if(HPX_WITH_NETWORKING)
+  list(APPEND migrate_component_to_storage_PARAMETERS ARGS
+       --hpx:expect-connecting-localities
+  )
+endif()
 
 foreach(test ${tests})
   set(sources ${test}.cpp)

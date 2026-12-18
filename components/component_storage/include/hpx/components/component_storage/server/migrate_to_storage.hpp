@@ -23,6 +23,7 @@
 #include <hpx/components/component_storage/server/component_storage.hpp>
 
 #include <cstddef>
+#include <exception>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -70,31 +71,52 @@ namespace hpx::components::server {
             preprocess_container size;
             serialization::output_archive preprocess(size);
 
-            while (true)
-            {
-                preprocess.reset();
-                preprocess << ptr;
-
+            // Suspend this thread until all futures the preprocessing has seen
+            // are ready. Each of them refers to the archive until then. The
+            // promise is shared as the callback may still use it when this
+            // thread continues.
+            auto const wait_for_futures = [&preprocess]() {
                 auto* futures =
                     preprocess.try_get_extra_data<preprocess_futures>();
                 if (futures == nullptr || !futures->has_futures())
                 {
-                    break;
+                    return false;
                 }
 
-                // Suspend this thread until all of them are ready. The promise
-                // is shared as the callback may still use it when this thread
-                // continues.
                 auto ready = std::make_shared<hpx::promise<void>>();
                 hpx::future<void> f = ready->get_future();
                 (*futures)([ready]() { ready->set_value(); });
                 f.get();
+                return true;
+            };
+
+            while (true)
+            {
+                preprocess.reset();
+                try
+                {
+                    preprocess << ptr;
+                }
+                catch (...)
+                {
+                    // the archive must not go away while futures it has seen
+                    // can still call it
+                    wait_for_futures();
+                    throw;
+                }
+
+                if (!wait_for_futures())
+                {
+                    break;
+                }
             }
             preprocess.flush();
 
             serialized_component result;
             result.data.reserve(size.size());
 
+            // From here on this function owns the split credits, until the
+            // data owns those it has written.
             preprocess_gid_types::split_gids_type split_gids;
             if (auto* gids =
                     preprocess.try_get_extra_data<preprocess_gid_types>())
@@ -103,13 +125,30 @@ namespace hpx::components::server {
             }
 
             serialization::output_archive archive(result.data);
-            if (!split_gids.empty())
+            try
             {
-                archive.get_extra_data<preprocess_gid_types>().set_split_gids(
-                    preprocess_gid_types::split_gids_type(split_gids));
+                if (!split_gids.empty())
+                {
+                    archive.get_extra_data<preprocess_gid_types>()
+                        .set_split_gids(
+                            preprocess_gid_types::split_gids_type(split_gids));
+                }
+                archive << ptr;
+                archive.flush();
             }
-            archive << ptr;
-            archive.flush();
+            catch (...)
+            {
+                // The data is lost, and so are the credits it has taken from
+                // the archive's list already. Give back all of them once: take
+                // the rest out of the archive, which would return them again.
+                if (!split_gids.empty())
+                {
+                    archive.get_extra_data<preprocess_gid_types>()
+                        .move_split_gids();
+                    preprocess_gid_types::return_credits(split_gids);
+                }
+                throw;
+            }
 
             if (!split_gids.empty())
             {
@@ -171,9 +210,46 @@ namespace hpx::components::server {
         {
             using action_type = component_storage::store_action;
 
-            auto [data, credits] = detail::serialize_component(ptr);
-            return hpx::async<action_type>(storage_, HPX_MOVE(data),
-                HPX_MOVE(credits), to_migrate, ptr->get_current_address());
+            // An error is reported through the future: the migration undoes
+            // its changes to the object only then.
+            detail::serialized_component s;
+            try
+            {
+                s = detail::serialize_component(ptr);
+            }
+            catch (...)
+            {
+                return hpx::make_exceptional_future<hpx::id_type>(
+                    std::current_exception());
+            }
+
+            // The storage owns the credits once it has accepted the data. If
+            // it refuses them, they come back here. An error that doesn't say
+            // whether the storage has the data (e.g. the network) leaves them:
+            // a reference kept too long is better than one given back twice.
+            return hpx::async<action_type>(storage_, HPX_MOVE(s.data),
+                s.credits, to_migrate, ptr->get_current_address())
+                .then(hpx::launch::sync,
+                    [credits = HPX_MOVE(s.credits)](
+                        hpx::future<hpx::id_type>&& f) {
+                        if (f.has_exception())
+                        {
+                            try
+                            {
+                                f.get();
+                            }
+                            catch (hpx::exception const& e)
+                            {
+                                if (e.get_error() ==
+                                    hpx::error::duplicate_component_address)
+                                {
+                                    component_storage::return_credits(credits);
+                                }
+                                throw;
+                            }
+                        }
+                        return f.get();
+                    });
         }
 
     private:
