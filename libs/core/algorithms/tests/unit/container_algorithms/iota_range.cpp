@@ -8,6 +8,10 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 
+#if defined(HPX_HAVE_DATAPAR)
+#include <hpx/datapar.hpp>
+#endif
+
 #include <cstddef>
 #include <iostream>
 #include <iterator>
@@ -151,8 +155,58 @@ void test_iota_range()
     test_iota_range_async(par(task), IteratorTag());
 }
 
+#if defined(HPX_HAVE_DATAPAR)
+template <bool Async = false, typename ExPolicy>
+void test_iota_range_datapar(ExPolicy policy)
+{
+    for (std::size_t size : {0, 1, 2, 17, 1025, 10007})
+    {
+        std::vector<int> actual(size + 5, -999);
+        std::vector<int> expected = actual;
+
+        auto first = actual.begin() + 1;
+        auto last = first + size;
+
+        std::iota(expected.begin() + 1, expected.begin() + 1 + size, -10);
+
+        auto res = [&]() {
+            auto range = std::ranges::subrange(first, last);
+            if constexpr (Async)
+            {
+                return hpx::ranges::iota(policy, range, -10).get();
+            }
+            else
+            {
+                return hpx::ranges::iota(policy, range, -10);
+            }
+        }();
+
+        HPX_TEST(res.out == last);
+        HPX_TEST_EQ(res.value, -10 + static_cast<int>(size));
+        HPX_TEST(actual == expected);
+    }
+}
+#endif
+
 void iota_range_test()
 {
+#if defined(HPX_HAVE_DATAPAR)
+    using namespace hpx::execution;
+
+    test_iota_range_datapar(simd);
+    test_iota_range_datapar(par_simd);
+    test_iota_range_datapar(fixed_size_simd<2>);
+    test_iota_range_datapar(par_fixed_size_simd<2>);
+
+    test_iota_range_datapar<true>(simd(task));
+    test_iota_range_datapar<true>(par_simd(task));
+
+    // Non-contiguous iterator fallback.
+    test_iota_range(simd, std::forward_iterator_tag());
+    test_iota_range(par_simd, std::forward_iterator_tag());
+    test_iota_range(par_simd, std::random_access_iterator_tag());
+#endif
+
     test_iota_range<std::random_access_iterator_tag>();
     test_iota_range<std::forward_iterator_tag>();
 }
