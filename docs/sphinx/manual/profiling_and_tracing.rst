@@ -56,6 +56,8 @@ them when you configure |hpx| with |cmake|_. If more than one of
      * APEX output, |tau|_ and other tools (see the |apex_hpx_doc|_)
 
 If no backend is enabled, all tracing hooks in |hpx| are empty functions.
+Tracy is enabled by default unless APEX or ITTNotify is selected. Set
+``HPX_WITH_TRACY=OFF`` to disable tracing entirely.
 
 .. _optimizing_with_tracy:
 
@@ -70,7 +72,8 @@ fiber, so you can follow a task across worker threads.
 Building |hpx| with Tracy
 -------------------------
 
-Configure |hpx| with :option:`HPX_WITH_TRACY`\ ``=ON``. A Tracy build always
+Tracy is enabled by default. To select it explicitly, configure |hpx| with
+:option:`HPX_WITH_TRACY`\ ``=ON``. A Tracy build always
 stores thread descriptions, so task names need no further CMake options (see
 :ref:`tracy_task_names`):
 

@@ -118,7 +118,10 @@ used CMake options.
 
 .. option:: HPX_WITH_TRACY
 
-   Enable |tracy|_ integration. Tracy shows task lifecycle, work stealing, suspension, and (with
+   Enable |tracy|_ integration. This is enabled by default unless
+   :option:`HPX_WITH_APEX` or :option:`HPX_WITH_ITTNOTIFY` is enabled.
+   Set ``HPX_WITH_TRACY=OFF`` to build without a tracing backend.
+   Tracy shows task lifecycle, work stealing, suspension, and (with
    :option:`HPX_WITH_PARCEL_PROFILING`) distributed parcel events. See :ref:`optimizing_with_tracy` for
    build and attach instructions.
 

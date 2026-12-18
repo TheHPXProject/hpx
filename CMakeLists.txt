@@ -1258,10 +1258,17 @@ hpx_option(
   CATEGORY "Profiling"
 )
 
+# Prefer Tracy unless another tracing backend was requested. An explicit
+# HPX_WITH_TRACY cache value still takes precedence over this default.
+set(_hpx_tracy_default ON)
+if(HPX_WITH_APEX OR HPX_WITH_ITTNOTIFY)
+  set(_hpx_tracy_default OFF)
+endif()
 hpx_option(
-  HPX_WITH_TRACY BOOL "Enable Tracy instrumentation support." OFF
-  CATEGORY "Profiling"
+  HPX_WITH_TRACY BOOL "Enable Tracy instrumentation support."
+  ${_hpx_tracy_default} CATEGORY "Profiling"
 )
+unset(_hpx_tracy_default)
 
 if(HPX_WITH_TRACY)
   hpx_option(
