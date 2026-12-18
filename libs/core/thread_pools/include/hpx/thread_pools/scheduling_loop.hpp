@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <iterator>
 #include <memory>
 #include <utility>
 #endif
@@ -115,11 +116,13 @@ namespace hpx::threads::detail {
         // scheduler, take the step (outer), and start the next run. Returns
         // where idle_loop_count starts (0), or -1 if no step was taken. The
         // state is per worker thread, so that the scheduling loop holds none
-        // of it. busy_loop_count wraps after max_busy_loop_count + 1 threads,
-        // so after exactly that many between two steps a run with threads in
-        // it is measured: its rate is too low, the next run is shorter, and
-        // the step after it measures a run of empty rounds again. Detecting
-        // the wrap would take code in the loop, which this stays out of.
+        // of it. busy_loop_count wraps after max_busy_loop_count + 1 threads
+        // (or, with hpx.max_busy_poll_time set, after a multiple of 8 threads
+        // once that time passed), so after exactly that many between two
+        // steps a run with threads in it is measured: its rate is too low,
+        // the next run is shorter, and the step after it measures a run of
+        // empty rounds again. Detecting the wrap would take code in the loop,
+        // which this stays out of.
         template <typename Outer, typename SchedulingPolicy>
         HPX_NOINLINE static std::int64_t step(Outer& outer,
             SchedulingPolicy& scheduler, std::size_t num_thread,
@@ -226,6 +229,79 @@ namespace hpx::threads::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // The clock of hpx.max_busy_poll_time. With rdtscp (not with MSVC, where
+    // timestamp() is QueryPerformanceCounter), it is
+    // util::hardware::timestamp() (a few ns, no system call), in ticks of the
+    // time stamp counter. Elsewhere timestamp() is either cpuid + rdtsc (the
+    // cpuid costs more than the steady clock, much more in a virtual
+    // machine) or counts milliseconds (linux_generic.hpp, far too coarse for
+    // targets of microseconds), so the steady clock is read there, in
+    // nanoseconds. A busy worker reads it once every 8 threads only. A
+    // worker that moves to another core may see a counter that is a bit off
+    // where the cores' counters are not in sync; that makes one poll come
+    // early or late.
+#if defined(HPX_HAVE_RDTSCP) && !defined(HPX_MSVC)
+    inline std::int64_t busy_poll_clock() noexcept
+    {
+        return static_cast<std::int64_t>(util::hardware::timestamp());
+    }
+
+    // ticks of busy_poll_clock per nanosecond, measured once: the median of
+    // 3 measurements of 200 us each, every end taken as a tick count between
+    // two steady clock reads, so that a thread that is preempted between the
+    // reads doesn't skew it much
+    inline double busy_poll_ticks_per_ns()
+    {
+        static double const ticks_per_ns = [] {
+            using clock = std::chrono::steady_clock;
+            struct sample
+            {
+                clock::time_point time;
+                std::int64_t ticks;
+            };
+            auto const take_sample = [] {
+                auto const before = clock::now();
+                std::int64_t const ticks = busy_poll_clock();
+                auto const after = clock::now();
+                return sample{before + (after - before) / 2, ticks};
+            };
+
+            double ratios[3];
+            for (double& ratio : ratios)
+            {
+                sample const start = take_sample();
+                while (
+                    clock::now() - start.time < std::chrono::microseconds(200))
+                {
+                }
+                sample const end = take_sample();
+                auto const ns =
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        end.time - start.time)
+                        .count();
+                ratio = static_cast<double>(end.ticks - start.ticks) /
+                    static_cast<double>(ns);
+            }
+            std::sort(std::begin(ratios), std::end(ratios));
+            return ratios[1];
+        }();
+        return ticks_per_ns;
+    }
+#else
+    inline std::int64_t busy_poll_clock() noexcept
+    {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    }
+
+    constexpr double busy_poll_ticks_per_ns() noexcept
+    {
+        return 1.0;
+    }
+#endif
+
+    ///////////////////////////////////////////////////////////////////////////
     template <typename SchedulingPolicy>
     void scheduling_loop(std::size_t num_thread, SchedulingPolicy& scheduler,
         scheduling_counters& counters, scheduling_callbacks& params)
@@ -237,6 +313,21 @@ namespace hpx::threads::detail {
         std::int64_t& busy_loop_count = counters.busy_loop_count_;
 
         background_work_exec_time bg_work_exec_time_init(counters);
+
+        // hpx.max_busy_poll_time in ticks of busy_poll_clock (0 for never,
+        // also for a value that is not positive or not a number; at least 1
+        // for a positive value; up to 1000 s, far beyond any useful value); a
+        // busy worker that does background work reads the clock every 8
+        // threads it ran and does background work once that much time passed
+        // since the last time it did so for this reason
+        double const busy_poll_us = params.max_busy_poll_time_;
+        std::int64_t const busy_poll_ticks = busy_poll_us > 0.0 ?
+            (std::max) (std::int64_t(1),
+                static_cast<std::int64_t>((std::min) (busy_poll_us, 1e9) *
+                    1000.0 * busy_poll_ticks_per_ns())) :
+            0;
+        std::int64_t last_busy_poll = 0;
+        std::int64_t busy_poll_checked = 0;
 
 #ifdef HPX_HAVE_THREAD_IDLE_RATES
         idle_collect_rate idle_rate(counters.tfunc_time_, counters.exec_time_);
@@ -553,7 +644,13 @@ namespace hpx::threads::detail {
                         if (HPX_LIKELY(!next_thrd))
                         {
                             // reschedule this thread right away if the
-                            // background work will be triggered
+                            // background work will be triggered by the count
+                            // (hpx.max_busy_loop_count). The time trigger
+                            // (hpx.max_busy_poll_time) is decided only after
+                            // this, below, as it needs a clock read after the
+                            // thread ran; a yielded thread takes the usual
+                            // route through the queue then, as it does
+                            // whenever no background work is due.
                             if (HPX_UNLIKELY(busy_loop_count >
                                     params.max_busy_loop_count_))
                             {
@@ -764,9 +861,24 @@ namespace hpx::threads::detail {
                 break;
             }
 
-            if (busy_loop_count > params.max_busy_loop_count_)
+            bool busy_poll_due = busy_loop_count > params.max_busy_loop_count_;
+            if (!busy_poll_due && busy_poll_ticks > 0 && do_background_work &&
+                busy_loop_count != busy_poll_checked &&
+                (busy_loop_count & 7) == 0)
+            {
+                busy_poll_checked = busy_loop_count;
+                std::int64_t const now = busy_poll_clock();
+                if (now - last_busy_poll >= busy_poll_ticks)
+                {
+                    busy_poll_due = true;
+                    last_busy_poll = now;
+                }
+            }
+
+            if (busy_poll_due)
             {
                 busy_loop_count = 0;
+                busy_poll_checked = 0;
 
                 if (do_background_work)
                 {
