@@ -573,44 +573,56 @@ namespace {
     void test_error(hpx::id_type const& source,
         hpx::components::component_storage const& storage)
     {
-        std::vector<int> const data = {4, 5};
-        hpx::id_type const id =
-            hpx::new_<state_server>(source, data, hpx::id_type()).get();
-
-        // it isn't stored
-        bool caught = false;
-        try
         {
-            hpx::components::migrate_from_storage<state_server>(id, source)
-                .get();
-        }
-        catch (hpx::exception const&)
-        {
-            caught = true;
-        }
-        HPX_TEST(caught);
-        HPX_TEST(get_data_action()(id) == data);
+            std::vector<int> const data = {4, 5};
+            hpx::id_type id;
+            {
+                // the stored object holds the only reference to this one
+                hpx::id_type const other =
+                    hpx::new_<counted_server>(hpx::find_here()).get();
+                id = hpx::new_<state_server>(source, data, other).get();
+            }
 
-        store(id, storage);
+            // it isn't stored
+            bool caught = false;
+            try
+            {
+                hpx::components::migrate_from_storage<state_server>(id, source)
+                    .get();
+            }
+            catch (hpx::exception const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+            HPX_TEST(get_data_action()(id) == data);
 
-        // there is no such locality
-        caught = false;
-        try
-        {
-            hpx::components::migrate_from_storage<state_server>(id,
-                hpx::naming::get_id_from_locality_id(
-                    hpx::get_initial_num_localities() + 10))
-                .get();
-        }
-        catch (hpx::exception const&)
-        {
-            caught = true;
-        }
-        HPX_TEST(caught);
-        HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(1));
+            store(id, storage);
 
-        restore(id, source);
-        HPX_TEST(get_data_action()(id) == data);
+            // there is no such locality
+            caught = false;
+            try
+            {
+                hpx::components::migrate_from_storage<state_server>(id,
+                    hpx::naming::get_id_from_locality_id(
+                        hpx::get_initial_num_localities() + 10))
+                    .get();
+            }
+            catch (hpx::exception const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+            HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(1));
+            HPX_TEST_EQ(get_alive_action()(hpx::find_here()), 1);
+
+            restore(id, source);
+            HPX_TEST(get_data_action()(id) == data);
+            HPX_TEST_EQ(call_other_action()(id), 42);
+        }
+
+        // the failed tries kept no reference to the object it refers to
+        HPX_TEST(wait_for_alive(hpx::find_here(), 0));
     }
 
     // A re-creation that fails while de-serializing, after it has loaded a

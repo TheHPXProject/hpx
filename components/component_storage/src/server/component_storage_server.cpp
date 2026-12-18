@@ -61,10 +61,18 @@ namespace hpx::components::server {
         // keeps the locality it lives on. Taken before locking, as this may
         // ask AGAS for more credits.
         hpx::id_type host = this->get_id();
+        entry replaced;
         {
             std::lock_guard<mutex_type> l(mtx_);
-            data_[gid] = entry{data, credits, HPX_MOVE(host)};
+            entry& e = data_[gid];
+            replaced = HPX_MOVE(e);
+            e = entry{data, credits, HPX_MOVE(host)};
         }
+
+        // An entry for the same id is left over from a re-creation that
+        // couldn't remove it. Its credits were renewed for that re-creation
+        // and are not needed anymore.
+        return_credits(replaced.credits);
 
         // Rebind the object to this storage. The address keeps the locality the
         // object was living on, this is where it is re-created by default.

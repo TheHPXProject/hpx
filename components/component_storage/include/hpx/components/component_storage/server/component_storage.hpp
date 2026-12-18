@@ -94,8 +94,9 @@ namespace hpx::components::server {
         std::vector<char> get_data(naming::gid_type const&) const;
 
         // Take the credits of the data stored for the given id once more from
-        // AGAS. A re-creation calls this before it de-serializes the data, as
-        // the managed ids of that copy own the credits of the data then.
+        // AGAS. A re-creation calls this right before it de-serializes the
+        // data, as the managed ids of that copy own the credits of the data
+        // then.
         void renew_credits(naming::gid_type const&) const;
 
         // Return the number of stored components.

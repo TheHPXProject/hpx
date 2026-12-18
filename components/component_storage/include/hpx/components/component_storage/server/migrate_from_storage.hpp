@@ -52,9 +52,20 @@ namespace hpx::components::server {
     //    into a new component instance, which is bound to the object's global
     //    id.
     template <typename Component>
-    void resurrect_component_here(
-        std::vector<char> const& data, hpx::id_type const& to_resurrect)
+    void resurrect_component_here(std::vector<char> const& data,
+        hpx::id_type const& to_resurrect, hpx::id_type const& storage)
     {
+        // The managed ids in the data get the credits the data owns, as soon
+        // as they are de-serialized. If the re-creation fails, also in the
+        // middle of the de-serialization, they give them back. So the storage
+        // takes the same credits once more, right before: it owns them,
+        // whatever happens to the ids of this try, and gives them back when it
+        // removes the data after a successful re-creation. A try that fails
+        // before it gets here renews nothing.
+        hpx::async<component_storage::renew_credits_action>(
+            storage, naming::detail::get_stripped_gid(to_resurrect.get_gid()))
+            .get();
+
         std::shared_ptr<Component> ptr;
         {
             serialization::input_archive archive(data, data.size(), nullptr);
@@ -79,7 +90,7 @@ namespace hpx::components::server {
     template <typename Component>
     struct resurrect_component_here_action
       : ::hpx::actions::action<void (*)(std::vector<char> const&,
-                                   hpx::id_type const&),
+                                   hpx::id_type const&, hpx::id_type const&),
             &resurrect_component_here<Component>,
             resurrect_component_here_action<Component>>
     {
@@ -133,16 +144,8 @@ namespace hpx::components::server {
         std::vector<char> const data =
             hpx::async<component_storage::get_data_action>(storage, gid).get();
 
-        // The managed ids in the data get the credits the data owns, as soon
-        // as they are de-serialized. If the re-creation fails, also in the
-        // middle of the de-serialization, they give them back. So the storage
-        // takes the same credits once more before: it owns them, whatever
-        // happens to the ids of this try, and gives them back when it removes
-        // the data after a successful re-creation.
-        hpx::async<component_storage::renew_credits_action>(storage, gid).get();
-
         hpx::async<resurrect_component_here_action<Component>>(
-            target, data, to_resurrect)
+            target, data, to_resurrect, storage)
             .get();
 
         // remove the data, the re-created object has its own credits now
