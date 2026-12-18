@@ -79,6 +79,18 @@ namespace hpx::components::server {
                 return naming::invalid_gid;
             }
         }
+        catch (hpx::exception const& e)
+        {
+            // AGAS may have bound the id although the answer was lost: keep
+            // the data and pass the error on as it is. The caller keeps the
+            // credits then, see component_storage_policy.
+            if (e.get_error() == hpx::error::network_error ||
+                e.get_error() == hpx::error::locality_was_disconnected)
+            {
+                throw;
+            }
+            reason = e.what();
+        }
         catch (std::exception const& e)
         {
             reason = e.what();
@@ -126,10 +138,13 @@ namespace hpx::components::server {
     std::vector<char> component_storage::migrate_from_here(
         naming::gid_type const& id)
     {
-        // The entry's reference to this storage is released last, after the
-        // data has been moved out. This may delete the storage, so nothing
-        // may touch it afterwards.
+        // The re-created component owns the credits of its managed ids, the
+        // storage renewed those of the data before (see renew_credits), and
+        // gives them back now. The entry's reference to this storage is
+        // released last, after the data has been moved out. This may delete
+        // the storage, so nothing may touch it afterwards.
         entry e = extract(id, "component_storage::migrate_from_here");
+        return_credits(e.credits);
         return HPX_MOVE(e.data);
     }
 
@@ -150,9 +165,40 @@ namespace hpx::components::server {
         }
         return_credits(e.credits);
 
+        // The component is gone: remove its binding in AGAS, as the destructor
+        // of a component does (see base_component). It was bound to this
+        // storage when it was stored.
+        error_code ec(throwmode::lightweight);
+        agas::unbind(
+            launch::sync, naming::detail::get_stripped_gid(gid), 1, ec);
+
         // Releasing the entry's reference to this storage may delete it, this
         // must be the last thing touching it.
         e.host = hpx::id_type();
+    }
+
+    void component_storage::renew_credits(naming::gid_type const& id) const
+    {
+        std::vector<naming::gid_type> credits;
+        {
+            std::lock_guard<mutex_type> l(mtx_);
+            auto const it = data_.find(naming::detail::get_stripped_gid(id));
+            if (it == data_.end())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "component_storage::renew_credits",
+                    "no component with the id {} is stored here", id);
+            }
+            credits = it->second.credits;
+        }
+
+        // The stored gids keep their credits: this only adds as many as each
+        // of them has to the count of AGAS, for the copy to give back.
+        for (naming::gid_type const& gid : credits)
+        {
+            agas::incref(launch::sync, naming::detail::get_stripped_gid(gid),
+                naming::detail::get_credit_from_gid(gid));
+        }
     }
 
     std::vector<char> component_storage::get_data(

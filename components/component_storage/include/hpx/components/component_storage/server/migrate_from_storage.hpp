@@ -69,26 +69,11 @@ namespace hpx::components::server {
         // reference of its argument to its result. On the same locality that is
         // the one of the original caller.
         using components::stubs::runtime_support;
-        try
-        {
-            runtime_support::migrate_component_async<Component>(
-                hpx::find_here(), ptr,
-                hpx::id_type(to_resurrect.get_gid(),
-                    hpx::id_type::management_type::unmanaged))
-                .get();
-        }
-        catch (...)
-        {
-            // The object couldn't be re-created. The managed ids it holds have
-            // the credits that the stored data still owns, and the data stays
-            // in the storage for another try. Destroying the object would give
-            // them back now, and the storage would give them back again later.
-            // So it is kept instead: this leaks the object, but leaves the
-            // references with the stored data.
-            [[maybe_unused]] auto const* kept =
-                new std::shared_ptr<Component>(HPX_MOVE(ptr));
-            throw;
-        }
+        runtime_support::migrate_component_async<Component>(hpx::find_here(),
+            ptr,
+            hpx::id_type(to_resurrect.get_gid(),
+                hpx::id_type::management_type::unmanaged))
+            .get();
     }
 
     template <typename Component>
@@ -147,11 +132,20 @@ namespace hpx::components::server {
 
         std::vector<char> const data =
             hpx::async<component_storage::get_data_action>(storage, gid).get();
+
+        // The managed ids in the data get the credits the data owns, as soon
+        // as they are de-serialized. If the re-creation fails, also in the
+        // middle of the de-serialization, they give them back. So the storage
+        // takes the same credits once more before: it owns them, whatever
+        // happens to the ids of this try, and gives them back when it removes
+        // the data after a successful re-creation.
+        hpx::async<component_storage::renew_credits_action>(storage, gid).get();
+
         hpx::async<resurrect_component_here_action<Component>>(
             target, data, to_resurrect)
             .get();
 
-        // remove the data, the re-created object has taken over its credits
+        // remove the data, the re-created object has its own credits now
         hpx::async<component_storage::migrate_from_here_action>(storage, gid)
             .get();
         return to_resurrect;

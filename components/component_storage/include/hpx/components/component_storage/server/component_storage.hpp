@@ -79,9 +79,9 @@ namespace hpx::components::server {
         naming::gid_type migrate_to_here(
             std::vector<char> const&, hpx::id_type, naming::address const&);
 
-        // Return the data stored for the given id and remove it. The caller
-        // takes over the credits owned by the data: they are lost unless it is
-        // de-serialized.
+        // Return the data stored for the given id and remove it, after the
+        // component was re-created from it. The storage gives back the credits
+        // of the data, which it has renewed before (see renew_credits).
         std::vector<char> migrate_from_here(naming::gid_type const&);
 
         // Delete a stored component without re-creating it. The references
@@ -92,6 +92,11 @@ namespace hpx::components::server {
 
         // Return a copy of the data stored for the given id.
         std::vector<char> get_data(naming::gid_type const&) const;
+
+        // Take the credits of the data stored for the given id once more from
+        // AGAS. A re-creation calls this before it de-serializes the data, as
+        // the managed ids of that copy own the credits of the data then.
+        void renew_credits(naming::gid_type const&) const;
 
         // Return the number of stored components.
         std::size_t size() const;
@@ -105,6 +110,7 @@ namespace hpx::components::server {
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_to_here)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_from_here)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, get_data)
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, renew_credits)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, size)
 
     private:
@@ -138,6 +144,9 @@ HPX_REGISTER_ACTION_DECLARATION(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::get_data_action,
     component_storage_get_data_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::renew_credits_action,
+    component_storage_renew_credits_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::size_action,
     component_storage_size_action)
