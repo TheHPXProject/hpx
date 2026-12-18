@@ -250,6 +250,25 @@ void test_reduce_seq_blocks(Reduce r, std::vector<double> const& c)
     }
 }
 
+// a wrapper that declares the function it wraps
+template <typename F>
+struct wrapped_minus
+{
+    using wrapped_function_type = F;
+
+    F const& wrapped_function() const noexcept
+    {
+        return f;
+    }
+
+    double operator()(double a, double b) const
+    {
+        return f(a, b);
+    }
+
+    F f;
+};
+
 void test_reduce_seq_blocks()
 {
     using hpx::execution::seq;
@@ -286,6 +305,13 @@ void test_reduce_seq_blocks()
             std::accumulate(c.begin(), last, 100.0, std::minus<>()));
         HPX_TEST_EQ(
             hpx::reduce(seq, c.begin(), last, 100.0, std::minus<float>()),
+            std::accumulate(c.begin(), last, 100.0, std::minus<float>()));
+
+        std::minus<double> minus;
+        HPX_TEST_EQ(hpx::reduce(seq, c.begin(), last, 100.0, std::ref(minus)),
+            std::accumulate(c.begin(), last, 100.0, minus));
+        HPX_TEST_EQ(hpx::reduce(seq, c.begin(), last, 100.0,
+                        wrapped_minus<std::minus<float>>{}),
             std::accumulate(c.begin(), last, 100.0, std::minus<float>()));
     }
 
