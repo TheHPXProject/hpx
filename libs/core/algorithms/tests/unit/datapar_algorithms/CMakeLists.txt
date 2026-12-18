@@ -77,6 +77,7 @@ if(HPX_WITH_DATAPAR)
       transform_binary_datapar
       transform_binary2_datapar
       transform_datapar
+      transform_kernel_datapar
       transform_reduce_datapar
       transform_reduce_binary_datapar
       unique_datapar
