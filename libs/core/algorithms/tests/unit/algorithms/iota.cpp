@@ -8,9 +8,14 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 
+#if defined(HPX_HAVE_DATAPAR)
+#include <hpx/datapar.hpp>
+#endif
+
 #include <cstddef>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -95,8 +100,80 @@ void test_iota()
     test_iota_async(par(task), IteratorTag());
 }
 
+#if defined(HPX_HAVE_DATAPAR)
+template <bool Async = false, typename ExPolicy, typename T = int>
+void test_iota_datapar(ExPolicy policy, T value = -10)
+{
+    for (std::size_t size : {0, 1, 2, 7, 17, 1025, 10007})
+    {
+        for (std::size_t offset : {0, 1, 3})
+        {
+            std::vector<T> actual(size + offset + 4, static_cast<T>(-999));
+            std::vector<T> expected = actual;
+
+            std::iota(expected.begin() + offset,
+                expected.begin() + offset + size, value);
+
+            if constexpr (Async)
+            {
+                hpx::iota(policy, actual.begin() + offset,
+                    actual.begin() + offset + size, value)
+                    .get();
+            }
+            else
+            {
+                hpx::iota(policy, actual.begin() + offset,
+                    actual.begin() + offset + size, value);
+            }
+
+            HPX_TEST(actual == expected);
+        }
+    }
+}
+#endif
+
 void iota_test()
 {
+#if defined(HPX_HAVE_DATAPAR)
+    using namespace hpx::execution;
+
+    test_iota_datapar(simd);
+    test_iota_datapar(par_simd);
+    test_iota_datapar(fixed_size_simd<1>);
+    test_iota_datapar(fixed_size_simd<2>);
+    test_iota_datapar(par_fixed_size_simd<2>);
+    test_iota_datapar(par_fixed_size_simd<1>);
+
+    test_iota_datapar<true>(simd(task));
+    test_iota_datapar<true>(par_simd(task));
+    test_iota_datapar<true>(fixed_size_simd<2>(task));
+    test_iota_datapar<true>(par_fixed_size_simd<2>(task));
+
+    // The final increment must remain representable.
+    test_iota_datapar(simd, (std::numeric_limits<int>::max)() - 10007);
+    test_iota_datapar(par_simd, (std::numeric_limits<int>::max)() - 10007);
+
+    // Unsigned arithmetic must preserve wraparound.
+    test_iota_datapar(simd, (std::numeric_limits<unsigned int>::max)() - 3);
+    test_iota_datapar(par_simd, (std::numeric_limits<unsigned int>::max)() - 3);
+
+    // Additional supported integral value types.
+    test_iota_datapar(simd, -10L);
+    test_iota_datapar(par_simd, -10L);
+    test_iota_datapar(simd, -10LL);
+    test_iota_datapar(par_simd, -10LL);
+    test_iota_datapar(simd, 10UL);
+    test_iota_datapar(par_simd, 10ULL);
+
+    // Narrow integral types retain scalar increment semantics.
+    test_iota_datapar(simd, static_cast<short>(-10));
+    test_iota_datapar(par_simd, static_cast<short>(-10));
+    test_iota_datapar(
+        simd, static_cast<short>((std::numeric_limits<short>::max)() - 3));
+    test_iota_datapar(
+        par_simd, static_cast<short>((std::numeric_limits<short>::max)() - 3));
+#endif
+
     test_iota<std::random_access_iterator_tag>();
     test_iota<std::forward_iterator_tag>();
 }

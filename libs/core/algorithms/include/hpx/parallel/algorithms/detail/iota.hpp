@@ -9,6 +9,7 @@
 #include <hpx/config.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
@@ -32,12 +33,13 @@ namespace hpx::parallel::detail {
         return first;
     }
 
-    HPX_CXX_CORE_EXPORT struct sequential_iota_t final
+    HPX_CXX_CORE_EXPORT struct sequential_iota_t
+      : hpx::detail::tag_dispatch<sequential_iota_t, hpx::detail::no_base>
     {
         template <typename ExPolicy, typename FwdIter, typename Sent,
             typename T>
-        HPX_HOST_DEVICE HPX_FORCEINLINE constexpr FwdIter operator()(
-            ExPolicy&&, FwdIter first, Sent last, T& value) const
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr FwdIter invoke_default(
+            ExPolicy&&, FwdIter first, Sent last, T& value)
         {
             return sequential_iota_helper(first, last, value);
         }
@@ -100,15 +102,43 @@ namespace hpx::parallel::detail {
             {
                 auto dist = hpx::parallel::detail::distance(first, last);
 
-                auto f = [value](FwdIter part_begin, std::size_t part_size,
-                             std::size_t global_index) {
-                    T cur_value = static_cast<T>(value +
-                        static_cast<std::iter_difference_t<FwdIter>>(
-                            global_index));
-                    return util::const_loop_n<std::decay_t<Expolicy>>(
-                        part_begin, part_size,
-                        [&cur_value](FwdIter it) { *it = cur_value++; });
-                };
+                auto f = [&]() {
+                    if constexpr (hpx::is_vectorpack_execution_policy_v<
+                                      std::decay_t<Expolicy>>)
+                    {
+                        // The SIMD kernel writes packs without loading
+                        // existing output values.
+                        return [value, policy](FwdIter part_begin,
+                                   std::size_t part_size,
+                                   std::size_t global_index) {
+                            T cur_value = static_cast<T>(value +
+                                static_cast<std::iter_difference_t<FwdIter>>(
+                                    global_index));
+
+                            return sequential_iota(policy, part_begin,
+                                part_begin +
+                                    static_cast<
+                                        std::iter_difference_t<FwdIter>>(
+                                        part_size),
+                                cur_value);
+                        };
+                    }
+                    else
+                    {
+                        return [value](FwdIter part_begin,
+                                   std::size_t part_size,
+                                   std::size_t global_index) {
+                            T cur_value = static_cast<T>(value +
+                                static_cast<std::iter_difference_t<FwdIter>>(
+                                    global_index));
+
+                            return util::const_loop_n<std::decay_t<Expolicy>>(
+                                part_begin, part_size,
+                                [&cur_value](
+                                    FwdIter it) { *it = cur_value++; });
+                        };
+                    }
+                }();
 
                 // an iteration assigns an element and increments the value:
                 // the run time of writing the element if both are builtin, not
