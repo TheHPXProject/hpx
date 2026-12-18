@@ -133,6 +133,12 @@ function(hpx_add_external_modules name)
     set_property(
       GLOBAL APPEND PROPERTY HPX_EXTERNAL_MODULES_PACKAGE_INCLUDES "${file}"
     )
+
+    # the configuration of the build tree includes it from here
+    set_property(
+      GLOBAL APPEND PROPERTY HPX_EXTERNAL_MODULES_PACKAGE_INCLUDE_FILES
+                             "${root}/cmake/${file}.cmake"
+    )
   endforeach()
 
   if(cmake_files)

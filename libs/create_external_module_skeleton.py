@@ -139,9 +139,9 @@ if(test_targets)
   string(REPLACE ";" "|" modules "${modules}")
   add_custom_target(
     check
-    COMMAND "${CMAKE_CTEST_COMMAND}" --build-config $<CONFIG>
-            --output-on-failure --no-tests=error --tests-regex
-            "[.]modules[.](${modules})[.]"
+    COMMAND
+      "${CMAKE_CTEST_COMMAND}" --build-config $<CONFIG> --output-on-failure
+      --no-tests=error --tests-regex "[.]modules[.](${modules})[.]"
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     USES_TERMINAL VERBATIM
   )
@@ -260,7 +260,9 @@ def create_module(module_dir, lib_name, module_name, holder):
 # call of hpx_add_external_modules, or None if the call is too unusual.
 def add_to_call(text, lib_name, module_name):
     call = re.search(r'^hpx_add_external_modules\(([^()#";]*)\)', text, re.M)
-    if not call:
+    # bracket arguments ([[...]]) can't be split into words without changing
+    # them
+    if not call or re.search(r'\[=*\[', call.group(1)):
         return None
 
     arguments = call.group(1).split()
