@@ -420,8 +420,9 @@ namespace hpx::parallel::detail {
     // datapar_find_end_kernel (below): for the vectorpack policies where the
     // iterators and the predicate allow it (see datapar_zip_predicate; they
     // call the predicate with packs), for the others where
-    // datapar_equality_applies does (they compare with
-    // hpx::parallel::detail::equal_to instead of calling the predicate). The
+    // datapar_equality_applies does (they replace a known comparison by the
+    // operation of hpx::parallel::detail that compares packs, and call a
+    // predicate marked with hpx::simd_safe with packs). The
     // kernel calls the predicate with packs of the lane count the policy asks
     // for, so the predicate is checked with those. Volatile ranges keep the
     // scalar loop: the kernel reads the elements through pointers to const.
@@ -444,7 +445,7 @@ namespace hpx::parallel::detail {
                         std::decay_t<Proj1>, std::decay_t<Proj2>,
                         hpx::execution::policy_traits<
                             datapar_kernel_policy_t<ExPolicy>>::num_lanes>;
-                return predicate::is_equality || predicate::accepts_packs;
+                return predicate::is_known || predicate::accepts_packs;
             }
             else
             {
@@ -811,8 +812,9 @@ namespace hpx::parallel::detail {
     // iterators and the predicate allow it (datapar_zip_predicate_applies).
     // The other policies run the same kernel with to_simd(policy) where
     // datapar_equality_applies accepts the call and both ranges are sized
-    // (the kernel measures them before searching); the predicate is then
-    // replaced by hpx::parallel::detail::equal_to (see
+    // (the kernel measures them before searching); a known comparison is then
+    // replaced by the operation of hpx::parallel::detail that compares packs,
+    // a predicate marked with hpx::simd_safe is called with packs (see
     // datapar/known_operations.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Sent1, typename Iter2, typename Sent2, typename Pred,
@@ -887,8 +889,8 @@ namespace hpx::parallel::detail {
     // Whether find_first_of called with ExPolicy on ranges of Iter1 and Iter2
     // takes datapar_find_first_of: for the vectorpack policies, a predicate
     // that accepts the packs of the policy's lanes (the kernel calls it with
-    // those, not with native packs), for the other policies the equality
-    // comparisons datapar_equality_applies admits.
+    // those, not with native packs), for the other policies the known
+    // comparisons and marked predicates datapar_equality_applies admits.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Iter2, typename Pred, typename Proj1, typename Proj2>
     constexpr bool datapar_find_first_of_applies() noexcept
@@ -997,8 +999,8 @@ namespace hpx::parallel::detail {
 
     // The vectorpack policies take datapar_find_first_of where the iterators
     // and the predicate allow it (datapar_zip_predicate_applies); the other
-    // policies where datapar_equality_applies accepts the call, comparing with
-    // hpx::parallel::detail::equal_to instead of calling the predicate.
+    // policies where datapar_equality_applies accepts the call (see
+    // datapar/known_operations.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter1,
         typename Sent1, typename InIter2, typename Sent2, typename Pred,
         typename Proj1, typename Proj2>

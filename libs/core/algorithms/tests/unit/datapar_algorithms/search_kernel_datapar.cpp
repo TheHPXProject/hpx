@@ -65,6 +65,9 @@ static_assert(search_n_kernel<seq_policy, int, int, std::equal_to<int>>);
 // values that *it == value converts to the value type
 static_assert(search_n_kernel<seq_policy, long long, int>);
 static_assert(search_n_kernel<seq_policy, double, float>);
+
+// the other comparisons HPX knows are replaced as well
+static_assert(search_kernel<seq_policy, int, std::not_equal_to<>>);
 #elif defined(HPX_HAVE_DATAPAR_EMULATION)
 // the emulation runs each pack operation as a loop over the lanes, slower
 // than the scalar algorithm
@@ -85,10 +88,12 @@ static_assert(!search_kernel<par_simd_policy, int, std::equal_to<>,
 // search_n with the vectorpack policies keeps its own condition
 static_assert(!search_n_kernel<simd_policy, int>);
 
-// not for other predicates, for projections, for values the scalar
+// not for predicates that aren't known comparisons or marked with
+// hpx::simd_safe (search_n: that aren't ==), for projections, for values the
+// scalar
 // comparison converts to a wider type, for value types the backends don't
 // put into packs, for ranges that aren't contiguous and for volatile elements
-static_assert(!search_kernel<seq_policy, int, std::not_equal_to<>>);
+static_assert(!search_kernel<seq_policy, int, bool (*)(int, int)>);
 static_assert(!search_kernel<seq_policy, int, std::equal_to<>, int (*)(int)>);
 static_assert(!search_kernel<seq_policy, int, std::equal_to<>, hpx::identity,
     std::deque<int>::iterator>);

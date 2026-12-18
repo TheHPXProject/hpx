@@ -66,6 +66,12 @@ static_assert(
         int>);
 static_assert(detail::datapar_equality_applies_zip_v<seq_policy,
     hpx::util::zip_iterator<int*, int const*>, std::equal_to<>>);
+
+// the other comparisons HPX knows are replaced as well
+static_assert(kernel<seq_policy, int, std::not_equal_to<>>);
+static_assert(kernel<par_policy, double, std::less<double>>);
+static_assert(detail::datapar_equality_applies_zip_v<seq_policy,
+    hpx::util::zip_iterator<int*, int*>, std::not_equal_to<>>);
 #endif
 
 // the policies whose kernels the others run; par and par_unseq keep their
@@ -88,7 +94,8 @@ static_assert(!kernel<simd_policy, int>);
 static_assert(!kernel<par_simd_policy, int>);
 
 // not for value types the backends don't put into packs, for different value
-// types, for predicates that aren't == on the value type, for projections,
+// types, for predicates that aren't known comparisons of the value type or
+// marked with hpx::simd_safe, for projections,
 // for ranges that aren't contiguous and for volatile elements
 static_assert(!kernel<seq_policy, bool>);
 static_assert(!kernel<seq_policy, long double>);
@@ -96,15 +103,12 @@ static_assert(!kernel<seq_policy, int, std::equal_to<>, hpx::identity,
     std::vector<int>::iterator, std::vector<long long>::iterator>);
 static_assert(!kernel<seq_policy, int, std::equal_to<long>>);
 static_assert(!kernel<seq_policy, double, std::equal_to<int>>);
-static_assert(!kernel<seq_policy, int, std::not_equal_to<>>);
 static_assert(!kernel<seq_policy, int, bool (*)(int, int)>);
 static_assert(!kernel<seq_policy, int, std::equal_to<>, int (*)(int)>);
 static_assert(!kernel<seq_policy, int, std::equal_to<>, hpx::identity,
     std::deque<int>::iterator>);
 static_assert(
     !kernel<seq_policy, int, std::equal_to<>, hpx::identity, int volatile*>);
-static_assert(!detail::datapar_equality_applies_zip_v<seq_policy,
-    hpx::util::zip_iterator<int*, int*>, std::not_equal_to<>>);
 
 ///////////////////////////////////////////////////////////////////////////////
 template <typename T>
