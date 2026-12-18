@@ -15,6 +15,7 @@
 #include <hpx/parallel/util/loop.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
@@ -36,11 +37,27 @@ namespace hpx::parallel::detail {
     {
     };
 
+    // std::minus<U> and friends for any U, which binary_operation_of only
+    // knows for U == T
+    template <typename T, template <typename> typename Op, typename U>
+    struct reduce_may_regroup<T, Op<U>>
+      : std::bool_constant<!std::is_same_v<Op<U>, std::minus<U>> &&
+            !std::is_same_v<Op<U>, std::divides<U>> &&
+            !std::is_same_v<Op<U>, std::modulus<U>> &&
+            hpx::traits::binary_operation_of_v<Op<U>, T> !=
+                hpx::traits::binary_operation::minus &&
+            hpx::traits::binary_operation_of_v<Op<U>, T> !=
+                hpx::traits::binary_operation::divides &&
+            hpx::traits::binary_operation_of_v<Op<U>, T> !=
+                hpx::traits::binary_operation::modulus>
+    {
+    };
+
     template <typename T, typename Reduce, typename Elem>
     inline constexpr bool reduce_in_blocks =
         std::conjunction_v<std::is_floating_point<T>,
             std::is_same<std::remove_cvref_t<Elem>, T>,
-            reduce_may_regroup<T, Reduce>,
+            reduce_may_regroup<T, std::remove_cvref_t<Reduce>>,
             hpx::is_invocable_r<T, Reduce&, T&, Elem>,
             hpx::is_invocable_r<T, Reduce&, T&, T&>>;
 
