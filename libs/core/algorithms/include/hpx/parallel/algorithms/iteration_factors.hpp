@@ -8,7 +8,9 @@
 
 #include <hpx/config.hpp>
 
+#include <chrono>
 #include <ratio>
+#include <type_traits>
 
 // The factors of the iterations of the algorithms: what an iteration takes on
 // one core over the run time of the bytes of the elements it reads and writes
@@ -67,10 +69,23 @@ namespace hpx::experimental::iteration_factors {
     // bytes.
     HPX_CXX_CORE_EXPORT using replace = std::ratio<2>;
 
-    // 9: a reduction step combines each element with the running value. Each
-    // step waits for the one before it through that value, for the latency
-    // of the operation: the loop takes nine times as long as its bytes.
-    HPX_CXX_CORE_EXPORT using reduce = std::ratio<9>;
+    // 9: a reduction step (reduce, or transform_reduce with one range, where
+    // the conversion runs while the loop waits) combines each element with the
+    // running value. For floating point values each step waits for the one
+    // before it through that value, for the latency of the operation: the loop
+    // takes nine times as long as its bytes. Values of other types have the
+    // factor 1: the compiler may combine integers in any order, which it does
+    // with vector instructions, so that no step waits for the one before.
+    HPX_CXX_CORE_EXPORT template <typename T>
+    using reduce = std::conditional_t<std::is_floating_point_v<T>,
+        std::ratio<9>, memory_bound>;
+
+    // 9/2: transform_reduce with two ranges takes the same steps as reduce, but
+    // reads two elements in each.
+    HPX_CXX_CORE_EXPORT template <typename T>
+    using transform_reduce_binary =
+        std::conditional_t<std::is_floating_point_v<T>, std::ratio<9, 2>,
+            memory_bound>;
 
     // 14: remove (remove_if) compares each element and moves it only if it
     // is kept. The branch on the comparison mispredicts on unordered data,
@@ -115,6 +130,91 @@ namespace hpx::experimental::iteration_factors {
     // partitions a leaf. The element is read and written more than once per
     // step: a step takes four times as long as the element's bytes.
     HPX_CXX_CORE_EXPORT using sort_comparison_step = std::ratio<4>;
+
+    // The operations of an iteration whose time follows from them rather
+    // than from its bytes: Calls calls of the operation per iteration (a
+    // std::ratio), each taking the time of the operation's task size (see
+    // hpx::threads::task_size_duration; nano for a builtin operation on
+    // builtin elements) times IntegerTime for integral elements, times
+    // FloatTime if an element is of a floating-point type (std::ratios). The
+    // bytes of the iteration times BytesFactor (a std::ratio, as the factors
+    // above) are the floor: the iteration takes the longer of the two, the
+    // operations in the caches, the bytes out of them (see
+    // task_size_and_time::operations). An operation that gives its own time
+    // (hpx::timed_task) takes Calls times that time.
+    HPX_CXX_CORE_EXPORT template <typename Calls, typename IntegerTime,
+        typename FloatTime, typename BytesFactor = std::ratio<1>>
+    struct operations
+    {
+        using calls = Calls;
+        using integer_time = IntegerTime;
+        using float_time = FloatTime;
+        using bytes_factor = BytesFactor;
+
+        // the time of a call on elements of the types Values: FloatTime if
+        // one of them is of a floating-point type, else IntegerTime
+        template <typename... Values>
+        using call_time =
+            std::conditional_t<(std::is_floating_point_v<Values> || ...),
+                FloatTime, IntegerTime>;
+
+        // the time of the operations of an iteration on elements of the
+        // types Values: Calls calls of call_time each
+        template <typename... Values>
+        using iteration_time = std::ratio_multiply<Calls, call_time<Values...>>;
+    };
+
+    // The factor of the bytes of an iteration: a std::ratio factor itself,
+    // the BytesFactor of an operation count.
+    HPX_CXX_CORE_EXPORT template <typename Factor>
+    struct bytes_factor_of
+    {
+        using type = Factor;
+    };
+
+    template <typename Calls, typename IntegerTime, typename FloatTime,
+        typename BytesFactor>
+    struct bytes_factor_of<
+        operations<Calls, IntegerTime, FloatTime, BytesFactor>>
+    {
+        using type = BytesFactor;
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename Factor>
+    using bytes_factor_t = typename bytes_factor_of<Factor>::type;
+
+    // Whether a factor is an operation count (operations) rather than a
+    // std::ratio.
+    HPX_CXX_CORE_EXPORT template <typename Factor>
+    inline constexpr bool is_operation_count_v = false;
+
+    template <typename Calls, typename IntegerTime, typename FloatTime,
+        typename BytesFactor>
+    inline constexpr bool is_operation_count_v<
+        operations<Calls, IntegerTime, FloatTime, BytesFactor>> = true;
+
+    // A loop that the compiler doesn't vectorize, each element combined with
+    // the result for the one before it (the scans' sequential loop): one
+    // call per element, and each call waits for the one before it, for the
+    // latency of the operation. Measured on one core (inclusive_scan with
+    // std::plus on 1- to 8-byte integers, float and double): an integer add
+    // takes 0.37 to 0.51 ns on four x86-64 machines and an Arm one (0.71 ns
+    // for 1- and 2-byte integers on the latter, which extends each sum to
+    // its width), a floating-point add 0.72 to 1.30 ns, whatever the size
+    // of the element: half a nano call and one nano call.
+    HPX_CXX_CORE_EXPORT using scan_chain =
+        operations<std::ratio<1>, std::ratio<1, 2>, std::ratio<1>>;
+
+    // What each core costs a scan beyond what it costs any loop on the
+    // executor (see task_size_and_time::core_cost): on several cores a scan
+    // goes over the elements a second time, and the results of its chunks are
+    // combined in order. Fitted to the best core counts of inclusive_scan and
+    // exclusive_scan (1- to 8-byte integers, float and double, 4 K to 1 M
+    // elements, data in the cores' caches, in other cores' and in memory) on
+    // 11 pools of 5 machines: the same value suits the shared suspending
+    // fork-join and the parallel executor, 500 to 900 ns do as well.
+    HPX_CXX_CORE_EXPORT inline constexpr std::chrono::nanoseconds
+        scan_core_cost(700);
 }    // namespace hpx::experimental::iteration_factors
 
 namespace hpx::parallel::detail {

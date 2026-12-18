@@ -403,12 +403,11 @@ namespace hpx::parallel {
 
             template <typename ExPolicy, typename InIterB, typename InIterE,
                 typename T_, typename Reduce>
-            static constexpr T sequential(ExPolicy&& policy, InIterB first,
-                InIterE last, T_&& init, Reduce&& r)
+            static constexpr T sequential(
+                ExPolicy&&, InIterB first, InIterE last, T_&& init, Reduce&& r)
             {
-                return detail::sequential_reduce<ExPolicy>(
-                    HPX_FORWARD(ExPolicy, policy), first, last,
-                    HPX_FORWARD(T_, init), HPX_FORWARD(Reduce, r));
+                return detail::sequential_reduce<ExPolicy>(first, last,
+                    T(HPX_FORWARD(T_, init)), HPX_FORWARD(Reduce, r));
             }
 
             template <typename ExPolicy, typename FwdIterB, typename FwdIterE,
@@ -431,18 +430,19 @@ namespace hpx::parallel {
                 if constexpr (std::is_convertible_v<
                                   std::iter_reference_t<FwdIterB>, T>)
                 {
+                    // the parts may run another loop than the scalar one,
+                    // which then has its own factor (see
+                    // parts_iteration_factor)
+                    using reduce_type = std::decay_t<Reduce>;
                     auto f1 = hpx::threads::detail::with_task_size(
-                        [r](FwdIterB part_begin,
-                            std::size_t part_size) mutable -> T {
-                            // sign extension into T is intended
-                            // NOLINTNEXTLINE(bugprone-signed-char-misuse)
-                            T val = *part_begin;
-                            return detail::sequential_reduce<ExPolicy>(
-                                ++part_begin, --part_size, HPX_MOVE(val), r);
-                        },
-                        task_size_of_iteration_with<void,
-                            iteration_factors::reduce, T const&,
-                            std::iter_reference_t<FwdIterB>>(r, first));
+                        reduce_iteration<ExPolicy, T, reduce_type>{r, {}},
+                        task_size_of_parts_iteration<void,
+                            iteration_factors::reduce<T>,
+                            parts_iteration_factor<
+                                sequential_reduce_t<policy_kind_t<ExPolicy>>,
+                                FwdIterB, T, reduce_type>,
+                            T const&, std::iter_reference_t<FwdIterB>>(
+                            r, first));
 
                     return util::partitioner<ExPolicy, T>::call(
                         HPX_FORWARD(ExPolicy, policy), first,
@@ -475,7 +475,7 @@ namespace hpx::parallel {
                                 HPX_MOVE(val), r);
                         },
                         task_size_of_iteration_with<void,
-                            iteration_factors::reduce, T const&,
+                            iteration_factors::reduce<T>, T const&,
                             std::iter_reference_t<FwdIterB>>(r, first));
 
                     return util::partitioner<ExPolicy, T, part_result>::call(

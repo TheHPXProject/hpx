@@ -36,11 +36,14 @@ jobs:
         REPO: ${{ github.repository }}
         PR: ${{ github.event.pull_request.number }}
       run: |
-        # GitHub lists at most 250 commits of a pull request, more can't be
-        # checked (the count is read first, a push may add commits meanwhile)
-        expected=$(gh api "repos/${REPO}/pulls/${PR}" --jq '.commits')
-        commits=$(gh api --paginate "repos/${REPO}/pulls/${PR}/commits" |
-          jq -s 'add')
+        # The list of commits of a pull request ends after 250, the comparison
+        # of its base and head lists all of them. Both and the count are read
+        # at once, a push may add commits meanwhile.
+        pull=$(gh api "repos/${REPO}/pulls/${PR}" \
+          --jq '[.commits, .base.sha, .head.sha] | @tsv')
+        read -r expected base head <<< "${pull}"
+        commits=$(gh api --paginate --jq '.commits[]' \
+          "repos/${REPO}/compare/${base}...${head}?per_page=100" | jq -s '.')
         received=$(jq 'length' <<< "${commits}")
         if [ "${received}" -lt "${expected}" ]; then
           echo "::error::The DCO check got ${received} of the ${expected}" \

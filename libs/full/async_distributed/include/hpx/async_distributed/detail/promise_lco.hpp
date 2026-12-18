@@ -19,6 +19,10 @@
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+#include <hpx/modules/parcelset_base.hpp>
+#endif
+
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <utility>
@@ -86,14 +90,61 @@ namespace hpx::lcos::detail {
         void set_value(RemoteResult&& result) override
         {
             HPX_ASSERT(shared_state_);
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            // Someone else completes this call already (its locality was
+            // removed, or sending it failed) and stores the exception: drop
+            // the late result.
+            if (!claim_completion())
+            {
+                return;
+            }
+#endif
             shared_state_->set_remote_data(HPX_MOVE(result));
         }
 
         void set_exception(std::exception_ptr const& e) override
         {
             HPX_ASSERT(shared_state_);
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            // Someone else completes this call already (its locality was
+            // removed, or sending it failed) and stores the exception: drop
+            // the late result.
+            if (!claim_completion())
+            {
+                return;
+            }
+#endif
             shared_state_->set_exception(e);
         }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // The call this LCO receives the result of, it is part of the shared
+        // state.
+        void set_outstanding_call(
+            parcelset::detail::outstanding_call* call) noexcept
+        {
+            call_ = call;
+        }
+
+        // Returns whether the shared state was made ready because the locality
+        // the result was expected from has been removed. This LCO has to stay
+        // alive then, as the result may still arrive.
+        [[nodiscard]] bool was_abandoned() const noexcept
+        {
+            return call_ != nullptr && call_->was_abandoned();
+        }
+
+    private:
+        // returns whether the result has to be stored in the shared state
+        [[nodiscard]] bool claim_completion() const
+        {
+            return call_ == nullptr || call_->claim_completion();
+        }
+
+        parcelset::detail::outstanding_call* call_ = nullptr;
+
+    public:
+#endif
 
         // This is the component id. Every component needs to have an
         // embedded enumerator 'value' which is used by the generic action

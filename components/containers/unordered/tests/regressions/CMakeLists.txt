@@ -4,10 +4,13 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests unordered_compilation_4685)
+set(tests unordered_compilation_4685 unordered_map_init)
 
 set(unordered_compilation_4685_FLAGS COMPONENT_DEPENDENCIES unordered)
 set(unordered_compilation_4685_PARAMETERS THREADS_PER_LOCALITY 2)
+
+set(unordered_map_init_FLAGS COMPONENT_DEPENDENCIES unordered)
+set(unordered_map_init_PARAMETERS THREADS_PER_LOCALITY 4)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)

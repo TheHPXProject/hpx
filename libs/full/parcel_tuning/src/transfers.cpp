@@ -70,12 +70,25 @@ namespace hpx::tuning::detail {
     {
         return matches_pattern(v, size);
     }
+
+    // the chunks the conduit of this locality has received: a receive is
+    // counted before its message runs, so after a round that sent chunks
+    // here the count has them (a send is counted when the conduit reports
+    // it complete, which can be after the round has returned)
+    std::uint64_t tuning_conduit_chunks_received()
+    {
+        parcelset::device_conduit const* conduit =
+            parcelset::get_device_conduit();
+        return conduit == nullptr ? 0 : conduit->statistics().chunks_received;
+    }
 }    // namespace hpx::tuning::detail
 
 HPX_PLAIN_ACTION(
     hpx::tuning::detail::tuning_transfer_get, hpx_tuning_transfer_get_action)
 HPX_PLAIN_ACTION(
     hpx::tuning::detail::tuning_transfer_set, hpx_tuning_transfer_set_action)
+HPX_PLAIN_ACTION(hpx::tuning::detail::tuning_conduit_chunks_received,
+    hpx_tuning_conduit_chunks_received_action)
 
 namespace hpx::tuning {
 
@@ -92,17 +105,17 @@ namespace hpx::tuning {
 
     namespace {
 
-        std::uint64_t conduit_chunks()
+        // the chunks of each direction are counted where they arrive: a get
+        // brings them here, a set to the remote locality (see
+        // tuning_conduit_chunks_received)
+        std::uint64_t chunks_received_here()
         {
-            parcelset::device_conduit const* conduit =
-                parcelset::get_device_conduit();
-            if (conduit == nullptr)
-            {
-                return 0;
-            }
-            parcelset::device_conduit_statistics const s =
-                conduit->statistics();
-            return s.chunks_sent + s.chunks_received;
+            return detail::tuning_conduit_chunks_received();
+        }
+
+        std::uint64_t chunks_received_there(hpx::id_type const& remote)
+        {
+            return hpx_tuning_conduit_chunks_received_action()(remote);
         }
 
         // the rounds of one size and direction: their times in microseconds,
@@ -168,15 +181,15 @@ namespace hpx::tuning {
             {
                 if (!set_primed)
                 {
-                    std::uint64_t const before = conduit_chunks();
+                    std::uint64_t const before = chunks_received_there(remote);
                     hpx_tuning_transfer_set_action()(remote, data, size);
-                    set_primed = conduit_chunks() != before;
+                    set_primed = chunks_received_there(remote) != before;
                 }
                 if (!get_primed)
                 {
-                    std::uint64_t const before = conduit_chunks();
+                    std::uint64_t const before = chunks_received_here();
                     hpx_tuning_transfer_get_action()(remote, size);
-                    get_primed = conduit_chunks() != before;
+                    get_primed = chunks_received_here() != before;
                 }
             }
         }
@@ -354,7 +367,9 @@ namespace hpx::tuning {
             transfer_point p;
             p.size = size;
 
-            std::uint64_t const chunks_before = conduit_chunks();
+            bool const has_conduit = parcelset::get_device_conduit() != nullptr;
+            std::uint64_t const get_before =
+                has_conduit ? chunks_received_here() : 0;
 
             std::vector<double> const get_times = run_rounds(
                 [&]() {
@@ -363,7 +378,10 @@ namespace hpx::tuning {
                 },
                 options, p.errors);
 
-            std::uint64_t const chunks_after_get = conduit_chunks();
+            std::uint64_t const get_after =
+                has_conduit ? chunks_received_here() : 0;
+            std::uint64_t const set_before =
+                has_conduit ? chunks_received_there(remote) : 0;
 
             std::vector<std::uint8_t> const& data =
                 detail::transfer_pattern(size);
@@ -373,20 +391,22 @@ namespace hpx::tuning {
                 },
                 options, p.errors);
 
-            std::uint64_t const chunks_after_set = conduit_chunks();
+            std::uint64_t const set_after =
+                has_conduit ? chunks_received_there(remote) : 0;
             // (at least one, for no rounds at all)
             std::size_t const get_rounds =
                 (std::max) (options.warmup + get_times.size(), std::size_t(1));
             std::size_t const set_rounds =
                 (std::max) (options.warmup + set_times.size(), std::size_t(1));
             p.conduit_chunks_per_round =
-                static_cast<double>(chunks_after_set - chunks_before) /
+                static_cast<double>(
+                    (get_after - get_before) + (set_after - set_before)) /
                 static_cast<double>(get_rounds + set_rounds);
             p.conduit_chunks_per_get =
-                static_cast<double>(chunks_after_get - chunks_before) /
+                static_cast<double>(get_after - get_before) /
                 static_cast<double>(get_rounds);
             p.conduit_chunks_per_set =
-                static_cast<double>(chunks_after_set - chunks_after_get) /
+                static_cast<double>(set_after - set_before) /
                 static_cast<double>(set_rounds);
             p.get_us = summarize(get_times);
             p.set_us = summarize(set_times);

@@ -17,6 +17,7 @@ function(add_hpx_test category name)
       NO_PARCELPORT_LCI
       NO_PARCELPORT_LCW
       NO_PARCELPORT_GASNET
+      NO_PARCELPORT_OPENSHMEM
   )
   set(one_value_args EXECUTABLE LOCALITIES THREADS_PER_LOCALITY TIMEOUT
                      RUNWRAPPER PSEUDO_DEPS_NAME
@@ -275,15 +276,45 @@ function(add_hpx_test category name)
       endif()
       if(_add_test)
         set(_full_name "${category}.distributed.gasnet.${name}")
-        add_test(NAME "${_full_name}" COMMAND ${cmd} "-p" "gasnet" "-r"
-                                              "gasnet-smp" ${args}
+        # The smp conduit forks its own PEs; the mpi conduit is started through
+        # mpiexec. The other conduits have their own launchers, which hpxrun.py
+        # does not support, so no tests are registered for them.
+        set(_gasnet_runwrapper "")
+        if("${HPX_WITH_PARCELPORT_GASNET_CONDUIT}" STREQUAL "smp")
+          set(_gasnet_runwrapper "gasnet-smp")
+        elseif("${HPX_WITH_PARCELPORT_GASNET_CONDUIT}" STREQUAL "mpi")
+          set(_gasnet_runwrapper "gasnet")
+        endif()
+        if(_gasnet_runwrapper)
+          add_test(NAME "${_full_name}" COMMAND ${cmd} "-p" "gasnet" "-r"
+                                                "${_gasnet_runwrapper}" ${args}
+          )
+          set_tests_properties("${_full_name}" PROPERTIES RUN_SERIAL TRUE)
+          if(${name}_TIMEOUT)
+            set_tests_properties(
+              "${_full_name}" PROPERTIES TIMEOUT ${${name}_TIMEOUT}
+            )
+          endif()
+        endif()
+      endif()
+    endif()
+    if(HPX_WITH_PARCELPORT_OPENSHMEM AND NOT ${name}_NO_PARCELPORT_OPENSHMEM)
+      set(_add_test FALSE)
+      if(DEFINED ${name}_PARCELPORTS)
+        set(PP_FOUND -1)
+        list(FIND ${name}_PARCELPORTS "openshmem" PP_FOUND)
+        if(NOT PP_FOUND EQUAL -1)
+          set(_add_test TRUE)
+        endif()
+      else()
+        set(_add_test TRUE)
+      endif()
+      if(_add_test)
+        set(_full_name "${category}.distributed.openshmem.${name}")
+        add_test(NAME "${_full_name}" COMMAND ${cmd} "-p" "openshmem" "-r"
+                                              "oshrun" ${args}
         )
-        set_tests_properties(
-          "${_full_name}"
-          PROPERTIES
-            RUN_SERIAL TRUE ENVIRONMENT
-            "PATH=${PROJECT_BINARY_DIR}/_deps/gasnet-src/install/bin:$ENV{PATH}"
-        )
+        set_tests_properties("${_full_name}" PROPERTIES RUN_SERIAL TRUE)
         if(${name}_TIMEOUT)
           set_tests_properties(
             "${_full_name}" PROPERTIES TIMEOUT ${${name}_TIMEOUT}

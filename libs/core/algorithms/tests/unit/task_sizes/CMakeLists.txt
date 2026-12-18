@@ -11,6 +11,7 @@ set(tests task_sizes_multi_call task_sizes_no_function task_sizes_predicates
 )
 
 set(task_sizes_timed_PARAMETERS THREADS_PER_LOCALITY 4)
+set(task_sizes_scans_PARAMETERS THREADS_PER_LOCALITY 4)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)

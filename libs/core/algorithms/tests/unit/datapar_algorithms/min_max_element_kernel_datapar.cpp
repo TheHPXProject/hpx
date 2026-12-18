@@ -50,7 +50,8 @@ inline constexpr auto pack_less = [](auto const& a, auto const& b) {
 };
 
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE)
+    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE) ||          \
+    defined(HPX_HAVE_DATAPAR_RVV)
 static_assert(min_max_kernel<seq_policy, int>);
 static_assert(min_max_kernel<par_policy, double, std::less<>>);
 static_assert(min_max_kernel<par_unseq_policy, std::uint8_t, std::ranges::less,

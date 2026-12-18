@@ -136,7 +136,13 @@ int hpx_main()
     // bound to (which needn't be processing unit 0)
     std::size_t worker0_pu = std::size_t(-1);
     {
-        hpx::execution::experimental::suspending_fork_join_executor const exec;
+        // static: with the default dynamic schedule another worker may steal
+        // the index of worker 0, which then runs none
+        namespace ex = hpx::execution::experimental;
+        ex::suspending_fork_join_executor const exec(
+            hpx::threads::thread_priority::default_,
+            hpx::threads::thread_stacksize::small_,
+            ex::suspending_fork_join_executor::loop_schedule::static_);
         hpx::parallel::execution::bulk_sync_execute(
             exec,
             [&](std::size_t) {

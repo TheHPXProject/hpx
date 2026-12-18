@@ -669,7 +669,7 @@ void replace_processing_units_count()
 
 ///////////////////////////////////////////////////////////////////////////////
 // test parameters object with runs_on_one_core, which tells what its
-// processing_units_count and get_chunk_size choose
+// processing_units_count chooses
 struct test_runs_on_one_core
 {
     template <typename Executor>
@@ -713,20 +713,26 @@ void replace_runs_on_one_core()
             params, exec, hpx::chrono::null_duration, 1);
     };
 
-    // the replaced parameters object chooses neither the cores nor the
-    // chunks: the original one tells
+    // the replacing parameters object doesn't choose the cores: the
+    // original one tells (a loop on one core runs as one chunk, whatever
+    // chooses its chunks)
     HPX_TEST(tell(ex::rebind_executor_parameters(
         test_runs_on_one_core(), ex::max_num_chunks(4))));
+    HPX_TEST(tell(ex::rebind_executor_parameters(
+        test_runs_on_one_core(), ex::static_chunk_size())));
+    HPX_TEST(tell(ex::rebind_executor_parameters(
+        ex::num_cores(1), ex::static_chunk_size(10))));
 
-    // the replacing parameters object chooses both: it tells
+    // the replacing parameters object chooses the cores: it tells
     HPX_TEST(tell(ex::rebind_executor_parameters(
         ex::static_chunk_size(), test_runs_on_one_core())));
-
-    // the replacing parameters object chooses the chunks or the cores, the
-    // original one the others: it can't be told
+    HPX_TEST(tell(ex::rebind_executor_parameters(
+        ex::static_chunk_size(), ex::num_cores(1))));
     HPX_TEST(!tell(ex::rebind_executor_parameters(
-        test_runs_on_one_core(), ex::static_chunk_size())));
+        test_runs_on_one_core(), ex::num_cores(2))));
 
+    // the replacing parameters object chooses the cores without telling
+    // whether that is one: it can't be told
     std::atomic<bool> invoked_replaced(false);
     HPX_TEST(!tell(ex::rebind_executor_parameters(test_runs_on_one_core(),
         test_replaced_processing_units_count(invoked_replaced))));

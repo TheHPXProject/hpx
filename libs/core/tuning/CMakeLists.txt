@@ -8,6 +8,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 set(tuning_headers
     hpx/tuning/chunk_costs.hpp
+    hpx/tuning/chunk_table.hpp
     hpx/tuning/host_fingerprint.hpp
     hpx/tuning/fast_idle_runs.hpp
     hpx/tuning/idle_settings.hpp
@@ -28,6 +29,7 @@ set(tuning_compat_headers)
 
 set(tuning_sources
     chunk_costs.cpp
+    chunk_table.cpp
     host_fingerprint.cpp
     fast_idle_runs.cpp
     idle_settings.cpp

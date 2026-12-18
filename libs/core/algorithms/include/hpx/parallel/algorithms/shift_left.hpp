@@ -261,12 +261,20 @@ namespace hpx::parallel {
             static decltype(auto) parallel(
                 ExPolicy&& policy, FwdIter2 first, Sent last, Size n)
             {
-                // Edge cases (n==0, n>=dist) are handled inside
-                // shift_left_helper, so this dispatch keeps a single return
-                // type and needs no type erasure.
-                return util::detail::algorithm_result<ExPolicy, FwdIter2>::get(
-                    shift_left_helper(
-                        HPX_FORWARD(ExPolicy, policy), first, last, n));
+                if constexpr (std::bidirectional_iterator<FwdIter2>)
+                {
+                    return util::detail::algorithm_result<ExPolicy,
+                        FwdIter2>::get(shift_left_helper(HPX_FORWARD(ExPolicy,
+                                                             policy),
+                        first, last, n));
+                }
+                else
+                {
+                    // The reverse-based implementation requires decrement.
+                    // Schedule the forward-only implementation on this policy.
+                    return shift_left().call2(HPX_FORWARD(ExPolicy, policy),
+                        std::true_type{}, first, last, n);
+                }
             }
         };
         /// \endcond

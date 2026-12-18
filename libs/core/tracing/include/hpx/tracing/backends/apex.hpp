@@ -158,7 +158,7 @@ namespace hpx::tracing {
             return data;
         }
 
-        constexpr bool valid() const noexcept
+        bool valid() const noexcept
         {
             return static_cast<bool>(data);
         }

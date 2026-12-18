@@ -40,6 +40,7 @@ jobs:
               -DHPX_WITH_CONTRACTS=ON \
               -DHPX_WITH_CONTRACTS_MODE=IGNORE \
               -DHPX_WITH_THREAD_QUEUE_WAITTIME=ON \
+              -DHPX_WITH_DATAPAR_BACKEND=NONE \
               -DHPX_WITH_TESTS_COMMAND_LINE=--hpx:queuing=local-priority-fifo-double
     - name: Build
       shell: bash
