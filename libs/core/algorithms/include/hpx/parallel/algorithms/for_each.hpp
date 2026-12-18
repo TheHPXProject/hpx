@@ -259,6 +259,7 @@ namespace hpx {
 #include <hpx/parallel/util/partitioner.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <iterator>
@@ -720,6 +721,30 @@ struct hpx::traits::get_task_footprint<
             f) noexcept
     {
         return get_task_footprint<std::decay_t<F>>::call(f.f_);
+    }
+};
+
+template <typename ExPolicy, typename F, typename Proj>
+struct hpx::traits::get_task_operations_time<
+    hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj>>
+{
+    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+        hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj> const&
+            f) noexcept
+    {
+        return get_task_operations_time<std::decay_t<F>>::call(f.f_);
+    }
+};
+
+template <typename ExPolicy, typename F, typename Proj>
+struct hpx::traits::get_task_core_cost<
+    hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj>>
+{
+    [[nodiscard]] static constexpr std::chrono::nanoseconds call(
+        hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj> const&
+            f) noexcept
+    {
+        return get_task_core_cost<std::decay_t<F>>::call(f.f_);
     }
 };
 

@@ -15,6 +15,9 @@ if(HPX_WITH_NETWORKING)
   # MPI can't be initialized again after it was finalized, which rules out the
   # MPI, LCI, and LCW parcelports
   set(multiple_init_distributed_PARAMETERS LOCALITIES 2 PARCELPORTS gasnet tcp)
+
+  set(tests ${tests} multiple_init_slow_shutdown)
+  set(multiple_init_slow_shutdown_PARAMETERS LOCALITIES 2 PARCELPORTS tcp)
 endif()
 
 if(HPX_WITH_FORCE_DISCONNECT)

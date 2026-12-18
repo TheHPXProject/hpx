@@ -9,7 +9,8 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_SVE)
+    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_SVE) ||    \
+    defined(HPX_HAVE_DATAPAR_RVV)
 
 #include <hpx/execution/traits/detail/simd/vector_pack_get_set.hpp>
 #include <hpx/execution/traits/detail/simd/vector_pack_simd.hpp>
@@ -61,6 +62,13 @@ namespace hpx::parallel::traits {
         // references of another pack (libstdc++ converts those through an
         // integer for fixed_size_simd)
         return Vector([&](auto i) { return static_cast<value_type>(gen(i)); });
+#elif defined(HPX_HAVE_DATAPAR_RVV)
+        // one load instead of inserting the lanes one by one
+        return []<std::size_t... I>(Generator& g, std::index_sequence<I...>) {
+            value_type const lanes[] = {static_cast<value_type>(
+                g(std::integral_constant<std::size_t, I>{}))...};
+            return Vector(lanes, hpx::datapar::experimental::element_aligned);
+        }(gen, std::make_index_sequence<vector_pack_size_v<Vector>>{});
 #else
         return []<std::size_t... I>(
                    Generator& g, std::index_sequence<I...>) constexpr {
@@ -76,8 +84,8 @@ namespace hpx::parallel::traits {
 #endif
 
     ///////////////////////////////////////////////////////////////////////
-    // the shuffles with fixed patterns: the emulation and SVE provide them,
-    // std::experimental::simd builds them with vector_pack_generate (its
+    // the shuffles with fixed patterns: the emulation, SVE and RVV provide
+    // them, std::experimental::simd builds them with vector_pack_generate (its
     // generator constructor, which compiles to shuffles). The packs are taken
     // by value: with lane reads of a const& parameter GCC builds the pack from
     // single-element loads on AArch64
@@ -138,7 +146,7 @@ namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
     // the lanes of the lower halves of lhs and rhs, alternately: the
-    // emulation and SVE provide it (lower_half), std::experimental::simd
+    // emulation, SVE and RVV provide it (lower_half), std::experimental::simd
     // builds it with vector_pack_generate
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
     HPX_CXX_CORE_EXPORT inline constexpr bool vector_pack_interleave_is_fast =

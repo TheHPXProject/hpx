@@ -13,16 +13,11 @@ hpx_setup_openshmem()
 
 set(parcelport_openshmem_headers
     hpx/parcelport_openshmem/locality.hpp
-    hpx/parcelport_openshmem/mailbox_array.hpp
-    hpx/parcelport_openshmem/receiver.hpp
-    hpx/parcelport_openshmem/receiver_connection.hpp
-    hpx/parcelport_openshmem/sender.hpp
-    hpx/parcelport_openshmem/sender_connection.hpp
+    hpx/parcelport_openshmem/mailbox_transport.hpp
+    hpx/parcelport_openshmem/mailbox_policy.hpp
 )
 
-set(parcelport_openshmem_sources locality.cpp parcelport_openshmem.cpp
-                                 sender_connection.cpp
-)
+set(parcelport_openshmem_sources locality.cpp parcelport_openshmem.cpp)
 
 include(HPX_AddModule)
 add_hpx_module(
@@ -32,7 +27,7 @@ add_hpx_module(
   HEADERS ${parcelport_openshmem_headers}
   DEPENDENCIES hpx_core hpx_dependencies_boost OpenSHMEM::openshmem
   MODULE_DEPENDENCIES hpx_actions hpx_command_line_handling hpx_parcelset
-                      hpx_parcelset_base
+                      hpx_parcelset_base hpx_parcelport_mailbox
 )
 
 set(HPX_STATIC_PARCELPORT_PLUGINS

@@ -460,12 +460,11 @@ namespace hpx::parallel {
 
             template <typename ExPolicy, typename Iter, typename Sent,
                 typename T_, typename Reduce, typename Convert>
-            static constexpr T sequential(ExPolicy&& policy, Iter first,
-                Sent last, T_&& init, Reduce&& r, Convert&& conv)
+            static constexpr T sequential(ExPolicy&&, Iter first, Sent last,
+                T_&& init, Reduce&& r, Convert&& conv)
             {
-                return detail::sequential_reduce<ExPolicy>(
-                    HPX_FORWARD(ExPolicy, policy), first, last,
-                    HPX_FORWARD(T_, init), HPX_FORWARD(Reduce, r),
+                return detail::sequential_reduce<ExPolicy>(first, last,
+                    T(HPX_FORWARD(T_, init)), HPX_FORWARD(Reduce, r),
                     HPX_FORWARD(Convert, conv));
             }
 
@@ -487,18 +486,20 @@ namespace hpx::parallel {
                     }
                 }
 
-                // an iteration has the size of the transformation
+                // an iteration has the size of the transformation, with the
+                // factor of the reduction or that of the loop the parts run
+                // (see parts_iteration_factor)
+                using reduce_type = std::decay_t<Reduce>;
+                using convert_type = std::decay_t<Convert>;
                 auto f1 = hpx::threads::detail::with_task_size(
-                    [r, conv](Iter part_begin, std::size_t part_size) mutable {
-                        // accumulate in T, not in the type conv returns
-                        // (sign extension into T is intended)
-                        // NOLINTNEXTLINE(bugprone-signed-char-misuse)
-                        T val = HPX_INVOKE(conv, *part_begin);
-                        return detail::sequential_reduce<ExPolicy>(
-                            ++part_begin, --part_size, HPX_MOVE(val), r, conv);
-                    },
-                    task_size_of_iteration<std::iter_reference_t<Iter>>(
-                        conv, first));
+                    reduce_iteration<ExPolicy, T, reduce_type, convert_type>{
+                        r, conv},
+                    task_size_of_parts_iteration<void,
+                        iteration_factors::reduce<T>,
+                        parts_iteration_factor<
+                            sequential_reduce_t<policy_kind_t<ExPolicy>>, Iter,
+                            T, reduce_type, convert_type>,
+                        std::iter_reference_t<Iter>>(conv, first));
 
                 return util::partitioner<ExPolicy, T>::call(
                     HPX_FORWARD(ExPolicy, policy), first,
@@ -560,30 +561,21 @@ namespace hpx::parallel {
 
                 difference_type count = detail::distance(first1, last1);
 
-                // an iteration has the size of the transformation (op2 is
-                // copied, it must not be moved from before its size is read)
+                // an iteration has the size of the transformation, with the
+                // factor of the reduction or that of the loop the parts run
+                // (see parts_iteration_factor; op2 is copied, it must not be
+                // moved from before its size is read)
+                using reduce_type = std::decay_t<Op1>;
+                using convert_type = std::decay_t<Op2>;
                 auto f1 = hpx::threads::detail::with_task_size(
-                    [op1, op2](zip_iterator part_begin,
-                        std::size_t part_size) mutable -> T {
-                        auto iters = part_begin.get_iterator_tuple();
-                        Iter it1 = hpx::get<0>(iters);
-                        Iter2 it2 = hpx::get<1>(iters);
-
-                        Iter last = it1;
-                        std::advance(last, part_size);
-
-                        // accumulate in T, not in the type op2 returns
-                        // (sign extension into T is intended)
-                        // NOLINTNEXTLINE(bugprone-signed-char-misuse)
-                        T r = HPX_INVOKE(op2, *it1, *it2);
-                        ++it1;
-                        ++it2;
-
-                        return detail::sequential_reduce<ExPolicy>(it1, last,
-                            it2, HPX_MOVE(r), HPX_FORWARD(Op1, op1),
-                            HPX_FORWARD(Op2, op2));
-                    },
-                    task_size_of_iteration<std::iter_reference_t<Iter>,
+                    reduce_binary_iteration<ExPolicy, T, reduce_type,
+                        convert_type>{op1, op2},
+                    task_size_of_parts_iteration<void,
+                        iteration_factors::transform_reduce_binary<T>,
+                        parts_iteration_factor<
+                            sequential_reduce_t<policy_kind_t<ExPolicy>>, Iter,
+                            Iter2, T, reduce_type, convert_type>,
+                        std::iter_reference_t<Iter>,
                         std::iter_reference_t<Iter2>>(op2, first1, first2));
 
                 return util::partitioner<ExPolicy, T>::call(

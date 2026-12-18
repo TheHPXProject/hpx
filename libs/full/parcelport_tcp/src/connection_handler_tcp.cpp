@@ -278,11 +278,15 @@ namespace hpx::parcelset::policies::tcp {
         }
 
         // make sure the Nagle algorithm is disabled for this socket,
-        // disable lingering on close
+        // disable lingering on close; the peer may have reset the connection
+        // already (setting an option then fails on macOS), so don't throw: the
+        // first write reports that
+        // NOLINTBEGIN(bugprone-unused-return-value)
         ::asio::ip::tcp::socket& s = sender_connection->socket();
-
-        s.set_option(::asio::ip::tcp::no_delay(true));
-        s.set_option(::asio::socket_base::linger(true, 0));
+        std::error_code option_ec;
+        s.set_option(::asio::ip::tcp::no_delay(true), option_ec);
+        s.set_option(::asio::socket_base::linger(true, 0), option_ec);
+        // NOLINTEND(bugprone-unused-return-value)
 
 #if defined(HPX_HOLDON_TO_OUTGOING_CONNECTIONS)
         {

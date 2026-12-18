@@ -44,7 +44,8 @@ static_assert(!vectorized<simd_policy, bool>);
 // the bitonic network needs a power of two lanes (the backends with packs of
 // other widths)
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_STD_SIMD)
+    defined(HPX_HAVE_DATAPAR_EMULATION) ||                                     \
+    defined(HPX_HAVE_DATAPAR_STD_SIMD) || defined(HPX_HAVE_DATAPAR_RVV)
 static_assert(!vectorized<hpx::execution::fixed_size_simd_policy<3>, int>);
 static_assert(
     !vectorized<hpx::execution::par_fixed_size_simd_policy<6>, std::int64_t>);

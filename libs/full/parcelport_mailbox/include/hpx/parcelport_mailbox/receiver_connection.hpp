@@ -8,20 +8,24 @@
 
 #include <hpx/config.hpp>
 
-#if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_GASNET)
+#if defined(HPX_HAVE_NETWORKING)
 #include <hpx/assert.hpp>
 #include <hpx/modules/logging.hpp>
+#include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/runtime_local.hpp>
-#include <hpx/parcelport_gasnet/mailbox_array.hpp>
-#include <hpx/parcelset/decode_parcels.hpp>
-#include <hpx/parcelset/parcel_buffer.hpp>
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+#include <hpx/modules/timing.hpp>
+#endif
+#include <hpx/parcelport_mailbox/message_page.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <atomic>
 #endif
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
@@ -31,38 +35,41 @@
 #include <vector>
 #endif
 
-namespace hpx::parcelset::policies::gasnet {
+namespace hpx::parcelset::policies::mailbox {
 
-    template <typename Parcelport>
+    // Receives one message. Policy describes the parcelport, see docs/index.rst
+    // of this module.
+    template <typename Policy, typename Parcelport>
     struct receiver_connection
     {
     private:
+        using mailbox_type = typename Policy::mailbox_type;
+
         enum class connection_state : std::uint8_t
         {
             initialized = 1,
-            rcvd_header = 2,
-            collecting = 3,
-            decoded = 4,
+            collecting = 2,
+            decoded = 3,
             // A consumed page failed validation.  The remaining pages of the
             // (discarded) message are skipped so the stream realigns at the
             // next message boundary.
-            draining_malformed = 5,
+            draining_malformed = 4,
             // Terminal: the connection produced no usable parcel.  Distinct
             // from 'decoded' so the caller knows a transfer was lost.
-            failed = 6,
-            // The last page of the message has been consumed (its credit
-            // returned via an NBI region) but that region is still in flight.
-            // The connection re-queues here until it completes, keeping the
+            failed = 5,
+            // The last page of the message has been consumed, but returning
+            // its credit to the sender has not completed yet.  The
+            // connection re-queues here until it has, keeping the
             // source single-flighted, then moves on to the terminal state
             // recorded in post_credit_state_ ('decoded' on success, 'failed'
             // after a malformed drain).
-            reaping_credit = 7
+            reaping_credit = 6
         };
 
         using buffer_type = parcel_buffer<>;
 
     public:
-        receiver_connection(int src, mailbox_array& mailboxes, Parcelport* pp)
+        receiver_connection(int src, mailbox_type& mailboxes, Parcelport* pp)
           : state_(connection_state::initialized)
           , src_(src)
           , mailboxes_(mailboxes)
@@ -77,15 +84,41 @@ namespace hpx::parcelset::policies::gasnet {
             return src_;
         }
 
+        // True if the message was lost. Valid once receive() returned true.
+        constexpr bool failed() const noexcept
+        {
+            return state_ == connection_state::failed;
+        }
+
+        // The received message, with its zero-copy chunks unless they went
+        // straight into the parcels. Valid after receive() returned true, until
+        // dispatch_received() is called.
+        buffer_type const& message() const noexcept
+        {
+            return buffer_;
+        }
+
+        // Receive what has arrived. Returns true once the message is complete
+        // (or lost), false if this has to be called again.
         bool receive() noexcept
         {
+            // A transport may return the credits for the pages consumed here
+            // lazily; make sure none is left when the stream is handed back,
+            // or the sender could wait for a credit nobody will send.
+            struct credit_flush
+            {
+                mailbox_type& m;
+                std::size_t src;
+                ~credit_flush()
+                {
+                    m.flush_credits(src);
+                }
+            } flush{mailboxes_, static_cast<std::size_t>(src_)};
+
             switch (state_)
             {
             case connection_state::initialized:
                 return receive_header();
-
-            case connection_state::rcvd_header:
-                return decode_or_collect();
 
             case connection_state::collecting:
                 return collect_chunks();
@@ -120,7 +153,7 @@ namespace hpx::parcelset::policies::gasnet {
                 return false;
             }
 
-            detail::message_header header;
+            message_header header;
             std::memcpy(&header, page, sizeof(header));
 
             // The page is consumed on every path below (credit returned to
@@ -128,8 +161,8 @@ namespace hpx::parcelset::policies::gasnet {
             // that would read the next page and silently lose the transfer.
             // Handle it as a terminal/loud failure instead.
             std::size_t chunk_size = 0;
-            if (!detail::validate_message_page(page, mailboxes_.mtu(),
-                    chunk_size, mailboxes_.checksum_enabled()))
+            if (!validate_message_page(page, mailboxes_.mtu(), chunk_size,
+                    mailboxes_.checksum_enabled()))
             {
                 mailboxes_.release_page(src_pe);
                 return handle_malformed_header(header);
@@ -145,6 +178,9 @@ namespace hpx::parcelset::policies::gasnet {
                 return handle_malformed_header(header);
             }
 
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+            timer_.restart();
+#endif
             expected_message_id_ = header.message_id;
             buffer_.num_chunks_ = std::make_pair(0u, 0u);
 
@@ -153,8 +189,6 @@ namespace hpx::parcelset::policies::gasnet {
             total_size_ = header.size;
             stage_ = stream_stage::counts;
             stage_got_ = 0;
-
-            std::size_t const header_size = detail::header_size;
 
             if (!consume(page + header_size, chunk_size))
             {
@@ -171,11 +205,6 @@ namespace hpx::parcelset::policies::gasnet {
             }
 
             state_ = connection_state::collecting;
-            return false;
-        }
-
-        bool decode_or_collect() noexcept
-        {
             return collect_chunks();
         }
 
@@ -183,50 +212,52 @@ namespace hpx::parcelset::policies::gasnet {
         {
             std::size_t const src_pe = static_cast<std::size_t>(src_);
 
-            unsigned char const* const page = mailboxes_.peek_page(src_pe);
-            if (page == nullptr)
+            // Take every page that is already published instead of going back
+            // through the receiver's connection queue after each one.
+            while (true)
             {
-                return false;
-            }
+                unsigned char const* const page = mailboxes_.peek_page(src_pe);
+                if (page == nullptr)
+                {
+                    return false;
+                }
 
-            detail::message_header header;
-            std::memcpy(&header, page, sizeof(header));
+                message_header header;
+                std::memcpy(&header, page, sizeof(header));
 
-            std::size_t chunk_size = 0;
-            if (!detail::validate_message_page(page, mailboxes_.mtu(),
-                    chunk_size, mailboxes_.checksum_enabled()))
-            {
+                std::size_t chunk_size = 0;
+                if (!validate_message_page(page, mailboxes_.mtu(), chunk_size,
+                        mailboxes_.checksum_enabled()))
+                {
+                    mailboxes_.release_page(src_pe);
+                    return handle_malformed_page(header, false);
+                }
+
+                // Sequence cross-checks: every continuation chunk must belong
+                // to the same message and arrive strictly in order.  Any
+                // mismatch means the stream lost or reordered pages: fail
+                // loudly.
+                if (header.message_id != expected_message_id_ ||
+                    header.num_chunks != expected_chunks_ ||
+                    header.chunk_index != received_chunks_)
+                {
+                    mailboxes_.release_page(src_pe);
+                    return handle_malformed_page(header, true);
+                }
+
+                if (!consume(page + header_size, chunk_size))
+                {
+                    mailboxes_.release_page(src_pe);
+                    return handle_malformed_page(header, true);
+                }
                 mailboxes_.release_page(src_pe);
-                return handle_malformed_page(header, false);
+                received_chunks_++;
+
+                if (received_chunks_ == expected_chunks_)
+                {
+                    return finish_message();
+                }
             }
-
-            // Sequence cross-checks: every continuation chunk must belong to
-            // the same message and arrive strictly in order.  Any mismatch
-            // means the stream lost or reordered pages: fail loudly.
-            if (header.message_id != expected_message_id_ ||
-                header.num_chunks != expected_chunks_ ||
-                header.chunk_index != received_chunks_)
-            {
-                mailboxes_.release_page(src_pe);
-                return handle_malformed_page(header, true);
-            }
-
-            std::size_t const header_size = detail::header_size;
-
-            if (!consume(page + header_size, chunk_size))
-            {
-                mailboxes_.release_page(src_pe);
-                return handle_malformed_page(header, true);
-            }
-            mailboxes_.release_page(src_pe);
-            received_chunks_++;
-
-            if (received_chunks_ == expected_chunks_)
-            {
-                return finish_message();
-            }
-
-            return false;
         }
 
         // A page was already consumed (credit returned to the sender) and its
@@ -235,12 +266,10 @@ namespace hpx::parcelset::policies::gasnet {
         // loudly and, whenever the message extent is still parseable, drain
         // the message's remaining pages so the per-src stream realigns at the
         // next message boundary.  Never re-enters the failed state silently.
-        bool handle_malformed_header(
-            detail::message_header const& header) noexcept
+        bool handle_malformed_header(message_header const& header) noexcept
         {
             std::size_t remaining = 0;
-            if (detail::message_header_geometry_valid(
-                    header, mailboxes_.mtu()) &&
+            if (message_header_geometry_valid(header, mailboxes_.mtu()) &&
                 header.chunk_index + 1 < header.num_chunks)
             {
                 remaining = header.num_chunks - header.chunk_index - 1;
@@ -255,7 +284,7 @@ namespace hpx::parcelset::policies::gasnet {
         // one can be wrong. Only a valid page of another message (the sender
         // has given up on this one) tells what to skip itself.
         bool handle_malformed_page(
-            detail::message_header const& header, bool page_ok) noexcept
+            message_header const& header, bool page_ok) noexcept
         {
             if (page_ok && header.message_id != expected_message_id_)
             {
@@ -265,14 +294,15 @@ namespace hpx::parcelset::policies::gasnet {
                 header, expected_chunks_ - received_chunks_ - 1);
         }
 
-        bool drop_message(detail::message_header const& header,
-            std::size_t const remaining) noexcept
+        bool drop_message(
+            message_header const& header, std::size_t const remaining) noexcept
         {
             std::fprintf(stderr,
-                "gasnet: PE %zu: dropping malformed message from src %d "
+                "%s: PE %zu: dropping malformed message from src %d "
                 "(num_chunks=%u chunk_index=%u message_id=%llu "
                 "size=%llu checksum=%08x, draining %zu remaining page(s))\n",
-                mailboxes_.my_pe(), src_, header.num_chunks, header.chunk_index,
+                Policy::name, mailboxes_.my_pe(), src_, header.num_chunks,
+                header.chunk_index,
                 static_cast<unsigned long long>(header.message_id),
                 static_cast<unsigned long long>(header.size), header.checksum,
                 remaining);
@@ -284,62 +314,54 @@ namespace hpx::parcelset::policies::gasnet {
                 return false;    // re-queue; the pages are skipped below
             }
 
-            // The failed page was consumed (credit returned) before
-            // validation; wait for that credit-return region to land before
-            // reporting the terminal failure (see reap_credit()).
-            post_credit_state_ = connection_state::failed;
-            state_ = connection_state::reaping_credit;
-            return false;
+            return finish(connection_state::failed);
         }
 
         // Skip (consume + drop) the pages of the discarded message so the
         // stream realigns.  Non-blocking: if the sender has not published the
-        // next page yet, re-queue and continue later.  The final drained page
-        // returns its credit via an NBI region, so the connection then waits
-        // in 'reaping_credit' before finishing.
+        // next page yet, re-queue and continue later.
         bool drain_malformed() noexcept
         {
             std::size_t const src_pe = static_cast<std::size_t>(src_);
-
-            // Scratch page for skipping a discarded message; allocated only
-            // on this error path (pages are normally read in place).
-            if (recv_buf_.empty())
-            {
-                recv_buf_.resize(mailboxes_.mtu());
-            }
-
             while (to_drain_ > 0)
             {
-                if (!mailboxes_.try_receive_(
-                        src_pe, recv_buf_.data(), mailboxes_.mtu()))
+                if (mailboxes_.peek_page(src_pe) == nullptr)
                 {
                     return false;
                 }
+                mailboxes_.release_page(src_pe);
                 --to_drain_;
             }
-
-            post_credit_state_ = connection_state::failed;
-            state_ = connection_state::reaping_credit;
-            return false;
+            return finish(connection_state::failed);
         }
 
-        // Wait for the credit-return region of the connection's last consumed
-        // page to complete before finishing.  mailbox_array::credit_ready()
-        // polls only and consumes the event when done; while it is still in
-        // flight the connection re-queues and the source stays reserved, so
-        // no other connection can touch this source's event slot.  On
-        // completion the connection moves to the terminal state recorded in
-        // post_credit_state_.  Mirrors sender_connection::poll_send()'s final
-        // send_ready() reap, closing the send-side/credit-side loop so that a
-        // drained receiver queue really means no access region is left
-        // outstanding: do_stop() derives quiescence from those queues, and
-        // finishing early would let the transport tear down while a credit
-        // put was still on the wire.
+        // The last page was consumed: move on to the given terminal state as
+        // soon as its credit has been returned.
+        bool finish(connection_state const state) noexcept
+        {
+            post_credit_state_ = state;
+            state_ = connection_state::reaping_credit;
+            return reap_credit();
+        }
+
+        // Wait until the credit of the connection's last consumed page has
+        // been returned before finishing.  The mailbox's credit_ready() polls
+        // only (and is always true for transports that don't have to wait);
+        // while it returns false the connection re-queues and the source stays
+        // reserved, so no other connection can touch this source's state in
+        // the mailbox.  Mirrors the final send_ready() of
+        // sender_connection::poll_send(), so that a drained receiver queue
+        // really means that nothing is left in flight: do_stop() derives
+        // quiescence from those queues, and finishing early would let the
+        // transport tear down while a credit was still on the wire.
         bool reap_credit() noexcept
         {
-            if (!mailboxes_.credit_ready(static_cast<std::size_t>(src_)))
+            // a transport that collects credits may not have sent it yet
+            std::size_t const src_pe = static_cast<std::size_t>(src_);
+            mailboxes_.flush_credits(src_pe);
+            if (!mailboxes_.credit_ready(src_pe))
             {
-                return false;    // final credit-return region in flight
+                return false;
             }
             state_ = post_credit_state_;
             return true;
@@ -382,7 +404,7 @@ namespace hpx::parcelset::policies::gasnet {
                     std::size_t const nt = counts_[2];
                     if (counts_[0] > nt)
                         return false;
-                    if (nt > detail::max_message_chunks)
+                    if (nt > max_message_chunks)
                         return false;
                     buffer_.transmission_chunks_.assign(
                         nt, buffer_type::transmission_chunk_type{});
@@ -470,6 +492,10 @@ namespace hpx::parcelset::policies::gasnet {
             buffer_.data_size_ = dsize;
             buffer_.data_.resize(dsize);
             buffer_.num_chunks_ = std::make_pair(counts_[0], counts_[1]);
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+            // the same number the sender counts
+            buffer_.data_point_.bytes_ = dsize;
+#endif
             if (dsize == 0)
             {
                 // (decode requires a non-empty data buffer, so this is
@@ -493,7 +519,7 @@ namespace hpx::parcelset::policies::gasnet {
             }
 
             bool optimize = pp_->allow_zero_copy_receive_optimizations() &&
-                !detail::g_discard_received.load(std::memory_order_acquire);
+                !Policy::discard_received.load(std::memory_order_acquire);
             if (optimize)
             {
                 buffer_.chunks_.resize(nzc);
@@ -504,6 +530,10 @@ namespace hpx::parcelset::policies::gasnet {
                             static_cast<std::size_t>(
                                 buffer_.transmission_chunks_[i].second));
                 }
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+                // decoding counts the message, the chunks are not here yet
+                buffer_.data_point_.time_ = timer_.elapsed_nanoseconds();
+#endif
                 try
                 {
                     parcels_ = hpx::parcelset::decode_parcels_zero_copy(
@@ -517,9 +547,8 @@ namespace hpx::parcelset::policies::gasnet {
                     // Decoding schedules the actions, which throws once the
                     // runtime is shutting down.  Any other failure is
                     // reported and fails the connection.  Still consume the
-                    // chunk bytes
-                    // (into scratch buffers) so the stream stays in sync, and
-                    // drop the message in finish_message().
+                    // chunk bytes (into scratch buffers) so the stream stays
+                    // in sync, and drop the message in finish_message().
                     report_drop("decoding a parcel");
                     parcels_.clear();
                 }
@@ -542,6 +571,8 @@ namespace hpx::parcelset::policies::gasnet {
                 {
                     std::size_t const sz = static_cast<std::size_t>(
                         buffer_.transmission_chunks_[i].second);
+                    // not make_unique, which would zero the memory
+                    // NOLINTNEXTLINE(bugprone-unhandled-exception-at-new)
                     chunk_buffers_[i].reset(new char[sz == 0 ? 1 : sz]);
                     buffer_.chunks_[i] = serialization::create_pointer_chunk(
                         chunk_buffers_[i].get(), sz);
@@ -582,15 +613,13 @@ namespace hpx::parcelset::policies::gasnet {
             {
                 // truncated message: report loudly, keep the stream aligned
                 std::fprintf(stderr,
-                    "gasnet: PE %zu: message from src %d ended early\n",
-                    mailboxes_.my_pe(), src_);
-                post_credit_state_ = connection_state::failed;
-                state_ = connection_state::reaping_credit;
-                return false;
+                    "%s: PE %zu: message from src %d ended early\n",
+                    Policy::name, mailboxes_.my_pe(), src_);
+                return finish(connection_state::failed);
             }
 
             if (dropped_ ||
-                detail::g_discard_received.load(std::memory_order_acquire))
+                Policy::discard_received.load(std::memory_order_acquire))
             {
                 parcels_.clear();
                 buffer_ = buffer_type{};
@@ -602,17 +631,13 @@ namespace hpx::parcelset::policies::gasnet {
                 // and the reservation of its source is released (see
                 // dispatch_received).
                 has_received_ = true;
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+                buffer_.data_point_.time_ = timer_.elapsed_nanoseconds();
+#endif
             }
 
-            // The final page's credit-return region is still in flight; wait
-            // for it before releasing the source reservation (see
-            // reap_credit()), so a drained receiver queue implies no access
-            // region is left outstanding when do_stop() shuts the transport
-            // down.
-            post_credit_state_ =
-                failed_ ? connection_state::failed : connection_state::decoded;
-            state_ = connection_state::reaping_credit;
-            return reap_credit();
+            return finish(
+                failed_ ? connection_state::failed : connection_state::decoded);
         }
 
     public:
@@ -628,7 +653,7 @@ namespace hpx::parcelset::policies::gasnet {
                 return;
             has_received_ = false;
 
-            if (detail::g_discard_received.load(std::memory_order_acquire))
+            if (Policy::discard_received.load(std::memory_order_acquire))
             {
                 parcels_.clear();
                 buffer_ = buffer_type{};
@@ -666,6 +691,14 @@ namespace hpx::parcelset::policies::gasnet {
         }
 
     private:
+        // Whether dropped messages are reported, read once.
+        static bool verbose_drops() noexcept
+        {
+            static bool const verbose =
+                std::getenv(Policy::verbose_variable) != nullptr;
+            return verbose;
+        }
+
         // A message is dropped silently only while the runtime is shutting
         // down (a late parcel, e.g. an AGAS credit decrement, can no longer
         // be dispatched then).  A failure at any other time is logged and
@@ -674,15 +707,15 @@ namespace hpx::parcelset::policies::gasnet {
         // Must be called from inside a catch handler.
         void report_drop(char const* what) noexcept
         {
-            if (detail::g_discard_received.load(std::memory_order_acquire) ||
+            if (Policy::discard_received.load(std::memory_order_acquire) ||
                 hpx::is_stopped_or_shutting_down())
             {
-                if (detail::verbose_drops())
+                if (verbose_drops())
                 {
                     std::fprintf(stderr,
-                        "gasnet: PE %zu: dropped a message from src %d while "
-                        "%s (runtime shutting down)\n",
-                        mailboxes_.my_pe(), src_, what);
+                        "%s: PE %zu: dropped a message from src %d while %s "
+                        "(runtime shutting down)\n",
+                        Policy::name, mailboxes_.my_pe(), src_, what);
                 }
                 return;
             }
@@ -690,7 +723,7 @@ namespace hpx::parcelset::policies::gasnet {
             // building the message may allocate; this function is noexcept
             try
             {
-                std::string reason = "unknown exception";
+                std::string reason;
                 try
                 {
                     throw;
@@ -701,12 +734,15 @@ namespace hpx::parcelset::policies::gasnet {
                 }
                 catch (...)
                 {
+                    reason = "unknown exception";
                 }
-                LPT_(error) << "PE " << mailboxes_.my_pe() << ": failed while "
-                            << what << ": " << reason << " (src=" << src_
-                            << " size=" << total_size_ << " nzc=" << counts_[0]
-                            << " nnzc=" << counts_[1] << ")";
+                LPT_(error)
+                    << Policy::name << ": PE " << mailboxes_.my_pe()
+                    << ": failed while " << what << ": " << reason
+                    << " (src=" << src_ << " size=" << total_size_
+                    << " nzc=" << counts_[0] << " nnzc=" << counts_[1] << ")";
             }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
             catch (...)
             {
             }
@@ -715,7 +751,7 @@ namespace hpx::parcelset::policies::gasnet {
 
         connection_state state_;
         int src_;
-        mailbox_array& mailboxes_;
+        mailbox_type& mailboxes_;
         Parcelport* pp_;
 
         buffer_type buffer_;
@@ -746,8 +782,11 @@ namespace hpx::parcelset::policies::gasnet {
         // Pages left to skip while draining a discarded message.
         std::size_t to_drain_ = 0;
 
-        std::vector<unsigned char> recv_buf_;
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+        // started with the first page of the message
+        hpx::chrono::high_resolution_timer timer_;
+#endif
     };
-}    // namespace hpx::parcelset::policies::gasnet
+}    // namespace hpx::parcelset::policies::mailbox
 
 #endif

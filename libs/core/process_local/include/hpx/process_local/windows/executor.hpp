@@ -94,6 +94,25 @@ namespace hpx::process::windows {
             }
         };
 
+        // after the setup by all initializers, so it doesn't depend on their
+        // order
+        struct call_on_CreateProcess_prepare
+        {
+            executor& e_;
+
+            explicit call_on_CreateProcess_prepare(executor& e)
+              : e_(e)
+            {
+            }
+
+            template <typename Arg>
+            void operator()(Arg& arg) const
+            {
+                if constexpr (requires { arg.on_CreateProcess_prepare(e_); })
+                    arg.on_CreateProcess_prepare(e_);
+            }
+        };
+
         struct call_on_CreateProcess_error
         {
             executor& e_;
@@ -130,6 +149,7 @@ namespace hpx::process::windows {
         child operator()(Ts&&... ts)
         {
             (call_on_CreateProcess_setup(*this)(ts), ...);
+            (call_on_CreateProcess_prepare(*this)(ts), ...);
 
             // a failure to give the child this process's standard handles,
             // or to limit what it inherits to them, is reported as a

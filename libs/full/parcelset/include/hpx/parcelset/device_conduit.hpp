@@ -18,6 +18,9 @@
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/serialization.hpp>
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+#include <hpx/modules/timing.hpp>
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -172,6 +175,10 @@ namespace hpx::parcelset {
             s.chunks_received =
                 chunks_received_.load(std::memory_order_relaxed);
             s.bytes_received = bytes_received_.load(std::memory_order_relaxed);
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+            s.send_time = send_time_.load(std::memory_order_relaxed);
+            s.receive_time = receive_time_.load(std::memory_order_relaxed);
+#endif
             return s;
         }
 
@@ -252,9 +259,15 @@ namespace hpx::parcelset {
                 // or because send_impl threw
                 auto const once = std::make_shared<std::atomic<bool>>(false);
                 b.in_flight_.fetch_add(1, std::memory_order_relaxed);
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+                hpx::chrono::high_resolution_timer const timer;
+#endif
                 try
                 {
                     auto sent = [&b, locality_id = locality_id_, size, once,
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+                                    timer,
+#endif
                                     keep_alive = keep_alive_](
                                     std::exception_ptr error) mutable {
                         if (once->exchange(true))
@@ -295,6 +308,12 @@ namespace hpx::parcelset {
                         }
                         else
                         {
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+                            b.send_time_.fetch_add(
+                                static_cast<std::uint64_t>(
+                                    timer.elapsed_nanoseconds()),
+                                std::memory_order_relaxed);
+#endif
                             b.chunks_sent_.fetch_add(
                                 1, std::memory_order_relaxed);
                             b.bytes_sent_.fetch_add(
@@ -374,11 +393,17 @@ namespace hpx::parcelset {
                 // counted until it finishes, once (see sending_transport)
                 auto const once = std::make_shared<std::atomic<bool>>(false);
                 b.in_flight_.fetch_add(1, std::memory_order_relaxed);
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+                hpx::chrono::high_resolution_timer const timer;
+#endif
                 try
                 {
                     conduit_.recv_impl(d, p, size,
-                        [&b, size, once, done = HPX_MOVE(done)](
-                            std::exception_ptr error) {
+                        [&b, size, once,
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+                            timer,
+#endif
+                            done = HPX_MOVE(done)](std::exception_ptr error) {
                             if (once->exchange(true))
                             {
                                 return;
@@ -390,6 +415,12 @@ namespace hpx::parcelset {
                                 });
                             if (!error)
                             {
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+                                b.receive_time_.fetch_add(
+                                    static_cast<std::uint64_t>(
+                                        timer.elapsed_nanoseconds()),
+                                    std::memory_order_relaxed);
+#endif
                                 b.chunks_received_.fetch_add(
                                     1, std::memory_order_relaxed);
                                 b.bytes_received_.fetch_add(
@@ -446,6 +477,10 @@ namespace hpx::parcelset {
         std::atomic<std::uint64_t> bytes_sent_ = 0;
         std::atomic<std::uint64_t> chunks_received_ = 0;
         std::atomic<std::uint64_t> bytes_received_ = 0;
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+        std::atomic<std::uint64_t> send_time_ = 0;
+        std::atomic<std::uint64_t> receive_time_ = 0;
+#endif
     };
 
     /// The conduit hpx.parcel.device_conduit names, nullptr for 'none' and

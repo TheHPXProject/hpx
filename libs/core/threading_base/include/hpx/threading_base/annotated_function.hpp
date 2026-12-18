@@ -22,6 +22,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -283,6 +284,30 @@ struct hpx::traits::get_task_footprint<hpx::detail::annotated_function<F>>
         hpx::detail::annotated_function<F> const& f) noexcept
     {
         return get_task_footprint<
+            typename hpx::detail::annotated_function<F>::fun_type>::call(f
+                .get_bound_function());
+    }
+};
+
+template <typename F>
+struct hpx::traits::get_task_operations_time<hpx::detail::annotated_function<F>>
+{
+    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+        hpx::detail::annotated_function<F> const& f) noexcept
+    {
+        return get_task_operations_time<
+            typename hpx::detail::annotated_function<F>::fun_type>::call(f
+                .get_bound_function());
+    }
+};
+
+template <typename F>
+struct hpx::traits::get_task_core_cost<hpx::detail::annotated_function<F>>
+{
+    [[nodiscard]] static constexpr std::chrono::nanoseconds call(
+        hpx::detail::annotated_function<F> const& f) noexcept
+    {
+        return get_task_core_cost<
             typename hpx::detail::annotated_function<F>::fun_type>::call(f
                 .get_bound_function());
     }

@@ -11,7 +11,9 @@
 #   -DCMAKE_TOOLCHAIN_FILE='C:/projects/vcpkg/scripts/buildsystems/vcpkg.cmake'
 # and without a vcpkg.json of its own finds them (classic mode). The built
 # packages are kept in the GitHub Actions cache, so only the first run after a
-# change of the manifest or of the compiler builds them.
+# change of the manifest or of the compiler builds them. vcpkg.exe is kept
+# there as well, so only the first run after a change of the baseline downloads
+# it.
 
 name: 'Set up vcpkg'
 description: 'Install the Windows CI dependencies with vcpkg, cached'
@@ -44,6 +46,10 @@ runs:
         "path=$cache" >> $env:GITHUB_OUTPUT
         "prefix=$prefix-" >> $env:GITHUB_OUTPUT
         "key=$prefix-$hash" >> $env:GITHUB_OUTPUT
+        $baseline = (Get-Content .github/vcpkg/vcpkg.json | ConvertFrom-Json).'builtin-baseline'
+        "baseline=$baseline" >> $env:GITHUB_OUTPUT
+        "tool-path=${{ runner.temp }}\vcpkg-tool" >> $env:GITHUB_OUTPUT
+        "tool-key=vcpkg-tool-$baseline" >> $env:GITHUB_OUTPUT
 
     - name: Restore the vcpkg binary cache
       uses: actions/cache/restore@v6
@@ -56,26 +62,70 @@ runs:
           ${{ steps.setup.outputs.key }}-
           ${{ steps.setup.outputs.prefix }}
 
+    # the baseline determines the release of vcpkg.exe, which is the same for
+    # all runner images
+    - name: Restore vcpkg.exe
+      id: tool
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.setup.outputs.tool-path }}
+        key: ${{ steps.setup.outputs.tool-key }}
+
     - name: Check out and bootstrap vcpkg
       shell: pwsh
       run: |
-        $baseline = (Get-Content .github/vcpkg/vcpkg.json | ConvertFrom-Json).'builtin-baseline'
-        git init -q C:\projects\vcpkg
-        git -C C:\projects\vcpkg fetch -q --depth 1 https://github.com/microsoft/vcpkg.git $baseline
-        git -C C:\projects\vcpkg checkout -q FETCH_HEAD
-        C:\projects\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+        . "$env:GITHUB_ACTION_PATH\retry.ps1"
+
+        $root = "C:\projects\vcpkg"
+        git init -q $root
+        Invoke-WithRetry "Fetching vcpkg" {
+          git -C $root fetch -q --depth 1 https://github.com/microsoft/vcpkg.git `
+            ${{ steps.setup.outputs.baseline }}
+        }
+        git -C $root checkout -q FETCH_HEAD
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        # bootstrap-vcpkg.bat downloads vcpkg.exe even if it is there already.
+        # With a cached one, do the rest of what it does: check the signature
+        # and turn off the metrics.
+        $cached = "${{ steps.setup.outputs.tool-path }}\vcpkg.exe"
+        if ((Test-Path $cached) -and
+            (Get-AuthenticodeSignature $cached).Status -eq 'Valid') {
+          Copy-Item $cached "$root\vcpkg.exe"
+          Set-Content -Value "" -Path "$root\vcpkg.disable-metrics"
+        }
+        else {
+          Invoke-WithRetry "Bootstrapping vcpkg" {
+            & "$root\bootstrap-vcpkg.bat" -disableMetrics
+          }
+          New-Item -ItemType Directory -Force (Split-Path $cached) | Out-Null
+          Copy-Item "$root\vcpkg.exe" $cached
+        }
+
+    - name: Save vcpkg.exe
+      if: steps.tool.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ steps.setup.outputs.tool-path }}
+        key: ${{ steps.setup.outputs.tool-key }}
 
     - name: Install the dependencies
       id: install
       shell: pwsh
       run: |
+        . "$env:GITHUB_ACTION_PATH\retry.ps1"
+
         $cache = "${{ steps.setup.outputs.path }}"
         $before = @(Get-ChildItem -Recurse -File $cache).Count
-        C:\projects\vcpkg\vcpkg.exe install `
-          --x-manifest-root=.github/vcpkg `
-          --x-install-root=C:\projects\vcpkg\installed `
-          --triplet ${{ inputs.triplet }}
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        # Building Boost fails now and then ("The parameter is incorrect" when
+        # a directory is renamed). The next attempt keeps the packages that
+        # were built before.
+        Invoke-WithRetry "Installing the dependencies" {
+          C:\projects\vcpkg\vcpkg.exe install `
+            --x-manifest-root=.github/vcpkg `
+            --x-install-root=C:\projects\vcpkg\installed `
+            --triplet ${{ inputs.triplet }}
+        }
         if (@(Get-ChildItem -Recurse -File $cache).Count -ne $before) {
           # keep only the packages of this run, the others were built for an
           # older manifest or compiler

@@ -23,6 +23,12 @@
 /// For details about the support on MSVC, see
 /// `https://devblogs.microsoft.com/cppblog/msvc-cpp20-and-the-std-cpp20-switch/`__.
 #define HPX_NO_UNIQUE_ADDRESS
+
+/// Indicates that a reference returned by a member function of this class
+/// never refers to the object it was called on, so that the reference stays
+/// valid if that object was a temporary (GCC 14 and newer otherwise warn about
+/// a possibly dangling reference).
+#define HPX_NO_DANGLING
 #else
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -51,6 +57,15 @@
 #  endif
 #else
 #   define HPX_NO_UNIQUE_ADDRESS
+#endif
+
+///////////////////////////////////////////////////////////////////////////////
+// handle [[gnu::no_dangling]]
+#if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 140000 &&                   \
+    !defined(__CUDACC__)
+#  define HPX_NO_DANGLING [[gnu::no_dangling]]
+#else
+#  define HPX_NO_DANGLING
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -106,6 +106,15 @@ namespace {
         }
     };
 
+    struct marked
+    {
+        template <typename F>
+        auto operator()(F f) const
+        {
+            return hpx::simd_safe(f);
+        }
+    };
+
     struct other_library
     {
         template <typename F>
@@ -194,7 +203,80 @@ void test_nested(Outer const& outer)
     nest(stack_sized{});
     nest(size_of{});
     nest(annotated{});
+    nest(marked{});
     nest(other_library{});
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// simd_safe and the annotations don't hide each other, in any order
+template <typename F, typename G>
+void test_same_annotations(F const& f, G const& g)
+{
+    HPX_TEST(
+        traits::get_task_size<F>::call(f) == traits::get_task_size<G>::call(g));
+
+    // a marked function without a size is a nano task, for the marked one f
+    HPX_TEST(size_for_ints(f) ==
+        (size_for_ints(g) != task_size::unknown ? size_for_ints(g) :
+                                                  task_size::nano));
+    HPX_TEST(time_of(f) == time_of(g));
+    HPX_TEST(stacksize_of(f) == stacksize_of(g));
+    HPX_TEST_EQ(
+        traits::get_task_bytes<F>::call(f), traits::get_task_bytes<G>::call(g));
+    HPX_TEST_EQ(traits::get_task_bytes_factor<F>::call(f),
+        traits::get_task_bytes_factor<G>::call(g));
+    HPX_TEST_EQ(traits::get_task_footprint<F>::call(f),
+        traits::get_task_footprint<G>::call(g));
+    static_assert(traits::is_memory_bound_builtin_operation<F>::value ==
+        traits::is_memory_bound_builtin_operation<G>::value);
+
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+    // both have the name given, or none
+    char const* const name = traits::get_function_annotation<F>::call(f);
+    char const* const expected = traits::get_function_annotation<G>::call(g);
+    HPX_TEST_EQ(name == nullptr, expected == nullptr);
+    if (name != nullptr && expected != nullptr)
+    {
+        HPX_TEST_EQ(std::string(name), std::string(expected));
+    }
+#endif
+}
+
+// Known says whether f is safe without the mark
+template <bool Known, typename Outer, typename Inner, typename F>
+void test_mark(Outer const& outer, Inner const& inner, F const& f)
+{
+    auto const expected = outer(inner(f));
+    static_assert(Known == traits::is_simd_safe_v<decltype(expected), int>);
+
+    auto const test = [&](auto const& g) {
+        static_assert(traits::is_simd_safe_v<decltype(g), int>);
+        test_same_annotations(g, expected);
+    };
+    test(hpx::simd_safe(outer(inner(f))));
+    test(outer(hpx::simd_safe(inner(f))));
+    test(outer(inner(hpx::simd_safe(f))));
+}
+
+template <typename Outer>
+void test_marks(Outer const& outer)
+{
+    auto const test = [&](auto const& inner) {
+        test_mark<true>(outer, inner, std::plus<>{});
+        test_mark<false>(outer, inner, [](auto a, auto b) { return a + b; });
+
+        // what the function inside has, a size in bytes included
+        test_mark<true>(outer, inner,
+            hpx::threads::detail::with_task_size(std::plus<>{},
+                hpx::threads::task_size_and_time{task_size::nano,
+                    hpx::chrono::picoseconds(4000), 64, 1.5f, 128}));
+    };
+    test(sized{});
+    test(timed{});
+    test(stack_sized{});
+    test(size_of{});
+    test(annotated{});
+    test(other_library{});
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -264,6 +346,7 @@ void test_sizes()
     };
     test_keeps(stack_sized{});
     test_keeps(annotated{});
+    test_keeps(marked{});
     test_keeps(other_library{});
     test_keeps([](auto f) { return hpx::large_stack(annotated{}(f)); });
     test_keeps([](auto f) { return annotated{}(hpx::large_stack(f)); });
@@ -278,6 +361,7 @@ void test_stack_sizes()
     HPX_TEST(stacksize_of(timed{}(large)) == thread_stacksize::large);
     HPX_TEST(stacksize_of(size_of{}(large)) == thread_stacksize::large);
     HPX_TEST(stacksize_of(annotated{}(large)) == thread_stacksize::large);
+    HPX_TEST(stacksize_of(marked{}(large)) == thread_stacksize::large);
     HPX_TEST(stacksize_of(other_library{}(large)) == thread_stacksize::large);
 
     // the outer of two wins
@@ -292,7 +376,15 @@ int main()
     test_nested(stack_sized{});
     test_nested(size_of{});
     test_nested(annotated{});
+    test_nested(marked{});
     test_nested(other_library{});
+
+    test_marks(sized{});
+    test_marks(timed{});
+    test_marks(stack_sized{});
+    test_marks(size_of{});
+    test_marks(annotated{});
+    test_marks(other_library{});
 
     test_underlying_function();
     test_sizes();

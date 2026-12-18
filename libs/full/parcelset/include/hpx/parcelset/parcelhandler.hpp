@@ -509,25 +509,23 @@ namespace hpx::parcelset {
             endpoints_type const& eps, std::string const& name);
 
     private:
-        int get_priority(std::string const& name) const;
-
         parcelport* find_parcelport(
             std::string const& type, error_code& = throws) const;
 
         /// \brief Attach the given parcel port to this handler
         void attach_parcelport(std::shared_ptr<parcelport> const& pp);
 
-        /// the parcelport this handler is associated with
+        /// The parcelports this handler is associated with, ordered by
+        /// priority (negative if disabled). Several may have the same one, the
+        /// first one attached comes first.
         using pports_type =
-            std::map<int, std::shared_ptr<parcelport>, std::greater<int>>;
+            std::multimap<int, std::shared_ptr<parcelport>, std::greater<int>>;
         pports_type pports_;
 
         // guards the traversal of pports_ in on_start_thread, which runs on
         // the threads of the parcelports, against the removal of parcelports
         // that failed to initialize
         mutable std::mutex pports_mtx_;
-
-        std::map<std::string, int> priority_;
 
         /// The destinations found so far, by locality id. Filled only once all
         /// parcelports can be used, they don't change anymore then.

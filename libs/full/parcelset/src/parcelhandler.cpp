@@ -319,13 +319,12 @@ namespace hpx::parcelset {
     std::shared_ptr<parcelport> parcelhandler::get_bootstrap_parcelport() const
     {
         std::string const cfgkey("hpx.parcel.bootstrap");
-        if (!pports_.empty())
+        std::string const type = get_config_entry(cfgkey, "tcp");
+        for (auto const& pp : pports_)
         {
-            auto const it =
-                pports_.find(get_priority(get_config_entry(cfgkey, "tcp")));
-            if (it != pports_.end() && it->first > 0)
+            if (pp.first > 0 && pp.second->type() == type)
             {
-                return it->second;
+                return pp.second;
             }
         }
 
@@ -387,7 +386,7 @@ namespace hpx::parcelset {
     void parcelhandler::initialize()
     {
         exception_list exceptions;
-        std::vector<int> failed_pps;
+        std::vector<pports_type::iterator> failed_pps;
 
         // initialize_agas has started the bootstrap parcelport already (it
         // failed there if there is none)
@@ -395,8 +394,10 @@ namespace hpx::parcelset {
             get_bootstrap_parcelport();
         bool bootstrap_failed = false;
 
-        for (pports_type::value_type& pp : pports_)
+        for (auto it = pports_.begin(); it != pports_.end(); ++it)
         {
+            auto& pp = *it;
+
             // protect against exceptions thrown by a parcelport during
             // initialization
             hpx::detail::try_catch_exception_ptr(
@@ -416,7 +417,7 @@ namespace hpx::parcelset {
                 },
                 [&](std::exception_ptr&& e) {
                     exceptions.add(HPX_MOVE(e));
-                    failed_pps.push_back(pp.first);
+                    failed_pps.push_back(it);
                     bootstrap_failed =
                         bootstrap_failed || pp.second == bootstrap;
                 });
@@ -472,18 +473,14 @@ namespace hpx::parcelset {
 
             // clean up parcelports that have failed initialization
             std::cerr << "the following parcelports will be disabled:\n";
-            for (int pp : failed_pps)
+            for (auto const it : failed_pps)
             {
-                auto it = pports_.find(pp);
-                if (it != pports_.end())
-                {
-                    std::cerr << "  " << it->second->type() << "\n";
-                    it->second->stop();
+                std::cerr << "  " << it->second->type() << "\n";
+                it->second->stop();
 
-                    // not while it is stopped, stop() joins its threads
-                    std::lock_guard<std::mutex> l(pports_mtx_);
-                    pports_.erase(it);
-                }
+                // not while it is stopped, stop() joins its threads
+                std::lock_guard<std::mutex> l(pports_mtx_);
+                pports_.erase(it);
             }
             std::cerr << "\n";
         }
@@ -537,22 +534,15 @@ namespace hpx::parcelset {
         return true;
     }
 
-    int parcelhandler::get_priority(std::string const& name) const
-    {
-        auto const it = priority_.find(name);
-        if (it == priority_.end())
-            return 0;
-        return it->second;
-    }
-
     parcelport* parcelhandler::find_parcelport(
         std::string const& type, error_code&) const
     {
-        int const priority = get_priority(type);
-        if (priority <= 0)
-            return nullptr;
-        HPX_ASSERT(pports_.contains(priority));
-        return pports_.find(priority)->second.get();    // -V783
+        for (auto const& [priority, pp] : pports_)
+        {
+            if (priority > 0 && pp->type() == type)
+                return pp.get();
+        }
+        return nullptr;
     }
 
     void parcelhandler::attach_parcelport(std::shared_ptr<parcelport> const& pp)
@@ -570,8 +560,7 @@ namespace hpx::parcelset {
         {
             priority = -priority;
         }
-        pports_[priority] = pp;
-        priority_[pp->type()] = priority;
+        pports_.emplace(priority, pp);
 
         // add the endpoint of the new parcelport
         HPX_ASSERT(pp->type() == pp->here().type());
