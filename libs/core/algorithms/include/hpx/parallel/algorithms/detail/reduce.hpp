@@ -15,11 +15,87 @@
 #include <hpx/parallel/util/loop.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
 
 namespace hpx::parallel::detail {
+
+    // Whether r may be regrouped: not minus, divides or modulus, also when
+    // their type argument isn't T or they are wrapped (std::ref, wrappers
+    // that declare the function they wrap).
+    template <typename T, typename Reduce>
+    struct reduce_may_regroup
+      : std::bool_constant<hpx::traits::binary_operation_of_v<Reduce, T> !=
+                hpx::traits::binary_operation::minus &&
+            hpx::traits::binary_operation_of_v<Reduce, T> !=
+                hpx::traits::binary_operation::divides &&
+            hpx::traits::binary_operation_of_v<Reduce, T> !=
+                hpx::traits::binary_operation::modulus>
+    {
+    };
+
+    template <typename T, typename Reduce>
+        requires(hpx::traits::has_underlying_function<Reduce>)
+    struct reduce_may_regroup<T, Reduce>
+      : reduce_may_regroup<T, hpx::traits::underlying_function_t<Reduce>>
+    {
+    };
+
+    template <typename T, typename Op>
+    struct reduce_may_regroup<T, std::reference_wrapper<Op>>
+      : reduce_may_regroup<T, std::remove_cv_t<Op>>
+    {
+    };
+
+    template <typename T, typename Op, typename Enable>
+    struct reduce_may_regroup<T, hpx::reference_wrapper<Op, Enable>>
+      : reduce_may_regroup<T, std::remove_cv_t<Op>>
+    {
+    };
+
+    template <typename T, typename U>
+    struct reduce_may_regroup<T, std::minus<U>> : std::false_type
+    {
+    };
+
+    template <typename T, typename U>
+    struct reduce_may_regroup<T, std::divides<U>> : std::false_type
+    {
+    };
+
+    template <typename T, typename U>
+    struct reduce_may_regroup<T, std::modulus<U>> : std::false_type
+    {
+    };
+
+    // Combine blocks of 4 first (util::detail::reduce_n_ind_helper) only for
+    // floating point elements of init's type and an r that may be regrouped:
+    // only the grouping of the calls of r changes. r always gets a T& first,
+    // as in the plain loop, std::conjunction probes it only if the rest holds.
+    template <typename T, typename Reduce, typename Elem>
+    inline constexpr bool reduce_in_blocks =
+        std::conjunction_v<std::is_floating_point<T>,
+            std::is_same<std::remove_cvref_t<Elem>, T>,
+            reduce_may_regroup<T, std::remove_cvref_t<Reduce>>,
+            hpx::is_invocable_r<T, Reduce&, T&, Elem>,
+            hpx::is_invocable_r<T, Reduce&, T&, T&>>;
+
+    // reduce_in_blocks for the elements conv gives for the given arguments
+    template <typename T, typename Reduce, typename Convert, typename... Args>
+    constexpr bool transform_reduce_in_blocks() noexcept
+    {
+        if constexpr (hpx::is_invocable_v<Convert&, Args...>)
+        {
+            return reduce_in_blocks<T, Reduce,
+                hpx::util::invoke_result_t<Convert&, Args...>>;
+        }
+        else
+        {
+            return false;
+        }
+    }
 
     // The sequential dispatch point of reduce and transform_reduce, a template
     // on the kind of the policy only (see policy_kind_t): it reduces a range,
@@ -36,22 +112,52 @@ namespace hpx::parallel::detail {
         static constexpr T invoke_default(
             InIterB first, InIterE last, T init, Reduce&& r)
         {
-            util::loop_ind<ExPolicy>(
-                first, last, [&init, &r](auto const& v) mutable {
-                    init = HPX_INVOKE(r, init, v);
-                });
-            return init;
+            using element_ref =
+                std::remove_reference_t<std::iter_reference_t<InIterB>> const&;
+
+            if constexpr (std::random_access_iterator<InIterB> &&
+                std::sized_sentinel_for<InIterE, InIterB> &&
+                reduce_in_blocks<T, Reduce, element_ref>)
+            {
+                // r gets each element as in the loop below: as auto const&
+                auto element = [](auto const& v) -> auto const& { return v; };
+                return util::detail::reduce_n_ind_helper::call(
+                    static_cast<std::size_t>(last - first), HPX_MOVE(init),
+                    HPX_FORWARD(Reduce, r), HPX_MOVE(element), first);
+            }
+            else
+            {
+                util::loop_ind<ExPolicy>(
+                    first, last, [&init, &r](auto const& v) mutable {
+                        init = HPX_INVOKE(r, init, v);
+                    });
+                return init;
+            }
         }
 
         template <typename T, typename FwdIterB, typename Reduce>
         static constexpr T invoke_default(
             FwdIterB part_begin, std::size_t part_size, T init, Reduce r)
         {
-            util::loop_n_ind<ExPolicy>(
-                part_begin, part_size, [&init, &r](auto const& v) mutable {
-                    init = HPX_INVOKE(r, init, v);
-                });
-            return init;
+            using element_ref =
+                std::remove_reference_t<std::iter_reference_t<FwdIterB>> const&;
+
+            if constexpr (std::random_access_iterator<FwdIterB> &&
+                reduce_in_blocks<T, Reduce, element_ref>)
+            {
+                // r gets each element as in the loop below: as auto const&
+                auto element = [](auto const& v) -> auto const& { return v; };
+                return util::detail::reduce_n_ind_helper::call(part_size,
+                    HPX_MOVE(init), HPX_MOVE(r), HPX_MOVE(element), part_begin);
+            }
+            else
+            {
+                util::loop_n_ind<ExPolicy>(
+                    part_begin, part_size, [&init, &r](auto const& v) mutable {
+                        init = HPX_INVOKE(r, init, v);
+                    });
+                return init;
+            }
         }
 
         template <typename Iter, typename Sent, typename T, typename Reduce,
@@ -59,22 +165,56 @@ namespace hpx::parallel::detail {
         static constexpr T invoke_default(
             Iter first, Sent last, T init, Reduce&& r, Convert&& conv)
         {
-            util::loop_ind<ExPolicy>(
-                first, last, [&init, &r, &conv](auto const& v) mutable {
-                    init = HPX_INVOKE(r, init, HPX_INVOKE(conv, v));
-                });
-            return init;
+            using element_ref =
+                std::remove_reference_t<std::iter_reference_t<Iter>> const&;
+
+            if constexpr (std::random_access_iterator<Iter> &&
+                std::sized_sentinel_for<Sent, Iter> &&
+                transform_reduce_in_blocks<T, Reduce, Convert, element_ref>())
+            {
+                // conv gets each element as in the loop below: as auto const&
+                auto convert = [&conv](auto const& v) -> decltype(auto) {
+                    return HPX_INVOKE(conv, v);
+                };
+                return util::detail::reduce_n_ind_helper::call(
+                    static_cast<std::size_t>(last - first), HPX_MOVE(init),
+                    HPX_FORWARD(Reduce, r), HPX_MOVE(convert), first);
+            }
+            else
+            {
+                util::loop_ind<ExPolicy>(
+                    first, last, [&init, &r, &conv](auto const& v) mutable {
+                        init = HPX_INVOKE(r, init, HPX_INVOKE(conv, v));
+                    });
+                return init;
+            }
         }
 
         template <typename T, typename Iter, typename Reduce, typename Convert>
         static constexpr T invoke_default(Iter part_begin,
             std::size_t part_size, T init, Reduce r, Convert conv)
         {
-            util::loop_n_ind<ExPolicy>(part_begin, part_size,
-                [&init, &r, &conv](auto const& v) mutable {
-                    init = HPX_INVOKE(r, init, HPX_INVOKE(conv, v));
-                });
-            return init;
+            using element_ref =
+                std::remove_reference_t<std::iter_reference_t<Iter>> const&;
+
+            if constexpr (std::random_access_iterator<Iter> &&
+                transform_reduce_in_blocks<T, Reduce, Convert, element_ref>())
+            {
+                // conv gets each element as in the loop below: as auto const&
+                auto convert = [&conv](auto const& v) -> decltype(auto) {
+                    return HPX_INVOKE(conv, v);
+                };
+                return util::detail::reduce_n_ind_helper::call(part_size,
+                    HPX_MOVE(init), HPX_MOVE(r), HPX_MOVE(convert), part_begin);
+            }
+            else
+            {
+                util::loop_n_ind<ExPolicy>(part_begin, part_size,
+                    [&init, &r, &conv](auto const& v) mutable {
+                        init = HPX_INVOKE(r, init, HPX_INVOKE(conv, v));
+                    });
+                return init;
+            }
         }
 
         template <typename Iter1, typename Sent, typename Iter2, typename T,
@@ -82,11 +222,28 @@ namespace hpx::parallel::detail {
         static constexpr T invoke_default(Iter1 first1, Sent last1,
             Iter2 first2, T init, Reduce&& r, Convert&& conv)
         {
-            util::loop2<ExPolicy>(first1, last1, first2,
-                [&init, &r, &conv](Iter1 it1, Iter2 it2) mutable {
-                    init = HPX_INVOKE(r, init, HPX_INVOKE(conv, *it1, *it2));
-                });
-            return init;
+            if constexpr (std::random_access_iterator<Iter1> &&
+                std::random_access_iterator<Iter2> &&
+                std::sized_sentinel_for<Sent, Iter1> &&
+                transform_reduce_in_blocks<T, Reduce, Convert,
+                    std::iter_reference_t<Iter1>,
+                    std::iter_reference_t<Iter2>>())
+            {
+                // conv gets the elements as in the loop below: as *it1, *it2
+                return util::detail::reduce_n_ind_helper::call(
+                    static_cast<std::size_t>(last1 - first1), HPX_MOVE(init),
+                    HPX_FORWARD(Reduce, r), HPX_FORWARD(Convert, conv), first1,
+                    first2);
+            }
+            else
+            {
+                util::loop2<ExPolicy>(first1, last1, first2,
+                    [&init, &r, &conv](Iter1 it1, Iter2 it2) mutable {
+                        init =
+                            HPX_INVOKE(r, init, HPX_INVOKE(conv, *it1, *it2));
+                    });
+                return init;
+            }
         }
     };
 

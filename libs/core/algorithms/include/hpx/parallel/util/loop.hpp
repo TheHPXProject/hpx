@@ -668,6 +668,52 @@ namespace hpx::parallel::util {
                 return call(it, num, HPX_FORWARD(F, f), tag);
             }
         };
+
+        ///////////////////////////////////////////////////////////////////////
+        // Reduce num elements f(its[k]...) into init with r, combining blocks
+        // of 4 first so that the calls don't all wait for each other:
+        // init = r(init, r(r(e0, e1), r(e2, e3))), then the rest one by one.
+        HPX_CXX_CORE_EXPORT struct reduce_n_ind_helper
+        {
+            template <typename T, typename Reduce, typename F,
+                typename... Iters>
+            HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr T call_iteration(
+                std::size_t num, T init, Reduce&& r, F&& f, Iters... its)
+            {
+                for (/**/; num >= 4; num -= 4)    // -V112
+                {
+                    T v1 = HPX_INVOKE(f, its[0]...);
+                    v1 = HPX_INVOKE(r, v1, HPX_INVOKE(f, its[1]...));
+                    T v2 = HPX_INVOKE(f, its[2]...);
+                    v2 = HPX_INVOKE(r, v2, HPX_INVOKE(f, its[3]...));
+                    v1 = HPX_INVOKE(r, v1, v2);
+                    init = HPX_INVOKE(r, init, v1);
+                    ((its += 4), ...);    // -V112
+                }
+
+                for (/**/; num != 0; --num)
+                {
+                    init = HPX_INVOKE(r, init, HPX_INVOKE(f, *its...));
+                    (++its, ...);
+                }
+                return init;
+            }
+
+            template <typename T, typename Reduce, typename F,
+                typename... Iters>
+            HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr T call(
+                std::size_t num, T init, Reduce&& r, F&& f, Iters... its)
+            {
+                if (num == 0)
+                {
+                    return init;
+                }
+
+                return call_iteration(num, HPX_MOVE(init),
+                    HPX_FORWARD(Reduce, r), HPX_FORWARD(F, f),
+                    hpx::util::get_unwrapped(its)...);
+            }
+        };
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////
