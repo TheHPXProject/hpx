@@ -58,15 +58,16 @@ namespace hpx::components::server {
             naming::detail::get_stripped_gid(id.get_gid()));
 
         // The stored component keeps this storage alive, like a component
-        // keeps the locality it lives on. Taken before locking, as this may
-        // ask AGAS for more credits.
-        hpx::id_type host = this->get_id();
+        // keeps the locality it lives on. The entry is complete before the
+        // lock is taken, as getting the id may ask AGAS for more credits, and
+        // before the map changes, so that a failure to copy the data leaves an
+        // entry that is already there as it was.
+        entry added{data, credits, this->get_id()};
         entry replaced;
         {
             std::lock_guard<mutex_type> l(mtx_);
             entry& e = data_[gid];
-            replaced = HPX_MOVE(e);
-            e = entry{data, credits, HPX_MOVE(host)};
+            replaced = std::exchange(e, HPX_MOVE(added));
         }
 
         // An entry for the same id is left over from a re-creation that
