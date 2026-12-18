@@ -76,6 +76,36 @@ foreach(example_program ${example_programs})
 
 endforeach()
 
+# 1d_stencil_8 on several localities, over each of the parcelports. The time
+# steps exchange single elements, at the end locality 0 fetches all partitions:
+# 32 KiB each, with the threshold lowered to let them go through a device
+# conduit that moves host memory. The conduit checks first that it reaches a
+# locality, until then the parcelport moves the partitions: there have to be
+# enough of them. The threads aren't bound, there may be more than cores.
+if(HPX_WITH_TESTS
+   AND HPX_WITH_TESTS_EXAMPLES
+   AND HPX_WITH_DISTRIBUTED_RUNTIME
+   AND HPX_WITH_NETWORKING
+)
+  add_hpx_example_test(
+    "1d_stencil"
+    1d_stencil_8_localities
+    EXECUTABLE
+    1d_stencil_8
+    PSEUDO_DEPS_NAME
+    1d_stencil_8
+    LOCALITIES
+    4
+    THREADS_PER_LOCALITY
+    2
+    ARGS
+    --hpx:bind=none
+    --nx=4096
+    --np=48
+    --hpx:ini=hpx.parcel.conduit_host_threshold=16384
+  )
+endif()
+
 # the examples running on a GPU (thrust::device_vector partitions)
 if((HPX_WITH_CUDA OR HPX_WITH_HIP) AND HPX_WITH_THRUST)
   set(gpu_example_programs 1d_stencil_4_gpu)

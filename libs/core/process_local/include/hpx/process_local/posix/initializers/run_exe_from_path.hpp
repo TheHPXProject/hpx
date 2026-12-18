@@ -58,6 +58,7 @@ namespace hpx::process::posix::initializers {
         {
             e.exe = pointers_.front();
             e.exe_candidates = pointers_.data();
+            e.exe_name = name_.c_str();
             if (!e.cmd_line)
                 e.cmd_line = cmd_line_;
         }

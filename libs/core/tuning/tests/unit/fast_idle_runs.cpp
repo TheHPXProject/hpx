@@ -262,17 +262,19 @@ int main(int argc, char* argv[])
     // a cap a tenth as long gives runs less than half as long, where the
     // runs under the long cap were long enough to show it: under load, as on
     // a CI runner, work arrives early and ends most runs long before the long
-    // cap (one mean of 18.7 us under the cap of 100 us against 10.0 us under
-    // the cap of 10 us), and then the short cap's runs only have to be shorter
-    double const limit_us = long_cap_mean_us >= 4.0 * short_cap_us ?
-        long_cap_mean_us / 2.0 :
-        long_cap_mean_us;
-    HPX_TEST_MSG(short_cap_mean_us > 0.0 && short_cap_mean_us < limit_us,
-        ("mean run " + std::to_string(short_cap_mean_us) + " us under " +
-            std::to_string(short_cap_us) + " us, " +
-            std::to_string(long_cap_mean_us) + " us under " +
-            std::to_string(long_cap_us) + " us")
-            .c_str());
+    // cap. Both means then depend on the load only, and either can be the
+    // smaller one (19.4 us under the cap of 100 us, 20.5 us under the cap of
+    // 10 us), so they aren't compared.
+    HPX_TEST(short_cap_mean_us > 0.0);
+    if (long_cap_mean_us >= 4.0 * short_cap_us)
+    {
+        HPX_TEST_MSG(short_cap_mean_us < long_cap_mean_us / 2.0,
+            ("mean run " + std::to_string(short_cap_mean_us) + " us under " +
+                std::to_string(short_cap_us) + " us, " +
+                std::to_string(long_cap_mean_us) + " us under " +
+                std::to_string(long_cap_us) + " us")
+                .c_str());
+    }
 #endif
     return hpx::util::report_errors();
 }

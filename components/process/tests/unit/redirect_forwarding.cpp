@@ -316,7 +316,8 @@ namespace {
                 process::run_exe(exe_path),
                 process::set_args(
                     std::vector<std::string>{exe_path, check_streams_option}),
-                process::redirect_stdout(), process::throw_on_error());
+                process::redirect_stdout(), process::inherit_env(),
+                process::throw_on_error());
             c.wait();
             exit_code =
                 redirect_test::exit_code_within(c, std::chrono::seconds(60))

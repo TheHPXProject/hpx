@@ -84,6 +84,9 @@ namespace hpx::parallel::traits {
         return Vector(
             detail::lane_indices<value_type, vector_pack_size_v<Vector>>.data(),
             hpx::datapar::experimental::element_aligned);
+#elif defined(HPX_HAVE_DATAPAR_RVV)
+        // RVV has an instruction for this
+        return Vector::iota();
 #else
         // the emulation and SVE keep the lane indices
         return Vector(Vector::index0123);

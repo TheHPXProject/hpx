@@ -12,27 +12,34 @@ create_module_skeleton.py - A tool to generate a module skeleton to be used
 as a component of HPX
 '''
 
-import sys, os
+import datetime, os, re, sys
 
 if len(sys.argv) != 3:
     print('Usage: %s <lib_name> <module_name>' % sys.argv[0])
+    print('       %s <lib_name> --recreate-index' % sys.argv[0])
     print('Generates the skeleton for module_name in the <lib_name> directory under the current working directory')
+    print('(run it in the directory libs), and recreates <lib_name>/CMakeLists.txt and <lib_name>/modules.rst, which')
+    print('list all modules. --recreate-index only recreates these two files.')
     sys.exit(1)
 
 lib_name = sys.argv[1]
-lib_name_upper = lib_name.upper()
 module_name = sys.argv[2]
 header_str = '=' * len(module_name)
+year = datetime.date.today().year
+
+if not os.path.isdir(lib_name):
+    sys.exit(f"error: there is no directory '{lib_name}' here, run this script in the directory libs")
+
+if module_name != '--recreate-index':
+    if not re.fullmatch('[a-z][a-z0-9_]*', module_name):
+        sys.exit(f"error: '{module_name}' is not a valid module name (use lowercase letters, digits and underscores)")
+    # the names are unique across all libraries
+    for lib in sorted(os.listdir('.')):
+        if os.path.exists(os.path.join(lib, module_name)):
+            sys.exit(f'error: {os.path.join(lib, module_name)} exists already')
 
 
-cmake_root_header = f'''# Copyright (c) 2019-2023 The STE||AR-Group
-#
-# SPDX-License-Identifier: BSL-1.0
-# Distributed under the Boost Software License, Version 1.0. (See accompanying
-# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
-'''
-
-cmake_header = f'''# Copyright (c) 2020-2023 The STE||AR-Group
+cmake_header = f'''# Copyright (c) {year} TheHPXProject
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -41,7 +48,7 @@ cmake_header = f'''# Copyright (c) 2020-2023 The STE||AR-Group
 
 readme_template = f'''
 ..
-    Copyright (c) 2020-2023 The STE||AR-Group
+    Copyright (c) {year} TheHPXProject
 
     SPDX-License-Identifier: BSL-1.0
     Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -58,7 +65,7 @@ Documentation can be found `here
 '''
 
 index_rst = f'''..
-    Copyright (c) 2020-2023 The STE||AR-Group
+    Copyright (c) {year} TheHPXProject
 
     SPDX-License-Identifier: BSL-1.0
     Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -77,7 +84,41 @@ details.
 
 '''
 
-root_cmakelists_template = cmake_root_header + f'''
+# the modules of the full library need the distributed runtime
+distributed_only = '''
+if(NOT HPX_WITH_DISTRIBUTED_RUNTIME)
+  return()
+endif()
+''' if lib_name == 'full' else ''
+
+if lib_name == 'full':
+    dependencies = '  DEPENDENCIES hpx_core'
+else:
+    dependencies = '  MODULE_DEPENDENCIES hpx_config'
+
+
+# the call of a command in the format of cmake-format
+def command(indent, name, *arguments):
+    line = f'{indent}{name}({" ".join(arguments)})'
+    if len(line) <= 80:
+        return line
+
+    line = f'{indent}  {" ".join(arguments)}'
+    if len(line) >= 80:
+        line = '\n'.join(f'{indent}  {argument}' for argument in arguments)
+    return f'{indent}{name}(\n{line}\n{indent})'
+
+
+def pseudo_target(indent, kind):
+    return command(indent, 'add_hpx_pseudo_target', f'{kind}.{module_name}')
+
+
+def pseudo_dependencies(indent, kind):
+    return command(indent, 'add_hpx_pseudo_dependencies', kind,
+                   f'{kind}.{module_name}')
+
+
+root_cmakelists_template = cmake_header + distributed_only + f'''
 list(APPEND CMAKE_MODULE_PATH "${{CMAKE_CURRENT_SOURCE_DIR}}/cmake")
 
 set({module_name}_headers)
@@ -92,23 +133,23 @@ include(HPX_AddModule)
 add_hpx_module(
   {lib_name} {module_name}
   GLOBAL_HEADER_GEN ON
+  GLOBAL_HEADER_MODULE_GEN ON
   SOURCES ${{{module_name}_sources}}
   HEADERS ${{{module_name}_headers}}
   COMPAT_HEADERS ${{{module_name}_compat_headers}}
-  DEPENDENCIES
+{dependencies}
   CMAKE_SUBDIRS examples tests
 )
 '''
 
 examples_cmakelists_template = cmake_header + f'''
 if(HPX_WITH_EXAMPLES)
-  add_hpx_pseudo_target(examples.modules.{module_name})
-  add_hpx_pseudo_dependencies(examples.modules examples.modules.{module_name})
+{pseudo_target('  ', 'examples.modules')}
+{pseudo_dependencies('  ', 'examples.modules')}
+
   if(HPX_WITH_TESTS AND HPX_WITH_TESTS_EXAMPLES)
-    add_hpx_pseudo_target(tests.examples.modules.{module_name})
-    add_hpx_pseudo_dependencies(
-      tests.examples.modules tests.examples.modules.{module_name}
-    )
+{pseudo_target('    ', 'tests.examples.modules')}
+{pseudo_dependencies('    ', 'tests.examples.modules')}
   endif()
 endif()
 '''
@@ -118,26 +159,23 @@ include(HPX_Message)
 
 if(HPX_WITH_TESTS)
   if(HPX_WITH_TESTS_UNIT)
-    add_hpx_pseudo_target(tests.unit.modules.{module_name})
-    add_hpx_pseudo_dependencies(
-      tests.unit.modules tests.unit.modules.{module_name}
-    )
+{pseudo_target('    ', 'tests.unit.modules')}
+{pseudo_dependencies('    ', 'tests.unit.modules')}
+
     add_subdirectory(unit)
   endif()
 
   if(HPX_WITH_TESTS_REGRESSIONS)
-    add_hpx_pseudo_target(tests.regressions.modules.{module_name})
-    add_hpx_pseudo_dependencies(
-      tests.regressions.modules tests.regressions.modules.{module_name}
-    )
+{pseudo_target('    ', 'tests.regressions.modules')}
+{pseudo_dependencies('    ', 'tests.regressions.modules')}
+
     add_subdirectory(regressions)
   endif()
 
   if(HPX_WITH_TESTS_BENCHMARKS)
-    add_hpx_pseudo_target(tests.performance.modules.{module_name})
-    add_hpx_pseudo_dependencies(
-      tests.performance.modules tests.performance.modules.{module_name}
-    )
+{pseudo_target('    ', 'tests.performance.modules')}
+{pseudo_dependencies('    ', 'tests.performance.modules')}
+
     add_subdirectory(performance)
   endif()
 
@@ -179,93 +217,101 @@ if module_name != '--recreate-index':
 
     ################################################################################
     # Generate README skeleton
-    f = open(os.path.join(lib_name, module_name, 'README.rst'), 'w')
-    f.write(readme_template)
+    with open(os.path.join(lib_name, module_name, 'README.rst'), 'w') as f:
+        f.write(readme_template)
     ################################################################################
 
     ################################################################################
     # Generate CMakeLists.txt skeletons
 
     # Generate top level CMakeLists.txt
-    f = open(os.path.join(lib_name, module_name, 'CMakeLists.txt'), 'w')
-    f.write(root_cmakelists_template)
+    with open(os.path.join(lib_name, module_name, 'CMakeLists.txt'), 'w') as f:
+        f.write(root_cmakelists_template)
 
     # Generate docs/index.rst
-    f = open(os.path.join(lib_name, module_name, 'docs', 'index.rst'), 'w')
-    f.write(index_rst)
+    with open(os.path.join(lib_name, module_name, 'docs', 'index.rst'), 'w') as f:
+        f.write(index_rst)
 
     # Generate examples/CMakeLists.txt
-    f = open(os.path.join(lib_name, module_name, 'examples', 'CMakeLists.txt'), 'w')
-    f.write(examples_cmakelists_template)
+    with open(os.path.join(lib_name, module_name, 'examples', 'CMakeLists.txt'), 'w') as f:
+        f.write(examples_cmakelists_template)
 
     # Generate tests/CMakeLists.txt
-    f = open(os.path.join(lib_name, module_name, 'tests', 'CMakeLists.txt'), 'w')
-    f.write(tests_cmakelists_template)
+    with open(os.path.join(lib_name, module_name, 'tests', 'CMakeLists.txt'), 'w') as f:
+        f.write(tests_cmakelists_template)
 
     # Generate tests/unit/CMakeLists.txt
-    f = open(os.path.join(lib_name, module_name, 'tests', 'unit', 'CMakeLists.txt'), 'w')
-    f.write(cmake_header)
+    with open(os.path.join(lib_name, module_name, 'tests', 'unit', 'CMakeLists.txt'), 'w') as f:
+        f.write(cmake_header)
 
     # Generate tests/regressions/CMakeLists.txt
-    f = open(os.path.join(lib_name, module_name, 'tests', 'regressions', 'CMakeLists.txt'), 'w')
-    f.write(cmake_header)
+    with open(os.path.join(lib_name, module_name, 'tests', 'regressions', 'CMakeLists.txt'), 'w') as f:
+        f.write(cmake_header)
 
     # Generate tests/performance/CMakeLists.txt
-    f = open(os.path.join(lib_name, module_name, 'tests', 'performance', 'CMakeLists.txt'), 'w')
-    f.write(cmake_header)
+    with open(os.path.join(lib_name, module_name, 'tests', 'performance', 'CMakeLists.txt'), 'w') as f:
+        f.write(cmake_header)
     ################################################################################
 
 ################################################################################
 
 # Scan directory to get all modules...
-cwd = os.getcwd()
-modules = sorted([ module for module in os.listdir(os.path.join(cwd, lib_name))
-                   if os.path.isdir(os.path.join(cwd, lib_name, module)) ])
+modules = sorted(module for module in os.listdir(lib_name)
+                 if os.path.isfile(os.path.join(lib_name, module, 'CMakeLists.txt')))
 
+# Generate the CMakeLists.txt of the library
+module_list = ''.join(f'    {module}\n' for module in modules)
 
-# Adapting top level CMakeLists.txt
-modules_cmakelists = cmake_header + f'''
+if lib_name == 'full':
+    add_modules = '''  # the parcelports module is handled explicitly after all other modules have
+  # been processed (see HPX_ParcelPorts.cmake)
+  if(NOT (${module} STREQUAL "parcelports"))
+    add_subdirectory(${module})
+  endif()'''
+else:
+    add_modules = '  add_subdirectory(${module})'
+
+modules_cmakelists = f'''# Copyright (c) 2020-{year} The STE||AR-Group
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
 # Do not edit this file! It has been generated by the
 # libs/create_module_skeleton.py script.
-'''
 
-modules_cmakelists += f'''
 include(HPX_Message)
 
 # cmake-format: off
 set(_hpx_{lib_name}_modules
-'''
-for module in modules:
-    if not module.startswith('_'):
-        modules_cmakelists += f'    {module}\n'
-modules_cmakelists += ')\n# cmake-format: on\n'
+{module_list})
+# cmake-format: on
 
-modules_cmakelists += f'''
 hpx_info("")
 hpx_info("  Configuring libhpx{"_" + lib_name if lib_name != "full" else ""} modules:")
 
 foreach(module ${{_hpx_{lib_name}_modules}})
-  # the parcelports module is handled explicitly after all other modules have
-  # been processed (see HPX_ParcelPorts.cmake)
-  if(NOT (${{module}} STREQUAL "parcelports"))
-    add_subdirectory(${{module}})
-  endif()
+{add_modules}
 endforeach()
 
-set(_hpx_full_modules
+# modules from outside of HPX's source tree (see HPX_WITH_EXTERNAL_MODULES)
+hpx_add_external_module_directories({lib_name} _hpx_{lib_name}_modules)
+
+set(_hpx_{lib_name}_modules
     ${{_hpx_{lib_name}_modules}}
     PARENT_SCOPE
 )
 '''
 
-f = open(os.path.join(cwd, lib_name, 'CMakeLists.txt'), 'w')
-f.write(modules_cmakelists)
+with open(os.path.join(lib_name, 'CMakeLists.txt'), 'w') as f:
+    f.write(modules_cmakelists)
 
+# Generate the list of the modules' documentation
 header_name_str = "Main |hpx| modules" if lib_name == "full" else lib_name.capitalize() + " modules"
 header_underline_str = '=' * len(header_name_str)
 
 modules_rst = f'''..
-    Copyright (c) 2018-2023 The STE||AR-Group
+    Copyright (c) 2018-{year} The STE||AR-Group
 
     SPDX-License-Identifier: BSL-1.0
     Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -282,10 +328,11 @@ modules_rst = f'''..
 
 '''
 for module in modules:
-    modules_rst += f'   /libs/{lib_name}/{module}/docs/index.rst\n'
+    # some modules have no documentation
+    if os.path.isfile(os.path.join(lib_name, module, 'docs', 'index.rst')):
+        modules_rst += f'   /libs/{lib_name}/{module}/docs/index.rst\n'
 
-f = open(os.path.join(cwd, lib_name, 'modules.rst'), 'w')
-f.write(modules_rst)
+with open(os.path.join(lib_name, 'modules.rst'), 'w') as f:
+    f.write(modules_rst)
 
 ################################################################################
-

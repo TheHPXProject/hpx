@@ -188,8 +188,9 @@ public:
     // Copies the data.
     std::vector<double> host_data() const
     {
+        auto const first = data_->begin() + static_cast<std::ptrdiff_t>(first_);
         return std::vector<double>(
-            data_->begin() + first_, data_->begin() + first_ + count_);
+            first, first + static_cast<std::ptrdiff_t>(count_));
     }
 
 private:
@@ -217,8 +218,10 @@ private:
         }
         else
         {
+            auto const first =
+                data_->begin() + static_cast<std::ptrdiff_t>(first_);
             buffer_type const part(
-                data_->begin() + first_, data_->begin() + first_ + count_);
+                first, first + static_cast<std::ptrdiff_t>(count_));
             ar << part;
         }
     }

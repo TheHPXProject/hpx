@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -431,6 +431,10 @@ namespace hpx::parcelset::detail {
             switch (static_cast<components::component_enum_type>(comptype))
             {
             case components::component_enum_type::runtime_support:
+            // A host with a zero address is a locality, i.e. its runtime
+            // support component (see component_host). Other hosts, e.g. a
+            // storage, have a real address.
+            case components::component_enum_type::component_host:
                 lva = agas::get_runtime_support_lva();
                 break;
 

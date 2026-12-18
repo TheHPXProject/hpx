@@ -54,6 +54,7 @@ set(functional_headers
     hpx/functional/serialization/reference_wrapper.hpp
     hpx/functional/serialization/serializable_function.hpp
     hpx/functional/serialization/serializable_move_only_function.hpp
+    hpx/functional/simd_safe.hpp
     hpx/functional/traits/binary_operation.hpp
     hpx/functional/traits/comparator_order.hpp
     hpx/functional/traits/get_action_name.hpp
@@ -64,6 +65,8 @@ set(functional_headers
     hpx/functional/traits/is_identity_projection.hpp
     hpx/functional/traits/is_placeholder.hpp
     hpx/functional/traits/is_remote_target.hpp
+    hpx/functional/traits/is_simd_safe.hpp
+    hpx/functional/traits/unary_operation.hpp
 )
 set(functional_macro_headers hpx/functional/macros.hpp)
 

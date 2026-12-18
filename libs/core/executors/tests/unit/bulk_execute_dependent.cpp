@@ -504,6 +504,37 @@ void test_forwarding()
     HPX_TEST_EQ(calls.load(), 4);
 }
 
+// The jobs must not be combined: each gets a task of its own, and its own
+// copies of the arguments.
+template <typename Executor>
+void test_independent(Executor const& exec, std::string const& name)
+{
+    std::cout << name << std::endl;
+
+    namespace ex = hpx::execution::experimental;
+    hpx::threads::thread_schedule_hint hint = ex::get_hint(exec);
+    hint.sharing_mode(hpx::threads::thread_sharing_hint::do_not_combine_tasks);
+    auto const independent = ex::with_hint(exec, hint);
+
+    dependency_graph const g = make_graph(100, seed);
+    test_graph(independent, g);
+    test_exception(independent, g);
+
+    int argument = 42;
+    std::atomic<std::size_t> changed{0};
+    hpx::parallel::execution::bulk_sync_execute_dependent(
+        independent,
+        [&](size_type, int& arg) {
+            if (++arg != 43)
+            {
+                ++changed;
+            }
+        },
+        g, argument);
+    HPX_TEST_EQ(argument, 42);
+    HPX_TEST_EQ(changed.load(), std::size_t(0));
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count("seed"))
@@ -526,6 +557,12 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_executor(
         hpx::execution::experimental::shared_suspending_fork_join_executor(),
         "shared_suspending_fork_join_executor");
+    test_independent(
+        hpx::execution::experimental::suspending_fork_join_executor(),
+        "suspending_fork_join_executor, independent jobs");
+    test_independent(
+        hpx::execution::experimental::shared_suspending_fork_join_executor(),
+        "shared_suspending_fork_join_executor, independent jobs");
     test_forwarding();
 
     return hpx::local::finalize();

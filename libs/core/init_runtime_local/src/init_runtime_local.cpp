@@ -529,6 +529,19 @@ namespace hpx {
 
                         // Setup all internal parameters of the resource_partitioner
                         rp.configure_pools();
+
+                        // The partitioner may create fewer threads than requested,
+                        // hpx::get_os_thread_count() and others rely on the
+                        // configured number.
+                        if (std::size_t const num_threads =
+                                hpx::resource::get_num_threads();
+                            num_threads <
+                            hpx::util::get_entry_as<std::size_t>(
+                                cmdline.rtcfg_, "hpx.os_threads", 0))
+                        {
+                            cmdline.rtcfg_.add_entry(
+                                "hpx.os_threads", std::to_string(num_threads));
+                        }
                     }
                     catch (hpx::exception const& e)
                     {

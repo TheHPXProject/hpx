@@ -1,4 +1,4 @@
-//  Copyright (c) 2015 Hartmut Kaiser
+//  Copyright (c) 2015-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -47,10 +47,12 @@ namespace hpx { namespace components {
     migrate_to_storage(
         hpx::id_type const& to_migrate, hpx::id_type const& target_storage)
     {
-        typedef server::trigger_migrate_to_storage_here_action<Component>
-            action_type;
-        return async<action_type>(naming::get_locality_from_id(to_migrate),
-            to_migrate, target_storage);
+        // the storage is the target of an otherwise normal migration
+        using policy_type = server::component_storage_policy;
+        using action_type =
+            server::perform_migrate_component_action<Component, policy_type>;
+        return hpx::detail::async_colocated<action_type>(
+            to_migrate, to_migrate, policy_type(target_storage));
     }
 
     /// Migrate the given component to the specified target storage

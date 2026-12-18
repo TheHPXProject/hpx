@@ -6,6 +6,7 @@
 
 set(tests
     chunk_costs
+    chunk_table
     fast_idle_runs
     host_fingerprint
     idle_settings
@@ -18,6 +19,7 @@ set(tests
     tuning_table
 )
 
+set(chunk_table_PARAMETERS THREADS_PER_LOCALITY 4)
 # the measurement of shared rates on more than one worker
 set(shared_rates_PARAMETERS THREADS_PER_LOCALITY 4)
 

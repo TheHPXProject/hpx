@@ -55,10 +55,10 @@ namespace hpx::parallel::util::detail {
     // function it wraps would with that size.
     template <typename ExPolicy, typename Iter, typename F>
     struct elements_per_call<ExPolicy, Iter,
-        hpx::threads::detail::size_of_function<F>>
+        hpx::threads::detail::function_with_size<F>>
     {
         [[nodiscard]] static std::size_t call(
-            hpx::threads::detail::size_of_function<F> const& f,
+            hpx::threads::detail::function_with_size<F> const& f,
             hpx::threads::task_size const size) noexcept
         {
             return elements_per_call<ExPolicy, Iter, F>::call(f.f, size);

@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -221,6 +221,19 @@ namespace hpx::threads::policies::detail {
         // to all processing units of the machine.
         HPX_ASSERT(0 == std::string("machine").find(affinity_domain_));
         return topo.get_machine_affinity_mask();
+    }
+
+    mask_type affinity_data::get_binding_mask(threads::topology const& topo,
+        std::size_t const global_thread_num) const
+    {
+        // --hpx:bind=none disables all affinity, also for worker threads
+        // beyond the number of processing units (oversubscription), which
+        // no_affinity_ has no bit for
+        if (disable_affinities_)
+        {
+            return mask_type();
+        }
+        return get_pu_mask(topo, global_thread_num);
     }
 
     mask_type affinity_data::get_used_pus_mask(

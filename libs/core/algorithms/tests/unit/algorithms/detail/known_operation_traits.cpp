@@ -21,6 +21,7 @@
 namespace traits = hpx::traits;
 using traits::binary_operation;
 using traits::comparison_kind;
+using traits::unary_operation;
 
 ///////////////////////////////////////////////////////////////////////////////
 // comparisons of the standard library
@@ -69,6 +70,17 @@ static_assert(traits::binary_operation_of_v<std::bit_xor<unsigned>, unsigned> ==
     binary_operation::bit_xor);
 static_assert(traits::binary_operation_of_v<std::logical_or<>, bool> ==
     binary_operation::logical_or);
+static_assert(traits::unary_operation_of_v<std::negate<>, int> ==
+    unary_operation::negate);
+static_assert(traits::unary_operation_of_v<std::negate<long>, int> ==
+    unary_operation::none);
+static_assert(traits::unary_operation_of_v<std::bit_not<unsigned>, unsigned> ==
+    unary_operation::bit_not);
+static_assert(
+    traits::unary_operation_of_v<std::plus<>, int> == unary_operation::none);
+static_assert(
+    traits::unary_operation_of_v<hpx::parallel::detail::square, double> ==
+    unary_operation::square);
 static_assert(
     traits::binary_operation_of_v<hpx::parallel::detail::divides, double> ==
     binary_operation::divides);
@@ -188,6 +200,8 @@ static_assert(traits::binary_operation_of_v<wrapper<std::minus<>>, int> ==
     binary_operation::minus);
 static_assert(traits::binary_operation_of_v<wrapper<my_add>, int> ==
     binary_operation::plus);
+static_assert(traits::unary_operation_of_v<wrapper<std::negate<>>, int> ==
+    unary_operation::negate);
 static_assert(traits::is_identity_projection_v<wrapper<hpx::identity>>);
 static_assert(traits::is_identity_projection_v<wrapper<std::identity> const&>);
 static_assert(traits::is_identity_projection_v<wrapper<my_identity>>);

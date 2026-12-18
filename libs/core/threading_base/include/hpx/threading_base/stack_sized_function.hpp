@@ -12,9 +12,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/thread_support.hpp>
-#include <hpx/modules/tracing.hpp>
 
-#include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
@@ -134,6 +132,21 @@ namespace hpx {
 }    // namespace hpx
 
 ///////////////////////////////////////////////////////////////////////////////
+// The wrapper does what the function it wraps does, and keeps its task size,
+// address and annotation.
+template <typename F, hpx::threads::thread_stacksize StackSize>
+struct hpx::traits::wrapped_function_traits<
+    hpx::threads::stack_sized_function<F, StackSize>>
+{
+    using type = F;
+
+    [[nodiscard]] static constexpr type const& unwrap(
+        hpx::threads::stack_sized_function<F, StackSize> const& f) noexcept
+    {
+        return f.f;
+    }
+};
+
 // The stack size given to the wrapper wins over the default and over the
 // stack size of the function it wraps, so the outer of two nested wrappers
 // wins.
@@ -148,64 +161,6 @@ struct hpx::traits::get_stack_size<
         hpx::threads::stack_sized_function<F, StackSize> const&) noexcept
     {
         return StackSize;
-    }
-};
-
-// The wrapped function keeps its task size.
-template <typename F, hpx::threads::thread_stacksize StackSize,
-    hpx::threads::task_size Size>
-struct hpx::traits::get_task_size<
-    hpx::threads::stack_sized_function<F, StackSize>, Size>
-  : get_task_size<F, Size>
-{
-    [[nodiscard]] static constexpr threads::task_size call(
-        hpx::threads::stack_sized_function<F, StackSize> const& f) noexcept
-    {
-        return get_task_size<F, Size>::call(f.f);
-    }
-};
-
-template <typename F, hpx::threads::thread_stacksize StackSize>
-struct hpx::traits::get_task_time<
-    hpx::threads::stack_sized_function<F, StackSize>>
-{
-    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
-        hpx::threads::stack_sized_function<F, StackSize> const& f) noexcept
-    {
-        return get_task_time<F>::call(f.f);
-    }
-};
-
-template <typename F, hpx::threads::thread_stacksize StackSize>
-struct hpx::traits::get_task_bytes<
-    hpx::threads::stack_sized_function<F, StackSize>>
-{
-    [[nodiscard]] static constexpr std::size_t call(
-        hpx::threads::stack_sized_function<F, StackSize> const& f) noexcept
-    {
-        return get_task_bytes<F>::call(f.f);
-    }
-};
-
-template <typename F, hpx::threads::thread_stacksize StackSize>
-struct hpx::traits::get_task_bytes_factor<
-    hpx::threads::stack_sized_function<F, StackSize>>
-{
-    [[nodiscard]] static constexpr float call(
-        hpx::threads::stack_sized_function<F, StackSize> const& f) noexcept
-    {
-        return get_task_bytes_factor<F>::call(f.f);
-    }
-};
-
-template <typename F, hpx::threads::thread_stacksize StackSize>
-struct hpx::traits::get_task_footprint<
-    hpx::threads::stack_sized_function<F, StackSize>>
-{
-    [[nodiscard]] static constexpr std::size_t call(
-        hpx::threads::stack_sized_function<F, StackSize> const& f) noexcept
-    {
-        return get_task_footprint<F>::call(f.f);
     }
 };
 
@@ -227,39 +182,3 @@ namespace hpx::threads::detail {
         }
     }
 }    // namespace hpx::threads::detail
-
-#if defined(HPX_HAVE_THREAD_DESCRIPTION)
-// The wrapped function keeps its address and annotation.
-template <typename F, hpx::threads::thread_stacksize StackSize>
-struct hpx::traits::get_function_address<
-    hpx::threads::stack_sized_function<F, StackSize>>
-{
-    static constexpr std::size_t call(
-        hpx::threads::stack_sized_function<F, StackSize> const& f) noexcept
-    {
-        return get_function_address<F>::call(f.f);
-    }
-};
-
-template <typename F, hpx::threads::thread_stacksize StackSize>
-struct hpx::traits::get_function_annotation<
-    hpx::threads::stack_sized_function<F, StackSize>>
-{
-    static constexpr char const* call(
-        hpx::threads::stack_sized_function<F, StackSize> const& f) noexcept
-    {
-        return get_function_annotation<F>::call(f.f);
-    }
-};
-
-template <typename F, hpx::threads::thread_stacksize StackSize>
-struct hpx::traits::get_function_annotation_tracing<
-    hpx::threads::stack_sized_function<F, StackSize>>
-{
-    static hpx::tracing::annotation_handle call(
-        hpx::threads::stack_sized_function<F, StackSize> const& f) noexcept
-    {
-        return get_function_annotation_tracing<F>::call(f.f);
-    }
-};
-#endif

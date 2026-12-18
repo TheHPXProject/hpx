@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2012-2025 Hartmut Kaiser
+//  Copyright (c) 2012-2026 Hartmut Kaiser
 //  Copyright (c) 2016 Thomas Heller
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -1008,8 +1008,10 @@ namespace hpx::agas::server {
                 "lower({1}), upper({2}), base({3}), gva({4}), locality({5})",
                 lower, upper, e.gid_, e.gva_, e.locality_);
 
-            // Destroy the component.
-            HPX_ASSERT(e.locality_ == e.gva_.prefix);
+            // Destroy the component. Its host is the locality it lives on, or
+            // a component it lives in, e.g. a storage (see component_host).
+            HPX_ASSERT(e.locality_ == e.gva_.prefix ||
+                !naming::is_locality(e.locality_));
             naming::address addr(e.locality_, e.gva_.type, e.gva_.lva());
             if (e.locality_ == locality_)
             {
@@ -1027,7 +1029,10 @@ namespace hpx::agas::server {
             }
             else
             {
-                agas::destroy_component(e.gid_, addr);
+                hpx::post<components::component_host::destroy_component_action>(
+                    hpx::id_type(
+                        e.locality_, hpx::id_type::management_type::unmanaged),
+                    e.gid_, HPX_MOVE(addr));
             }
         }
 

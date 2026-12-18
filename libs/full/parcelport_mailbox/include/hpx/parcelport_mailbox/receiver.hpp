@@ -8,11 +8,10 @@
 
 #include <hpx/config.hpp>
 
-#if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_GASNET)
+#if defined(HPX_HAVE_NETWORKING)
 #include <hpx/assert.hpp>
 #include <hpx/modules/thread_support.hpp>
-#include <hpx/parcelport_gasnet/mailbox_array.hpp>
-#include <hpx/parcelport_gasnet/receiver_connection.hpp>
+#include <hpx/parcelport_mailbox/receiver_connection.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
@@ -25,14 +24,17 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <utility>
 #endif
 
-namespace hpx::parcelset::policies::gasnet {
+namespace hpx::parcelset::policies::mailbox {
 
-    template <typename Parcelport>
+    // The queues of the messages being received: one message at a time from
+    // each source.
+    template <typename Policy, typename Parcelport>
     struct receiver
     {
-        using connection_type = receiver_connection<Parcelport>;
+        using connection_type = receiver_connection<Policy, Parcelport>;
         using connection_ptr = std::shared_ptr<connection_type>;
         using connection_list = std::deque<connection_ptr>;
 
@@ -43,18 +45,14 @@ namespace hpx::parcelset::policies::gasnet {
 
         constexpr void run() noexcept {}
 
-        // True if there are still partially received connections being
-        // processed (used by do_stop()). Called only from do_stop() (never
-        // from the progress thread), so a blocking lock is safe and avoids
-        // spurious "empty" results under contention.  A connection whose
-        // message is in-flight stays in either connections_ (re-queued
-        // between steps) or active_connections_ (its src is drained by an
-        // in-progress connection), so both must be checked.
+        // How often background_work() calls Policy::poll(): every n-th time.
         void set_poll_interval(std::uint32_t n) noexcept
         {
             poll_interval_ = n == 0 ? 1 : n;
         }
 
+        // True if there are still partially received connections being
+        // processed (used by do_stop()).
         bool has_pending() noexcept
         {
             // Lock-free on purpose: do_stop() polls this every millisecond
@@ -66,13 +64,14 @@ namespace hpx::parcelset::policies::gasnet {
             return pending_.load(std::memory_order_acquire) > 0;
         }
 
+        // Diagnostic: print the state of the queues.
         void dump_state(std::size_t my_pe) noexcept
         {
             std::unique_lock l1(connections_mtx_);
             std::unique_lock l2(active_mtx_);
             std::fprintf(stderr,
-                "gasnet: PE %zu receiver: queued=%zu in_flight=%d active_src=",
-                my_pe, connections_.size(), in_flight_.load());
+                "%s: PE %zu receiver: pending=%d queued=%zu active_src=",
+                Policy::name, my_pe, pending_.load(), connections_.size());
             for (auto d : active_connections_)
                 std::fprintf(stderr, "%zu ", static_cast<std::size_t>(d));
             std::fprintf(stderr, "\n");
@@ -87,11 +86,14 @@ namespace hpx::parcelset::policies::gasnet {
             // receive or send (required for AM-based RMA across nodes).  Every
             // poll_interval_-th pass only (1 = every pass): the call is a
             // contended entry into the conduit.
-            if (poll_interval_ == 1 ||
-                (poll_calls_.fetch_add(1, std::memory_order_relaxed) %
-                    poll_interval_) == 0)
+            if constexpr (Policy::needs_poll)
             {
-                util::gasnet_environment::poll();
+                if (poll_interval_ == 1 ||
+                    (poll_calls_.fetch_add(1, std::memory_order_relaxed) %
+                        poll_interval_) == 0)
+                {
+                    Policy::poll();
+                }
             }
 
             connection_ptr connection = accept(arena_idx, arena_cnt);
@@ -117,10 +119,7 @@ namespace hpx::parcelset::policies::gasnet {
         void receive_messages(connection_ptr connection) noexcept
         {
             int const src = connection->src();
-            in_flight_.fetch_add(1, std::memory_order_relaxed);
-            bool const done = connection->receive();
-            in_flight_.fetch_sub(1, std::memory_order_relaxed);
-            if (!done)
+            if (!connection->receive())
             {
                 std::unique_lock l(connections_mtx_);
                 connections_.push_back(HPX_MOVE(connection));
@@ -135,8 +134,38 @@ namespace hpx::parcelset::policies::gasnet {
 
                 // Only now that the source is free again: the parcels'
                 // actions may suspend this thread (see dispatch_received).
+                if constexpr (Policy::deferred_dispatch)
+                {
+                    std::unique_lock l(received_mtx_);
+                    received_.push_back(HPX_MOVE(connection));
+                }
+                else
+                {
+                    connection->dispatch_received();
+                }
+            }
+        }
+
+        // Hand the messages received so far to HPX, for parcelports that
+        // can't do that from background_work() (Policy::deferred_dispatch):
+        // running an action may suspend the calling thread (if it is an HPX
+        // thread), and nothing must be held then that keeps further parcels
+        // from being received, as the action may be waiting for one of them.
+        // To be called without any lock held.
+        bool dispatch_received() noexcept
+        {
+            connection_list received;
+            {
+                std::unique_lock l(received_mtx_, std::try_to_lock);
+                if (!l.owns_lock() || received_.empty())
+                    return false;
+                std::swap(received, received_);
+            }
+            for (auto& connection : received)
+            {
                 connection->dispatch_received();
             }
+            return true;
         }
 
         connection_ptr accept(
@@ -182,11 +211,14 @@ namespace hpx::parcelset::policies::gasnet {
 
         std::mutex active_mtx_;
         std::set<int> active_connections_;
-        std::atomic<int> in_flight_{0};
         std::atomic<int> pending_{0};
+
+        std::mutex received_mtx_;
+        connection_list received_;    // done, waiting for dispatch_received
+
         std::uint32_t poll_interval_ = 1;
         std::atomic<std::uint32_t> poll_calls_{0};
     };
-}    // namespace hpx::parcelset::policies::gasnet
+}    // namespace hpx::parcelset::policies::mailbox
 
 #endif

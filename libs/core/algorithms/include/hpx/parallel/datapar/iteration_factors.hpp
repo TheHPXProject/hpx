@@ -47,5 +47,10 @@ namespace hpx::experimental::iteration_factors {
     // 7/2: the unique (unique_copy) kernel compares a pack with the pack one
     // element before it and compresses the kept lanes into the output.
     HPX_CXX_CORE_EXPORT using unique_kernel = std::ratio<7, 2>;
+
+    // 1: the reduce (transform_reduce) kernel adds each pack to one of four
+    // running ones, so that it doesn't wait for the latency of the operation:
+    // it takes no longer than its bytes, of one range or of two.
+    HPX_CXX_CORE_EXPORT using reduce_kernel = std::ratio<1>;
 }    // namespace hpx::experimental::iteration_factors
 #endif

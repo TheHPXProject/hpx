@@ -18,6 +18,13 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+#include <hpx/modules/parcelset_base.hpp>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <type_traits>
+#endif
+#endif
+
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
@@ -27,7 +34,11 @@
 namespace hpx::lcos::detail {
 
     HPX_CXX_EXPORT template <typename Result>
-    struct promise_data : task_base<Result>
+    struct promise_data
+      : task_base<Result>
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+      , parcelset::detail::outstanding_call
+#endif
     {
         using init_no_addref = task_base<Result>::init_no_addref;
 
@@ -49,6 +60,23 @@ namespace hpx::lcos::detail {
         }
 
     private:
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        void add_call_reference() noexcept override
+        {
+            intrusive_ptr_add_ref(this);
+        }
+
+        void release_call_reference() noexcept override
+        {
+            intrusive_ptr_release(this);
+        }
+
+        void complete_abandoned(std::exception_ptr e) override
+        {
+            this->set_exception(HPX_MOVE(e));
+        }
+#endif
+
         void do_run() override
         {
             if (!f_)
@@ -303,6 +331,15 @@ namespace hpx::lcos::detail {
 
             void operator()()
             {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                if (ptr_->get()->was_abandoned())
+                {
+                    // The result may still arrive, or never: nothing tells
+                    // when this LCO isn't needed anymore.
+                    [[maybe_unused]] auto* const p = ptr_.release();
+                    return;
+                }
+#endif
                 delete ptr_->get();    // delete wrapped_type
             }
         };
@@ -323,6 +360,14 @@ namespace hpx::lcos::detail {
             wrapping_ptr lco_ptr(
                 new (ptr) wrapping_type(new wrapped_type(this->shared_state_)),
                 &keep_alive::wrapping_deleter);
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            if constexpr (std::is_base_of_v<parcelset::detail::outstanding_call,
+                              SharedState>)
+            {
+                lco_ptr->get()->set_outstanding_call(this->shared_state_.get());
+            }
+#endif
 
             id_ = lco_ptr->get_unmanaged_id();
             addr_ = naming::address(agas::get_locality(),
