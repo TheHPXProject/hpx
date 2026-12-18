@@ -413,6 +413,8 @@ void test_reduce_seq_blocks()
         std::minus<double> minus;
         HPX_TEST_EQ(hpx::reduce(seq, c.begin(), last, 100.0, std::ref(minus)),
             std::accumulate(c.begin(), last, 100.0, minus));
+        HPX_TEST_EQ(hpx::reduce(seq, c.begin(), last, 100.0, hpx::ref(minus)),
+            std::accumulate(c.begin(), last, 100.0, minus));
         HPX_TEST_EQ(hpx::reduce(seq, c.begin(), last, 100.0,
                         wrapped_minus<std::minus<float>>{}),
             std::accumulate(c.begin(), last, 100.0, std::minus<float>()));

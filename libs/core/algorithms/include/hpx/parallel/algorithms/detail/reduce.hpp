@@ -49,6 +49,12 @@ namespace hpx::parallel::detail {
     {
     };
 
+    template <typename T, typename Op, typename Enable>
+    struct reduce_may_regroup<T, hpx::reference_wrapper<Op, Enable>>
+      : reduce_may_regroup<T, std::remove_cv_t<Op>>
+    {
+    };
+
     template <typename T, typename U>
     struct reduce_may_regroup<T, std::minus<U>> : std::false_type
     {
