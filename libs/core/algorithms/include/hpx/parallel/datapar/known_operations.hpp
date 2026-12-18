@@ -513,10 +513,11 @@ namespace hpx::parallel::detail {
     // The predicate to call the datapar kernels with (see above). A
     // util::invoke_projected (adjacent_find) whose projection is known to be
     // an identity calls hpx::identity instead (as datapar_zip_predicate
-    // checks it), so that the projection isn't called with packs.
+    // checks it), so that the projection isn't called with packs. Not
+    // noexcept: that copies the predicate, which may throw.
     template <typename ZipIterator, typename Proj1 = hpx::identity,
         typename Proj2 = hpx::identity, typename Pred>
-    constexpr decltype(auto) datapar_zip_predicate_of(Pred&& pred) noexcept
+    constexpr decltype(auto) datapar_zip_predicate_of(Pred&& pred)
     {
         if constexpr (datapar_zip_predicate<std::decay_t<ZipIterator>,
                           std::decay_t<Pred>, std::decay_t<Proj1>,
