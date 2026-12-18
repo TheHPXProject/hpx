@@ -1792,7 +1792,7 @@ namespace hpx::threads::detail {
                 &scheduling_counter_data::reset_creation_idle_rate_time_);
             copy_projected(counter_data_.begin(), counter_data_.end(),
                 counter_data_.begin(), &scheduling_counter_data::tfunc_times_,
-                &scheduling_counter_data::reset_creation_idle_rate_time_);
+                &scheduling_counter_data::reset_creation_idle_rate_time_total_);
         }
 
         HPX_ASSERT(exec_total >= reset_exec_total);
@@ -1839,7 +1839,7 @@ namespace hpx::threads::detail {
                 &scheduling_counter_data::reset_cleanup_idle_rate_time_);
             copy_projected(counter_data_.begin(), counter_data_.end(),
                 counter_data_.begin(), &scheduling_counter_data::tfunc_times_,
-                &scheduling_counter_data::reset_cleanup_idle_rate_time_);
+                &scheduling_counter_data::reset_cleanup_idle_rate_time_total_);
         }
 
         HPX_ASSERT(exec_total >= reset_exec_total);
