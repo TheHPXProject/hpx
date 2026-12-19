@@ -473,13 +473,20 @@ observers on the peer's locality, since that locality may be gone.
 The eviction of a peer whose shadow latched ``event::failed`` also
 unregisters the peer's registry name, which the lost peer can't do itself
 anymore, so that later discovery passes, on any locality, don't find a dead
-registry. Every locality that evicts the peer tries this, all but one attempt
-fail harmlessly, and nothing waits for the outcome. Locality 0, which keeps
-the name, would be the natural single owner of this cleanup, but it only
-learns about the loss if it supervises the peer itself. A peer that completed
+registry. The fence is the judgment of one locality only, though, and the name
+is seen by all of them, so this is done only if the peer doesn't answer the
+unregistration of the observers either: a fenced peer that answers is alive
+and keeps its name. Every locality that evicts a lost peer tries this, all but
+one attempt fail harmlessly, and nothing waits for the outcome. Locality 0,
+which keeps the name, would be the natural single owner of this cleanup, but it
+only learns about the loss if it supervises the peer itself. A peer that completed
 removed its name itself in :hpx:func:`finalize() <hpx::supervision::finalize>`, its name is left alone.
-Discovery also skips localities whose shadow latched ``event::failed``, so it
-doesn't wait for the registry name of a locality known to be lost.
+Discovery also skips localities whose shadow latched ``event::failed`` and
+whose registry name is not registered, so it doesn't wait for the registry
+name of a locality known to be lost. A locality whose shadow latched
+``event::failed`` but whose name is registered (it was fenced while still
+alive, or initialized again since) is looked up and joined as any other, which
+clears the latched shadow.
 
 A fenced peer can come back with a new epoch while the failure-detection loop
 evicts it. The eviction checks whether a lifecycle event of the peer was

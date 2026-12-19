@@ -127,9 +127,12 @@ Peer discovery
     name (see :hpx:func:`registry_name() <hpx::supervision::registry_name>`) of every remote locality, bounded by
     a single wait for ``timeout``. Localities that have not yet called
     :hpx:func:`init() <hpx::supervision::init>` are silently excluded rather than causing a hang or failure.
-    Localities whose local supervision state latched ``event::failed``,
-    i.e. that this locality knows to be lost, are skipped without being
-    looked up.
+    Localities whose local supervision state latched ``event::failed`` and
+    whose registry name is not registered, i.e. that this locality knows to
+    be lost, are skipped without being looked up. A locality whose state
+    latched ``event::failed`` while its name is registered (it was fenced
+    while still alive, or initialized again since) is looked up as any
+    other.
 
 .. cpp:function:: std::vector<hpx::supervision::discovered_peer> hpx::supervision::fan_out_join(hpx::supervision::registry const& local_registry, std::vector<hpx::supervision::discovered_peer> const& peers, hpx::chrono::steady_duration const& timeout = hpx::supervision::default_discovery_timeout)
 
@@ -276,9 +279,11 @@ Registry client
         that changes the state after that check, and is not being mirrored
         yet, ends as if it started right after the removal: it is not
         mirrored, and the peer has to be joined again, see the manual.
-        If the terminal state is ``event::failed`` (the peer was lost), the
-        call also unregisters the peer's registry name, fire-and-forget,
-        since the lost peer cannot do that itself anymore.
+        If the terminal state is ``event::failed`` and the peer doesn't
+        answer the unregistration of the observers either (the peer was
+        lost), the call also unregisters the peer's registry name,
+        fire-and-forget, since the lost peer cannot do that itself anymore.
+        A fenced peer that answers is alive and keeps its name.
 
     .. cpp:function:: hpx::future<bool> register_name()
     .. cpp:function:: bool register_name(hpx::launch::sync_policy, hpx::error_code& ec = hpx::throws)

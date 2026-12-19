@@ -13,9 +13,12 @@
 //     right away, and releasing the global reference it hands back (a credit
 //     decrement sent to the lost locality) leaves no HPX thread behind that
 //     waits for a reply;
+//   - a peer this locality fenced while it is still alive is evicted as
+//     well, but it keeps its registry name: it answers the eviction's
+//     requests, so it is not lost, and other localities may still find it;
 //   - discover_peers() skips the lost locality instead of waiting its whole
 //     timeout for a name that will never be registered again, and still
-//     finds the live peers.
+//     finds the live peers, including the one fenced here while alive.
 //
 // Two worker localities are launched with
 // process::launch_connecting_locality() (see
@@ -118,6 +121,14 @@ namespace {
         return !ec && state.last_event == hpx::supervision::event::failed;
     }
 
+    // Whether the registry of this locality still lists the given peer.
+    bool is_listed(hpx::id_type const& locality)
+    {
+        auto const peers = hpx::supervision::testing::local_snapshot_peers();
+        return std::ranges::any_of(peers,
+            [&](auto const& peer) { return peer.peer_locality == locality; });
+    }
+
     std::string registry_name_of(hpx::id_type const& locality)
     {
         return hpx::supervision::registry_name(
@@ -212,8 +223,35 @@ namespace {
         }));
         HPX_TEST(!resolve(test_name));
 
+        // Fence the live worker here, as failure detection does for a peer
+        // that stops answering for a while (the fence is local, the worker
+        // doesn't know about it). Failure detection evicts it, but the
+        // worker answers the requests that unregister the observers on its
+        // locality, so its registry name is left alone.
+        {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            auto const state = hpx::supervision::query_state(live, ec);
+            HPX_TEST(!ec);
+            hpx::supervision::publish_event(
+                live, hpx::supervision::event::failed, state.epoch, ec);
+            HPX_TEST(!ec);
+        }
+        HPX_TEST(is_fenced(live));
+        HPX_TEST(wait_until([&] { return !is_listed(live); }));
+
+        // The replies of the live worker arrive within milliseconds, the name
+        // would be removed right after them. Give that ample time, then check
+        // that the name still resolves to the worker's registry.
+        hpx::this_thread::sleep_for(std::chrono::seconds(2));
+        {
+            hpx::id_type const registry_id = resolve(registry_name_of(live));
+            HPX_TEST(registry_id);
+            HPX_TEST_EQ(hpx::naming::get_locality_from_id(registry_id), live);
+        }
+
         // Discovery skips the lost worker rather than waiting for its name
-        // until the timeout, and still finds the live one.
+        // until the timeout, and still finds the live one: it was fenced
+        // here, but its name is registered.
         auto const start = std::chrono::steady_clock::now();
         auto const discovered =
             hpx::supervision::discover_peers(discovery_timeout);

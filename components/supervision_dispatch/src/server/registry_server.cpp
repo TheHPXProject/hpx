@@ -6,9 +6,12 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/async_combinators.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/supervision.hpp>
@@ -19,6 +22,7 @@
 #include <hpx/supervision_dispatch/registry.hpp>
 #include <hpx/supervision_dispatch/server/registry.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -95,6 +99,17 @@ namespace {
     // See
     // hpx::supervision::testing::evict_peers_waiting_for_mirrors_for_testing().
     std::atomic<std::size_t> evict_peers_waiting_for_mirrors{0};
+
+    // Whether a peer answered a request to unregister an observer: it did if
+    // the request succeeded, and also if its supervision manager rejected the
+    // observer handle (it didn't know it anymore). Any other error means that
+    // the request, or its reply, didn't get through.
+    bool peer_answered(hpx::future<void>& reply)
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        reply.get(ec);
+        return !ec || hpx::get_error(ec) == hpx::error::bad_parameter;
+    }
 
     void unregister_observers(hpx::id_type const& peer_locality,
         hpx::id_type const& lifecycle_observer,
@@ -803,16 +818,84 @@ namespace hpx::supervision::server {
         // The peer never reported its terminal event, the fence exists only
         // locally, so keep it as a tombstone, same as for a terminal event the
         // peer did report (see register_observers()).
-        cleanup_peer(
-            peer_locality, lifecycle_observer, activity_observer, true);
-
-        // A peer that failed (was fenced) is lost, it can't remove its
-        // registry name anymore. A peer that completed did so in its own
-        // finalize() and may have registered the name again since.
+        //
+        // A peer that completed removed its registry name itself, in its own
+        // finalize(), and may have registered it again since. A peer that
+        // failed (was fenced) may be lost, see cleanup_failed_peer().
         if (state.last_event == hpx::supervision::event::failed)
         {
-            unregister_lost_peer_name(peer_locality);
+            cleanup_failed_peer(
+                peer_locality, lifecycle_observer, activity_observer);
         }
+        else
+        {
+            cleanup_peer(
+                peer_locality, lifecycle_observer, activity_observer, true);
+        }
+    }
+
+    void registry::cleanup_failed_peer(hpx::id_type const& peer_locality,
+        hpx::id_type const& lifecycle_observer,
+        hpx::id_type const& activity_observer)
+    {
+        // The fence is the judgment of this locality only: the peer stopped
+        // answering here, it may still be alive (it was slow, or only the
+        // connection to this locality broke). Its registry name, though, is
+        // seen by all localities. So it is removed only if the peer doesn't
+        // answer the requests that unregister this registry's observers on
+        // its locality either, which have to be sent anyway: a peer that
+        // answers them is alive, and other localities may still discover and
+        // join it.
+        //
+        // Nobody waits for the replies, the decision is taken once they
+        // arrived. A peer that crashed makes them fail right away. One that
+        // hangs with its connections still open may never answer, its name
+        // is left alone then: it isn't known to be lost, and other localities
+        // give up joining it after their discovery timeout.
+        std::vector<hpx::future<void>> replies;
+        replies.reserve(2);
+
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                if (lifecycle_observer)
+                {
+                    replies.push_back(hpx::supervision::unregister_observer(
+                        peer_locality, lifecycle_observer));
+                }
+                if (activity_observer)
+                {
+                    replies.push_back(
+                        hpx::supervision::unregister_activity_observer(
+                            peer_locality, activity_observer));
+                }
+            },
+            [&](std::exception_ptr const& e) {
+                // Only thrown for invalid arguments, i.e. before anything was
+                // sent: there is nothing to learn about the peer then.
+                LRT_(debug).format(
+                    "supervision registry: unregistering the observers on "
+                    "the fenced locality {} failed: {}",
+                    hpx::naming::get_locality_id_from_id(peer_locality),
+                    hpx::get_error_what(e));
+            });
+
+        if (replies.empty())
+        {
+            return;
+        }
+
+        // Runs inline on the thread that completes the last reply, it only
+        // sends the request that removes the name, without waiting for it.
+        // The returned future is dropped: this is fire-and-forget.
+        [[maybe_unused]] auto f =
+            hpx::when_all(HPX_MOVE(replies))
+                .then(hpx::launch::sync, [peer_locality](auto&& all) {
+                    auto results = all.get();
+                    if (std::ranges::none_of(results, &peer_answered))
+                    {
+                        unregister_lost_peer_name(peer_locality);
+                    }
+                });
     }
 
     void registry::unregister_lost_peer_name(hpx::id_type const& peer_locality)
@@ -843,16 +926,21 @@ namespace hpx::supervision::server {
         // keeps the name, but it only learns about the loss if it
         // supervises the peer itself. Doing it here instead covers every
         // locality that does supervise the peer.
-        try
-        {
-            // the returned future is dropped: this is fire-and-forget
-            [[maybe_unused]] auto f = hpx::agas::unregister_name(
-                hpx::supervision::registry_name(peer_locality_id));
-        }
-        catch (...)
-        {
-            // best effort only, see above
-        }
+        //
+        // Starting the request may throw (e.g. while the runtime is shutting
+        // down). That is best effort as well: it is logged, not propagated.
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                // the returned future is dropped: this is fire-and-forget
+                [[maybe_unused]] auto f = hpx::agas::unregister_name(
+                    hpx::supervision::registry_name(peer_locality_id));
+            },
+            [&](std::exception_ptr const& e) {
+                LRT_(debug).format(
+                    "supervision registry: unregistering the name of the "
+                    "lost locality {} failed: {}",
+                    peer_locality_id, hpx::get_error_what(e));
+            });
     }
 
     void registry::evict_peer(hpx::id_type const& peer_locality,

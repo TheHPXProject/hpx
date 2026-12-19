@@ -199,14 +199,18 @@ namespace hpx::supervision::server {
         /// No lock is held while the local supervision state is queried or
         /// while the observers are unregistered on the peer's locality.
         ///
-        /// If the latched terminal event is event::failed, i.e. the peer was
-        /// lost, the peer's registry name (see registry_name()) is
-        /// unregistered as well, fire-and-forget: the lost peer can't remove
-        /// it anymore, and later discover_peers() calls must not find its
-        /// dead registry. A peer that completed (event::completed) removed
-        /// its name itself in hpx::supervision::finalize() and may have
-        /// registered it again since, for a new init() cycle, so its name is
-        /// left alone.
+        /// If the latched terminal event is event::failed, i.e. the peer may
+        /// have been lost, the observers are unregistered without waiting for
+        /// the peer's replies. If the peer doesn't answer any of them (they
+        /// fail), its registry name (see registry_name()) is unregistered as
+        /// well, fire-and-forget: the lost peer can't remove it anymore, and
+        /// later discover_peers() calls must not find its dead registry. A
+        /// peer that answers is alive, although this locality fenced it, and
+        /// keeps its name, so that other localities can still discover it
+        /// (see cleanup_failed_peer()). A peer that completed
+        /// (event::completed) removed its name itself in
+        /// hpx::supervision::finalize() and may have registered it again
+        /// since, for a new init() cycle, so its name is left alone.
         ///
         /// \param peer_locality The peer locality to remove.
         /// \param generation The peer_snapshot::generation of the entry to
@@ -302,6 +306,19 @@ namespace hpx::supervision::server {
             bool preserve_terminal_state);
 
     private:
+        /// Unregisters the observers of a peer that evict_fenced() removed
+        /// because it was fenced (event::failed), without waiting for the
+        /// replies, keeping its local supervision state as a tombstone. Once
+        /// the replies arrived, unregisters the peer's registry name if the
+        /// peer didn't answer any of them (see unregister_lost_peer_name()).
+        ///
+        /// \param peer_locality The fenced peer locality.
+        /// \param lifecycle_observer The lifecycle observer id to unregister.
+        /// \param activity_observer The activity observer id to unregister.
+        static void cleanup_failed_peer(hpx::id_type const& peer_locality,
+            hpx::id_type const& lifecycle_observer,
+            hpx::id_type const& activity_observer);
+
         /// Unregisters the registry name (see registry_name()) of a peer
         /// that evict_fenced() found lost, fire-and-forget. Never removes the
         /// name of this registry's own locality.

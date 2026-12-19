@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/async_combinators.hpp>
+#include <hpx/modules/components_base.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/supervision.hpp>
@@ -30,16 +31,36 @@ namespace hpx::supervision {
         // Skip the localities this locality already knows to be lost: their
         // local supervision state latched event::failed, because failure
         // detection fenced them, or because they reported the failure
-        // themselves. A lost locality never registers its registry name
-        // again, so looking it up would only hold this whole pass for its
-        // full timeout. query_state() only reads the local state, it never
-        // talks to the locality in question.
+        // themselves, and their registry name is not registered. A lost
+        // locality never registers its name again, so looking it up would
+        // only hold this whole pass for its full timeout. query_state() only
+        // reads the local state, it never talks to the locality in question.
+        //
+        // The latched state alone doesn't tell, though: this locality may
+        // have fenced a peer that is still alive (it was only slow), or one
+        // that failed and was initialized again since. Such a peer has its
+        // name registered, and joining it is what clears the latched state
+        // here (see registry::join()), so it is kept. Whether the name is
+        // registered is asked once, without waiting for it to be registered,
+        // and only for the localities whose state latched event::failed.
         std::vector<hpx::id_type> remote_localities =
             hpx::find_remote_localities();
         std::erase_if(remote_localities, [](hpx::id_type const& locality) {
             hpx::error_code ec(hpx::throwmode::lightweight);
             auto const state = hpx::supervision::query_state(locality, ec);
-            return !ec && state.last_event == hpx::supervision::event::failed;
+            if (ec || state.last_event != hpx::supervision::event::failed)
+            {
+                return false;
+            }
+
+            // An unregistered name resolves to an invalid id. Skip the
+            // locality if resolving the name failed as well.
+            hpx::error_code resolve_ec(hpx::throwmode::lightweight);
+            hpx::id_type const registered = hpx::agas::resolve_name(
+                hpx::launch::sync,
+                registry_name(hpx::naming::get_locality_id_from_id(locality)),
+                resolve_ec);
+            return resolve_ec || !registered;
         });
 
         std::vector<registry> registry_clients;

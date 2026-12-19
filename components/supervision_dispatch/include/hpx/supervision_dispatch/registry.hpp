@@ -143,10 +143,12 @@ namespace hpx::supervision {
         /// observers on the peer's locality, which may no longer be
         /// reachable, so the caller does not wait for it.
         ///
-        /// The removal also unregisters the peer's registry name (see
-        /// registry_name()), which the lost peer can't do itself anymore, so
-        /// that discover_peers() calls made later, by any locality, don't
-        /// find the dead registry.
+        /// If the peer doesn't answer the unregistration of the observers
+        /// either, i.e. it was lost, the removal also unregisters the peer's
+        /// registry name (see registry_name()), which the lost peer can't do
+        /// itself anymore, so that discover_peers() calls made later, by any
+        /// locality, don't find the dead registry. A fenced peer that answers
+        /// is alive and keeps its name.
         ///
         /// \param peer_locality The peer locality to remove.
         /// \param generation The server::peer_snapshot::generation of the
