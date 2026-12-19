@@ -13,12 +13,12 @@
 //  - every initializer gets on_launch_error once, whichever way the launch
 //    fails, and none gets it if the launch succeeds.
 
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/process_local.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <cerrno>
 #include <chrono>
-#include <exception>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -154,9 +154,10 @@ namespace {
                     counting_initializer{{}, &setups, &errors},
                     process::throw_on_error());
             }
-            catch (std::exception const&)
+            catch (hpx::exception const& e)
             {
                 caught = true;
+                HPX_TEST(e.get_error() == hpx::error::kernel_error);
             }
             HPX_TEST(caught);
             HPX_TEST_EQ(setups, 1);
