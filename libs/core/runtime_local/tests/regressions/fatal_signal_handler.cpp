@@ -227,28 +227,21 @@ namespace {
             break;
 
         case fault_kind::sent_with_kill:
-            // Sent with kill: no fault happened, an address would be
-            // meaningless. POSIX requires si_code to be SI_USER for a signal
-            // sent with kill, and si_pid to name the sender, on every
-            // system. (If a system doesn't do so, this fails, and ctest
-            // shows the report of the child.)
-            HPX_TEST_MSG(!reports_address, name(kind));
-            HPX_TEST_MSG(output.find(sent_by) != std::string::npos, name(kind));
-            break;
-
         case fault_kind::signal_in_malloc:
 #if defined(__linux__)
-            // Sent with pthread_kill: no fault happened, an address would be
-            // meaningless. Linux names the sender of every signal sent with
-            // tkill or tgkill as well (SI_TKILL).
+            // Sent with kill or pthread_kill: no fault happened, an address
+            // would be meaningless. Linux names the sender of a signal sent
+            // with kill (SI_USER), and of one sent with tkill or tgkill as
+            // well (SI_TKILL).
             HPX_TEST_MSG(!reports_address, name(kind));
             HPX_TEST_MSG(output.find(sent_by) != std::string::npos, name(kind));
 #else
-            // Not every system tells a SIGSEGV that was sent from one that
-            // a fault raised: on macOS, a SIGSEGV sent with pthread_kill
-            // arrives with a fault code (not SI_USER) and a null si_addr, so
-            // the handler can only report it as a fault at address 0. If
-            // the handler names a sender, it has to be the right one.
+            // Not every system tells a SIGSEGV that was sent from one that a
+            // fault raised: on macOS, a SIGSEGV sent with kill (which POSIX
+            // says should arrive with SI_USER) or with pthread_kill arrives
+            // with a fault code and a null si_addr, so the handler can only
+            // report it as a fault at address 0. If the handler names a
+            // sender, it has to be the right one.
             HPX_TEST_MSG(
                 !reports_sender || output.find(sent_by) != std::string::npos,
                 name(kind));
