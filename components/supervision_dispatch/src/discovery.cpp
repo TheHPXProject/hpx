@@ -146,6 +146,39 @@ namespace hpx::supervision {
                 });
         }
 
+        // Returns a future that becomes ready with the result of the given
+        // lookup or name check if that completed by the deadline, and that
+        // fails if it completed only after it.
+        //
+        // Waiting for a future until the deadline doesn't tell whether it
+        // completed in time: wait_until() returns ready for a future that is
+        // ready already, however late it became so. When several futures
+        // share one deadline, all but the first may be looked at after it,
+        // and the caller itself may resume late. The continuation runs on
+        // the thread that completes the given future, when it does (or right
+        // away if it is ready already when attached, which is before the
+        // deadline), so it records when the result arrived, not when the
+        // caller looks at it: a result that arrived in time still counts if
+        // the caller resumes late.
+        template <typename Future>
+        hpx::future<hpx::id_type> completed_by(
+            Future&& f, std::chrono::steady_clock::time_point const deadline)
+        {
+            return f.then(hpx::launch::sync, [deadline](auto&& result) {
+                if (std::chrono::steady_clock::now() > deadline)
+                {
+                    // lightweight: no stack trace etc. for an outcome that
+                    // is expected and dropped by the caller
+                    std::rethrow_exception(
+                        HPX_GET_EXCEPTION(hpx::error::future_wait_timed_out,
+                            hpx::throwmode::lightweight,
+                            "hpx::supervision::completed_by",
+                            "the lookup completed after the deadline"));
+                }
+                return result.get();    // rethrows
+            });
+        }
+
         // Starts the lookups of the registries of all candidates at once,
         // and returns their clients, in the order of the candidates. A
         // candidate this locality knows to be lost (see latched_failed() and
@@ -182,14 +215,18 @@ namespace hpx::supervision {
             std::vector<hpx::id_type> const& candidates,
             std::chrono::steady_clock::time_point const deadline)
         {
-            // the pending name checks, an invalid future where none is needed
+            // the pending name checks, an invalid future where none is needed;
+            // a check that answers only after the deadline fails (see
+            // completed_by()), as the waits below look at all but the first
+            // of them after the deadline
             std::vector<hpx::future<hpx::id_type>> name_checks(
                 candidates.size());
             for (std::size_t i = 0; i != candidates.size(); ++i)
             {
                 if (latched_failed(candidates[i]))
                 {
-                    name_checks[i] = check_name(candidates[i]);
+                    name_checks[i] =
+                        completed_by(check_name(candidates[i]), deadline);
                 }
             }
 
@@ -247,8 +284,17 @@ namespace hpx::supervision {
         // localities known to be lost included (see start_lookups()). All
         // names are kept by locality 0 (see registry_name()), so a lookup
         // never waits for a reply from the locality it is about.
+        auto const deadline = timeout.from_now();
         std::vector<registry> registry_clients =
             start_lookups(select_candidates(policy));
+
+        // A lookup that completes only after the deadline fails, so that the
+        // readiness checks below, which run once the wait below returned,
+        // possibly late, don't collect it (see completed_by()).
+        for (registry& r : registry_clients)
+        {
+            r = registry(completed_by(r.share(), deadline));
+        }
 
         // Bound the whole pass with a single suspend/wake across every
         // candidate, rather than a per-candidate wait_for (which would cost up
@@ -266,7 +312,8 @@ namespace hpx::supervision {
             // timeout; a locality that never called register_name() (e.g.
             // because it has not run init_supervision() yet) is simply not
             // participating in supervision, not an error. Neither is one
-            // known to be lost (see start_lookups()).
+            // known to be lost (see start_lookups()). One that resolved only
+            // after the timeout failed above.
             if (r.is_ready() && !r.has_exception())
             {
                 // The candidate was only ever the starting point to probe; the
@@ -405,14 +452,24 @@ namespace hpx::supervision {
         {
             // Runs inline once the name resolved, join() only sends the
             // request, it doesn't wait for the reply.
-            joins.push_back(lookup.share().then(
-                hpx::launch::sync, [state](hpx::shared_future<hpx::id_type> f) {
+            joins.push_back(lookup.share().then(hpx::launch::sync,
+                [state, lookup_deadline](hpx::shared_future<hpx::id_type> f) {
                     // the locality of the registry that actually answered,
                     // rethrows if the lookup failed
                     hpx::id_type const peer_locality =
                         hpx::naming::get_locality_from_id(f.get());
 
+                    // The flag alone doesn't enforce the deadline of the
+                    // lookups: a name resolving after it, but before the
+                    // flag is set below, would still be joined. This runs
+                    // when the lookup completes (or right away, before the
+                    // deadline, if it completed already), so the clock tells
+                    // whether the name resolved in time.
+                    bool const in_time =
+                        std::chrono::steady_clock::now() <= lookup_deadline;
+
                     registry local;
+                    if (in_time)
                     {
                         std::scoped_lock<hpx::spinlock> l(state->mtx);
                         if (!state->given_up)
