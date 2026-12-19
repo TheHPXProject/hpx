@@ -690,22 +690,24 @@ namespace hpx::parallel::execution::detail {
             static_cast<std::byte*>(std::align(line, size, base, space));
         HPX_ASSERT(p != nullptr);
 
-        entries_ =
-            reinterpret_cast<entry*>(p + static_cast<std::size_t>(entries_at));
+        // the offsets are aligned for the type of the array
+        auto const array_at = [p](std::uint64_t const offset) -> void* {
+            return p + static_cast<std::size_t>(offset);
+        };
+
+        entries_ = static_cast<entry*>(array_at(entries_at));
         for (std::size_t i = 0; i != entries; ++i)
         {
             ::new (static_cast<void*>(entries_ + i)) entry();
         }
 
-        workers_data_ = reinterpret_cast<padded_worker_data*>(
-            p + static_cast<std::size_t>(workers_at));
+        workers_data_ = static_cast<padded_worker_data*>(array_at(workers_at));
         for (std::uint32_t w = 0; w != workers; ++w)
         {
             ::new (static_cast<void*>(workers_data_ + w)) padded_worker_data();
         }
 
-        counters_ = reinterpret_cast<node_counters*>(
-            p + static_cast<std::size_t>(counters_at));
+        counters_ = static_cast<node_counters*>(array_at(counters_at));
         for (std::uint32_t node = 0; node != nodes; ++node)
         {
             ::new (static_cast<void*>(counters_ + node))
@@ -715,10 +717,8 @@ namespace hpx::parallel::execution::detail {
         }
 
         // arrays of std::uint32_t need no construction
-        owners_ = reinterpret_cast<std::uint32_t*>(
-            p + static_cast<std::size_t>(owners_at));
-        entry_start_ = reinterpret_cast<std::uint32_t*>(
-            p + static_cast<std::size_t>(starts_at));
+        owners_ = static_cast<std::uint32_t*>(array_at(owners_at));
+        entry_start_ = static_cast<std::uint32_t*>(array_at(starts_at));
         entry_end_ = entry_start_ + workers;
 
         // the start of each block, which is also the end of its entries until
