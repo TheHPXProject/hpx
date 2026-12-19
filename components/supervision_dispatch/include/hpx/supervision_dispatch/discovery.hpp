@@ -256,13 +256,16 @@ namespace hpx::supervision {
     ///
     /// Each candidate is looked up and joined on its own: a join does not
     /// wait for the names of the other candidates to resolve, so one slow or
-    /// dead candidate delays neither the joins of the others nor their
-    /// supervision, which starts as soon as their join completed. Only this
-    /// call itself returns once all candidates are joined or \a timeout is
-    /// used up. A candidate whose name has not resolved within the first half
-    /// of \a timeout is given up (if its name resolves later, it is not
-    /// joined anymore), so that the candidates that did resolve still have
-    /// the second half for their joins.
+    /// dead candidate doesn't delay the joins of the others, whose lifecycle
+    /// events are mirrored as soon as their join completed. Only this call
+    /// itself returns once all candidates are joined or \a timeout is used
+    /// up, and so does whatever waits for it: init() starts the failure
+    /// detection and heartbeat loops only after its discovery pass returned.
+    /// A candidate whose name has not resolved within the first half of \a
+    /// timeout is given up (if its name resolves later, it is not joined
+    /// anymore), so that the candidates that did resolve still have the
+    /// second half for their joins. A candidate given up keeps no reference
+    /// to \a local_registry, even if its name never resolves.
     ///
     /// discover_and_join() introduces no state, polling thread, timer, or
     /// repeated broadcast of its own - each call is bounded to a single round

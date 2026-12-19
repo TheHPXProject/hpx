@@ -241,14 +241,19 @@ Peer discovery
     selects (all remote localities for the second overload): looks up the
     registry name of each of them and joins it to ``local_registry`` as soon
     as its own name resolved, without waiting for the names of the others,
-    so one slow or dead locality delays neither the joins nor the
-    supervision of the others. Then polls
+    so one slow or dead locality doesn't delay the joins of the others
+    (whose lifecycle events are mirrored from then on). It does delay this
+    call, and so the failure detection and heartbeat loops
+    :hpx:func:`init() <hpx::supervision::init>` starts after its discovery
+    pass returned. Then polls
     ``local_registry.snapshot_peers()`` shortly until every joined peer is
     visible there. ``timeout`` is a single budget for all of that; a
     locality whose name has not resolved within its first half is given up.
     Introduces no background thread, timer, or repeated broadcast. Joins
     that did not complete in time are retracted once they do, as
-    :hpx:func:`fan_out_join() <hpx::supervision::fan_out_join>` does.
+    :hpx:func:`fan_out_join() <hpx::supervision::fan_out_join>` does. A
+    lookup that is given up keeps no reference to ``local_registry``, even
+    if it never completes.
 
     Returns a :hpx:struct:`discovered_peer <hpx::supervision::discovered_peer>` for every peer that was joined, in
     ascending order of their locality ids, with ``join_epoch`` filled in.

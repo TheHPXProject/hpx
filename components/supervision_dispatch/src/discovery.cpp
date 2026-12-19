@@ -12,18 +12,19 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/supervision.hpp>
+#include <hpx/modules/synchronization.hpp>
 
 #include <hpx/supervision_dispatch/discovery.hpp>
 #include <hpx/supervision_dispatch/dispatch_api.hpp>
 #include <hpx/supervision_dispatch/registry.hpp>
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -372,9 +373,24 @@ namespace hpx::supervision {
         std::vector<hpx::id_type> const candidates = select_candidates(policy);
         std::vector<registry> lookups = start_lookups(candidates);
 
-        // Set once the lookups are given up, see below. Shared with the
-        // continuations, which may run after this call returned.
-        auto const given_up = std::make_shared<std::atomic<bool>>(false);
+        // Shared with the continuations below, which may run after this call
+        // returned, or never: a lookup whose name is never registered never
+        // completes, its continuation stays attached to it as long as AGAS
+        // waits for the name. So the continuations don't capture the local
+        // registry themselves, they take it from here. Once the lookups are
+        // given up (see below), the registry is released, so that a lookup
+        // that never completes doesn't keep the local registry alive past
+        // finalize() (and past later init() cycles).
+        struct lookup_state
+        {
+            // Guards both members, a continuation checks the flag and takes
+            // a copy of the registry as one step.
+            hpx::spinlock mtx;
+            registry local_registry;
+            bool given_up = false;
+        };
+        auto const state = std::make_shared<lookup_state>();
+        state->local_registry = local_registry;
 
         // Look up every candidate's registry and join it as soon as its own
         // name resolved, rather than waiting for all names first: a slow or
@@ -387,14 +403,23 @@ namespace hpx::supervision {
         {
             // Runs inline once the name resolved, join() only sends the
             // request, it doesn't wait for the reply.
-            joins.push_back(lookup.share().then(hpx::launch::sync,
-                [local_registry, given_up](hpx::shared_future<hpx::id_type> f) {
+            joins.push_back(lookup.share().then(
+                hpx::launch::sync, [state](hpx::shared_future<hpx::id_type> f) {
                     // the locality of the registry that actually answered,
                     // rethrows if the lookup failed
                     hpx::id_type const peer_locality =
                         hpx::naming::get_locality_from_id(f.get());
 
-                    if (given_up->load(std::memory_order_acquire))
+                    registry local;
+                    {
+                        std::scoped_lock<hpx::spinlock> l(state->mtx);
+                        if (!state->given_up)
+                        {
+                            local = state->local_registry;
+                        }
+                    }
+
+                    if (!local)
                     {
                         // too late, discover_and_join() doesn't report this
                         // peer anymore, so it doesn't join it either
@@ -404,7 +429,9 @@ namespace hpx::supervision {
                                 "hpx::supervision::discover_and_join",
                                 "the registry name resolved too late"));
                     }
-                    return local_registry.join(peer_locality);
+
+                    // join() only sends the request, no need to hold the lock
+                    return local.join(peer_locality);
                 }));
         }
 
@@ -416,10 +443,20 @@ namespace hpx::supervision {
             join.wait_until(lookup_deadline);
         }
 
-        // Give up the lookups that are still pending. A continuation that
-        // runs after this either sees the flag and doesn't join, or started
-        // its join before, which the second half waits for.
-        given_up->store(true, std::memory_order_release);
+        // Give up the lookups that are still pending, and release the
+        // continuations' reference to the local registry. A continuation that
+        // runs after this sees the flag and doesn't join, one that took the
+        // registry before started its join, which the second half waits for.
+        {
+            // Moved out, so that the reference is released (which may talk
+            // to AGAS) only after the lock is gone.
+            registry released;
+            {
+                std::scoped_lock<hpx::spinlock> l(state->mtx);
+                state->given_up = true;
+                released = HPX_MOVE(state->local_registry);
+            }
+        }
 
         // Second half: wait for the joins whose name did resolve.
         for (std::size_t i = 0; i != joins.size(); ++i)
@@ -442,6 +479,17 @@ namespace hpx::supervision {
                 joined.push_back(discovered_peer{.locality = result.target,
                     .registry_client = HPX_MOVE(lookups[i]),
                     .join_epoch = result.join_epoch});
+                continue;
+            }
+
+            // A lookup that is still pending now was given up before its
+            // continuation ran (a continuation runs only after its lookup
+            // became ready), so it never joins. Waiting for it to retract a
+            // join would only keep the local registry referenced for as long
+            // as the lookup is pending, maybe forever. Its join future is
+            // dropped instead.
+            if (!lookups[i].is_ready())
+            {
                 continue;
             }
 
