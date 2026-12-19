@@ -174,6 +174,18 @@ namespace hpx::components::server {
         int load_components();
 
         void call_startup_functions(bool pre_startup);
+
+        /// \brief Run the pre-shutdown (\a pre_shutdown is true) or the
+        ///        shutdown functions of this locality.
+        ///
+        /// Each list runs at most once per runtime, and the shutdown
+        /// functions only after the pre-shutdown functions have finished,
+        /// whichever of the entry points calls this first (hpx::finalize(),
+        /// hpx::disconnect(), or hpx::force_disconnect() removing this
+        /// locality). A caller that finds a list being run (or already run)
+        /// by another one waits for it to finish instead of running it
+        /// again, so that it never continues tearing down the runtime
+        /// underneath callbacks that still run.
         void call_shutdown_functions(bool pre_shutdown);
 
         /// \brief Force a garbage collection operation in the AGAS layer.
@@ -422,6 +434,25 @@ namespace hpx::components::server {
         std::list<startup_function_type> startup_functions_;
         std::list<shutdown_function_type> pre_shutdown_functions_;
         std::list<shutdown_function_type> shutdown_functions_;
+
+        // Progress of running the two shutdown function lists, see
+        // call_shutdown_functions(). Whoever moves it from the state before
+        // a phase to that phase's 'running' state owns the phase and runs its
+        // list, everybody else waits for the phase's 'done' state. A state
+        // machine instead of a lock held while running the lists: the
+        // callbacks may suspend, and the callers are HPX threads of
+        // independent shutdown paths.
+        enum class shutdown_sequence_state : std::uint8_t
+        {
+            none,
+            pre_shutdown_running,
+            pre_shutdown_done,
+            shutdown_running,
+            shutdown_done
+        };
+        std::atomic<shutdown_sequence_state> shutdown_sequence_;
+
+        void run_shutdown_phase(bool pre_shutdown);
     };
 
     ///////////////////////////////////////////////////////////////////////////

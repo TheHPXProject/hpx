@@ -4,12 +4,13 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// Helper for the force_disconnect test. This executable is launched multiple
+// Helper for the force_disconnect tests. This executable is launched multiple
 // times by force_disconnect.cpp (see process::launch_connecting_locality()
 // there), each time connecting to the running test as an additional locality.
 // Each instance simply keeps the runtime alive and is force-disconnected by
 // the console locality or by another worker (via hpx::force_disconnect); it
-// never waits on a latch or initiates its own disconnection.
+// never waits on a latch. Only force_disconnect_self_disconnecting.cpp lets
+// it initiate its own disconnection as well (see disconnect_slowly()).
 
 #include <hpx/config.hpp>
 
@@ -20,9 +21,11 @@
 #include <hpx/modules/collectives.hpp>
 #include <hpx/modules/runtime_local.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <iostream>
 
 // A trivial action used to probe whether a given locality is still reachable,
 // i.e. still registered with AGAS and present in the connection caches.
@@ -91,6 +94,60 @@ int ping_from_here(hpx::id_type const& target, int const timeout_ms)
 }
 HPX_PLAIN_ACTION(ping_from_here, ping_from_here_action)
 
+// Counts how often this locality's pre-shutdown and shutdown functions ran,
+// see disconnect_slowly(). Checked by main() once hpx::init() returned, i.e.
+// after the runtime and all its threads ended: that orders all updates before
+// the checks, so relaxed operations are enough throughout.
+std::atomic<bool> shutdown_functions_registered{false};
+std::atomic<int> pre_shutdown_calls{0};
+std::atomic<int> pre_shutdown_finished{0};
+std::atomic<int> shutdown_calls{0};
+
+// Whether the shutdown function found the pre-shutdown function finished
+// (they must not overlap, and the shutdown function runs last).
+std::atomic<bool> shutdown_after_pre_shutdown{true};
+
+// Registers a pre-shutdown function that takes pre_shutdown_ms to finish and
+// a shutdown function, then makes this locality disconnect itself, with
+// hpx::disconnect() waiting local_wait_ms between checking that the runtime
+// still runs and running the shutdown functions. The console removes the
+// locality with hpx::force_disconnect() in the meantime, so the shutdown
+// functions are run by two paths at once, see
+// force_disconnect_self_disconnecting.cpp. Each of them has to run exactly
+// once.
+void disconnect_slowly(int const local_wait_ms, int const pre_shutdown_ms)
+{
+    shutdown_functions_registered.store(true, std::memory_order_relaxed);
+
+    hpx::register_pre_shutdown_function([pre_shutdown_ms] {
+        pre_shutdown_calls.fetch_add(1, std::memory_order_relaxed);
+
+        // Suspends, the other path reaches the locality meanwhile.
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(pre_shutdown_ms));
+
+        pre_shutdown_finished.fetch_add(1, std::memory_order_relaxed);
+    });
+
+    hpx::register_shutdown_function([] {
+        shutdown_calls.fetch_add(1, std::memory_order_relaxed);
+        if (pre_shutdown_finished.load(std::memory_order_relaxed) !=
+            pre_shutdown_calls.load(std::memory_order_relaxed))
+        {
+            shutdown_after_pre_shutdown.store(false, std::memory_order_relaxed);
+        }
+    });
+
+    // Disconnect on another thread, so this action returns to the console
+    // right away. hpx::disconnect() busy-waits for local_wait_ms (in
+    // microseconds) on its thread, the locality needs a second worker thread
+    // to handle the console's removal meanwhile.
+    hpx::post([local_wait_ms] {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        hpx::disconnect(-1.0, local_wait_ms * 1000.0, ec);
+    });
+}
+HPX_PLAIN_ACTION(disconnect_slowly, disconnect_slowly_action)
+
 int hpx_main()
 {
     // This locality doesn't call hpx::disconnect itself, but will be either
@@ -106,7 +163,27 @@ int main(int argc, char* argv[])
     hpx::init_params init_args;
     init_args.mode = hpx::runtime_mode::connect;
 
-    return hpx::init(argc, argv, init_args);
+    int const result = hpx::init(argc, argv, init_args);
+
+    // Each shutdown function list has to have run exactly once, the shutdown
+    // functions after the pre-shutdown functions (see disconnect_slowly()).
+    // The exit code reports a violation to the console.
+    if (shutdown_functions_registered.load(std::memory_order_relaxed))
+    {
+        int const pre = pre_shutdown_calls.load(std::memory_order_relaxed);
+        int const post = shutdown_calls.load(std::memory_order_relaxed);
+        bool const ordered =
+            shutdown_after_pre_shutdown.load(std::memory_order_relaxed);
+        if (pre != 1 || post != 1 || !ordered)
+        {
+            std::cerr << "force_disconnect_worker: pre-shutdown functions ran "
+                      << pre << " times, shutdown functions " << post
+                      << " times" << (ordered ? "" : ", not in order") << "\n";
+            return 3;
+        }
+    }
+
+    return result;
 }
 
 #endif

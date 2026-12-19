@@ -139,6 +139,7 @@ namespace hpx::components::server {
       , dijkstra_color_(false)
 #endif
       , modules_(cfg.modules())
+      , shutdown_sequence_(shutdown_sequence_state::none)
     {
     }
 
@@ -158,13 +159,28 @@ namespace hpx::components::server {
         // later runtime in the same process can initialize it again) would
         // be skipped otherwise. A locality that is shutting down already
         // has run them (or runs them), see call_shutdown_functions(), which
-        // advances the runtime's state.
+        // advances the runtime's state. The state check alone can't keep
+        // them from running twice: the locality may start hpx::disconnect()
+        // right now, which passes its own check of the state as well.
+        // call_shutdown_functions() lets only one of the two run each list
+        // and makes the other wait for it to finish. For the same reason
+        // this calls it as well if another path has started running the
+        // lists already (the state is past 'running' then): it waits for
+        // them to finish, so that this doesn't stop the locality underneath
+        // callbacks still running. A runtime that is past 'running' without
+        // running the lists (e.g. hpx::stop()) doesn't run them here either.
+        // The state is read first: call_shutdown_functions() advances it only
+        // after claiming the lists, and reading the state (sequentially
+        // consistent) synchronizes with that store, so the claim is visible
+        // to the load of shutdown_sequence_ that follows.
         //
         // Supervision is told first, as when the termination detection of
         // hpx::finalize() reaches this locality: a shutdown function may wait
         // for its services to end, which they do only once told.
         if (force_disconnect &&
-            get_runtime().get_state() < hpx::state::pre_shutdown)
+            (get_runtime().get_state() < hpx::state::pre_shutdown ||
+                shutdown_sequence_.load(std::memory_order_acquire) !=
+                    shutdown_sequence_state::none))
         {
             notify_supervision_of_shutdown();
             call_shutdown_functions(true);
@@ -855,6 +871,12 @@ namespace hpx::components::server {
         stop_done_ = false;
         terminated_ = false;
         shutdown_all_invoked_.store(false);
+
+        // A runtime that runs again runs its shutdown functions again.
+        // Relaxed is enough: nothing runs them before the runtime has been
+        // started, which happens after this.
+        shutdown_sequence_.store(
+            shutdown_sequence_state::none, std::memory_order_relaxed);
     }
 
     void runtime_support::wait()
@@ -1237,6 +1259,65 @@ namespace hpx::components::server {
 
     void runtime_support::call_shutdown_functions(bool const pre_shutdown)
     {
+        // The pre-shutdown functions finish before the shutdown functions
+        // start, whoever runs them. Every caller runs the pre-shutdown phase
+        // first already, for them this finds it done (or waits for it).
+        run_shutdown_phase(true);
+        if (!pre_shutdown)
+        {
+            run_shutdown_phase(false);
+        }
+    }
+
+    void runtime_support::run_shutdown_phase(bool const pre_shutdown)
+    {
+        // Several shutdown paths can reach a locality at the same time:
+        // hpx::finalize() (shutdown_all() calls call_shutdown_functions on
+        // every locality, once per phase), hpx::disconnect() of this
+        // locality, and hpx::force_disconnect() of another one removing this
+        // locality (see shutdown()). Each of them checks the runtime's state
+        // first, but the checks can't exclude each other. Claim the phase
+        // instead: only the caller that moves shutdown_sequence_ from the
+        // state before the phase to the phase's 'running' state runs the
+        // list, exactly once.
+        auto const running = pre_shutdown ?
+            shutdown_sequence_state::pre_shutdown_running :
+            shutdown_sequence_state::shutdown_running;
+        auto const done = pre_shutdown ?
+            shutdown_sequence_state::pre_shutdown_done :
+            shutdown_sequence_state::shutdown_done;
+        auto expected = pre_shutdown ?
+            shutdown_sequence_state::none :
+            shutdown_sequence_state::pre_shutdown_done;
+
+        // Acquire on success: the owner of the previous phase released its
+        // effects with its 'done' store, this phase's callbacks have to see
+        // them. Acquire on failure as well, it may already read 'done' and
+        // skip the wait below.
+        if (!shutdown_sequence_.compare_exchange_strong(expected, running,
+                std::memory_order_acquire, std::memory_order_acquire))
+        {
+            // Another caller runs (or has run) this phase. Wait for it
+            // instead of returning right away: the callers continue tearing
+            // down the runtime (hpx::disconnect() and hpx::force_disconnect()
+            // stop it next), which must not happen while the callbacks still
+            // run. Yield (and suspend) while waiting, the owner may need this
+            // worker thread. No lock is held here. Acquire pairs with the
+            // owner's release store, so the waiter sees all the callbacks
+            // did. Callers always run the pre-shutdown phase first, so
+            // 'expected' is past 'none' only if the phase has been claimed.
+            if (expected < done)
+            {
+                hpx::util::yield_while(
+                    [&] {
+                        return shutdown_sequence_.load(
+                                   std::memory_order_acquire) < done;
+                    },
+                    "runtime_support::call_shutdown_functions");
+            }
+            return;
+        }
+
         runtime& rt = get_runtime();
         if (pre_shutdown)
         {
@@ -1268,6 +1349,10 @@ namespace hpx::components::server {
                 }
             }
         }
+
+        // Release: whoever waits for this phase (or claims the next one)
+        // sees everything the callbacks did.
+        shutdown_sequence_.store(done, std::memory_order_release);
     }
 
     void runtime_support::remove_locality_from_connection_cache(
