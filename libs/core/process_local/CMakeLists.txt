@@ -18,6 +18,7 @@ set(process_local_headers
     hpx/process_local/mitigate.hpp
     hpx/process_local/pipe.hpp
     hpx/process_local/process_group.hpp
+    hpx/process_local/process_handle.hpp
     hpx/process_local/read_pipe.hpp
     hpx/process_local/remote_launcher.hpp
     hpx/process_local/search_path.hpp
@@ -30,7 +31,6 @@ set(process_local_headers
 if(WIN32)
   set(process_local_headers
       ${process_local_headers}
-      hpx/process_local/windows/child.hpp
       hpx/process_local/windows/create_pipe.hpp
       hpx/process_local/windows/execute.hpp
       hpx/process_local/windows/executor.hpp
@@ -58,6 +58,7 @@ if(WIN32)
       hpx/process_local/windows/initializers/throw_on_error.hpp
       hpx/process_local/windows/pipe.hpp
       hpx/process_local/windows/process_group.hpp
+      hpx/process_local/windows/process_handle.hpp
       hpx/process_local/windows/search_path.hpp
       hpx/process_local/windows/shell_path.hpp
       hpx/process_local/windows/terminate.hpp
@@ -71,7 +72,6 @@ if(WIN32)
 else()
   set(process_local_headers
       ${process_local_headers}
-      hpx/process_local/posix/child.hpp
       hpx/process_local/posix/create_pipe.hpp
       hpx/process_local/posix/execute.hpp
       hpx/process_local/posix/executor.hpp
@@ -105,6 +105,7 @@ else()
       hpx/process_local/posix/initializers/throw_on_error.hpp
       hpx/process_local/posix/pipe.hpp
       hpx/process_local/posix/process_group.hpp
+      hpx/process_local/posix/process_handle.hpp
       hpx/process_local/posix/search_path.hpp
       hpx/process_local/posix/shell_path.hpp
       hpx/process_local/posix/terminate.hpp
@@ -127,7 +128,6 @@ add_hpx_module(
   GLOBAL_HEADER_MODULE_GEN ON
   EXCLUDE_FROM_GLOBAL_HEADER
     "hpx/process_local/detail/remote_command.hpp"
-    "hpx/process_local/windows/child.hpp"
     "hpx/process_local/windows/create_pipe.hpp"
     "hpx/process_local/windows/execute.hpp"
     "hpx/process_local/windows/executor.hpp"
@@ -155,11 +155,11 @@ add_hpx_module(
     "hpx/process_local/windows/initializers/throw_on_error.hpp"
     "hpx/process_local/windows/pipe.hpp"
     "hpx/process_local/windows/process_group.hpp"
+    "hpx/process_local/windows/process_handle.hpp"
     "hpx/process_local/windows/search_path.hpp"
     "hpx/process_local/windows/shell_path.hpp"
     "hpx/process_local/windows/terminate.hpp"
     "hpx/process_local/windows/wait_for_exit.hpp"
-    "hpx/process_local/posix/child.hpp"
     "hpx/process_local/posix/create_pipe.hpp"
     "hpx/process_local/posix/execute.hpp"
     "hpx/process_local/posix/executor.hpp"
@@ -193,6 +193,7 @@ add_hpx_module(
     "hpx/process_local/posix/initializers/throw_on_error.hpp"
     "hpx/process_local/posix/pipe.hpp"
     "hpx/process_local/posix/process_group.hpp"
+    "hpx/process_local/posix/process_handle.hpp"
     "hpx/process_local/posix/search_path.hpp"
     "hpx/process_local/posix/shell_path.hpp"
     "hpx/process_local/posix/terminate.hpp"

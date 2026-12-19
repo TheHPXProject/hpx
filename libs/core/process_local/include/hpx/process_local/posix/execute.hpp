@@ -3,7 +3,7 @@
 // Copyright (c) 2009 Boris Schaeling
 // Copyright (c) 2010 Felipe Tanus, Boris Schaeling
 // Copyright (c) 2011, 2012 Jeff Flinn, Boris Schaeling
-// Copyright (c) 2016 Hartmut Kaiser
+// Copyright (c) 2016-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -14,8 +14,8 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/process_local/posix/child.hpp>
 #include <hpx/process_local/posix/executor.hpp>
+#include <hpx/process_local/posix/process_handle.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
@@ -24,7 +24,7 @@
 namespace hpx::process::posix {
 
     HPX_CXX_CORE_EXPORT template <typename... Ts>
-    child execute(Ts&&... ts)
+    process_handle execute(Ts&&... ts)
     {
         return executor()(HPX_FORWARD(Ts, ts)...);
     }

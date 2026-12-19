@@ -1,4 +1,4 @@
-// Copyright (c) 2016 Hartmut Kaiser
+// Copyright (c) 2016-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -37,7 +37,7 @@ namespace hpx::components::process::server {
         // over the forwarding they started, which wait_for_exit waits for.
         template <typename... Ts>
         explicit child(Ts&&... ts)
-          : child_(hpx::process::execute(ts...))
+          : process_(hpx::process::execute(ts...))
         {
             std::vector<hpx::future<void>> forwardings;
             (collect_forwarding(forwardings, ts), ...);
@@ -80,7 +80,10 @@ namespace hpx::components::process::server {
         static hpx::shared_future<void> all_forwarded(
             std::vector<hpx::future<void>>&& forwardings);
 
-        hpx::process::child child_;
+        // The operating system process this component controls, as started
+        // by hpx::process::execute (on POSIX systems its pid). It isn't a
+        // client of this component (hpx::components::process::child is).
+        hpx::process::process_handle process_;
         // shared by all waiters: the child's exit is collected once (by the
         // first wait_for_exit, or by try_get_exit_code), and every
         // wait_for_exit returns only after the child's output has been

@@ -21,24 +21,27 @@
 
 namespace hpx::process::windows {
 
-    HPX_CXX_CORE_EXPORT class child
+    // The handle of a process started by execute: its PROCESS_INFORMATION,
+    // whose handles it closes. (It was called child before, see
+    // hpx/process_local/child.hpp.)
+    HPX_CXX_CORE_EXPORT class process_handle
     {
     public:
         PROCESS_INFORMATION proc_info;
 
-        child() noexcept
+        process_handle() noexcept
         {
             std::memset(&proc_info, '\0', sizeof(PROCESS_INFORMATION));
             proc_info.hProcess = INVALID_HANDLE_VALUE;
             proc_info.hThread = INVALID_HANDLE_VALUE;
         }
 
-        explicit child(const PROCESS_INFORMATION& pi) noexcept
+        explicit process_handle(const PROCESS_INFORMATION& pi) noexcept
           : proc_info(pi)
         {
         }
 
-        ~child()
+        ~process_handle()
         {
             if (proc_info.hProcess != INVALID_HANDLE_VALUE)
                 ::CloseHandle(proc_info.hProcess);
@@ -46,14 +49,14 @@ namespace hpx::process::windows {
                 ::CloseHandle(proc_info.hThread);
         }
 
-        child(child&& c) noexcept
+        process_handle(process_handle&& c) noexcept
           : proc_info(c.proc_info)
         {
             c.proc_info.hProcess = INVALID_HANDLE_VALUE;
             c.proc_info.hThread = INVALID_HANDLE_VALUE;
         }
 
-        child& operator=(child&& c) noexcept
+        process_handle& operator=(process_handle&& c) noexcept
         {
             if (this != &c)
             {
@@ -69,7 +72,9 @@ namespace hpx::process::windows {
             return *this;
         }
 
-        constexpr HANDLE process_handle() const noexcept
+        // the handle of the process (a member can't have the name of its
+        // class, this was process_handle() before the class was renamed)
+        constexpr HANDLE native_handle() const noexcept
         {
             return proc_info.hProcess;
         }

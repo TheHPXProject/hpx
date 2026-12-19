@@ -66,7 +66,7 @@ namespace hpx::components::process::server {
         // signal
         std::lock_guard<hpx::spinlock> l(reap_mtx_);
         if (!exited_)
-            hpx::process::terminate(child_);
+            hpx::process::terminate(process_);
     }
 
     int child::collect_exit()
@@ -79,13 +79,13 @@ namespace hpx::components::process::server {
         int ret;
         do
         {
-            ret = ::waitid(
-                P_PID, static_cast<id_t>(child_.pid), &info, WEXITED | WNOWAIT);
+            ret = ::waitid(P_PID, static_cast<id_t>(process_.pid), &info,
+                WEXITED | WNOWAIT);
         } while (ret == -1 && errno == EINTR);
         if (ret != -1)
         {
             std::lock_guard<hpx::spinlock> l(reap_mtx_);
-            int const code = hpx::process::wait_for_exit(child_);
+            int const code = hpx::process::wait_for_exit(process_);
             exited_ = true;
             return code;
         }
@@ -97,7 +97,7 @@ namespace hpx::components::process::server {
             {
                 std::lock_guard<hpx::spinlock> l(reap_mtx_);
                 int status = 0;
-                pid_t const pid = ::waitpid(child_.pid, &status, WNOHANG);
+                pid_t const pid = ::waitpid(process_.pid, &status, WNOHANG);
                 if (pid == -1 && errno != EINTR)
                 {
                     // it can't be collected here: its pid isn't signaled
@@ -110,12 +110,12 @@ namespace hpx::components::process::server {
                 }
                 // as hpx::process::wait_for_exit: a child ended by a signal
                 // exits with 128 + the signal's number
-                if (pid == child_.pid && WIFEXITED(status))
+                if (pid == process_.pid && WIFEXITED(status))
                 {
                     exited_ = true;
                     return WEXITSTATUS(status);
                 }
-                if (pid == child_.pid && WIFSIGNALED(status))
+                if (pid == process_.pid && WIFSIGNALED(status))
                 {
                     exited_ = true;
                     return 128 + WTERMSIG(status);
@@ -126,7 +126,7 @@ namespace hpx::components::process::server {
 #else
         // on Windows the child's handle keeps its id from being reused
         // until the handle is closed, so no lock is needed
-        int const code = hpx::process::wait_for_exit(child_);
+        int const code = hpx::process::wait_for_exit(process_);
         exited_ = true;
         return code;
 #endif
@@ -174,7 +174,7 @@ namespace hpx::components::process::server {
         std::lock_guard<hpx::spinlock> rl(reap_mtx_);
         hpx::error_code ec(hpx::throwmode::lightweight);
         std::optional<int> const code = hpx::process::wait_for_exit_for(
-            child_, std::chrono::milliseconds(0), ec);
+            process_, std::chrono::milliseconds(0), ec);
         if (ec)
             return unknown;    // wait_for_exit reports the error
 

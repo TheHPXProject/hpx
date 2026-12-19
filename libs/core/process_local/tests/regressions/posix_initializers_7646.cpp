@@ -54,7 +54,7 @@ namespace {
         pid_t child_pid = -1;
     };
 
-    void reap_child(process::child const& child, int expected_status)
+    void reap_child(process::process_handle const& child, int expected_status)
     {
         int status = 0;
         pid_t pid;

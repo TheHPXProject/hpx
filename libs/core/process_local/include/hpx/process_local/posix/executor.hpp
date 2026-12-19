@@ -3,7 +3,7 @@
 // Copyright (c) 2009 Boris Schaeling
 // Copyright (c) 2010 Felipe Tanus, Boris Schaeling
 // Copyright (c) 2011, 2012 Jeff Flinn, Boris Schaeling
-// Copyright (c) 2016-2022 Hartmut Kaiser
+// Copyright (c) 2016-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -14,7 +14,7 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
-#include <hpx/process_local/child.hpp>
+#include <hpx/process_local/process_handle.hpp>
 
 #include <cerrno>
 #include <cstdlib>
@@ -156,7 +156,7 @@ namespace hpx::process::posix {
         };
 
         template <typename... Ts>
-        child operator()(Ts&&... ts)
+        process_handle operator()(Ts&&... ts)
         {
             (call_on_fork_setup(*this)(ts), ...);
 
@@ -192,7 +192,7 @@ namespace hpx::process::posix {
             child_pid = pid;
             (call_on_fork_success(*this)(ts), ...);
 
-            return child(pid);
+            return process_handle(pid);
         }
 
     private:

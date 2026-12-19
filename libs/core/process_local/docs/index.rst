@@ -15,8 +15,10 @@ This module starts and controls child processes on the local machine, on
 Windows and on POSIX systems alike. It needs neither the |hpx| runtime nor the
 distributed runtime.
 
-``hpx::process::execute`` starts a program and returns a ``hpx::process::child``.
-What it starts and how is given by initializers, for instance
+``hpx::process::execute`` starts a program and returns its
+``hpx::process::process_handle`` (the process id on POSIX systems). This type
+was called ``hpx::process::child`` before, which is still available as a
+deprecated alias. What it starts and how is given by initializers, for instance
 ``hpx::process::run_exe`` (the program), ``hpx::process::set_args`` (its
 command line), ``hpx::process::set_env`` (its environment),
 ``hpx::process::start_in_dir`` (its working directory) and
@@ -51,7 +53,7 @@ on that host:
 
     using namespace hpx::process;
 
-    child c = execute(on_host("node07", ssh("-p 2222")),
+    process_handle c = execute(on_host("node07", ssh("-p 2222")),
         run_exe("/opt/app/bin/solver"),
         set_args(std::vector<std::string>{"solver", "--steps=10"}),
         set_env(std::vector<std::string>{"APP_LOG=1"}),

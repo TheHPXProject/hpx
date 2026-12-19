@@ -173,6 +173,12 @@ Process launch
   back to this application via TCP.
 - The new function ``hpx::string_util::shell_quote`` quotes a string for a POSIX
   shell.
+- The handle of a process started by ``hpx::process::execute`` is now called
+  ``hpx::process::process_handle`` (declared in
+  ``hpx/process_local/process_handle.hpp``), to tell it apart from the client
+  of the process component, ``hpx::components::process::child``. The old name
+  ``hpx::process::child`` is a deprecated alias. On Windows its member function
+  that returns the handle of the process is now called ``native_handle()``.
 
 Supervision Module
 ==================

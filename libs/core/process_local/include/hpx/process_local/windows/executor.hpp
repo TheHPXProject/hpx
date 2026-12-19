@@ -14,7 +14,7 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_WINDOWS)
-#include <hpx/process_local/windows/child.hpp>
+#include <hpx/process_local/windows/process_handle.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
@@ -146,7 +146,7 @@ namespace hpx::process::windows {
         };
 
         template <typename... Ts>
-        child operator()(Ts&&... ts)
+        process_handle operator()(Ts&&... ts)
         {
             (call_on_CreateProcess_setup(*this)(ts), ...);
             (call_on_CreateProcess_prepare(*this)(ts), ...);
@@ -167,7 +167,7 @@ namespace hpx::process::windows {
                 (call_on_CreateProcess_success(*this)(ts), ...);
             }
 
-            return child(proc_info);
+            return process_handle(proc_info);
         }
 
     private:
