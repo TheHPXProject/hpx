@@ -468,7 +468,29 @@ namespace hpx::components::process {
                         // host may have left the locality running, the name
                         // and the promise are kept then (see
                         // startup_name::keep).
+                        //
+                        // The id may arrive just between the check above and
+                        // the reset: the continuation in startup_name then
+                        // claims the release before the destructor can, and
+                        // the destructor leaves the name alone. The
+                        // continuation's future (which outlives startup_name)
+                        // tells when it has unregistered the name.
+                        hpx::shared_future<hpx::id_type> const released =
+                            startup->locality();
                         startup.reset();
+
+                        // Once the promise is complete (the id arrived, or
+                        // the destructor completed it with an error), the
+                        // continuation runs, and the launch fails only after
+                        // it has finished, so that a retry under the same
+                        // spawn_id finds the name free. A promise that isn't
+                        // complete was kept (startup_name::keep), nobody
+                        // unregisters the name then, and nothing is waited
+                        // for. (This thread isn't the caller's, see above.)
+                        if (reported.is_ready())
+                        {
+                            released.wait();
+                        }
 
                         HPX_THROW_EXCEPTION(hpx::error::network_error,
                             "hpx::components::process::"
