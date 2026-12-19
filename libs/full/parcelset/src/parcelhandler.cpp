@@ -282,6 +282,11 @@ namespace hpx::parcelset {
       , is_networking_enabled_(false)
 #endif
     {
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // A runtime started again after an earlier one in this process left
+        // the other localities (hpx::disconnect) waits for its replies again.
+        detail::resume_outstanding_calls();
+#endif
         LPROGRESS_;
     }
 
