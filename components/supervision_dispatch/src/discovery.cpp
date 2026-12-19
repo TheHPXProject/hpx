@@ -546,10 +546,11 @@ namespace hpx::supervision {
         {
             hpx::shared_future<joined_peer> const& f = joins[i];
 
-            // (the continuation is ready as soon as the join is, it ran on
-            // the thread that completed it)
-            if (f.is_ready() && !f.has_exception() &&
-                joined_in_time[i].is_ready() && joined_in_time[i].get())
+            // A future is marked ready before its continuations run, so the
+            // one that records whether the join completed in time may still
+            // be about to run (on the thread that completed the join) when
+            // the join is seen ready here: wait for it, it doesn't block.
+            if (f.is_ready() && !f.has_exception() && joined_in_time[i].get())
             {
                 joined_peer const& result = f.get();
                 joined.push_back(discovered_peer{.locality = result.target,
