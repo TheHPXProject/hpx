@@ -438,15 +438,22 @@ namespace hpx {
     /// the remaining localities to be sent, so a locality that can't be
     /// reached (it hangs, died without having been disconnected, or the
     /// network to it is partitioned) does not block the caller indefinitely.
-    /// A remaining locality whose request wasn't sent in time gets it once it
-    /// can be reached again, and drops its cached connections to the removed
-    /// locality on its own once they fail.
+    /// Delivering the request to a remaining locality that wasn't reached in
+    /// time is continued in the background, on a best effort basis only: if
+    /// connecting to that locality fails in the meantime, the request is
+    /// dropped, and it is not sent again once the locality can be reached
+    /// again. A remaining locality drops its cached connections to the removed
+    /// locality on its own once they fail, whether or not it got the request.
+    /// The time limits rely on a worker thread of the caller's thread pool to
+    /// be free: the TCP parcelport connects synchronously, so with a single
+    /// worker thread (--hpx:threads=1), a connect to a host that doesn't
+    /// answer delays the caller until the operating system gives up on it.
     ///
     /// Calls of actions on the removed locality whose results have not arrived
     /// yet (on any of the remaining localities) fail with
     /// \a hpx::error::locality_was_disconnected, possibly shortly after this
     /// function returned. On a remaining locality that couldn't be reached in
-    /// time, this happens once it has got the request; if that never happens,
+    /// time, this happens only if it gets the request later; if it never does,
     /// its calls may wait forever. Results that arrive later are dropped. This
     /// doesn't cover \a hpx::async_continue, nor calls to an object that
     /// supports migration if the caller didn't know the object's current

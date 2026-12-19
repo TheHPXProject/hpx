@@ -1070,6 +1070,15 @@ namespace hpx::components::server {
         // notification, and lets the notifications to several localities
         // proceed independently. The thread owns everything it uses, so a
         // caller that stops waiting leaves nothing behind it could refer to.
+        //
+        // This bounds the wait of the caller only if another worker thread
+        // is free to resume it once its time is up: a synchronous connect
+        // keeps the worker thread it runs on, so with a single one
+        // (--hpx:threads=1), or with as many blocked connects as there are
+        // worker threads, the caller waits until the connects give up. Only
+        // a connect in the TCP parcelport that doesn't keep its worker thread
+        // (asynchronous, or one that suspends between its tries) fixes that,
+        // for every parcel sent, not just for these notifications.
         template <typename F>
         hpx::future<void> post_notification(F&& post)
         {
