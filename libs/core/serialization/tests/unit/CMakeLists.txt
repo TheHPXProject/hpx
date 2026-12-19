@@ -23,6 +23,7 @@ set(tests
     serialization_set
     serialization_multiset
     serialization_post_receive_steps
+    serialization_serialize_buffer
     serialization_simple
     serialization_size_limits
     serialization_smart_ptr
