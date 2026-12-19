@@ -8,13 +8,16 @@
 
 #include <hpx/config.hpp>
 
-#include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <vector>
+#endif
 
 namespace hpx::components::server::detail {
 
