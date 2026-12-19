@@ -239,6 +239,30 @@ namespace hpx::supervision::server {
         /// not call it.
         void cancel_all_waiters();
 
+        /// \brief Records that this locality has started to shut down.
+        ///
+        /// Called by the runtime as soon as this locality learns that the
+        /// application is shutting down: on the root locality when
+        /// hpx::finalize() starts shutting down all localities, on every
+        /// other locality when the first termination detection token
+        /// arrives, and on any locality when it stops (e.g. when it
+        /// disconnects). This is before any pre-shutdown function runs, see
+        /// is_shutting_down(). Idempotent, local-only, not exposed as a
+        /// remote action. Meant for the runtime only, applications must not
+        /// call it.
+        void start_shutdown() noexcept;
+
+        /// \brief Returns whether start_shutdown() has been called.
+        ///
+        /// Long-running supervision services, such as the periodic loops of
+        /// the supervision dispatcher, check this to end on their own once
+        /// the runtime shuts down. The runtime's termination detection (and
+        /// a locality stopping) waits until no HPX thread is left, so a loop
+        /// that keeps running on a locality whose application never
+        /// finalized supervision would otherwise keep the whole application
+        /// from shutting down.
+        [[nodiscard]] bool is_shutting_down() const noexcept;
+
         /// \brief Registers a locality-scoped activity observer.
         ///
         /// Replays targets that are already active when registration takes its
@@ -628,6 +652,11 @@ namespace hpx::supervision::server {
         // setting this only runs once that runtime is going down, so there is
         // no point after which await_terminal() would have to work again.
         bool waiters_closed_ = false;
+
+        // Set by start_shutdown() once this locality has started to shut
+        // down, read by is_shutting_down() without any lock. Never reset, for
+        // the same reason as waiters_closed_.
+        std::atomic<bool> shutdown_started_{false};
 
         // Set by the destructor, under mtx_, before waiting for any
         // sweep_timer_callback() invocation already in flight (tracked by

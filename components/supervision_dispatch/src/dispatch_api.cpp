@@ -17,6 +17,7 @@
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/runtime_local.hpp>
+#include <hpx/modules/supervision.hpp>
 #include <hpx/modules/synchronization.hpp>
 
 #include <hpx/supervision_dispatch/discovery.hpp>
@@ -197,10 +198,30 @@ namespace {
             });
     }
 
+    // Whether this locality has started to shut down. The background loops
+    // below run until they are stopped, and a locality's application doesn't
+    // necessarily call finalize() (a connecting worker can't know when the
+    // application ends). The runtime, however, waits for all HPX threads of a
+    // locality to finish before termination detection can succeed, and again
+    // before the locality stops. The loops therefore end on their own as soon
+    // as the runtime reports that this locality is shutting down, which
+    // happens before any pre-shutdown function runs. finalize() still works
+    // afterwards, it finds the loops ended already.
+    bool runtime_is_shutting_down() noexcept
+    {
+        hpx::runtime const* rt = hpx::get_runtime_ptr();
+        if (rt == nullptr || rt->get_state() >= hpx::state::pre_shutdown)
+        {
+            return true;
+        }
+        return hpx::supervision::get_supervision_manager().is_shutting_down();
+    }
+
     bool needs_stopping(std::atomic<bool> const& flag,
         std::memory_order const mo = std::memory_order_relaxed) noexcept
     {
-        return flag.load(mo) || !hpx::supervision::is_initialized();
+        return flag.load(mo) || !hpx::supervision::is_initialized() ||
+            runtime_is_shutting_down();
     }
 
     // Active-probing complement to the reactive eviction path (evict_peer/

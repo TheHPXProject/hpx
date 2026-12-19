@@ -84,7 +84,13 @@ Lifecycle initialization and shutdown
     unresponsive peers, and ``hpx::disconnect()`` or ``hpx::stop()`` may
     follow right away: the sweep's outstanding waits are resolved at the
     latest during runtime shutdown and do no further work once the
-    supervision runtime has been finalized.
+    supervision runtime has been finalized. A locality doesn't have to call
+    :hpx:func:`finalize() <hpx::supervision::finalize>` for the application
+    to shut down: its failure detection and heartbeat loops end on their own
+    as soon as the locality learns that the application is shutting down
+    (with ``hpx::finalize()`` on the root locality, or when it disconnects),
+    which matters for connecting localities that can't know when the
+    application ends.
 
 .. cpp:function:: bool hpx::supervision::is_initialized() noexcept
 
