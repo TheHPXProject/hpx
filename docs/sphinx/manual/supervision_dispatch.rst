@@ -145,11 +145,15 @@ timeout.
 :hpx:func:`discover_and_join() <hpx::supervision::discover_and_join>` looks up every selected locality's registry and joins it
 as soon as its own name resolved, it doesn't wait for the names of the others
 first. A slow locality (one that runs :hpx:func:`init() <hpx::supervision::init>` late, or never) or one that died
-but isn't known to be gone yet therefore delays neither the joins of the
-others nor their supervision; it holds only the pass itself, which returns
-once all localities are joined or its timeout is used up. A locality whose
-name has not resolved within the first half of the timeout is given up, so
-that the joins of the others still have the second half.
+but isn't known to be gone yet therefore doesn't delay the joins of the
+others: a joined locality's lifecycle events are mirrored as soon as its join
+completed. It holds the pass itself, which returns once all localities are
+joined or its timeout is used up, and with it everything that waits for the
+pass: the failure detection and heartbeat loops of
+:hpx:func:`init() <hpx::supervision::init>` start only once its discovery
+pass returned. A locality whose name has not resolved within the first half
+of the timeout is given up, so that the joins of the others still have the
+second half.
 
 .. _supervision_dispatch_auto_join:
 
