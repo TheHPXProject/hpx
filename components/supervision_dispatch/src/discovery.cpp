@@ -7,6 +7,8 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/async_combinators.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/supervision.hpp>
@@ -16,8 +18,10 @@
 #include <hpx/supervision_dispatch/registry.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -28,6 +32,10 @@ namespace hpx::supervision {
     std::vector<hpx::supervision::discovered_peer> discover_peers(
         hpx::chrono::steady_duration const& timeout)
     {
+        // One deadline for the whole pass, the name checks below included.
+        std::chrono::steady_clock::time_point const deadline =
+            timeout.from_now();
+
         // Skip the localities this locality already knows to be lost: their
         // local supervision state latched event::failed, because failure
         // detection fenced them, or because they reported the failure
@@ -42,26 +50,55 @@ namespace hpx::supervision {
         // name registered, and joining it is what clears the latched state
         // here (see registry::join()), so it is kept. Whether the name is
         // registered is asked once, without waiting for it to be registered,
-        // and only for the localities whose state latched event::failed.
-        std::vector<hpx::id_type> remote_localities =
+        // and only for the localities whose state latched event::failed. The
+        // requests (to locality 0) are sent all at once, and waited for no
+        // longer than the deadline of the whole pass: a locality whose answer
+        // didn't arrive by then is skipped, as it isn't known to be back.
+        std::vector<hpx::id_type> const candidates =
             hpx::find_remote_localities();
-        std::erase_if(remote_localities, [](hpx::id_type const& locality) {
+
+        // the pending name checks, an invalid future where none is needed
+        std::vector<hpx::future<hpx::id_type>> name_checks(candidates.size());
+        for (std::size_t i = 0; i != candidates.size(); ++i)
+        {
             hpx::error_code ec(hpx::throwmode::lightweight);
-            auto const state = hpx::supervision::query_state(locality, ec);
+            auto const state = hpx::supervision::query_state(candidates[i], ec);
             if (ec || state.last_event != hpx::supervision::event::failed)
             {
-                return false;
+                continue;
+            }
+
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    name_checks[i] = hpx::agas::resolve_name(registry_name(
+                        hpx::naming::get_locality_id_from_id(candidates[i])));
+                },
+                [&](std::exception_ptr const&) {
+                    // The request couldn't even be sent: the locality isn't
+                    // known to be back, skip it.
+                    name_checks[i] = hpx::make_ready_future(hpx::invalid_id);
+                });
+        }
+
+        std::vector<hpx::id_type> remote_localities;
+        remote_localities.reserve(candidates.size());
+        for (std::size_t i = 0; i != candidates.size(); ++i)
+        {
+            hpx::future<hpx::id_type>& check = name_checks[i];
+            if (!check.valid())
+            {
+                remote_localities.push_back(candidates[i]);
+                continue;
             }
 
             // An unregistered name resolves to an invalid id. Skip the
-            // locality if resolving the name failed as well.
-            hpx::error_code resolve_ec(hpx::throwmode::lightweight);
-            hpx::id_type const registered = hpx::agas::resolve_name(
-                hpx::launch::sync,
-                registry_name(hpx::naming::get_locality_id_from_id(locality)),
-                resolve_ec);
-            return resolve_ec || !registered;
-        });
+            // locality if resolving the name failed, or didn't finish in time.
+            if (check.wait_until(deadline) == hpx::future_status::ready &&
+                !check.has_exception() && check.get())
+            {
+                remote_localities.push_back(candidates[i]);
+            }
+        }
 
         std::vector<registry> registry_clients;
         registry_clients.reserve(remote_localities.size());
@@ -81,7 +118,15 @@ namespace hpx::supervision {
         // to remote_localities.size() * timeout in the worst case). Inputs are
         // left untouched by wait_all_for, so they remain individually queryable
         // via is_ready() below regardless of the returned status.
-        hpx::wait_all_for_nothrow(timeout, registry_clients);
+        //
+        // The name checks above may have used up part of the timeout, only
+        // what is left of it is given to the lookups.
+        auto const now = std::chrono::steady_clock::now();
+        hpx::wait_all_for_nothrow(
+            hpx::chrono::steady_duration(deadline > now ?
+                    deadline - now :
+                    std::chrono::steady_clock::duration::zero()),
+            registry_clients);
 
         std::vector<hpx::supervision::discovered_peer> peers;
         peers.reserve(remote_localities.size());
