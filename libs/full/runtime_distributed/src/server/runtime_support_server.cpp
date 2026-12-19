@@ -9,6 +9,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/agas.hpp>
+#include <hpx/modules/async_colocated.hpp>
 #include <hpx/modules/async_combinators.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/command_line_handling.hpp>
@@ -746,6 +747,13 @@ namespace hpx::components::server {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    void runtime_support::destroy_component(
+        naming::gid_type const& gid, naming::address const& addr)
+    {
+        // this deletes it locally, as the component lives here
+        components::server::destroy_component(gid, addr);
+    }
+
     /// \brief Force a garbage collection operation in the AGAS layer.
     void runtime_support::garbage_collect()
     {

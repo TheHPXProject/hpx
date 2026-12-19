@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2021 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2007 Richard D Guidry Jr
 //  Copyright (c) 2011 Bryce Lelbach
 //  Copyright (c) 2011 Katelyn Kufahl
@@ -26,6 +26,7 @@
 #include <hpx/parcelport_tcp/receiver.hpp>
 #include <hpx/parcelport_tcp/sender.hpp>
 
+#include <asio/error.hpp>
 #include <asio/io_context.hpp>
 #include <asio/ip/tcp.hpp>
 
@@ -40,6 +41,23 @@
 #include <thread>
 
 namespace hpx::parcelset::policies::tcp {
+
+    namespace {
+
+        // The errors a connect fails with if nothing at the destination
+        // answers anymore: no process listens on its port (refused), or its
+        // host can't be reached at all. A connect that times out belongs here
+        // as well: the host didn't answer any of the kernel's connection
+        // requests, and that's what a crashed or powered off node looks like.
+        bool is_peer_unreachable_error(std::error_code const& ec)
+        {
+            using ::asio::error::make_error_code;
+            return ec == make_error_code(::asio::error::connection_refused) ||
+                ec == make_error_code(::asio::error::host_unreachable) ||
+                ec == make_error_code(::asio::error::network_unreachable) ||
+                ec == make_error_code(::asio::error::timed_out);
+        }
+    }    // namespace
 
     parcelset::locality parcelport_address(
         util::runtime_configuration const& ini)
@@ -268,21 +286,39 @@ namespace hpx::parcelset::policies::tcp {
             sender_connection->socket().close();
             sender_connection.reset();
 
-            if (tolerate_node_faults())
-                return sender_connection;
+            // Report the failed connect even if node faults are tolerated.
+            // This doesn't end the program: the caller passes its own
+            // error_code, so nothing is thrown, and it completes the parcels
+            // queued for this destination with that error. Without it, the
+            // caller would take the missing connection for a full cache and
+            // keep those parcels queued for good.
+            //
+            // If node faults are tolerated and the destination doesn't answer
+            // anymore, report it as gone: the parcel layer passes
+            // locality_was_disconnected on to the write handlers, like the
+            // errors of a connection whose peer went away. 'error' is the
+            // error the last connect attempt failed with.
+            hpx::error const errcode =
+                tolerate_node_faults() && is_peer_unreachable_error(error) ?
+                hpx::error::locality_was_disconnected :
+                hpx::error::network_error;
 
-            HPX_THROWS_IF(ec, hpx::error::network_error,
+            HPX_THROWS_IF(ec, errcode,
                 "tcp::connection_handler::get_connection",
                 "{} (while trying to connect to: {})", error.message(), l);
             return sender_connection;
         }
 
         // make sure the Nagle algorithm is disabled for this socket,
-        // disable lingering on close
+        // disable lingering on close; the peer may have reset the connection
+        // already (setting an option then fails on macOS), so don't throw: the
+        // first write reports that
+        // NOLINTBEGIN(bugprone-unused-return-value)
         ::asio::ip::tcp::socket& s = sender_connection->socket();
-
-        s.set_option(::asio::ip::tcp::no_delay(true));
-        s.set_option(::asio::socket_base::linger(true, 0));
+        std::error_code option_ec;
+        s.set_option(::asio::ip::tcp::no_delay(true), option_ec);
+        s.set_option(::asio::socket_base::linger(true, 0), option_ec);
+        // NOLINTEND(bugprone-unused-return-value)
 
 #if defined(HPX_HOLDON_TO_OUTGOING_CONNECTIONS)
         {

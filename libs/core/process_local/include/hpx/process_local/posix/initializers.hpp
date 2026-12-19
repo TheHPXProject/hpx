@@ -29,6 +29,7 @@
 #include <hpx/process_local/posix/initializers/on_fork_error.hpp>
 #include <hpx/process_local/posix/initializers/on_fork_setup.hpp>
 #include <hpx/process_local/posix/initializers/on_fork_success.hpp>
+#include <hpx/process_local/posix/initializers/on_host.hpp>
 #include <hpx/process_local/posix/initializers/run_exe.hpp>
 #include <hpx/process_local/posix/initializers/run_exe_from_path.hpp>
 #include <hpx/process_local/posix/initializers/set_args.hpp>

@@ -16,13 +16,14 @@
 
 #include <hpx/modules/process_local.hpp>
 
+#include <chrono>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 #if !defined(HPX_WINDOWS)
 #include <cerrno>
-#include <chrono>
 #include <thread>
 
 #include <sys/types.h>
@@ -78,8 +79,8 @@ namespace hpx::components::process::server {
         int ret;
         do
         {
-            ret = ::waitid(P_PID, static_cast<id_t>(child_.pid), &info,
-                WEXITED | WNOWAIT);
+            ret = ::waitid(
+                P_PID, static_cast<id_t>(child_.pid), &info, WEXITED | WNOWAIT);
         } while (ret == -1 && errno == EINTR);
         if (ret != -1)
         {
@@ -141,9 +142,9 @@ namespace hpx::components::process::server {
             std::lock_guard<hpx::mutex> l(exit_mtx_);
             if (!exit_code_.valid())
             {
-                exit_code_ =
-                    hpx::run_as_os_thread([this]() { return collect_exit(); })
-                        .share();
+                exit_code_ = hpx::run_as_os_thread([this]() {
+                    return collect_exit();
+                }).share();
             }
             exit_code = exit_code_;
         }
@@ -155,6 +156,33 @@ namespace hpx::components::process::server {
         forwarded_.wait();
         int const code = exit_code.get();
         forwarded_.get();
+        return code;
+    }
+
+    std::optional<int> child::try_get_exit_code()
+    {
+        constexpr int unknown = -1;
+
+        std::lock_guard<hpx::mutex> l(exit_mtx_);
+        if (exit_code_.valid())
+        {
+            if (!exit_code_.is_ready())
+                return std::nullopt;
+            return exit_code_.has_exception() ? unknown : exit_code_.get();
+        }
+
+        std::lock_guard<hpx::spinlock> rl(reap_mtx_);
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        std::optional<int> const code = hpx::process::wait_for_exit_for(
+            child_, std::chrono::milliseconds(0), ec);
+        if (ec)
+            return unknown;    // wait_for_exit reports the error
+
+        if (code)
+        {
+            exited_ = true;
+            exit_code_ = hpx::make_ready_future(*code).share();
+        }
         return code;
     }
 }    // namespace hpx::components::process::server

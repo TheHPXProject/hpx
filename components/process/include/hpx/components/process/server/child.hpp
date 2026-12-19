@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <concepts>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -45,6 +46,10 @@ namespace hpx::components::process::server {
 
         void terminate();
         int wait_for_exit();
+
+        // the child's exit code if it has exited, without waiting for it or
+        // for its output (-1 if the exit code isn't known)
+        std::optional<int> try_get_exit_code();
 
         HPX_DEFINE_COMPONENT_ACTION(child, terminate)
         HPX_DEFINE_COMPONENT_ACTION(child, wait_for_exit)
@@ -77,8 +82,9 @@ namespace hpx::components::process::server {
 
         hpx::process::child child_;
         // shared by all waiters: the child's exit is collected once (by the
-        // first wait_for_exit), and every wait_for_exit returns only after
-        // the child's output has been forwarded
+        // first wait_for_exit, or by try_get_exit_code), and every
+        // wait_for_exit returns only after the child's output has been
+        // forwarded
         hpx::mutex exit_mtx_;
         hpx::shared_future<int> exit_code_;
         hpx::shared_future<void> forwarded_;

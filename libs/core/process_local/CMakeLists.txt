@@ -11,6 +11,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 set(process_local_headers
     hpx/process_local/child.hpp
     hpx/process_local/create_pipe.hpp
+    hpx/process_local/detail/remote_command.hpp
     hpx/process_local/execute.hpp
     hpx/process_local/executor.hpp
     hpx/process_local/initializers.hpp
@@ -18,6 +19,7 @@ set(process_local_headers
     hpx/process_local/pipe.hpp
     hpx/process_local/process_group.hpp
     hpx/process_local/read_pipe.hpp
+    hpx/process_local/remote_launcher.hpp
     hpx/process_local/search_path.hpp
     hpx/process_local/shell_path.hpp
     hpx/process_local/terminate.hpp
@@ -45,6 +47,7 @@ if(WIN32)
       hpx/process_local/windows/initializers/on_CreateProcess_error.hpp
       hpx/process_local/windows/initializers/on_CreateProcess_setup.hpp
       hpx/process_local/windows/initializers/on_CreateProcess_success.hpp
+      hpx/process_local/windows/initializers/on_host.hpp
       hpx/process_local/windows/initializers/run_exe.hpp
       hpx/process_local/windows/initializers/run_exe_from_path.hpp
       hpx/process_local/windows/initializers/set_args.hpp
@@ -92,6 +95,7 @@ else()
       hpx/process_local/posix/initializers/on_fork_error.hpp
       hpx/process_local/posix/initializers/on_fork_setup.hpp
       hpx/process_local/posix/initializers/on_fork_success.hpp
+      hpx/process_local/posix/initializers/on_host.hpp
       hpx/process_local/posix/initializers/run_exe.hpp
       hpx/process_local/posix/initializers/run_exe_from_path.hpp
       hpx/process_local/posix/initializers/set_args.hpp
@@ -112,7 +116,9 @@ else()
   )
 endif()
 
-set(process_local_sources ${process_local_sources} time_limit.cpp)
+set(process_local_sources ${process_local_sources} remote_launcher.cpp
+                          time_limit.cpp
+)
 
 include(HPX_AddModule)
 add_hpx_module(
@@ -120,6 +126,7 @@ add_hpx_module(
   GLOBAL_HEADER_GEN ON
   GLOBAL_HEADER_MODULE_GEN ON
   EXCLUDE_FROM_GLOBAL_HEADER
+    "hpx/process_local/detail/remote_command.hpp"
     "hpx/process_local/windows/child.hpp"
     "hpx/process_local/windows/create_pipe.hpp"
     "hpx/process_local/windows/execute.hpp"
@@ -137,6 +144,7 @@ add_hpx_module(
     "hpx/process_local/windows/initializers/on_CreateProcess_error.hpp"
     "hpx/process_local/windows/initializers/on_CreateProcess_setup.hpp"
     "hpx/process_local/windows/initializers/on_CreateProcess_success.hpp"
+    "hpx/process_local/windows/initializers/on_host.hpp"
     "hpx/process_local/windows/initializers/run_exe.hpp"
     "hpx/process_local/windows/initializers/run_exe_from_path.hpp"
     "hpx/process_local/windows/initializers/set_args.hpp"
@@ -175,6 +183,7 @@ add_hpx_module(
     "hpx/process_local/posix/initializers/on_fork_error.hpp"
     "hpx/process_local/posix/initializers/on_fork_setup.hpp"
     "hpx/process_local/posix/initializers/on_fork_success.hpp"
+    "hpx/process_local/posix/initializers/on_host.hpp"
     "hpx/process_local/posix/initializers/run_exe.hpp"
     "hpx/process_local/posix/initializers/run_exe_from_path.hpp"
     "hpx/process_local/posix/initializers/set_args.hpp"
@@ -196,6 +205,7 @@ add_hpx_module(
     hpx_errors
     hpx_filesystem
     hpx_iostream
+    hpx_program_options
     hpx_serialization
     hpx_string_util
   CMAKE_SUBDIRS tests

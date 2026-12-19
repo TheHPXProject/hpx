@@ -58,7 +58,7 @@ parcelport has to supply:
 * ``environment``: ``enabled()``, ``rank()``, ``size()`` and
   ``get_processor_name()`` of the job,
 * ``thread_multiple()``: whether several threads may call the library at the same
-  time,
+  time; the thread that sends a parcel then starts the transfer itself,
 * ``barrier()``: wait for all localities, and for all that was sent before,
 * ``name``: its name, for messages and settings,
 * ``verbose_variable``: the environment variable that has messages reported that

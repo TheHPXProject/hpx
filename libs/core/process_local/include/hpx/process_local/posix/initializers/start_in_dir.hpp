@@ -37,7 +37,11 @@ namespace hpx::process::posix::initializers {
         template <class PosixExecutor>
         void on_exec_setup(PosixExecutor& e) const
         {
-            if (::chdir(s_.c_str()) == -1)
+            if (e.remote)
+            {
+                e.work_dir = s_.c_str();
+            }
+            else if (::chdir(s_.c_str()) == -1)
             {
                 e.exec_error = errno;
                 e.exec_error_origin = PosixExecutor::error_origin::chdir;
