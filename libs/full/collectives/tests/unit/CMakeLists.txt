@@ -67,6 +67,8 @@ if(HPX_WITH_NETWORKING)
 
   # Four localities with arity two give a tree with several levels, so that the
   # non-zero roots are exercised across real localities.
+  set(all_to_all_hierarchical_PARAMETERS LOCALITIES 4 TIMEOUT 300)
+
   foreach(
     test
     all_gather_hierarchical

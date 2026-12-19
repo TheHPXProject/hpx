@@ -17,6 +17,7 @@
 #include "hierarchical_roots.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -156,10 +157,10 @@ void test_distributed(int arity, std::uint32_t root)
     }
 }
 
-void test_malformed_ragged_offsets()
-{
-    using payload_type = hpx::collectives::detail::ragged_rows<std::uint32_t>;
+using ragged_rows_type = hpx::collectives::detail::ragged_rows<std::uint32_t>;
 
+ragged_rows_type make_malformed_ragged_rows()
+{
     std::vector<char> buffer;
     {
         hpx::serialization::output_archive archive(buffer);
@@ -168,27 +169,107 @@ void test_malformed_ragged_offsets()
         archive << data << offsets;
     }
 
-    payload_type payload;
+    ragged_rows_type payload;
     hpx::serialization::input_archive archive(buffer);
     archive >> payload;
-    HPX_TEST_THROW(
-        payload.validate_for_exchange(2, "test_malformed_ragged_offsets"),
-        hpx::exception);
+    return payload;
 }
 
-void test_exchange_error_propagates()
+ragged_rows_type make_valid_ragged_rows(std::uint32_t site)
 {
-    auto const first = create_communicator(
-        "/test/all_to_all_error/", num_sites_arg(2), this_site_arg(0));
-    auto const second = create_communicator(
-        "/test/all_to_all_error/", num_sites_arg(2), this_site_arg(1));
+    std::vector<std::uint32_t> data = {
+        site * 100, site * 100 + 1, site * 100 + 10, site * 100 + 11};
+    std::vector<std::size_t> offsets = {0, 1, 2, 3, 4};
+    return ragged_rows_type(std::move(data), std::move(offsets));
+}
 
-    auto valid = all_to_all(first, std::vector<std::uint32_t>{0, 1},
-        this_site_arg(0), generation_arg(1));
-    auto invalid = all_to_all(second, std::vector<std::uint32_t>{0},
-        this_site_arg(1), generation_arg(1));
-    HPX_TEST_THROW(valid.get(), hpx::exception);
-    HPX_TEST_THROW(invalid.get(), hpx::exception);
+hpx::future<ragged_rows_type> submit_ragged_rows(
+    hpx::collectives::communicator comm, std::uint32_t site,
+    std::size_t generation, ragged_rows_type payload)
+{
+    return hpx::collectives::detail::all_to_all(std::move(comm),
+        std::move(payload), this_site_arg(site), generation_arg(generation),
+        hpx::collectives::detail::generation_mode::single_step);
+}
+
+std::string submit_malformed_and_get_error_function(
+    hpx::collectives::communicator comm, std::uint32_t site,
+    ragged_rows_type payload)
+{
+    try
+    {
+        [[maybe_unused]] auto result =
+            submit_ragged_rows(std::move(comm), site, 1, std::move(payload))
+                .get();
+    }
+    catch (hpx::exception const& e)
+    {
+        return hpx::get_error_function_name(e);
+    }
+    return {};
+}
+
+void test_ragged_arrival_error_and_recovery(std::uint32_t first_site)
+{
+    std::string const basename =
+        std::string("/test/all_to_all_hierarchical/ragged_arrival/") +
+        std::to_string(first_site) + "/";
+    std::uint32_t const second_site = 1 - first_site;
+    auto first_comm = create_communicator(
+        basename.c_str(), num_sites_arg(2), this_site_arg(first_site));
+    auto second_comm = create_communicator(
+        basename.c_str(), num_sites_arg(2), this_site_arg(second_site));
+
+    auto first = hpx::async([=]() mutable {
+        return submit_malformed_and_get_error_function(
+            first_comm, first_site, make_malformed_ragged_rows());
+    });
+
+    auto second = hpx::async([=]() mutable {
+        return submit_malformed_and_get_error_function(
+            second_comm, second_site, make_valid_ragged_rows(second_site));
+    });
+
+    // The exception must originate at the communicator arrival step. In the
+    // previous implementation, validation happened in the finalizer instead.
+    std::string const expected_function = "hpx::collectives::all_to_all";
+    HPX_TEST(first.get() == expected_function);
+    HPX_TEST(second.get() == expected_function);
+
+    // The first operation consumes generation 1; the next is generation 2.
+    auto valid_first = hpx::async([=]() mutable {
+        return submit_ragged_rows(
+            first_comm, first_site, 2, make_valid_ragged_rows(first_site))
+            .get();
+    });
+    auto valid_second = hpx::async([=]() mutable {
+        return submit_ragged_rows(
+            second_comm, second_site, 2, make_valid_ragged_rows(second_site))
+            .get();
+    });
+
+    auto const first_valid_status =
+        valid_first.wait_for(std::chrono::seconds(30));
+    auto const second_valid_status =
+        valid_second.wait_for(std::chrono::seconds(30));
+    HPX_TEST(first_valid_status == hpx::future_status::ready);
+    HPX_TEST(second_valid_status == hpx::future_status::ready);
+
+    if (first_valid_status == hpx::future_status::ready &&
+        second_valid_status == hpx::future_status::ready)
+    {
+        auto first_result = valid_first.get();
+        auto second_result = valid_second.get();
+        for (std::uint32_t destination : {first_site, second_site})
+        {
+            auto const& result =
+                destination == first_site ? first_result : second_result;
+            std::vector<std::uint32_t> const expected = {destination,
+                10 + destination, 100 + destination, 110 + destination};
+            HPX_TEST(result.offsets() == (std::vector<std::size_t>{0, 2, 4}));
+            HPX_TEST(result.data() == expected);
+        }
+    }
 }
 
 int hpx_main()
@@ -203,8 +284,8 @@ int hpx_main()
 
     if (hpx::get_locality_id() == 0)
     {
-        test_malformed_ragged_offsets();
-        test_exchange_error_propagates();
+        test_ragged_arrival_error_and_recovery(0);
+        test_ragged_arrival_error_and_recovery(1);
 
         // The unbalanced cases below exercise uneven and empty inter-group
         // segments, including the empty diagonal of each exchange.
