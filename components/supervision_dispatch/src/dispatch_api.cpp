@@ -35,6 +35,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -233,8 +234,9 @@ namespace {
     //     this locality's mirror of the peer's state (see
     //     registry::register_observers()), it does not contact the peer.
     //   - The probe started for a peer (await_terminal() and what follows it,
-    //     or a fence after repeated query failures) is kept, by peer locality
-    //     and join epoch, in a map that persists across sweeps. A sweep waits
+    //     or a fence after repeated query failures) is kept, by registry
+    //     entry (peer locality, join epoch and generation, see probe_key), in
+    //     a map that persists across sweeps. A sweep waits
     //     for the probes it started at most poll_timeout (about as long as a
     //     probe of a healthy peer takes; one of a silent peer takes about
     //     twice as long). A probe that is still running after that keeps
@@ -245,7 +247,7 @@ namespace {
     //     block) therefore no longer stops the detection for every other
     //     peer. A probe that runs longer than three times poll_timeout is
     //     reported once in the HPX log (warning). Entries of peers that left
-    //     the snapshot (or joined again with a new join epoch) are dropped,
+    //     the snapshot (or joined again, which makes a new entry) are dropped,
     //     as for the query_state() failure counts; a probe dropped while
     //     still running finishes by itself (see below).
     //
@@ -271,7 +273,9 @@ namespace {
     //     the reactive eviction path only runs for a terminal event the peer
     //     reports itself. The next sweep finds its local copy terminal and
     //     evicts it via registry::evict_fenced(), keeping the fence as a
-    //     tombstone. The probe itself never does this, see below.
+    //     tombstone. That includes a peer whose probe is still running, as
+    //     its fence may have latched while what follows it doesn't finish.
+    //     The probe itself never does this, see below.
     //   - Calls to the peer that still wait for a reply when it is fenced are
     //     completed with hpx::error::locality_was_disconnected, see
     //     fence_unresponsive_peer().
@@ -494,17 +498,29 @@ namespace {
         bool reported = false;
     };
 
-    // The probes still running, by peer and join epoch: a peer that left and
-    // joined again (with a new join epoch) is another lifecycle, whose probe
-    // is independent of the one for the earlier lifecycle.
-    using running_probes =
-        std::map<std::pair<hpx::id_type, std::uint64_t>, running_probe>;
+    // Identifies the registry entry a probe was started for: the peer, its
+    // join epoch, and the generation of the entry (see
+    // server::peer_snapshot). A peer that left and joined again is another
+    // entry, whose probe is independent of the one for the earlier entry.
+    // That holds even if it joined again at the same join epoch, which the
+    // generation tells apart: a probe of the earlier entry that is still
+    // running must not keep the new entry from being probed.
+    using probe_key = std::tuple<hpx::id_type, std::uint64_t, std::uint64_t>;
+
+    probe_key make_probe_key(
+        hpx::supervision::server::peer_snapshot const& peer)
+    {
+        return {peer.peer_locality, peer.join_epoch, peer.generation};
+    }
+
+    // The probes still running, by registry entry, see probe_key.
+    using running_probes = std::map<probe_key, running_probe>;
 
     // Waits for the probes started by the current sweep, at most until
     // deadline, in poll_interval slices, so that finalize() is noticed
     // promptly.
     void wait_for_probes(dispatch_state const& ds,
-        std::vector<hpx::shared_future<void>>& started,
+        std::vector<hpx::shared_future<void>> const& started,
         std::chrono::steady_clock::time_point const deadline,
         std::chrono::milliseconds const& poll_interval)
     {
@@ -521,8 +537,18 @@ namespace {
                                 std::chrono::nanoseconds>(deadline - now),
                     std::chrono::duration_cast<std::chrono::nanoseconds>(
                         poll_interval));
-            if (hpx::wait_all_for(slice, started) !=
-                hpx::future_status::timeout)
+            // A wait that times out leaves continuations attached to the
+            // futures that are not ready yet, and these refer to the
+            // container they were given (see wait_all_for()). The probes
+            // outlive this sweep, the container `started` does not, so each
+            // wait is given a copy of its own, which it keeps alive for as
+            // long as it needs it. The copies only hold references to the
+            // probes' shared states. Whether a probe failed doesn't matter
+            // here (the probes report their failures themselves), so the
+            // variant that does not rethrow is used.
+            if (hpx::wait_all_for_nothrow(
+                    slice, std::vector<hpx::shared_future<void>>(started))
+                    .status != hpx::future_status::timeout)
             {
                 return;
             }
@@ -585,8 +611,8 @@ namespace {
             }
 
             // Forget the probes that finished, and the ones of peers that are
-            // not in the snapshot anymore (evicted, departed, or joined again
-            // with a new join epoch), as query_failures does below. A probe
+            // not in the snapshot anymore (evicted, departed, or joined again,
+            // see probe_key), as query_failures does below. A probe
             // that is forgotten while still running is left to finish by
             // itself: its future owns everything it needs (see the comment
             // above this function).
@@ -594,11 +620,8 @@ namespace {
             for (auto it = probes.begin(); it != probes.end(); /**/)
             {
                 auto const& [key, probe] = *it;
-                bool const still_present =
-                    std::ranges::any_of(peers, [&](auto const& p) {
-                        return p.peer_locality == key.first &&
-                            p.join_epoch == key.second;
-                    });
+                bool const still_present = std::ranges::any_of(peers,
+                    [&](auto const& p) { return make_probe_key(p) == key; });
                 if (!still_present || probe.done.is_ready())
                 {
                     it = probes.erase(it);
@@ -615,8 +638,8 @@ namespace {
                         "supervision failure detection: probing locality {} "
                         "(join epoch {}) has not finished after {} ms, the "
                         "locality is not probed again before it finished",
-                        hpx::naming::get_locality_id_from_id(key.first),
-                        key.second,
+                        hpx::naming::get_locality_id_from_id(std::get<0>(key)),
+                        std::get<1>(key),
                         std::chrono::duration_cast<std::chrono::milliseconds>(
                             now - probe.started)
                             .count());
@@ -632,8 +655,7 @@ namespace {
                                          hpx::future<void>&& f) {
                 hpx::shared_future<void> sf = f.share();
                 started.push_back(sf);
-                probes.insert_or_assign(
-                    std::make_pair(peer.peer_locality, peer.join_epoch),
+                probes.insert_or_assign(make_probe_key(peer),
                     running_probe{.done = HPX_MOVE(sf),
                         .started = std::chrono::steady_clock::now(),
                         .reported = false});
@@ -645,10 +667,24 @@ namespace {
                     break;
 
                 // The probe started for this peer by an earlier sweep is
-                // still running, it decides (and fences) by itself.
-                if (probes.contains(
-                        std::make_pair(peer.peer_locality, peer.join_epoch)))
+                // still running, it decides (and fences) by itself. Its fence
+                // may have latched already, though, while what follows the
+                // fence (its observers, completing the calls to the peer)
+                // doesn't finish. Evict the peer then, as below for a peer
+                // whose probe has finished, so that snapshot_peers() stops
+                // listing it. evict_fenced() checks the entry's generation
+                // and the terminal state again by itself.
+                if (probes.contains(make_probe_key(peer)))
                 {
+                    hpx::error_code ec(hpx::throwmode::lightweight);
+                    auto const state =
+                        hpx::supervision::query_state(peer.peer_locality, ec);
+                    if (!ec && hpx::supervision::is_terminal(state.last_event))
+                    {
+                        ds.registry_.evict_fenced(
+                            peer.peer_locality, peer.generation);
+                        query_failures.erase(peer.peer_locality);
+                    }
                     continue;
                 }
 

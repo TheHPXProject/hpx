@@ -11,7 +11,8 @@
 // here) never finishes once that worker crashed. The second worker crashes
 // afterwards, and still has to be fenced: a sweep waits for its probes for a
 // limited time only, and the peer whose probe is stuck is skipped until it
-// has finished.
+// has finished. The first worker is evicted from the registry all the same:
+// its fence latched, only what follows the fence doesn't finish.
 //
 // The workers are separate processes (see
 // failure_detection_lost_results_worker.cpp, whose actions this test shares)
@@ -65,6 +66,8 @@ namespace {
         return true;
     }
 
+    // Flags between the blocking observer and the test, they publish no
+    // other data, so relaxed accesses are enough.
     std::atomic<bool> observer_blocked{false};
     std::atomic<bool> observer_released{false};
 
@@ -104,6 +107,14 @@ namespace {
         return !ec && state.last_event == hpx::supervision::event::failed;
     }
 
+    // Whether the registry of this locality still lists the given peer.
+    bool is_listed(hpx::id_type const& locality)
+    {
+        auto const peers = hpx::supervision::testing::local_snapshot_peers();
+        return std::ranges::any_of(peers,
+            [&](auto const& peer) { return peer.peer_locality == locality; });
+    }
+
     void test_stuck_probe(hpx::supervision::registry const& handle,
         process::child& stuck_worker, hpx::id_type const& stuck,
         process::child& other_worker, hpx::id_type const& other)
@@ -130,8 +141,8 @@ namespace {
             stuck, [](hpx::supervision::lifecycle_event_notification const& n) {
                 if (n.event == hpx::supervision::event::failed)
                 {
-                    observer_blocked = true;
-                    while (!observer_released)
+                    observer_blocked.store(true, std::memory_order_relaxed);
+                    while (!observer_released.load(std::memory_order_relaxed))
                     {
                         hpx::this_thread::sleep_for(
                             std::chrono::milliseconds(10));
@@ -143,7 +154,8 @@ namespace {
         // the first worker is fenced, and the fence doesn't finish
         hpx::post<crash_action>(stuck);
         HPX_TEST_EQ(stuck_worker.wait_for_exit(hpx::launch::sync), 0);
-        HPX_TEST(wait_until([] { return observer_blocked.load(); }));
+        HPX_TEST(wait_until(
+            [] { return observer_blocked.load(std::memory_order_relaxed); }));
 
         // Shutting down would wait for the crashed worker otherwise. Do it
         // now, while the other worker is still alive: hpx::force_disconnect()
@@ -156,6 +168,14 @@ namespace {
             hpx::force_disconnect(stuck, ec);
             HPX_TEST(!ec);
         }
+
+        // The fence of the first worker latched, only the observer it runs
+        // doesn't finish. Failure detection evicts the worker all the same,
+        // although its probe is still running, so the registry doesn't list
+        // it anymore.
+        HPX_TEST(is_fenced(stuck));
+        HPX_TEST(wait_until([&] { return !is_listed(stuck); }));
+        HPX_TEST(!observer_released.load(std::memory_order_relaxed));
 
         // the other worker is fenced although that fence is stuck
         hpx::post<crash_action>(other);
@@ -173,7 +193,7 @@ namespace {
             HPX_TEST(!ec);
         }
 
-        observer_released = true;
+        observer_released.store(true, std::memory_order_relaxed);
 
         hpx::error_code ec(hpx::throwmode::lightweight);
         hpx::supervision::unregister_observer(observer, ec);
@@ -200,7 +220,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     // release the observer in any case, the fence of the first worker would
     // keep the runtime from stopping otherwise
-    observer_released = true;
+    observer_released.store(true, std::memory_order_relaxed);
 
     // Shutting down would wait for the crashed localities otherwise. Both
     // workers were disconnected already if the test got that far, doing it
