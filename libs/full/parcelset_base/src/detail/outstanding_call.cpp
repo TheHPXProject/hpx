@@ -360,18 +360,41 @@ namespace hpx::parcelset::detail {
         // locality are completed below; each of them is kept alive by a
         // reference of its own until it has been looked at.
         std::vector<outstanding_call*> object_calls;
-        call_lists::for_each_entry([&](auto& list) {
-            std::lock_guard<hpx::spinlock> l(list.mtx);
-            for (outstanding_call* call = list.data; call != nullptr;
-                call = call->next_)
-            {
-                if (call->object_)
+        try
+        {
+            call_lists::for_each_entry([&](auto& list) {
+                std::lock_guard<hpx::spinlock> l(list.mtx);
+                for (outstanding_call* call = list.data; call != nullptr;
+                    call = call->next_)
                 {
-                    call->add_call_reference();
-                    object_calls.push_back(call);
+                    if (call->object_)
+                    {
+                        // the reference is taken only once the call is
+                        // listed, so that a failed push_back leaves none
+                        object_calls.push_back(call);
+                        call->add_call_reference();
+                    }
                 }
+            });
+        }
+        catch (...)
+        {
+            // Listing the calls needs memory, which may run out: the
+            // references taken so far are released (the calls stay in their
+            // lists), the calls bound to the lost locality are completed
+            // still, and the failure is reported. The calls to objects that
+            // can migrate are left to complete as usual then.
+            for (outstanding_call* const call : object_calls)
+            {
+                call->release_call_reference();
             }
-        });
+            outstanding_call::abandon(
+                [locality_id](outstanding_call const* call) {
+                    return call->locality_id_ == locality_id;
+                },
+                &make_abandoned_exception);
+            throw;
+        }
 
         // The calls bound to the lost locality are completed right away.
         outstanding_call::abandon(
