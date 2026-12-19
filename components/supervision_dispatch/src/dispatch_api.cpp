@@ -22,6 +22,7 @@
 #include <hpx/supervision_dispatch/discovery.hpp>
 #include <hpx/supervision_dispatch/dispatch_api.hpp>
 #include <hpx/supervision_dispatch/registry.hpp>
+#include <hpx/supervision_dispatch/root_locality.hpp>
 #include <hpx/supervision_dispatch/testing.hpp>
 
 #include <algorithm>
@@ -253,7 +254,9 @@ namespace {
     //     tombstone. The probe itself never does this, see below.
     //   - Calls to the peer that still wait for a reply when it is fenced are
     //     completed with hpx::error::locality_was_disconnected, see
-    //     fence_unresponsive_peer().
+    //     fence_unresponsive_peer(). If the peer is the root locality, the
+    //     application's handler is called next (or the process ends), see
+    //     hpx::supervision::set_root_locality_failed_handler().
     //   - check_admission() itself is never called from this loop; it remains
     //     exclusively the caller-side gate inside dispatch_work.hpp.
     //
@@ -449,16 +452,28 @@ namespace {
         hpx::id_type const& peer_locality, std::uint64_t const epoch)
     {
         hpx::error_code ec(hpx::throwmode::lightweight);
-        [[maybe_unused]] auto const result = hpx::supervision::publish_event(
+        auto const result = hpx::supervision::publish_event(
             peer_locality, hpx::supervision::event::failed, epoch, ec);
 
-#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
         // Not applied: the peer has completed or entered a new epoch meanwhile.
-        if (!ec && result == hpx::supervision::publish_result::applied)
+        if (ec || result != hpx::supervision::publish_result::applied)
         {
-            hpx::parcelset::detail::abandon_outstanding_calls(
-                hpx::naming::get_locality_id_from_id(peer_locality));
+            return;
         }
+
+        // If the peer is the root locality (locality 0), this locality can't
+        // do anything useful anymore: let the application react, or end the
+        // process (see set_root_locality_failed_handler()). Done on leaving
+        // this function, after the calls below were completed, so that a
+        // handler that keeps the process running doesn't find threads still
+        // waiting for locality 0.
+        auto const report = hpx::experimental::scope_exit([&]() {
+            hpx::supervision::detail::on_peer_fenced(peer_locality, epoch);
+        });
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        hpx::parcelset::detail::abandon_outstanding_calls(
+            hpx::naming::get_locality_id_from_id(peer_locality));
 #endif
     }
 
