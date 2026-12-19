@@ -227,7 +227,10 @@ namespace hpx::supervision::server {
         /// later discover_peers() calls must not find its dead registry. A
         /// peer that answers is alive, although this locality fenced it, and
         /// keeps its name, so that other localities can still discover it
-        /// (see cleanup_failed_peer()). A peer that completed
+        /// (see cleanup_failed_peer()). A live peer whose requests fail
+        /// anyway (only its connection to this locality broke) loses its
+        /// name, but binds it again with its next heartbeat. A peer that
+        /// completed
         /// (event::completed) removed its name itself in
         /// hpx::supervision::finalize() and may have registered it again
         /// since, for a new init() cycle, so its name is left alone.
@@ -341,7 +344,8 @@ namespace hpx::supervision::server {
 
         /// Unregisters the registry name (see registry_name()) of a peer
         /// that evict_fenced() found lost, fire-and-forget. Never removes the
-        /// name of this registry's own locality.
+        /// name of this registry's own locality. A peer that is alive after
+        /// all binds its name again with its next heartbeat.
         ///
         /// \param peer_locality The lost peer locality.
         static void unregister_lost_peer_name(

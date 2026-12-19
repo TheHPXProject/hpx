@@ -858,6 +858,14 @@ namespace hpx::supervision::server {
         // hangs with its connections still open may never answer, its name
         // is left alone then: it isn't known to be lost, and other localities
         // give up joining it after their discovery timeout.
+        //
+        // A failed request doesn't prove that the peer is lost, though: if
+        // only the connection between this locality and the peer broke, the
+        // requests fail as well, and the name of a live peer is removed. The
+        // peer repairs that itself: its heartbeat binds its name again when
+        // it finds it missing (see repair_registry_name() in
+        // dispatch_api.cpp). A peer that is really lost has no heartbeat
+        // anymore, so its name stays removed.
         std::vector<hpx::future<void>> replies;
         replies.reserve(2);
 
@@ -932,6 +940,14 @@ namespace hpx::supervision::server {
         // keeps the name, but it only learns about the loss if it
         // supervises the peer itself. Doing it here instead covers every
         // locality that does supervise the peer.
+        //
+        // The removal is by name, so it may also remove a binding the peer
+        // made after this locality fenced it: a peer that was only cut off
+        // from this locality (see cleanup_failed_peer()), or one that
+        // finalized and initialized again before this request arrived. The
+        // peer's heartbeat binds the name again within about one heartbeat
+        // interval (see repair_registry_name() in dispatch_api.cpp), so this
+        // only hides a live peer from discovery for that long.
         //
         // Starting the request may throw (e.g. while the runtime is shutting
         // down). That is best effort as well: it is logged, not propagated.

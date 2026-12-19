@@ -20,6 +20,7 @@ set(tests
     registry_evict_fenced
     registry_join
     registry_mirroring
+    registry_name_repair
     registry_snapshot
 )
 
@@ -143,6 +144,9 @@ set(register_fenced_action_PARAMETERS LOCALITIES 2)
 
 set(registry_mirroring_PARAMETERS LOCALITIES 2)
 set(registry_mirroring_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
+
+set(registry_name_repair_PARAMETERS LOCALITIES 2)
+set(registry_name_repair_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)
