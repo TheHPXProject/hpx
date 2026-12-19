@@ -34,11 +34,9 @@
 #include <concepts>
 #include <exception>
 #include <iterator>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -78,7 +76,7 @@ namespace hpx::execution::experimental::detail {
             return static_cast<std::uint32_t>(n);
         // ceiling division: ceil(n / num_threads) -> one chunk per worker thread
         return static_cast<std::uint32_t>(
-            n / num_threads + (n % num_threads != 0));
+            (n + static_cast<std::size_t>(num_threads) - 1) / num_threads);
     }
 
     /// Round a chunk up to a multiple of 16 when it is
@@ -318,9 +316,8 @@ namespace hpx::execution::experimental::detail {
 
             auto const i_begin =
                 static_cast<std::size_t>(index) * op_state->chunk_size;
-            auto const i_end = i_begin +
-                (std::min) (static_cast<std::size_t>(op_state->chunk_size),
-                    op_state->size - i_begin);
+            auto const i_end = (std::min) (i_begin + op_state->chunk_size,
+                static_cast<std::size_t>(op_state->size));
 
             if constexpr (OperationState::is_chunked)
             {
@@ -763,22 +760,8 @@ namespace hpx::execution::experimental::detail {
         void execute(Ts&&... ts)
         {
             // Don't spawn tasks if there is no work to be done
-            auto const shape_size = [&]() {
-                if constexpr (std::ranges::sized_range<Shape>)
-                {
-                    return std::ranges::size(op_state->shape);
-                }
-                else
-                {
-                    return std::ranges::distance(op_state->shape);
-                }
-            }();
-            if (!std::in_range<std::uint32_t>(+shape_size))
-            {
-                throw std::length_error(
-                    "bulk shape exceeds the supported range");
-            }
-            auto const size = static_cast<std::uint32_t>(shape_size);
+            auto const size =
+                static_cast<std::uint32_t>(hpx::util::size(op_state->shape));
             if (size == 0)
             {
                 hpx::execution::experimental::set_value(
@@ -806,26 +789,21 @@ namespace hpx::execution::experimental::detail {
                 chunk_size = get_bulk_scheduler_chunk_size_chunked(
                     static_cast<std::uint32_t>(op_state->num_worker_threads),
                     size);
-                num_chunks = size / chunk_size + (size % chunk_size != 0);
+                num_chunks = (size + chunk_size - 1) / chunk_size;
             }
             else
             {
                 chunk_size = get_bulk_scheduler_chunk_size(
                     static_cast<std::uint32_t>(op_state->num_worker_threads),
                     size);
-                num_chunks = size / chunk_size + (size % chunk_size != 0);
+                num_chunks = (size + chunk_size - 1) / chunk_size;
             }
 
             if constexpr (OperationState::is_unsequenced &&
                 OperationState::is_parallel)
             {
                 chunk_size = align_chunk_for_vectorization(chunk_size, size);
-                num_chunks = size / chunk_size + (size % chunk_size != 0);
-            }
-
-            if (num_chunks == (std::numeric_limits<std::uint32_t>::max)())
-            {
-                throw std::length_error("bulk shape requires too many chunks");
+                num_chunks = (size + chunk_size - 1) / chunk_size;
             }
 
             // launch only as many tasks as we have chunks
@@ -855,12 +833,6 @@ namespace hpx::execution::experimental::detail {
             work.chunks_remaining().store(
                 num_chunks + 1, std::memory_order_relaxed);
 
-            // Storing predecessor values can throw. Do it while the
-            // operation state still owns the only reference to work.
-            op_state->ts.template emplace<
-                typename OperationState::template stored_value_tuple<Ts...>>(
-                HPX_FORWARD(Ts, ts)...);
-
             // One reference for the operation state and one for the task of
             // each worker thread, this one included. The tasks adopt them, so
             // that spawning a task doesn't touch the counters while the
@@ -869,6 +841,10 @@ namespace hpx::execution::experimental::detail {
 
             HPX_ASSERT(hpx::threads::count(op_state->pu_mask) ==
                 op_state->num_worker_threads);
+
+            // Store sent values in the operation state
+            op_state->ts.template emplace<hpx::tuple<Ts...>>(
+                HPX_FORWARD(Ts, ts)...);
 
             // thread placement
             hpx::threads::thread_schedule_hint const hint =
@@ -1285,14 +1261,9 @@ namespace hpx::execution::experimental::detail {
 
             // the environment the predecessor sees: bulk_receiver forwards
             // the one of the receiver
-            template <typename... Ts>
-            using stored_value_tuple =
-                hpx::tuple<std::conditional_t<std::is_lvalue_reference_v<Ts>,
-                    Ts, std::decay_t<Ts>>...>;
-
             using value_types = value_types_of_t<Sender,
                 hpx::execution::experimental::env_of_t<std::decay_t<Receiver>>,
-                stored_value_tuple, hpx::variant>;
+                decayed_tuple, hpx::variant>;
             hpx::util::detail::prepend_t<value_types, hpx::monostate> ts;
             std::atomic<bool> bad_alloc_thrown{false};
             hpx::exception_list exceptions;
