@@ -140,7 +140,7 @@ if(NOT TARGET tracy::tracy)
   endif()
 
   export(
-    TARGETS ${tracy_targets}
+    TARGETS tracy TracyClient
     NAMESPACE tracy::
     FILE "${CMAKE_BINARY_DIR}/lib/cmake/${HPX_PACKAGE_NAME}/HPXTracyTarget.cmake"
   )
