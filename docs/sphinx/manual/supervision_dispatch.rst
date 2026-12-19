@@ -230,7 +230,9 @@ Each ``join()`` holds a reference to the locality's entry in the registry, and
 each :hpx:func:`registry::leave() <hpx::supervision::registry::leave>`, given
 what its ``join()`` returned, releases one. The locality is left once the last
 reference is released, so a ``leave()`` by one party never removes a join of
-another:
+another. A ``leave()`` finds the entry by the generation the ``join()``
+returned, so it releases the reference also after the locality started a new
+lifecycle, at a newer epoch:
 
 .. code-block:: c++
 

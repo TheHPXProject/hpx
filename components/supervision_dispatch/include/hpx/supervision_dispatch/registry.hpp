@@ -160,8 +160,10 @@ namespace hpx::supervision {
         /// local supervision state is forgotten, and this registry no longer
         /// observes it. A peer that was evicted meanwhile (failure detection
         /// fenced it), or that was left and joined again since (it has a new
-        /// join epoch), isn't affected: there is nothing of this join left to
-        /// release.
+        /// entry, see joined_peer::generation), isn't affected: there is
+        /// nothing of this join left to release. A peer that only started a
+        /// new lifecycle since keeps its entry, at a newer join epoch, and
+        /// the reference is released all the same.
         ///
         /// \param peer_locality The peer locality to leave.
         /// \param joined What the join() returned.

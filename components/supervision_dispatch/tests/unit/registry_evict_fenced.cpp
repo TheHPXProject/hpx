@@ -69,10 +69,10 @@ namespace {
     // registry::leave() is fire-and-forget, the returned future becomes ready
     // once it is done
     hpx::future<void> leave_async(hpx::supervision::registry const& r,
-        hpx::id_type const& peer_locality, std::uint64_t const join_epoch)
+        hpx::id_type const& peer_locality, std::uint64_t const generation)
     {
         return hpx::async<hpx::supervision::server::registry::leave_action>(
-            r.get_id(), peer_locality, join_epoch);
+            r.get_id(), peer_locality, generation);
     }
 
     std::vector<hpx::supervision::server::peer_snapshot> snapshot(
@@ -130,12 +130,16 @@ namespace {
     joined join(
         hpx::supervision::registry const& r, hpx::id_type const& peer_locality)
     {
-        r.join(hpx::launch::sync, peer_locality);
+        hpx::supervision::joined_peer const joined_peer =
+            r.join(hpx::launch::sync, peer_locality);
 
         auto const peers = snapshot(r);
         HPX_TEST_EQ(peers.size(), static_cast<std::size_t>(1));
         std::uint64_t const generation =
             peers.empty() ? 0 : peers.front().generation;
+
+        // join() returns the generation of the entry it holds
+        HPX_TEST_EQ(joined_peer.generation, generation);
 
         auto const state = local_state(peer_locality);
         HPX_TEST(state.last_event == hpx::supervision::event::started);
@@ -727,7 +731,7 @@ void test_waiting_leave_removes_entry_after_epoch_moves_on()
 
     std::size_t const waiting = hpx::supervision::testing::
         evict_peers_waiting_for_mirrors_for_testing();
-    hpx::future<void> left = leave_async(r, here, join_epoch);
+    hpx::future<void> left = leave_async(r, here, peer.generation);
     HPX_TEST(wait_for([&] {
         return hpx::supervision::testing::
                    evict_peers_waiting_for_mirrors_for_testing() > waiting;
@@ -751,8 +755,7 @@ void test_waiting_leave_keeps_rejoined_entry()
 
     // A graceful leave forgets the peer's local state, so the joins below
     // start from the same epoch.
-    join(r, here);
-    leave_async(r, here, join_epoch_of(r)).get();
+    leave_async(r, here, join(r, here).generation).get();
     HPX_TEST(snapshot(r).empty());
 
     joined const peer = join(r, here);
@@ -767,7 +770,7 @@ void test_waiting_leave_keeps_rejoined_entry()
     hold_first_evict_peer_wait hold_wait;
     std::size_t const waiting = hpx::supervision::testing::
         evict_peers_waiting_for_mirrors_for_testing();
-    hpx::future<void> left = leave_async(r, here, join_epoch);
+    hpx::future<void> left = leave_async(r, here, peer.generation);
     HPX_TEST(wait_for([&] {
         return hpx::supervision::testing::
                    evict_peers_waiting_for_mirrors_for_testing() > waiting;
@@ -778,7 +781,7 @@ void test_waiting_leave_keeps_rejoined_entry()
     hold_wait.wait_until_held();
 
     // Another leave removes the entry, and the peer joins again.
-    leave_async(r, here, join_epoch).get();
+    leave_async(r, here, peer.generation).get();
     HPX_TEST(snapshot(r).empty());
 
     joined const rejoined = join(r, here);
@@ -813,10 +816,9 @@ void test_leave_releases_one_of_two_joins()
     joined const peer = join(r, here);
 
     // the second join finds the entry ready and returns it
-    r.join(hpx::launch::sync, here);
-    std::uint64_t const join_epoch = join_epoch_of(r);
+    HPX_TEST_EQ(r.join(hpx::launch::sync, here).generation, peer.generation);
 
-    leave_async(r, here, join_epoch).get();
+    leave_async(r, here, peer.generation).get();
     auto const peers = snapshot(r);
     HPX_TEST_EQ(peers.size(), static_cast<std::size_t>(1));
     if (!peers.empty())
@@ -824,7 +826,7 @@ void test_leave_releases_one_of_two_joins()
         HPX_TEST_EQ(peers.front().generation, peer.generation);
     }
 
-    leave_async(r, here, join_epoch).get();
+    leave_async(r, here, peer.generation).get();
     HPX_TEST(snapshot(r).empty());
 }
 
@@ -851,6 +853,33 @@ void test_leave_with_joined_peer()
     HPX_TEST(snapshot(r).empty());
 }
 
+// The peer starts a new lifecycle while it is joined: its entry stays, at
+// the newer join epoch, and a later join() returns that epoch. A leave()
+// with what the first join() returned still releases that join's reference,
+// whatever epoch the entry is at now, so both leaves together remove it.
+void test_leave_after_epoch_moved_on()
+{
+    hpx::id_type const here = hpx::find_here();
+    hpx::supervision::registry const r(here);
+
+    hpx::supervision::joined_peer const first = r.join(hpx::launch::sync, here);
+
+    // the lifecycle observer moves the entry on to the newer epoch
+    publish(here, hpx::supervision::event::started, first.join_epoch + 1);
+    HPX_TEST(wait_for([&] { return join_epoch_of(r) > first.join_epoch; }));
+
+    hpx::supervision::joined_peer const second =
+        r.join(hpx::launch::sync, here);
+    HPX_TEST_EQ(second.join_epoch, first.join_epoch + 1);
+    HPX_TEST_EQ(second.generation, first.generation);
+
+    r.leave(here, first).get();
+    HPX_TEST_EQ(snapshot(r).size(), static_cast<std::size_t>(1));
+
+    r.leave(here, second).get();
+    HPX_TEST(snapshot(r).empty());
+}
+
 int main()
 {
     test_newer_lifecycle_between_check_and_removal_wins();
@@ -866,6 +895,7 @@ int main()
     test_waiting_leave_keeps_rejoined_entry();
     test_leave_releases_one_of_two_joins();
     test_leave_with_joined_peer();
+    test_leave_after_epoch_moved_on();
 
     return hpx::util::report_errors();
 }

@@ -407,9 +407,12 @@ Registry client
 .. cpp:struct:: hpx::supervision::joined_peer
 
     Returned by :hpx:func:`registry::join() <hpx::supervision::registry::join>`. Holds ``target``, the peer's locality
-    (the value passed to :hpx:func:`join() <hpx::supervision::registry::join>`), and ``join_epoch``, the epoch the peer
-    was joined at. ``join_epoch`` is used by :hpx:func:`registry::leave() <hpx::supervision::registry::leave>` to tell a
-    join apart from a later re-join of the same locality. Note that
+    (the value passed to :hpx:func:`join() <hpx::supervision::registry::join>`), ``join_epoch``, the epoch the peer
+    was joined at, and ``generation``, the registry entry the join holds (see
+    ``peer_snapshot::generation``). ``generation`` is used by
+    :hpx:func:`registry::leave() <hpx::supervision::registry::leave>` to release
+    the join's reference on that very entry: the peer's epoch may have moved on
+    since, while a later re-join of the same locality has a new entry. Note that
     ``joined_peer::join_epoch`` defaults to ``0``, while
     ``discovered_peer::join_epoch`` defaults to :hpx:var:`unjoined_epoch <hpx::supervision::unjoined_epoch>`.
 
