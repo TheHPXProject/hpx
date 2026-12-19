@@ -285,6 +285,11 @@ namespace {
         auto local_registry = hpx::supervision::registry(here);
 
         std::vector<hpx::supervision::discovered_peer> joined;
+
+        // The epoch of this cycle, set once event::started was published
+        // under it (0 before): a rollback ends that epoch with a terminal
+        // event, see below.
+        std::uint64_t started_epoch = 0;
         hpx::detail::try_catch_exception_ptr(
             [&]() {
                 // New, strictly increasing epoch for this cycle's event::start
@@ -292,6 +297,7 @@ namespace {
                 std::uint64_t const new_epoch = ++ds.epoch_;
                 hpx::supervision::publish_event(
                     here, hpx::supervision::event::started, new_epoch);
+                started_epoch = new_epoch;
 
                 // Step 3: register symbol name.
                 if (!local_registry.register_name(hpx::launch::sync))
@@ -334,6 +340,21 @@ namespace {
                 // Step 5: unregister both names, best-effort.
                 hpx::error_code ec1(hpx::throwmode::lightweight);
                 local_registry.unregister_name(hpx::launch::sync, ec1);
+
+                // Step 6: end the epoch of this cycle with event::failed,
+                // best-effort. Peers may have joined this locality while the
+                // discovery pass ran (its name was registered then), and their
+                // observers saw event::started. Without a terminal event they
+                // would only notice that this cycle is over once their failure
+                // detection finds it silent. (The pulse has ended by now, so
+                // no event::started follows this one; a later init() starts a
+                // new, higher epoch.)
+                if (started_epoch != 0)
+                {
+                    hpx::error_code ec2(hpx::throwmode::lightweight);
+                    hpx::supervision::publish_event(here,
+                        hpx::supervision::event::failed, started_epoch, ec2);
+                }
 
                 std::rethrow_exception(e);
             });
