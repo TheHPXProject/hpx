@@ -21,6 +21,10 @@
 //                        wrong_return_exit_code)
 //   default              sets no handler: the process ends with
 //                        hpx::supervision::root_locality_failed_exit_code
+//   default_flushes      the same, with output buffered by std::cout, and a
+//                        std::cerr that throws on every write: the default
+//                        handler still has to flush std::cout, see
+//                        prepare_flush_check()
 //   leave                leaves supervision once locality 0 asks for it, and
 //                        then the application (hpx::disconnect()), exit
 //                        code 0
@@ -48,6 +52,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <ios>
+#include <iostream>
 #include <string>
 
 namespace {
@@ -106,6 +112,40 @@ namespace {
                 wrong_return_exit_code);
     }
 
+    // The scenario default_flushes: std::cout writes to the file the test
+    // checks (see flush_check_file()) through a buffer of its own, which only
+    // std::cout.flush() writes out: neither std::fflush() nor
+    // std::quick_exit() reach it. The text written to it stays in that
+    // buffer, it is much smaller than the buffer. std::cerr is broken and
+    // throws on every write, as the default handler writes to it before it
+    // flushes the streams: a failing write must not keep it from flushing
+    // the others.
+    void prepare_flush_check(std::string const& result_file)
+    {
+        // Never destroyed: std::cout still uses it while the process ends,
+        // also if it ends normally (if the test fails).
+        auto* const buffer = new std::filebuf;
+        if (!buffer->open(
+                flush_check_file(result_file), std::ios::out | std::ios::trunc))
+        {
+            std::_Exit(wrong_handler_exit_code);
+        }
+        std::cout.rdbuf(buffer);
+        std::cout << flush_check_text;
+
+        // Setting the mask of a stream that is bad already throws right
+        // away, every write afterwards throws as well.
+        std::cerr.setstate(std::ios::badbit);
+        try
+        {
+            std::cerr.exceptions(std::ios::badbit);
+        }
+        catch (std::ios::failure const&)
+        {
+            // expected, see above
+        }
+    }
+
     // Leaves supervision once locality 0 asks for it, the locality stays
     // connected to the application. Every locality has to leave supervision
     // before the application ends: the termination detection that
@@ -154,6 +194,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
     if (scenario == "handler")
     {
         set_exiting_handler();
+    }
+    else if (scenario == "default_flushes")
+    {
+        prepare_flush_check(vm["result-file"].as<std::string>());
     }
     else if (scenario == "handler_returns")
     {

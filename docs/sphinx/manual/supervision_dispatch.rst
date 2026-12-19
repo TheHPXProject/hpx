@@ -366,7 +366,10 @@ locality 0 (locality 0's heartbeats stopped arriving, or it could not be
 reached several times in a row), it makes the calls still waiting for a
 reply from there fail with ``hpx::error::locality_was_disconnected`` (they
 complete on HPX threads of their own, possibly while the handler below
-already runs), and then:
+already runs; as for every other fenced peer, this doesn't cover
+``hpx::async_continue``, nor calls to an object that supports migration
+whose current locality the caller didn't know, which may still wait
+forever), and then:
 
 - calls the handler the application has set with
   :hpx:func:`set_root_locality_failed_handler() <hpx::supervision::set_root_locality_failed_handler>`, on an HPX thread of its own, or

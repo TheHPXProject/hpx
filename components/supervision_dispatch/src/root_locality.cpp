@@ -94,6 +94,20 @@ namespace {
             });
     }
 
+    // Runs f, and drops any exception it throws. The default handler uses
+    // it for each of its writes to the standard streams: a stream that throws
+    // (the application may have enabled exceptions for it, see
+    // std::ios::exceptions()) must neither keep the process from ending nor
+    // keep the other streams from being flushed.
+    template <typename F>
+    void ignore_exceptions(F&& f) noexcept
+    {
+        hpx::detail::try_catch_exception_ptr(
+            HPX_FORWARD(F, f), [](std::exception_ptr const&) {
+                // nothing to do, see above
+            });
+    }
+
     // Runs the handler set by the application, or the default handler if
     // there is none. An exception that escapes the application's handler, or
     // keeps it from being run (copying it may throw), ends the process like
@@ -140,40 +154,47 @@ namespace hpx::supervision {
         // Nothing below may keep the process from ending: writing to the
         // streams throws if the application enabled exceptions for them
         // (std::ios::exceptions()), and formatting may throw as well.
-        hpx::detail::try_catch_exception_ptr(
-            [&]() {
-                // Tell why the process ends. The HPX log may be sent to the
-                // console, which is locality 0, so write to std::cerr as well.
-                std::uint32_t const here = hpx::get_locality_id();
-                LRT_(fatal).format(
-                    "hpx::supervision: locality {} found the root locality "
-                    "(locality 0) to have failed (epoch {}), ending the "
-                    "process with exit code {}",
-                    here, state.epoch, root_locality_failed_exit_code);
+        bool reported = false;
+        ignore_exceptions([&]() {
+            // Tell why the process ends. The HPX log may be sent to the
+            // console, which is locality 0, so write to std::cerr as well.
+            std::uint32_t const here = hpx::get_locality_id();
+            LRT_(fatal).format(
+                "hpx::supervision: locality {} found the root locality "
+                "(locality 0) to have failed (epoch {}), ending the "
+                "process with exit code {}",
+                here, state.epoch, root_locality_failed_exit_code);
 
-                std::cerr << hpx::util::format(
-                    "hpx::supervision: locality {} found the root locality "
-                    "(locality 0) to have failed (epoch {}), ending the "
-                    "process with exit code {}\n",
-                    here, state.epoch, root_locality_failed_exit_code);
+            std::cerr << hpx::util::format(
+                "hpx::supervision: locality {} found the root locality "
+                "(locality 0) to have failed (epoch {}), ending the "
+                "process with exit code {}\n",
+                here, state.epoch, root_locality_failed_exit_code);
+            reported = true;
+        });
 
-                // Neither std::quick_exit() nor std::_Exit() flush the
-                // standard streams, so do it here, so that nothing the
-                // application wrote is lost. The log messages queued for the
-                // console (locality 0) can't be sent anymore, flushing them
-                // (hpx::components::cleanup_logging()) would wait for
-                // locality 0.
-                std::cout.flush();
-                std::clog.flush();
-                std::cerr.flush();
-            },
-            [](std::exception_ptr const&) {
-                // Tell why the process ends at least without the details,
-                // through C's stdio, which doesn't throw.
-                std::fputs("hpx::supervision: the root locality (locality 0) "
-                           "was found to have failed, ending the process\n",
-                    stderr);
-            });
+        if (!reported)
+        {
+            // Tell why the process ends at least without the details, through
+            // C's stdio, which doesn't throw.
+            std::fputs("hpx::supervision: the root locality (locality 0) was "
+                       "found to have failed, ending the process\n",
+                stderr);
+        }
+
+        // Neither std::quick_exit() nor std::_Exit() flush the standard
+        // streams, so do it here, so that nothing the application wrote is
+        // lost. Each stream on its own: one that throws (e.g. std::cerr,
+        // which the diagnostic above may have found broken) must not keep the
+        // others from being flushed. The C++ streams may have buffers of
+        // their own (std::ios::sync_with_stdio(false), or a different stream
+        // buffer), which std::fflush() below doesn't reach. The log messages
+        // queued for the console (locality 0) can't be sent anymore, flushing
+        // them (hpx::components::cleanup_logging()) would wait for
+        // locality 0.
+        ignore_exceptions([]() { std::cout.flush(); });
+        ignore_exceptions([]() { std::clog.flush(); });
+        ignore_exceptions([]() { std::cerr.flush(); });
         std::fflush(nullptr);
 
         // Don't shut down the runtime, nor destroy static objects, as both
@@ -256,7 +277,14 @@ namespace hpx::supervision {
                 });
             },
             [&](std::exception_ptr const&) {
-                run_root_locality_failed_handler(state);
+                // The same check as in the posted task above: this locality
+                // may have started to leave normally after the check further
+                // up, and a thread that can't be created anymore makes that
+                // likely.
+                if (!leaving_normally())
+                {
+                    run_root_locality_failed_handler(state);
+                }
             });
     }
 }    // namespace hpx::supervision

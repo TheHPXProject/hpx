@@ -134,6 +134,7 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
       handler_before_init
       handler_returns
       default
+      default_flushes
       leave
       finalize_supervision
       finalize_application
@@ -164,6 +165,29 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
       root_locality_failed_worker
     )
   endforeach()
+
+  # The scenario crash with its value given as a separate argument: main() has
+  # to see the same scenario as hpx_main() (see find_option())
+  # cmake-format: off
+  add_hpx_unit_test(
+    "components.supervision_dispatch" root_locality_failed_crash_separate_value
+    EXECUTABLE root_locality_failed
+    PSEUDO_DEPS_NAME root_locality_failed
+    RUN_SERIAL
+    THREADS_PER_LOCALITY 4
+    TIMEOUT 300
+    --launch=$<TARGET_FILE:root_locality_failed_worker>
+    --scenario crash
+    # Force use of the TCP parcelport
+    --hpx:ini=hpx.parcel.tcp.priority=1000
+    --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  # cmake-format: on
+
+  add_hpx_pseudo_dependencies(
+    tests.unit.components.supervision_dispatch.root_locality_failed_crash_separate_value
+    root_locality_failed_worker
+  )
 endif()
 
 foreach(test ${tests})

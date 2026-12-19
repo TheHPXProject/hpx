@@ -45,17 +45,38 @@ inline constexpr int wrong_handler_exit_code = 43;       // handler called wrong
 inline constexpr int handler_returned_exit_code = 44;    // returned, once
 inline constexpr int wrong_return_exit_code = 45;        // returned, not once
 
-// Returns the value of the command line option `name` (given as
-// `name=value`), or an empty string. Used before (and after) the runtime is
-// there to parse the command line.
+// The scenario default_flushes: the worker writes this to std::cout, which it
+// redirects to the file flush_check_file() returns for the result file it is
+// given. The default handler has to flush it there before the process ends.
+inline constexpr char const* flush_check_text = "worker output before exit";
+
+inline std::string flush_check_file(std::string const& result_file)
+{
+    return result_file + ".out";
+}
+
+// Returns the value of the command line option `name`, or an empty string.
+// Used before (and after) the runtime is there to parse the command line, so
+// it accepts the value in both forms the runtime's command line parser
+// accepts, `name=value` and `name value`: main() and hpx_main() have to see
+// the same value (the scenario crash, for instance, runs only if main() sees
+// it).
 inline std::string find_option(int argc, char* argv[], char const* name)
 {
     std::size_t const len = std::strlen(name);
     for (int i = 1; i < argc; ++i)
     {
-        if (std::strncmp(argv[i], name, len) == 0 && argv[i][len] == '=')
+        if (std::strncmp(argv[i], name, len) != 0)
+        {
+            continue;
+        }
+        if (argv[i][len] == '=')
         {
             return argv[i] + len + 1;
+        }
+        if (argv[i][len] == '\0' && i + 1 < argc)
+        {
+            return argv[i + 1];
         }
     }
     return {};

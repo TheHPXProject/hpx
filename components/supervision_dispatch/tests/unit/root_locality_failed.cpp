@@ -17,13 +17,15 @@
 // locality 0 under supervision, and checks how the worker ends, for the
 // scenario given with --scenario:
 //
-//   handler, handler_before_init, handler_returns, default
+//   handler, handler_before_init, handler_returns, default, default_flushes
 //       Locality 0 vanishes from the worker's view: it stops its supervision
 //       heartbeat (and failure detection), which the worker can't tell from
 //       locality 0 having died, as it sees the same: no heartbeats anymore.
 //       This process keeps running, though, so that it can check the
 //       worker's exit code. The worker's handler (or the default one) has to
-//       end it with the expected exit code.
+//       end it with the expected exit code. With default_flushes, the
+//       default handler also has to flush what the worker buffered in
+//       std::cout, although writing to std::cerr throws.
 //   leave
 //       The worker leaves supervision (hpx::supervision::finalize()), then
 //       locality 0 vanishes as above, then the worker leaves the application
@@ -146,7 +148,7 @@ namespace {
         {
             return handler_returned_exit_code;
         }
-        if (scenario == "default")
+        if (scenario == "default" || scenario == "default_flushes")
         {
             return hpx::supervision::root_locality_failed_exit_code;
         }
@@ -177,11 +179,33 @@ namespace {
         hpx::supervision::testing::stop_background_loops();
     }
 
+    // The scenario default_flushes: the default handler has to have flushed
+    // what the worker buffered in std::cout to the file it redirected it to.
+    void check_flushed_output()
+    {
+        std::string const file = flush_check_file(result_file);
+
+        std::string output;
+        {
+            std::ifstream in(file);
+            std::getline(in, output);
+        }
+        HPX_TEST_EQ(output, std::string(flush_check_text));
+
+        std::error_code ec;
+        std::filesystem::remove(file, ec);
+    }
+
     void run_vanish_scenario(std::string const& scenario,
         process::child& worker, hpx::id_type const& target)
     {
         vanish();
         expect_exit_code(worker, expected_exit_code(scenario));
+
+        if (scenario == "default_flushes")
+        {
+            check_flushed_output();
+        }
 
         // shutting down would wait for the worker otherwise
         HPX_TEST_EQ(hpx::force_disconnect(target), 0);
@@ -378,6 +402,35 @@ namespace {
         }
     }
 
+    // Ends and collects every child process this process still has. Used
+    // where the worker's process id didn't arrive: the worker would be left
+    // running otherwise, reparented to this process once locality 0 has
+    // ended (see PR_SET_CHILD_SUBREAPER below), as this process doesn't know
+    // its process id. Locality 0 has ended and was collected when this is
+    // called, so the worker is a child of this process by then.
+    void kill_remaining_children()
+    {
+        // Lists the children of the given thread, the main thread of this
+        // process here, which orphans are reparented to.
+        std::string const children_file =
+            "/proc/self/task/" + std::to_string(::getpid()) + "/children";
+
+        std::vector<pid_t> children;
+        {
+            std::ifstream in(children_file);
+            pid_t pid = 0;
+            while (in >> pid)
+            {
+                children.push_back(pid);
+            }
+        }
+
+        for (pid_t const pid : children)
+        {
+            kill_child(pid);
+        }
+    }
+
     // The scenario crash: runs locality 0 in a child process, and collects
     // the exit code of the worker once locality 0 has ended.
     int run_crash_scenario(
@@ -447,6 +500,8 @@ namespace {
         HPX_TEST(worker > 0);
         if (worker <= 0)
         {
+            // The worker may have started but never answered locality 0.
+            kill_remaining_children();
             return hpx::util::report_errors();
         }
 

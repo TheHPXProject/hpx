@@ -72,7 +72,11 @@ namespace hpx::supervision {
     /// These calls are completed on HPX threads of their own (completing them
     /// runs their continuations), so some of them may complete only while the
     /// handler already runs. A handler can wait for them: they don't need
-    /// locality 0 anymore.
+    /// locality 0 anymore. This covers only the calls the runtime tracks as
+    /// waiting for locality 0: the future of an \a hpx::async_continue, or of
+    /// a call to an object that supports migration made while the caller
+    /// didn't know the object's current locality, may still wait forever, a
+    /// handler must not wait for these.
     ///
     /// \param f  [in] The new handler. An empty function restores the
     ///           default handler.
@@ -122,9 +126,11 @@ namespace hpx::supervision {
     /// runtime, as that would only wait for locality 0: neither static
     /// objects are destroyed nor functions registered with \c std::atexit()
     /// or \a hpx::register_shutdown_function() are called, but functions
-    /// registered with \c std::at_quick_exit() are. Log messages that are
-    /// still queued to be sent to the console (locality 0) are lost; those
-    /// written to files or to the standard streams of this process are not.
+    /// registered with \c std::at_quick_exit() are (by \c std::quick_exit()
+    /// only, the \c std::_Exit() fallback doesn't call them). Log messages
+    /// that are still queued to be sent to the console (locality 0) are
+    /// lost; those written to files or to the standard streams of this
+    /// process are not.
     ///
     /// \param state [in] The lifecycle state recorded for locality 0, as
     ///              passed to a handler (see

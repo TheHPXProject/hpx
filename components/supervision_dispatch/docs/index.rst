@@ -149,7 +149,12 @@ one, by ending the process.
       after the calls still waiting for a reply from locality 0 were made to
       fail with ``hpx::error::locality_was_disconnected``. These calls are
       completed on HPX threads of their own, some possibly only while the
-      handler runs; the handler can wait for them. It may use HPX, but
+      handler runs; the handler can wait for them. This covers only the
+      calls the runtime tracks as waiting for locality 0: the future of an
+      ``hpx::async_continue``, or of a call to an object that supports
+      migration made while the caller didn't know the object's current
+      locality, may still wait forever, so the handler must not wait for
+      these. It may use HPX, but
       nothing that needs locality 0 (AGAS, ``hpx::finalize()``,
       ``hpx::disconnect()``, calls to locality 0), as that would wait
       forever.
@@ -175,7 +180,8 @@ one, by ending the process.
     ``std::quick_exit(root_locality_failed_exit_code)`` (``std::_Exit()``
     where ``std::quick_exit()`` isn't available), without shutting down the
     runtime, which would only wait for locality 0. Functions registered
-    with ``std::at_quick_exit()`` are called, those registered with
+    with ``std::at_quick_exit()`` are called (only by ``std::quick_exit()``,
+    not by the ``std::_Exit()`` fallback), those registered with
     ``std::atexit()`` or ``hpx::register_shutdown_function()`` aren't, and
     static objects aren't destroyed. Log messages still queued for the
     console (locality 0) are lost. Never returns.
