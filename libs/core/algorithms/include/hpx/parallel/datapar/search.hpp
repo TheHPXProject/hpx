@@ -119,7 +119,7 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // search_n under the vectorpack policies: the predicate, called with a
-    // projected pack and the projected value, must return a mask.
+    // projected pack and the value as given, must return a mask.
     HPX_CXX_CORE_EXPORT template <typename Iter, typename V, typename Pred,
         typename Proj>
     constexpr bool search_n_datapar_compatible() noexcept
@@ -166,8 +166,8 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     // The vectorpack policies take datapar_search where the iterators and the
     // predicate allow it (datapar_zip_predicate_applies); the other policies
-    // where datapar_equality_applies accepts the call, comparing with
-    // hpx::parallel::detail::equal_to instead of calling the predicate.
+    // where datapar_equality_applies accepts the call (see
+    // datapar/known_operations.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Sent1, typename Iter2, typename Sent2, typename Pred,
         typename Proj1, typename Proj2>
@@ -243,7 +243,7 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE void hpx_invoke(
         sequential_search_n_t<ExPolicy>, Iter it, std::size_t base_idx,
         std::size_t part_size, std::ptrdiff_t max_start, Size count,
-        V const& value_proj, Token& tok, Pred&& pred, Proj&& proj)
+        V const& value, Token& tok, Pred&& pred, Proj&& proj)
     {
         if constexpr (!hpx::is_vectorpack_execution_policy_v<ExPolicy>)
         {
@@ -251,7 +251,7 @@ namespace hpx::parallel::detail {
             // the value type, as the scalar comparison does
             sequential_search_n_t<datapar_kernel_policy_t<ExPolicy>>{}(it,
                 base_idx, part_size, max_start, count,
-                static_cast<std::iter_value_t<Iter>>(value_proj), tok,
+                static_cast<std::iter_value_t<Iter>>(value), tok,
                 hpx::parallel::detail::equal_to{}, hpx::identity{});
         }
         else if constexpr (search_n_datapar_compatible<Iter, V, Pred, Proj>())
@@ -291,7 +291,7 @@ namespace hpx::parallel::detail {
                 pack_type v(hpx::parallel::traits::vector_pack_load<pack_type,
                     value_type>::unaligned(curr));
 
-                auto mask = HPX_INVOKE(pred, HPX_INVOKE(proj, v), value_proj);
+                auto mask = HPX_INVOKE(pred, HPX_INVOKE(proj, v), value);
 
                 if (!hpx::parallel::traits::any_of(mask))
                 {
@@ -322,7 +322,7 @@ namespace hpx::parallel::detail {
                 // Mixed: process lane by lane to maintain exact carry.
                 for (std::size_t j = 0; j < pack_size; ++j, ++curr)
                 {
-                    if (HPX_INVOKE(pred, HPX_INVOKE(proj, *curr), value_proj))
+                    if (HPX_INVOKE(pred, HPX_INVOKE(proj, *curr), value))
                     {
                         if (++carry >= static_cast<std::ptrdiff_t>(count))
                         {
@@ -347,7 +347,7 @@ namespace hpx::parallel::detail {
                 if (tok.was_cancelled(run_start()))
                     return;
 
-                if (HPX_INVOKE(pred, HPX_INVOKE(proj, *curr), value_proj))
+                if (HPX_INVOKE(pred, HPX_INVOKE(proj, *curr), value))
                 {
                     if (++carry >= static_cast<std::ptrdiff_t>(count))
                     {
@@ -371,7 +371,7 @@ namespace hpx::parallel::detail {
                 decltype((hpx::execution::experimental::to_non_simd(
                     std::declval<ExPolicy>())));
             return sequential_search_n_t<base_policy_type>{}(it, base_idx,
-                part_size, max_start, count, value_proj, tok,
+                part_size, max_start, count, value, tok,
                 HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
         }
     }
@@ -384,7 +384,7 @@ namespace hpx::parallel::detail {
     HPX_HOST_DEVICE HPX_FORCEINLINE Iter hpx_invoke(
         sequential_search_n_t<ExPolicy>, Iter first, Sent last,
         typename std::iterator_traits<Iter>::difference_type n, Size count,
-        V const& value_proj, Pred&& pred, Proj&& proj)
+        V const& value, Pred&& pred, Proj&& proj)
     {
         if constexpr (hpx::traits::is_contiguous_iterator_v<Iter>)
         {
@@ -397,7 +397,7 @@ namespace hpx::parallel::detail {
                 max_start);
             sequential_search_n_t<ExPolicy>{}(first, 0,
                 static_cast<std::size_t>(max_start),
-                static_cast<std::ptrdiff_t>(max_start), count, value_proj, tok,
+                static_cast<std::ptrdiff_t>(max_start), count, value, tok,
                 HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
 
             difference_type const idx = tok.get_data();
@@ -414,8 +414,7 @@ namespace hpx::parallel::detail {
                 decltype((hpx::execution::experimental::to_non_simd(
                     std::declval<ExPolicy>())));
             return sequential_search_n_t<base_policy_type>{}(first, last, n,
-                count, value_proj, HPX_FORWARD(Pred, pred),
-                HPX_FORWARD(Proj, proj));
+                count, value, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
         }
     }
 }    // namespace hpx::parallel::detail
