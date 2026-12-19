@@ -444,6 +444,13 @@ namespace hpx {
     /// migration if the caller didn't know the object's current locality when
     /// it made the call: these may still wait forever.
     ///
+    /// This function may be called while the runtime system is running, and
+    /// from a pre-shutdown function (see
+    /// \a hpx::register_pre_shutdown_function). These run between the two
+    /// rounds of termination detection of \a hpx::finalize(); the second
+    /// round, the shutdown functions and the shutdown of the localities leave
+    /// the removed locality out.
+    ///
     HPX_CXX_EXPORT HPX_EXPORT int force_disconnect(
         hpx::id_type const& locality, hpx::error_code& ec = throws);
 #endif
