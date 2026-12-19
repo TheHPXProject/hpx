@@ -14,7 +14,10 @@
 //   - a worker that discovers nobody announces itself to nobody, and so is
 //     not joined;
 //   - the joined workers are not fenced meanwhile, their heartbeats keep
-//     them alive.
+//     them alive;
+//   - registry::when_joined() becomes ready exactly when a worker was joined
+//     automatically, before or after it is called, with the join epoch the
+//     registry recorded.
 //
 // The workers are launched with process::launch_connecting_locality(), see
 // discovery_worker.cpp.
@@ -71,6 +74,22 @@ namespace {
             [&](auto const& peer) { return peer.peer_locality == locality; });
     }
 
+    // The join epoch this locality's supervision runtime recorded for the
+    // given locality, which has to be joined.
+    std::uint64_t join_epoch_of(hpx::id_type const& locality)
+    {
+        for (auto const& peer :
+            hpx::supervision::testing::local_snapshot_peers())
+        {
+            if (peer.peer_locality == locality)
+            {
+                return peer.join_epoch;
+            }
+        }
+        HPX_TEST(false);
+        return 0;
+    }
+
     struct worker
     {
         process::child child;
@@ -104,7 +123,8 @@ namespace {
         return w;
     }
 
-    void test_auto_join(std::string const& exe)
+    void test_auto_join(
+        hpx::supervision::registry const& registry, std::string const& exe)
     {
         // Joins the worker once its init() registered its registry. It
         // discovers only locality 0, so its init() doesn't wait for the
@@ -123,6 +143,15 @@ namespace {
         HPX_TEST(hpx::async<worker_peers_action>(first.locality).get() ==
             std::vector<std::uint32_t>{0});
 
+        // Asked after the join, when_joined() answers at once, with the join
+        // epoch the registry recorded.
+        {
+            hpx::supervision::joined_peer const joined =
+                registry.when_joined(hpx::launch::sync, first.locality);
+            HPX_TEST_EQ(joined.target, first.locality);
+            HPX_TEST_EQ(joined.join_epoch, join_epoch_of(first.locality));
+        }
+
         // A worker that runs init() only later: it doesn't announce itself
         // until then, so it isn't joined before (wait a bit, a join would
         // take a few milliseconds).
@@ -133,8 +162,13 @@ namespace {
             return;
         }
 
+        // Asked before the join, when_joined() waits for it.
+        hpx::future<hpx::supervision::joined_peer> second_joined =
+            registry.when_joined(second.locality);
+
         hpx::this_thread::sleep_for(std::chrono::seconds(1));
         HPX_TEST(!is_joined(second.locality));
+        HPX_TEST(!second_joined.is_ready());
         HPX_TEST(
             !hpx::async<worker_is_supervised_action>(second.locality).get());
 
@@ -147,6 +181,15 @@ namespace {
         HPX_TEST(wait_until([&] { return is_joined(second.locality); }));
         HPX_TEST(hpx::async<worker_peers_action>(second.locality).get() ==
             std::vector<std::uint32_t>{0});
+
+        // ... and when_joined() answers once it was joined
+        HPX_TEST(
+            second_joined.wait_for(test_deadline) == hpx::future_status::ready);
+        {
+            hpx::supervision::joined_peer const joined = second_joined.get();
+            HPX_TEST_EQ(joined.target, second.locality);
+            HPX_TEST_EQ(joined.join_epoch, join_epoch_of(second.locality));
+        }
 
         // The first worker discovered only locality 0, and doesn't join
         // workers automatically.
@@ -166,6 +209,10 @@ namespace {
         }));
         HPX_TEST(hpx::async<worker_peers_action>(third.locality).get().empty());
 
+        // when_joined() waits for it in vain
+        hpx::future<hpx::supervision::joined_peer> third_joined =
+            registry.when_joined(third.locality);
+
         // Neither of the first two workers is fenced while it is alive: wait
         // for a few failure detection windows, both stay joined and
         // admitted. The third one is still not joined.
@@ -177,6 +224,14 @@ namespace {
             HPX_TEST(!hpx::supervision::is_terminal(state.last_event));
         }
         HPX_TEST(!is_joined(third.locality));
+        HPX_TEST(!third_joined.is_ready());
+
+        // when_joined() takes only localities
+        {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            registry.when_joined(hpx::launch::sync, registry.get_id(), ec);
+            HPX_TEST(ec.value() == static_cast<int>(hpx::error::bad_parameter));
+        }
 
         // let the workers go
         for (worker* w : {&first, &second, &third})
@@ -203,7 +258,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
         hpx::launch::sync, hpx::supervision::init_params{.auto_join = true});
     HPX_TEST(handle);
 
-    test_auto_join(vm["launch"].as<std::string>());
+    test_auto_join(handle, vm["launch"].as<std::string>());
 
     hpx::supervision::finalize();
     return hpx::finalize();

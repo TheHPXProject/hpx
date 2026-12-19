@@ -102,6 +102,45 @@ namespace hpx::supervision {
             hpx::id_type const& peer_locality,
             hpx::error_code& ec = hpx::throws) const;
 
+        /// Waits until this registry has joined a peer locality, however the
+        /// join came about: by join(), by the discovery pass of
+        /// hpx::supervision::init(), or by init_params::auto_join. A peer
+        /// that is joined already makes the future ready at once, so it
+        /// doesn't matter whether this is called before or after the join.
+        ///
+        /// This is for applications that start localities while they run:
+        /// with init_params::auto_join, locality 0 joins a new locality in
+        /// the background, and learns here when that has happened, together
+        /// with the join epoch hpx::supervision::register_observer() needs:
+        ///
+        /// \code
+        ///     hpx::supervision::joined_peer const joined =
+        ///         registry.when_joined(new_locality).get();
+        ///     hpx::supervision::register_observer(
+        ///         new_locality, callback, joined.join_epoch);
+        /// \endcode
+        ///
+        /// The future has no time limit of its own; use wait_until() or
+        /// wait_for() to bound it. It fails if the registry ends first.
+        ///
+        /// \param peer_locality The peer locality to wait for.
+        ///
+        /// \return A future that becomes ready with the joined_peer that the
+        ///         successful join of \p peer_locality returned.
+        hpx::future<joined_peer> when_joined(
+            hpx::id_type const& peer_locality) const;
+
+        /// \copydoc when_joined(hpx::id_type const&) const
+        ///
+        /// \param peer_locality The peer locality to wait for.
+        /// \param ec Used to hold the error code that results from the
+        ///           operation instead of throwing an exception on failure.
+        ///
+        /// \return The joined_peer of \p peer_locality.
+        joined_peer when_joined(hpx::launch::sync_policy,
+            hpx::id_type const& peer_locality,
+            hpx::error_code& ec = hpx::throws) const;
+
         /// Returns a point-in-time snapshot of all fully joined, non-evicting
         /// peers held by the underlying registry component.
         ///

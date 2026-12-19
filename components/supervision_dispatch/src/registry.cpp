@@ -55,6 +55,19 @@ namespace hpx::supervision {
             .get(ec);
     }
 
+    hpx::future<joined_peer> registry::when_joined(
+        hpx::id_type const& peer_locality) const
+    {
+        using action_type = server::registry::when_joined_action;
+        return hpx::async(action_type(), this->get_id(), peer_locality);
+    }
+
+    joined_peer registry::when_joined(hpx::launch::sync_policy,
+        hpx::id_type const& peer_locality, hpx::error_code& ec) const
+    {
+        return when_joined(peer_locality).get(ec);
+    }
+
     hpx::future<std::vector<server::peer_snapshot>> registry::snapshot_peers()
         const
     {

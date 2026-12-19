@@ -34,6 +34,8 @@
 
 HPX_REGISTER_ACTION(hpx::supervision::server::registry::join_action,
     supervision_dispatch_registry_join_action)
+HPX_REGISTER_ACTION(hpx::supervision::server::registry::when_joined_action,
+    supervision_dispatch_registry_when_joined_action)
 HPX_REGISTER_ACTION(hpx::supervision::server::registry::snapshot_peers_action,
     supervision_dispatch_registry_snapshot_peers_action)
 HPX_REGISTER_ACTION(hpx::supervision::server::registry::leave_action,
@@ -612,6 +614,9 @@ namespace hpx::supervision::server {
         bool need_cleanup = false;
         bool preserve_terminal_state = false;
 
+        // the callers of when_joined() to answer once this join has completed
+        std::vector<hpx::promise<joined_peer>> waiters;
+
         {
             std::unique_lock l(mtx_);
             peer_entry& entry = peers_.at(peer_locality);
@@ -660,6 +665,15 @@ namespace hpx::supervision::server {
                 peers_.erase(peer_locality);
                 need_cleanup = true;
             }
+            else if (auto const w = join_waiters_.find(peer_locality);
+                w != join_waiters_.end())
+            {
+                // The peer is joined now: take the callers of when_joined()
+                // waiting for it out, to answer them below. A join that ends
+                // in the eviction above leaves them waiting for the next one.
+                waiters = HPX_MOVE(w->second);
+                join_waiters_.erase(w);
+            }
             cond_.notify_all(HPX_MOVE(l));
         }
 
@@ -668,7 +682,46 @@ namespace hpx::supervision::server {
             cleanup_peer(peer_locality, lifecycle_observer, activity_observer,
                 preserve_terminal_state);
         }
-        return {.target = peer_locality, .join_epoch = reported_join_epoch};
+
+        // Outside of mtx_: setting a value may run the continuations attached
+        // to the waiting futures right here.
+        joined_peer const joined{
+            .target = peer_locality, .join_epoch = reported_join_epoch};
+        for (hpx::promise<joined_peer>& waiter : waiters)
+        {
+            waiter.set_value(joined);
+        }
+        return joined;
+    }
+
+    hpx::future<joined_peer> registry::when_joined(
+        hpx::id_type const& peer_locality)
+    {
+        if (!hpx::naming::is_locality(peer_locality))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "hpx::supervision::server::registry::when_joined",
+                "The id passed as peer_locality is not representing a "
+                "locality");
+        }
+
+        std::scoped_lock<hpx::spinlock> l(mtx_);
+
+        // Joined already: answer at once, with what join() returned. An entry
+        // that is still joining, or about to be evicted, doesn't count: the
+        // caller waits for the join that completes (see join()).
+        if (auto const it = peers_.find(peer_locality);
+            it != peers_.end() && it->second.ready && !it->second.evict_pending)
+        {
+            return hpx::make_ready_future(
+                joined_peer{.target = it->second.peer_locality,
+                    .join_epoch = it->second.join_epoch});
+        }
+
+        // Not yet: join() answers once it has joined the peer. Checking and
+        // adding under the same lock join() takes to mark the entry ready
+        // means no join can slip in between unnoticed.
+        return join_waiters_[peer_locality].emplace_back().get_future();
     }
 
     // Implementation note: iterates peers_ under mtx_ and copies out the
