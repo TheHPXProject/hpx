@@ -139,20 +139,24 @@ namespace hpx::parallel::util::detail {
             if (current_ >= count_)
             {
                 // reached the end of the sequence
-                target() = next(target(), 0, 0);
                 chunk() = 0;
             }
             else if (current_ == count_ - last_chunk_size_)
             {
                 // reached last chunk
-                target() = next(target(), 0, last_chunk_size_);
                 chunk() = last_chunk_size_;
             }
             else
             {
                 // normal chunk
-                target() = next(target(), 0, chunk_size_);
                 chunk() = chunk_size_;
+            }
+
+            // the chunk starts where the given iterator points, only a range
+            // has to be cut to the chunk
+            if constexpr (!is_iterator && !std::is_integral_v<IterOrR>)
+            {
+                target() = next(target(), 0, chunk());
             }
         }
 
@@ -381,21 +385,25 @@ namespace hpx::parallel::util::detail {
             if (current_ >= count_)
             {
                 // reached the end of the sequence
-                target() = next(target(), 0, 0);
                 chunk() = 0;
             }
             else if (current_ == count_ - last_chunk_size_)
             {
                 // reached last chunk
-                target() = next(target(), 0, last_chunk_size_);
                 chunk() = last_chunk_size_;
             }
             else
             {
                 // normal chunk
                 HPX_ASSERT(current_ < count_ - last_chunk_size_);
-                target() = next(target(), 0, chunk_size_);
                 chunk() = chunk_size_;
+            }
+
+            // the chunk starts where the given iterator points, only a range
+            // has to be cut to the chunk
+            if constexpr (!is_iterator && !std::is_integral_v<IterOrR>)
+            {
+                target() = next(target(), 0, chunk());
             }
         }
 
