@@ -14,6 +14,11 @@
 // A launch that fails releases its name: one whose program can't be run, and
 // one whose initializer throws once the process was started (the process is
 // ended then, it doesn't connect).
+//
+// Launched with hpx::launch::async, the child is returned before the new
+// locality has connected, and its locality() becomes ready once it has. It
+// fails if the program ends before it connects: by itself, or because the
+// caller gave up waiting and ended it.
 
 #include <hpx/config.hpp>
 
@@ -248,6 +253,68 @@ namespace {
         HPX_TEST_EQ(hpx::find_all_localities().size(), before);
     }
 
+    // Launched without waiting: the child is returned at once, and its
+    // locality() becomes ready with the id of the new locality once it has
+    // connected.
+    void test_async_launch()
+    {
+        std::size_t const before = hpx::find_all_localities().size();
+
+        hpx::distributed::latch done(2);
+        done.register_as(launched_locality::done_latch);
+
+        process::child c = process::launch_connecting_locality(
+            hpx::launch::async, exe, {}, {}, 4);
+
+        hpx::future<hpx::id_type> id = c.locality();
+        HPX_TEST(
+            id.wait_for(std::chrono::seconds(60)) == hpx::future_status::ready);
+        HPX_TEST_EQ(check_launched(c, 4), id.get());
+
+        done.arrive_and_wait();
+        HPX_TEST_EQ(c.wait_for_exit(hpx::launch::sync), 0);
+        HPX_TEST(wait_for_localities(before));
+    }
+
+    // checks that the locality() of a child that ended before it connected
+    // fails with network_error, and that its startup name was released
+    void check_never_connected(process::child const& c, std::uint64_t spawn_id)
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        c.locality().get(ec);
+        HPX_TEST(ec.value() == static_cast<int>(hpx::error::network_error));
+
+        // (the name is released right before the future fails)
+        hpx::error_code ec2(hpx::throwmode::lightweight);
+        HPX_TEST(!hpx::agas::resolve_name(
+            hpx::launch::sync, startup_name(spawn_id), ec2));
+    }
+
+    // a launched program that exits before it connects
+    void test_async_exit_before_connecting()
+    {
+        process::child c = process::launch_connecting_locality(
+            hpx::launch::async, exe, {"--exit-before-connecting"}, {}, 5);
+
+        check_never_connected(c, 5);
+        HPX_TEST_EQ(c.wait_for_exit(hpx::launch::sync), 3);
+    }
+
+    // A launched program that doesn't connect within the time the caller is
+    // willing to wait: the caller still has the child, and ends it.
+    void test_async_give_up_waiting()
+    {
+        process::child c = process::launch_connecting_locality(
+            hpx::launch::async, exe, {"--never-connect"}, {}, 6);
+
+        hpx::future<hpx::id_type> id = c.locality();
+        HPX_TEST(id.wait_for(std::chrono::seconds(2)) ==
+            hpx::future_status::timeout);
+
+        c.terminate(hpx::launch::sync);
+        check_never_connected(c, 6);
+    }
+
     // a child process that isn't a locality has no locality's id
     void test_not_a_locality()
     {
@@ -288,6 +355,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_name_taken();
     test_failed_start_releases_name();
     test_failed_initializer_releases_name();
+    test_async_launch();
+    test_async_exit_before_connecting();
+    test_async_give_up_waiting();
     test_not_a_locality();
 
     return hpx::finalize();

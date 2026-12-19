@@ -16,6 +16,10 @@
 
 #include "launched_locality.hpp"
 
+#include <chrono>
+#include <string_view>
+#include <thread>
+
 int hpx_main()
 {
     // wait until the test has asked this locality for its id
@@ -29,6 +33,25 @@ int hpx_main()
 
 int main(int argc, char* argv[])
 {
+    // The test also launches this program as a child process that never
+    // becomes a locality: one that exits right away, and one that runs until
+    // it is ended (see launched_locality.cpp).
+    for (int i = 1; i != argc; ++i)
+    {
+        std::string_view const arg = argv[i];
+        if (arg == "--exit-before-connecting")
+        {
+            return 3;
+        }
+        if (arg == "--never-connect")
+        {
+            for (;;)
+            {
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+            }
+        }
+    }
+
     // this connects to the running test as a new locality
     hpx::init_params init_args;
     init_args.mode = hpx::runtime_mode::connect;

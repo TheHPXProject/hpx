@@ -429,49 +429,74 @@ namespace hpx::components::process {
         }
     }
 
+    child detail::watch_connecting_locality(
+        child launched, std::shared_ptr<startup_name> startup)
+    {
+        // The launcher runs on this locality. Holding it here keeps the
+        // component alive until the watch below has ended, also if all of
+        // its clients went away meanwhile.
+        std::shared_ptr<server::child> launcher =
+            hpx::get_ptr<server::child>(hpx::launch::sync, launched.get_id());
+
+        // Watch for the id on a thread of its own, by looking at it: waiting
+        // for it would block also if the launcher has ended, and waiting for
+        // the launcher needs an OS thread as long as the locality runs. The
+        // watch ends once the id has arrived, or the launcher has ended (as
+        // terminate() makes it, for a caller that gives up waiting). It holds
+        // the startup name until then.
+        hpx::shared_future<hpx::id_type> locality = hpx::async(
+            [launcher, startup = HPX_MOVE(startup)]() mutable -> hpx::id_type {
+                hpx::shared_future<hpx::id_type> const id = startup->locality();
+                while (!id.is_ready())
+                {
+                    // (a locality that has connected may have exited already)
+                    if (std::optional<int> const exit_code =
+                            launcher->try_get_exit_code();
+                        exit_code && !id.is_ready())
+                    {
+                        // If the process that ended was the program itself,
+                        // nobody sends an id to the promise anymore: the name
+                        // is released now (see startup_name), before the
+                        // future fails, so that it can be used again as soon
+                        // as the caller learns that the launch has failed. A
+                        // launcher on another host may have left the locality
+                        // running, the name is kept then (see
+                        // startup_name::keep).
+                        startup.reset();
+
+                        HPX_THROW_EXCEPTION(hpx::error::network_error,
+                            "hpx::components::process::"
+                            "launch_connecting_locality",
+                            "the launcher ended with the exit code {} before "
+                            "the new locality has connected",
+                            *exit_code);
+                    }
+                    hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+                return id.get();
+            });
+
+        // The launcher doesn't know the locality it started, as it waited for
+        // nothing: it gets the future of its id here, before its client is
+        // handed out.
+        launcher->set_locality(HPX_MOVE(locality));
+        return launched;
+    }
+
     child detail::wait_for_connecting_locality(
-        child launched, startup_name& startup_name)
+        child launched, std::shared_ptr<startup_name> startup)
     {
         // The launcher runs (execute() returned it): the locality it starts
         // may connect also if the launcher ends before, so the name is kept
         // until its id arrives (see startup_name::keep).
-        startup_name.keep();
+        startup->keep();
 
-        // The name is held by the caller until this returns. Whether the
-        // locality has connected is told by the arrival of its id, not by the
-        // name being unregistered: a locality may exit as soon as it has sent
-        // its id, before that.
-        hpx::shared_future<hpx::id_type> const& reported =
-            startup_name.reported();
+        child watched =
+            watch_connecting_locality(HPX_MOVE(launched), HPX_MOVE(startup));
 
-        // the launcher runs on this locality
-        std::shared_ptr<server::child> const launcher =
-            hpx::get_ptr<server::child>(hpx::launch::sync, launched.get_id());
-
-        // Wait for the id by looking at it: waiting for it would block here
-        // also if the launcher has ended, and waiting for the launcher needs an
-        // OS thread as long as the locality runs.
-        while (!reported.is_ready())
-        {
-            // (a locality that has connected may have exited already)
-            if (std::optional<int> const exit_code =
-                    launcher->try_get_exit_code();
-                exit_code && !reported.is_ready())
-            {
-                HPX_THROW_EXCEPTION(hpx::error::network_error,
-                    "hpx::components::process::launch_connecting_locality",
-                    "the launcher ended with the exit code {} before the new "
-                    "locality has connected",
-                    *exit_code);
-            }
-            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-
-        // The launcher doesn't know the locality it started, as it waited for
-        // nothing: it gets its id here, before its client is handed out (once
-        // the name has been unregistered, see startup_name).
-        launcher->set_locality(startup_name.locality().get());
-        return launched;
+        // rethrows if the launcher ended before the locality has connected
+        watched.locality(hpx::launch::sync);
+        return watched;
     }
 
     // Launch the given executable as a connecting HPX locality
@@ -492,6 +517,34 @@ namespace hpx::components::process {
             process::start_in_dir(launch.directory),
             process::throw_on_error(),
             process::wait_on_latch(launch.latch));
+        // clang-format on
+    }
+
+    // The same, without waiting for the new locality to connect
+    child launch_connecting_locality(hpx::launch::async_policy,
+        std::string const& to_launch,
+        std::vector<std::string> const& outer_args,
+        std::vector<std::string> const& outer_env,
+        std::optional<std::uint64_t> spawn_id)
+    {
+        detail::connecting_locality_launch const launch =
+            detail::prepare_connecting_locality(
+                to_launch, outer_args, outer_env, spawn_id);
+
+        // Without wait_on_latch: the new locality is watched for instead.
+        // The name is held from before the process starts (see
+        // startup_name), and released if it can't be started.
+        auto startup = std::make_shared<detail::startup_name>(launch.latch);
+
+        // clang-format off
+        return detail::watch_connecting_locality(
+            process::execute(hpx::find_here(),
+                process::run_exe(launch.executable),
+                process::set_args(launch.args),
+                process::set_env(launch.env),
+                process::start_in_dir(launch.directory),
+                process::throw_on_error()),
+            HPX_MOVE(startup));
         // clang-format on
     }
 }    // namespace hpx::components::process
