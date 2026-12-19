@@ -57,8 +57,27 @@ namespace hpx::components {
 #if defined(HPX_HAVE_NETWORKING)
         using action_type =
             server::perform_migrate_component_action<Component, DistPolicy>;
-        return hpx::detail::async_colocated<action_type>(
-            to_migrate, to_migrate, policy);
+
+        // Invoke the action on the locality the object lives on. The call is
+        // made from here, not forwarded by the locality managing the object's
+        // id (as hpx::detail::async_colocated does): only a call made from
+        // here fails with locality_was_disconnected if the object's locality
+        // is lost while the migration is in progress.
+        auto migrate_from = [to_migrate, policy](hpx::id_type const& locality) {
+            return hpx::async<action_type>(locality, to_migrate, policy);
+        };
+
+        auto locality = agas::get_colocation_id(to_migrate);
+        if (locality.has_value())
+        {
+            return migrate_from(HPX_MOVE(locality).get_value());
+        }
+
+        return locality.get_future().then(hpx::launch::sync,
+            [migrate_from = HPX_MOVE(migrate_from)](
+                hpx::future<hpx::id_type>&& f) {
+                return migrate_from(f.get());
+            });
 #else
         return hpx::make_ready_future(to_migrate);
 #endif

@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2011-2025 Hartmut Kaiser
+//  Copyright (c) 2011-2026 Hartmut Kaiser
 //  Copyright (c) 2016 Parsa Amini
 //  Copyright (c) 2016 Thomas Heller
 //
@@ -2690,6 +2690,32 @@ namespace hpx::agas {
             naming::detail::get_stripped_gid(id.get_gid()));
 
         return primary_ns_.end_migration(gid);
+    }
+
+    bool addressing_service::end_migration(
+        hpx::id_type const& id, naming::address const& addr)
+    {
+        if (!id || !addr)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "addressing_service::end_migration",
+                "invalid reference id or address");
+        }
+
+        HPX_ASSERT(naming::detail::is_migratable(id.get_gid()));
+
+        naming::gid_type const gid(
+            naming::detail::get_stripped_gid(id.get_gid()));
+
+        // the object lives on the locality given by the address
+        gva const g(addr.locality_, addr.type_, 1, addr.address_, 0);
+        return primary_ns_.end_migration(gid, g, addr.locality_);
+    }
+
+    void addressing_service::end_migrations_of_locality(
+        std::uint32_t const locality_id)
+    {
+        primary_ns_.end_migrations_of_locality(locality_id);
     }
 
     bool addressing_service::was_object_migrated_locked(

@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Lelbach
-//  Copyright (c) 2011-2025 Hartmut Kaiser
+//  Copyright (c) 2011-2026 Hartmut Kaiser
 //  Copyright (c) 2016 Parsa Amini
 //  Copyright (c) 2016 Thomas Heller
 //
@@ -1288,6 +1288,15 @@ namespace hpx::agas {
         hpx::future<std::pair<hpx::id_type, naming::address>> begin_migration(
             hpx::id_type const& id);
         bool end_migration(hpx::id_type const& id);
+
+        /// Commit the migration of an object: rebind its id to the new
+        /// address and end the migration, atomically. Returns false if the
+        /// id is not being migrated (anymore).
+        bool end_migration(hpx::id_type const& id, naming::address const& addr);
+
+        /// End the migrations started by the given (lost) locality of the
+        /// objects whose ids are managed by this locality.
+        void end_migrations_of_locality(std::uint32_t locality_id);
 
         /// Check whether an object is marked as having migrated away.
         std::pair<bool, components::pinned_ptr> was_object_migrated(
