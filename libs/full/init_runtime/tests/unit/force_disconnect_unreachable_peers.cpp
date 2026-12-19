@@ -171,10 +171,19 @@ namespace {
         }
 
         // The caller lists the worker it is returned (this local object goes
-        // away). A launch that failed throws, which ends the test as before;
-        // the worker has exited then.
+        // away). A worker that exited before it connected makes the launch
+        // fail: the test fails then, and fail_now ends the workers launched
+        // before (this one has exited already).
         std::erase(running_workers, &worker);
-        connected.get();
+        try
+        {
+            connected.get();
+        }
+        catch (std::exception const& e)
+        {
+            fail_now("worker " + std::to_string(spawn_id) +
+                " did not connect: " + e.what());
+        }
         HPX_TEST(worker);
 
         hpx::id_type new_locality;
