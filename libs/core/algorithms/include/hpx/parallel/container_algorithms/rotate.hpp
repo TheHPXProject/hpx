@@ -438,7 +438,7 @@ namespace hpx::ranges {
                             parallel::util::in_out_result<FwdIter, Sent>>()
                             .call(hpx::execution::seq, first, middle, last));
                 },
-                first, last);
+                middle, last);
         }
 
         template <typename ExPolicy, typename FwdIter, typename Sent>
@@ -470,7 +470,7 @@ namespace hpx::ranges {
                             .call2(HPX_MOVE(policy), is_seq(), first, middle,
                                 last));
                 },
-                first, last);
+                middle, last);
         }
 
         template <typename Rng>
@@ -490,7 +490,7 @@ namespace hpx::ranges {
                                     std::ranges::sentinel_t<Rng>>>()
                             .call(hpx::execution::seq, first, middle, sent));
                 },
-                first, sent);
+                middle, sent);
         }
 
         template <typename ExPolicy, typename Rng>
@@ -521,7 +521,7 @@ namespace hpx::ranges {
                             .call2(HPX_MOVE(policy), is_seq(), first, middle,
                                 sent));
                 },
-                first, sent);
+                middle, sent);
         }
     } rotate{};
 

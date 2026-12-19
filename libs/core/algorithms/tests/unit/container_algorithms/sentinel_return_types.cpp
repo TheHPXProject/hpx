@@ -34,16 +34,16 @@ namespace {
         }
     };
 
-    struct first_position_throwing_sentinel
+    struct position_throwing_sentinel
     {
-        std::vector<int>::iterator first;
+        std::vector<int>::iterator position;
         std::vector<int>::iterator last;
 
         friend bool operator==(std::vector<int>::iterator const& it,
-            first_position_throwing_sentinel const& sent)
+            position_throwing_sentinel const& sent)
         {
-            if (it == sent.first)
-                throw std::runtime_error("comparison at first failed");
+            if (it == sent.position)
+                throw std::runtime_error("comparison at position failed");
             return it == sent.last;
         }
     };
@@ -258,7 +258,7 @@ namespace {
         std::vector<int> values{1, 2, 3, 4};
         auto f = hpx::ranges::rotate(hpx::execution::seq(hpx::execution::task),
             values.begin(), values.begin() + 2,
-            first_position_throwing_sentinel{values.begin(), values.end()});
+            position_throwing_sentinel{values.begin() + 2, values.end()});
         try
         {
             f.get();
@@ -267,6 +267,16 @@ namespace {
         catch (hpx::exception_list const&)
         {
         }
+        HPX_TEST(std::ranges::equal(values, std::array<int, 4>{{1, 2, 3, 4}}));
+    }
+
+    void test_rotate_end_without_first_comparison()
+    {
+        std::vector<int> values{1, 2, 3, 4};
+        auto r = hpx::ranges::rotate(values.begin(), values.end(),
+            position_throwing_sentinel{values.begin(), values.end()});
+        HPX_TEST(r.begin() == values.begin());
+        HPX_TEST(r.end() == values.end());
         HPX_TEST(std::ranges::equal(values, std::array<int, 4>{{1, 2, 3, 4}}));
     }
 
@@ -344,6 +354,7 @@ namespace {
         test_end_before_mutation();
         test_single_bounds_lookup();
         test_no_mutation_before_end_discovery();
+        test_rotate_end_without_first_comparison();
         test_scheduler_policy();
         test_single_worker_executor();
         return hpx::local::finalize();

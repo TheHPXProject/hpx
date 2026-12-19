@@ -491,30 +491,33 @@ namespace hpx::parallel::util {
             }
             else
             {
-                return hpx::future<subrange_type>(
-                    hpx::parallel::execution::async_execute(
-                        HPX_FORWARD(Executor, executor),
-                        [operation = HPX_FORWARD(Operation, operation), first,
-                            sentinel]() mutable -> hpx::future<subrange_type> {
-                            std::unique_ptr<Iterator> last;
-                            try
-                            {
-                                last = std::make_unique<Iterator>(
-                                    std::ranges::next(first, sentinel));
-                            }
-                            catch (...)
-                            {
-                                return hpx::parallel::detail::handle_exception<
-                                    ExPolicy, subrange_type>::call();
-                            }
+                return hpx::parallel::execution::async_execute(
+                    HPX_FORWARD(Executor, executor),
+                    [operation = HPX_FORWARD(Operation, operation), first,
+                        sentinel]() mutable -> hpx::future<subrange_type> {
+                        std::unique_ptr<Iterator> last;
+                        try
+                        {
+                            last = std::make_unique<Iterator>(
+                                std::ranges::next(first, sentinel));
+                        }
+                        catch (...)
+                        {
+                            return hpx::parallel::detail::handle_exception<
+                                ExPolicy, subrange_type>::call();
+                        }
 
-                            auto to_subrange = [last = HPX_MOVE(last)](
-                                                   Iterator iterator) {
-                                return subrange_type(iterator, *last);
-                            };
-                            return hpx::make_future<subrange_type>(
-                                operation(), HPX_MOVE(to_subrange));
-                        }));
+                        auto to_subrange = [last = HPX_MOVE(last)](
+                                               Iterator iterator) {
+                            return subrange_type(iterator, *last);
+                        };
+                        return hpx::make_future<subrange_type>(
+                            operation(), HPX_MOVE(to_subrange));
+                    })
+                    .then(hpx::launch::sync,
+                        [](hpx::future<hpx::future<subrange_type>>&& outer) {
+                            return outer.get();
+                        });
             }
         }
         else
