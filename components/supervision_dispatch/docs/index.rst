@@ -90,7 +90,10 @@ Lifecycle initialization and shutdown
     as soon as the locality learns that the application is shutting down
     (with ``hpx::finalize()`` on the root locality, or when it disconnects),
     which matters for connecting localities that can't know when the
-    application ends.
+    application ends. The dispatcher of such a locality is reset when its
+    runtime shuts down, without publishing ``event::completed`` or
+    unregistering the registry name, so that a runtime started later in the
+    same process can call :hpx:func:`init() <hpx::supervision::init>` again.
 
 .. cpp:function:: bool hpx::supervision::is_initialized() noexcept
 

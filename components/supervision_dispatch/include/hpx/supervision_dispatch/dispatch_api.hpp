@@ -124,6 +124,11 @@ namespace hpx::supervision {
     ///       the application is shutting down (hpx::finalize() on the root
     ///       locality, or this locality disconnecting). A connecting worker
     ///       locality, for instance, can't know when the application ends.
+    ///       When the runtime shuts down without \a finalize() having been
+    ///       called, the dispatcher of this locality is reset as well,
+    ///       without publishing event::completed or unregistering the
+    ///       registry name, so that a runtime started later in the same
+    ///       process can call init() again.
     HPX_SUPERVISION_DISPATCH_EXPORT void finalize();
 
     /// Returns whether the supervision-dispatch runtime for this locality is
