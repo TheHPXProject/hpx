@@ -58,6 +58,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <set>
 #include <sstream>
 #include <string>
@@ -439,9 +440,22 @@ namespace hpx::components::server {
         [[maybe_unused]] std::vector<hpx::id_type> const& locality_ids)
     {
 #if defined(HPX_HAVE_NETWORKING)
-        std::uint32_t const num_localities =
-            static_cast<std::uint32_t>(locality_ids.size());
-        if (num_localities == 1)
+        // The token travels a ring of locality ids, from the highest one down
+        // to 0 (see dijkstra_forward_token), skipping ids it can't be sent to.
+        // Those ids are not contiguous once a locality has gone away (e.g.
+        // after hpx::force_disconnect()), and a locality connecting later gets
+        // a higher id than all others. The ring therefore has to start above
+        // the highest locality id: starting it at the number of localities
+        // would skip every locality whose id is not below that number, and
+        // termination would be detected without those localities ever having
+        // been asked.
+        std::uint32_t const num_localities = std::accumulate(
+            locality_ids.begin(), locality_ids.end(), std::uint32_t(0),
+            [](std::uint32_t const n, hpx::id_type const& id) {
+                return (std::max) (n, naming::get_locality_id_from_id(id) + 1);
+            });
+
+        if (locality_ids.size() == 1)
 #endif
 
         {
