@@ -138,6 +138,11 @@ used CMake options.
    trusted networks: Tracy's protocol has no authentication or encryption.
    This option has no effect on a predefined ``tracy::tracy`` target.
 
+.. option:: HPX_WITH_TRACY_VERBOSE
+
+   Enable extra Tracy client diagnostic messages in Debug builds. Off by
+   default so those messages do not change application output.
+
 .. option:: HPX_WITH_ITTNOTIFY
 
    Enable |ittnotify|_ integration. Building needs only the ITT API header

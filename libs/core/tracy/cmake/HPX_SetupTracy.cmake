@@ -76,9 +76,11 @@ if(NOT TARGET tracy::tracy)
     TracyClient
     PUBLIC $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:TRACY_NO_VERIFY>
   )
-  target_compile_definitions(
-    TracyClient PUBLIC $<$<CONFIG:Debug>:TRACY_VERBOSE>
-  )
+  if(HPX_WITH_TRACY_VERBOSE)
+    target_compile_definitions(
+      TracyClient PUBLIC $<$<CONFIG:Debug>:TRACY_VERBOSE>
+    )
+  endif()
   # Serialise Tracy's DbgHelp calls against HPX's own via the wrappers in
   # hpx_debugging (dbghelp_lock.cpp). TracyClient is static (forced above), so
   # HpxDbgHelp* resolves when hpx_tracy links.

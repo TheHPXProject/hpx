@@ -108,7 +108,8 @@ download.
 * ``TRACY_STATIC``: the Tracy client is a static library that is linked into
   the |hpx| core library, also when |hpx| is built as shared libraries.
 
-In Debug builds the Tracy client also prints extra diagnostic messages
+The Tracy client stays quiet in Debug builds by default. Set
+:option:`HPX_WITH_TRACY_VERBOSE` to enable its extra diagnostic messages
 (``TRACY_VERBOSE``). If your project already defines a ``tracy::tracy`` target
 before |hpx| is configured, |hpx| uses that target and does not apply the
 settings above.

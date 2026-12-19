@@ -1282,6 +1282,10 @@ if(HPX_WITH_TRACY)
     OFF
     CATEGORY "Profiling"
   )
+  hpx_option(
+    HPX_WITH_TRACY_VERBOSE BOOL
+    "Enable verbose Tracy diagnostics in Debug builds" OFF CATEGORY "Profiling"
+  )
 endif()
 
 # Per-subsystem tracing gates (Tracy and ITTNotify; causal is Tracy-only),
