@@ -25,8 +25,16 @@ set(tests
 
 if(HPX_WITH_PARCELPORT_COUNTERS)
   list(APPEND tests zero_copy_counters)
-  set(zero_copy_counters_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2 TIMEOUT
-                                    60
+  # This regression requires host chunks to arrive through the parcelport.
+  set(zero_copy_counters_PARAMETERS
+      LOCALITIES
+      2
+      THREADS_PER_LOCALITY
+      2
+      TIMEOUT
+      60
+      ARGS
+      --hpx:ini=hpx.parcel.conduit_host_chunks=0
   )
 endif()
 

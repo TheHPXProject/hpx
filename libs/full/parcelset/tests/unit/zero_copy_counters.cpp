@@ -9,6 +9,7 @@
 #if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_PARCELPORT_COUNTERS)
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_init.hpp>
+#include <hpx/modules/ini.hpp>
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
@@ -24,6 +25,31 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+struct receive_counters
+{
+    std::int64_t time = 0;
+    std::int64_t parcels = 0;
+    std::int64_t chunks = 0;
+};
+
+receive_counters get_receive_counters()
+{
+    auto const& runtime = hpx::get_runtime_distributed();
+    auto const& ph = runtime.get_parcel_handler();
+    auto const* parcel = runtime.get_config().get_section("hpx.parcel");
+    receive_counters counters;
+    for (auto const& [name, section] : parcel->get_sections())
+    {
+        if (section.has_entry("priority"))
+        {
+            counters.time += ph.get_receiving_time(name, false);
+            counters.parcels += ph.get_parcel_receive_count(name, false);
+            counters.chunks += ph.get_zchunks_recv_count(name, false);
+        }
+    }
+    return counters;
+}
 
 struct received_data
 {
@@ -42,12 +68,10 @@ struct received_data
     template <typename Archive>
     void load(Archive& ar, unsigned)
     {
-        auto const& ph = hpx::get_runtime_distributed().get_parcel_handler();
-        std::string const type =
-            hpx::get_config_entry("hpx.parcel.bootstrap", "tcp");
-        time_before = ph.get_receiving_time(type, false);
-        parcels_before = ph.get_parcel_receive_count(type, false);
-        chunks_before = ph.get_zchunks_recv_count(type, false);
+        auto const counters = get_receive_counters();
+        time_before = counters.time;
+        parcels_before = counters.parcels;
+        chunks_before = counters.chunks;
         ar & first & second;
         // This delay must be included when decoding precedes chunk reception.
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -63,24 +87,19 @@ std::int64_t check_received(received_data const& data)
     HPX_TEST(std::all_of(data.second.begin(), data.second.end(),
         [](char c) { return c == 'b'; }));
 
-    auto const& ph = hpx::get_runtime_distributed().get_parcel_handler();
-    std::string const type =
-        hpx::get_config_entry("hpx.parcel.bootstrap", "tcp");
+    auto const counters = get_receive_counters();
     bool const optimized =
         hpx::get_config_entry("hpx.parcel.zero_copy_optimization", "1") !=
             "0" &&
         hpx::get_config_entry(
             "hpx.parcel.zero_copy_receive_optimization", "1") != "0" &&
         hpx::get_config_entry("hpx.parcel.array_optimization", "1") != "0";
-    std::int64_t const elapsed =
-        ph.get_receiving_time(type, false) - data.time_before;
+    std::int64_t const elapsed = counters.time - data.time_before;
     if (optimized && !data.first.empty())
     {
         HPX_TEST_LTE(std::int64_t(20000000), elapsed);
-        HPX_TEST_LTE(
-            data.parcels_before + 1, ph.get_parcel_receive_count(type, false));
-        HPX_TEST_LTE(
-            data.chunks_before + 2, ph.get_zchunks_recv_count(type, false));
+        HPX_TEST_LTE(data.parcels_before + 1, counters.parcels);
+        HPX_TEST_LTE(data.chunks_before + 2, counters.chunks);
     }
     return elapsed;
 }
