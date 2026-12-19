@@ -23,6 +23,13 @@ set(tests
 
 if(HPX_WITH_NETWORKING)
   list(APPEND tests register_fenced_action)
+
+  # several runtimes one after the other in the same process; MPI can't be
+  # initialized again after it was finalized, which rules out the MPI, LCI, and
+  # LCW parcelports (see multiple_init_distributed)
+  list(APPEND tests multiple_runtimes)
+  set(multiple_runtimes_PARAMETERS LOCALITIES 2 PARCELPORTS gasnet tcp)
+  set(multiple_runtimes_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 endif()
 
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
@@ -161,4 +168,11 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
     --hpx:ini=hpx.parcel.bootstrap=tcp
   )
   # cmake-format: on
+
+  # PSEUDO_DEPS_NAME makes this test's pseudo-target depend on the shared
+  # executable only, the worker it launches needs its own dependency
+  add_hpx_pseudo_dependencies(
+    tests.unit.components.supervision_dispatch.finalize_supervised_peers
+    failure_detection_lost_results_worker
+  )
 endif()
