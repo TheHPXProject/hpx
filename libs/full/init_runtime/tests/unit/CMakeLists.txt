@@ -16,7 +16,7 @@ endif()
 if(HPX_WITH_SUPERVISION)
   if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
     set(tests ${tests} force_disconnect force_disconnect_late_locality
-              unhandled_send_error
+              unhandled_send_error termination_detection_gap
     )
 
     # add executable needed for the force_disconnect tests
@@ -64,9 +64,21 @@ if(HPX_WITH_SUPERVISION)
         --hpx:ini=hpx.parcel.tcp.priority=1000
         --hpx:ini=hpx.parcel.bootstrap=tcp
     )
+
     set(unhandled_send_error_FLAGS
         DEPENDENCIES process_component
     )
+
+    # termination detection with a gap in the locality ids
+    set(termination_detection_gap_PARAMETERS
+        RUN_SERIAL
+        TIMEOUT 180
+        --launch=$<TARGET_FILE:force_disconnect_worker>
+        # Force use of the TCP parcelport
+        --hpx:ini=hpx.parcel.tcp.priority=1000
+        --hpx:ini=hpx.parcel.bootstrap=tcp
+    )
+    set(termination_detection_gap_FLAGS DEPENDENCIES process_component)
     # cmake-format: on
   endif()
 endif()
@@ -114,6 +126,9 @@ if(HPX_WITH_SUPERVISION
     target_compile_definitions(
       unhandled_send_error_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
     )
+    target_compile_definitions(
+      termination_detection_gap_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
   endif()
 
   add_hpx_pseudo_dependencies(
@@ -125,6 +140,10 @@ if(HPX_WITH_SUPERVISION
   )
   add_hpx_pseudo_dependencies(
     tests.unit.modules.init_runtime.unhandled_send_error
+    force_disconnect_worker
+  )
+  add_hpx_pseudo_dependencies(
+    tests.unit.modules.init_runtime.termination_detection_gap
     force_disconnect_worker
   )
 endif()
