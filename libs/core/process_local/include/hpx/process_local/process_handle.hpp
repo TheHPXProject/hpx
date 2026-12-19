@@ -26,11 +26,16 @@ namespace hpx::process {
     /// \a hpx::process::wait_for_exit and \a hpx::process::terminate. On
     /// POSIX systems it holds the process id (\a pid), on Windows the
     /// PROCESS_INFORMATION of the process (whose handles it closes when it is
-    /// destroyed; it can be moved, not copied).
+    /// destroyed; it can be moved, not copied, and \a native_handle()
+    /// returns the handle of the process).
     ///
-    /// \note This type was called \a hpx::process::child before, which is
-    ///       still available as a deprecated alias. It isn't the client of
-    ///       the process component, \a hpx::components::process::child,
+    /// \note This type was called \a hpx::process::child before. That name
+    ///       is deprecated, but it stays the name of the class until the end
+    ///       of the deprecation period (this one is an alias of it), so that
+    ///       code that declares it with \c struct or \c class still
+    ///       compiles. On Windows its member function \c process_handle()
+    ///       is a deprecated name of \a native_handle(). It isn't the client
+    ///       of the process component, \a hpx::components::process::child,
     ///       which refers to a process that can be controlled from any
     ///       locality.
     class process_handle;

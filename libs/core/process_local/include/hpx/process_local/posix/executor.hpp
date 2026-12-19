@@ -21,7 +21,9 @@
 #include <cerrno>
 #include <cstdlib>
 
+#include <signal.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 namespace hpx::process::posix {
@@ -192,12 +194,42 @@ namespace hpx::process::posix {
             }
 
             child_pid = pid;
-            (call_on_fork_success(*this)(ts), ...);
+            try
+            {
+                (call_on_fork_success(*this)(ts), ...);
+            }
+            catch (...)
+            {
+                // The launch fails, so the caller gets no handle of the child:
+                // it is ended and collected, rather than left running out of
+                // anybody's control. An initializer that waits for the child
+                // to start (wait_on_latch) relies on it: a child the launch
+                // has failed for doesn't run anymore. An initializer that has
+                // collected the child already (throw_on_error, if the child
+                // couldn't run the program) resets child_pid, as the pid may
+                // belong to another process then.
+                end_child();
+                throw;
+            }
 
             return process_handle(pid);
         }
 
     private:
+        // ends and collects the child of a launch that failed after the
+        // child was started (see operator())
+        void end_child() noexcept
+        {
+            if (child_pid <= 0)
+                return;    // collected already
+
+            ::kill(child_pid, SIGKILL);
+            while (::waitpid(child_pid, nullptr, 0) == -1 && errno == EINTR)
+            {
+            }
+            child_pid = -1;
+        }
+
         // In the child: the candidates in their order, as execvp(3) tries
         // them; the next one after one that isn't there or can't be run
         // (the error of the last, or EACCES if one was there but couldn't be
@@ -246,6 +278,8 @@ namespace hpx::process::posix {
         // Preserve child setup errors until the error initializers report them.
         int exec_error = 0;
         error_origin exec_error_origin = error_origin::none;
+        // the child once it was started; an initializer that collects it
+        // (throw_on_error) resets this to -1
         pid_t child_pid = -1;
     };
 

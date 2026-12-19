@@ -8,7 +8,7 @@
 // hpx/process_local/posix/child.hpp (hpx/process_local/windows/child.hpp on
 // Windows) before it was renamed to hpx::process::process_handle. Those
 // headers are kept, so that code that includes them still compiles: this test
-// includes nothing else of the module (and acknowledges the deprecation, so
+// includes nothing else of the module (and acknowledges the deprecations, so
 // that it builds without a warning).
 
 #define HPX_HAVE_DEPRECATION_WARNINGS_V2_1 0
@@ -21,20 +21,17 @@
 #endif
 #include <hpx/modules/testing.hpp>
 
-#include <type_traits>
-
-// the old names of the platform's header refer to the renamed types
-#if defined(HPX_WINDOWS)
-static_assert(std::is_same_v<hpx::process::windows::child,
-    hpx::process::windows::process_handle>);
-#else
-static_assert(std::is_same_v<hpx::process::posix::child,
-    hpx::process::posix::process_handle>);
-#endif
-static_assert(
-    std::is_same_v<hpx::process::child, hpx::process::process_handle>);
-
+// the old header of the platform declares the class of the old name, as it
+// did before (the name process_handle is an alias of it, declared by
+// hpx/process_local/process_handle.hpp)
 int main()
 {
+#if defined(HPX_WINDOWS)
+    hpx::process::windows::child const c;
+    HPX_TEST(c.process_handle() == INVALID_HANDLE_VALUE);
+#else
+    hpx::process::posix::child const c(42);
+    HPX_TEST_EQ(c.pid, 42);
+#endif
     return hpx::util::report_errors();
 }

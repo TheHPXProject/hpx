@@ -17,8 +17,8 @@ distributed runtime.
 
 ``hpx::process::execute`` starts a program and returns its
 ``hpx::process::process_handle`` (the process id on POSIX systems). This type
-was called ``hpx::process::child`` before, which is still available as a
-deprecated alias. What it starts and how is given by initializers, for instance
+was called ``hpx::process::child`` before; that name is deprecated, but still
+available. What it starts and how is given by initializers, for instance
 ``hpx::process::run_exe`` (the program), ``hpx::process::set_args`` (its
 command line), ``hpx::process::set_env`` (its environment),
 ``hpx::process::start_in_dir`` (its working directory) and
@@ -68,8 +68,9 @@ The process component (``hpx::components::process``) uses this module to start
 child processes on any locality, with the same initializers. Its function
 ``hpx::components::process::launch_connecting_locality`` launches a program as a
 new locality of the running application, on another host if its first argument
-is ``on_host``. The ``locality()`` of the child it returns is the id of the new
-locality.
+is ``on_host``. The ``locality()`` of the child it returns is a future of the
+id of the new locality, which is ready once the function has returned:
+``locality().get()`` or ``locality(hpx::launch::sync)`` is the id.
 
 See the :ref:`API reference <modules_process_local_api>` of this module for more
 details.

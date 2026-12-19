@@ -16,28 +16,18 @@
 
 // The handle of a process started by hpx::process::execute was called child,
 // as the client of the process component (hpx::components::process::child)
-// still is. The old names are kept for existing code, which gets a warning.
+// still is. Its name is process_handle now; the old name is deprecated, but
+// it stays the name of the class until the end of the deprecation period
+// (see posix/child.hpp, windows/child.hpp). It is brought in by a
+// using-declaration, as before, so that existing code that declares it with
+// `struct` or `class` still compiles.
 namespace hpx::process {
 
 #if defined(HPX_WINDOWS)
-    namespace windows {
-
-        HPX_CXX_CORE_EXPORT using child HPX_DEPRECATED_V(2, 1,
-            "hpx::process::windows::child is deprecated, use "
-            "hpx::process::windows::process_handle instead") = process_handle;
-    }    // namespace windows
+    HPX_CXX_CORE_EXPORT using windows::child;
 #else
-    namespace posix {
-
-        HPX_CXX_CORE_EXPORT using child HPX_DEPRECATED_V(2, 1,
-            "hpx::process::posix::child is deprecated, use "
-            "hpx::process::posix::process_handle instead") = process_handle;
-    }    // namespace posix
+    HPX_CXX_CORE_EXPORT using posix::child;
 #endif
-
-    HPX_CXX_CORE_EXPORT using child HPX_DEPRECATED_V(2, 1,
-        "hpx::process::child is deprecated, use hpx::process::process_handle "
-        "instead") = process_handle;
 }    // namespace hpx::process
 
 #endif    // DOXYGEN

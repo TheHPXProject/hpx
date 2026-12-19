@@ -18,6 +18,8 @@
 // header got before the rename)
 #include <hpx/process_local/child.hpp>
 
+#include <cstdlib>
+
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <memory>
@@ -166,13 +168,39 @@ namespace hpx::process::windows {
             }
             else
             {
-                (call_on_CreateProcess_success(*this)(ts), ...);
+                try
+                {
+                    (call_on_CreateProcess_success(*this)(ts), ...);
+                }
+                catch (...)
+                {
+                    // The launch fails, so the caller gets no handle of the
+                    // child: it is ended, and its handles are closed, rather
+                    // than left running out of anybody's control. An
+                    // initializer that waits for the child to start
+                    // (wait_on_latch) relies on it: a child the launch has
+                    // failed for doesn't run anymore.
+                    end_child();
+                    throw;
+                }
             }
 
             return process_handle(proc_info);
         }
 
     private:
+        // ends the child of a launch that failed after the child was started,
+        // and closes its handles (see operator())
+        void end_child() noexcept
+        {
+            ::TerminateProcess(proc_info.hProcess, EXIT_FAILURE);
+            ::WaitForSingleObject(proc_info.hProcess, INFINITE);
+            ::CloseHandle(proc_info.hThread);
+            ::CloseHandle(proc_info.hProcess);
+            proc_info.hThread = INVALID_HANDLE_VALUE;
+            proc_info.hProcess = INVALID_HANDLE_VALUE;
+        }
+
         // With STARTF_USESTDHANDLES (set by an initializer that gave the
         // child a standard handle of its own, or closed one) the child gets
         // all three standard handles of the startup info. The ones no

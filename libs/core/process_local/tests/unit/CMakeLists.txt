@@ -14,6 +14,12 @@ set(tests
     wait_for_exit_for
 )
 
+# what a failed launch leaves behind on POSIX systems (file descriptors, the
+# child process)
+if(NOT WIN32)
+  list(APPEND tests failed_launch)
+endif()
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 
