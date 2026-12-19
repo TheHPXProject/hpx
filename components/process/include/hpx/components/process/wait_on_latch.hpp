@@ -129,9 +129,9 @@ namespace hpx::components::process {
     /// new locality sends its id (\a hpx::find_here()) to a promise that is
     /// registered with AGAS under that name, which is unregistered then.
     /// \a hpx::components::process::child::locality() of the child process
-    /// is a future of the id, ready once the child was returned. (The names
-    /// come from the latch that was used before
-    /// the id was sent.)
+    /// is a future of the id, which is known once the child was returned
+    /// (the future becomes ready once the child component has answered).
+    /// (The names come from the latch that was used before the id was sent.)
     ///
     /// It needs the distributed runtime, so it is part of this component,
     /// not of hpx::process.

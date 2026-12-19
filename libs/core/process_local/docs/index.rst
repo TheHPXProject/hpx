@@ -68,9 +68,12 @@ The process component (``hpx::components::process``) uses this module to start
 child processes on any locality, with the same initializers. Its function
 ``hpx::components::process::launch_connecting_locality`` launches a program as a
 new locality of the running application, on another host if its first argument
-is ``on_host``. The ``locality()`` of the child it returns is a future of the
-id of the new locality, which is ready once the function has returned:
-``locality().get()`` or ``locality(hpx::launch::sync)`` is the id.
+is ``on_host``. The function returns once the new locality has connected, so
+its id is known then. The ``locality()`` of the child it returns is a future of
+that id. It asks the child component for the id, which doesn't wait for the
+locality, but the future may still be pending until that component has
+answered: ``locality().get()`` or ``locality(hpx::launch::sync)`` waits for it
+and is the id.
 
 See the :ref:`API reference <modules_process_local_api>` of this module for more
 details.
