@@ -56,6 +56,8 @@ them when you configure |hpx| with |cmake|_. If more than one of
      * APEX output, |tau|_ and other tools (see the |apex_hpx_doc|_)
 
 If no backend is enabled, all tracing hooks in |hpx| are empty functions.
+Tracy is enabled by default unless APEX or ITTNotify is selected. Set
+``HPX_WITH_TRACY=OFF`` to disable tracing entirely.
 
 .. _optimizing_with_tracy:
 
@@ -70,7 +72,8 @@ fiber, so you can follow a task across worker threads.
 Building |hpx| with Tracy
 -------------------------
 
-Configure |hpx| with :option:`HPX_WITH_TRACY`\ ``=ON``. A Tracy build always
+Tracy is enabled by default. To select it explicitly, configure |hpx| with
+:option:`HPX_WITH_TRACY`\ ``=ON``. A Tracy build always
 stores thread descriptions, so task names need no further CMake options (see
 :ref:`tracy_task_names`):
 
@@ -80,6 +83,13 @@ stores thread descriptions, so task names need no further CMake options (see
        -DCMAKE_BUILD_TYPE=RelWithDebInfo \
        -DHPX_WITH_TRACY=ON
    $ cmake --build build
+
+The client listens only on localhost and does not broadcast itself by default.
+Set ``HPX_WITH_TRACY_REMOTE_ACCESS=ON`` only on a trusted network if a remote
+profiler must connect. Tracy's network protocol is unauthenticated and
+unencrypted. If a project defines ``tracy::tracy`` before configuring |hpx|,
+that target's listener settings apply instead (see the existing target note
+below).
 
 You do not need to install Tracy first. At configure time, CMake downloads the
 Tracy client sources from `github.com/wolfpld/tracy
@@ -98,7 +108,8 @@ download.
 * ``TRACY_STATIC``: the Tracy client is a static library that is linked into
   the |hpx| core library, also when |hpx| is built as shared libraries.
 
-In Debug builds the Tracy client also prints extra diagnostic messages
+The Tracy client stays quiet in Debug builds by default. Set
+:option:`HPX_WITH_TRACY_VERBOSE` to enable its extra diagnostic messages
 (``TRACY_VERBOSE``). If your project already defines a ``tracy::tracy`` target
 before |hpx| is configured, |hpx| uses that target and does not apply the
 settings above.

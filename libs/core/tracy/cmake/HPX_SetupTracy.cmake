@@ -47,6 +47,25 @@ if(NOT TARGET tracy::tracy)
       ON
       CACHE BOOL "" FORCE
   )
+  if(HPX_WITH_TRACY_REMOTE_ACCESS)
+    set(TRACY_ONLY_LOCALHOST
+        OFF
+        CACHE BOOL "" FORCE
+    )
+    set(TRACY_NO_BROADCAST
+        OFF
+        CACHE BOOL "" FORCE
+    )
+  else()
+    set(TRACY_ONLY_LOCALHOST
+        ON
+        CACHE BOOL "" FORCE
+    )
+    set(TRACY_NO_BROADCAST
+        ON
+        CACHE BOOL "" FORCE
+    )
+  endif()
 
   fetchcontent_makeavailable(tracy)
 
@@ -57,14 +76,24 @@ if(NOT TARGET tracy::tracy)
     TracyClient
     PUBLIC $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:TRACY_NO_VERIFY>
   )
-  target_compile_definitions(
-    TracyClient PUBLIC $<$<CONFIG:Debug>:TRACY_VERBOSE>
-  )
+  if(HPX_WITH_TRACY_VERBOSE)
+    target_compile_definitions(
+      TracyClient PUBLIC $<$<CONFIG:Debug>:TRACY_VERBOSE>
+    )
+  endif()
   # Serialise Tracy's DbgHelp calls against HPX's own via the wrappers in
-  # hpx_debugging (dbghelp_lock.cpp). TracyClient is static (forced above), so
-  # HpxDbgHelp* resolves when hpx_tracy links.
+  # hpx_debugging (dbghelp_lock.cpp). TracyClient is static (forced above).
   if(WIN32)
     target_compile_definitions(TracyClient PUBLIC TRACY_DBGHELP_LOCK=HpxDbgHelp)
+  endif()
+  # MinGW scans hpx_core before TracyClient. Force extraction of these wrappers
+  # while scanning hpx_core, before TracyClient references them. Link options
+  # propagate to installed consumers without introducing a target-level cycle.
+  if(MINGW AND HPX_WITH_STATIC_LINKING)
+    target_link_options(
+      TracyClient INTERFACE "LINKER:--undefined=HpxDbgHelpInit"
+      "LINKER:--undefined=HpxDbgHelpLock" "LINKER:--undefined=HpxDbgHelpUnlock"
+    )
   endif()
   target_compile_features(TracyClient PRIVATE cxx_std_${HPX_CXX_STANDARD})
 
@@ -82,9 +111,9 @@ if(NOT TARGET tracy::tracy)
                            $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
   )
 
-  # Static builds link TracyClient into consumers, so it must ship and be
-  # exported. Shared builds absorb it into hpx_core, so tracy only needs it at
-  # build time and the wrapper alone goes in the export set.
+  # Static builds link TracyClient into consumers, so it must ship in the
+  # install export. Shared installs export only the wrapper; both targets are
+  # needed in the build-tree export.
   set(tracy_targets tracy)
   if(HPX_WITH_STATIC_LINKING)
     list(APPEND tracy_targets TracyClient)
@@ -119,7 +148,7 @@ if(NOT TARGET tracy::tracy)
   endif()
 
   export(
-    TARGETS ${tracy_targets}
+    TARGETS tracy TracyClient
     NAMESPACE tracy::
     FILE "${CMAKE_BINARY_DIR}/lib/cmake/${HPX_PACKAGE_NAME}/HPXTracyTarget.cmake"
   )
@@ -133,4 +162,8 @@ if(NOT TARGET tracy::tracy)
   )
 
   add_library(tracy::tracy ALIAS tracy)
+else()
+  hpx_info(
+    "Using predefined tracy::tracy; HPX_WITH_TRACY_REMOTE_ACCESS does not control its listener"
+  )
 endif()
