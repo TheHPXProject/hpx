@@ -77,6 +77,9 @@ namespace hpx::serialization {
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
+    /// A buffer wrapper for contiguous arrays that manages lifetime and
+    /// serialization. The element type \a T must be default constructible, and
+    /// copy assignable for the copying constructors.
     HPX_CXX_CORE_EXPORT template <typename T, typename Allocator>
     class serialize_buffer
     {
