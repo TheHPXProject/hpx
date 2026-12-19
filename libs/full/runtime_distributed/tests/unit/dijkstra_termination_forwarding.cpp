@@ -24,6 +24,7 @@
 #include <vector>
 
 using hpx::components::server::detail::dijkstra_color_after_failed_send;
+using hpx::components::server::detail::dijkstra_count_undeliverable_probe;
 using hpx::components::server::detail::dijkstra_forward_token;
 using hpx::components::server::detail::dijkstra_make_ring;
 using hpx::components::server::detail::dijkstra_max_send_timeout_ms;
@@ -256,14 +257,9 @@ void test_bound_reached_only_when_nothing_is_reachable()
                 target = initiating_locality_id;
             }
 
-            if (target && *target != initiating_locality_id)
-            {
-                undeliverable = 0;
-            }
-            else
-            {
-                ++undeliverable;
-            }
+            // every failed send is to a locality that is gone here
+            undeliverable = dijkstra_count_undeliverable_probe(undeliverable,
+                target && *target != initiating_locality_id, false);
 
             initiator_black = initiator_busy;
             ++probes;
@@ -337,28 +333,29 @@ void test_send_timeout_limits()
 }
 
 // 11. A failed send restores the color the locality had before it whitened
-//     itself for the send. A send that timed out also makes it black: the
+//     itself for the send. A send that failed for any reason other than the
+//     destination being gone, or that timed out, also makes it black: the
 //     destination may be alive and busy, and the probe must not succeed
 //     without it. A destination that is gone can't do any work anymore, and
 //     skipping it keeps the color.
 void test_color_after_failed_send()
 {
-    HPX_TEST(!dijkstra_color_after_failed_send(false, false));
-    HPX_TEST(dijkstra_color_after_failed_send(true, false));
-    HPX_TEST(dijkstra_color_after_failed_send(false, true));
+    HPX_TEST(!dijkstra_color_after_failed_send(false, true));
     HPX_TEST(dijkstra_color_after_failed_send(true, true));
+    HPX_TEST(dijkstra_color_after_failed_send(false, false));
+    HPX_TEST(dijkstra_color_after_failed_send(true, false));
 }
 
-// 12. A probe that skips a locality because the send to it timed out comes
-//     back black, so the initiator probes again, while a probe that skips a
-//     locality that is gone may still succeed. This replays the ring walk of
-//     every locality with the color rule above. Locality 3 is the one the
-//     sends fail for.
+// 12. A probe that skips a locality because the send to it failed (or timed
+//     out) comes back black, so the initiator probes again, while a probe
+//     that skips a locality that is gone may still succeed. This replays the
+//     ring walk of every locality with the color rule above. Locality 3 is
+//     the one the sends fail for.
 void test_timed_out_send_makes_the_probe_unsuccessful()
 {
     constexpr std::uint32_t initiating_locality_id = 0;
 
-    auto const run_probe = [&](bool const timed_out) {
+    auto const run_probe = [&](bool const destination_gone) {
         bool token_black = false;    // the initiator sends a white token
         std::uint32_t at = initiating_locality_id;
         do
@@ -371,8 +368,8 @@ void test_timed_out_send_makes_the_probe_unsuccessful()
                 initiating_locality_id, [&](std::uint32_t const to) {
                     if (to == 3)
                     {
-                        black =
-                            dijkstra_color_after_failed_send(black, timed_out);
+                        black = dijkstra_color_after_failed_send(
+                            black, destination_gone);
                         return false;
                     }
                     token_black = token_black || black;
@@ -389,8 +386,8 @@ void test_timed_out_send_makes_the_probe_unsuccessful()
         return token_black;
     };
 
-    HPX_TEST(run_probe(true));      // timed out: unsuccessful probe
-    HPX_TEST(!run_probe(false));    // gone: the probe may succeed
+    HPX_TEST(run_probe(false));    // failed or timed out: unsuccessful
+    HPX_TEST(!run_probe(true));    // gone: the probe may succeed
 
     // The initiator alone: nothing to skip, the probe succeeds.
     std::vector<std::uint32_t> const alone{initiating_locality_id};
@@ -433,6 +430,75 @@ void test_return_timeout()
         max_timeout);
 }
 
+// 14. Probes that reach no other locality count towards the bound only if
+//     every locality they skipped is gone. A probe that skipped a locality
+//     the send to which failed otherwise, or timed out, leaves the count as
+//     it is: the locality is still registered and may be busy, so it must
+//     not let termination detection give up and shutdown proceed. Such
+//     probes repeat for as long as the locality doesn't take the token.
+void test_skipped_live_locality_is_not_undeliverable()
+{
+    constexpr std::size_t max_probes = 3;
+
+    // reaching another locality ends the sequence, whatever else happened
+    HPX_TEST_EQ(dijkstra_count_undeliverable_probe(2, true, false),
+        static_cast<std::size_t>(0));
+    HPX_TEST_EQ(dijkstra_count_undeliverable_probe(2, true, true),
+        static_cast<std::size_t>(0));
+
+    // nothing reached, every other locality is gone: counts
+    HPX_TEST_EQ(dijkstra_count_undeliverable_probe(0, false, false),
+        static_cast<std::size_t>(1));
+    HPX_TEST_EQ(dijkstra_count_undeliverable_probe(2, false, false),
+        static_cast<std::size_t>(3));
+
+    // nothing reached, but a live locality was skipped: doesn't count
+    HPX_TEST_EQ(dijkstra_count_undeliverable_probe(0, false, true),
+        static_cast<std::size_t>(0));
+    HPX_TEST_EQ(dijkstra_count_undeliverable_probe(2, false, true),
+        static_cast<std::size_t>(2));
+
+    // Replay the initiator's loop: every send to another locality times out
+    // (the localities are registered but don't take the token). The probes
+    // are unsuccessful, and the bound never ends them.
+    constexpr std::uint32_t initiating_locality_id = 0;
+    std::size_t undeliverable = 0;
+    for (std::size_t probe = 0; probe != 100; ++probe)
+    {
+        bool initiator_black = false;    // white probe, passive initiator
+        bool skipped_live_locality = false;
+        auto const send = [&](std::uint32_t const to) {
+            if (to == initiating_locality_id)
+            {
+                return true;    // the local send always succeeds
+            }
+            // a timed-out send makes the initiator black
+            initiator_black =
+                dijkstra_color_after_failed_send(initiator_black, false);
+            skipped_live_locality = true;
+            return false;
+        };
+
+        // the initiator's walk ends before its own entry, and the token
+        // falls back to the initiator, as in the initiator's loop
+        auto target = dijkstra_forward_token(
+            full_ring, initiating_locality_id, initiating_locality_id, send);
+        if (!target && send(initiating_locality_id))
+        {
+            target = initiating_locality_id;
+        }
+        HPX_TEST(target.has_value() && *target == initiating_locality_id);
+
+        undeliverable = dijkstra_count_undeliverable_probe(undeliverable,
+            target && *target != initiating_locality_id, skipped_live_locality);
+
+        HPX_TEST(initiator_black);
+        HPX_TEST(dijkstra_should_reprobe(
+            initiator_black, undeliverable, max_probes));
+    }
+    HPX_TEST_EQ(undeliverable, static_cast<std::size_t>(0));
+}
+
 int main()
 {
     test_immediate_neighbor_alive();
@@ -448,6 +514,7 @@ int main()
     test_color_after_failed_send();
     test_timed_out_send_makes_the_probe_unsuccessful();
     test_return_timeout();
+    test_skipped_live_locality_is_not_undeliverable();
 
     return hpx::util::report_errors();
 }

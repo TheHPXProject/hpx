@@ -1964,6 +1964,8 @@ The ``hpx.termination_detection`` configuration section
        a limit the termination detection could wait for a locality that is
        gone. As the locality may only be slow, such a probe is unsuccessful,
        and termination detection asks the locality again in its next probe.
+       The same holds for a send that fails for any reason other than the
+       locality being gone (disconnected, or no longer known to :term:`AGAS`).
        The time the locality that started termination detection waits for its
        token to come back is derived from this limit as well. Valid values are
        ``1`` to ``86400000``, other values are rejected. Defaults to

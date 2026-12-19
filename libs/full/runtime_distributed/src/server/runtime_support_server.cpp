@@ -50,6 +50,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -267,6 +268,29 @@ namespace {
         }
         return std::chrono::milliseconds(timeout);
     }
+
+    // Whether the error a send completed with is locality_was_disconnected,
+    // as an HPX error code of any throw mode. The parcel layer reports a
+    // destination that went away like this, see
+    // runtime_support::send_dijkstra_termination_token().
+    //
+    // The parcel layer has the same check internally. If more code has to
+    // tell this error from the others, the check should become part of the
+    // public parcelset (or errors) API instead of being repeated.
+    bool is_disconnected_error(std::error_code const& ec) noexcept
+    {
+        if (ec.value() !=
+            static_cast<int>(hpx::error::locality_was_disconnected))
+        {
+            return false;
+        }
+
+        std::error_category const& category = ec.category();
+        return category == hpx::get_hpx_category() ||
+            category == hpx::get_lightweight_hpx_category() ||
+            category == hpx::get_hpx_rethrow_category() ||
+            category == hpx::get_lightweight_hpx_rethrow_category();
+    }
 }    // namespace
 #endif
 
@@ -307,7 +331,8 @@ namespace hpx::components::server {
         }
     }
 
-    bool runtime_support::send_dijkstra_termination_token(
+    detail::dijkstra_send_result
+    runtime_support::send_dijkstra_termination_token(
         [[maybe_unused]] std::uint32_t const target_locality_id,
         [[maybe_unused]] std::uint32_t initiating_locality_id,
         [[maybe_unused]] std::uint64_t const probe,
@@ -348,20 +373,6 @@ namespace hpx::components::server {
             dijkstra_token = true;
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
-        // The outcome of the send is handed over through a promise that only
-        // the post_cb completion callback fulfills. The callback owns the
-        // promise (and keeps it alive) on its own, as it may run after this
-        // function returned: a send that doesn't complete within the time
-        // limit is given up below, without waiting for the callback.
-        //
-        // The promise would be moved into the callback's capture, if it
-        // could: post_cb stores the callback as parcelset::write_handler_type,
-        // an hpx::function, which requires a copyable callable, and
-        // hpx::promise (like std::unique_ptr) is move-only. Hence the shared
-        // ownership, until write_handler_type can hold move-only callables.
-        auto done = std::make_shared<hpx::promise<std::error_code>>();
-        hpx::future<std::error_code> outcome = done->get_future();
-
         // The time limit for the send, see below. It is read (and checked)
         // before the send is attempted: an invalid value throws bad_parameter,
         // which must not be taken for the bad_parameter of a locality that
@@ -370,10 +381,12 @@ namespace hpx::components::server {
 
         // Restores the color this locality had before the token was handed
         // over, so that a retry (to another locality) carries the taint. A
-        // send that timed out makes this locality black, so that the token it
-        // hands on next is black, and with it the probe: the destination may
-        // be alive and busy, and must not be skipped by a successful probe
-        // (see detail::dijkstra_color_after_failed_send()).
+        // send that failed for any reason other than the destination being
+        // gone (disconnected, or left AGAS), or that timed out, makes this
+        // locality black, so that the token it hands on next is black, and
+        // with it the probe: the destination may be alive and busy, and must
+        // not be skipped by a successful probe (see
+        // detail::dijkstra_color_after_failed_send()).
         //
         // Only the color itself is published through this store, it carries
         // no other data, and the next read of it is the exchange above, in
@@ -382,38 +395,100 @@ namespace hpx::components::server {
         // this store. Single-variable coherence is all that is needed, hence
         // relaxed. A concurrent dijkstra_make_black() can only make it black
         // as well.
-        auto const send_failed = [&](bool const timed_out) {
-            if (detail::dijkstra_color_after_failed_send(was_black, timed_out))
+        auto const send_failed = [&](bool const destination_gone) {
+            if (detail::dijkstra_color_after_failed_send(
+                    was_black, destination_gone))
             {
                 dijkstra_color_.store(true, std::memory_order_relaxed);
             }
-            return false;
+            return destination_gone ?
+                detail::dijkstra_send_result::destination_gone :
+                detail::dijkstra_send_result::failed;
         };
+
+        // The outcome of the send is handed over through a promise: the
+        // post_cb completion callback fulfills it with the error code of the
+        // send, or the thread that calls post_cb (see below) with the
+        // exception post_cb threw. Whichever comes first wins (only one of
+        // them should ever happen, the flag makes sure the promise is never
+        // fulfilled twice). The state is owned by the callback and by that
+        // thread as well, as both may run after this function returned: a
+        // send that doesn't complete within the time limit is given up
+        // below, without waiting for them.
+        //
+        // The state would be moved into the callback's capture, if it could:
+        // post_cb stores the callback as parcelset::write_handler_type, an
+        // hpx::function, which requires a copyable callable, and hpx::promise
+        // (like std::unique_ptr) is move-only. Hence the shared ownership,
+        // until write_handler_type can hold move-only callables.
+        struct send_state
+        {
+            hpx::promise<std::error_code> done;
+            std::atomic<bool> completed = false;
+
+            // Claims the right to fulfill the promise. The flag guards only
+            // itself, the outcome is handed over (and synchronized) by the
+            // promise, hence relaxed.
+            bool claim() noexcept
+            {
+                return !completed.exchange(true, std::memory_order_relaxed);
+            }
+        };
+
+        auto state = std::make_shared<send_state>();
+        hpx::future<std::error_code> outcome = state->done.get_future();
 
         return hpx::detail::try_catch_exception_ptr(
             [&]() {
-                hpx::id_type const id(
-                    naming::get_id_from_locality_id(target_locality_id));
+                // post_cb is called on a thread of its own, so that the time
+                // limit below covers all of the send. A parcelport may do
+                // more than queue the parcel before post_cb returns: TCP
+                // sets up a connection to a locality it hasn't talked to yet
+                // on the calling thread, which can block for long if the
+                // destination doesn't answer. The thread gets copies of
+                // everything it needs, it may outlive this function.
+                hpx::post([state, target_locality_id, initiating_locality_id,
+                              probe, ring, dijkstra_token]() {
+                    hpx::detail::try_catch_exception_ptr(
+                        [&]() {
+                            hpx::id_type const id(
+                                naming::get_id_from_locality_id(
+                                    target_locality_id));
 
-                hpx::post_cb<dijkstra_termination_action>(
-                    id,
-                    [done](std::error_code const& e, parcelset::parcel const&) {
-                        done->set_value(e);
-                    },
-                    initiating_locality_id, probe, ring, dijkstra_token);
+                            hpx::post_cb<dijkstra_termination_action>(
+                                id,
+                                [state](std::error_code const& e,
+                                    parcelset::parcel const&) {
+                                    if (state->claim())
+                                    {
+                                        state->done.set_value(e);
+                                    }
+                                },
+                                initiating_locality_id, probe, ring,
+                                dijkstra_token);
+                        },
+                        [&](std::exception_ptr const& e) {
+                            // post_cb threw, i.e. the completion callback
+                            // above was never registered and will never
+                            // run. The exception is classified by the
+                            // waiting thread, see below.
+                            if (state->claim())
+                            {
+                                state->done.set_exception(e);
+                            }
+                        });
+                });
 
-                // post_cb returned without throwing, i.e. the completion
-                // callback above has been registered and will run once the
-                // parcelport is done with the parcel. Not every parcelport
-                // reports a failed send through it (only TCP does, so far),
-                // and one that never gets a reply from a lost peer may not
-                // run it in any useful time, so the wait is bounded. A send
-                // that doesn't complete in time counts as failed, and makes
-                // the probe unsuccessful (see send_failed above): the
-                // destination may only be slow, and the next probe asks it
-                // again. Its token may still be delivered later, the
-                // receiving localities and the initiator drop such a
-                // duplicate (see dijkstra_termination()).
+                // Not every parcelport reports a failed send through the
+                // completion callback (only TCP does, so far), and one that
+                // never gets a reply from a lost peer may not run it in any
+                // useful time, so the wait is bounded. A send that doesn't
+                // complete in time counts as failed, and makes the probe
+                // unsuccessful (see send_failed above): the destination may
+                // only be slow, and the next probe asks it again. Its token
+                // may still be delivered later, the receiving localities and
+                // the initiator drop such a duplicate (see
+                // dijkstra_termination()).
                 if (outcome.wait_for(timeout) != hpx::future_status::ready)
                 {
                     LRT_(warning).format(
@@ -422,30 +497,39 @@ namespace hpx::components::server {
                         "complete within {} ms, trying the next locality "
                         "(the probe is unsuccessful)",
                         probe, target_locality_id, timeout.count());
-                    return send_failed(true);
+                    return send_failed(false);
                 }
 
+                // rethrows the exception post_cb threw, if any, see the
+                // handler below
                 if (std::error_code const ec = outcome.get(); ec)
                 {
+                    // The parcel layer reports a destination that went away
+                    // (including the errors of a connection whose peer went
+                    // away) as locality_was_disconnected. Any other error
+                    // proves nothing about the destination.
+                    bool const destination_gone = is_disconnected_error(ec);
                     LRT_(warning).format(
                         "runtime_support::send_dijkstra_termination_token: "
                         "sending the token of probe {} to locality {} "
-                        "failed: {}",
-                        probe, target_locality_id, ec.message());
-                    return send_failed(false);
+                        "failed: {}{}",
+                        probe, target_locality_id, ec.message(),
+                        destination_gone ? "" : " (the probe is unsuccessful)");
+                    return send_failed(destination_gone);
                 }
-                return true;
+                return detail::dijkstra_send_result::sent;
             },
             [&](std::exception_ptr const& e) {
-                // post_cb threw synchronously, i.e. the completion callback
-                // above was never registered and will never run.
+                // post_cb threw, i.e. the completion callback above was never
+                // registered and will never run.
                 //
                 // A locality that went away fails either as disconnected, or,
                 // if it is gone from AGAS already (it was in the ring the
                 // initiator built, but left since), as an unknown locality.
                 // Both mean the token can't be handed to it, the next
                 // locality in the ring is tried. Anything else is unexpected
-                // and is rethrown.
+                // and is rethrown, the color is restored (and made black, as
+                // nothing is known about the destination) beforehand.
                 if (auto const err = hpx::get_error(e);
                     err != hpx::error::locality_was_disconnected &&
                     err != hpx::error::bad_parameter)
@@ -458,11 +542,11 @@ namespace hpx::components::server {
                     "runtime_support::send_dijkstra_termination_token: "
                     "could not send the token of probe {} to locality {}: {}",
                     probe, target_locality_id, hpx::get_error_what(e));
-                return send_failed(false);
+                return send_failed(true);
             });
 #else
         HPX_ASSERT(false);
-        return false;
+        return detail::dijkstra_send_result::failed;
 #endif
     }
 
@@ -549,7 +633,9 @@ namespace hpx::components::server {
             locality_id, initiating_locality_id,
             [&](std::uint32_t const target_locality_id) {
                 return send_dijkstra_termination_token(target_locality_id,
-                    initiating_locality_id, probe, ring, dijkstra_token);
+                           initiating_locality_id, probe, ring,
+                           dijkstra_token) ==
+                    detail::dijkstra_send_result::sent;
             }).has_value();
 
         if (!token_sent && initiating_locality_id != agas::get_locality_id())
@@ -567,7 +653,8 @@ namespace hpx::components::server {
             {
                 fallback_sent =
                     send_dijkstra_termination_token(initiating_locality_id,
-                        initiating_locality_id, probe, ring, dijkstra_token);
+                        initiating_locality_id, probe, ring,
+                        dijkstra_token) == detail::dijkstra_send_result::sent;
             }
 
             if (!fallback_sent)
@@ -637,13 +724,18 @@ namespace hpx::components::server {
 
         std::size_t count = 0;    // keep track of number of trials
 
-        // A probe that could not be handed to any other locality will not be
-        // delivered by repeating it, the ring is simply missing a locality.
-        // Bound those retries the way dijkstra_termination already bounds its
-        // own fallback, so an unreachable locality ends shutdown with a
-        // diagnostic instead of probing until the job hits its wall clock. A
-        // probe that is delivered and returns black is an ordinary
-        // unsuccessful probe under rule 3 and stays unbounded.
+        // A probe that could not be handed to any other locality, because
+        // every other locality is confirmed gone (disconnected, or left
+        // AGAS), will not be delivered by repeating it, the ring is simply
+        // missing those localities. Bound those retries the way
+        // dijkstra_termination already bounds its own fallback, so a busy
+        // initiator that is left alone ends shutdown with a diagnostic
+        // instead of probing until the job hits its wall clock. A probe that
+        // is delivered and returns black is an ordinary unsuccessful probe
+        // under rule 3 and stays unbounded, and so does a probe that skipped
+        // a locality that is still registered (the send to it failed for
+        // another reason, or timed out): that locality may still be busy,
+        // see detail::dijkstra_count_undeliverable_probe().
         constexpr std::size_t max_undeliverable_probes = 3;
         std::size_t undeliverable_probes = 0;
         bool reprobe = false;
@@ -689,19 +781,33 @@ namespace hpx::components::server {
                     // reached nobody still reports a successful handoff.
                     // Count undeliverable probes off whether some other
                     // locality accepted the token instead.
+                    //
+                    // A probe that skipped a locality whose send failed for
+                    // any reason other than the locality being gone (or
+                    // timed out) does not count as undeliverable: that
+                    // locality is still registered and may be busy, so
+                    // giving up on it could let shutdown proceed while it
+                    // still has work (see
+                    // detail::dijkstra_count_undeliverable_probe()).
+                    bool skipped_live_locality = false;
+                    auto const send_token =
+                        [&](std::uint32_t const target_locality_id) {
+                            auto const sent = send_dijkstra_termination_token(
+                                target_locality_id, initiating_locality_id,
+                                probe, ring, dijkstra_color_);
+                            if (sent == detail::dijkstra_send_result::failed)
+                            {
+                                skipped_live_locality = true;
+                            }
+                            return sent == detail::dijkstra_send_result::sent;
+                        };
+
                     std::optional<std::uint32_t> target =
                         detail::dijkstra_forward_token(ring,
                             initiating_locality_id, initiating_locality_id,
-                            [&](std::uint32_t const target_locality_id) {
-                                return send_dijkstra_termination_token(
-                                    target_locality_id, initiating_locality_id,
-                                    probe, ring, dijkstra_color_);
-                            });
+                            send_token);
 
-                    if (!target &&
-                        send_dijkstra_termination_token(initiating_locality_id,
-                            initiating_locality_id, probe, ring,
-                            dijkstra_color_))
+                    if (!target && send_token(initiating_locality_id))
                     {
                         target = initiating_locality_id;
                     }
@@ -710,14 +816,10 @@ namespace hpx::components::server {
                     bool const reached_other_locality =
                         token_sent && *target != initiating_locality_id;
 
-                    if (reached_other_locality)
-                    {
-                        undeliverable_probes = 0;
-                    }
-                    else
-                    {
-                        ++undeliverable_probes;
-                    }
+                    undeliverable_probes =
+                        detail::dijkstra_count_undeliverable_probe(
+                            undeliverable_probes, reached_other_locality,
+                            skipped_live_locality);
 
                     // Wait for the token to come back to us, for a limited
                     // time only. A locality that received the token may fail
@@ -799,18 +901,22 @@ namespace hpx::components::server {
                 }
                 else if (dijkstra_color_)
                 {
-                    // Still black and out of undeliverable probes. Report this
-                    // loudly rather than blocking shutdown: the caller only
-                    // logs the trial count, so giving up here lets the runtime
-                    // shut down instead of probing forever. Termination is
-                    // abandoned here, not confirmed, which is a deliberate
-                    // best-effort relaxation for a ring that is missing a
-                    // locality.
+                    // Still black and out of undeliverable probes, i.e. this
+                    // locality is busy, and every other locality is gone.
+                    // Report this loudly rather than blocking shutdown: the
+                    // caller only logs the trial count, so giving up here
+                    // lets the runtime shut down instead of probing forever.
+                    // Termination is abandoned here, not confirmed, which is
+                    // a deliberate best-effort relaxation for a ring that is
+                    // missing localities. No other locality that may still
+                    // be busy is passed over: a probe that skipped one does
+                    // not count towards the bound.
                     LRT_(error).format(
                         "runtime_support::dijkstra_termination_detection: "
                         "could not deliver the termination token to any other "
-                        "locality in {} consecutive probes (trial {}); giving "
-                        "up so shutdown can proceed.",
+                        "locality in {} consecutive probes, all other "
+                        "localities are gone (trial {}); giving up so "
+                        "shutdown can proceed.",
                         max_undeliverable_probes, count);
                 }
 

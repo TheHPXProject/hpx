@@ -26,7 +26,7 @@ namespace hpx::components::server::detail {
     /// locality is a different case: the ring is missing a locality, so
     /// repeating the probe cannot deliver it. Those are bounded, letting
     /// shutdown proceed with a diagnostic instead of probing until the process
-    /// is killed.
+    /// is killed (see dijkstra_count_undeliverable_probe() for what counts).
     ///
     /// \param initiator_black           Whether the probe left the initiator
     ///                                  black, i.e. the probe was unsuccessful.
@@ -42,6 +42,65 @@ namespace hpx::components::server::detail {
     {
         return initiator_black &&
             undeliverable_probes < max_undeliverable_probes;
+    }
+
+    /// \brief The outcome of an attempt to hand the termination detection
+    ///        token to another locality.
+    HPX_CXX_EXPORT enum class dijkstra_send_result : std::uint8_t {
+        /// The token was handed over.
+        sent,
+
+        /// The destination is gone: it was disconnected, or it has left
+        /// AGAS. It can't do any work anymore, and may be skipped.
+        destination_gone,
+
+        /// The send failed for any other reason, or did not complete in
+        /// time. This proves nothing about the destination, which may be
+        /// alive and busy.
+        failed
+    };
+
+    /// \brief The number of consecutive undeliverable probes after a probe of
+    ///        the initiator (see dijkstra_should_reprobe()).
+    ///
+    /// A probe that reached another locality ends the sequence. A probe that
+    /// reached no other locality counts towards the bound only if every
+    /// locality it skipped is confirmed gone (disconnected, or left AGAS):
+    /// then the ring really is missing those localities, and probing again
+    /// won't change that. A probe that skipped a locality the send to which
+    /// failed otherwise, or did not complete in time, does not count: that
+    /// locality is still registered, and may be alive and busy. Letting such
+    /// probes run into the bound would end termination detection, and let
+    /// shutdown run the pre-shutdown functions, while it may still have work.
+    /// Such a probe is unsuccessful (see dijkstra_color_after_failed_send()),
+    /// and the next probe asks the locality again. It leaves the count
+    /// unchanged, so it neither counts towards the bound nor resets it.
+    ///
+    /// \note  This keeps the initiator probing for as long as a locality that
+    ///        doesn't take the token stays registered in AGAS, even if it is
+    ///        dead. Bounding those probes is a separate matter.
+    ///
+    /// \param undeliverable_probes    The count before the probe.
+    /// \param reached_other_locality  Whether the probe was handed to a
+    ///                                locality other than the initiator.
+    /// \param skipped_live_locality   Whether a send of the probe failed with
+    ///                                dijkstra_send_result::failed.
+    ///
+    /// \return The count after the probe.
+    HPX_CXX_EXPORT constexpr std::size_t dijkstra_count_undeliverable_probe(
+        std::size_t const undeliverable_probes,
+        bool const reached_other_locality,
+        bool const skipped_live_locality) noexcept
+    {
+        if (reached_other_locality)
+        {
+            return 0;
+        }
+        if (skipped_live_locality)
+        {
+            return undeliverable_probes;
+        }
+        return undeliverable_probes + 1;
     }
 
     /// \brief The smallest and the largest accepted value of
@@ -73,25 +132,28 @@ namespace hpx::components::server::detail {
     /// the next locality in the ring, has to carry its old color again
     /// (\p was_black).
     ///
-    /// A send that failed because the destination is gone (it was disconnected
-    /// or has left AGAS) skips a locality that can't do any work anymore, the
-    /// probe keeps its color. A send that did not complete in time
-    /// (\p timed_out) proves nothing about the destination: it may as well
-    /// be alive and busy, e.g. if its parcelport makes progress only while
-    /// its worker threads are idle. Skipping it could let a white probe pass
-    /// a locality that is still active, and end termination detection too
-    /// early. Such a skip makes the locality, and with that the token it
-    /// hands on, black: the probe is unsuccessful, and the next probe (with
-    /// a ring built anew) asks the locality again.
+    /// A send that failed because the destination is confirmed gone (it was
+    /// disconnected or has left AGAS, \p destination_gone) skips a locality
+    /// that can't do any work anymore, the probe keeps its color. A send that
+    /// failed otherwise, or did not complete in time, proves nothing about
+    /// the destination: it may as well be alive and busy, e.g. if its
+    /// parcelport makes progress only while its worker threads are idle, or
+    /// if the connection to it failed for a transient reason. Skipping it
+    /// could let a white probe pass a locality that is still active, and end
+    /// termination detection too early. Such a skip makes the locality, and
+    /// with that the token it hands on, black: the probe is unsuccessful, and
+    /// the next probe (with a ring built anew) asks the locality again.
     ///
-    /// \param was_black  Whether the locality was black before the send.
-    /// \param timed_out  Whether the send did not complete in time.
+    /// \param was_black         Whether the locality was black before the
+    ///                          send.
+    /// \param destination_gone  Whether the send failed because the
+    ///                          destination is gone.
     ///
     /// \return true if the locality is black after the failed send.
     HPX_CXX_EXPORT constexpr bool dijkstra_color_after_failed_send(
-        bool const was_black, bool const timed_out) noexcept
+        bool const was_black, bool const destination_gone) noexcept
     {
-        return was_black || timed_out;
+        return was_black || !destination_gone;
     }
 
     /// \brief How long the initiator waits for the token of a probe to come

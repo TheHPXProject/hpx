@@ -28,6 +28,7 @@
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/synchronization.hpp>
 
+#include <hpx/runtime_distributed/detail/dijkstra_termination_token.hpp>
 #include <hpx/runtime_distributed/find_here.hpp>
 
 #include <cstddef>
@@ -400,7 +401,8 @@ namespace hpx::components::server {
         std::size_t dijkstra_termination_detection();
 
 #if defined(HPX_HAVE_NETWORKING)
-        bool send_dijkstra_termination_token(std::uint32_t target_locality_id,
+        detail::dijkstra_send_result send_dijkstra_termination_token(
+            std::uint32_t target_locality_id,
             std::uint32_t initiating_locality_id, std::uint64_t probe,
             std::vector<std::uint32_t> const& ring, bool dijkstra_token);
 #endif
