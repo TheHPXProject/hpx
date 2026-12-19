@@ -140,6 +140,14 @@ namespace {
         // finalize() before it tears down registry_. Guarded by mtx_.
         bool auto_join_ = false;
 
+        // Counts the init() calls that started a cycle, i.e. that won the
+        // uninitialized -> initializing transition. An automatic join is
+        // bound to the cycle it was accepted in (see auto_join()): a join
+        // still in flight when that cycle ends, and a new one starts, must
+        // neither be recorded in the new cycle's auto_joins_ nor go through
+        // the new cycle's registry. Guarded by mtx_.
+        std::uint64_t cycle_ = 0;
+
         // The peers that announced themselves while this locality was still
         // initializing, i.e. before registry_ was installed; they are joined
         // once init() succeeded. Guarded by mtx_.
@@ -818,14 +826,24 @@ namespace {
     // joined once init() succeeded. Joins never wait here; the ones that
     // are still in flight when finalize() starts are retracted once they
     // complete, so that finalize() never waits for a peer that may be dead.
-    void auto_join(hpx::id_type const& peer)
+    //
+    // Every join is bound to the init/finalize cycle it was accepted in (see
+    // dispatch_state::cycle_). Given a cycle, as for the announcements that
+    // arrived while that cycle was initializing, the peer is joined only if
+    // that cycle is still the current one: if it ended, and a new cycle
+    // started, the new cycle is not asked to join a peer announced to the
+    // old one.
+    void auto_join(hpx::id_type const& peer,
+        std::optional<std::uint64_t> const announced_in_cycle = std::nullopt)
     {
         dispatch_state& ds = get_dispatch_state();
 
         hpx::supervision::registry local_registry;
+        std::uint64_t cycle = 0;
         {
             std::scoped_lock<hpx::spinlock> l(ds.mtx_);
-            if (!ds.auto_join_)
+            if (!ds.auto_join_ ||
+                (announced_in_cycle && *announced_in_cycle != ds.cycle_))
             {
                 return;
             }
@@ -841,6 +859,7 @@ namespace {
                 return;    // finalize() started
             }
             local_registry = ds.registry_;
+            cycle = ds.cycle_;
         }
 
         // Issued without holding the lock: sending the request may suspend
@@ -848,8 +867,13 @@ namespace {
         // its existing entry (see registry::join()).
         auto join = local_registry.join(peer);
         {
+            // Recorded only if the cycle that issued the join is still the
+            // current one: the flag alone may have been set again by a new
+            // cycle that started while this thread was suspended above, whose
+            // finalize() would then withdraw the join from its own registry,
+            // not from the one that issued it.
             std::scoped_lock<hpx::spinlock> l(ds.mtx_);
-            if (ds.auto_join_)
+            if (ds.auto_join_ && ds.cycle_ == cycle)
             {
                 std::erase_if(ds.auto_joins_,
                     [](auto const& entry) { return entry.second.is_ready(); });
@@ -858,7 +882,8 @@ namespace {
             }
         }
 
-        // finalize() started meanwhile, it doesn't know about this join
+        // finalize() started meanwhile, it doesn't know about this join:
+        // withdraw it from the registry that issued it
         local_registry.leave(peer, HPX_MOVE(join));
     }
 }    // namespace
@@ -1033,6 +1058,7 @@ namespace hpx::supervision {
                 std::scoped_lock<hpx::spinlock> l(ds.mtx_);
                 ds.auto_join_ = params.auto_join;
                 ds.announced_while_initializing_.clear();
+                ++ds.cycle_;    // a new cycle starts, see auto_join()
             }
 
             // Winner: publish in_flight_init_ before running the sequence so
@@ -1048,6 +1074,7 @@ namespace hpx::supervision {
                         std::vector<discovered_peer> const joined =
                             result.get();
                         std::vector<hpx::id_type> announced;
+                        std::uint64_t cycle = 0;
                         registry local_registry;
                         {
                             std::scoped_lock<hpx::spinlock> l(ds.mtx_);
@@ -1076,14 +1103,18 @@ namespace hpx::supervision {
                             // Join the peers that announced themselves while
                             // this locality was initializing, see auto_join().
                             announced.swap(ds.announced_while_initializing_);
+                            cycle = ds.cycle_;
                             local_registry = ds.registry_;
                         }
 
                         // Neither of these waits for anything, but sending
-                        // may suspend, so the lock is not held.
+                        // may suspend, so the lock is not held. The joins
+                        // are bound to this cycle: if it ends meanwhile, and
+                        // a new one starts, they are dropped (see
+                        // auto_join()).
                         for (hpx::id_type const& peer : announced)
                         {
-                            auto_join(peer);
+                            auto_join(peer, cycle);
                         }
                         announce_to_peers(joined);
                         return local_registry;

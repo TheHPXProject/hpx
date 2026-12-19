@@ -187,7 +187,11 @@ without locality 0 waiting for its registry name:
 The same holds for a locality whose registry the discovery pass of
 :hpx:func:`init() <hpx::supervision::init>` did not find in time, as long as that locality's own discovery pass
 finds this one. Announcements arriving while a locality is still initializing
-are joined once its :hpx:func:`init() <hpx::supervision::init>` succeeded. A locality that discovers nobody
+are joined once its :hpx:func:`init() <hpx::supervision::init>` succeeded. Each automatic join belongs to the
+:hpx:func:`init() <hpx::supervision::init>`/:hpx:func:`finalize() <hpx::supervision::finalize>` cycle that accepted the announcement: a join still in
+flight when that cycle ends is withdrawn from the registry that issued it,
+also if a new cycle started meanwhile, and the new cycle never joins a peer
+that announced itself to the old one. A locality that discovers nobody
 (``discovery_policy::none()``) announces itself to nobody.
 
 HPX has no notification for a locality that connects to the application. The
