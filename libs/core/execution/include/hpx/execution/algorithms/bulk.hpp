@@ -28,8 +28,37 @@
 
 namespace hpx::execution::experimental {
 
+    HPX_CXX_CORE_EXPORT struct bulk_t;
+
     ///////////////////////////////////////////////////////////////////////////
     namespace detail {
+
+        template <typename Sender, typename Env>
+            requires(
+                requires(Sender const& sender, Env const& env) {
+                    get_completion_scheduler<set_value_t>(get_env(sender), env);
+                } || requires(Env const& env) { get_scheduler(env); })
+        auto bulk_connection_scheduler(Sender const& sender, Env const& env)
+        {
+            if constexpr (requires {
+                              get_completion_scheduler<set_value_t>(
+                                  get_env(sender), env);
+                          })
+            {
+                return get_completion_scheduler<set_value_t>(
+                    get_env(sender), env);
+            }
+            else
+            {
+                return get_scheduler(env);
+            }
+        }
+
+        template <typename Scheduler, typename Sender, typename Shape,
+            typename F, typename Receiver>
+            requires has_query_v<Scheduler, bulk_t, Sender, Shape, F>
+        auto connect_scheduler_bulk(Scheduler&& scheduler, Sender&& sender,
+            Shape&& shape, F&& f, Receiver&& receiver);
 
         HPX_CXX_CORE_EXPORT template <typename Sender, typename Shape,
             typename F>
@@ -153,20 +182,66 @@ namespace hpx::execution::experimental {
                 }
             };
 
+            template <typename Self, typename Receiver>
+            static auto connect_generic(Self&& self, Receiver&& receiver)
+            {
+                return hpx::execution::experimental::connect(
+                    HPX_FORWARD(Self, self).sender,
+                    bulk_receiver<Receiver>(HPX_FORWARD(Receiver, receiver),
+                        HPX_FORWARD(Self, self).shape,
+                        HPX_FORWARD(Self, self).f));
+            }
+
+            template <typename Self, typename Receiver>
+            static auto connect_impl(Self&& self, Receiver&& receiver)
+            {
+                // The receiver environment may supply a scheduler only when
+                // the sender is connected, as with on(scheduler, sender).
+                auto&& env = hpx::execution::experimental::get_env(receiver);
+                if constexpr (requires {
+                                  bulk_connection_scheduler(self.sender, env);
+                              })
+                {
+                    using scheduler_type =
+                        decltype(bulk_connection_scheduler(self.sender, env));
+                    if constexpr (has_query_v<scheduler_type, bulk_t,
+                                      decltype((
+                                          HPX_FORWARD(Self, self).sender)),
+                                      decltype((HPX_FORWARD(Self, self).shape)),
+                                      decltype((HPX_FORWARD(Self, self).f))>)
+                    {
+                        auto scheduler =
+                            bulk_connection_scheduler(self.sender, env);
+                        return connect_scheduler_bulk(HPX_MOVE(scheduler),
+                            HPX_FORWARD(Self, self).sender,
+                            HPX_FORWARD(Self, self).shape,
+                            HPX_FORWARD(Self, self).f,
+                            HPX_FORWARD(Receiver, receiver));
+                    }
+                    else
+                    {
+                        return connect_generic(HPX_FORWARD(Self, self),
+                            HPX_FORWARD(Receiver, receiver));
+                    }
+                }
+                else
+                {
+                    return connect_generic(HPX_FORWARD(Self, self),
+                        HPX_FORWARD(Receiver, receiver));
+                }
+            }
+
             template <typename Receiver>
             auto connect(Receiver&& receiver) &&
             {
-                return hpx::execution::experimental::connect(HPX_MOVE(sender),
-                    bulk_receiver<Receiver>(HPX_FORWARD(Receiver, receiver),
-                        HPX_MOVE(shape), HPX_MOVE(f)));
+                return connect_impl(
+                    HPX_MOVE(*this), HPX_FORWARD(Receiver, receiver));
             }
 
             template <typename Receiver>
             auto connect(Receiver&& receiver) &
             {
-                return hpx::execution::experimental::connect(sender,
-                    bulk_receiver<Receiver>(
-                        HPX_FORWARD(Receiver, receiver), shape, f));
+                return connect_impl(*this, HPX_FORWARD(Receiver, receiver));
             }
         };
     }    // namespace detail
@@ -252,22 +327,9 @@ namespace hpx::execution::experimental {
         constexpr HPX_FORCEINLINE auto operator()(
             Sender&& sender, Shape const& shape, F&& f) const
         {
-            if constexpr (stdexec::sender<std::decay_t<Sender>> &&
-                std::is_copy_constructible_v<std::decay_t<F>> &&
-                std::is_move_constructible_v<std::decay_t<F>>)
-            {
-                // The receiver environment may supply a completion scheduler
-                // only when the sender is connected (for example inside on).
-                return stdexec::bulk(HPX_FORWARD(Sender, sender), stdexec::par,
-                    shape, HPX_FORWARD(F, f));
-            }
-            else
-            {
-                return detail::bulk_sender<Sender,
-                    hpx::util::counting_shape<Shape>, F>{
-                    HPX_FORWARD(Sender, sender),
-                    hpx::util::counting_shape(shape), HPX_FORWARD(F, f)};
-            }
+            return detail::bulk_sender<Sender, hpx::util::counting_shape<Shape>,
+                F>{HPX_FORWARD(Sender, sender),
+                hpx::util::counting_shape(shape), HPX_FORWARD(F, f)};
         }
 
         // Default: non-integral shape
@@ -298,4 +360,19 @@ namespace hpx::execution::experimental {
                 HPX_FORWARD(Shape, shape), HPX_FORWARD(F, f)};
         }
     } bulk{};
+
+    namespace detail {
+        template <typename Scheduler, typename Sender, typename Shape,
+            typename F, typename Receiver>
+            requires has_query_v<Scheduler, bulk_t, Sender, Shape, F>
+        auto connect_scheduler_bulk(Scheduler&& scheduler, Sender&& sender,
+            Shape&& shape, F&& f, Receiver&& receiver)
+        {
+            return hpx::execution::experimental::connect(
+                HPX_FORWARD(Scheduler, scheduler)
+                    .query(bulk_t{}, HPX_FORWARD(Sender, sender),
+                        HPX_FORWARD(Shape, shape), HPX_FORWARD(F, f)),
+                HPX_FORWARD(Receiver, receiver));
+        }
+    }    // namespace detail
 }    // namespace hpx::execution::experimental
