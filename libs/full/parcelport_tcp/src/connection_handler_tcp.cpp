@@ -15,6 +15,7 @@
 #include <hpx/modules/asio.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/util.hpp>
@@ -29,16 +30,23 @@
 #include <asio/error.hpp>
 #include <asio/io_context.hpp>
 #include <asio/ip/tcp.hpp>
+#include <asio/ip/v6_only.hpp>
+#include <asio/post.hpp>
+#include <asio/steady_timer.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace hpx::parcelset::policies::tcp {
 
@@ -56,6 +64,311 @@ namespace hpx::parcelset::policies::tcp {
                 ec == make_error_code(::asio::error::host_unreachable) ||
                 ec == make_error_code(::asio::error::network_unreachable) ||
                 ec == make_error_code(::asio::error::timed_out);
+        }
+
+        // How useful an error is as the one reported for a destination that
+        // has several addresses, all of which failed: what the destination
+        // said (refused: its host is up, nothing listens) is the most useful,
+        // then what tells that it can't be reached, then anything else (an
+        // error of this host, for instance an address family it doesn't
+        // support). The destination counts as gone (with fault tolerance) only
+        // if the error that is reported says so, so an address that can't be
+        // tried at all doesn't hide that the others were unreachable.
+        int error_rank(std::error_code const& ec)
+        {
+            using ::asio::error::make_error_code;
+            if (ec == make_error_code(::asio::error::connection_refused))
+                return 2;
+            return is_peer_unreachable_error(ec) ? 1 : 0;
+        }
+
+        ///////////////////////////////////////////////////////////////////////
+        // One attempt to connect to a destination that has several endpoints
+        // (the resolved addresses of a locality that is reachable on several
+        // networks).
+        //
+        // A socket is opened for each endpoint and all of them are connected
+        // at the same time with async_connect. The first one to succeed wins,
+        // the others are closed. A timer limits the whole attempt: when it
+        // expires, all sockets still connecting are closed, and those
+        // endpoints are reported as timed out. This way an address that
+        // isn't reachable from here (a network this host isn't attached to,
+        // whose packets are dropped silently) costs nothing if another
+        // address answers, and at most the time limit if none does.
+        //
+        // Everything happens on the I/O thread(s) of the given io_context:
+        // the attempt is started by a handler posted to it, and the socket
+        // and timer handlers run there. The thread that waits for the
+        // outcome (an HPX thread, which suspends meanwhile, or the main
+        // thread during startup) waits on the future returned by start().
+        // All state is protected by mtx_, so it doesn't matter if more than
+        // one thread runs the io_context.
+        class parallel_connect
+          : public std::enable_shared_from_this<parallel_connect>
+        {
+        public:
+            parallel_connect(::asio::io_context& io,
+                std::vector<::asio::ip::tcp::endpoint> endpoints,
+                std::chrono::milliseconds time_limit)
+              : io_(io)
+              , endpoints_(HPX_MOVE(endpoints))
+              , errors_(endpoints_.size(), ::asio::error::try_again)
+              , pending_(endpoints_.size())
+              , time_limit_(time_limit)
+              , timer_(io)
+            {
+                sockets_.reserve(endpoints_.size());
+                for (std::size_t i = 0; i != endpoints_.size(); ++i)
+                {
+                    sockets_.emplace_back(io);
+                }
+            }
+
+            // Start connecting, the returned future becomes ready once the
+            // attempt is over (one socket is connected, or all failed).
+            hpx::future<void> start()
+            {
+                hpx::future<void> f = done_.get_future();
+                ::asio::post(
+                    io_, [self = shared_from_this()]() { self->initiate(); });
+                return f;
+            }
+
+            // Give up waiting for an attempt whose handlers don't run (its
+            // io_context was stopped): the sockets are closed once the
+            // io_context runs again or is destroyed, which destroys the
+            // handlers that keep this object alive.
+            void abandon()
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                abandoned_ = true;
+            }
+
+            // The index of the endpoint that was connected to, if any
+            std::optional<std::size_t> winner() const
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                return winner_;
+            }
+
+            // The connected socket, call only if winner() returned one and
+            // the future returned by start() is ready
+            ::asio::ip::tcp::socket take_socket()
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                HPX_ASSERT(winner_.has_value());
+                return HPX_MOVE(sockets_[*winner_]);
+            }
+
+            std::vector<::asio::ip::tcp::endpoint> const& endpoints()
+                const noexcept
+            {
+                return endpoints_;
+            }
+
+            // the error each endpoint failed with
+            std::vector<std::error_code> errors() const
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                return errors_;
+            }
+
+        private:
+            void initiate()
+            {
+                std::unique_lock<std::mutex> l(mtx_);
+
+                for (std::size_t i = 0; i != endpoints_.size(); ++i)
+                {
+                    std::error_code ec;
+                    util::open_socket_for_connect(
+                        sockets_[i], endpoints_[i], ec);
+                    if (ec)
+                    {
+                        // this endpoint can't be tried at all (for instance,
+                        // an IPv6 address on a host without IPv6)
+                        errors_[i] = ec;
+                        --pending_;
+                        continue;
+                    }
+
+                    sockets_[i].async_connect(endpoints_[i],
+                        [self = shared_from_this(), i](
+                            std::error_code const& ec) {
+                            self->handle_connect(i, ec);
+                        });
+                }
+
+                if (pending_ == 0)
+                {
+                    // no socket could be opened, nothing to wait for
+                    l.unlock();
+                    done_.set_value();
+                    return;
+                }
+
+                // a time limit of zero leaves it to the operating system
+                if (time_limit_.count() != 0)
+                {
+                    timer_.expires_after(time_limit_);
+                    timer_.async_wait(
+                        [self = shared_from_this()](std::error_code const& ec) {
+                            self->handle_timeout(ec);
+                        });
+                }
+            }
+
+            void handle_connect(std::size_t i, std::error_code const& ec)
+            {
+                std::unique_lock<std::mutex> l(mtx_);
+
+                if (!ec && !winner_ && !abandoned_)
+                {
+                    // the first successful connect: close all others (their
+                    // handlers are called with operation_aborted) and stop
+                    // the timer
+                    winner_ = i;
+                    errors_[i] = std::error_code();
+                    close_all_but(i);
+                    timer_.cancel();
+                }
+                else if (!ec)
+                {
+                    // Connected as well, but too late: this one completed
+                    // before it could be closed, or nobody waits anymore.
+                    std::error_code close_ec;
+                    // NOLINTNEXTLINE(bugprone-unused-return-value)
+                    sockets_[i].close(close_ec);
+                    errors_[i] = ::asio::error::operation_aborted;
+                }
+                else if (timed_out_ && ec == ::asio::error::operation_aborted)
+                {
+                    // closed when the time limit expired
+                    errors_[i] = ::asio::error::timed_out;
+                }
+                else
+                {
+                    errors_[i] = ec;
+                }
+
+                if (--pending_ == 0)
+                {
+                    timer_.cancel();
+                    l.unlock();
+                    done_.set_value();
+                }
+            }
+
+            void handle_timeout(std::error_code const& ec)
+            {
+                // cancelled: one socket is connected, or all failed
+                if (ec)
+                    return;
+
+                std::lock_guard<std::mutex> l(mtx_);
+                if (winner_ || pending_ == 0)
+                    return;
+
+                // Nothing connected within the time limit. Closing the
+                // sockets makes their pending connects complete with
+                // operation_aborted, handle_connect reports them as timed out.
+                timed_out_ = true;
+                close_all_but(endpoints_.size());
+            }
+
+            void close_all_but(std::size_t keep)
+            {
+                for (std::size_t j = 0; j != sockets_.size(); ++j)
+                {
+                    if (j != keep && sockets_[j].is_open())
+                    {
+                        std::error_code close_ec;
+                        // NOLINTNEXTLINE(bugprone-unused-return-value)
+                        sockets_[j].close(close_ec);
+                    }
+                }
+            }
+
+            mutable std::mutex mtx_;
+            ::asio::io_context& io_;
+            std::vector<::asio::ip::tcp::endpoint> const endpoints_;
+            std::vector<::asio::ip::tcp::socket> sockets_;
+            std::vector<std::error_code> errors_;
+            std::size_t pending_;    // connects not completed yet
+            std::optional<std::size_t> winner_;
+            bool timed_out_ = false;
+            bool abandoned_ = false;
+            std::chrono::milliseconds const time_limit_;
+            ::asio::steady_timer timer_;
+            hpx::promise<void> done_;
+        };
+
+        // Resolve all addresses of a locality. An address that can't be
+        // resolved is skipped (it may be the name of a host on a network that
+        // isn't known here), only if none can be resolved this is an error.
+        // Endpoints are kept in the order of the addresses, duplicates (two
+        // names of the same address) are dropped.
+        std::vector<::asio::ip::tcp::endpoint> resolve_endpoints(
+            locality const& loc, ::asio::io_context& io_service)
+        {
+            std::vector<::asio::ip::tcp::endpoint> endpoints;
+            exception_list errors;
+
+            util::detail::endpoint_iterator_type const end =
+                util::connect_end();
+            for (std::string const& address : loc.addresses())
+            {
+                try
+                {
+                    for (util::detail::endpoint_iterator_type it =
+                             util::connect_begin(
+                                 address, loc.port(), io_service);
+                        it != end; ++it)
+                    {
+                        ::asio::ip::tcp::endpoint const ep = *it;
+                        if (std::find(endpoints.begin(), endpoints.end(), ep) ==
+                            endpoints.end())
+                        {
+                            endpoints.push_back(ep);
+                        }
+                    }
+                }
+                catch (hpx::exception const&)
+                {
+                    errors.add(std::current_exception());
+                }
+            }
+
+            if (endpoints.empty())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::network_error,
+                    "tcp::connection_handler::create_connection",
+                    "{} (while trying to resolve: {})", errors.get_message(),
+                    loc);
+            }
+            return endpoints;
+        }
+
+        // Wait for an attempt to be over. Waits at most a little longer than
+        // the time limit of the attempt: its handlers don't run if the
+        // io_context was stopped (a parcelport that is stopped without
+        // waiting for the sends in progress).
+        bool wait_for_attempt(parallel_connect& attempt, hpx::future<void>& f,
+            std::chrono::milliseconds time_limit)
+        {
+            if (time_limit.count() == 0)
+            {
+                f.wait();
+                return true;
+            }
+
+            if (f.wait_for(time_limit + std::chrono::seconds(5)) !=
+                hpx::future_status::ready)
+            {
+                attempt.abandon();
+                return false;
+            }
+            return true;
         }
     }    // namespace
 
@@ -84,6 +397,8 @@ namespace hpx::parcelset::policies::tcp {
         threads::policies::callback_notifier const& notifier)
       : base_type(ini, parcelport_address(ini), notifier)
       , acceptor_(nullptr)
+      , connect_time_limit_(hpx::util::get_entry_as<std::int64_t>(
+            ini, "hpx.parcel.tcp.connect_timeout", 10000))
     {
         if (here_.type() != std::string("tcp"))
         {
@@ -101,6 +416,78 @@ namespace hpx::parcelset::policies::tcp {
         delete acceptor_;    // silence overeager security reports
     }
 
+    // Open the acceptor for the given endpoint and start accepting
+    // connections. Throws if that fails, the acceptor is closed again then.
+    void connection_handler::start_accepting(::asio::io_context& io_service,
+        ::asio::ip::tcp::endpoint const& ep, bool dual_stack)
+    {
+        using ::asio::ip::tcp;
+
+        try
+        {
+            auto receiver_conn = std::make_shared<receiver>(
+                io_service, get_max_inbound_message_size(), *this);
+
+            acceptor_->open(ep.protocol());
+            if (dual_stack)
+            {
+                // accept IPv4 connections as well (as IPv4-mapped IPv6
+                // addresses), whatever the system's default is
+                acceptor_->set_option(::asio::ip::v6_only(false));
+            }
+            acceptor_->set_option(tcp::acceptor::reuse_address(true));
+            acceptor_->bind(ep);
+            acceptor_->listen();
+
+            // Advertise the port that was bound, not the one that was asked
+            // for. They differ when the configuration says port 0, which hands
+            // the choice to the operating system; without this nothing learns
+            // which port it picked and no peer can connect.
+            //
+            // Only the port is taken. The bound address may be a wildcard that
+            // is reachable from nowhere, so the configured one stays (for a
+            // locality with several addresses, it is always the wildcard, and
+            // all of the configured addresses are advertised). One acceptor
+            // serves all endpoints, so at most one bind succeeds and there is
+            // exactly one port to report. Reading it back is done before the
+            // first async_accept, and without throwing: a bound socket that
+            // cannot be queried is still usable.
+            std::error_code local_ec;
+            if (tcp::endpoint const bound = acceptor_->local_endpoint(local_ec);
+                !local_ec && bound.port() != here_.get<locality>().port())
+            {
+                here_ = parcelset::locality(
+                    locality(here_.get<locality>().addresses(), bound.port()));
+            }
+            else if (local_ec)
+            {
+                // Keeping the configured port is the safe course, but if that
+                // port was 0 this locality is now unreachable and the reason
+                // would otherwise be invisible.
+                LPT_(warning).format(
+                    "tcp::parcelport::run: bound {} but could not read the "
+                    "endpoint back, keeping the configured one: {}",
+                    ep, local_ec.message());
+            }
+
+            acceptor_->async_accept(receiver_conn->socket(),
+                hpx::bind(&connection_handler::handle_accept, this,
+                    placeholders::_1, receiver_conn));
+        }
+        catch (std::system_error const&)
+        {
+            // an acceptor that was opened but couldn't be bound is closed, so
+            // that the next endpoint can be tried
+            if (dual_stack)
+            {
+                std::error_code close_ec;
+                // NOLINTNEXTLINE(bugprone-unused-return-value)
+                acceptor_->close(close_ec);
+            }
+            throw;
+        }
+    }
+
     bool connection_handler::do_run()
     {
         using ::asio::ip::tcp;
@@ -111,6 +498,23 @@ namespace hpx::parcelset::policies::tcp {
         {
             std::lock_guard<hpx::spinlock> l(connections_mtx_);
             stopping_ = false;
+
+            // The threads of the I/O pool are running by now. A connection
+            // created on one of them can't wait for the handlers of the
+            // parallel connect, see create_connection.
+            io_thread_ids_.clear();
+            for (std::size_t i = 0; i != io_service_pool_.size(); ++i)
+            {
+                io_thread_ids_.push_back(
+                    io_service_pool_.get_os_thread_handle(i).get_id());
+            }
+        }
+
+        // (a copy: start_accepting replaces here_ if the port changes)
+        locality const here = here_.get<locality>();
+        if (here.has_multiple_addresses())
+        {
+            return listen_on_all_interfaces(io_service, here);
         }
 
         // initialize network
@@ -118,54 +522,12 @@ namespace hpx::parcelset::policies::tcp {
         exception_list errors;
         util::detail::endpoint_iterator_type const end = util::accept_end();
         for (util::detail::endpoint_iterator_type it =
-                 util::accept_begin(here_.get<locality>(), io_service);
+                 util::accept_begin(here, io_service);
             it != end; ++it, ++tried)
         {
             try
             {
-                auto receiver_conn = std::make_shared<receiver>(
-                    io_service, get_max_inbound_message_size(), *this);
-
-                tcp::endpoint ep = *it;
-                acceptor_->open(ep.protocol());
-                acceptor_->set_option(tcp::acceptor::reuse_address(true));
-                acceptor_->bind(ep);
-                acceptor_->listen();
-
-                // Advertise the port that was bound, not the one that was
-                // asked for. They differ when the configuration says port 0,
-                // which hands the choice to the operating system; without this
-                // nothing learns which port it picked and no peer can connect.
-                //
-                // Only the port is taken. The bound address may be a wildcard
-                // that is reachable from nowhere, so the configured one stays.
-                // One acceptor serves the whole loop, so at most one bind
-                // succeeds and there is exactly one port to report. Reading it
-                // back is done before the first async_accept, and without
-                // throwing: a bound socket that cannot be queried is still
-                // usable.
-                std::error_code local_ec;
-                if (tcp::endpoint const bound =
-                        acceptor_->local_endpoint(local_ec);
-                    !local_ec && bound.port() != here_.get<locality>().port())
-                {
-                    here_ = parcelset::locality(locality(
-                        here_.get<locality>().address(), bound.port()));
-                }
-                else if (local_ec)
-                {
-                    // Keeping the configured port is the safe course, but if
-                    // that port was 0 this locality is now unreachable and the
-                    // reason would otherwise be invisible.
-                    LPT_(warning).format(
-                        "tcp::parcelport::run: bound {} but could not read the "
-                        "endpoint back, keeping the configured one: {}",
-                        ep, local_ec.message());
-                }
-
-                acceptor_->async_accept(receiver_conn->socket(),
-                    hpx::bind(&connection_handler::handle_accept, this,
-                        placeholders::_1, receiver_conn));
+                start_accepting(io_service, *it, false);
             }
             catch (std::system_error const&)
             {
@@ -181,6 +543,73 @@ namespace hpx::parcelset::policies::tcp {
                 "tcp::parcelport::run", errors.get_message());
         }
         return true;
+    }
+
+    // A locality with several addresses listens on all interfaces: the
+    // addresses are typically those of several networks, and one acceptor
+    // can't be bound to more than one of them. The addresses are advertised,
+    // the wildcard isn't (see start_accepting).
+    //
+    // Which wildcard: the IPv4 one, unless one of the addresses is (or
+    // resolves to) an IPv6 address. Then it's the IPv6 one with v6_only
+    // switched off, which accepts IPv4 connections as well. Dual-stack
+    // sockets aren't available everywhere (IPv6 may be disabled), so the
+    // IPv4 wildcard is tried if the IPv6 one fails. The IPv4 wildcard isn't
+    // used if it isn't needed: it's the one that works everywhere.
+    bool connection_handler::listen_on_all_interfaces(
+        ::asio::io_context& io_service, locality const& here)
+    {
+        using ::asio::ip::tcp;
+
+        bool use_ipv6 = false;
+        util::detail::endpoint_iterator_type const end = util::accept_end();
+        for (std::string const& address : here.addresses())
+        {
+            try
+            {
+                for (util::detail::endpoint_iterator_type it =
+                         util::accept_begin(address, here.port(), io_service);
+                    it != end; ++it)
+                {
+                    tcp::endpoint const ep = *it;
+                    use_ipv6 = use_ipv6 || ep.address().is_v6();
+                }
+            }
+            catch (hpx::exception const&)    // NOLINT(bugprone-empty-catch)
+            {
+                // an address that isn't known here doesn't decide anything
+            }
+        }
+
+        exception_list errors;
+        if (use_ipv6)
+        {
+            try
+            {
+                start_accepting(
+                    io_service, tcp::endpoint(tcp::v6(), here.port()), true);
+                return true;
+            }
+            catch (std::system_error const&)
+            {
+                errors.add(std::current_exception());
+            }
+        }
+
+        try
+        {
+            start_accepting(
+                io_service, tcp::endpoint(tcp::v4(), here.port()), false);
+            return true;
+        }
+        catch (std::system_error const&)
+        {
+            errors.add(std::current_exception());
+        }
+
+        HPX_THROW_EXCEPTION(hpx::error::network_error, "tcp::parcelport::run",
+            "{} (while trying to listen on all interfaces for: {})",
+            errors.get_message(), here);
     }
 
     void connection_handler::do_stop()
@@ -217,6 +646,239 @@ namespace hpx::parcelset::policies::tcp {
         }
     }
 
+    // Whether the calling thread is one of the I/O threads of this
+    // parcelport. Those run the handlers of a parallel connect, so they must
+    // not wait for one.
+    bool connection_handler::on_io_thread() const
+    {
+        std::thread::id const self = std::this_thread::get_id();
+        std::lock_guard<hpx::spinlock> l(connections_mtx_);
+        return std::find(io_thread_ids_.begin(), io_thread_ids_.end(), self) !=
+            io_thread_ids_.end();
+    }
+
+    // Connect the given socket to the destination by trying its endpoints one
+    // after the other with blocking connects. This is how a locality with a
+    // single address is connected to (as it always was), and a locality with
+    // several addresses if the parallel connect can't be used (see
+    // create_connection). Returns the error the last attempt failed with.
+    std::error_code connection_handler::connect_sequentially(
+        ::asio::ip::tcp::socket& s, locality const& loc,
+        ::asio::io_context& io_service)
+    {
+        std::error_code error = ::asio::error::try_again;
+        util::detail::endpoint_iterator_type const end = util::connect_end();
+
+        // A single address: a failure to resolve it is reported by
+        // connect_begin throwing, as it always was.
+        if (!loc.has_multiple_addresses())
+        {
+            for (util::detail::endpoint_iterator_type it =
+                     util::connect_begin(loc, io_service);
+                it != end; ++it)
+            {
+                s.close();
+                util::open_socket_for_connect(s, *it, error);
+                if (error)
+                    continue;
+                // NOLINTNEXTLINE(bugprone-unused-return-value)
+                s.connect(*it, error);
+                if (!error)
+                    break;
+            }
+            return error;
+        }
+
+        // Several addresses: the ones that can be resolved, in their order,
+        // but the one that worked last time first. Each connect to an address
+        // that can't be reached blocks until the operating system gives up on
+        // it, so this matters here even more than for the parallel connect.
+        std::vector<::asio::ip::tcp::endpoint> endpoints =
+            resolve_endpoints(loc, io_service);
+        if (std::optional<::asio::ip::tcp::endpoint> const preferred =
+                preferred_endpoint(loc))
+        {
+            if (auto const it =
+                    std::find(endpoints.begin(), endpoints.end(), *preferred);
+                it != endpoints.end())
+            {
+                std::rotate(endpoints.begin(), it, it + 1);
+            }
+        }
+
+        for (::asio::ip::tcp::endpoint const& ep : endpoints)
+        {
+            s.close();
+            util::open_socket_for_connect(s, ep, error);
+            if (error)
+                continue;
+            // NOLINTNEXTLINE(bugprone-unused-return-value)
+            s.connect(ep, error);
+            if (!error)
+            {
+                set_preferred_endpoint(loc, &ep);
+                break;
+            }
+        }
+        return error;
+    }
+
+    // One parallel attempt to connect to the given endpoints (see
+    // parallel_connect). On success the connected socket is moved into 's'
+    // and the endpoint it is connected to is returned in 'connected'. Returns
+    // the error to report otherwise, 'timed_out' receives the endpoints that
+    // didn't answer within the time limit.
+    std::error_code connection_handler::connect_in_parallel(
+        ::asio::ip::tcp::socket& s,
+        std::vector<::asio::ip::tcp::endpoint> const& endpoints,
+        ::asio::io_context& io_service, ::asio::ip::tcp::endpoint& connected,
+        std::vector<::asio::ip::tcp::endpoint>& timed_out)
+    {
+        std::chrono::milliseconds const time_limit(
+            connect_time_limit_ > 0 ? connect_time_limit_ : 0);
+
+        auto attempt = std::make_shared<parallel_connect>(
+            io_service, endpoints, time_limit);
+        hpx::future<void> f = attempt->start();
+
+        if (!wait_for_attempt(*attempt, f, time_limit))
+        {
+            // the I/O threads don't run the handlers (stopped)
+            return ::asio::error::operation_aborted;
+        }
+
+        if (std::optional<std::size_t> const winner = attempt->winner())
+        {
+            s = attempt->take_socket();
+            connected = endpoints[*winner];
+            return {};
+        }
+
+        // all endpoints failed, pick the error that is the most useful
+        std::vector<std::error_code> const errors = attempt->errors();
+        std::error_code error = ::asio::error::try_again;
+        int rank = -1;
+        for (std::size_t i = 0; i != errors.size(); ++i)
+        {
+            if (errors[i] == ::asio::error::timed_out)
+                timed_out.push_back(endpoints[i]);
+
+            if (int const r = error_rank(errors[i]); r > rank)
+            {
+                rank = r;
+                error = errors[i];
+            }
+
+            LPT_(debug).format(
+                "tcp::connection_handler::create_connection: connecting to "
+                "{} failed: {}",
+                endpoints[i], errors[i].message());
+        }
+        return error;
+    }
+
+    std::optional<::asio::ip::tcp::endpoint>
+    connection_handler::preferred_endpoint(locality const& loc) const
+    {
+        std::lock_guard<hpx::spinlock> l(preferred_endpoints_mtx_);
+        if (auto const it = preferred_endpoints_.find(loc);
+            it != preferred_endpoints_.end())
+        {
+            return it->second;
+        }
+        return std::nullopt;
+    }
+
+    void connection_handler::set_preferred_endpoint(
+        locality const& loc, ::asio::ip::tcp::endpoint const* ep)
+    {
+        std::lock_guard<hpx::spinlock> l(preferred_endpoints_mtx_);
+        if (ep != nullptr)
+        {
+            preferred_endpoints_[loc] = *ep;
+        }
+        else
+        {
+            preferred_endpoints_.erase(loc);
+        }
+    }
+
+    // Connect to a locality that has several addresses with parallel
+    // connects, retrying as connect_sequentially is retried by
+    // create_connection: as long as the destination answers, but doesn't
+    // accept connections yet (it may be starting).
+    //
+    // The endpoint that worked last time is tried first, and alone (one
+    // destination is reached on the same network every time): only if that
+    // fails, all endpoints are tried. Endpoints that don't answer within the
+    // time limit are left out of the next rounds, they wouldn't answer then
+    // either; once no endpoint is left, the attempt is over.
+    std::error_code connection_handler::connect_to_all_addresses(
+        ::asio::ip::tcp::socket& s, locality const& loc,
+        ::asio::io_context& io_service)
+    {
+        std::vector<::asio::ip::tcp::endpoint> endpoints =
+            resolve_endpoints(loc, io_service);
+        std::optional<::asio::ip::tcp::endpoint> preferred =
+            preferred_endpoint(loc);
+
+        std::error_code error = ::asio::error::try_again;
+        for (std::size_t i = 0; i < HPX_MAX_NETWORK_RETRIES; ++i)
+        {
+            // stopped, see create_connection
+            if (acceptor_ == nullptr)
+                return ::asio::error::operation_aborted;
+
+            ::asio::ip::tcp::endpoint connected;
+            std::vector<::asio::ip::tcp::endpoint> timed_out;
+
+            if (preferred)
+            {
+                error = connect_in_parallel(
+                    s, {*preferred}, io_service, connected, timed_out);
+                if (!error)
+                    return error;
+
+                // try all endpoints right away (this one included)
+                set_preferred_endpoint(loc, nullptr);
+                preferred.reset();
+                timed_out.clear();
+            }
+
+            error = connect_in_parallel(
+                s, endpoints, io_service, connected, timed_out);
+            if (!error)
+            {
+                set_preferred_endpoint(loc, &connected);
+                return error;
+            }
+
+            if (error == ::asio::error::operation_aborted)
+                return error;    // the I/O threads don't run anymore
+
+            std::erase_if(endpoints, [&](::asio::ip::tcp::endpoint const& ep) {
+                return std::find(timed_out.begin(), timed_out.end(), ep) !=
+                    timed_out.end();
+            });
+            if (endpoints.empty())
+                return error;    // none answered
+
+            // wait for a really short amount of time
+            if (hpx::threads::get_self_ptr())
+            {
+                this_thread::suspend(
+                    hpx::threads::thread_schedule_state::pending,
+                    "connection_handler(tcp)::create_connection");
+            }
+            else
+            {
+                std::this_thread::sleep_for(
+                    std::chrono::milliseconds(HPX_NETWORK_RETRIES_SLEEP));
+            }
+        }
+        return error;
+    }
+
     std::shared_ptr<sender> connection_handler::create_connection(
         parcelset::locality const& l, error_code& ec)
     {
@@ -226,59 +888,71 @@ namespace hpx::parcelset::policies::tcp {
         // need to keep the original parcel alive after this call returned.
         auto sender_connection = std::make_shared<sender>(io_service, l, this);
 
+        locality const& loc = l.get<locality>();
+
+        // A locality with several addresses is connected to with parallel
+        // connects to all of them, see connect_to_all_addresses. That
+        // needs the handlers to run on the I/O threads while this thread
+        // waits, so it's not possible on an I/O thread itself (this is called
+        // there only if no HPX thread runs anymore, see parcelport_impl's
+        // send_pending_parcels_trampoline): those connect to the addresses
+        // one after the other.
+        bool const in_parallel =
+            loc.has_multiple_addresses() && !on_io_thread();
+
         // Connect to the target locality, retry if needed
         std::error_code error = ::asio::error::try_again;
-        for (std::size_t i = 0; i < HPX_MAX_NETWORK_RETRIES; ++i)
+        try
         {
-            // The acceptor is only nullptr when the parcelport has been stopped.
-            // An exit here, avoids hangs when late parcels are in flight (those are
-            // mainly decref requests).
-            if (acceptor_ == nullptr)
+            if (in_parallel)
             {
-                return std::shared_ptr<sender>();
+                error = connect_to_all_addresses(
+                    sender_connection->socket(), loc, io_service);
+
+                // stopped, see below
+                if (acceptor_ == nullptr)
+                    return std::shared_ptr<sender>();
             }
-            try
+            else
             {
-                util::detail::endpoint_iterator_type end = util::connect_end();
-                for (util::detail::endpoint_iterator_type it =
-                         util::connect_begin(l.get<locality>(), io_service);
-                    it != end; ++it)
+                for (std::size_t i = 0; i < HPX_MAX_NETWORK_RETRIES; ++i)
                 {
-                    ::asio::ip::tcp::socket& s = sender_connection->socket();
-                    s.close();
-                    util::open_socket_for_connect(s, *it, error);
-                    if (error)
-                        continue;
-                    // NOLINTNEXTLINE(bugprone-unused-return-value)
-                    s.connect(*it, error);
+                    // The acceptor is only nullptr when the parcelport has been
+                    // stopped. An exit here, avoids hangs when late parcels are
+                    // in flight (those are mainly decref requests).
+                    if (acceptor_ == nullptr)
+                    {
+                        return std::shared_ptr<sender>();
+                    }
+
+                    error = connect_sequentially(
+                        sender_connection->socket(), loc, io_service);
                     if (!error)
                         break;
-                }
-                if (!error)
-                    break;
 
-                // wait for a really short amount of time
-                if (hpx::threads::get_self_ptr())
-                {
-                    this_thread::suspend(
-                        hpx::threads::thread_schedule_state::pending,
-                        "connection_handler(tcp)::create_connection");
-                }
-                else
-                {
-                    std::this_thread::sleep_for(
-                        std::chrono::milliseconds(HPX_NETWORK_RETRIES_SLEEP));
+                    // wait for a really short amount of time
+                    if (hpx::threads::get_self_ptr())
+                    {
+                        this_thread::suspend(
+                            hpx::threads::thread_schedule_state::pending,
+                            "connection_handler(tcp)::create_connection");
+                    }
+                    else
+                    {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(
+                            HPX_NETWORK_RETRIES_SLEEP));
+                    }
                 }
             }
-            catch (std::system_error const& e)
-            {
-                sender_connection->socket().close();
-                sender_connection.reset();
+        }
+        catch (std::system_error const& e)
+        {
+            sender_connection->socket().close();
+            sender_connection.reset();
 
-                HPX_THROWS_IF(ec, hpx::error::network_error,
-                    "tcp::connection_handler::get_connection", e.what());
-                return sender_connection;    //-V614
-            }
+            HPX_THROWS_IF(ec, hpx::error::network_error,
+                "tcp::connection_handler::get_connection", e.what());
+            return sender_connection;    //-V614
         }
 
         if (error)
@@ -297,7 +971,9 @@ namespace hpx::parcelset::policies::tcp {
             // anymore, report it as gone: the parcel layer passes
             // locality_was_disconnected on to the write handlers, like the
             // errors of a connection whose peer went away. 'error' is the
-            // error the last connect attempt failed with.
+            // error the last connect attempt failed with; for a destination
+            // with several addresses all of them failed, and it is the most
+            // telling of their errors (see error_rank).
             hpx::error const errcode =
                 tolerate_node_faults() && is_peer_unreachable_error(error) ?
                 hpx::error::locality_was_disconnected :
@@ -331,15 +1007,14 @@ namespace hpx::parcelset::policies::tcp {
 
         // The peer may have reset the connection already (a locality that
         // exits or is disconnected): the first write reports that, so skip
-        // the check instead of throwing.
+        // the check instead of throwing. The address connected to is one of
+        // the addresses of the destination.
         std::error_code endpoint_ec;
         ::asio::ip::tcp::endpoint const remote = s.remote_endpoint(endpoint_ec);
         if (!endpoint_ec)
         {
-            HPX_ASSERT(
-                hpx::util::cleanup_ip_address(l.get<locality>().address()) ==
-                hpx::util::cleanup_ip_address(remote.address().to_string()));
-            HPX_ASSERT(l.get<locality>().port() == remote.port());
+            HPX_ASSERT(loc.has_address(remote.address().to_string()));
+            HPX_ASSERT(loc.port() == remote.port());
         }
 #endif
 
