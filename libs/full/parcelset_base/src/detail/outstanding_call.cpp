@@ -97,7 +97,19 @@ namespace hpx::parcelset::detail {
             if (!e || exception_locality_id != call->locality_id_)
             {
                 exception_locality_id = call->locality_id_;
-                e = make_exception(exception_locality_id);
+
+                // Creating the exception allocates, which may fail. This call
+                // and the ones after it in the list are detached already,
+                // nothing else would complete them: complete them with that
+                // failure instead.
+                try
+                {
+                    e = make_exception(exception_locality_id);
+                }
+                catch (...)
+                {
+                    e = std::current_exception();
+                }
             }
 
             auto complete = [call, e]() {
@@ -144,7 +156,7 @@ namespace hpx::parcelset::detail {
         // before abandon_all_outstanding_calls() looks at its list, or this
         // sees the flag (both atomics are sequentially consistent). If both
         // happen, only the first to unlink the call completes it.
-        if (abandon_new_calls.load())
+        if (abandon_new_calls.load(std::memory_order_seq_cst))
         {
             abandon(
                 [this](outstanding_call const* call) { return call == this; },
@@ -208,7 +220,7 @@ namespace hpx::parcelset::detail {
     {
         // Set the flag first: a call tracked concurrently is either found
         // below or abandons itself (see track()).
-        abandon_new_calls.store(true);
+        abandon_new_calls.store(true, std::memory_order_seq_cst);
 
         outstanding_call::abandon(
             [](outstanding_call const*) { return true; }, &make_left_exception);
@@ -216,7 +228,8 @@ namespace hpx::parcelset::detail {
 
     void resume_outstanding_calls() noexcept
     {
-        abandon_new_calls.store(false);
+        // Publishes nothing: it only stops abandoning calls tracked later.
+        abandon_new_calls.store(false, std::memory_order_relaxed);
     }
 }    // namespace hpx::parcelset::detail
 

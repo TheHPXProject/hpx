@@ -92,7 +92,8 @@ namespace hpx::parcelset::detail {
     // does for one locality. For a locality that has left all others (see
     // hpx::disconnect): no reply can reach it anymore. Calls tracked after
     // this was called are completed the same way right away, until
-    // resume_outstanding_calls() is called.
+    // resume_outstanding_calls() is called. A reply still on its way when
+    // this is called is dropped: the remote action may or may not have run.
     HPX_CXX_EXPORT HPX_EXPORT void abandon_all_outstanding_calls();
 
     // Ends the effect of abandon_all_outstanding_calls() on calls tracked from
