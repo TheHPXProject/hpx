@@ -212,11 +212,16 @@ namespace {
     // would get the registry of the old one back from init(), and no
     // background loops would run for it.
     //
-    // This only resets this locality's dispatcher state. It neither publishes
-    // event::completed nor unregisters the registry name, unlike finalize():
-    // a locality that leaves without finalizing supervision is not a graceful
+    // This only resets this locality's dispatcher state and removes its
+    // registry. Unlike finalize() it doesn't publish event::completed: a
+    // locality that leaves without finalizing supervision is not a graceful
     // departure as far as supervision is concerned (a worker simulating a
-    // crash relies on that, see testing::stop_background_loops()). It runs as
+    // crash relies on that, see testing::stop_background_loops()). It does
+    // unregister the registry name, as finalize() does: the registry ends
+    // with this runtime, and a name left behind would point a locality
+    // discovering its peers later to a registry that is gone (it would wait
+    // for it until its discovery timeout). Peers don't take the name going
+    // away as a graceful departure, they go by the published events. It runs as
     // a shutdown function, after all pre-shutdown functions, so that a
     // finalize() called from a pre-shutdown function still does its full
     // work; this function finds the dispatcher uninitialized then.
@@ -282,6 +287,16 @@ namespace {
             ds.in_flight_init_ =
                 hpx::shared_future<hpx::supervision::registry>();
         }
+
+        // Unregister the name explicitly (best-effort, as finalize() does).
+        // Dropping the last copy of the registry would unregister it as well
+        // (it was registered with client_base's default
+        // manage_lifetime=true), but the application may still hold a copy
+        // returned by init(), which would keep the name registered until
+        // that copy goes away, possibly after the runtime has ended.
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        local_registry.unregister_name(hpx::launch::sync, ec);
+
         local_registry = hpx::supervision::registry();
 
         // Re-arm for the next runtime. Release pairs with the acquire loads

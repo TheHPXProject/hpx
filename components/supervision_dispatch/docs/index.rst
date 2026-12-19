@@ -92,9 +92,11 @@ Lifecycle initialization and shutdown
     also if another locality removes it with ``hpx::force_disconnect()``),
     which matters for connecting localities that can't know when the
     application ends. The dispatcher of such a locality is reset when its
-    runtime shuts down, without publishing ``event::completed`` or
-    unregistering the registry name, so that a runtime started later in the
-    same process can call :hpx:func:`init() <hpx::supervision::init>` again.
+    runtime shuts down, without publishing ``event::completed``, so that a
+    runtime started later in the same process can call
+    :hpx:func:`init() <hpx::supervision::init>` again. Its registry ends with
+    the runtime, so its name is unregistered then, as by
+    :hpx:func:`finalize() <hpx::supervision::finalize>`.
 
 .. cpp:function:: bool hpx::supervision::is_initialized() noexcept
 
