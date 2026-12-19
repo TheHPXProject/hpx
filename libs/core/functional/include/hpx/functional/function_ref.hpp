@@ -53,7 +53,7 @@ namespace hpx {
     ///          \code
     ///          payload retry(size_t times, function_ref<payload()> action);
     ///          \endcode
-    template <typename Sig>
+    HPX_CXX_CORE_EXPORT template <typename Sig>
     class function_ref;
 
     namespace util::detail {
