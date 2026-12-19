@@ -489,8 +489,13 @@ namespace hpx::parallel {
                         // attached to futures are invalidated
                         util::detail::clear_container(data...);
 
-                        std::advance(first, count);
-                        std::advance(dest, count);
+                        // (a scheduler executor gets here for an empty
+                        // range too, whose iterators may be value-initialized)
+                        if (count != 0)
+                        {
+                            std::advance(first, count);
+                            std::advance(dest, count);
+                        }
                         return util::in_out_result<InIter, FwdIter>{
                             first, dest};
                     },
@@ -663,10 +668,9 @@ namespace hpx::parallel {
             {
                 if (n == 0)
                 {
-                    auto dest_first = std::prev(dest_last, n);
                     return util::detail::algorithm_result<ExPolicy,
                         util::in_out_result<BiIter1, BiIter2>>::get(util::
-                            in_out_result<BiIter1, BiIter2>{first, dest_first});
+                            in_out_result<BiIter1, BiIter2>{first, dest_last});
                 }
             }
 
@@ -776,7 +780,10 @@ namespace hpx::parallel {
             constexpr bool has_scheduler_executor =
                 hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
 
-            auto dest_first = std::prev(dest_last, count);
+            // (advance only for a non-empty range, whose iterators may be
+            // value-initialized)
+            auto dest_first =
+                count != 0 ? std::prev(dest_last, count) : dest_last;
 
             if constexpr (!has_scheduler_executor)
             {

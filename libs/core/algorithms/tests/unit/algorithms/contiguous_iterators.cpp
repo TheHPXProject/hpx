@@ -13,6 +13,7 @@
 #include <hpx/algorithm.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/algorithms.hpp>
+#include <hpx/modules/executors.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
@@ -133,8 +134,8 @@ void test_copy(ExPolicy const& policy)
 
 // relocates empty ranges of value-initialized iterators: nothing is relocated,
 // and dest is returned unchanged
-template <typename T, typename ExPolicy>
-void test_relocate_value_initialized(ExPolicy const& policy, T* const dst)
+template <typename T, typename ExPolicy, typename Dest>
+void test_relocate_value_initialized(ExPolicy const& policy, Dest const dst)
 {
     using iterator = typename std::vector<T>::iterator;
     HPX_TEST(hpx::experimental::uninitialized_relocate(
@@ -143,6 +144,36 @@ void test_relocate_value_initialized(ExPolicy const& policy, T* const dst)
                  policy, iterator{}, 0, dst) == dst);
     HPX_TEST(hpx::experimental::uninitialized_relocate_backward(
                  policy, iterator{}, iterator{}, dst) == dst);
+}
+
+// the same with a value-initialized destination, and with a scheduler
+// executor, whose parallel algorithms don't return early for an empty range
+template <typename T>
+void test_relocate_value_initialized_dest()
+{
+    namespace ex = hpx::execution::experimental;
+    namespace tt = hpx::this_thread::experimental;
+    using iterator = typename std::vector<T>::iterator;
+
+    test_relocate_value_initialized<T>(hpx::execution::seq, iterator{});
+    test_relocate_value_initialized<T>(hpx::execution::par, iterator{});
+
+    auto exec = ex::explicit_scheduler_executor(
+        ex::thread_pool_policy_scheduler<hpx::launch>(hpx::launch::async));
+    // (as the sender tests of the relocations: par.on(exec) without task
+    // doesn't compile for them)
+    auto const policy = hpx::execution::par(hpx::execution::task).on(exec);
+    HPX_TEST(hpx::get<0>(
+                 *tt::sync_wait(ex::just(iterator{}, iterator{}, iterator{}) |
+                     hpx::experimental::uninitialized_relocate(policy))) ==
+        iterator{});
+    HPX_TEST(hpx::get<0>(*tt::sync_wait(ex::just(iterator{}, 0, iterator{}) |
+                 hpx::experimental::uninitialized_relocate_n(policy))) ==
+        iterator{});
+    HPX_TEST(hpx::get<0>(*tt::sync_wait(
+                 ex::just(iterator{}, iterator{}, iterator{}) |
+                 hpx::experimental::uninitialized_relocate_backward(policy))) ==
+        iterator{});
 }
 
 // relocates from a std::span of std::string (not trivially relocatable) to
@@ -191,6 +222,8 @@ int hpx_main()
 
     test_relocate(hpx::execution::seq);
     test_relocate(hpx::execution::par);
+    test_relocate_value_initialized_dest<std::string>();
+    test_relocate_value_initialized_dest<int>();
 
     return hpx::local::finalize();
 }
