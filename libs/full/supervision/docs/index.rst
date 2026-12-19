@@ -15,6 +15,11 @@ The supervision module provides lifecycle event publication, state querying,
 and observer registration for actors/components running on local or remote
 localities.
 
+Failure detection (heartbeats, time limits, fencing of silent peers) is
+built on top of it by the :ref:`supervision dispatch <modules_supervision_dispatch>` component, which also
+lets a locality react to the root locality (locality 0) failing, see
+:hpx:func:`hpx::supervision::set_root_locality_failed_handler`.
+
 Overview
 ========
 

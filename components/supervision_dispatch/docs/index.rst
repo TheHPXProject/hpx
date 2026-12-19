@@ -59,6 +59,20 @@ Types
    :hpx:struct:`hpx::supervision::make_fenced_action`       :ref:`Derives the fenced_action type for an action. <supervision_dispatch_fenced_dispatch>`
    =======================================================  ===============================================================================================
 
+Root locality
+-------------
+
+.. table:: `hpx::supervision` root locality functions and types
+
+   ==================================================================  ==============================================================================================
+   Function or type                                                    Description
+   ==================================================================  ==============================================================================================
+   :hpx:func:`hpx::supervision::set_root_locality_failed_handler`      :ref:`Set what happens once locality 0 was found failed. <supervision_dispatch_root_locality>`
+   :hpx:func:`hpx::supervision::default_root_locality_failed_handler`  :ref:`End the process, the default reaction. <supervision_dispatch_root_locality>`
+   :hpx:type:`hpx::supervision::root_locality_failed_handler_type`     :ref:`The type of the handler. <supervision_dispatch_root_locality>`
+   :hpx:var:`hpx::supervision::root_locality_failed_exit_code`         :ref:`The exit code of the default reaction (69). <supervision_dispatch_root_locality>`
+   ==================================================================  ==============================================================================================
+
 .. _supervision_dispatch_init:
 
 Lifecycle initialization and shutdown
@@ -91,6 +105,80 @@ Lifecycle initialization and shutdown
     Returns whether the runtime is currently ``active``. Never blocks; safe
     to call from any thread, including while :hpx:func:`init() <hpx::supervision::init>`/:hpx:func:`finalize() <hpx::supervision::finalize>` is in
     flight.
+
+.. _supervision_dispatch_root_locality:
+
+Losing the root locality
+------------------------
+
+Without locality 0, and AGAS there, no other locality can do anything useful
+anymore, but nothing in the runtime tells it that locality 0 is gone, and its
+shutdown would only wait for locality 0. A locality other than locality 0
+that has joined locality 0 under supervision (:hpx:func:`init() <hpx::supervision::init>` with discovery
+reaching locality 0, or an explicit :hpx:func:`registry::join() <hpx::supervision::registry::join>`) therefore
+watches it with its failure detection, as every other peer, and reacts once
+it fences it: by calling the handler the application has set, or, without
+one, by ending the process.
+
+.. cpp:var:: constexpr int hpx::supervision::root_locality_failed_exit_code = 69
+
+    The exit code of a process ended by the default handler. 69 is
+    ``EX_UNAVAILABLE`` of the BSD ``sysexits.h`` ("a service is
+    unavailable"), distinct from the codes an HPX application ends with
+    otherwise.
+
+.. cpp:type:: hpx::supervision::root_locality_failed_handler_type = hpx::function<void(hpx::supervision::lifecycle_state const&)>
+
+    The type of the handler. It is called with the lifecycle state this
+    locality recorded for locality 0: ``actor`` is locality 0,
+    ``last_event`` is ``event::failed``, and ``epoch`` is the epoch of
+    locality 0 that was found to have failed.
+
+.. cpp:function:: hpx::supervision::root_locality_failed_handler_type hpx::supervision::set_root_locality_failed_handler(hpx::supervision::root_locality_failed_handler_type f)
+
+    Sets the handler that is called once supervision on this locality finds
+    locality 0 failed, and returns the one set before (empty if none was
+    set). An empty function restores the default handler. Like
+    :hpx:func:`hpx::set_parcel_write_handler`, it may be called at any time,
+    also before the runtime is started or before :hpx:func:`init() <hpx::supervision::init>`: the handler is
+    looked up once locality 0 was found failed. Thread safe.
+
+    - The handler is called at most once in the lifetime of the process, on
+      an HPX thread of its own (on the thread of failure detection if no HPX
+      thread can be created anymore), with no lock of supervision held,
+      after the calls still waiting for a reply from locality 0 were made to
+      fail with ``hpx::error::locality_was_disconnected``. These calls are
+      completed on HPX threads of their own, some possibly only while the
+      handler runs; the handler can wait for them. It may use HPX, but
+      nothing that needs locality 0 (AGAS, ``hpx::finalize()``,
+      ``hpx::disconnect()``, calls to locality 0), as that would wait
+      forever.
+    - It is meant to save what the application needs and to end the
+      process, for instance with :hpx:func:`default_root_locality_failed_handler() <hpx::supervision::default_root_locality_failed_handler>`.
+      If it returns, supervision does nothing more: the process keeps
+      running, locality 0 stays fenced and is no longer watched, and ending
+      the process is up to the application. An exception that escapes the
+      handler ends the process like the default handler.
+    - It is never called on locality 0 itself, nor if this locality leaves
+      supervision (:hpx:func:`finalize() <hpx::supervision::finalize>` has started) or its runtime is not running
+      anymore (``hpx::finalize()`` of the application or
+      ``hpx::disconnect()`` of this locality have started) by the time it
+      would be called, also if the failure was found before. A handler that
+      has started is not stopped by these.
+      A failure that locality 0 reports for itself, as opposed to one this
+      locality found, doesn't call it either.
+
+.. cpp:function:: void hpx::supervision::default_root_locality_failed_handler(hpx::supervision::lifecycle_state const& state)
+
+    The default handler: writes a message to ``std::cerr`` and the HPX log,
+    flushes the standard streams of C and C++, and ends the process with
+    ``std::quick_exit(root_locality_failed_exit_code)`` (``std::_Exit()``
+    where ``std::quick_exit()`` isn't available), without shutting down the
+    runtime, which would only wait for locality 0. Functions registered
+    with ``std::at_quick_exit()`` are called, those registered with
+    ``std::atexit()`` or ``hpx::register_shutdown_function()`` aren't, and
+    static objects aren't destroyed. Log messages still queued for the
+    console (locality 0) are lost. Never returns.
 
 .. _supervision_dispatch_peer_discovery:
 
