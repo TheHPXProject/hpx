@@ -334,8 +334,8 @@ namespace hpx::threads::detail {
         {
             // count number of executed HPX-threads and thread phases
             // (invocations)
-            std::int64_t executed_threads_;
-            std::int64_t executed_thread_phases_;
+            detail::single_writer_counter executed_threads_;
+            detail::single_writer_counter executed_thread_phases_;
 
 #if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
             // timestamps/values of last reset operation for various performance
@@ -378,8 +378,8 @@ namespace hpx::threads::detail {
 #endif
 #endif
             // tfunc_impl timers
-            std::int64_t exec_times_;
-            std::int64_t tfunc_times_;
+            detail::single_writer_counter exec_times_;
+            detail::single_writer_counter tfunc_times_;
             std::int64_t reset_tfunc_times_;
 
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
@@ -403,16 +403,14 @@ namespace hpx::threads::detail {
             std::int64_t reset_background_receive_overhead_;
 #endif    // HPX_HAVE_BACKGROUND_THREAD_COUNTERS
 
-            std::int64_t idle_loop_counts_;
-            std::int64_t busy_loop_counts_;
+            detail::single_writer_counter idle_loop_counts_;
+            detail::single_writer_counter busy_loop_counts_;
 
             // the runs of fast idle rounds measured (see fast_idle_runs)
-            std::int64_t fast_idle_runs_;
-            std::int64_t fast_idle_rounds_;
-            std::int64_t fast_idle_run_time_;
+            detail::fast_idle_counters fast_idle_runs_;
 
             // scheduler utilization data
-            bool tasks_active_;
+            std::atomic<bool> tasks_active_{false};
         };
 
         std::vector<scheduling_counter_data> counter_data_;

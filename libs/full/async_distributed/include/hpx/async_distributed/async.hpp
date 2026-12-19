@@ -148,8 +148,13 @@ namespace hpx::detail {
                     extract_action<Action>::remote_result_type>::type>
         call(hpx::id_type const& id, Ts&&... ts)
         {
+            // the thread gets the action's priority and stack size, as with
+            // an action object or hpx::post<Action>
+            constexpr hpx::launch::async_policy policy(
+                actions::action_priority<Action>(),
+                actions::action_stacksize<Action>());
             return async_action_dispatch<Action,
-                hpx::launch::async_policy>::call(launch::async, id,
+                hpx::launch::async_policy>::call(policy, id,
                 HPX_FORWARD(Ts, ts)...);
         }
     };
@@ -166,8 +171,11 @@ namespace hpx::detail {
                     extract_action<Action>::remote_result_type>::type>
         call(components::client_base<Client_, Stub, Data> const& c, Ts&&... ts)
         {
+            constexpr hpx::launch::async_policy policy(
+                actions::action_priority<Action>(),
+                actions::action_stacksize<Action>());
             return async_action_dispatch<Action,
-                hpx::launch::async_policy>::call(launch::async, c,
+                hpx::launch::async_policy>::call(policy, c,
                 HPX_FORWARD(Ts, ts)...);
         }
     };

@@ -94,8 +94,9 @@ void test1(void)
     typedef typename std::vector<forensic>::iterator fIter;
     typedef hpx::parallel::util::range<fIter> frange_t;
 
-    char K[160];
-    forensic* PAux = reinterpret_cast<forensic*>(&K[0]);
+    alignas(forensic) char K[160];
+    void* const storage = K;
+    forensic* PAux = static_cast<forensic*>(storage);
     range<forensic*> F1(PAux, PAux + 20);
     std::vector<forensic> V;
     for (uint32_t i = 0; i < 10; ++i)

@@ -488,17 +488,25 @@ void test_component_actions()
         [&] { HPX_TEST_EQ(hpx::async<server::get_action>(id).get(), 42); }, 0,
         0, 1);
 
-    // hpx::async with an action object takes the priority and stack size from
-    // the action
+    // hpx::async takes the priority and stack size from the action, both with
+    // an action object and with the action as template argument
     int const high = static_cast<int>(hpx::threads::thread_priority::high);
     std::ptrdiff_t const large =
         hpx::threads::get_stack_size(hpx::threads::thread_stacksize::large);
 
     HPX_TEST_EQ(hpx::async(server::get_priority_action(), id).get(), high);
     HPX_TEST_EQ(hpx::async(server::get_stacksize_action(), id).get(), large);
+    HPX_TEST_EQ(hpx::async<server::get_priority_action>(id).get(), high);
+    HPX_TEST_EQ(hpx::async<server::get_stacksize_action>(id).get(), large);
+
+    hpx::components::client<server> const c(id);
+    HPX_TEST_EQ(hpx::async<server::get_priority_action>(c).get(), high);
+    HPX_TEST_EQ(hpx::async<server::get_stacksize_action>(c).get(), large);
 #if defined(HPX_HAVE_CXX26_REFLECTION)
     HPX_TEST_EQ(hpx::async(high_priority_action(), id).get(), high);
     HPX_TEST_EQ(hpx::async(large_stack_action(), id).get(), large);
+    HPX_TEST_EQ(hpx::async<high_priority_action>(id).get(), high);
+    HPX_TEST_EQ(hpx::async<large_stack_action>(id).get(), large);
 #endif
 }
 

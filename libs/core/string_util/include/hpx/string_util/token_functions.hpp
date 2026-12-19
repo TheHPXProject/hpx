@@ -246,12 +246,12 @@ namespace hpx::string_util {
 
             static bool isspace(char_type c) noexcept
             {
-                return std::isspace(c) != 0;
+                return std::isspace(static_cast<unsigned char>(c)) != 0;
             }
 
             static bool ispunct(char_type c) noexcept
             {
-                return std::ispunct(c) != 0;
+                return std::ispunct(static_cast<unsigned char>(c)) != 0;
             }
         };
 
@@ -426,7 +426,7 @@ namespace hpx::string_util {
 
             if (!return_partial_last_)
             {
-                if (i < (c - 1))
+                if (i < c)
                 {
                     return false;
                 }
@@ -478,7 +478,10 @@ namespace hpx::string_util {
         // use ispunct() for kept delimiters and isspace for dropped.
         char_separator() = default;
 
-        static constexpr void reset() noexcept {}
+        constexpr void reset() noexcept
+        {
+            m_output_done = false;
+        }
 
         template <typename InputIterator, typename Token>
         bool operator()(InputIterator& next, InputIterator end, Token& tok)
