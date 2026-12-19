@@ -22,6 +22,7 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/logging.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/performance_counters.hpp>
 #include <hpx/modules/plugin_factories.hpp>
 #include <hpx/modules/prefix.hpp>
@@ -211,8 +212,7 @@ namespace {
             hpx::detail::try_catch_exception_ptr<hpx::exception>(
                 [&]() { result.get(); },
                 [&](hpx::exception const& e) {
-                    if (hpx::get_error(e) !=
-                        hpx::error::locality_was_disconnected)
+                    if (!hpx::parcelset::is_locality_lost_error(e))
                     {
                         throw e;
                     }
@@ -342,8 +342,7 @@ namespace hpx::components::server {
                 if (was_black)
                     dijkstra_color_ = true;
 
-                if (auto const err = hpx::get_error(e);
-                    err != hpx::error::locality_was_disconnected)
+                if (!hpx::parcelset::is_locality_lost_error(e))
                 {
                     std::rethrow_exception(e);
                 }

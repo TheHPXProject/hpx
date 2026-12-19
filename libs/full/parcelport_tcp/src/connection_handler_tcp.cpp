@@ -293,13 +293,19 @@ namespace hpx::parcelset::policies::tcp {
             // caller would take the missing connection for a full cache and
             // keep those parcels queued for good.
             //
-            // If node faults are tolerated and the destination doesn't answer
-            // anymore, report it as gone: the parcel layer passes
-            // locality_was_disconnected on to the write handlers, like the
-            // errors of a connection whose peer went away. 'error' is the
-            // error the last connect attempt failed with.
-            hpx::error const errcode =
-                tolerate_node_faults() && is_peer_unreachable_error(error) ?
+            // If the destination doesn't answer anymore, report it as gone:
+            // locality_was_disconnected is the error all of HPX uses for a
+            // lost locality (see hpx::parcelset::is_locality_lost_error()),
+            // and the writes report a peer that went away in the same way
+            // (see sender::report_lost_peer()). This used to be done only if
+            // node faults are tolerated, and code above the parcel layer got
+            // a network_error otherwise, which it couldn't tell from other
+            // failures (e.g. the observers of supervision, whose locality
+            // was killed, made the publisher look as if it had failed).
+            // Whether the error ends the program is still decided by the
+            // write handler (see default_parcel_write_handler()). 'error' is
+            // the error the last connect attempt failed with.
+            hpx::error const errcode = is_peer_unreachable_error(error) ?
                 hpx::error::locality_was_disconnected :
                 hpx::error::network_error;
 

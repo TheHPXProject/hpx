@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2011-2025 Hartmut Kaiser
+//  Copyright (c) 2011-2026 Hartmut Kaiser
 //  Copyright (c) 2016 Parsa Amini
 //  Copyright (c) 2016 Thomas Heller
 //
@@ -2299,9 +2299,8 @@ namespace hpx::agas {
         // future_wait_timed_out is dropped as well.
         bool ignore_decrement_credit_error(hpx::exception const& e) noexcept
         {
-            auto const err = hpx::get_error(e);
-            return err == hpx::error::locality_was_disconnected ||
-                (err == hpx::error::future_wait_timed_out &&
+            return parcelset::is_locality_lost_error(e) ||
+                (hpx::get_error(e) == hpx::error::future_wait_timed_out &&
                     shutdown_has_started());
         }
     }    // namespace

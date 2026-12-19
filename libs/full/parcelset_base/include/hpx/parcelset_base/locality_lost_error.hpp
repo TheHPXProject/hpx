@@ -1,0 +1,60 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+/// \file locality_lost_error.hpp
+/// \page hpx::parcelset::is_locality_lost_error
+/// \headerfile hpx/parcelset_base.hpp
+
+#pragma once
+
+#include <hpx/config.hpp>
+#include <hpx/modules/errors.hpp>
+
+#include <exception>
+#include <system_error>
+
+namespace hpx::parcelset {
+
+    /// Returns whether an error means that the locality an operation was
+    /// about (the destination of a parcel, the target of an action) is lost:
+    /// it went away, was disconnected (see hpx::force_disconnect()), or
+    /// can't be reached anymore.
+    ///
+    /// All parts of HPX report a lost locality as
+    /// hpx::error::locality_was_disconnected. The parcelports map the errors
+    /// of their transports that mean that the peer is gone (for TCP: the
+    /// connection was reset or aborted, the peer closed it, a connect was
+    /// refused or timed out, ...) to that error where they detect them, so
+    /// code above the parcel layer doesn't have to know about them. Use this
+    /// function instead of comparing with
+    /// hpx::error::locality_was_disconnected directly: it accepts the error
+    /// in all of HPX's error categories (for any hpx::throwmode), and it is
+    /// the one place to extend should more errors come to mean a lost
+    /// locality.
+    ///
+    /// \param ec  The error to check, as reported by a send's completion
+    ///            handler, or as stored in an hpx::error_code.
+    ///
+    /// \returns true if \a ec means that the locality is lost.
+    HPX_CXX_EXPORT HPX_EXPORT bool is_locality_lost_error(
+        std::error_code const& ec) noexcept;
+
+    /// \copydoc is_locality_lost_error(std::error_code const&)
+    ///
+    /// \param e  The exception to check: an hpx::exception, or an exception
+    ///           derived from it.
+    HPX_CXX_EXPORT HPX_EXPORT bool is_locality_lost_error(
+        hpx::exception const& e) noexcept;
+
+    /// \copydoc is_locality_lost_error(std::error_code const&)
+    ///
+    /// \param e  The exception to check, e.g. as held by a future that
+    ///           became ready with an error. Exceptions that are not an
+    ///           hpx::exception never mean a lost locality, nor does an
+    ///           empty \a e.
+    HPX_CXX_EXPORT HPX_EXPORT bool is_locality_lost_error(
+        std::exception_ptr const& e) noexcept;
+}    // namespace hpx::parcelset

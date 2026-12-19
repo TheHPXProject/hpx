@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2013-2014 Thomas Heller
 //  Copyright (c) 2007      Richard D Guidry Jr
 //  Copyright (c) 2011      Bryce Lelbach & Katelyn Kufahl
@@ -38,8 +38,6 @@
 #include <hpx/parcelset/init_parcelports.hpp>
 #include <hpx/parcelset/message_handler_fwd.hpp>
 #include <hpx/parcelset/parcelhandler.hpp>
-
-#include <asio/error.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -114,44 +112,18 @@ namespace hpx::parcelset {
             return l;
         }
 
-        ///////////////////////////////////////////////////////////////////////////
-        // these are the errors a send reports if the destination went away
-        bool is_peer_gone_error(std::error_code const& ec)
-        {
-            using ::asio::error::make_error_code;
-            return ec == make_error_code(::asio::error::connection_aborted) ||
-                ec == make_error_code(::asio::error::connection_reset) ||
-                ec == make_error_code(::asio::error::broken_pipe) ||
-                ec == make_error_code(::asio::error::not_connected) ||
-                ec == make_error_code(::asio::error::eof);
-        }
-
-        // locality_was_disconnected, as an HPX error code of any throw mode
-        bool is_disconnected_error(std::error_code const& ec) noexcept
-        {
-            if (ec.value() !=
-                static_cast<int>(hpx::error::locality_was_disconnected))
-            {
-                return false;
-            }
-
-            std::error_category const& category = ec.category();
-            return category == get_hpx_category() ||
-                category == get_lightweight_hpx_category() ||
-                category == get_hpx_rethrow_category() ||
-                category == get_lightweight_hpx_rethrow_category();
-        }
-
         // error code to pass on to a user supplied write handler
         std::error_code write_handler_error_code(
             std::error_code const& ec, bool const handled)
         {
             // Report a destination that went away as disconnected, even if
             // the error was handled. Passing on success would leave the
-            // caller waiting for a reply that never arrives. This includes
-            // parcels to a disconnected locality, which the parcelport
-            // completes with locality_was_disconnected.
-            if (is_peer_gone_error(ec) || is_disconnected_error(ec))
+            // caller waiting for a reply that never arrives. The parcelports
+            // report such errors as locality_was_disconnected already (see
+            // is_locality_lost_error()), as do the parcels to a disconnected
+            // locality. Pass it on in the lightweight category, whichever
+            // category it came in.
+            if (is_locality_lost_error(ec))
             {
                 return make_system_error_code(
                     hpx::error::locality_was_disconnected,
@@ -179,7 +151,7 @@ namespace hpx::parcelset {
             // If we are in a stopped state, ignore some errors
             if (hpx::is_stopped_or_shutting_down())
             {
-                if (is_peer_gone_error(ec))
+                if (is_locality_lost_error(ec))
                 {
                     return true;
                 }
@@ -195,9 +167,12 @@ namespace hpx::parcelset {
             }
             else if (hpx::tolerate_node_faults())
             {
-                if (ec ==
-                    ::asio::error::make_error_code(
-                        ::asio::error::connection_reset))
+                // A destination that went away is expected if node faults are
+                // tolerated. This used to accept a reset connection only:
+                // the other errors of a lost peer (an aborted or closed
+                // connection, a broken pipe) mean the same, and the
+                // parcelports report all of them alike now.
+                if (is_locality_lost_error(ec))
                 {
                     return true;
                 }

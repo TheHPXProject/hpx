@@ -944,8 +944,8 @@ namespace hpx::supervision::server {
                     std::uint32_t const here = agas::get_locality_id();
                     std::uint32_t const agent_locality =
                         naming::get_locality_id_from_gid(agent.get_gid());
-                    bool const send_failed = hpx::get_error(e) ==
-                            hpx::error::locality_was_disconnected &&
+                    bool const send_failed =
+                        parcelset::is_locality_lost_error(e) &&
                         hpx::get_error_locality_id(e) == here;
 
                     if (agent_locality != here &&
