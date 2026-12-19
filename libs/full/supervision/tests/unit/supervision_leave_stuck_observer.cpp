@@ -41,6 +41,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <iostream>
 #include <string>
 #include <unordered_set>
@@ -245,11 +246,22 @@ int hpx_main(hpx::program_options::variables_map& vm)
     }
     auto& [tracking_worker, tracking_locality] = tracking;
 
+    // A call of the test that throws (registering the observer, asking the
+    // observer's locality, or waiting for the exit of the tracking locality)
+    // fails the test, but doesn't skip the cleanup below: both workers are
+    // still ended then.
     bool tracking_left = false;
     if (observer_locality && tracking_locality)
     {
-        tracking_left = test_leave_with_stuck_observer(
-            observer_locality, tracking_locality, tracking_worker);
+        try
+        {
+            tracking_left = test_leave_with_stuck_observer(
+                observer_locality, tracking_locality, tracking_worker);
+        }
+        catch (std::exception const& e)
+        {
+            HPX_TEST_MSG(false, e.what());
+        }
     }
 
     if (!tracking_left && tracking_locality)
