@@ -141,7 +141,8 @@ one, by ending the process.
     set). An empty function restores the default handler. Like
     :hpx:func:`hpx::set_parcel_write_handler`, it may be called at any time,
     also before the runtime is started or before :hpx:func:`init() <hpx::supervision::init>`: the handler is
-    looked up once locality 0 was found failed. Thread safe.
+    looked up only right before it is called, shortly after locality 0 was
+    found failed: the one set then is called. Thread safe.
 
     - The handler is called at most once in the lifetime of the process, on
       an HPX thread of its own (on the thread of failure detection if no HPX
@@ -169,7 +170,11 @@ one, by ending the process.
       anymore (``hpx::finalize()`` of the application or
       ``hpx::disconnect()`` of this locality have started) by the time it
       would be called, also if the failure was found before. A handler that
-      has started is not stopped by these.
+      has started is not stopped by these. Whether the handler starts or
+      :hpx:func:`finalize() <hpx::supervision::finalize>` leaves first is
+      decided once, under a lock both take; a failure whose handler didn't
+      start is dropped then, and a failure found once supervision is
+      initialized again is reported anew.
       A failure that locality 0 reports for itself, as opposed to one this
       locality found, doesn't call it either.
 

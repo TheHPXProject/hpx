@@ -83,7 +83,7 @@ namespace hpx::supervision {
     ///
     /// \returns  The handler set before, an empty function if none was set.
     ///
-    /// \note The handler is called at most once in the lifetime of the
+    /// \note The handler is started at most once in the lifetime of the
     ///       process, on an HPX thread of its own (or, if no HPX thread can be
     ///       created anymore, on the thread of failure detection that found
     ///       the failure), with no lock of supervision held. It may use HPX,
@@ -100,18 +100,26 @@ namespace hpx::supervision {
     ///       called) ends the process as the default handler does.
     /// \note The handler may be set at any time, also before the runtime is
     ///       started or before \a hpx::supervision::init() is called: it is
-    ///       looked up only once locality 0 was found to have failed. A
-    ///       failure found before a handler is set is handled by the default
-    ///       handler.
+    ///       looked up only when it is about to be called, on the thread that
+    ///       calls it, shortly after locality 0 was found to have failed. The
+    ///       handler set at that point is called (the default handler if
+    ///       none is set then), also if a different one was set when the
+    ///       failure was found.
     /// \note It is never called on locality 0 itself, nor if this locality
     ///       leaves supervision (\a hpx::supervision::finalize() has started)
     ///       or its runtime is not running anymore (\a hpx::finalize() or
     ///       \a hpx::disconnect() have started) by the time the handler would
     ///       be called, also if the failure was found before, since a
     ///       locality that leaves normally does not need locality 0 anymore.
-    ///       A handler that has started is not stopped by these. A failure that
-    ///       locality 0 reports for itself (as opposed to one this locality
-    ///       found) does not call it either.
+    ///       A handler that has started is not stopped by these. Whether
+    ///       the handler starts or \a hpx::supervision::finalize() leaves
+    ///       first is decided once, under a lock both take: once
+    ///       \a hpx::supervision::finalize() has started, no handler starts
+    ///       anymore, and a failure found before whose handler didn't start
+    ///       is dropped. Once supervision is initialized again, a new failure
+    ///       of locality 0 is reported as if none was found before. A failure
+    ///       that locality 0 reports for itself (as opposed to one this
+    ///       locality found) does not call it either.
     /// \note This function is thread safe.
     HPX_SUPERVISION_DISPATCH_EXPORT root_locality_failed_handler_type
     set_root_locality_failed_handler(root_locality_failed_handler_type f);
@@ -152,6 +160,17 @@ namespace hpx::supervision {
         // calls the handler (once per process), on an HPX thread of its own.
         HPX_SUPERVISION_DISPATCH_EXPORT void on_peer_fenced(
             hpx::id_type const& peer_locality, std::uint64_t epoch);
+
+        // Called by hpx::supervision::finalize() to start leaving supervision:
+        // runs start_finalize (which moves supervision out of its active
+        // state and returns whether it did) under the lock that also decides
+        // whether the handler starts. Either the handler has started before
+        // (and owns the process), or it isn't started anymore: a failure
+        // found before, whose handler hasn't started yet, is dropped, so that
+        // a failure found once supervision is initialized again is reported.
+        // Returns what start_finalize returned.
+        HPX_SUPERVISION_DISPATCH_EXPORT bool begin_finalize(
+            hpx::function_ref<bool()> start_finalize);
         /// \endcond
     }    // namespace detail
 }    // namespace hpx::supervision

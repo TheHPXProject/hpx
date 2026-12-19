@@ -1226,9 +1226,21 @@ namespace hpx::supervision {
     {
         dispatch_state& ds = get_dispatch_state();
 
-        if (auto expected = dispatcher_lifecycle_state::active;
-            !ds.state_.compare_exchange_strong(
-                expected, dispatcher_lifecycle_state::finalizing))
+        // Leave the active state under the lock that also decides whether
+        // the handler for a failure of the root locality starts, so that
+        // either that handler has started already (and owns the process), or
+        // it won't start anymore (see
+        // hpx::supervision::detail::begin_finalize()).
+        if (!hpx::supervision::detail::begin_finalize([&ds]() {
+                // Acquire/release, as the other transitions of state_: the
+                // winner sees the state the init() cycle published, and
+                // is_initialized() (an acquire load) sees this one. The order
+                // against starting the handler comes from the lock.
+                auto expected = dispatcher_lifecycle_state::active;
+                return ds.state_.compare_exchange_strong(expected,
+                    dispatcher_lifecycle_state::finalizing,
+                    std::memory_order_acq_rel, std::memory_order_acquire);
+            }))
         {
             // Documented no-op: uninitialized, still initializing, or already
             // finalizing all resolve immediately with zero side effects - no
