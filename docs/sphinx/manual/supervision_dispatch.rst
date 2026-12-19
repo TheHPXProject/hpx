@@ -117,8 +117,12 @@ the localities the discovery pass looks at:
 
 - ``discovery_policy::all()`` (the default): every remote locality, which is
   what :hpx:func:`init() <hpx::supervision::init>` always did.
-- ``discovery_policy::none()``: no locality, :hpx:func:`init() <hpx::supervision::init>` joins nobody and doesn't
-  wait for any peer (it still creates and registers its own registry).
+- ``discovery_policy::none()``: no locality: the discovery pass looks up
+  nobody and doesn't wait for any peer (:hpx:func:`init()
+  <hpx::supervision::init>` still creates and registers its own registry).
+  With ``init_params::auto_join``, the peers that announce themselves while
+  :hpx:func:`init() <hpx::supervision::init>` runs are still joined, see
+  below.
 - ``discovery_policy::only(localities)``: only the given localities.
 
 A locality started while the application runs (e.g. with

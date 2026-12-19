@@ -187,8 +187,16 @@ namespace hpx::supervision {
         // isn't looked up a second time. All other candidates are looked up
         // right away (see find_registry()): no name check, which may take
         // until the deadline of the whole pass, delays their lookups.
+        //
+        // A lookup that completes only after the given deadline fails (see
+        // completed_by()). That is attached to each lookup as it is started,
+        // not once all of them are: a lookup that completes in time while
+        // the later ones are still being started would be ready already when
+        // it was attached, possibly after the deadline, and its timely result
+        // would be dropped.
         std::vector<registry> start_lookups(
-            std::vector<hpx::id_type> const& candidates)
+            std::vector<hpx::id_type> const& candidates,
+            std::chrono::steady_clock::time_point const deadline)
         {
             std::vector<registry> lookups;
             lookups.reserve(candidates.size());
@@ -196,11 +204,13 @@ namespace hpx::supervision {
             {
                 if (latched_failed(candidate))
                 {
-                    lookups.emplace_back(check_name(candidate));
+                    lookups.emplace_back(
+                        completed_by(check_name(candidate), deadline));
                 }
                 else
                 {
-                    lookups.push_back(find_registry(candidate));
+                    lookups.emplace_back(completed_by(
+                        find_registry(candidate).share(), deadline));
                 }
             }
             return lookups;
@@ -284,17 +294,13 @@ namespace hpx::supervision {
         // localities known to be lost included (see start_lookups()). All
         // names are kept by locality 0 (see registry_name()), so a lookup
         // never waits for a reply from the locality it is about.
-        auto const deadline = timeout.from_now();
-        std::vector<registry> registry_clients =
-            start_lookups(select_candidates(policy));
-
+        //
         // A lookup that completes only after the deadline fails, so that the
         // readiness checks below, which run once the wait below returned,
         // possibly late, don't collect it (see completed_by()).
-        for (registry& r : registry_clients)
-        {
-            r = registry(completed_by(r.share(), deadline));
-        }
+        auto const deadline = timeout.from_now();
+        std::vector<registry> registry_clients =
+            start_lookups(select_candidates(policy), deadline);
 
         // Bound the whole pass with a single suspend/wake across every
         // candidate, rather than a per-candidate wait_for (which would cost up
@@ -418,9 +424,11 @@ namespace hpx::supervision {
 
         // Start all lookups at once, the name checks of the localities known
         // to be lost included (see start_lookups()); those end at the
-        // deadline of the lookups as well.
+        // deadline of the lookups as well. A lookup that completes only after
+        // that deadline fails, so its peer isn't joined (see completed_by()).
         std::vector<hpx::id_type> const candidates = select_candidates(policy);
-        std::vector<registry> lookups = start_lookups(candidates);
+        std::vector<registry> lookups =
+            start_lookups(candidates, lookup_deadline);
 
         // Shared with the continuations below, which may run after this call
         // returned, or never: a lookup whose name is never registered never
@@ -445,31 +453,30 @@ namespace hpx::supervision {
         // name resolved, rather than waiting for all names first: a slow or
         // dead candidate must not delay the joins (and so the supervision) of
         // the others.
-        std::vector<hpx::future<joined_peer>> joins;
+        std::vector<hpx::shared_future<joined_peer>> joins;
         joins.reserve(lookups.size());
+
+        // Whether each join completed by the deadline of the whole pass. As
+        // for the lookups, being ready when it is looked at doesn't tell: the
+        // collection below may look at a join after the deadline. Attached
+        // to each join as it is created, it records when the join completed.
+        std::vector<hpx::future<bool>> joined_in_time;
+        joined_in_time.reserve(lookups.size());
 
         for (registry& lookup : lookups)
         {
             // Runs inline once the name resolved, join() only sends the
             // request, it doesn't wait for the reply.
-            joins.push_back(lookup.share().then(hpx::launch::sync,
-                [state, lookup_deadline](hpx::shared_future<hpx::id_type> f) {
+            hpx::shared_future<joined_peer> join = lookup.share().then(
+                hpx::launch::sync, [state](hpx::shared_future<hpx::id_type> f) {
                     // the locality of the registry that actually answered,
-                    // rethrows if the lookup failed
+                    // rethrows if the lookup failed (also if it completed
+                    // only after the deadline of the lookups, see
+                    // start_lookups())
                     hpx::id_type const peer_locality =
                         hpx::naming::get_locality_from_id(f.get());
 
-                    // The flag alone doesn't enforce the deadline of the
-                    // lookups: a name resolving after it, but before the
-                    // flag is set below, would still be joined. This runs
-                    // when the lookup completes (or right away, before the
-                    // deadline, if it completed already), so the clock tells
-                    // whether the name resolved in time.
-                    bool const in_time =
-                        std::chrono::steady_clock::now() <= lookup_deadline;
-
                     registry local;
-                    if (in_time)
                     {
                         std::scoped_lock<hpx::spinlock> l(state->mtx);
                         if (!state->given_up)
@@ -491,7 +498,13 @@ namespace hpx::supervision {
 
                     // join() only sends the request, no need to hold the lock
                     return local.join(peer_locality);
+                });
+
+            joined_in_time.push_back(join.then(hpx::launch::sync,
+                [deadline](hpx::shared_future<joined_peer> const&) {
+                    return std::chrono::steady_clock::now() <= deadline;
                 }));
+            joins.push_back(HPX_MOVE(join));
         }
 
         // First half: wait for the lookups and the joins they started. The
@@ -531,10 +544,14 @@ namespace hpx::supervision {
 
         for (std::size_t i = 0; i != joins.size(); ++i)
         {
-            hpx::future<joined_peer>& f = joins[i];
-            if (f.is_ready() && !f.has_exception())
+            hpx::shared_future<joined_peer> const& f = joins[i];
+
+            // (the continuation is ready as soon as the join is, it ran on
+            // the thread that completed it)
+            if (f.is_ready() && !f.has_exception() &&
+                joined_in_time[i].is_ready() && joined_in_time[i].get())
             {
-                joined_peer const result = f.get();
+                joined_peer const& result = f.get();
                 joined.push_back(discovered_peer{.locality = result.target,
                     .registry_client = HPX_MOVE(lookups[i]),
                     .join_epoch = result.join_epoch});
@@ -557,7 +574,11 @@ namespace hpx::supervision {
             // registry::snapshot_peers() never lists a peer this call didn't
             // report. leave() ignores a join that failed (or that was never
             // started because the name resolved too late).
-            local_registry.leave(candidates[i], HPX_MOVE(f));
+            local_registry.leave(candidates[i],
+                f.then(hpx::launch::sync,
+                    [](hpx::shared_future<joined_peer> const& join) {
+                        return join.get();    // rethrows
+                    }));
         }
 
         // A completed join() only means it settled server-side; the registry
