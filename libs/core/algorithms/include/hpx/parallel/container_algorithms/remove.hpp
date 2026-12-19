@@ -517,6 +517,7 @@ namespace hpx::ranges {
 
             return hpx::parallel::util::make_subrange_from_sentinel<
                 hpx::execution::sequenced_policy>(
+                hpx::execution::seq.executor(),
                 [&]() {
                     return hpx::parallel::detail::remove_if<Iter>().call(
                         hpx::execution::seq, first, sent, HPX_MOVE(pred),
@@ -546,6 +547,7 @@ namespace hpx::ranges {
             auto sent = hpx::util::end(rng);
             return hpx::parallel::util::make_subrange_from_sentinel<
                 hpx::execution::sequenced_policy>(
+                hpx::execution::seq.executor(),
                 [&]() {
                     return hpx::parallel::detail::remove_if<
                         std::ranges::iterator_t<Rng>>()
@@ -568,19 +570,20 @@ namespace hpx::ranges {
                 >
             )
         // clang-format on
-        static typename parallel::util::detail::algorithm_result<ExPolicy,
-            subrange_t<FwdIter>>::type
-        invoke_default(ExPolicy&& policy, FwdIter first, Sent sent, Pred pred,
-            Proj proj = Proj())
+        static auto invoke_default(ExPolicy&& policy, FwdIter first, Sent sent,
+            Pred pred, Proj proj = Proj())
         {
             static_assert(std::forward_iterator<FwdIter>,
                 "Required at least forward iterator.");
 
+            auto executor = policy.executor();
             return hpx::parallel::util::make_subrange_from_sentinel<ExPolicy>(
-                [&]() {
+                HPX_MOVE(executor),
+                [policy = HPX_FORWARD(ExPolicy, policy), first, sent,
+                    pred = HPX_MOVE(pred), proj = HPX_MOVE(proj)]() mutable {
                     return hpx::parallel::detail::remove_if<FwdIter>().call(
-                        HPX_FORWARD(ExPolicy, policy), first, sent,
-                        HPX_MOVE(pred), HPX_MOVE(proj));
+                        HPX_MOVE(policy), first, sent, HPX_MOVE(pred),
+                        HPX_MOVE(proj));
                 },
                 first, sent);
         }
@@ -597,9 +600,7 @@ namespace hpx::ranges {
                 >
             )
         // clang-format on
-        static parallel::util::detail::algorithm_result_t<ExPolicy,
-            subrange_t<std::ranges::iterator_t<Rng>>>
-        invoke_default(
+        static auto invoke_default(
             ExPolicy&& policy, Rng&& rng, Pred pred, Proj proj = Proj())
         {
             static_assert(std::forward_iterator<std::ranges::iterator_t<Rng>>,
@@ -607,12 +608,15 @@ namespace hpx::ranges {
 
             auto first = hpx::util::begin(rng);
             auto sent = hpx::util::end(rng);
+            auto executor = policy.executor();
             return hpx::parallel::util::make_subrange_from_sentinel<ExPolicy>(
-                [&]() {
+                HPX_MOVE(executor),
+                [policy = HPX_FORWARD(ExPolicy, policy), first, sent,
+                    pred = HPX_MOVE(pred), proj = HPX_MOVE(proj)]() mutable {
                     return hpx::parallel::detail::remove_if<
                         std::ranges::iterator_t<Rng>>()
-                        .call(HPX_FORWARD(ExPolicy, policy), first, sent,
-                            HPX_MOVE(pred), HPX_MOVE(proj));
+                        .call(HPX_MOVE(policy), first, sent, HPX_MOVE(pred),
+                            HPX_MOVE(proj));
                 },
                 first, sent);
         }
@@ -679,9 +683,7 @@ namespace hpx::ranges {
                 hpx::parallel::traits::is_projected_v<Proj, FwdIter>
             )
         // clang-format on
-        static typename parallel::util::detail::algorithm_result<ExPolicy,
-            subrange_t<FwdIter>>::type
-        invoke_default(ExPolicy&& policy, FwdIter first, Sent last,
+        static auto invoke_default(ExPolicy&& policy, FwdIter first, Sent last,
             T const& value, Proj proj = Proj())
         {
             static_assert(std::forward_iterator<FwdIter>,
@@ -704,9 +706,7 @@ namespace hpx::ranges {
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng>
             )
         // clang-format on
-        static parallel::util::detail::algorithm_result_t<ExPolicy,
-            subrange_t<std::ranges::iterator_t<Rng>>>
-        invoke_default(
+        static auto invoke_default(
             ExPolicy&& policy, Rng&& rng, T const& value, Proj proj = Proj())
         {
             static_assert(std::forward_iterator<std::ranges::iterator_t<Rng>>,

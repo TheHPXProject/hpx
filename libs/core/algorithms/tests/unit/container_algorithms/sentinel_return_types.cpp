@@ -13,6 +13,7 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <forward_list>
 #include <iterator>
 #include <ranges>
 #include <stdexcept>
@@ -268,6 +269,57 @@ namespace {
         HPX_TEST(std::ranges::equal(values, std::array<int, 4>{{1, 2, 3, 4}}));
     }
 
+    void test_scheduler_policy()
+    {
+        namespace ex = hpx::execution::experimental;
+        namespace tt = hpx::this_thread::experimental;
+
+        auto executor = ex::explicit_scheduler_executor(
+            ex::thread_pool_policy_scheduler(hpx::launch::async));
+        auto const even = [](int value) { return value % 2 == 0; };
+
+        std::vector<int> values{1, 2, 3, 4, 5};
+        auto par_policy =
+            hpx::execution::par(hpx::execution::task).on(executor);
+        auto par_result = tt::sync_wait(hpx::ranges::remove_if(
+            par_policy, begin(values), sentinel{}, even));
+        check_result(hpx::get<0>(*par_result), values, 3);
+
+        values = {1, 2, 3, 2, 4};
+        auto remove_result = tt::sync_wait(hpx::ranges::remove(
+            par_policy, range(begin(values), sentinel{}), 2));
+        check_result(hpx::get<0>(*remove_result), values, 3);
+
+        values = {1, 1, 2, 2, 3};
+        auto unique_result = tt::sync_wait(
+            hpx::ranges::unique(par_policy, begin(values), sentinel{}));
+        check_result(hpx::get<0>(*unique_result), values, 3);
+
+        std::forward_list<int> forward_values{1, 2, 3, 4};
+        using forward_iterator =
+            std::counted_iterator<std::forward_list<int>::iterator>;
+        auto forward_first = forward_iterator(forward_values.begin(), 4);
+        auto forward_middle =
+            forward_iterator(std::next(forward_values.begin(), 2), 2);
+        auto rotate_result = tt::sync_wait(hpx::ranges::rotate(
+            par_policy, forward_first, forward_middle, sentinel{}));
+        HPX_TEST(hpx::get<0>(*rotate_result).begin().base() ==
+            std::next(forward_values.begin(), 2));
+        HPX_TEST(
+            hpx::get<0>(*rotate_result).end().base() == forward_values.end());
+
+        values = {1, 2, 3, 4, 5};
+        try
+        {
+            tt::sync_wait(hpx::ranges::remove_if(
+                par_policy, begin(values), throwing_sentinel{}, even));
+            HPX_TEST(false);
+        }
+        catch (hpx::exception_list const&)
+        {
+        }
+    }
+
     int hpx_main()
     {
         test_remove();
@@ -278,6 +330,7 @@ namespace {
         test_end_before_mutation();
         test_single_bounds_lookup();
         test_no_mutation_before_end_discovery();
+        test_scheduler_policy();
         return hpx::local::finalize();
     }
 }    // namespace

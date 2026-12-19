@@ -641,6 +641,7 @@ namespace hpx::ranges {
 
             return hpx::parallel::util::make_subrange_from_sentinel<
                 hpx::execution::sequenced_policy>(
+                hpx::execution::seq.executor(),
                 [&]() {
                     return hpx::parallel::detail::unique<FwdIter>().call(
                         hpx::execution::seq, first, last, HPX_MOVE(pred),
@@ -664,19 +665,20 @@ namespace hpx::ranges {
                 >
             )
         // clang-format on
-        static typename parallel::util::detail::algorithm_result<ExPolicy,
-            subrange_t<FwdIter>>::type
-        invoke_default(ExPolicy&& policy, FwdIter first, Sent last,
+        static auto invoke_default(ExPolicy&& policy, FwdIter first, Sent last,
             Pred pred = Pred(), Proj proj = Proj())
         {
             static_assert(std::forward_iterator<FwdIter>,
                 "Requires at least forward iterator.");
 
+            auto executor = policy.executor();
             return hpx::parallel::util::make_subrange_from_sentinel<ExPolicy>(
-                [&]() {
+                HPX_MOVE(executor),
+                [policy = HPX_FORWARD(ExPolicy, policy), first, last,
+                    pred = HPX_MOVE(pred), proj = HPX_MOVE(proj)]() mutable {
                     return hpx::parallel::detail::unique<FwdIter>().call(
-                        HPX_FORWARD(ExPolicy, policy), first, last,
-                        HPX_MOVE(pred), HPX_MOVE(proj));
+                        HPX_MOVE(policy), first, last, HPX_MOVE(pred),
+                        HPX_MOVE(proj));
                 },
                 first, last);
         }
@@ -706,6 +708,7 @@ namespace hpx::ranges {
             auto sent = hpx::util::end(rng);
             return hpx::parallel::util::make_subrange_from_sentinel<
                 hpx::execution::sequenced_policy>(
+                hpx::execution::seq.executor(),
                 [&]() {
                     return hpx::parallel::detail::unique<
                         std::ranges::iterator_t<Rng>>()
@@ -729,10 +732,8 @@ namespace hpx::ranges {
                 >
             )
         // clang-format on
-        static parallel::util::detail::algorithm_result_t<ExPolicy,
-            subrange_t<std::ranges::iterator_t<Rng>>>
-        invoke_default(ExPolicy&& policy, Rng&& rng, Pred pred = Pred(),
-            Proj proj = Proj())
+        static auto invoke_default(ExPolicy&& policy, Rng&& rng,
+            Pred pred = Pred(), Proj proj = Proj())
         {
             using iterator_type = std::ranges::iterator_t<Rng>;
 
@@ -741,12 +742,15 @@ namespace hpx::ranges {
 
             auto first = hpx::util::begin(rng);
             auto sent = hpx::util::end(rng);
+            auto executor = policy.executor();
             return hpx::parallel::util::make_subrange_from_sentinel<ExPolicy>(
-                [&]() {
+                HPX_MOVE(executor),
+                [policy = HPX_FORWARD(ExPolicy, policy), first, sent,
+                    pred = HPX_MOVE(pred), proj = HPX_MOVE(proj)]() mutable {
                     return hpx::parallel::detail::unique<
                         std::ranges::iterator_t<Rng>>()
-                        .call(HPX_FORWARD(ExPolicy, policy), first, sent,
-                            HPX_MOVE(pred), HPX_MOVE(proj));
+                        .call(HPX_MOVE(policy), first, sent, HPX_MOVE(pred),
+                            HPX_MOVE(proj));
                 },
                 first, sent);
         }

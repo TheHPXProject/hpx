@@ -456,24 +456,79 @@ namespace hpx::parallel::util {
 
     /// Find the original end before invoking an algorithm and preserve the
     /// execution policy's exception handling for sentinel traversal.
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iterator,
-        typename Sentinel, typename Operation>
-    decltype(auto) make_subrange_from_sentinel(
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Executor,
+        typename Iterator, typename Sentinel, typename Operation>
+    decltype(auto) make_subrange_from_sentinel(Executor&& executor,
         Operation&& operation, Iterator first, Sentinel sentinel)
     {
         using subrange_type = hpx::util::iterator_range<Iterator>;
-        std::optional<Iterator> last;
-        try
+        if constexpr (hpx::is_async_execution_policy_v<ExPolicy>)
         {
-            last.emplace(std::ranges::next(first, sentinel));
+            if constexpr (hpx::execution_policy_has_scheduler_executor_v<
+                              ExPolicy>)
+            {
+                namespace ex = hpx::execution::experimental;
+                return ex::let_value(ex::schedule(executor.sched()),
+                    [operation = HPX_FORWARD(Operation, operation), first,
+                        sentinel]() mutable {
+                        Iterator last;
+                        try
+                        {
+                            last = std::ranges::next(first, sentinel);
+                        }
+                        catch (...)
+                        {
+                            using policy_type = decltype(ex::to_non_task(
+                                std::declval<ExPolicy>()));
+                            hpx::parallel::detail::handle_exception<policy_type,
+                                subrange_type>::call();
+                        }
+                        auto to_subrange = [last](Iterator iterator) {
+                            return subrange_type(iterator, last);
+                        };
+                        return ex::then(operation(), HPX_MOVE(to_subrange));
+                    });
+            }
+            else
+            {
+                return hpx::parallel::execution::async_execute(
+                    HPX_FORWARD(Executor, executor),
+                    [operation = HPX_FORWARD(Operation, operation), first,
+                        sentinel]() mutable -> subrange_type {
+                        try
+                        {
+                            Iterator last = std::ranges::next(first, sentinel);
+                            auto to_subrange = [last](Iterator iterator) {
+                                return subrange_type(iterator, last);
+                            };
+                            return to_subrange(operation().get());
+                        }
+                        catch (...)
+                        {
+                            using policy_type =
+                                decltype(hpx::execution::experimental::
+                                        to_non_task(std::declval<ExPolicy>()));
+                            return hpx::parallel::detail::handle_exception<
+                                policy_type, subrange_type>::call();
+                        }
+                    });
+            }
         }
-        catch (...)
+        else
         {
-            return hpx::parallel::detail::handle_exception<ExPolicy,
-                subrange_type>::call();
+            std::optional<Iterator> last;
+            try
+            {
+                last.emplace(std::ranges::next(first, sentinel));
+            }
+            catch (...)
+            {
+                return hpx::parallel::detail::handle_exception<ExPolicy,
+                    subrange_type>::call();
+            }
+            return make_subrange<Iterator>(
+                HPX_FORWARD(Operation, operation)(), *last);
         }
-        return make_subrange<Iterator>(
-            HPX_FORWARD(Operation, operation)(), *last);
     }
 
     ///////////////////////////////////////////////////////////////////////////
