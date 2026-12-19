@@ -373,7 +373,7 @@ namespace hpx {
                 false);
         }
 
-        // the number of futures a shared state argument stands for
+        // the number of futures an argument of wait_some holds
         template <typename T>
         std::size_t future_count(T const&) noexcept
         {
@@ -558,24 +558,18 @@ namespace hpx {
                 return false;
             }
 
-            using result_type =
-                hpx::tuple<traits::detail::shared_state_ptr_for_t<Ts>...>;
-
-            result_type values(traits::detail::get_shared_state(ts)...);
-
             // count the futures, a range argument holds any number of them
-            std::size_t const count = hpx::invoke_fused(
-                [](auto const&... args) {
-                    return (detail::future_count(args) + ...);
-                },
-                values);
-
-            if (n > count)
+            if (n > (detail::future_count(ts) + ... + 0))
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                     "hpx::lcos::wait_some",
                     "number of results to wait for is out of bounds");
             }
+
+            using result_type =
+                hpx::tuple<traits::detail::shared_state_ptr_for_t<Ts>...>;
+
+            result_type values(traits::detail::get_shared_state(ts)...);
             auto f = detail::get_wait_some_frame(HPX_MOVE(values), n);
 
             return (*f)();
