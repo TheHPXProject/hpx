@@ -211,8 +211,16 @@ namespace hpx::process::posix {
             if (pid == -1)
             {
                 (call_on_fork_error(*this)(ts), ...);
+
+                // No child was started: the success hooks don't run, an
+                // initializer waiting for the child to start (wait_on_latch)
+                // would wait forever. The initializers get on_launch_error
+                // instead (see operator()).
+                child_pid = -1;
+                return process_handle(pid);
             }
-            else if (pid == 0)
+
+            if (pid == 0)
             {
                 exec_error = 0;
                 exec_error_origin = error_origin::none;

@@ -216,13 +216,14 @@ namespace hpx::components::process {
         // startup_name).
         auto startup = std::make_shared<detail::startup_name>(launch.latch);
 
+        child launched = execute(hpx::find_here(), run_exe(launch.executable),
+            set_args(launch.args), set_env(launch.env),
+            start_in_dir(launch.directory),
+            HPX_FORWARD(Initializer, initializer),
+            HPX_FORWARD(Initializers, initializers)..., throw_on_error());
+
         return detail::watch_connecting_locality(
-            execute(hpx::find_here(), run_exe(launch.executable),
-                set_args(launch.args), set_env(launch.env),
-                start_in_dir(launch.directory),
-                HPX_FORWARD(Initializer, initializer),
-                HPX_FORWARD(Initializers, initializers)..., throw_on_error()),
-            HPX_MOVE(startup));
+            HPX_MOVE(launched), HPX_MOVE(startup));
     }
 
     /// \brief Launch an executable as a new HPX locality that connects to the
@@ -326,14 +327,19 @@ namespace hpx::components::process {
         // the name is held from before the process starts (see startup_name)
         auto startup = std::make_shared<detail::startup_name>(launch.latch);
 
-        // (keep_startup_name comes before the caller's initializers, see
-        // there)
+        // throw_on_error comes before keep_startup_name: a launcher that
+        // couldn't be run starts no locality, its name is released. Both
+        // come before the caller's initializers (see keep_startup_name). The
+        // launch is a statement of its own, startup must not be moved before
+        // keep_startup_name has its copy.
+        child launched = execute(hpx::find_here(), host, throw_on_error(),
+            detail::keep_startup_name(startup), run_exe(launch.executable),
+            set_args(launch.args), set_env(launch.env),
+            start_in_dir(launch.directory),
+            HPX_FORWARD(Initializers, initializers)...);
+
         return detail::wait_for_connecting_locality(
-            execute(hpx::find_here(), host, detail::keep_startup_name(startup),
-                run_exe(launch.executable), set_args(launch.args),
-                set_env(launch.env), start_in_dir(launch.directory),
-                HPX_FORWARD(Initializers, initializers)..., throw_on_error()),
-            HPX_MOVE(startup));
+            HPX_MOVE(launched), HPX_MOVE(startup));
     }
 
     /// \brief Launch an executable on another host as a new HPX locality,
@@ -368,13 +374,14 @@ namespace hpx::components::process {
         // the name is held from before the process starts (see startup_name)
         auto startup = std::make_shared<detail::startup_name>(launch.latch);
 
-        // (keep_startup_name comes before the caller's initializers, see
-        // there)
-        child launched =
-            execute(hpx::find_here(), host, detail::keep_startup_name(startup),
-                run_exe(launch.executable), set_args(launch.args),
-                set_env(launch.env), start_in_dir(launch.directory),
-                HPX_FORWARD(Initializers, initializers)..., throw_on_error());
+        // throw_on_error comes before keep_startup_name: a launcher that
+        // couldn't be run starts no locality, its name is released. Both
+        // come before the caller's initializers (see keep_startup_name).
+        child launched = execute(hpx::find_here(), host, throw_on_error(),
+            detail::keep_startup_name(startup), run_exe(launch.executable),
+            set_args(launch.args), set_env(launch.env),
+            start_in_dir(launch.directory),
+            HPX_FORWARD(Initializers, initializers)...);
 
         // The launcher runs: the locality it starts may connect also if the
         // launcher ends before, so the name is kept until its id arrives (see

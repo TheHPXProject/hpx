@@ -125,8 +125,11 @@ namespace hpx::components::process {
         // from its on_fork_success: the executor ends the launcher then, but
         // that doesn't always end the program on the other host. A launcher
         // that couldn't be started never runs a program, so the name is
-        // released then, as usual. It has to come before the caller's
-        // initializers, as the executor calls on_fork_success in their order.
+        // released then, as usual. The executor calls on_fork_success in the
+        // order of the initializers, so this one comes after throw_on_error
+        // (which fails the launch there if the launcher couldn't be run: on
+        // POSIX on_fork_success runs also if execve has failed), and before
+        // the caller's initializers.
         //
         // The name isn't sent: the launcher always runs on this locality (it
         // is started with hpx::find_here()), and the copies of this

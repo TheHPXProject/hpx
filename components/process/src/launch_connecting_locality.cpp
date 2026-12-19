@@ -197,6 +197,17 @@ namespace {
         }
         return address;
     }
+
+    // The number of the next launch from this locality that gets an
+    // automatic startup name. Local launches and launches on another host
+    // count with the same number, so that their names never collide, even
+    // for an executable named like the prefix of the others ("on_host").
+    // (relaxed: only the number has to be unique, it publishes nothing)
+    std::uint64_t next_launch_number() noexcept
+    {
+        static std::atomic<std::uint64_t> next{0};
+        return next.fetch_add(1, std::memory_order_relaxed);
+    }
 }    // namespace
 
 namespace hpx::components::process {
@@ -232,12 +243,9 @@ namespace hpx::components::process {
             // this locality and a number counted here: an explicit spawn_id
             // gives one part, so the two never collide, and neither do the
             // names chosen by different localities (they all use the same
-            // AGAS namespace). (relaxed: only the number has to be unique,
-            // it publishes nothing)
-            static std::atomic<std::uint64_t> next_launch_id{0};
+            // AGAS namespace).
             stem += "/" + std::to_string(hpx::get_locality_id()) + "/" +
-                std::to_string(
-                    next_launch_id.fetch_add(1, std::memory_order_relaxed));
+                std::to_string(next_launch_number());
         }
 
         // Apply launcher-managed values last.
@@ -287,13 +295,11 @@ namespace hpx::components::process {
             env.push_back(address + get_parcel_address(host));
         }
 
-        // a name of its own for each launch (only the number has to be
-        // unique, it publishes nothing)
-        static std::atomic<std::uint64_t> next_launch_id{0};
+        // a name of its own for each launch (the number is shared with the
+        // automatic names of local launches, see next_launch_number)
         std::string latch = "on_host/" +
             std::to_string(hpx::get_locality_id()) + "/" +
-            std::to_string(
-                next_launch_id.fetch_add(1, std::memory_order_relaxed));
+            std::to_string(next_launch_number());
         set_connection(env, latch);
 
         // The locality runs in the directory of the executable, so a relative
@@ -500,6 +506,15 @@ namespace hpx::components::process {
                         if (reported.is_ready())
                         {
                             released.wait();
+
+                            // The id arrived after all: the locality has
+                            // connected, its launcher ended only afterwards
+                            // (a promise that the reset has completed holds
+                            // an error, the launch has failed then).
+                            if (!reported.has_exception())
+                            {
+                                return released.get();
+                            }
                         }
 
                         HPX_THROW_EXCEPTION(hpx::error::network_error,
