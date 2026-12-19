@@ -193,6 +193,16 @@ namespace hpx::process::windows {
         // and closes its handles (see operator())
         void end_child() noexcept
         {
+            // An initializer that ended the child already closed its handles
+            // and reset them (process_group::started). Don't touch them
+            // again: INVALID_HANDLE_VALUE is also the pseudo handle of this
+            // process, TerminateProcess would end the launching process.
+            if (proc_info.hProcess == INVALID_HANDLE_VALUE ||
+                proc_info.hProcess == nullptr)
+            {
+                return;
+            }
+
             ::TerminateProcess(proc_info.hProcess, EXIT_FAILURE);
             ::WaitForSingleObject(proc_info.hProcess, INFINITE);
             ::CloseHandle(proc_info.hThread);
