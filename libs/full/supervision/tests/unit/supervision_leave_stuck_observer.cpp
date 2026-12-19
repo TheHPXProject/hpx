@@ -91,7 +91,15 @@ bool wait_for_worker_startup(hpx::id_type const& id)
         {
             break;
         }
-        if (ready.get())
+        // The call fails if the worker went away meanwhile: it didn't start
+        // then. Don't let that throw past the cleanup in launch_worker().
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        bool const running = ready.get(ec);
+        if (ec)
+        {
+            break;
+        }
+        if (running)
         {
             return true;
         }
@@ -219,7 +227,23 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::cout << "Launching " << exe << "\n";
 
     auto [observer_worker, observer_locality] = launch_worker(exe, 1);
-    auto [tracking_worker, tracking_locality] = launch_worker(exe, 2);
+
+    // Launching the second worker throws if its process can't be started:
+    // don't leave the first one running then.
+    std::pair<process::child, hpx::id_type> tracking;
+    try
+    {
+        tracking = launch_worker(exe, 2);
+    }
+    catch (...)
+    {
+        if (observer_locality)
+        {
+            stop_worker(observer_worker, observer_locality);
+        }
+        throw;
+    }
+    auto& [tracking_worker, tracking_locality] = tracking;
 
     bool tracking_left = false;
     if (observer_locality && tracking_locality)

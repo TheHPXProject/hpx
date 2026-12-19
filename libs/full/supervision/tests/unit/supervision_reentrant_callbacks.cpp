@@ -28,6 +28,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <vector>
@@ -116,17 +117,23 @@ void test_initial_callback_unregisters(hpx::id_type const& locality)
 
     // relaxed: the recorder's lock orders the increment before the check,
     // the callback returns (and unregisters) only after it
-    std::atomic<int> invocations(0);
+    //
+    // The callback shares the counter: if the wait below times out, the
+    // notification may still be on its way when this function returns, and
+    // nothing below waits for the lifecycle callback (remove_target() doesn't
+    // either). The callback then still has a valid counter to count in.
+    auto const invocations = std::make_shared<std::atomic<int>>(0);
     [[maybe_unused]] hpx::id_type const handle =
         hpx::supervision::register_observer(hpx::launch::sync, locality, target,
-            [&](hpx::supervision::lifecycle_event_notification const&) {
-                invocations.fetch_add(1, std::memory_order_relaxed);
+            [invocations](
+                hpx::supervision::lifecycle_event_notification const&) {
+                invocations->fetch_add(1, std::memory_order_relaxed);
                 return false;    // unregister
             });
 
     HPX_TEST(recorder.wait_for(2));
     HPX_TEST(recorder.get() == activated_and_deactivated());
-    HPX_TEST_EQ(invocations.load(std::memory_order_relaxed), 1);
+    HPX_TEST_EQ(invocations->load(std::memory_order_relaxed), 1);
 
     hpx::supervision::unregister_activity_observer(
         hpx::launch::sync, locality, activity_handle);
