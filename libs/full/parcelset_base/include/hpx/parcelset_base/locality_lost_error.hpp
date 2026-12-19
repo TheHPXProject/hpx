@@ -39,6 +39,15 @@ namespace hpx::parcelset {
     /// hpx::throwmode), and it is the one place to extend should more errors
     /// come to mean a lost locality.
     ///
+    /// An error that comes from another locality (e.g. an exception thrown
+    /// by a remote action) has lost its category on the way: an
+    /// hpx::exception is sent as the value of its error only and is always
+    /// an HPX error on arrival. An hpx::exception that holds an error of
+    /// another category with the same value (e.g. a system error) is not a
+    /// lost locality where it is thrown, but is one once it was sent to
+    /// another locality. Exceptions that are not an hpx::exception (e.g. a
+    /// std::system_error) keep their type and are never a lost locality.
+    ///
     /// \param ec  The error to check, as reported by a send's completion
     ///            handler, or as stored in an hpx::error_code.
     ///

@@ -36,6 +36,16 @@ namespace hpx::parcelset {
         // Check the error code with its category: get_error() only looks at
         // the value, so an hpx::exception made from a system error with the
         // same value would count as well.
+        //
+        // The category doesn't survive the trip to another locality: the
+        // exception is serialized as the value of its error only, and
+        // deserialized as an hpx::exception in an HPX category (see
+        // serialize_exception.cpp in runtime_local). The same exception is
+        // therefore a lost locality on the receiving end if its value is
+        // locality_was_disconnected, whatever its category was. Sending the
+        // category as well would change the wire format; it hasn't been done
+        // as such exceptions aren't made by HPX (it reports a lost locality
+        // in an HPX category only).
         return is_locality_lost_error(e.code());
     }
 
