@@ -1029,10 +1029,28 @@ namespace hpx::agas::server {
             }
             else
             {
-                hpx::post<components::component_host::destroy_component_action>(
-                    hpx::id_type(
-                        e.locality_, hpx::id_type::management_type::unmanaged),
-                    e.gid_, HPX_MOVE(addr));
+                try
+                {
+                    hpx::post<
+                        components::component_host::destroy_component_action>(
+                        hpx::id_type(e.locality_,
+                            hpx::id_type::management_type::unmanaged),
+                        e.gid_, HPX_MOVE(addr));
+                }
+                catch (hpx::exception const& ex)
+                {
+                    // The object was lost with the locality it lived on.
+                    if (ex.get_error() != hpx::error::locality_was_disconnected)
+                    {
+                        throw;
+                    }
+
+                    LAGAS_(warning).format(
+                        "primary_namespace::free_components_sync, the "
+                        "component was lost with its locality, base({1}), "
+                        "gva({2}), locality({3})",
+                        e.gid_, e.gva_, e.locality_);
+                }
             }
         }
 
