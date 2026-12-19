@@ -80,19 +80,25 @@ namespace hpx::parcelset::policies::tcp {
                 ec == make_error_code(::asio::error::timed_out);
         }
 
-        // How useful an error is as the one reported for a destination that
-        // has several addresses, all of which failed: what the destination
-        // said (refused: its host is up, nothing listens) is the most useful,
-        // then what tells that it can't be reached, then anything else (an
-        // error of this host, for instance an address family it doesn't
-        // support). The destination counts as gone (with fault tolerance) only
-        // if the error that is reported says so, so an address that can't be
-        // tried at all doesn't hide that the others were unreachable.
+        // How the error is chosen that is reported for a destination that
+        // has several addresses, all of which failed. Whether the destination
+        // counts as gone is decided by the error that is reported, so:
+        //   - an address that can't be reached ranks highest: the locality
+        //     may still be alive behind it, so a refused connect at another
+        //     address must not make it count as gone (only with fault
+        //     tolerance, see is_peer_unreachable_error());
+        //   - then a refused connect: reported only if no address stayed
+        //     silent, i.e. every address that could be tried refused, which
+        //     says that the locality is gone (see is_peer_gone_error());
+        //   - then anything else (an error of this host, for instance an
+        //     address family it doesn't support), so an address that can't
+        //     be tried at all doesn't hide what the others said.
+        // The errors of all addresses are logged (see connect_in_parallel()).
         int error_rank(std::error_code const& ec)
         {
-            if (is_peer_gone_error(ec))
+            if (is_peer_unreachable_error(ec))
                 return 2;
-            return is_peer_unreachable_error(ec) ? 1 : 0;
+            return is_peer_gone_error(ec) ? 1 : 0;
         }
 
         ///////////////////////////////////////////////////////////////////////
@@ -835,6 +841,16 @@ namespace hpx::parcelset::policies::tcp {
         std::optional<::asio::ip::tcp::endpoint> preferred =
             preferred_endpoint(loc);
 
+        // Whether an endpoint didn't answer in an earlier round: it is left
+        // out of the later ones, whose refused connects then don't say that
+        // the locality is gone, see error_rank()
+        bool some_timed_out = false;
+        auto const reported = [&](std::error_code const& ec) {
+            return some_timed_out && is_peer_gone_error(ec) ?
+                std::error_code(::asio::error::timed_out) :
+                ec;
+        };
+
         std::error_code error = ::asio::error::try_again;
         for (std::size_t i = 0; i < HPX_MAX_NETWORK_RETRIES; ++i)
         {
@@ -869,6 +885,7 @@ namespace hpx::parcelset::policies::tcp {
             if (error == ::asio::error::operation_aborted)
                 return error;    // the I/O threads don't run anymore
 
+            some_timed_out = some_timed_out || !timed_out.empty();
             std::erase_if(endpoints, [&](::asio::ip::tcp::endpoint const& ep) {
                 return std::find(timed_out.begin(), timed_out.end(), ep) !=
                     timed_out.end();
@@ -889,7 +906,7 @@ namespace hpx::parcelset::policies::tcp {
                     std::chrono::milliseconds(HPX_NETWORK_RETRIES_SLEEP));
             }
         }
-        return error;
+        return reported(error);
     }
 
     std::shared_ptr<sender> connection_handler::create_connection(
