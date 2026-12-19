@@ -11,6 +11,7 @@
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/supervision.hpp>
 #include <hpx/modules/synchronization.hpp>
@@ -114,6 +115,35 @@ namespace hpx::supervision::server {
         };
         /// \endcond
 
+        /// Waits until this registry has joined a peer locality, however the
+        /// join came about: by join(), by the discovery pass of
+        /// hpx::supervision::init(), or by init_params::auto_join.
+        ///
+        /// A caller that starts a locality while the application runs learns
+        /// this way when that locality is supervised, and gets the join epoch
+        /// it needs for hpx::supervision::register_observer(). Asking before
+        /// or after the join gives the same result: a peer that is joined
+        /// already (and not about to be evicted) makes the future ready at
+        /// once.
+        ///
+        /// The future has no time limit of its own. It fails with
+        /// hpx::error::broken_promise if this registry is destroyed before
+        /// the peer was joined, e.g. after hpx::supervision::finalize().
+        ///
+        /// \param peer_locality The peer locality to wait for.
+        ///
+        /// \return A future that becomes ready with the same joined_peer the
+        ///         successful join() of \p peer_locality returned.
+        hpx::future<joined_peer> when_joined(hpx::id_type const& peer_locality);
+
+        /// \cond NOINTERNAL
+        struct when_joined_action
+          : hpx::actions::make_action_t<decltype(&registry::when_joined),
+                &registry::when_joined, when_joined_action>
+        {
+        };
+        /// \endcond
+
         /// Returns a point-in-time snapshot of all fully joined, non-evicting
         /// peers.
         ///
@@ -198,6 +228,15 @@ namespace hpx::supervision::server {
         ///
         /// No lock is held while the local supervision state is queried or
         /// while the observers are unregistered on the peer's locality.
+        ///
+        /// If the latched terminal event is event::failed, i.e. the peer was
+        /// lost, the peer's registry name (see registry_name()) is
+        /// unregistered as well, fire-and-forget: the lost peer can't remove
+        /// it anymore, and later discover_peers() calls must not find its
+        /// dead registry. A peer that completed (event::completed) removed
+        /// its name itself in hpx::supervision::finalize() and may have
+        /// registered it again since, for a new init() cycle, so its name is
+        /// left alone.
         ///
         /// \param peer_locality The peer locality to remove.
         /// \param generation The peer_snapshot::generation of the entry to
@@ -293,6 +332,14 @@ namespace hpx::supervision::server {
             bool preserve_terminal_state);
 
     private:
+        /// Unregisters the registry name (see registry_name()) of a peer
+        /// that evict_fenced() found lost, fire-and-forget. Never removes the
+        /// name of this registry's own locality.
+        ///
+        /// \param peer_locality The lost peer locality.
+        static void unregister_lost_peer_name(
+            hpx::id_type const& peer_locality);
+
         /// Internal bookkeeping for a single joined (or joining) peer.
         ///
         /// Not exposed outside the registry; see peer_snapshot for the
@@ -386,11 +433,22 @@ namespace hpx::supervision::server {
 
         // the last peer_entry::generation handed out, guarded by mtx_
         std::uint64_t next_generation_ = 0;
+
+        // The callers of when_joined() waiting for a peer that is not joined
+        // yet, by peer locality, guarded by mtx_. join() hands each of them
+        // the joined_peer once the peer's entry is ready. Promises still here
+        // when the registry is destroyed break, which makes the waiting
+        // futures fail instead of waiting for good.
+        std::map<hpx::id_type, std::vector<hpx::promise<joined_peer>>>
+            join_waiters_;
     };
 }    // namespace hpx::supervision::server
 
 HPX_REGISTER_ACTION_DECLARATION(hpx::supervision::server::registry::join_action,
     supervision_dispatch_registry_join_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::supervision::server::registry::when_joined_action,
+    supervision_dispatch_registry_when_joined_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::supervision::server::registry::snapshot_peers_action,
     supervision_dispatch_registry_snapshot_peers_action)

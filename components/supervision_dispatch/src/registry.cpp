@@ -55,6 +55,19 @@ namespace hpx::supervision {
             .get(ec);
     }
 
+    hpx::future<joined_peer> registry::when_joined(
+        hpx::id_type const& peer_locality) const
+    {
+        using action_type = server::registry::when_joined_action;
+        return hpx::async(action_type(), this->get_id(), peer_locality);
+    }
+
+    joined_peer registry::when_joined(hpx::launch::sync_policy,
+        hpx::id_type const& peer_locality, hpx::error_code& ec) const
+    {
+        return when_joined(peer_locality).get(ec);
+    }
+
     hpx::future<std::vector<server::peer_snapshot>> registry::snapshot_peers()
         const
     {
@@ -102,13 +115,19 @@ namespace hpx::supervision {
         return hpx::naming::get_locality_from_id(this->get_id());
     }
 
+    std::string registry_name(std::uint32_t const locality_id)
+    {
+        // The leading "/0/" makes AGAS keep the name on locality 0 rather
+        // than on the registry's own locality, see the declaration.
+        return "/0/supervision_dispatch/registry/" +
+            std::to_string(locality_id);
+    }
+
     hpx::future<bool> registry::register_name()
     {
         std::uint32_t const locality_id =
             hpx::naming::get_locality_id_from_id(this->get_id());
-        std::string name = "/" + std::to_string(locality_id) +
-            "/supervision_dispatch/registry";
-        return this->register_as(HPX_MOVE(name));
+        return this->register_as(registry_name(locality_id));
     }
 
     bool registry::register_name(hpx::launch::sync_policy, hpx::error_code& ec)

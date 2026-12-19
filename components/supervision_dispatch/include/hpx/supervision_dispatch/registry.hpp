@@ -27,6 +27,25 @@
 
 namespace hpx::supervision {
 
+    /// Returns the AGAS symbol name the registry hosted on the locality with
+    /// the id \p locality_id is registered under (see
+    /// registry::register_name()): "/0/supervision_dispatch/registry/<id>".
+    ///
+    /// The name is stored by the symbol namespace on locality 0 (AGAS keeps a
+    /// name starting with "/<n>/" on locality n), not on the locality the
+    /// registry lives on. Locality 0 hosts the AGAS root and has to be alive
+    /// for any of this to work anyway, so the name stays resolvable, and
+    /// removable, after the registry's own locality was lost: resolving it
+    /// never has to wait for a reply from a dead locality, and a locality that
+    /// evicts a lost peer can remove the name the peer could not remove
+    /// itself (see registry::evict_fenced()).
+    ///
+    /// \param locality_id The id of the locality hosting the registry.
+    ///
+    /// \return The symbol name of that locality's registry.
+    HPX_SUPERVISION_DISPATCH_EXPORT std::string registry_name(
+        std::uint32_t locality_id);
+
     ///////////////////////////////////////////////////////////////////////////
     /// A registry is a lightweight, self-supervising handle for pairing with
     /// peer localities. It mirrors a peer's lifecycle state locally via join(),
@@ -83,6 +102,45 @@ namespace hpx::supervision {
             hpx::id_type const& peer_locality,
             hpx::error_code& ec = hpx::throws) const;
 
+        /// Waits until this registry has joined a peer locality, however the
+        /// join came about: by join(), by the discovery pass of
+        /// hpx::supervision::init(), or by init_params::auto_join. A peer
+        /// that is joined already makes the future ready at once, so it
+        /// doesn't matter whether this is called before or after the join.
+        ///
+        /// This is for applications that start localities while they run:
+        /// with init_params::auto_join, locality 0 joins a new locality in
+        /// the background, and learns here when that has happened, together
+        /// with the join epoch hpx::supervision::register_observer() needs:
+        ///
+        /// \code
+        ///     hpx::supervision::joined_peer const joined =
+        ///         registry.when_joined(new_locality).get();
+        ///     hpx::supervision::register_observer(
+        ///         new_locality, callback, joined.join_epoch);
+        /// \endcode
+        ///
+        /// The future has no time limit of its own; use wait_until() or
+        /// wait_for() to bound it. It fails if the registry ends first.
+        ///
+        /// \param peer_locality The peer locality to wait for.
+        ///
+        /// \return A future that becomes ready with the joined_peer that the
+        ///         successful join of \p peer_locality returned.
+        hpx::future<joined_peer> when_joined(
+            hpx::id_type const& peer_locality) const;
+
+        /// \copydoc when_joined(hpx::id_type const&) const
+        ///
+        /// \param peer_locality The peer locality to wait for.
+        /// \param ec Used to hold the error code that results from the
+        ///           operation instead of throwing an exception on failure.
+        ///
+        /// \return The joined_peer of \p peer_locality.
+        joined_peer when_joined(hpx::launch::sync_policy,
+            hpx::id_type const& peer_locality,
+            hpx::error_code& ec = hpx::throws) const;
+
         /// Returns a point-in-time snapshot of all fully joined, non-evicting
         /// peers held by the underlying registry component.
         ///
@@ -124,6 +182,11 @@ namespace hpx::supervision {
         /// observers on the peer's locality, which may no longer be
         /// reachable, so the caller does not wait for it.
         ///
+        /// The removal also unregisters the peer's registry name (see
+        /// registry_name()), which the lost peer can't do itself anymore, so
+        /// that discover_peers() calls made later, by any locality, don't
+        /// find the dead registry.
+        ///
         /// \param peer_locality The peer locality to remove.
         /// \param generation The server::peer_snapshot::generation of the
         ///        entry to remove; a no-op if \p peer_locality has since been
@@ -131,13 +194,14 @@ namespace hpx::supervision {
         void evict_fenced(
             hpx::id_type const& peer_locality, std::uint64_t generation) const;
 
-        /// Register this registry's id with AGAS under a name pinned to the
-        /// locality that actually hosts its underlying server component
-        /// (derived from the component's own id via
-        /// hpx::naming::get_locality_id_from_id(), not the ambient
-        /// hpx::get_locality_id() of the caller), so that discovery of this
-        /// registry is unaffected by failures on any locality other than the
-        /// one it actually lives on. May only be called once per registry
+        /// Register this registry's id with AGAS under the name
+        /// registry_name() returns for the locality that actually hosts its
+        /// underlying server component (derived from the component's own id
+        /// via hpx::naming::get_locality_id_from_id(), not the ambient
+        /// hpx::get_locality_id() of the caller). The name is kept by
+        /// locality 0 (see registry_name()), so resolving it is unaffected by
+        /// failures of any locality other than locality 0, including the one
+        /// the registry lives on. May only be called once per registry
         /// instance, mirroring the call-once contract of the underlying
         /// client_base::register_as().
         ///
