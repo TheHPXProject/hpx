@@ -44,6 +44,10 @@ HPX_REGISTER_ACTION_ID(symbol_namespace::unbind_action,
     symbol_namespace_unbind_action,
     hpx::actions::symbol_namespace_unbind_action_id)
 
+HPX_REGISTER_ACTION_ID(symbol_namespace::unbind_if_equals_action,
+    symbol_namespace_unbind_if_equals_action,
+    hpx::actions::symbol_namespace_unbind_if_equals_action_id)
+
 HPX_REGISTER_ACTION_ID(symbol_namespace::iterate_action,
     symbol_namespace_iterate_action,
     hpx::actions::symbol_namespace_iterate_action_id)
@@ -243,6 +247,39 @@ namespace hpx::agas {
     hpx::id_type symbol_namespace::unbind(std::string key) const
     {
         return unbind_async(HPX_MOVE(key)).get();
+    }
+
+    hpx::future<bool> symbol_namespace::unbind_if_equals_async(
+        std::string key, naming::gid_type const& expected) const
+    {
+        hpx::id_type dest = symbol_namespace_locality(key);
+        hpx::future<hpx::id_type> removed;
+
+        if (naming::get_locality_id_from_id(dest) == agas::get_locality_id())
+        {
+            naming::gid_type const raw_gid =
+                server_->unbind_if_equals(key, expected);
+            removed = hpx::make_ready_future(hpx::id_type(raw_gid,
+                naming::detail::has_credits(raw_gid) ?
+                    hpx::id_type::management_type::managed :
+                    hpx::id_type::management_type::unmanaged));
+        }
+        else
+        {
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+            constexpr server::symbol_namespace::unbind_if_equals_action action;
+            removed =
+                hpx::async(action, HPX_MOVE(dest), HPX_MOVE(key), expected);
+#else
+            HPX_ASSERT(false);
+            return hpx::make_ready_future(false);
+#endif
+        }
+
+        // Destroying the returned managed id releases the binding's credits.
+        return removed.then([](hpx::future<hpx::id_type> f) {
+            return f.get().get_gid() != naming::invalid_gid;
+        });
     }
 
     hpx::future<bool> symbol_namespace::on_event(std::string const& name,

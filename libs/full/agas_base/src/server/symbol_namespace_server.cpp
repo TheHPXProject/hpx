@@ -278,6 +278,25 @@ namespace hpx::agas::server {
         return gid;
     }
 
+    naming::gid_type symbol_namespace::unbind_if_equals(
+        std::string const& key, naming::gid_type const& expected)
+    {
+        util::scoped_timer<std::atomic<std::int64_t>> update(
+            counter_data_.unbind_.time_, counter_data_.unbind_.enabled_);
+        counter_data_.increment_unbind_count();
+
+        std::unique_lock<mutex_type> l(mutex_);
+        auto const it = gids_.find(key);
+        if (it == gids_.end() || *(it->second) != expected)
+        {
+            return naming::invalid_gid;
+        }
+
+        naming::gid_type gid = *(it->second);
+        gids_.erase(it);
+        return gid;
+    }
+
     // TODO: catch exceptions
     symbol_namespace::iterate_names_return_type symbol_namespace::iterate(
         std::string const& pattern)

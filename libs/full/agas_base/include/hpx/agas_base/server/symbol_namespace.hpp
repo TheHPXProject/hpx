@@ -138,6 +138,9 @@ namespace hpx::agas::server {
 
         naming::gid_type unbind(std::string const& key);
 
+        naming::gid_type unbind_if_equals(
+            std::string const& key, naming::gid_type const& expected);
+
         iterate_names_return_type iterate(std::string const& pattern);
 
         bool on_event(std::string const& name, bool call_for_past_events,
@@ -146,6 +149,7 @@ namespace hpx::agas::server {
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, bind)
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, resolve)
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, unbind)
+        HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, unbind_if_equals)
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, iterate)
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, on_event)
     };
@@ -169,6 +173,13 @@ HPX_ACTION_USES_MEDIUM_STACK(hpx::agas::server::symbol_namespace::unbind_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::agas::server::symbol_namespace::unbind_action,
     symbol_namespace_unbind_action)
+
+HPX_ACTION_USES_MEDIUM_STACK(
+    hpx::agas::server::symbol_namespace::unbind_if_equals_action)
+
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::agas::server::symbol_namespace::unbind_if_equals_action,
+    symbol_namespace_unbind_if_equals_action)
 
 HPX_ACTION_USES_MEDIUM_STACK(
     hpx::agas::server::symbol_namespace::iterate_action)
