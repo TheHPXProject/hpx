@@ -152,4 +152,8 @@ if(NOT TARGET tracy::tracy)
   )
 
   add_library(tracy::tracy ALIAS tracy)
+else()
+  hpx_info(
+    "Using predefined tracy::tracy; HPX_WITH_TRACY_REMOTE_ACCESS does not control its listener"
+  )
 endif()
