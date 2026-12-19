@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2014 Thomas Heller
 //  Copyright (c) 2011 Bryce Lelbach
 //  Copyright (c) 2011 Katelyn Kufahl
@@ -107,12 +107,11 @@ namespace hpx::parcelset::policies::tcp {
 
             // We just ignore failures here. Those are the reason for
             // remote endpoint not connected errors which occur
-            // when the runtime is in hpx::state::shutdown
+            // when the runtime is in hpx::state::shutdown. The address
+            // connected to is one of the addresses of the destination.
             if (!ec)
             {
-                HPX_ASSERT(hpx::util::cleanup_ip_address(impl.address()) ==
-                    hpx::util::cleanup_ip_address(
-                        endpoint.address().to_string()));
+                HPX_ASSERT(impl.has_address(endpoint.address().to_string()));
                 HPX_ASSERT(impl.port() == endpoint.port());
             }
 #endif
