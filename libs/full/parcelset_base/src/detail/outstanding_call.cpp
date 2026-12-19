@@ -269,8 +269,11 @@ namespace hpx::parcelset::detail {
             }
             catch (...)
             {
-                // no thread could be created, leave the call alone
-                call->release_call_reference();
+                // No thread could be created, look at the call right here
+                // instead (the lookup may make this wait). If the object
+                // lives on the lost locality, no result can arrive anymore,
+                // the call has to be completed. This releases the reference.
+                outstanding_call::abandon_object_call(call, locality_id, e);
             }
         }
     }

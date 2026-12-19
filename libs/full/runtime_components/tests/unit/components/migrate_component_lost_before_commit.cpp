@@ -30,6 +30,7 @@
 #include <hpx/modules/components.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/prefix.hpp>
@@ -43,6 +44,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -195,18 +197,42 @@ void test_lost_before_commit(process::child& worker, hpx::id_type const& target)
     HPX_TEST_EQ(call_action()(object), here_id);
 
     // Hold the migration back once the worker has reported the new instance,
-    // until the worker is lost.
-    hpx::promise<void> reached_commit;
-    hpx::future<void> commit_reached = reached_commit.get_future();
-    hpx::latch worker_lost(2);
+    // until the worker is lost. The hook owns the state it uses: a copy of it
+    // taken by the runtime may still run after this function has returned.
+    struct hook_state
+    {
+        hpx::promise<void> reached_commit;
+        hpx::latch worker_lost{1};
+
+        // the first call for the object signals, a later one doesn't wait
+        std::atomic<bool> reached{false};
+    };
+    auto const state = std::make_shared<hook_state>();
+    hpx::future<void> commit_reached = state->reached_commit.get_future();
+
     hpx::components::testing::set_migration_commit_hook(
-        [&](hpx::id_type const& id) {
-            if (id == object)
+        [state, object](hpx::id_type const& id) {
+            if (id == object &&
+                !state->reached.exchange(true, std::memory_order_relaxed))
             {
-                reached_commit.set_value();
-                worker_lost.arrive_and_wait();
+                state->reached_commit.set_value();
+                state->worker_lost.wait();
             }
         });
+
+    // Let the migration go on, on every way out of this function: also if
+    // the hook was reached too late, or if losing the worker failed. Remove
+    // the hook, later migrations are not held back.
+    bool released = false;
+    auto release_hook = [&]() {
+        if (!released)
+        {
+            released = true;
+            state->worker_lost.count_down(1);
+            hpx::components::testing::set_migration_commit_hook({});
+        }
+    };
+    auto const on_exit = hpx::experimental::scope_exit(release_hook);
 
     hpx::future<hpx::id_type> migrated =
         hpx::components::migrate<test_server>(object, target);
@@ -216,7 +242,6 @@ void test_lost_before_commit(process::child& worker, hpx::id_type const& target)
     HPX_TEST(reached);
     if (!reached)
     {
-        hpx::components::testing::set_migration_commit_hook({});
         return;
     }
 
@@ -225,8 +250,7 @@ void test_lost_before_commit(process::child& worker, hpx::id_type const& target)
     HPX_TEST_EQ(hpx::force_disconnect(target), 0);
 
     // let the migration go on
-    worker_lost.arrive_and_wait();
-    hpx::components::testing::set_migration_commit_hook({});
+    release_hook();
 
     // the migration fails
     HPX_TEST(migrated.wait_for(step_timeout) == hpx::future_status::ready);

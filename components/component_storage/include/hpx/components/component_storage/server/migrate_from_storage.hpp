@@ -103,22 +103,27 @@ namespace hpx::components::server {
     //       called. This also returns the storage the object is stored in.
     //    b) Retrieve a copy of the object's data from the storage.
     //    c) Re-create the object (see step 2).
-    //    d) Remove the data from the storage. It is still there if any of the
-    //       steps before has failed, e.g. because the target locality can't be
-    //       reached.
-    //    e) Commit the re-creation: rebind the global id to the new instance
+    //    d) Commit the re-creation: rebind the global id to the new instance
     //       and end the migration (agas::end_migration with the new address),
     //       atomically. This releases all pending address resolution
     //       requests, which now return the new object location. If an error
-    //       has occurred, the migration is ended without rebinding the id,
-    //       otherwise all later requests for this id would wait forever. The
-    //       id is still bound to the storage then, and a new instance that
-    //       was created already is destroyed on its locality (see
+    //       has occurred, or if AGAS refuses the commit (e.g. because the
+    //       target locality was lost meanwhile), the migration is ended
+    //       without rebinding the id, otherwise all later requests for this
+    //       id would wait forever. The id is still bound to the storage then,
+    //       the data is still stored there, so the object can be re-created
+    //       again later, and a new instance that was created already is
+    //       destroyed on its locality (see
     //       runtime_support::migrate_component_to_here).
+    //    e) Remove the data from the storage, only once the commit has
+    //       succeeded. If this fails, the data is left over in the storage. A
+    //       later migration of the object to the same storage replaces it,
+    //       and the storage gives back its credits (see
+    //       component_storage::store).
     // 2) The action resurrect_component_here_action is executed on the locality
     //    where the object should live. It de-serializes the object and moves it
     //    into a new component instance, which gets the object's global id. The
-    //    id is bound to it by step 1e only. It returns the new instance's
+    //    id is bound to it by step 1d only. It returns the new instance's
     //    address.
     template <typename Component>
     naming::address resurrect_component_here(std::vector<char> const& data,
@@ -241,18 +246,36 @@ namespace hpx::components::server {
                 target, data, to_resurrect, storage)
                 .get();
 
-        // remove the data, the re-created object has its own credits now
-        hpx::async<component_storage::migrate_from_here_action>(storage, gid)
-            .get();
+        // Tests may lose the target locality at this point (see
+        // hpx::components::testing::set_migration_commit_hook).
+        detail::call_migration_commit_hook(to_resurrect);
 
-        // Commit: bind the id to the new instance and end the migration. This
-        // can't fail as the migration was started here.
-        committed = true;
+        // Commit: bind the id to the new instance and end the migration. AGAS
+        // refuses if the target locality is known to be lost. The migration
+        // is still in progress then, it is ended by the scope guard above, and
+        // the data stays in the storage: the id is still bound to it.
         if (!agas::end_migration(to_resurrect, new_addr))
         {
             HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                 "hpx::components::server::trigger_migrate_from_storage_here",
                 "could not bind the re-created object to its global id");
+        }
+        committed = true;
+
+        // Remove the data, the re-created object has its own credits now. The
+        // object lives on the target locality already, a failure here must
+        // not be reported as a failed re-creation: the data is left over in
+        // the storage then (see step 1e above).
+        try
+        {
+            hpx::async<component_storage::migrate_from_here_action>(
+                storage, gid)
+                .get();
+        }
+        // NOLINTNEXTLINE(bugprone-empty-catch)
+        catch (...)
+        {
+            // the storage keeps the data until it is replaced or deleted
         }
         return to_resurrect;
     }

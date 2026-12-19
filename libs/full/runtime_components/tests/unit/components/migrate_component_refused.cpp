@@ -11,6 +11,11 @@
 // de-serialized). The object must not be destroyed on the source locality, it
 // must still answer from there, and a second migration to the same locality,
 // which now accepts it, must succeed.
+//
+// The same is checked for a migration that fails after the target locality
+// has created the new instance, but before the migration is committed. It
+// fails there by throwing from the test hook called at that point (see
+// hpx::components::testing::set_migration_commit_hook).
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -20,9 +25,11 @@
 #include <hpx/include/runtime.hpp>
 #include <hpx/include/serialization.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -220,6 +227,79 @@ void test_refused_migration(hpx::id_type const& target)
     HPX_TEST_EQ(object.call(), target_id);
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// How long a call to the object may take before it is considered hung.
+constexpr std::chrono::seconds call_timeout(60);
+
+void test_commit_hook_throws(hpx::id_type const& target)
+{
+    hpx::id_type const here = hpx::find_here();
+    std::uint32_t const here_id = hpx::get_locality_id();
+    std::uint32_t const target_id =
+        hpx::naming::get_locality_id_from_id(target);
+
+    test_client const object = hpx::new_<test_client>(here, 43);
+    HPX_TEST_EQ(object.call(), here_id);
+
+    int const destroyed_before = get_destroyed_instances_action()(here);
+
+    // the migration fails right before it is committed
+    hpx::id_type const id = object.get_id();
+    hpx::components::testing::set_migration_commit_hook(
+        [id](hpx::id_type const& migrated) {
+            if (migrated == id)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_request,
+                    "test_commit_hook_throws",
+                    "the migration fails before it is committed");
+            }
+        });
+
+    bool caught_exception = false;
+    try
+    {
+        test_client const migrated(hpx::components::migrate(object, target));
+        migrated.get();
+    }
+    catch (hpx::exception const& e)
+    {
+        caught_exception = true;
+        HPX_TEST_EQ(e.get_error(), hpx::error::bad_request);
+    }
+    HPX_TEST(caught_exception);
+
+    hpx::components::testing::set_migration_commit_hook({});
+
+    // The object was not destroyed here. Don't touch it if it was, the calls
+    // below would use a deleted instance.
+    int const destroyed =
+        get_destroyed_instances_action()(here) - destroyed_before;
+    HPX_TEST_EQ(destroyed, 0);
+    if (destroyed != 0)
+    {
+        return;
+    }
+
+    // It is still here and still usable: the migration was rolled back here,
+    // the object doesn't consider itself migrated away. A call that doesn't
+    // answer in time means it does (the call would be sent around forever).
+    hpx::future<std::uint32_t> called =
+        hpx::async<call_action>(object.get_id());
+    HPX_TEST(called.wait_for(call_timeout) == hpx::future_status::ready);
+    if (!called.is_ready())
+    {
+        return;
+    }
+    HPX_TEST_EQ(called.get(), here_id);
+    HPX_TEST_EQ(object.get_data(), 43);
+
+    // without the failing hook a second migration succeeds
+    test_client const migrated(hpx::components::migrate(object, target));
+    HPX_TEST_EQ(migrated.get(), object.get_id());
+    HPX_TEST_EQ(migrated.call(), target_id);
+    HPX_TEST_EQ(migrated.get_data(), 43);
+}
+
 int main()
 {
     std::vector<hpx::id_type> const localities = hpx::find_remote_localities();
@@ -227,6 +307,7 @@ int main()
     if (!localities.empty())
     {
         test_refused_migration(localities[0]);
+        test_commit_hook_throws(localities[0]);
     }
 
     return hpx::util::report_errors();

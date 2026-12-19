@@ -10,6 +10,7 @@
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/components.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
@@ -29,8 +30,10 @@ namespace hpx::components::testing {
 
     /// Install a function that is called on the locality an object is migrated
     /// from, after the target locality has created the new instance and before
-    /// the migration is committed. For testing only: it allows to lose a
-    /// locality at that point. An empty function removes it.
+    /// the migration is committed. An object re-created from a component
+    /// storage is committed by the locality managing its id, the function is
+    /// called there. For testing only: it allows to lose a locality at that
+    /// point. An empty function removes it.
     HPX_CXX_EXPORT HPX_EXPORT void set_migration_commit_hook(
         hpx::function<void(hpx::id_type const&)> hook);
 }    // namespace hpx::components::testing
@@ -243,30 +246,32 @@ namespace hpx::components::server {
                     // before that.
                     naming::address const new_addr = f.get();
 
-                    call_migration_commit_hook(to_migrate);
-
                     // The commit fails if the target locality is known to be
                     // lost (here, or on the locality managing the object's
                     // id), or if the migration was ended meanwhile because
                     // this locality was considered lost (see
-                    // parcelset::detail::locality_lost).
+                    // parcelset::detail::locality_lost). Any error up to the
+                    // commit, including one thrown by the test hook, rolls
+                    // the migration back below.
                     bool committed = false;
                     std::exception_ptr error;
-#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-                    if (!parcelset::detail::was_locality_lost(
-                            naming::get_locality_id_from_gid(
-                                new_addr.locality_)))
-#endif
+                    try
                     {
-                        try
+                        call_migration_commit_hook(to_migrate);
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                        if (!parcelset::detail::was_locality_lost(
+                                naming::get_locality_id_from_gid(
+                                    new_addr.locality_)))
+#endif
                         {
                             committed =
                                 agas::end_migration(to_migrate, new_addr);
                         }
-                        catch (...)
-                        {
-                            error = std::current_exception();
-                        }
+                    }
+                    catch (...)
+                    {
+                        error = std::current_exception();
                     }
 
                     if (!committed)
