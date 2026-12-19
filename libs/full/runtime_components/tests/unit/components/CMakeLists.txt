@@ -21,7 +21,6 @@ set(tests
     inheritance_3_classes_concrete
     local_new
     migrate_component
-    migrate_component_refused
     migrate_polymorphic_component
     new_
 )
@@ -45,7 +44,12 @@ set(get_ptr_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
 set(migrate_component_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
 set(migrate_component_FLAGS DEPENDENCIES iostreams_component)
 
-set(migrate_component_refused_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
+# This test needs a second locality, which exists with networking only.
+if(HPX_WITH_NETWORKING)
+  set(tests ${tests} migrate_component_refused)
+
+  set(migrate_component_refused_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
+endif()
 
 set(migrate_polymorphic_component_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY
                                              2

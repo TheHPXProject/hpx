@@ -695,25 +695,40 @@ namespace hpx::components::server {
         naming::address const addr = new_instance->get_current_address();
 
         // Destroy the new instance if the migration is not committed (see
-        // above), also if anything below fails. This waits for the end of the
-        // migration, so it runs on a thread of its own. The id keeps its
-        // internal bits, AGAS holds back the resolution of migratable ids
-        // only.
+        // above). This waits for the end of the migration, so it runs on a
+        // thread of its own. The id keeps its internal bits, AGAS holds back
+        // the resolution of migratable ids only.
         naming::gid_type unmanaged_id = id;
         naming::detail::strip_credits_from_gid(unmanaged_id);
-        hpx::post([unmanaged_id, addr]() {
+        auto discard = [unmanaged_id, addr]() {
             detail::discard_uncommitted_migration<
                 typename wrapping_type::derived_type>(unmanaged_id, addr);
-        });
+        };
 
         // At this point the object has been fully migrated. Record its current
         // LVA so parcels resolved before an earlier migration can be rejected.
         // No parcels reach the new instance before the migration is committed,
         // as the id is still bound to the old instance until then.
-        agas::unmark_as_migrated(id, addr.address_, [&] {
-            // inform the newly created component that it has been migrated
-            new_instance->on_migrated();
-        });
+        //
+        // The cleanup above is started only after this, also if it fails: the
+        // migration may have been ended already (if the old locality was
+        // lost), the cleanup would delete the new instance right away, while
+        // it is still used here. It also has to see the LVA recorded here, so
+        // that marking the instance as migrated is not undone by this.
+        try
+        {
+            agas::unmark_as_migrated(id, addr.address_, [&] {
+                // inform the newly created component that it has been
+                // migrated
+                new_instance->on_migrated();
+            });
+        }
+        catch (...)
+        {
+            hpx::post(HPX_MOVE(discard));
+            throw;
+        }
+        hpx::post(HPX_MOVE(discard));
 
         // The credits of to_migrate are given back once it goes out of
         // scope: unlike before, the id is not returned to the caller anymore

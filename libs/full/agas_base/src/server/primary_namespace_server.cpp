@@ -24,6 +24,7 @@
 #include <hpx/agas_base/server/primary_namespace.hpp>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <list>
 #include <memory>
@@ -110,6 +111,25 @@ namespace hpx::agas::server {
 
             return std::make_pair(hpx::invalid_id, naming::address());
         }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // The request may have been delayed until after the locality that
+        // sent it was lost. Its migrations were ended then (see
+        // end_migrations_of_locality), nobody would end this one: all requests
+        // for the object would wait forever. The loss is recorded before
+        // those migrations are ended, which happens under this lock: either
+        // the loss is seen here, or this migration is ended with the others.
+        if (parcelset::detail::was_locality_lost(locality_id))
+        {
+            l.unlock();
+
+            LAGAS_(info).format("primary_namespace::begin_migration, gid({1}), "
+                                "response(initiating_locality_lost)",
+                id);
+
+            return std::make_pair(hpx::invalid_id, naming::address());
+        }
+#endif
 
         auto it = migrating_objects_.find(id);
         if (it == migrating_objects_.end())

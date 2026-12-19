@@ -44,6 +44,8 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -77,6 +79,10 @@ HPX_PLAIN_ACTION(set_block_on_migrated, set_block_on_migrated_action)
 // Set on the worker to make the new instance of a migrated object fail once it
 // has been created.
 std::atomic<bool> throw_on_migrated(false);
+
+// The message of the error the new instance fails with.
+constexpr char const* failed_migration_message =
+    "this locality fails to complete the migration";
 
 void set_throw_on_migrated(bool const value)
 {
@@ -146,13 +152,16 @@ struct test_server
     // created, before the locality the object is migrated from learns about
     // it. Block here until this locality is killed. This is an OS-level sleep
     // as AGAS holds a lock while this is invoked.
+    //
+    // For the same reason the failure is a plain exception: creating an
+    // hpx::exception collects information about the current thread, which
+    // may suspend it. Builds verifying locks (HPX_WITH_VERIFY_LOCKS) terminate
+    // the locality if a thread holding a lock is suspended.
     void on_migrated()
     {
         if (throw_on_migrated.load(std::memory_order_relaxed))
         {
-            HPX_THROW_EXCEPTION(hpx::error::bad_request,
-                "test_server::on_migrated",
-                "this locality fails to complete the migration");
+            throw std::runtime_error(failed_migration_message);
         }
 
         if (block_on_migrated.load(std::memory_order_relaxed))
@@ -261,10 +270,13 @@ hpx::id_type test_failed_target(hpx::id_type const& target)
     {
         hpx::components::migrate<test_server>(object, target).get();
     }
-    catch (hpx::exception const& e)
+    catch (std::exception const& e)
     {
+        // the error the new instance has failed with
         caught_exception = true;
-        HPX_TEST_EQ(e.get_error(), hpx::error::bad_request);
+        HPX_TEST_MSG(std::string(e.what()).find(failed_migration_message) !=
+                std::string::npos,
+            e.what());
     }
     HPX_TEST(caught_exception);
 
