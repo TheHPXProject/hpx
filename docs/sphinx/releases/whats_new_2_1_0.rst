@@ -179,6 +179,17 @@ Process launch
   of the process component, ``hpx::components::process::child``. The old name
   ``hpx::process::child`` is a deprecated alias. On Windows its member function
   that returns the handle of the process is now called ``native_handle()``.
+- The new member function ``hpx::components::process::child::locality()``
+  returns the id of the locality a child process runs if it was launched as a
+  new locality of the application (by
+  ``hpx::components::process::launch_connecting_locality`` or with the
+  initializer ``hpx::components::process::wait_on_latch``), and
+  ``hpx::invalid_id`` otherwise. The new locality now sends its id to a promise
+  the launcher registers under the name given in
+  ``HPX_ON_STARTUP_WAIT_ON_LATCH`` (``hpx.on_startup.wait_on_latch``), instead
+  of arriving at a latch registered under it. The launching and the launched
+  locality therefore have to use the same version of |hpx|. The name is
+  unregistered once the id has arrived.
 
 Supervision Module
 ==================

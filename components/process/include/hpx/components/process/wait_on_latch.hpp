@@ -1,24 +1,57 @@
-// Copyright (c) 2016-2022 Hartmut Kaiser
+// Copyright (c) 2016-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
 // file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+/// \file hpx/components/process/wait_on_latch.hpp
+
 #pragma once
 
 #include <hpx/config.hpp>
-#include <hpx/modules/collectives.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/process_local.hpp>
 #include <hpx/modules/serialization.hpp>
+
+#include <hpx/components/process/export_definitions.hpp>
 
 #include <string>
 
 namespace hpx::components::process {
 
-    // An initializer of hpx::process::execute that waits, after the child is
-    // started, until the HPX locality it runs connects back to this one (by
-    // a latch registered under the given name). It needs the distributed
-    // runtime, so it is part of this component, not of hpx::process.
+    namespace detail {
+
+        // The launching side of the start of a new locality: the locality
+        // that is started with the name given here in
+        // HPX_ON_STARTUP_WAIT_ON_LATCH (hpx.on_startup.wait_on_latch) looks
+        // the name up at the end of its startup and sends its id to the
+        // promise registered under it (see pre_main). The returned future
+        // gets that id; the name is unregistered before then.
+        //
+        // The returned future may be dropped: the promise stays alive until
+        // the locality has sent its id (so that a locality that connects late
+        // still finds it), and the name is unregistered then.
+        HPX_PROCESS_EXPORT hpx::future<hpx::id_type> expect_locality(
+            std::string const& name);
+    }    // namespace detail
+
+    /// An initializer of \a hpx::components::process::execute that waits,
+    /// after the child process is started, until the HPX locality it runs
+    /// has started and connected to this application, and that keeps the id
+    /// of that locality.
+    ///
+    /// The child has to know the name given here: it is passed to it in the
+    /// environment variable `HPX_ON_STARTUP_WAIT_ON_LATCH` (the configuration
+    /// entry `hpx.on_startup.wait_on_latch`). At the end of its startup the
+    /// new locality sends its id (\a hpx::find_here()) to a promise that is
+    /// registered with AGAS under that name, which is unregistered then. The
+    /// id is available as \a hpx::components::process::child::locality() of
+    /// the child process. (The names come from the latch that was used before
+    /// the id was sent.)
+    ///
+    /// It needs the distributed runtime, so it is part of this component,
+    /// not of hpx::process.
     class wait_on_latch
 #if defined(HPX_WINDOWS)
       : public hpx::process::windows::initializers::initializer_base
@@ -27,13 +60,18 @@ namespace hpx::components::process {
 #endif
     {
     public:
+        /// Constructs an initializer without a name, for serialization only.
         wait_on_latch() = default;
 
+        /// \param connect_to The name the new locality looks for, the one
+        ///                   given to it in `HPX_ON_STARTUP_WAIT_ON_LATCH`.
         explicit wait_on_latch(std::string const& connect_to)
           : connect_to_(connect_to)
         {
         }
 
+        /// Called by the executor once the child process runs: waits until
+        /// the new locality has connected and sent its id, and keeps the id.
 #if defined(HPX_WINDOWS)
         template <typename WindowsExecutor>
         void on_CreateProcess_success(WindowsExecutor&) const
@@ -42,23 +80,40 @@ namespace hpx::components::process {
         void on_fork_success(PosixExecutor&) const
 #endif
         {
-            // wait for the newly launched HPX locality to connect back here
-            hpx::distributed::latch l(2);
-            l.register_as(connect_to_);
-            l.arrive_and_wait();
+            // Wait for the newly launched HPX locality to connect back here
+            // and to send its id. The name is registered only now that the
+            // child runs: the new locality waits for it to show up.
+            locality_ = detail::expect_locality(connect_to_).get();
+        }
+
+        /// The id of the locality that was started, \a hpx::invalid_id
+        /// before it has connected.
+        hpx::id_type const& locality() const noexcept
+        {
+            return locality_;
         }
 
     private:
         friend class hpx::serialization::access;
 
+        // sends the initializer to where the child process is started
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
+            // (only the name is sent, the id is known once the child has
+            // been started where this is used)
             // clang-format off
             ar & connect_to_;
             // clang-format on
         }
 
+        // the name the new locality sends its id to, the one given to it in
+        // HPX_ON_STARTUP_WAIT_ON_LATCH
         std::string connect_to_;
+
+        // set by on_fork_success (on_CreateProcess_success on Windows), which
+        // the executor calls on the initializer as it was given, possibly as
+        // a const object
+        mutable hpx::id_type locality_;
     };
 }    // namespace hpx::components::process

@@ -68,7 +68,8 @@ The process component (``hpx::components::process``) uses this module to start
 child processes on any locality, with the same initializers. Its function
 ``hpx::components::process::launch_connecting_locality`` launches a program as a
 new locality of the running application, on another host if its first argument
-is ``on_host``.
+is ``on_host``. The ``locality()`` of the child it returns is the id of the new
+locality.
 
 See the :ref:`API reference <modules_process_local_api>` of this module for more
 details.

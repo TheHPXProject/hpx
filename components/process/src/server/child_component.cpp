@@ -39,6 +39,9 @@ HPX_REGISTER_ACTION(
     hpx::components::process::server::child::wait_for_exit_action,
     hpx_components_process_server_child_wait_for_exit)
 
+HPX_REGISTER_ACTION(hpx::components::process::server::child::locality_action,
+    hpx_components_process_server_child_locality_action)
+
 namespace hpx::components::process::server {
 
     hpx::shared_future<void> child::all_forwarded(
@@ -65,7 +68,7 @@ namespace hpx::components::process::server {
         // the same lock, so it can't be collected between the check and the
         // signal
         std::lock_guard<hpx::spinlock> l(reap_mtx_);
-        if (!exited_)
+        if (!exited_.load(std::memory_order_relaxed))
             hpx::process::terminate(process_);
     }
 
@@ -86,7 +89,7 @@ namespace hpx::components::process::server {
         {
             std::lock_guard<hpx::spinlock> l(reap_mtx_);
             int const code = hpx::process::wait_for_exit(process_);
-            exited_ = true;
+            exited_.store(true, std::memory_order_relaxed);
             return code;
         }
         // The wait failed: the child is polled for instead, each time under
@@ -103,7 +106,7 @@ namespace hpx::components::process::server {
                     // it can't be collected here: its pid isn't signaled
                     // any more either
                     int const error = errno;
-                    exited_ = true;
+                    exited_.store(true, std::memory_order_relaxed);
                     HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                         "process::server::child::collect_exit",
                         "waitpid(2) failed with error {}", error);
@@ -112,12 +115,12 @@ namespace hpx::components::process::server {
                 // exits with 128 + the signal's number
                 if (pid == process_.pid && WIFEXITED(status))
                 {
-                    exited_ = true;
+                    exited_.store(true, std::memory_order_relaxed);
                     return WEXITSTATUS(status);
                 }
                 if (pid == process_.pid && WIFSIGNALED(status))
                 {
-                    exited_ = true;
+                    exited_.store(true, std::memory_order_relaxed);
                     return 128 + WTERMSIG(status);
                 }
             }
@@ -127,7 +130,7 @@ namespace hpx::components::process::server {
         // on Windows the child's handle keeps its id from being reused
         // until the handle is closed, so no lock is needed
         int const code = hpx::process::wait_for_exit(process_);
-        exited_ = true;
+        exited_.store(true, std::memory_order_relaxed);
         return code;
 #endif
     }
@@ -159,6 +162,16 @@ namespace hpx::components::process::server {
         return code;
     }
 
+    hpx::id_type child::locality() const
+    {
+        return locality_;
+    }
+
+    void child::set_locality(hpx::id_type const& locality)
+    {
+        locality_ = locality;
+    }
+
     std::optional<int> child::try_get_exit_code()
     {
         constexpr int unknown = -1;
@@ -180,7 +193,7 @@ namespace hpx::components::process::server {
 
         if (code)
         {
-            exited_ = true;
+            exited_.store(true, std::memory_order_relaxed);
             exit_code_ = hpx::make_ready_future(*code).share();
         }
         return code;

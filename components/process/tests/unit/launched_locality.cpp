@@ -1,0 +1,194 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// hpx::components::process::child::locality(): a locality launched by
+// launch_connecting_locality sends its id to the launcher once it has started,
+// which the launcher's child returns. It is the id the new locality has (as an
+// action that runs there tells), also if two localities are launched at the
+// same time. A child process that isn't a locality has none.
+
+#include <hpx/config.hpp>
+
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+#include <hpx/hpx.hpp>
+#include <hpx/hpx_init.hpp>
+#include <hpx/include/process.hpp>
+#include <hpx/modules/filesystem.hpp>
+#include <hpx/modules/process_local.hpp>
+#include <hpx/modules/testing.hpp>
+
+#include "launched_locality.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace process = hpx::components::process;
+
+namespace {
+
+    // the worker that is launched (worker_launched_locality)
+    std::string exe;
+
+    // the name the launched locality reports its startup to, for the given
+    // spawn id (see launch_connecting_locality)
+    std::string startup_name(std::uint64_t spawn_id)
+    {
+        return hpx::filesystem::to_string(hpx::filesystem::path(exe).stem()) +
+            "/" + std::to_string(spawn_id);
+    }
+
+    // a locality that disconnects isn't gone here at once
+    bool wait_for_localities(std::size_t expected)
+    {
+        for (int i = 0; i != 200; ++i)
+        {
+            if (hpx::find_all_localities().size() == expected)
+                return true;
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        return false;
+    }
+
+    // checks the id the child of a launched locality returns, and that the
+    // name it was started under is gone
+    hpx::id_type check_launched(process::child const& c, std::uint64_t spawn_id)
+    {
+        hpx::id_type const id = c.locality(hpx::launch::sync);
+        HPX_TEST(id);
+        HPX_TEST_NEQ(id, hpx::find_here());
+
+        // both overloads return the same
+        HPX_TEST_EQ(c.locality().get(), id);
+
+        // the launched locality knows itself by this id
+        HPX_TEST_EQ(hpx::async(launched_locality_here_action(), id).get(), id);
+
+        // and AGAS knows it
+        std::vector<hpx::id_type> const localities = hpx::find_all_localities();
+        HPX_TEST(std::ranges::find(localities, id) != localities.end());
+
+        // the name of its startup was unregistered
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        HPX_TEST(!hpx::agas::resolve_name(
+            hpx::launch::sync, startup_name(spawn_id), ec));
+
+        return id;
+    }
+
+    void test_launch()
+    {
+        std::size_t const before = hpx::find_all_localities().size();
+
+        // the worker waits for this latch before it disconnects
+        hpx::distributed::latch done(2);
+        done.register_as(launched_locality::done_latch);
+
+        process::child c = process::launch_connecting_locality(exe, {}, {}, 1);
+        hpx::id_type const id = check_launched(c, 1);
+
+        done.arrive_and_wait();
+        HPX_TEST_EQ(c.wait_for_exit(hpx::launch::sync), 0);
+        HPX_TEST(wait_for_localities(before));
+
+        // the id stays known after the locality is gone
+        HPX_TEST_EQ(c.locality(hpx::launch::sync), id);
+    }
+
+    // two localities launched at the same time get their own ids
+    void test_parallel_launches()
+    {
+        std::size_t const before = hpx::find_all_localities().size();
+
+        hpx::distributed::latch done(3);
+        done.register_as(launched_locality::done_latch);
+
+        hpx::future<process::child> f1 = hpx::async(
+            [] { return process::launch_connecting_locality(exe, {}, {}, 2); });
+        hpx::future<process::child> f2 = hpx::async(
+            [] { return process::launch_connecting_locality(exe, {}, {}, 3); });
+
+        process::child c1 = f1.get();
+        process::child c2 = f2.get();
+        hpx::id_type const id1 = check_launched(c1, 2);
+        hpx::id_type const id2 = check_launched(c2, 3);
+        HPX_TEST_NEQ(id1, id2);
+        HPX_TEST_EQ(hpx::find_all_localities().size(), before + 2);
+
+        done.arrive_and_wait();
+        HPX_TEST_EQ(c1.wait_for_exit(hpx::launch::sync), 0);
+        HPX_TEST_EQ(c2.wait_for_exit(hpx::launch::sync), 0);
+        HPX_TEST(wait_for_localities(before));
+    }
+
+    // a child process that isn't a locality has no locality's id
+    void test_not_a_locality()
+    {
+        std::string const shell =
+            hpx::filesystem::to_string(hpx::process::shell_path());
+#if defined(HPX_WINDOWS)
+        std::vector<std::string> const args = {shell, "/c", "exit 7"};
+#else
+        std::vector<std::string> const args = {shell, "-c", "exit 7"};
+#endif
+        process::child c =
+            process::execute(hpx::find_here(), process::run_exe(shell),
+                process::set_args(args), process::throw_on_error());
+
+        HPX_TEST_EQ(c.locality(hpx::launch::sync), hpx::invalid_id);
+        HPX_TEST_EQ(c.wait_for_exit(hpx::launch::sync), 7);
+        HPX_TEST_EQ(c.locality(hpx::launch::sync), hpx::invalid_id);
+    }
+}    // namespace
+
+int hpx_main(hpx::program_options::variables_map& vm)
+{
+    if (vm.count("launch") != 0)
+    {
+        exe = vm["launch"].as<std::string>();
+    }
+    else
+    {
+        // where the HPX executables are
+        hpx::filesystem::path const path =
+            hpx::filesystem::path(hpx::util::find_prefix()) / "bin" /
+            "worker_launched_locality" HPX_EXECUTABLE_EXTENSION;
+        exe = hpx::filesystem::to_string(path);
+    }
+
+    test_launch();
+    test_parallel_launches();
+    test_not_a_locality();
+
+    return hpx::finalize();
+}
+
+int main(int argc, char* argv[])
+{
+    using namespace hpx::program_options;
+    options_description desc_commandline(
+        "Usage: " HPX_APPLICATION_STRING " [options]");
+
+    desc_commandline.add_options()("launch", value<std::string>(),
+        "the worker executable that is launched and connects back");
+
+    std::vector<std::string> const cfg = {
+        "hpx.expect_connecting_localities!=1"};
+
+    hpx::init_params init_args;
+    init_args.desc_cmdline = desc_commandline;
+    init_args.cfg = cfg;
+
+    HPX_TEST_EQ_MSG(hpx::init(argc, argv, init_args), 0,
+        "HPX main exited with non-zero status");
+
+    return hpx::util::report_errors();
+}
+
+#endif
