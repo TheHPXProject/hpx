@@ -22,7 +22,7 @@ set(tests
 )
 
 if(HPX_WITH_NETWORKING)
-  list(APPEND tests register_fenced_action)
+  list(APPEND tests migrate_component_fenced_rejoin register_fenced_action)
 endif()
 
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
@@ -103,6 +103,8 @@ set(fan_out_join_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 set(fenced_dispatch_PARAMETERS LOCALITIES 2)
 
 set(finalize_with_pending_sweep_PARAMETERS LOCALITIES 2)
+
+set(migrate_component_fenced_rejoin_PARAMETERS LOCALITIES 2)
 
 set(register_fenced_action_PARAMETERS LOCALITIES 2)
 

@@ -469,6 +469,25 @@ namespace hpx::components::server {
                     hpx::future<bm_result>&& bmf) mutable -> future<id_type> {
                 auto r = bmf.get();    // propagate exceptions
 
+                // AGAS answers with an invalid locality if it didn't begin the
+                // migration: this locality was recorded as lost when the
+                // request arrived (see parcelset::detail::locality_lost), or
+                // the object couldn't be resolved. Nothing is recorded for the
+                // migration in AGAS then, so there is nothing to end, and the
+                // object mustn't be marked as migrated: nobody would ever
+                // unmark it, and it would refuse all requests for good.
+                if (!r.first)
+                {
+                    ptr.reset();    // unpin the object
+                    return hpx::make_exceptional_future<id_type>(
+                        HPX_GET_EXCEPTION(hpx::error::locality_was_disconnected,
+                            "hpx::components::server::"
+                            "perform_migrate_component",
+                            "AGAS didn't begin the migration: this locality "
+                            "was recorded as lost, or the object couldn't be "
+                            "resolved"));
+                }
+
                 // Delay the start of the migration operation until no more
                 // actions (threads) are pending or currently running for the
                 // given object (until the object is unpinned).

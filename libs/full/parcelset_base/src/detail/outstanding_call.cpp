@@ -282,7 +282,8 @@ namespace hpx::parcelset::detail {
 
         // The localities that were lost and the functions to invoke for
         // them. Locality ids are not reused, the set grows by one entry per
-        // lost locality.
+        // lost locality (a fenced locality that joins again in a new epoch is
+        // removed, see locality_rejoined).
         struct lost_localities
         {
             hpx::spinlock mtx;
@@ -328,6 +329,16 @@ namespace hpx::parcelset::detail {
         auto& lost = get_lost_localities();
         std::lock_guard<hpx::spinlock> l(lost.mtx);
         return lost.ids.contains(locality_id);
+    }
+
+    void locality_rejoined(std::uint32_t const locality_id)
+    {
+        // Only the record goes: the handlers have ended what the old epoch
+        // had started, and the calls abandoned then were made to it. The new
+        // epoch starts with nothing outstanding.
+        auto& lost = get_lost_localities();
+        std::lock_guard<hpx::spinlock> l(lost.mtx);
+        lost.ids.erase(locality_id);
     }
 }    // namespace hpx::parcelset::detail
 
