@@ -158,8 +158,11 @@ namespace hpx::parallel::util::detail {
                 chunk() = chunk_size_;
             }
 
-            // the chunk starts where the given iterator points, only a range
-            // has to be cut to the chunk
+            // Only a range has to be cut to the chunk. An iterator (or an
+            // integer) already points to where the chunk starts and must not
+            // be moved here, not even by zero: the iterators of an empty range
+            // may be value-initialized, and libstdc++'s debug mode before gcc
+            // 13.3 rejects advancing those.
             if constexpr (!is_iterator && !std::is_integral_v<IterOrR>)
             {
                 target() = next(target(), 0, chunk());
@@ -410,8 +413,11 @@ namespace hpx::parallel::util::detail {
                 chunk() = chunk_size_;
             }
 
-            // the chunk starts where the given iterator points, only a range
-            // has to be cut to the chunk
+            // Only a range has to be cut to the chunk. An iterator (or an
+            // integer) already points to where the chunk starts and must not
+            // be moved here, not even by zero: the iterators of an empty range
+            // may be value-initialized, and libstdc++'s debug mode before gcc
+            // 13.3 rejects advancing those.
             if constexpr (!is_iterator && !std::is_integral_v<IterOrR>)
             {
                 target() = next(target(), 0, chunk());
