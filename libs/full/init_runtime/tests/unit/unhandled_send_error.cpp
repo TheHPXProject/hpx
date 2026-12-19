@@ -442,7 +442,9 @@ void test_handled_send_error(fs::path const& exe, cerr_capture const& cerr)
     HPX_TEST_EQ(static_cast<std::size_t>(0), cerr.count(result->reports));
 }
 
-int hpx_main(hpx::program_options::variables_map& vm)
+// The tests, run as the HPX main function. 'cerr' is owned by main(), see
+// there.
+int run_tests(hpx::program_options::variables_map& vm, cerr_capture const& cerr)
 {
     // the worker is next to the HPX libraries, unless given
     fs::path exe = hpx::util::find_prefix();
@@ -453,15 +455,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
         exe = vm["launch"].as<std::string>();
     }
 
-    {
-        // Not const: std::cerr writes into this object (see xsputn), and
-        // modifying an object defined as const is undefined behavior, even
-        // through the non-const pointer handed to std::cerr. The tests only
-        // read from it, hence they take it by const reference.
-        cerr_capture cerr;
-        test_unhandled_send_error(exe, cerr);
-        test_handled_send_error(exe, cerr);
-    }
+    test_unhandled_send_error(exe, cerr);
+    test_handled_send_error(exe, cerr);
 
     return hpx::finalize();
 }
@@ -485,8 +480,29 @@ int main(int argc, char* argv[])
     init_args.cfg = {
         "hpx.expect_connecting_localities!=1", "hpx.exception_verbosity!=1"};
 
-    HPX_TEST_EQ_MSG(hpx::init(argc, argv, init_args), 0,
-        "HPX main exited with non-zero status");
+    {
+        // The capture lives as long as the runtime does: threads of the
+        // parcelport can report errors of failed sends until the runtime has
+        // stopped them, which hpx::finalize() doesn't wait for, while
+        // hpx::init() returns only after it. Destroying the capture earlier
+        // would let such a thread write into a destroyed object, as restoring
+        // the stream buffer of std::cerr doesn't wait for a writer that has
+        // already picked up this one. It is installed before the runtime
+        // starts and removed after it has stopped, so no other thread uses
+        // std::cerr while its stream buffer is exchanged.
+        //
+        // Not const: std::cerr writes into this object (see xsputn), and
+        // modifying an object defined as const is undefined behavior, even
+        // through the non-const pointer handed to std::cerr. The tests only
+        // read from it, hence they take it by const reference.
+        cerr_capture cerr;
+
+        HPX_TEST_EQ_MSG(
+            hpx::init(
+                [&cerr](variables_map& vm) { return run_tests(vm, cerr); },
+                argc, argv, init_args),
+            0, "HPX main exited with non-zero status");
+    }
 
     return hpx::util::report_errors();
 }
