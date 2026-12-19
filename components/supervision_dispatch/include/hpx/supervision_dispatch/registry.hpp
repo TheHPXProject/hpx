@@ -89,8 +89,13 @@ namespace hpx::supervision {
         /// by discovery or by init_params::auto_join, is not joined again: the
         /// future becomes ready with the joined_peer of that join. This is how
         /// an application that starts a locality while it runs learns when
-        /// the locality is supervised, and gets the join epoch
-        /// hpx::supervision::register_observer() needs:
+        /// the locality has been joined, and gets the join epoch
+        /// hpx::supervision::register_observer() needs. A join that succeeded
+        /// doesn't tell that the peer is still supervised, though: a peer that
+        /// reported a terminal event while the join registered its observers
+        /// may be evicted already when the future becomes ready (it isn't
+        /// listed by snapshot_peers() then). The observer registered with the
+        /// join epoch learns of that event:
         ///
         /// \code
         ///     hpx::supervision::joined_peer const joined =
