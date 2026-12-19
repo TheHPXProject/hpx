@@ -229,16 +229,43 @@ namespace {
 #if defined(HPX_HAVE_NETWORKING)
 namespace {
 
+    // How long a locality waits for its own threads to finish before it
+    // hands the termination detection token on, see
+    // runtime_support::send_dijkstra_termination_token(). A locality that
+    // is still busy by then passes a black token on.
+    constexpr std::chrono::milliseconds dijkstra_passivity_check(10);
+
     // The time limit for handing a termination detection token to another
     // locality, see runtime_support::send_dijkstra_termination_token():
     // hpx.termination_detection.send_timeout, in milliseconds.
     std::chrono::milliseconds dijkstra_send_timeout()
     {
-        constexpr std::uint64_t default_timeout = 10000;
-        return std::chrono::milliseconds(hpx::util::from_string<std::uint64_t>(
+        constexpr std::int64_t default_timeout = 10000;
+
+        // Parse the entry as a signed number: an unsigned parse would take
+        // "-1" for 2^64 - 1, which turns into a negative duration, and a wait
+        // for a negative duration returns at once, i.e. every send would be
+        // given up. A value that doesn't parse at all yields 0, and is
+        // rejected along with the values out of range.
+        std::string const value =
             hpx::get_config_entry("hpx.termination_detection.send_timeout",
-                std::to_string(default_timeout)),
-            default_timeout));
+                std::to_string(default_timeout));
+        std::int64_t const timeout =
+            hpx::util::from_string<std::int64_t>(value, std::int64_t(0));
+
+        if (!hpx::components::server::detail::dijkstra_valid_send_timeout(
+                timeout))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "dijkstra_send_timeout",
+                "invalid value \"{}\" of "
+                "hpx.termination_detection.send_timeout, expected a number "
+                "of milliseconds from {} to {}",
+                value,
+                hpx::components::server::detail::dijkstra_min_send_timeout_ms,
+                hpx::components::server::detail::dijkstra_max_send_timeout_ms);
+        }
+        return std::chrono::milliseconds(timeout);
     }
 }    // namespace
 #endif
@@ -297,7 +324,7 @@ namespace hpx::components::server {
 
         // if the threading system is not finished running after a small amount
         // of time we assume that more work has to be done
-        bool const passive = tm.wait_for(std::chrono::milliseconds(10));
+        bool const passive = tm.wait_for(dijkstra_passivity_check);
         [[maybe_unused]] auto const result = tm.cleanup_terminated(true);
 
         // Now this locality has become passive, thus we can send the token
@@ -335,11 +362,31 @@ namespace hpx::components::server {
         auto done = std::make_shared<hpx::promise<std::error_code>>();
         hpx::future<std::error_code> outcome = done->get_future();
 
+        // The time limit for the send, see below. It is read (and checked)
+        // before the send is attempted: an invalid value throws bad_parameter,
+        // which must not be taken for the bad_parameter of a locality that
+        // has left AGAS by the handler below.
+        std::chrono::milliseconds const timeout = dijkstra_send_timeout();
+
         // Restores the color this locality had before the token was handed
-        // over, so that a retry (to another locality) carries the taint.
-        auto const send_failed = [&]() {
-            if (was_black)
-                dijkstra_color_ = true;
+        // over, so that a retry (to another locality) carries the taint. A
+        // send that timed out makes this locality black, so that the token it
+        // hands on next is black, and with it the probe: the destination may
+        // be alive and busy, and must not be skipped by a successful probe
+        // (see detail::dijkstra_color_after_failed_send()).
+        //
+        // Only the color itself is published through this store, it carries
+        // no other data, and the next read of it is the exchange above, in
+        // the retry on this thread, or the read of the initiator after the
+        // probe is over, which the token or the end of the probe orders after
+        // this store. Single-variable coherence is all that is needed, hence
+        // relaxed. A concurrent dijkstra_make_black() can only make it black
+        // as well.
+        auto const send_failed = [&](bool const timed_out) {
+            if (detail::dijkstra_color_after_failed_send(was_black, timed_out))
+            {
+                dijkstra_color_.store(true, std::memory_order_relaxed);
+            }
             return false;
         };
 
@@ -361,20 +408,21 @@ namespace hpx::components::server {
                 // reports a failed send through it (only TCP does, so far),
                 // and one that never gets a reply from a lost peer may not
                 // run it in any useful time, so the wait is bounded. A send
-                // that doesn't complete in time counts as failed. Its token
-                // may still be delivered later, the receiving localities and
-                // the initiator drop such a duplicate (see
-                // dijkstra_termination()).
-                std::chrono::milliseconds const timeout =
-                    dijkstra_send_timeout();
+                // that doesn't complete in time counts as failed, and makes
+                // the probe unsuccessful (see send_failed above): the
+                // destination may only be slow, and the next probe asks it
+                // again. Its token may still be delivered later, the
+                // receiving localities and the initiator drop such a
+                // duplicate (see dijkstra_termination()).
                 if (outcome.wait_for(timeout) != hpx::future_status::ready)
                 {
                     LRT_(warning).format(
                         "runtime_support::send_dijkstra_termination_token: "
                         "sending the token of probe {} to locality {} did not "
-                        "complete within {} ms, trying the next locality",
+                        "complete within {} ms, trying the next locality "
+                        "(the probe is unsuccessful)",
                         probe, target_locality_id, timeout.count());
-                    return send_failed();
+                    return send_failed(true);
                 }
 
                 if (std::error_code const ec = outcome.get(); ec)
@@ -384,7 +432,7 @@ namespace hpx::components::server {
                         "sending the token of probe {} to locality {} "
                         "failed: {}",
                         probe, target_locality_id, ec.message());
-                    return send_failed();
+                    return send_failed(false);
                 }
                 return true;
             },
@@ -402,7 +450,7 @@ namespace hpx::components::server {
                     err != hpx::error::locality_was_disconnected &&
                     err != hpx::error::bad_parameter)
                 {
-                    send_failed();
+                    send_failed(false);
                     std::rethrow_exception(e);
                 }
 
@@ -410,7 +458,7 @@ namespace hpx::components::server {
                     "runtime_support::send_dijkstra_termination_token: "
                     "could not send the token of probe {} to locality {}: {}",
                     probe, target_locality_id, hpx::get_error_what(e));
-                return send_failed();
+                return send_failed(false);
             });
 #else
         HPX_ASSERT(false);
@@ -435,19 +483,20 @@ namespace hpx::components::server {
 
         if (initiating_locality_id == locality_id)
         {
-            // We received the token after a full circle. We need the lock
-            // here to ensure the mutual exclusion of hpx::latch::count_down
-            // and hpx::latch::~latch, and it guards the number of the awaited
-            // probe as well.
+            // We received the token after a full circle. The lock guards the
+            // number of the awaited probe together with the promise the
+            // initiator waits on (dijkstra_token_arrived_), which it replaces
+            // for every probe.
             std::unique_lock<dijkstra_mtx_type> const l(dijkstra_mtx_);
             [[maybe_unused]] hpx::util::ignore_while_checking<
                 std::unique_lock<dijkstra_mtx_type>> il(&l);
 
             // Only the first token of the awaited probe counts. A duplicate
             // (a send that timed out was delivered after all, and was sent
-            // again) or a token of an earlier probe would count down the
-            // latch of the current probe a second time, or report the color
-            // of a probe that is over.
+            // again), a token of an earlier probe, or a token the initiator
+            // gave up waiting for would fulfill the promise of the current
+            // probe a second time, or report the color of a probe that is
+            // over.
             if (probe != dijkstra_awaited_probe_)
             {
                 LRT_(info).format(
@@ -458,11 +507,15 @@ namespace hpx::components::server {
             }
             dijkstra_awaited_probe_ = 0;
 
+            // The color is stored before the promise is fulfilled, and the
+            // initiator reads it only after its wait for the promise
+            // returned, which orders the two. Relaxed is enough.
             if (dijkstra_token)
             {
-                dijkstra_color_ = true;    // unsuccessful termination
+                // unsuccessful termination
+                dijkstra_color_.store(true, std::memory_order_relaxed);
             }
-            dijkstra_cond_->count_down(1);
+            dijkstra_token_arrived_.set_value();
             return;
         }
 
@@ -614,9 +667,16 @@ namespace hpx::components::server {
                 // tell its token from duplicates and from the tokens of
                 // earlier probes (see dijkstra_termination()).
                 std::uint64_t const probe = ++dijkstra_last_initiated_probe_;
+
+                // Fulfilled by the token of this probe once it comes back
+                // (see dijkstra_termination()). A fresh promise for every
+                // probe: the one of the previous probe may have been given
+                // up on, see below.
+                hpx::future<void> token_arrived;
                 {
                     std::unique_lock<dijkstra_mtx_type> const l(dijkstra_mtx_);
-                    dijkstra_cond_ = std::make_unique<hpx::latch>(2);
+                    dijkstra_token_arrived_ = hpx::promise<void>();
+                    token_arrived = dijkstra_token_arrived_.get_future();
                     dijkstra_awaited_probe_ = probe;
                 }
 
@@ -659,35 +719,64 @@ namespace hpx::components::server {
                         ++undeliverable_probes;
                     }
 
+                    // Wait for the token to come back to us, for a limited
+                    // time only. A locality that received the token may fail
+                    // before it hands it on, and nothing else would end the
+                    // wait then. The other localities forward the token
+                    // promptly, so a probe that could succeed comes back
+                    // within the limit (see detail::dijkstra_return_timeout()).
+                    bool token_returned = false;
                     if (token_sent)
                     {
+                        std::chrono::milliseconds const return_timeout =
+                            detail::dijkstra_return_timeout(ring.size(),
+                                dijkstra_send_timeout(),
+                                dijkstra_passivity_check);
+
                         LRT_(info).format(
                             "runtime_support::dijkstra_termination_detection: "
-                            "wait for token to come back to us.");
+                            "wait for token to come back to us (at most {} "
+                            "ms).",
+                            return_timeout.count());
 
-                        // wait for token to come back to us
-                        dijkstra_cond_->arrive_and_wait(1);
+                        token_returned =
+                            token_arrived.wait_for(return_timeout) ==
+                            hpx::future_status::ready;
                     }
-                    else
-                    {
-                        // No response is expected to count down the latch;
-                        // force it to zero and mark this probe unsuccessful so
-                        // another round runs.
-                        dijkstra_color_ = true;
 
+                    if (!token_returned)
+                    {
                         std::unique_lock<dijkstra_mtx_type> const l(
                             dijkstra_mtx_);
                         [[maybe_unused]] hpx::util::ignore_while_checking<
                             std::unique_lock<dijkstra_mtx_type>> il(&l);
 
-                        // A send that was reported as failed may have been
-                        // delivered after all, and its token may have come
-                        // back already and counted down the latch once. Stop
-                        // awaiting the probe, so that a token arriving later
-                        // is dropped, and count down only what is left.
-                        bool const token_arrived = dijkstra_awaited_probe_ == 0;
-                        dijkstra_awaited_probe_ = 0;
-                        dijkstra_cond_->count_down(token_arrived ? 1 : 2);
+                        // The token may have arrived after all, after the
+                        // wait timed out, or through a send that was
+                        // reported as failed but was delivered nonetheless.
+                        // It has then reported its color already, and the
+                        // probe counts as returned.
+                        if (dijkstra_awaited_probe_ != 0)
+                        {
+                            // Stop awaiting the probe, so that its token is
+                            // dropped if it arrives later, and mark the probe
+                            // unsuccessful, so that another one runs. This
+                            // thread reads the color below, and it carries
+                            // no other data, so relaxed is enough.
+                            dijkstra_awaited_probe_ = 0;
+                            dijkstra_color_.store(
+                                true, std::memory_order_relaxed);
+
+                            if (token_sent)
+                            {
+                                LRT_(warning).format(
+                                    "runtime_support::dijkstra_termination_"
+                                    "detection: the token of probe {} did "
+                                    "not come back in time, initiating the "
+                                    "next probe.",
+                                    probe);
+                            }
+                        }
                     }
                 }
 
@@ -726,13 +815,6 @@ namespace hpx::components::server {
                 }
 
             } while (reprobe);
-
-            // We need the lock here to ensure the mutual exclusion of
-            // hpx::latch::count_down and hpx::latch::~latch
-            std::unique_lock<dijkstra_mtx_type> const l(dijkstra_mtx_);
-            [[maybe_unused]] hpx::util::ignore_while_checking<
-                std::unique_lock<dijkstra_mtx_type>> il(&l);
-            dijkstra_cond_.reset();
         }
 
         return count;

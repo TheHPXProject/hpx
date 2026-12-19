@@ -7,7 +7,8 @@
 // Unit tests for the ring-walk fallback logic used while forwarding the
 // Dijkstra termination detection token (see
 // hpx::components::server::detail::dijkstra_make_ring and
-// hpx::components::server::detail::dijkstra_forward_token). These tests
+// hpx::components::server::detail::dijkstra_forward_token), and for the
+// time limits and color rules around it. These tests
 // exercise the pure decision logic through a mocked send callback, without
 // requiring AGAS, parcels, or a running distributed runtime.
 
@@ -15,14 +16,21 @@
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <vector>
 
+using hpx::components::server::detail::dijkstra_color_after_failed_send;
 using hpx::components::server::detail::dijkstra_forward_token;
 using hpx::components::server::detail::dijkstra_make_ring;
+using hpx::components::server::detail::dijkstra_max_send_timeout_ms;
+using hpx::components::server::detail::dijkstra_min_send_timeout_ms;
+using hpx::components::server::detail::dijkstra_return_timeout;
 using hpx::components::server::detail::dijkstra_should_reprobe;
+using hpx::components::server::detail::dijkstra_valid_send_timeout;
 
 namespace {
 
@@ -303,6 +311,127 @@ void test_bound_reached_only_when_nothing_is_reachable()
         HPX_TEST(send.succeeded_calls_ == expected);
     }
 }
+// 10. hpx.termination_detection.send_timeout is parsed as a signed number and
+//     checked against these limits. A negative value (which an unsigned parse
+//     used to turn into a huge one, and that into a negative duration), zero
+//     (also what a value that doesn't parse yields) and values beyond the
+//     limit are rejected; the default is accepted.
+void test_send_timeout_limits()
+{
+    HPX_TEST(!dijkstra_valid_send_timeout(-1));
+    HPX_TEST(!dijkstra_valid_send_timeout(0));
+    HPX_TEST(!dijkstra_valid_send_timeout(
+        (std::numeric_limits<std::int64_t>::min)()));
+    HPX_TEST(!dijkstra_valid_send_timeout(
+        (std::numeric_limits<std::int64_t>::max)()));
+    HPX_TEST(!dijkstra_valid_send_timeout(dijkstra_max_send_timeout_ms + 1));
+
+    HPX_TEST(dijkstra_valid_send_timeout(dijkstra_min_send_timeout_ms));
+    HPX_TEST(dijkstra_valid_send_timeout(10000));    // the default
+    HPX_TEST(dijkstra_valid_send_timeout(dijkstra_max_send_timeout_ms));
+
+    // The largest accepted value is a valid duration in nanoseconds.
+    HPX_TEST(std::chrono::milliseconds(dijkstra_max_send_timeout_ms) <
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            (std::chrono::nanoseconds::max) ()));
+}
+
+// 11. A failed send restores the color the locality had before it whitened
+//     itself for the send. A send that timed out also makes it black: the
+//     destination may be alive and busy, and the probe must not succeed
+//     without it. A destination that is gone can't do any work anymore, and
+//     skipping it keeps the color.
+void test_color_after_failed_send()
+{
+    HPX_TEST(!dijkstra_color_after_failed_send(false, false));
+    HPX_TEST(dijkstra_color_after_failed_send(true, false));
+    HPX_TEST(dijkstra_color_after_failed_send(false, true));
+    HPX_TEST(dijkstra_color_after_failed_send(true, true));
+}
+
+// 12. A probe that skips a locality because the send to it timed out comes
+//     back black, so the initiator probes again, while a probe that skips a
+//     locality that is gone may still succeed. This replays the ring walk of
+//     every locality with the color rule above. Locality 3 is the one the
+//     sends fail for.
+void test_timed_out_send_makes_the_probe_unsuccessful()
+{
+    constexpr std::uint32_t initiating_locality_id = 0;
+
+    auto const run_probe = [&](bool const timed_out) {
+        bool token_black = false;    // the initiator sends a white token
+        std::uint32_t at = initiating_locality_id;
+        do
+        {
+            // Every locality is passive and white, a failed send changes
+            // the color of the locality the token is at, and with that the
+            // token it hands on next.
+            bool black = false;
+            auto const target = dijkstra_forward_token(full_ring, at,
+                initiating_locality_id, [&](std::uint32_t const to) {
+                    if (to == 3)
+                    {
+                        black =
+                            dijkstra_color_after_failed_send(black, timed_out);
+                        return false;
+                    }
+                    token_black = token_black || black;
+                    black = false;    // rule 5: whiten when handing over
+                    return true;
+                });
+            HPX_TEST(target.has_value());
+            if (!target)
+            {
+                break;
+            }
+            at = *target;
+        } while (at != initiating_locality_id);
+        return token_black;
+    };
+
+    HPX_TEST(run_probe(true));      // timed out: unsuccessful probe
+    HPX_TEST(!run_probe(false));    // gone: the probe may succeed
+
+    // The initiator alone: nothing to skip, the probe succeeds.
+    std::vector<std::uint32_t> const alone{initiating_locality_id};
+    mock_send send({initiating_locality_id});
+    HPX_TEST(!dijkstra_forward_token(
+        alone, initiating_locality_id, initiating_locality_id, send));
+    HPX_TEST(send.calls_.empty());
+}
+
+// 13. The initiator waits for its token for one forwarding step per locality
+//     in the ring, and the wait saturates instead of overflowing.
+void test_return_timeout()
+{
+    using std::chrono::milliseconds;
+    constexpr milliseconds passivity(10);
+
+    HPX_TEST(dijkstra_return_timeout(5, milliseconds(10000), passivity) ==
+        milliseconds(5 * 10010));
+    HPX_TEST(dijkstra_return_timeout(2, milliseconds(1), passivity) ==
+        milliseconds(2 * 11));
+
+    // A ring holds the initiator at least.
+    HPX_TEST(dijkstra_return_timeout(0, milliseconds(100), passivity) ==
+        milliseconds(110));
+
+    // Huge rings and the largest send timeout saturate at one year.
+    milliseconds const max_timeout = std::chrono::hours(24 * 365);
+    HPX_TEST(dijkstra_return_timeout((std::numeric_limits<std::size_t>::max)(),
+                 milliseconds(dijkstra_max_send_timeout_ms),
+                 passivity) == max_timeout);
+    HPX_TEST(dijkstra_return_timeout(1000,
+                 milliseconds(dijkstra_max_send_timeout_ms),
+                 passivity) == max_timeout);
+    HPX_TEST(
+        dijkstra_return_timeout(10, milliseconds(dijkstra_max_send_timeout_ms),
+            passivity) < max_timeout);
+
+    // A step that is not positive (an invalid input) doesn't divide by zero.
+    HPX_TEST(dijkstra_return_timeout(3, milliseconds(0), milliseconds(0)) ==
+        max_timeout);
+}
 
 int main()
 {
@@ -315,6 +444,10 @@ int main()
     test_not_part_of_ring();
     test_undeliverable_probes_are_bounded();
     test_bound_reached_only_when_nothing_is_reachable();
+    test_send_timeout_limits();
+    test_color_after_failed_send();
+    test_timed_out_send_makes_the_probe_unsuccessful();
+    test_return_timeout();
 
     return hpx::util::report_errors();
 }

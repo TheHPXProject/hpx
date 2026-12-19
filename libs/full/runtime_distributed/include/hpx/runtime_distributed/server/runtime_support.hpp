@@ -16,6 +16,7 @@
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/logging.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
@@ -417,7 +418,12 @@ namespace hpx::components::server {
 #if defined(HPX_HAVE_NETWORKING)
         using dijkstra_mtx_type = hpx::spinlock;
         dijkstra_mtx_type dijkstra_mtx_;
-        std::unique_ptr<hpx::latch> dijkstra_cond_;
+
+        // On the initiator: fulfilled by the token of the awaited probe (see
+        // dijkstra_awaited_probe_) once it comes back. Replaced for every
+        // probe, guarded by dijkstra_mtx_.
+        hpx::promise<void> dijkstra_token_arrived_;
+
         std::atomic<bool> dijkstra_color_;    // false: white, true: black
 
         // The number of the last probe this locality initiated. Probe numbers
@@ -428,8 +434,9 @@ namespace hpx::components::server {
         // On the initiator: the number of the probe whose token is awaited,
         // 0 if none is. The first token of that probe to arrive resets it to
         // 0, any later one (a duplicate) and any token of an earlier probe is
-        // dropped. Guarded by dijkstra_mtx_, together with the latch the
-        // token counts down (dijkstra_cond_).
+        // dropped. The initiator resets it to 0 as well when it gives up
+        // waiting for the token. Guarded by dijkstra_mtx_, together with the
+        // promise the token fulfills (dijkstra_token_arrived_).
         std::uint64_t dijkstra_awaited_probe_ = 0;
 
         // On the other localities: the highest probe number whose token this

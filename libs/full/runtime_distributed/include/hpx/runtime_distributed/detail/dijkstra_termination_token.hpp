@@ -9,6 +9,7 @@
 #include <hpx/config.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -41,6 +42,106 @@ namespace hpx::components::server::detail {
     {
         return initiator_black &&
             undeliverable_probes < max_undeliverable_probes;
+    }
+
+    /// \brief The smallest and the largest accepted value of
+    ///        hpx.termination_detection.send_timeout, in milliseconds.
+    ///
+    /// A timeout below one millisecond would give up every send that doesn't
+    /// complete at once. The upper limit (one day) is far beyond any sensible
+    /// time limit for handing over a token, and keeps the derived durations
+    /// (see dijkstra_return_timeout()) and the deadlines computed from them
+    /// well within the range of the clocks' nanosecond counts.
+    HPX_CXX_EXPORT inline constexpr std::int64_t dijkstra_min_send_timeout_ms =
+        1;
+    HPX_CXX_EXPORT inline constexpr std::int64_t dijkstra_max_send_timeout_ms =
+        86'400'000;
+
+    /// \brief Whether \p timeout_ms is an accepted value of
+    ///        hpx.termination_detection.send_timeout.
+    HPX_CXX_EXPORT constexpr bool dijkstra_valid_send_timeout(
+        std::int64_t const timeout_ms) noexcept
+    {
+        return timeout_ms >= dijkstra_min_send_timeout_ms &&
+            timeout_ms <= dijkstra_max_send_timeout_ms;
+    }
+
+    /// \brief The color a locality takes on after it failed to hand the token
+    ///        to another locality.
+    ///
+    /// The locality whitened itself before the send (rule 5), so a retry, to
+    /// the next locality in the ring, has to carry its old color again
+    /// (\p was_black).
+    ///
+    /// A send that failed because the destination is gone (it was disconnected
+    /// or has left AGAS) skips a locality that can't do any work anymore, the
+    /// probe keeps its color. A send that did not complete in time
+    /// (\p timed_out) proves nothing about the destination: it may as well
+    /// be alive and busy, e.g. if its parcelport makes progress only while
+    /// its worker threads are idle. Skipping it could let a white probe pass
+    /// a locality that is still active, and end termination detection too
+    /// early. Such a skip makes the locality, and with that the token it
+    /// hands on, black: the probe is unsuccessful, and the next probe (with
+    /// a ring built anew) asks the locality again.
+    ///
+    /// \param was_black  Whether the locality was black before the send.
+    /// \param timed_out  Whether the send did not complete in time.
+    ///
+    /// \return true if the locality is black after the failed send.
+    HPX_CXX_EXPORT constexpr bool dijkstra_color_after_failed_send(
+        bool const was_black, bool const timed_out) noexcept
+    {
+        return was_black || timed_out;
+    }
+
+    /// \brief How long the initiator waits for the token of a probe to come
+    ///        back to it.
+    ///
+    /// A locality forwards the token promptly: it waits at most
+    /// \p passivity_check for its own threads to finish (and passes a black
+    /// token on if they don't), then hands the token to the next locality,
+    /// which takes at most \p send_timeout for a send that succeeds. A send
+    /// that takes longer makes the probe unsuccessful anyway (see
+    /// dijkstra_color_after_failed_send()). So a probe that could end
+    /// termination detection completes within one such step per locality in
+    /// the ring, and a token that doesn't come back within that time either
+    /// is lost (a locality failed after it received it) or belongs to an
+    /// unsuccessful probe. In both cases the initiator gives up waiting and
+    /// starts another probe, which is what an unsuccessful probe leads to
+    /// anyway.
+    ///
+    /// \param ring_size        The number of localities in the ring of the
+    ///                         probe, the initiator included.
+    /// \param send_timeout     The time limit for a send, see
+    ///                         hpx.termination_detection.send_timeout; at
+    ///                         least one millisecond.
+    /// \param passivity_check  How long a locality waits for its threads to
+    ///                         finish before it hands the token on.
+    ///
+    /// \return The time limit, at most one year (it saturates there instead
+    ///         of overflowing for huge rings).
+    HPX_CXX_EXPORT constexpr std::chrono::milliseconds dijkstra_return_timeout(
+        std::size_t const ring_size,
+        std::chrono::milliseconds const send_timeout,
+        std::chrono::milliseconds const passivity_check) noexcept
+    {
+        constexpr std::chrono::milliseconds max_timeout =
+            std::chrono::hours(24 * 365);
+
+        // the time one locality may take to pass the token on
+        std::chrono::milliseconds const step = send_timeout + passivity_check;
+        if (step.count() <= 0)
+        {
+            return max_timeout;    // not a valid input, don't divide by it
+        }
+
+        // A ring holds the initiator at least.
+        std::size_t const steps = (std::max) (ring_size, std::size_t(1));
+        if (steps > static_cast<std::size_t>(max_timeout / step))
+        {
+            return max_timeout;
+        }
+        return step * static_cast<std::chrono::milliseconds::rep>(steps);
     }
 
     /// \brief Builds the ring the termination detection token travels.

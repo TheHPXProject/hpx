@@ -1962,7 +1962,12 @@ The ``hpx.termination_detection`` configuration section
        complete in time counts as failed, and the token is handed to the next
        locality instead. Not all parcelports report a failed send, so without
        a limit the termination detection could wait for a locality that is
-       gone. Defaults to ``10000`` ms. This property can be configured at
+       gone. As the locality may only be slow, such a probe is unsuccessful,
+       and termination detection asks the locality again in its next probe.
+       The time the locality that started termination detection waits for its
+       token to come back is derived from this limit as well. Valid values are
+       ``1`` to ``86400000``, other values are rejected. Defaults to
+       ``10000`` ms. This property can be configured at
        startup (e.g., ``--hpx:ini=hpx.termination_detection.send_timeout=val``)
        or set through the ``HPX_TERMINATION_DETECTION_SEND_TIMEOUT``
        environment variable.
