@@ -11,6 +11,9 @@
 // same time. A child process that isn't a locality has none.
 //
 // A launch under a name that is held already fails before it starts a process.
+// A launch that fails releases its name: one whose program can't be run, and
+// one whose initializer throws once the process was started (the process is
+// ended then, it doesn't connect).
 
 #include <hpx/config.hpp>
 
@@ -28,12 +31,40 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace process = hpx::components::process;
 
 namespace {
+
+    // an initializer that fails the launch once the process was started
+    struct fail_once_started
+#if defined(HPX_WINDOWS)
+      : hpx::process::windows::initializers::initializer_base
+#else
+      : hpx::process::posix::initializers::initializer_base
+#endif
+    {
+#if defined(HPX_WINDOWS)
+        template <typename WindowsExecutor>
+        void on_CreateProcess_success(WindowsExecutor&) const
+#else
+        template <typename PosixExecutor>
+        void on_fork_success(PosixExecutor&) const
+#endif
+        {
+            throw std::runtime_error("fail_once_started");
+        }
+
+        // (sent to where the process is started)
+        template <typename Archive>
+        void serialize(Archive&, unsigned)
+        {
+        }
+    };
 
     // the worker that is launched (worker_launched_locality)
     std::string exe;
@@ -162,6 +193,61 @@ namespace {
         hpx::agas::unregister_name(hpx::launch::sync, name);
     }
 
+    // A program that can't be run: the launch fails, and releases the name
+    // (another launch under it fails the same way, not because the name is
+    // taken).
+    void test_failed_start_releases_name()
+    {
+        std::string const missing = "/nonexistent/hpx_missing_worker";
+        std::string const name = "hpx_missing_worker/8";
+
+        for (int i = 0; i != 2; ++i)
+        {
+            bool caught = false;
+            try
+            {
+                process::launch_connecting_locality(missing, {}, {}, 8);
+            }
+            catch (hpx::exception const& e)
+            {
+                caught = e.get_error() == hpx::error::kernel_error;
+            }
+            HPX_TEST(caught);
+
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            HPX_TEST(!hpx::agas::resolve_name(hpx::launch::sync, name, ec));
+        }
+    }
+
+    // An initializer throws once the process was started, before the one that
+    // waits for the locality to connect: the process is ended, so it doesn't
+    // connect, and the name is released.
+    void test_failed_initializer_releases_name()
+    {
+        std::size_t const before = hpx::find_all_localities().size();
+
+        bool caught = false;
+        try
+        {
+            process::launch_connecting_locality(
+                exe, {}, {}, 9, fail_once_started());
+        }
+        catch (std::exception const&)
+        {
+            caught = true;
+        }
+        HPX_TEST(caught);
+
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        HPX_TEST(
+            !hpx::agas::resolve_name(hpx::launch::sync, startup_name(9), ec));
+
+        // A worker that still ran would have connected by now (see
+        // test_name_taken).
+        hpx::this_thread::sleep_for(std::chrono::seconds(3));
+        HPX_TEST_EQ(hpx::find_all_localities().size(), before);
+    }
+
     // a child process that isn't a locality has no locality's id
     void test_not_a_locality()
     {
@@ -200,6 +286,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_launch();
     test_parallel_launches();
     test_name_taken();
+    test_failed_start_releases_name();
+    test_failed_initializer_releases_name();
     test_not_a_locality();
 
     return hpx::finalize();

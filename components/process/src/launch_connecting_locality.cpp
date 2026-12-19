@@ -309,19 +309,47 @@ namespace hpx::components::process {
 
     detail::startup_name::startup_name(std::string name)
       : name_(HPX_MOVE(name))
+      , released_(std::make_shared<std::atomic<bool>>(false))
     {
         // The new locality sends its id to this promise, which it finds under
-        // the name. The registration keeps it alive until the name is
-        // unregistered (the LCO the locality sends to lives as long as the
-        // registered id refers to it).
-        hpx::distributed::promise<hpx::id_type> startup;
-        hpx::future<hpx::id_type> id = startup.get_future();
+        // the name. The promise keeps itself alive until it has a value (the
+        // id it is registered with doesn't), which is why it is completed
+        // with an error if nobody will send the id (see the destructor).
+        hpx::future<hpx::id_type> id = startup_.get_future();
 
-        if (!hpx::agas::register_name(
-                hpx::launch::sync, name_, startup.get_id()))
+        // completes the promise if the name can't be registered (nothing
+        // has been sent to it then)
+        auto const abandon = [this]() noexcept {
+            try
+            {
+                startup_.set_exception(
+                    HPX_GET_EXCEPTION(hpx::error::bad_parameter,
+                        "hpx::components::process::wait_on_latch",
+                        "the startup name couldn't be registered"));
+            }
+            catch (...)    // NOLINT(bugprone-empty-catch)
+            {
+                // (it can't have a value yet, nothing else can fail)
+            }
+        };
+
+        bool registered = false;
+        try
+        {
+            registered = hpx::agas::register_name(
+                hpx::launch::sync, name_, startup_.get_id());
+        }
+        catch (...)
+        {
+            abandon();
+            throw;
+        }
+
+        if (!registered)
         {
             // another launch waits for a locality under this name: the new
             // locality could connect to either one
+            abandon();
             HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                 "hpx::components::process::wait_on_latch",
                 "the name {} is used already, a new locality can't be waited "
@@ -329,10 +357,13 @@ namespace hpx::components::process {
                 name_);
         }
 
+        reported_ = id.share();
+
         // The name is unregistered once the id has arrived, so that the names
         // of the started localities don't pile up. That is done before
         // locality() gets the id, so a name can be used again as soon as the
-        // launch is over.
+        // launch is over. It is done only if the destructor hasn't released
+        // the name before (see released_).
         //
         // A failure to unregister doesn't fail the launch: the locality runs
         // and is connected, and the caller needs the child to control it. The
@@ -340,16 +371,23 @@ namespace hpx::components::process {
         // name, which the launch functions don't do unless they are given
         // the same spawn_id again (that launch then fails with
         // bad_parameter, without starting a process).
-        locality_ = id.then(hpx::launch::async,
-            [name = name_](hpx::future<hpx::id_type>&& f) -> hpx::id_type {
-                hpx::error_code ec(hpx::throwmode::lightweight);
-                hpx::agas::unregister_name(hpx::launch::sync, name, ec);
-                if (ec)
+        locality_ = reported_.then(hpx::launch::async,
+            [name = name_, released = released_](
+                hpx::shared_future<hpx::id_type> const& f) -> hpx::id_type {
+                // (relaxed: the flag only decides who unregisters, and
+                // publishes nothing; read-modify-write operations on it are
+                // ordered anyway, so exactly one of them sees false)
+                if (!released->exchange(true, std::memory_order_relaxed))
                 {
-                    LRT_(warning).format(
-                        "launch_connecting_locality: couldn't unregister the "
-                        "startup name {} of a new locality: {}",
-                        name, ec.get_message());
+                    hpx::error_code ec(hpx::throwmode::lightweight);
+                    hpx::agas::unregister_name(hpx::launch::sync, name, ec);
+                    if (ec)
+                    {
+                        LRT_(warning).format(
+                            "launch_connecting_locality: couldn't unregister "
+                            "the startup name {} of a new locality: {}",
+                            name, ec.get_message());
+                    }
                 }
                 return f.get();
             });
@@ -357,15 +395,37 @@ namespace hpx::components::process {
 
     detail::startup_name::~startup_name()
     {
-        // Nobody sends an id to the promise if it hasn't arrived by now and no
-        // process that may still connect was started (see keep()): release
-        // the name, as the continuation does once the id has arrived. (If the
-        // id arrives just now, both unregister it: the second one fails,
-        // which is ignored.)
-        if (!keep_ && !locality_.is_ready())
+        // A process that may still connect was started (see keep()): the name
+        // and the promise are kept until its id arrives, which the
+        // continuation then releases.
+        if (keep_)
+            return;
+
+        // Otherwise nobody sends an id to the promise anymore, unless it has
+        // arrived already. The registration is released here, unless the
+        // continuation does so (it has received the id). Either one releases
+        // it, never both, so the name of a launch that has registered it since
+        // isn't unregistered. (relaxed, as in the continuation)
+        if (released_->exchange(true, std::memory_order_relaxed))
+            return;
+
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        hpx::agas::unregister_name(hpx::launch::sync, name_, ec);
+
+        // Only completing the promise frees it, and the continuation waiting
+        // for it. (If the id has arrived just now, the promise is complete
+        // already and this fails, which is ignored: the caller then gets it.)
+        try
         {
-            hpx::error_code ec(hpx::throwmode::lightweight);
-            hpx::agas::unregister_name(hpx::launch::sync, name_, ec);
+            startup_.set_exception(HPX_GET_EXCEPTION(hpx::error::broken_promise,
+                "hpx::components::process::wait_on_latch",
+                "the launch of the locality failed before it has connected, "
+                "nobody sends its id under the name " +
+                    name_));
+        }
+        catch (...)    // NOLINT(bugprone-empty-catch)
+        {
+            // (the id has arrived meanwhile)
         }
     }
 
@@ -377,9 +437,12 @@ namespace hpx::components::process {
         // until its id arrives (see startup_name::keep).
         startup_name.keep();
 
-        // the name is held by the caller until this returns
-        hpx::shared_future<hpx::id_type> const& startup =
-            startup_name.locality();
+        // The name is held by the caller until this returns. Whether the
+        // locality has connected is told by the arrival of its id, not by the
+        // name being unregistered: a locality may exit as soon as it has sent
+        // its id, before that.
+        hpx::shared_future<hpx::id_type> const& reported =
+            startup_name.reported();
 
         // the launcher runs on this locality
         std::shared_ptr<server::child> const launcher =
@@ -388,12 +451,12 @@ namespace hpx::components::process {
         // Wait for the id by looking at it: waiting for it would block here
         // also if the launcher has ended, and waiting for the launcher needs an
         // OS thread as long as the locality runs.
-        while (!startup.is_ready())
+        while (!reported.is_ready())
         {
             // (a locality that has connected may have exited already)
             if (std::optional<int> const exit_code =
                     launcher->try_get_exit_code();
-                exit_code && !startup.is_ready())
+                exit_code && !reported.is_ready())
             {
                 HPX_THROW_EXCEPTION(hpx::error::network_error,
                     "hpx::components::process::launch_connecting_locality",
@@ -405,8 +468,9 @@ namespace hpx::components::process {
         }
 
         // The launcher doesn't know the locality it started, as it waited for
-        // nothing: it gets its id here, before its client is handed out.
-        launcher->set_locality(startup.get());
+        // nothing: it gets its id here, before its client is handed out (once
+        // the name has been unregistered, see startup_name).
+        launcher->set_locality(startup_name.locality().get());
         return launched;
     }
 

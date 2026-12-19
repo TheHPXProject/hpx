@@ -50,8 +50,8 @@ namespace hpx::components::process {
     /// from the executable name and, optionally, \p spawn_id (see
     /// \a wait_on_latch). The name is registered before the process is
     /// started and unregistered once the id has arrived (or once the launch
-    /// has failed). The id is available as \a child::locality() of the
-    /// returned object.
+    /// has failed). \a child::locality() of the returned object is a future
+    /// of the id, ready once this has returned.
     ///
     /// \param to_launch  Path to the executable to launch as the connecting
     ///                    locality.
@@ -75,7 +75,8 @@ namespace hpx::components::process {
     ///
     /// \returns A \c child object representing the launched connecting-locality
     ///          process, once it has signaled startup completion. Its
-    ///          \a child::locality() is the id of the new locality.
+    ///          \a child::locality() is a ready future of the id of the new
+    ///          locality (\c locality(hpx::launch::sync) is the id).
     ///
     /// \throws hpx::exception (or a derived type) if the child process could
     ///         not be started (\c process::throw_on_error() is used), and
@@ -154,7 +155,8 @@ namespace hpx::components::process {
     ///
     /// \returns A \c child object representing the launched connecting-locality
     ///          process, once it has signaled startup completion. Its
-    ///          \a child::locality() is the id of the new locality.
+    ///          \a child::locality() is a ready future of the id of the new
+    ///          locality (\c locality(hpx::launch::sync) is the id).
     template <typename Initializer, typename... Initializers>
     child launch_connecting_locality(std::string const& to_launch,
         std::vector<std::string> const& outer_args,
@@ -211,7 +213,8 @@ namespace hpx::components::process {
     ///          locality has signaled startup completion. The launcher runs as
     ///          long as the locality, and its exit code is the one of the
     ///          locality. It isn't ended when the \c child object goes away.
-    ///          Its \a child::locality() is the id of the new locality.
+    ///          Its \a child::locality() is a ready future of the id of the
+    ///          new locality (\c locality(hpx::launch::sync) is the id).
     ///
     /// \throws hpx::exception (or a derived type) if the launcher could not be
     ///         started, if it ended before the new locality has connected, or

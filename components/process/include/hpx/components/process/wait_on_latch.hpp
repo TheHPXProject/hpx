@@ -9,6 +9,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/process_local.hpp>
@@ -16,6 +17,7 @@
 
 #include <hpx/components/process/export_definitions.hpp>
 
+#include <atomic>
 #include <memory>
 #include <string>
 
@@ -39,8 +41,16 @@ namespace hpx::components::process {
         // The name is unregistered once the id has arrived, before locality()
         // gets it, so that a name can be used again as soon as its launch is
         // over. If the object is destroyed before, and no process that may
-        // still connect was started (see keep()), it unregisters the name:
-        // nobody will send an id under it.
+        // still connect was started (see keep()), it unregisters the name and
+        // completes the promise with an error: nobody will send an id to it,
+        // and only completing it frees it (the id it was registered with
+        // doesn't keep it alive, the promise does so itself until it has a
+        // value).
+        //
+        // The registration is released exactly once, by whichever of the two
+        // comes first (see released_): a name is unregistered only by the
+        // launch that registered it, so a launch that has got the name since
+        // keeps it.
         class HPX_PROCESS_EXPORT startup_name
         {
         public:
@@ -70,7 +80,17 @@ namespace hpx::components::process {
                 return name_;
             }
 
-            // becomes ready with the id of the new locality
+            // Becomes ready with the id of the new locality as soon as it has
+            // sent it, before the name is unregistered: whether the locality
+            // has reported its startup (a locality may exit right after
+            // that, before the name is unregistered).
+            hpx::shared_future<hpx::id_type> const& reported() const noexcept
+            {
+                return reported_;
+            }
+
+            // becomes ready with the id of the new locality once the name has
+            // been unregistered
             hpx::shared_future<hpx::id_type> const& locality() const noexcept
             {
                 return locality_;
@@ -78,7 +98,22 @@ namespace hpx::components::process {
 
         private:
             std::string name_;
+
+            // the promise the new locality sends its id to, registered under
+            // the name
+            hpx::distributed::promise<hpx::id_type> startup_;
+
+            // Set by whoever releases the registration (unregisters the
+            // name): the continuation that has received the id, or the
+            // destructor. Shared with the continuation, which may run after
+            // this object is gone.
+            std::shared_ptr<std::atomic<bool>> released_;
+
+            // the future of the promise, and the continuation that
+            // unregisters the name once the id has arrived
+            hpx::shared_future<hpx::id_type> reported_;
             hpx::shared_future<hpx::id_type> locality_;
+
             bool keep_ = false;
         };
     }    // namespace detail
@@ -92,9 +127,10 @@ namespace hpx::components::process {
     /// environment variable `HPX_ON_STARTUP_WAIT_ON_LATCH` (the configuration
     /// entry `hpx.on_startup.wait_on_latch`). At the end of its startup the
     /// new locality sends its id (\a hpx::find_here()) to a promise that is
-    /// registered with AGAS under that name, which is unregistered then. The
-    /// id is available as \a hpx::components::process::child::locality() of
-    /// the child process. (The names come from the latch that was used before
+    /// registered with AGAS under that name, which is unregistered then.
+    /// \a hpx::components::process::child::locality() of the child process
+    /// is a future of the id, ready once the child was returned. (The names
+    /// come from the latch that was used before
     /// the id was sent.)
     ///
     /// It needs the distributed runtime, so it is part of this component,
@@ -136,6 +172,13 @@ namespace hpx::components::process {
             // to the launch that has it). The name is released again when the
             // last copy of this initializer goes away, if the process didn't
             // start or the id didn't arrive.
+            //
+            // A name held from an earlier launch with this initializer that
+            // failed before its process was started is released first, so
+            // that the launch can be tried again. (It is released only if no
+            // copy of this initializer holds it as well: an initializer is
+            // meant for one launch at a time.)
+            startup_.reset();
             startup_ = std::make_shared<detail::startup_name>(connect_to_);
         }
 
@@ -151,7 +194,9 @@ namespace hpx::components::process {
         {
             // The process runs: it may still connect if waiting for it fails,
             // so the name is kept until its id arrives (see
-            // startup_name::keep).
+            // startup_name::keep). (If an initializer before this one throws
+            // from its on_fork_success, this isn't called: the executor ends
+            // the process then, which won't connect anymore.)
             startup_->keep();
 
             // Wait for the newly launched HPX locality to connect back here
