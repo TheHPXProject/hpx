@@ -85,6 +85,23 @@ namespace hpx::supervision {
         /// this registry as an observer of the peer's lifecycle/activity
         /// events.
         ///
+        /// A peer that is joined already, or being joined, by another join(),
+        /// by discovery or by init_params::auto_join, is not joined again: the
+        /// future becomes ready with the joined_peer of that join. This is how
+        /// an application that starts a locality while it runs learns when
+        /// the locality is supervised, and gets the join epoch
+        /// hpx::supervision::register_observer() needs:
+        ///
+        /// \code
+        ///     hpx::supervision::joined_peer const joined =
+        ///         registry.join(new_locality).get();
+        ///     hpx::supervision::register_observer(
+        ///         new_locality, callback, joined.join_epoch);
+        /// \endcode
+        ///
+        /// Every join() holds a reference to the peer's entry; leave() releases
+        /// it, and the peer is left once the last reference is released.
+        ///
         /// \param peer_locality The peer locality to join.
         ///
         /// \return A future that becomes ready with the local supervision state

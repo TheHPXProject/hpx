@@ -456,6 +456,9 @@ namespace hpx::supervision::server {
 
             if (it->second.ready)
             {
+                // This call holds a reference to the entry from now on, which
+                // its caller releases with leave() (see peer_entry::joins).
+                ++it->second.joins;
                 return {it->second.peer_locality, it->second.join_epoch, true};
             }
 
@@ -659,6 +662,9 @@ namespace hpx::supervision::server {
             }
             reported_join_epoch = entry.join_epoch;
             entry.ready = true;
+
+            // the reference of this join() (see peer_entry::joins)
+            entry.joins = 1;
 
             // Only carry out the pending eviction if the peer did not move on
             // to a newer epoch since it was requested. If it did, drop it, so
@@ -1004,6 +1010,16 @@ namespace hpx::supervision::server {
                     it->second.evict_pending_epoch = join_epoch;
                     it->second.evict_preserve_terminal_state =
                         preserve_terminal_state;
+                    return;
+                }
+
+                // A leave() only releases its own reference while other joins
+                // of this entry still hold theirs (see peer_entry::joins). It
+                // returns at once, or removes the entry below, so it releases
+                // at most one reference, also after waiting.
+                if (generation == any_generation && it->second.joins > 1)
+                {
+                    --it->second.joins;
                     return;
                 }
 

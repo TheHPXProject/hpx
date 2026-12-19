@@ -193,6 +193,25 @@ new one, would send requests to a locality that may still be starting up. The
 announcements come from the new locality itself, once it is up, and only go
 to localities known to be up: their registries were just joined.
 
+The join happens in the background. To learn when it has happened, for
+instance to report a new locality as supervised only once it is, call
+:hpx:func:`registry::join() <hpx::supervision::registry::join>` for that locality. A locality that is joined
+already, or is being joined, is not joined again: the call returns the
+``joined_peer`` of that join, with the join epoch an observer needs:
+
+.. code-block:: c++
+
+    // the registry returned by init() on locality 0, and the id of the
+    // locality that was started
+    hpx::supervision::joined_peer const joined =
+        registry.join(new_locality).get();
+    hpx::supervision::register_observer(
+        new_locality, callback, joined.join_epoch);
+
+Each ``join()`` holds a reference to the locality's entry in the registry, and
+each ``leave()`` releases one. The locality is left once the last reference is
+released, so a ``leave()`` by one party never removes a join of another.
+
 ``auto_join`` is off by default: it makes a locality supervise, and so
 possibly fence, localities it did not supervise before, which existing
 applications may not expect. The announcements are always sent; a locality

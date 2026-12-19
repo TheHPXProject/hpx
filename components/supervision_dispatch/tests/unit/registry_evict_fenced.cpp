@@ -1,4 +1,5 @@
 //  Copyright (c) 2026 Rohan Pattanayak
+//  Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -800,6 +801,33 @@ void test_waiting_leave_keeps_rejoined_entry()
     wait_until_evicted(r);
 }
 
+// Two joins of the same peer each hold a reference to its entry: the first
+// leave() only releases its own, and the entry stays listed until the second
+// one leaves as well. This keeps an automatic join when discovery withdraws
+// its own join of the same peer.
+void test_leave_releases_one_of_two_joins()
+{
+    hpx::id_type const here = hpx::find_here();
+    hpx::supervision::registry const r(here);
+
+    joined const peer = join(r, here);
+
+    // the second join finds the entry ready and returns it
+    r.join(hpx::launch::sync, here);
+    std::uint64_t const join_epoch = join_epoch_of(r);
+
+    leave_async(r, here, join_epoch).get();
+    auto const peers = snapshot(r);
+    HPX_TEST_EQ(peers.size(), static_cast<std::size_t>(1));
+    if (!peers.empty())
+    {
+        HPX_TEST_EQ(peers.front().generation, peer.generation);
+    }
+
+    leave_async(r, here, join_epoch).get();
+    HPX_TEST(snapshot(r).empty());
+}
+
 int main()
 {
     test_newer_lifecycle_between_check_and_removal_wins();
@@ -813,6 +841,7 @@ int main()
     test_stale_generation_eviction_keeps_rejoined_entry();
     test_waiting_leave_removes_entry_after_epoch_moves_on();
     test_waiting_leave_keeps_rejoined_entry();
+    test_leave_releases_one_of_two_joins();
 
     return hpx::util::report_errors();
 }

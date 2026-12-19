@@ -103,6 +103,19 @@ namespace hpx::supervision::server {
         /// Joins a peer locality and creates or reuses its local supervision
         /// state.
         ///
+        /// A peer that is joined already, by an earlier join(), by the
+        /// discovery pass of hpx::supervision::init(), or by
+        /// init_params::auto_join, is not joined again: the call returns the
+        /// joined_peer of that join, with its join epoch. A join of the peer
+        /// still in progress is waited for. So a caller that starts a locality
+        /// while the application runs can call join() to learn when that
+        /// locality is supervised, and to get the join epoch it needs for
+        /// hpx::supervision::register_observer(), also if auto_join joins it
+        /// as well.
+        ///
+        /// Every join() holds a reference to the peer's entry, which the
+        /// caller releases with leave() (see leave()).
+        ///
         /// \param peer_locality The peer locality to observe.
         joined_peer join(hpx::id_type const& peer_locality);
 
@@ -137,6 +150,13 @@ namespace hpx::supervision::server {
         /// \endcond
 
         /// Removes a previously joined peer.
+        ///
+        /// Every join() that returned the peer's entry holds a reference to
+        /// it, and each leave() releases one: the entry is removed only when
+        /// the last of them leaves. Two parties that join the same peer
+        /// independently, e.g. discovery and init_params::auto_join, therefore
+        /// can't remove each other's join. A terminal notification and
+        /// evict_fenced() remove the entry regardless of its references.
         ///
         /// \param peer_locality The peer locality to leave.
         /// \param join_epoch Must match the join epoch currently recorded for
@@ -372,6 +392,14 @@ namespace hpx::supervision::server {
             /// dropped, and lets snapshot_peers() exclude a peer that is
             /// already tearing down.
             bool evict_pending = false;
+
+            /// The number of join() calls that returned this entry and haven't
+            /// left it yet, guarded by mtx_. Set to 1 when the join that
+            /// created the entry completes, incremented for every later join()
+            /// that finds it ready (see reserve_ownership()). leave() only
+            /// removes the entry once this would drop to zero (see
+            /// evict_peer()).
+            std::size_t joins = 0;
 
             /// Unique for each entry this registry creates, surfaced via
             /// peer_snapshot::generation. Lets evict_fenced() tell the entry

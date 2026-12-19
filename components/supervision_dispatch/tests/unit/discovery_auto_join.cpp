@@ -14,7 +14,9 @@
 //   - a worker that discovers nobody announces itself to nobody, and so is
 //     not joined;
 //   - the joined workers are not fenced meanwhile, their heartbeats keep
-//     them alive.
+//     them alive;
+//   - a join() of a worker that is joined automatically, before, while or
+//     after that join, returns the same entry and its join epoch.
 //
 // The workers are launched with process::launch_connecting_locality(), see
 // discovery_worker.cpp.
@@ -39,6 +41,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace process = hpx::components::process;
@@ -69,6 +72,25 @@ namespace {
         return std::ranges::any_of(
             hpx::supervision::testing::local_snapshot_peers(),
             [&](auto const& peer) { return peer.peer_locality == locality; });
+    }
+
+    // The join epoch, and the number of entries, this locality's supervision
+    // runtime has for the given locality.
+    std::pair<std::uint64_t, std::size_t> joined_entries(
+        hpx::id_type const& locality)
+    {
+        std::uint64_t join_epoch = 0;
+        std::size_t entries = 0;
+        for (auto const& peer :
+            hpx::supervision::testing::local_snapshot_peers())
+        {
+            if (peer.peer_locality == locality)
+            {
+                join_epoch = peer.join_epoch;
+                ++entries;
+            }
+        }
+        return {join_epoch, entries};
     }
 
     struct worker
@@ -104,7 +126,8 @@ namespace {
         return w;
     }
 
-    void test_auto_join(std::string const& exe)
+    void test_auto_join(
+        hpx::supervision::registry const& registry, std::string const& exe)
     {
         // Joins the worker once its init() registered its registry. It
         // discovers only locality 0, so its init() doesn't wait for the
@@ -123,6 +146,18 @@ namespace {
         HPX_TEST(hpx::async<worker_peers_action>(first.locality).get() ==
             std::vector<std::uint32_t>{0});
 
+        // A join() of a worker that was joined automatically doesn't join it
+        // again: it returns that join, with its join epoch, and shares its
+        // entry.
+        {
+            hpx::supervision::joined_peer const joined =
+                registry.join(hpx::launch::sync, first.locality);
+            auto const [join_epoch, entries] = joined_entries(first.locality);
+            HPX_TEST_EQ(joined.target, first.locality);
+            HPX_TEST_EQ(joined.join_epoch, join_epoch);
+            HPX_TEST_EQ(entries, static_cast<std::size_t>(1));
+        }
+
         // A worker that runs init() only later: it doesn't announce itself
         // until then, so it isn't joined before (wait a bit, a join would
         // take a few milliseconds).
@@ -138,13 +173,23 @@ namespace {
         HPX_TEST(
             !hpx::async<worker_is_supervised_action>(second.locality).get());
 
-        // ... and it is joined right after its init()
+        // ... and it is joined right after its init(). A join() right after
+        // the init() may come before the automatic join, or while it is in
+        // progress, or after it: either way, both end up with the same
+        // entry, and the join() returns its join epoch.
         hpx::async<start_supervision_action>(second.locality).get();
         HPX_TEST(wait_until([&] {
             return hpx::async<worker_is_supervised_action>(second.locality)
                 .get();
         }));
-        HPX_TEST(wait_until([&] { return is_joined(second.locality); }));
+        {
+            hpx::supervision::joined_peer const joined =
+                registry.join(hpx::launch::sync, second.locality);
+            HPX_TEST(wait_until([&] { return is_joined(second.locality); }));
+            auto const [join_epoch, entries] = joined_entries(second.locality);
+            HPX_TEST_EQ(joined.join_epoch, join_epoch);
+            HPX_TEST_EQ(entries, static_cast<std::size_t>(1));
+        }
         HPX_TEST(hpx::async<worker_peers_action>(second.locality).get() ==
             std::vector<std::uint32_t>{0});
 
@@ -203,7 +248,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
         hpx::launch::sync, hpx::supervision::init_params{.auto_join = true});
     HPX_TEST(handle);
 
-    test_auto_join(vm["launch"].as<std::string>());
+    test_auto_join(handle, vm["launch"].as<std::string>());
 
     hpx::supervision::finalize();
     return hpx::finalize();
