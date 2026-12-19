@@ -30,6 +30,7 @@
 
 #include <cstddef>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -117,12 +118,12 @@ namespace hpx::parallel::detail {
             hpx::detail::no_base>
     {
         // Whole range of n >= count > 0 elements: the first position where
-        // count elements match value_proj, or the end of the range.
+        // count elements match value, or the end of the range.
         template <typename FwdIter, typename Sent, typename Size, typename V,
             typename Pred, typename Proj>
         static constexpr FwdIter invoke_default(FwdIter first, Sent last,
             typename std::iterator_traits<FwdIter>::difference_type n,
-            Size count, V const& value_proj, Pred&& pred, Proj&& proj)
+            Size count, V const& value, Pred&& pred, Proj&& proj)
         {
             using difference_type =
                 typename std::iterator_traits<FwdIter>::difference_type;
@@ -137,7 +138,7 @@ namespace hpx::parallel::detail {
                 Size matched = 0;
 
                 while (matched < count &&
-                    HPX_INVOKE(pred, HPX_INVOKE(proj, *curr), value_proj))
+                    HPX_INVOKE(pred, HPX_INVOKE(proj, *curr), value))
                 {
                     ++curr;
                     ++matched;
@@ -152,20 +153,20 @@ namespace hpx::parallel::detail {
 
         // Partitioned path: called from search_n::parallel() f1 for each chunk.
         // Checks each starting position in [base_idx, base_idx+part_size) for
-        // count consecutive elements equal to value_proj.
+        // count consecutive elements equal to value.
         template <typename Iter, typename Size, typename V, typename Token,
             typename Pred, typename Proj>
         static inline constexpr void invoke_default(Iter it,
             std::size_t base_idx, std::size_t part_size,
-            std::ptrdiff_t max_start, Size count, V const& value_proj,
-            Token& tok, Pred&& pred, Proj&& proj)
+            std::ptrdiff_t max_start, Size count, V const& value, Token& tok,
+            Pred&& pred, Proj&& proj)
         {
             using difference_type =
                 typename std::iterator_traits<Iter>::difference_type;
             using reference = typename std::iterator_traits<Iter>::reference;
             std::size_t idx = 0;
             util::const_loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
-                [max_start, count, it, &value_proj, &tok, &idx, &pred, &proj](
+                [max_start, count, it, &value, &tok, &idx, &pred, &proj](
                     reference, std::size_t abs_idx) mutable -> void {
                     if (static_cast<difference_type>(abs_idx) >= max_start)
                         return;
@@ -175,7 +176,7 @@ namespace hpx::parallel::detail {
                     Iter curr = start;
                     Size matched = 0;
                     while (matched < count &&
-                        HPX_INVOKE(pred, HPX_INVOKE(proj, *curr), value_proj))
+                        HPX_INVOKE(pred, HPX_INVOKE(proj, *curr), value))
                     {
                         ++curr;
                         ++matched;
@@ -332,10 +333,8 @@ namespace hpx::parallel::detail {
                 return hpx::parallel::detail::advance_to_sentinel(first, last);
             }
 
-            auto value_proj = proj(value);
-
             return sequential_search_n_t<policy_kind_t<ExPolicy>>{}(first, last,
-                n, count, value_proj, HPX_FORWARD(Pred, pred),
+                n, count, value, HPX_FORWARD(Pred, pred),
                 HPX_FORWARD(Proj, proj));
         }
         template <typename ExPolicy, typename Size, typename T, typename Pred,
@@ -412,18 +411,25 @@ namespace hpx::parallel::detail {
                 0 :
                 n - static_cast<difference_type>(count) + 1;
 
-            using projected_type = std::decay_t<decltype(proj(value))>;
-            auto value_proj = [&] {
-                if constexpr (has_scheduler_executor)
+            // The projection applies to the elements only, value is
+            // compared as given (std::ranges::search_n). Synchronous
+            // policies only retain a pointer to value, so noncopyable
+            // values are not copied. Task and sender policies return
+            // before the workers run, so they own a copy instead: the
+            // caller's value may no longer exist when the workers read it.
+            constexpr bool owns_value = has_scheduler_executor ||
+                hpx::is_async_execution_policy_v<ExPolicy>;
+            auto value_holder = [&] {
+                if constexpr (owns_value)
                 {
-                    std::optional<projected_type> projected;
+                    std::optional<std::decay_t<T>> held;
                     if (max_start != 0)
-                        projected.emplace(proj(value));
-                    return projected;
+                        held.emplace(value);
+                    return held;
                 }
                 else
                 {
-                    return proj(value);
+                    return std::addressof(value);
                 }
             }();
 
@@ -444,25 +450,17 @@ namespace hpx::parallel::detail {
                     projected_type const&>(pred, first)
                     .size,
                 max_start == 0 ? 0 : static_cast<std::size_t>(count));
-            auto f1 = [max_start, count, value_proj,
+            auto f1 = [max_start, count, value_holder,
                           pred = HPX_FORWARD(Pred, pred),
                           proj = HPX_FORWARD(Proj, proj),
                           tok](FwdIter it, std::size_t part_size,
                           std::size_t base_idx) mutable -> void {
-                if constexpr (has_scheduler_executor)
-                {
-                    sequential_search_n_t<policy_kind_t<policy_type>>{}(it,
-                        base_idx, part_size,
-                        static_cast<std::ptrdiff_t>(max_start), count,
-                        *value_proj, tok, pred, proj);
-                }
-                else
-                {
-                    sequential_search_n_t<policy_kind_t<policy_type>>{}(it,
-                        base_idx, part_size,
-                        static_cast<std::ptrdiff_t>(max_start), count,
-                        value_proj, tok, pred, proj);
-                }
+                // value_holder is an owned copy for task and sender
+                // policies and a pointer to value otherwise; either way
+                // dereferencing it yields the value to compare against
+                sequential_search_n_t<policy_kind_t<policy_type>>{}(it,
+                    base_idx, part_size, static_cast<std::ptrdiff_t>(max_start),
+                    count, *value_holder, tok, pred, proj);
             };
 
             auto f2 = [first, last, count, max_start, tok](
