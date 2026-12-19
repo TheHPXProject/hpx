@@ -8,8 +8,6 @@ set(tests
     symbol_name_registration
     discover_and_join
     discover_peers
-    discovery_init_liveness
-    discovery_policy
     dispatch_api
     failure_detection
     failure_detection_join
@@ -24,8 +22,12 @@ set(tests
     registry_snapshot
 )
 
+# discovery_init_liveness and discovery_policy need a second locality, which a
+# build without networking can't run
 if(HPX_WITH_NETWORKING)
-  list(APPEND tests register_fenced_action)
+  list(APPEND tests discovery_init_liveness discovery_policy
+       register_fenced_action
+  )
 endif()
 
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
