@@ -469,6 +469,15 @@ Operational properties
   :hpx:func:`discover_and_join() <hpx::supervision::discover_and_join>` pass inside :hpx:func:`init() <hpx::supervision::init>`, and both are signaled to
   stop and joined together during :hpx:func:`finalize() <hpx::supervision::finalize>`, before ``event::completed``
   is published and either symbol name is unregistered.
+- **Repairs the registry name.** Each heartbeat also looks up this
+  locality's own registry name (one AGAS lookup, answered by locality 0) and
+  binds it to the registry again if a locality that fenced this one removed
+  it (see "Ongoing synchronization" below). The lookup runs on a thread of
+  its own, so it never delays the heartbeat itself, and a heartbeat skips it
+  while the previous one is still running. A name bound to anything else is
+  left alone, and :hpx:func:`finalize() <hpx::supervision::finalize>` waits
+  for a running lookup before it unregisters the name, so the name is never
+  bound again after that.
 - **Entirely internal.** Applications do not start, stop, or configure the
   heartbeat directly, and do not need to publish any events themselves to
   keep it running -- it is a side effect of calling :hpx:func:`init() <hpx::supervision::init>`, and requires
@@ -620,7 +629,18 @@ anymore, so that later discovery passes, on any locality, don't find a dead
 registry. The fence is the judgment of one locality only, though, and the name
 is seen by all of them, so this is done only if the peer doesn't answer the
 unregistration of the observers either: a fenced peer that answers is alive
-and keeps its name. Every locality that evicts a lost peer tries this, all but
+and keeps its name. A failed unregistration doesn't prove that the peer is
+lost, though: it also fails if only the connection between the evicting
+locality and the peer broke, and the name of a live peer is removed then. The
+peer repairs that itself: with each heartbeat (see "Operational properties"
+above), a locality checks that its own registry name is still bound, and binds
+it to its registry again if it is missing. It never rebinds a name that is
+bound to something else, and a locality that is finalizing (or has finalized)
+doesn't rebind it at all. A lost peer has no heartbeat, so its name stays
+removed, while a live one is discoverable again within about one heartbeat
+interval. The same repair
+covers a removal that arrives late, after the peer finalized and initialized
+again. Every locality that evicts a lost peer tries this, all but
 one attempt fail harmlessly, and nothing waits for the outcome. Locality 0,
 which keeps the name, would be the natural single owner of this cleanup, but it
 only learns about the loss if it supervises the peer itself. A peer that completed
