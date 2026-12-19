@@ -166,6 +166,15 @@ namespace {
         std::vector<
             std::pair<hpx::id_type, hpx::future<hpx::supervision::joined_peer>>>
             auto_joins_;
+
+        // The joins of this cycle that completed: those of its discovery
+        // pass, and the automatic joins moved here from auto_joins_ once they
+        // completed. finalize() leaves each of them, so that the cycle takes
+        // back what it joined, and only that: a join of the same peer by
+        // someone else (e.g. the application, through the registry init()
+        // returned) holds a reference of its own, which stays (see
+        // registry::leave()). Guarded by mtx_.
+        std::vector<hpx::supervision::joined_peer> joins_;
     };
 
     // Meyer's singleton: constructed on first use, destroyed at program exit,
@@ -1331,8 +1340,28 @@ namespace {
             std::scoped_lock<hpx::spinlock> l(ds.mtx_);
             if (ds.auto_join_ && ds.cycle_ == cycle)
             {
-                std::erase_if(ds.auto_joins_,
-                    [](auto const& entry) { return entry.second.is_ready(); });
+                // Move the joins that completed to joins_, for finalize() to
+                // leave them, and drop the ones that failed: they joined
+                // nothing. (get() doesn't suspend, the futures are ready.)
+                auto keep = ds.auto_joins_.begin();
+                for (auto it = ds.auto_joins_.begin();
+                    it != ds.auto_joins_.end(); ++it)
+                {
+                    if (!it->second.is_ready())
+                    {
+                        if (keep != it)
+                        {
+                            *keep = HPX_MOVE(*it);
+                        }
+                        ++keep;
+                    }
+                    else if (it->second.has_value())
+                    {
+                        ds.joins_.push_back(it->second.get());
+                    }
+                }
+                ds.auto_joins_.erase(keep, ds.auto_joins_.end());
+
                 ds.auto_joins_.emplace_back(peer, HPX_MOVE(join));
                 return;
             }
@@ -1561,6 +1590,15 @@ namespace hpx::supervision {
                             announced.swap(ds.announced_while_initializing_);
                             cycle = ds.cycle_;
                             local_registry = ds.registry_;
+
+                            // The joins of the discovery pass, left again by
+                            // finalize().
+                            ds.joins_.clear();
+                            ds.joins_.reserve(joined.size());
+                            for (discovered_peer const& peer : joined)
+                            {
+                                ds.joins_.push_back(peer.joined());
+                            }
                         }
 
                         // Neither of these waits for anything, but sending
@@ -1704,6 +1742,7 @@ namespace hpx::supervision {
         std::vector<
             std::pair<hpx::id_type, hpx::future<hpx::supervision::joined_peer>>>
             auto_joins;
+        std::vector<hpx::supervision::joined_peer> joins;
 
         {
             std::scoped_lock<hpx::spinlock> l(ds.mtx_);
@@ -1717,18 +1756,36 @@ namespace hpx::supervision {
             // No more automatic joins, see auto_join().
             ds.auto_join_ = false;
             auto_joins.swap(ds.auto_joins_);
+            joins.swap(ds.joins_);
         }
 
         HPX_ASSERT(local_registry);    // active implies registry_ was set
 
         // Retract the automatic joins still in flight once they complete,
-        // rather than waiting for them (the peer may be dead).
+        // rather than waiting for them (the peer may be dead). The ones that
+        // completed are left below, with the other joins of this cycle; the
+        // ones that failed joined nothing.
         for (auto& [peer, join] : auto_joins)
         {
             if (!join.is_ready())
             {
                 local_registry.leave(peer, HPX_MOVE(join));
             }
+            else if (join.has_value())
+            {
+                joins.push_back(join.get());
+            }
+        }
+
+        // Leave the peers this cycle joined: the discovery pass and the
+        // automatic joins. Each leave releases only the reference its join
+        // holds, so a peer someone else joined as well stays joined (see
+        // registry::leave()). Not waited for: leaving a peer unregisters this
+        // registry's observers on the peer's locality, which may be gone.
+        for (hpx::supervision::joined_peer const& joined : joins)
+        {
+            [[maybe_unused]] auto f =
+                local_registry.leave(joined.target, joined);
         }
 
         // First make sure the current state has advanced to running as otherwise

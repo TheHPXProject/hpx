@@ -63,6 +63,21 @@ namespace hpx::supervision {
         // dispatch_work() needs to fence a call against this peer, without
         // requiring a separate join() call at the use site.
         std::uint64_t join_epoch = unjoined_epoch;
+
+        // The registry entry the join holds, as returned by that join() call
+        // (joined_peer::generation), so that the join can be left again with
+        // registry::leave() (see joined()). Left at 0, which no entry has,
+        // for peers returned by discover_peers() alone.
+        std::uint64_t generation = 0;
+
+        // \return What the join() of this peer returned, for
+        //         registry::leave() and dispatch_work().
+        [[nodiscard]] joined_peer joined() const
+        {
+            return {.target = locality,
+                .join_epoch = join_epoch,
+                .generation = generation};
+        }
     };
 
     /// The selections a discovery_policy can make, see there.

@@ -16,7 +16,9 @@
 //   - the joined workers are not fenced meanwhile, their heartbeats keep
 //     them alive;
 //   - a join() of a worker that is joined automatically, before, while or
-//     after that join, returns the same entry and its join epoch.
+//     after that join, returns the same entry and its join epoch;
+//   - finalize() leaves the joins of its cycle, and only those: a worker
+//     the test joined as well stays joined until the test leaves it.
 //
 // The workers are launched with process::launch_connecting_locality(), see
 // discovery_worker.cpp.
@@ -93,6 +95,16 @@ namespace {
         return {join_epoch, entries};
     }
 
+    // Whether the given registry holds an entry for the given locality. Asks
+    // the registry itself, which still answers after finalize() (unlike
+    // is_joined(), whose supervision runtime is gone then).
+    bool in_registry(hpx::supervision::registry const& registry,
+        hpx::id_type const& locality)
+    {
+        return std::ranges::any_of(registry.snapshot_peers(hpx::launch::sync),
+            [&](auto const& peer) { return peer.peer_locality == locality; });
+    }
+
     struct worker
     {
         process::child child;
@@ -148,13 +160,14 @@ namespace {
 
         // A join() of a worker that was joined automatically doesn't join it
         // again: it returns that join, with its join epoch, and shares its
-        // entry.
+        // entry. It holds a reference of its own, which finalize() doesn't
+        // release, see below.
+        hpx::supervision::joined_peer const joined_first =
+            registry.join(hpx::launch::sync, first.locality);
         {
-            hpx::supervision::joined_peer const joined =
-                registry.join(hpx::launch::sync, first.locality);
             auto const [join_epoch, entries] = joined_entries(first.locality);
-            HPX_TEST_EQ(joined.target, first.locality);
-            HPX_TEST_EQ(joined.join_epoch, join_epoch);
+            HPX_TEST_EQ(joined_first.target, first.locality);
+            HPX_TEST_EQ(joined_first.join_epoch, join_epoch);
             HPX_TEST_EQ(entries, static_cast<std::size_t>(1));
         }
 
@@ -182,12 +195,12 @@ namespace {
             return hpx::async<worker_is_supervised_action>(second.locality)
                 .get();
         }));
+        hpx::supervision::joined_peer const joined_second =
+            registry.join(hpx::launch::sync, second.locality);
         {
-            hpx::supervision::joined_peer const joined =
-                registry.join(hpx::launch::sync, second.locality);
             HPX_TEST(wait_until([&] { return is_joined(second.locality); }));
             auto const [join_epoch, entries] = joined_entries(second.locality);
-            HPX_TEST_EQ(joined.join_epoch, join_epoch);
+            HPX_TEST_EQ(joined_second.join_epoch, join_epoch);
             HPX_TEST_EQ(entries, static_cast<std::size_t>(1));
         }
         HPX_TEST(hpx::async<worker_peers_action>(second.locality).get() ==
@@ -223,17 +236,30 @@ namespace {
         }
         HPX_TEST(!is_joined(third.locality));
 
+        // Leaving its join of the second worker releases only the test's
+        // reference: the automatic join still holds the entry.
+        registry.leave(second.locality, joined_second).get();
+        HPX_TEST(is_joined(second.locality));
+
+        // finalize() leaves the joins of its cycle while the workers are still
+        // alive: the second worker, which only the automatic join holds now,
+        // is left (not waited for by finalize()). The first one stays, the
+        // test's join still holds it.
+        hpx::supervision::finalize();
+        HPX_TEST(wait_until(
+            [&] { return !in_registry(registry, second.locality); }));
+        HPX_TEST(in_registry(registry, first.locality));
+
+        // ... until the test leaves it as well
+        registry.leave(first.locality, joined_first).get();
+        HPX_TEST(!in_registry(registry, first.locality));
+
         // let the workers go
         for (worker* w : {&first, &second, &third})
         {
             hpx::async<leave_action>(w->locality).get();
             HPX_TEST_EQ(w->child.wait_for_exit(hpx::launch::sync), 0);
         }
-
-        // both reported their departure, and were evicted
-        HPX_TEST(wait_until([&] {
-            return !is_joined(first.locality) && !is_joined(second.locality);
-        }));
     }
 }    // namespace
 
@@ -250,6 +276,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     test_auto_join(handle, vm["launch"].as<std::string>());
 
+    // a no-op if test_auto_join() got as far as its own finalize()
     hpx::supervision::finalize();
     return hpx::finalize();
 }

@@ -384,8 +384,10 @@ namespace hpx::supervision {
                 // Surface the join_epoch join() already computed, so callers
                 // can dispatch directly against {peer.locality,
                 // peer.join_epoch} without a redundant follow-up join() call.
+                joined_peer const result = f.get();
                 discovered_peer joined_peer_entry = peers[i];
-                joined_peer_entry.join_epoch = f.get().join_epoch;
+                joined_peer_entry.join_epoch = result.join_epoch;
+                joined_peer_entry.generation = result.generation;
                 joined.push_back(HPX_MOVE(joined_peer_entry));
                 continue;
             }
@@ -566,7 +568,8 @@ namespace hpx::supervision {
                 joined_peer const& result = f.get();
                 joined.push_back(discovered_peer{.locality = result.target,
                     .registry_client = HPX_MOVE(lookups[i]),
-                    .join_epoch = result.join_epoch});
+                    .join_epoch = result.join_epoch,
+                    .generation = result.generation});
                 continue;
             }
 
