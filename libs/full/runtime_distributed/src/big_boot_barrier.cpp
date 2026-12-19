@@ -597,16 +597,19 @@ namespace hpx::agas {
             bbb.add_locality_endpoints(
                 naming::get_locality_id_from_gid(prefix), header.endpoints);
 
-            if (agas_client.get_status() == hpx::state::starting)
+            // Delay the final response until the thread manager of this
+            // locality runs: the parcelhandler holds it until then, together
+            // with the parcels received before (see
+            // parcelhandler::hold_until_running). 'hdr' is moved only if the
+            // response is held.
+            if (parcelset::get_parcel_handler().hold_until_running(
+                    [&]() -> hpx::move_only_function<void()> {
+                        return util::one_shot(hpx::bind_front(
+                            &big_boot_barrier::apply_notification, &bbb, 0,
+                            naming::get_locality_id_from_gid(prefix), dest,
+                            HPX_MOVE(hdr)));
+                    }))
             {
-                // delay the final response until the runtime system is up and running
-                hpx::move_only_function<void()>* thunk =
-                    new hpx::move_only_function<void()>(util::one_shot(
-                        hpx::bind_front(&big_boot_barrier::apply_notification,
-                            &bbb, 0, naming::get_locality_id_from_gid(prefix),
-                            dest, HPX_MOVE(hdr))));
-                bbb.add_thunk(thunk);
-
                 // leaving through here releases the bbb lock (scoped_lock's
                 // dtor calls big_boot_barrier::notify()) and keeps the
                 // moved-from 'hdr' off the code path below
@@ -881,7 +884,6 @@ namespace hpx::agas {
       , cond()
       , mtx()
       , connected(get_number_of_bootstrap_connections(ini_))
-      , thunks(32)    //-V112
     {
         // register all not registered typenames
         if (service_type == service_mode::bootstrap)
@@ -990,43 +992,6 @@ namespace hpx::agas {
 #if defined(HPX_MSVC)
 #pragma warning(pop)
 #endif
-
-    // This is triggered in runtime_impl::start, after the early action handler
-    // has been replaced by the parcelhandler. We have to delay the notifications
-    // until this point so that the AGAS locality can come up.
-    void big_boot_barrier::trigger()
-    {
-        if (service_mode::bootstrap == service_type)
-        {
-            hpx::move_only_function<void()>* p;
-
-            while (thunks.pop(p))
-            {
-                try
-                {
-                    (*p)();
-                }
-                catch (...)
-                {
-                    delete p;
-                    throw;
-                }
-                delete p;
-            }
-        }
-    }
-
-    void big_boot_barrier::add_thunk(hpx::move_only_function<void()>* f)
-    {
-        std::size_t k = 0;
-        while (!thunks.push(f))
-        {
-            // Wait until successfully pushed ...
-            hpx::util::detail::yield_k(
-                k, "hpx::agas::big_boot_barrier::add_thunk");
-            ++k;
-        }
-    }
 
     ///////////////////////////////////////////////////////////////////////////////
     struct bbb_tag;

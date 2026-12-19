@@ -28,6 +28,13 @@ namespace hpx::parcelset {
 
     HPX_CXX_EXPORT class HPX_EXPORT parcelhandler;
 
+    // The parcelhandler of the running runtime (shortcuts for
+    // get_runtime_distributed().get_parcel_handler(), defined by the
+    // distributed runtime). get_parcel_handler_ptr() returns nullptr if there
+    // is no distributed runtime.
+    HPX_CXX_EXPORT HPX_EXPORT parcelhandler& get_parcel_handler();
+    HPX_CXX_EXPORT HPX_EXPORT parcelhandler* get_parcel_handler_ptr();
+
     namespace policies {
 
         struct message_handler;

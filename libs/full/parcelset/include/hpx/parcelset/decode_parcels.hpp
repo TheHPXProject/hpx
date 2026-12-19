@@ -20,6 +20,7 @@
 
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
+#include <hpx/parcelset/detail/held_parcels.hpp>
 #include <hpx/parcelset/device_conduit.hpp>
 
 #if ASIO_HAS_BOOST_THROW_EXCEPTION != 0
@@ -228,6 +229,13 @@ namespace hpx::parcelset {
         HPX_CXX_EXPORT inline void schedule_received_parcel(
             parcelset::parcel&& p, std::size_t num_thread)
         {
+            // the action may need a thread of its own, which can't be
+            // created before the thread manager runs (see held_parcels.hpp)
+            if (hold_received_parcel(p, num_thread))
+            {
+                return;
+            }
+
             if (p.schedule_action(num_thread))
             {
                 // route this parcel as the object was migrated
@@ -269,6 +277,24 @@ namespace hpx::parcelset {
 
         try
         {
+            // Before the thread manager runs, no threads can be created to
+            // schedule the parcels on: they are scheduled on this thread
+            // instead, which runs direct actions right away and holds the
+            // others until the thread manager runs (see held_parcels.hpp).
+            if (detail::holds_received_parcels())
+            {
+                for (parcelset::parcel& p : deferred_parcels)
+                {
+                    LPT_(debug).format(
+                        "handle_received_parcels: received early: {}",
+                        p.parcel_id());
+
+                    detail::schedule_received_parcel_when_complete(
+                        HPX_MOVE(p), num_thread);
+                }
+                return;
+            }
+
             for (std::size_t i = 1; i != deferred_parcels.size(); ++i)
             {
                 LPT_(debug).format("handle_received_parcels: received: {}",

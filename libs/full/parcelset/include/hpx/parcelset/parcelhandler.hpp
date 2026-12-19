@@ -289,6 +289,41 @@ namespace hpx::parcelset {
             use_alternative_parcelports_.store(false);
         }
 
+        /// \brief keep work that needs the thread manager until it runs
+        ///
+        /// The parcelports run before the thread manager does: the bootstrap
+        /// parcelport is started while the runtime is constructed. What they
+        /// receive until then and what needs a thread of its own can't be
+        /// done yet. Received parcels whose actions need a thread are held
+        /// here (see parcelset/detail/held_parcels.hpp), and so are the
+        /// notifications the AGAS root sends to the localities that register
+        /// while it starts (see agas::big_boot_barrier).
+        ///
+        /// If work is held, this calls \p make and keeps the function it
+        /// returns, which is run by \a release_held. Otherwise it calls
+        /// nothing, and the caller can do the work right away.
+        ///
+        /// \returns whether the work is held.
+        bool hold_until_running(
+            hpx::function_ref<hpx::move_only_function<void()>()> make);
+
+        /// \brief whether work is held until the thread manager runs
+        ///
+        /// It is a hint only, \a hold_until_running decides. Once it returns
+        /// false, the thread manager runs, and threads can be created.
+        bool holds_until_running() const noexcept
+        {
+            // acquire: see held_work_
+            return holding_.load(std::memory_order_acquire);
+        }
+
+        /// \brief run the work that was held until the thread manager runs
+        ///
+        /// The runtime calls this once its thread manager runs. It runs the
+        /// held functions in the order they were held, and the work given to
+        /// \a hold_until_running from now on isn't held anymore.
+        void release_held();
+
         /// Return the reference to an existing io_service
         util::io_service_pool* get_thread_pool(char const* name) const;
 
@@ -567,6 +602,22 @@ namespace hpx::parcelset {
 
         /// cache whether networking has been enabled
         bool is_networking_enabled_;
+
+        // The work held until the thread manager runs (see
+        // hold_until_running). The parcelports check 'holding_' without
+        // taking the lock. It is changed only with the lock held, so work
+        // that is added to 'held_work_' under the lock while it is set is
+        // either run by release_held or dropped by the destructor: none is
+        // left behind.
+        //
+        // Resetting it publishes the running thread manager: it is reset
+        // with release after the thread manager runs, and a parcelport that
+        // reads 'false' with acquire creates threads right away, so it has to
+        // see the scheduler queues created by run(). Work is held from the
+        // start, as the parcelports start before the thread manager runs.
+        std::atomic<bool> holding_{true};
+        std::mutex held_mtx_;
+        std::vector<hpx::move_only_function<void()>> held_work_;
 
     public:
         bool is_networking_enabled() const

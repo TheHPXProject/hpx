@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2013-2014 Thomas Heller
 //  Copyright (c) 2007      Richard D Guidry Jr
 //  Copyright (c) 2011      Bryce Lelbach & Katelyn Kufahl
@@ -34,6 +34,7 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/plugin_factories.hpp>
+#include <hpx/parcelset/detail/held_parcels.hpp>
 #include <hpx/parcelset/device_conduit.hpp>
 #include <hpx/parcelset/init_parcelports.hpp>
 #include <hpx/parcelset/message_handler_fwd.hpp>
@@ -289,6 +290,83 @@ namespace hpx::parcelset {
     {
         // the parcelports are stopped, nothing is sent anymore
         detail::reset_device_conduit();
+
+        // Work still held is left from a runtime that never ran, which can't
+        // do it anymore (destroying a held parcel may release the credits of
+        // the ids it carries, which is done outside the lock).
+        std::vector<hpx::move_only_function<void()>> held_work;
+        {
+            std::lock_guard<std::mutex> l(held_mtx_);
+            holding_.store(false, std::memory_order_relaxed);
+            std::swap(held_work, held_work_);
+        }
+
+        if (!held_work.empty())
+        {
+            LPT_(warning).format(
+                "~parcelhandler: dropping {} item(s) of work that were held "
+                "until the thread manager runs",
+                held_work.size());
+        }
+    }
+
+    bool parcelhandler::hold_until_running(
+        hpx::function_ref<hpx::move_only_function<void()>()> make)
+    {
+        if (!holding_.load(std::memory_order_acquire))
+        {
+            return false;
+        }
+
+        std::lock_guard<std::mutex> l(held_mtx_);
+
+        // the lock orders this with the stores, see holding_
+        if (!holding_.load(std::memory_order_relaxed))
+        {
+            // released in the meantime
+            return false;
+        }
+
+        held_work_.push_back(make());
+        return true;
+    }
+
+    void parcelhandler::release_held()
+    {
+        std::vector<hpx::move_only_function<void()>> held_work;
+        {
+            std::lock_guard<std::mutex> l(held_mtx_);
+
+            // release: publishes the running thread manager, see holding_
+            holding_.store(false, std::memory_order_release);
+            std::swap(held_work, held_work_);
+        }
+
+        if (!held_work.empty())
+        {
+            LPT_(info).format(
+                "parcelhandler::release_held: running {} item(s) of work that "
+                "were held until the thread manager runs",
+                held_work.size());
+        }
+
+        // An error is reported, as decode_message reports the errors of the
+        // parcels it schedules, and doesn't keep the rest of the work from
+        // being done or the runtime from starting.
+        for (auto& f : held_work)
+        {
+            try
+            {
+                f();
+            }
+            catch (...)
+            {
+                if (!hpx::is_stopped_or_shutting_down())
+                {
+                    hpx::report_error(std::current_exception());
+                }
+            }
+        }
     }
 
     void parcelhandler::set_notification_policies(
