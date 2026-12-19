@@ -31,6 +31,7 @@ set(process_local_headers
 if(WIN32)
   set(process_local_headers
       ${process_local_headers}
+      hpx/process_local/windows/child.hpp
       hpx/process_local/windows/create_pipe.hpp
       hpx/process_local/windows/execute.hpp
       hpx/process_local/windows/executor.hpp
@@ -72,6 +73,7 @@ if(WIN32)
 else()
   set(process_local_headers
       ${process_local_headers}
+      hpx/process_local/posix/child.hpp
       hpx/process_local/posix/create_pipe.hpp
       hpx/process_local/posix/execute.hpp
       hpx/process_local/posix/executor.hpp
@@ -128,6 +130,7 @@ add_hpx_module(
   GLOBAL_HEADER_MODULE_GEN ON
   EXCLUDE_FROM_GLOBAL_HEADER
     "hpx/process_local/detail/remote_command.hpp"
+    "hpx/process_local/windows/child.hpp"
     "hpx/process_local/windows/create_pipe.hpp"
     "hpx/process_local/windows/execute.hpp"
     "hpx/process_local/windows/executor.hpp"
@@ -160,6 +163,7 @@ add_hpx_module(
     "hpx/process_local/windows/shell_path.hpp"
     "hpx/process_local/windows/terminate.hpp"
     "hpx/process_local/windows/wait_for_exit.hpp"
+    "hpx/process_local/posix/child.hpp"
     "hpx/process_local/posix/create_pipe.hpp"
     "hpx/process_local/posix/execute.hpp"
     "hpx/process_local/posix/executor.hpp"

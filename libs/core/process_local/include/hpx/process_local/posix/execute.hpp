@@ -15,7 +15,9 @@
 
 #if !defined(HPX_WINDOWS)
 #include <hpx/process_local/posix/executor.hpp>
-#include <hpx/process_local/posix/process_handle.hpp>
+// (process_handle, and the deprecated aliases that code including this
+// header got before the rename)
+#include <hpx/process_local/child.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>

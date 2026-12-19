@@ -8,13 +8,15 @@
 // hpx::process::child before it was renamed to hpx::process::process_handle.
 // The old name is a deprecated alias, so that existing code still compiles
 // (this test acknowledges the deprecation, so that it builds without a
-// warning).
+// warning). Code that included only execute.hpp got the old name from there,
+// so this test includes nothing else of the module (see
+// deprecated_child_headers.cpp for the old header of the platform).
 
 #define HPX_HAVE_DEPRECATION_WARNINGS_V2_1 0
 
 #include <hpx/config.hpp>
-#include <hpx/modules/process_local.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/process_local/execute.hpp>
 
 #include <type_traits>
 
