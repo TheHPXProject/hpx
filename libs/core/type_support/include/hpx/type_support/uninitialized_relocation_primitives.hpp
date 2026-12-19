@@ -336,9 +336,11 @@ namespace hpx::experimental::util {
         {
             // Here we know the iterators are contiguous
             // So calculating the distance and the previous
-            // iterator is O(1)
+            // iterator is O(1); an empty range's iterators may be
+            // value-initialized and are not advanced
             auto n_objects = std::distance(first, last);
-            BiIter2 dst_first = std::prev(dst_last, n_objects);
+            BiIter2 dst_first =
+                n_objects != 0 ? std::prev(dst_last, n_objects) : dst_last;
 
             uninitialized_relocate_n_primitive_helper(
                 first, n_objects, dst_first, buffer_memcpy_tag{});
