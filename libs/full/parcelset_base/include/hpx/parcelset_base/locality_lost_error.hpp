@@ -13,8 +13,10 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/errors.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <system_error>
+#endif
 
 namespace hpx::parcelset {
 

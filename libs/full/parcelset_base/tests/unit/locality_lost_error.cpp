@@ -7,7 +7,8 @@
 // hpx::parcelset::is_locality_lost_error accepts
 // hpx::error::locality_was_disconnected in all of HPX's error categories,
 // as an hpx::exception and in an exception_ptr, and nothing else: no other
-// HPX error, no system error with the same value, no other exception.
+// HPX error, no system error with the same value (also not wrapped in an
+// hpx::exception), no other exception.
 
 #include <hpx/config.hpp>
 #include <hpx/modules/errors.hpp>
@@ -61,6 +62,12 @@ namespace {
         hpx::exception const other(hpx::error::bad_parameter, "other");
         HPX_TEST(!is_locality_lost_error(other));
         HPX_TEST(!is_locality_lost_error(std::make_exception_ptr(other)));
+
+        // an hpx::exception made from a system error with the same value
+        hpx::exception const wrapped(
+            std::error_code(lost_value, std::generic_category()));
+        HPX_TEST(!is_locality_lost_error(wrapped));
+        HPX_TEST(!is_locality_lost_error(std::make_exception_ptr(wrapped)));
 
         // as thrown by HPX_THROW_EXCEPTION, i.e. with exception info
         std::exception_ptr thrown;

@@ -33,7 +33,10 @@ namespace hpx::parcelset {
 
     bool is_locality_lost_error(hpx::exception const& e) noexcept
     {
-        return e.get_error() == hpx::error::locality_was_disconnected;
+        // Check the error code with its category: get_error() only looks at
+        // the value, so an hpx::exception made from a system error with the
+        // same value would count as well.
+        return is_locality_lost_error(e.code());
     }
 
     bool is_locality_lost_error(std::exception_ptr const& e) noexcept
