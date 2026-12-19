@@ -41,7 +41,7 @@ namespace hpx::supervision {
     {
         /// The localities init()'s discovery pass looks at (see
         /// discover_and_join()). Defaults to all remote localities.
-        discovery_policy discovery{};
+        discovery_policy discovery = discovery_policy::all();
 
         /// The maximum duration init()'s discovery pass takes (see
         /// discover_and_join()).

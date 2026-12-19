@@ -76,18 +76,19 @@ void test_policy_candidates()
     hpx::id_type const here = hpx::find_here();
     hpx::id_type const other = other_locality();
 
-    HPX_TEST(discovery_policy().mode() == discovery_mode::all);
+    HPX_TEST(hpx::supervision::init_params().discovery.mode() ==
+        discovery_mode::all);
     HPX_TEST(discovery_policy::all().mode() == discovery_mode::all);
     HPX_TEST(discovery_policy::none().mode() == discovery_mode::none);
 
     std::vector<hpx::id_type> const remote = hpx::find_remote_localities();
-    HPX_TEST(discovery_policy().candidates() == remote);
+    HPX_TEST(hpx::supervision::init_params().discovery.candidates() == remote);
     HPX_TEST(discovery_policy::all().candidates() == remote);
     HPX_TEST(discovery_policy::none().candidates().empty());
 
     // An empty braced list is a (zero) timeout, not a policy: this call
-    // isn't ambiguous (the default constructor of the policy is explicit),
-    // and it gives up at once.
+    // isn't ambiguous (a policy has no default constructor), and it gives up
+    // at once.
     HPX_TEST(hpx::supervision::discover_peers({}).size() <= remote.size());
 
     discovery_policy const only_other =

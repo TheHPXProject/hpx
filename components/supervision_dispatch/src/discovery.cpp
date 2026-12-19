@@ -259,22 +259,18 @@ namespace hpx::supervision {
     ////////////////////////////////////////////////////////////////////////////
     discovery_policy discovery_policy::all()
     {
-        // (the default constructor is explicit, see there)
-        return discovery_policy();
+        return discovery_policy(discovery_mode::all);
     }
 
     discovery_policy discovery_policy::none()
     {
-        discovery_policy policy;
-        policy.mode_ = discovery_mode::none;
-        return policy;
+        return discovery_policy(discovery_mode::none);
     }
 
     discovery_policy discovery_policy::only(
         std::vector<hpx::id_type> localities)
     {
-        discovery_policy policy;
-        policy.mode_ = discovery_mode::only;
+        discovery_policy policy(discovery_mode::only);
         policy.localities_ = HPX_MOVE(localities);
         return policy;
     }

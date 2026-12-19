@@ -177,7 +177,6 @@ Peer discovery
     localities known to be lost: those whose local supervision state latched
     ``event::failed`` and whose registry name is not registered.
 
-    .. cpp:function:: discovery_policy()
     .. cpp:function:: static discovery_policy all()
 
         Every remote locality (the default).

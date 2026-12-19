@@ -101,14 +101,13 @@ namespace hpx::supervision {
     class HPX_SUPERVISION_DISPATCH_EXPORT discovery_policy
     {
     public:
-        /// Constructs a policy discovering every remote locality, the same as
-        /// discovery_policy::all().
-        ///
-        /// It is explicit, so that discover_peers({}) and
-        /// discover_and_join(registry, {}) keep calling the overloads taking
-        /// a timeout (a zero one): an empty braced list doesn't make a
-        /// discovery_policy.
-        explicit discovery_policy() = default;
+        // A policy is made by all(), none() or only(). It has no default
+        // constructor, so that an empty braced list can't make one:
+        // discover_peers({}) and discover_and_join(registry, {}) then call
+        // the overloads taking a timeout (a zero one), as before the
+        // overloads taking a policy were added. (An explicit default
+        // constructor isn't enough: copy-list-initialization considers
+        // explicit constructors as well, which made those calls ambiguous.)
 
         /// \return A policy discovering every remote locality (the default).
         [[nodiscard]] static discovery_policy all();
@@ -158,6 +157,11 @@ namespace hpx::supervision {
                 10)) const;
 
     private:
+        explicit discovery_policy(discovery_mode const mode) noexcept
+          : mode_(mode)
+        {
+        }
+
         discovery_mode mode_ = discovery_mode::all;
         std::vector<hpx::id_type> localities_;
     };
