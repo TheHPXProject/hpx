@@ -172,8 +172,12 @@ namespace {
     }
 
     // Runs the runtime in a child process that faults, and checks that the
-    // child ends in time with SIGABRT after reporting the signal
-    void run_child(fault_kind kind, int argc, char* argv[])
+    // child ends in time with SIGABRT after reporting the signal. With
+    // broken_stderr the parent closes its end of the pipe the child writes
+    // its diagnostics to: the writes of the handler fail (and would raise
+    // SIGPIPE), the child must end all the same.
+    void run_child(
+        fault_kind kind, int argc, char* argv[], bool broken_stderr = false)
     {
         int fds[2];
         HPX_TEST_EQ(pipe(fds), 0);
@@ -196,6 +200,12 @@ namespace {
             std::_Exit(hpx::local::init(hpx_main, argc, argv, params));
         }
         close(fds[1]);
+        if (broken_stderr)
+        {
+            // the child faults only after 100 ms, long after this
+            close(fds[0]);
+            fds[0] = -1;    // ignored by poll below
+        }
 
         // Collect the output of the child until it ends or the time is up.
         // Read all the time: a full pipe would block the child in write().
@@ -232,13 +242,17 @@ namespace {
         }
 
         // whatever is left in the pipe
-        char buffer[4096];
-        ssize_t n = 0;
-        while ((n = read(fds[0], buffer, sizeof(buffer))) > 0)
-            output.append(buffer, static_cast<std::size_t>(n));
-        close(fds[0]);
+        if (!broken_stderr)
+        {
+            char buffer[4096];
+            ssize_t n = 0;
+            while ((n = read(fds[0], buffer, sizeof(buffer))) > 0)
+                output.append(buffer, static_cast<std::size_t>(n));
+            close(fds[0]);
+        }
 
-        std::printf("%s: %s after %lld ms, %s %d\n", name(kind),
+        std::printf("%s%s: %s after %lld ms, %s %d\n", name(kind),
+            broken_stderr ? " (broken stderr)" : "",
             ended ? "ended" : "still running (killed)",
             static_cast<long long>(elapsed),
             WIFSIGNALED(status) ? "signal" : "exit status",
@@ -252,9 +266,16 @@ namespace {
         {
             HPX_TEST_EQ_MSG(WTERMSIG(status), SIGABRT, name(kind));
         }
+        if (broken_stderr)
+            return;
+
         HPX_TEST_MSG(
             output.find("{what}: Segmentation fault") != std::string::npos,
             name(kind));
+
+        // a local-only runtime is locality 0
+        HPX_TEST_MSG(
+            output.find("{locality-id}: 0\n") != std::string::npos, name(kind));
     }
 }    // namespace
 
@@ -262,6 +283,7 @@ int main(int argc, char* argv[])
 {
     run_child(fault_kind::hpx_thread, argc, argv);
     run_child(fault_kind::os_thread, argc, argv);
+    run_child(fault_kind::hpx_thread, argc, argv, true);
 
     // the signal may arrive just outside the allocator's lock, try more than
     // once

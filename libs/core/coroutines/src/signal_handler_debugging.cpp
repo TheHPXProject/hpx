@@ -111,6 +111,22 @@ namespace hpx::threads::coroutines {
             }
         }
 
+        // Whether si_pid of \a info names the process that sent the signal
+        bool is_sent_by_process(siginfo_t const* info) noexcept
+        {
+            switch (info->si_code)
+            {
+            case SI_USER:
+            case SI_QUEUE:
+#if defined(SI_TKILL)
+            case SI_TKILL:    // Linux: tkill, tgkill, pthread_kill
+#endif
+                return true;
+            default:
+                return false;
+            }
+        }
+
         // The equivalent of util::attach_debugger, which uses std::cerr and
         // asks asio for the host name
         void wait_for_debugger() noexcept
@@ -151,8 +167,11 @@ namespace hpx::threads::coroutines {
 
             constexpr std::size_t max_frames = 128;
             void* frames[max_frames];
+            // hpx.trace_depth=0 asks for no stack trace at all
             std::size_t depth = trace_depth;
-            if (depth == 0 || depth > max_frames)
+            if (depth == 0)
+                return;
+            if (depth > max_frames)
                 depth = max_frames;
 
             int const count = ::backtrace(frames, static_cast<int>(depth));
@@ -204,9 +223,10 @@ namespace hpx::threads::coroutines {
 
     void write_address_on_terminate(void const* address) noexcept
     {
-        char buffer[2 + 2 * sizeof(address) + 1] = {'0', 'x'};
+        // 0x, two hex digits per byte of the value, and the terminating 0
+        char buffer[2 + 2 * sizeof(std::uintptr_t) + 1] = {'0', 'x'};
         auto value = reinterpret_cast<std::uintptr_t>(address);
-        for (std::size_t i = 2 * sizeof(address); i != 0; --i)
+        for (std::size_t i = 2 * sizeof(std::uintptr_t); i != 0; --i)
         {
             buffer[1 + i] = "0123456789abcdef"[value & 0xf];
             value >>= 4;
@@ -257,6 +277,25 @@ namespace hpx::threads::coroutines {
     void terminate_on_signal(
         int signum, siginfo_t const* info, bool stack_overflow) noexcept
     {
+        // Block the other signals the handlers are installed for on this
+        // thread before anything else, so that none of them enters this
+        // function again on the thread that reports (it would wait below for
+        // itself forever). A write to stderr that is a pipe nobody reads
+        // then fails with EPIPE instead of raising SIGPIPE. A fault while
+        // reporting (SIGSEGV, SIGBUS, ...) can't be blocked: the kernel
+        // gives it the default action, which ends the process. SIGALRM stays
+        // unblocked for the watchdog.
+        sigset_t handled;
+        sigemptyset(&handled);
+        sigaddset(&handled, SIGINT);
+        sigaddset(&handled, SIGBUS);
+        sigaddset(&handled, SIGFPE);
+        sigaddset(&handled, SIGILL);
+        sigaddset(&handled, SIGPIPE);
+        sigaddset(&handled, SIGSEGV);
+        sigaddset(&handled, SIGSYS);
+        ::pthread_sigmask(SIG_BLOCK, &handled, nullptr);
+
         // Another thread reports a signal already: wait for it to end the
         // process. Its watchdog ends it if it blocks; while it waits for a
         // debugger this thread waits too.
@@ -295,11 +334,12 @@ namespace hpx::threads::coroutines {
                 write_on_terminate("signal ");
                 write_number_on_terminate(static_cast<std::uint64_t>(signum));
             }
-            // A positive si_code means the kernel raised the signal: for a
-            // fault si_addr is the address (even if null). Otherwise it was
-            // sent (kill, raise, pthread_kill) and si_pid is the sender, the
-            // only clue for a SIGSEGV or SIGINT that comes from elsewhere.
-            if (info != nullptr && info->si_code > 0)
+            // For a fault the kernel raised, si_addr is the address (even if
+            // null). A signal sent with kill, sigqueue or pthread_kill names
+            // its sender in si_pid, the only clue for a SIGSEGV or SIGINT
+            // that comes from elsewhere. Other sources (timers, ...) give
+            // neither.
+            if (is_signal_from_fault(info))
             {
                 if (signum == SIGSEGV || signum == SIGBUS || signum == SIGILL ||
                     signum == SIGFPE)
@@ -308,7 +348,7 @@ namespace hpx::threads::coroutines {
                     write_address_on_terminate(info->si_addr);
                 }
             }
-            else if (info != nullptr)
+            else if (info != nullptr && is_sent_by_process(info))
             {
                 write_on_terminate(", sent by process ");
                 write_number_on_terminate(

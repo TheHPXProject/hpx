@@ -109,7 +109,7 @@ namespace hpx::threads::coroutines {
         siginfo_t const* infoptr, void const* ctxptr) noexcept
     {
         // a SIGSEGV sent by kill or pthread_kill has no faulting address
-        if (infoptr->si_code <= 0)
+        if (!is_signal_from_fault(infoptr))
             return false;
 
         auto const* uc_ctx = static_cast<ucontext_t const*>(ctxptr);

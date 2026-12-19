@@ -334,10 +334,9 @@ namespace hpx::threads::coroutines {
                     thread_local alt_stack segv_stack;
                     segv_stack.install();
 
-                    // The handler returns from faults it doesn't report, and
-                    // the faulting instruction runs again. With SA_RESETHAND it
-                    // then gets the default action and ends the process,
-                    // instead of entering the handler forever.
+                    // With SA_RESETHAND a fault while the handler reports one
+                    // gets the default action and ends the process, instead
+                    // of entering the handler again.
                     std::memset(&action, '\0', sizeof(action));
                     action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
                     action.sa_sigaction =
@@ -351,9 +350,21 @@ namespace hpx::threads::coroutines {
             }
 
 #if defined(HPX_HAVE_STACKOVERFLOW_DETECTION)
+            // This handler replaces the one of the runtime for SIGSEGV (see
+            // hpx::set_error_handlers), so it reports every fault, not only
+            // stack overflows, as in context_linux_x86.hpp.
+            // terminate_on_signal doesn't return, and does only what is safe
+            // in a signal handler.
             static void sigsegv_handler(
                 int signum, siginfo_t* infoptr, void* ctxptr)
             {
+                // sent by kill or pthread_kill: there is no faulting address
+                // to compare with the stack pointer
+                if (!is_signal_from_fault(infoptr))
+                {
+                    terminate_on_signal(signum, infoptr);
+                }
+
                 ucontext_t* uc_ctx = static_cast<ucontext_t*>(ctxptr);
                 char* sigsegv_ptr = static_cast<char*>(infoptr->si_addr);
 
@@ -376,23 +387,13 @@ namespace hpx::threads::coroutines {
                     (sigsegv_ptr - stk_ptr) :
                     (stk_ptr - sigsegv_ptr);
 
-                // As in context_linux_x86.hpp: terminate_on_signal doesn't
-                // return, and does only what is safe in a signal handler
-                if (infoptr->si_code <= 0)
-                {
-                    // sent by kill or pthread_kill: returning would ignore it,
-                    // as no faulting instruction runs again
-                    terminate_on_signal(signum, infoptr);
-                }
-
                 // faults that are not close to the stack pointer, like a null
                 // pointer dereference, are not reported as a stack overflow
-                if (stk_ptr != nullptr &&
+                bool const stack_overflow = stk_ptr != nullptr &&
                     static_cast<size_t>(addr_delta) <
-                        coroutine_stackoverflow_addr_epsilon)
-                {
-                    terminate_on_signal(signum, infoptr, true);
-                }
+                        coroutine_stackoverflow_addr_epsilon;
+
+                terminate_on_signal(signum, infoptr, stack_overflow);
             }
 #endif
             ~ucontext_context_impl()

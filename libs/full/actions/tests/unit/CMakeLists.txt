@@ -1,4 +1,4 @@
-# Copyright (c) 2011 Bryce Adelstein-Lelbach
+# Copyright (c) 2011-2026 Bryce Adelstein-Lelbach
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -88,13 +88,11 @@ if(stackoverflow_tests)
 endif()
 
 if(posix_stackoverflow_tests)
-  # the POSIX handler prints nothing for a fault that isn't an overflow, the
-  # process has to end with SIGSEGV instead of entering the handler again until
-  # the test times out. hpxrun.py reports it as -11, or as 139 through srun
-  # (which exits with 128 + the signal)
+  # like the x86 handler, the POSIX handler reports a null pointer dereference
+  # as a fatal error, not as an overflow
   set_tests_properties(
     tests.unit.modules.actions.thread_stacksize_overflow_v2
-    PROPERTIES PASS_REGULAR_EXPRESSION "unexpected error code of (-11|139)"
-               FAIL_REGULAR_EXPRESSION "Stack overflow in coroutine"
+    PROPERTIES PASS_REGULAR_EXPRESSION "\\{what\\}: " FAIL_REGULAR_EXPRESSION
+               "Stack overflow in coroutine"
   )
 endif()
