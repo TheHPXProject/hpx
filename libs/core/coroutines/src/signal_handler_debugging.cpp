@@ -256,13 +256,21 @@ namespace hpx::threads::coroutines {
 
     void prepare_signal_handlers() noexcept
     {
-        if (::gethostname(host_name_on_terminate,
-                sizeof(host_name_on_terminate) - 1) != 0)
-        {
-            host_name_on_terminate[0] = '\0';
-        }
-        // gethostname doesn't terminate a truncated name on all systems
-        host_name_on_terminate[sizeof(host_name_on_terminate) - 1] = '\0';
+        // The host name is filled only once: on a restart of the runtime the
+        // handlers of the first start are still installed, and may read it
+        // at any time. (A static's initialization runs once, also if the
+        // runtime is started concurrently, and the handlers are installed
+        // only after it.)
+        [[maybe_unused]] static bool const host_name_prepared = [] {
+            if (::gethostname(host_name_on_terminate,
+                    sizeof(host_name_on_terminate) - 1) != 0)
+            {
+                host_name_on_terminate[0] = '\0';
+            }
+            // gethostname doesn't terminate a truncated name on all systems
+            host_name_on_terminate[sizeof(host_name_on_terminate) - 1] = '\0';
+            return true;
+        }();
 
 #if defined(HPX_COROUTINES_SIGNAL_HANDLER_BACKTRACE)
         // load the unwinder now, see backtrace_prepared

@@ -66,6 +66,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -1002,15 +1003,24 @@ namespace hpx {
                 // leaving hpx::init. Its thread pools haven't started yet.
                 try
                 {
+#if !defined(HPX_WINDOWS)
+                    // The handlers of fatal signals print the locality, but
+                    // can't ask for it. A runtime started before in this
+                    // process may have set it: it isn't known until this one
+                    // sets it (a distributed runtime once AGAS assigned it,
+                    // a crash while it connects must not be reported as one
+                    // of the locality of an earlier runtime).
+                    // (no locality: the value of naming::invalid_locality_id,
+                    // which isn't available in a local build)
+                    hpx::threads::coroutines::set_locality_id_on_terminate(
+                        ~static_cast<std::uint32_t>(0));
+#endif
                     if (cmdline.rtcfg_.mode_ == runtime_mode::local)
                     {
                         LPROGRESS_ << "creating local runtime";
                         rt.reset(new hpx::runtime(cmdline.rtcfg_, true));
 #if !defined(HPX_WINDOWS)
-                        // the handlers of fatal signals print the locality,
-                        // but can't ask for it. A distributed runtime sets it
-                        // once AGAS assigned it: a crash while it connects
-                        // must not be reported as one of locality 0.
+                        // a local runtime is locality 0
                         hpx::threads::coroutines::set_locality_id_on_terminate(
                             0);
 #endif
