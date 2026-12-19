@@ -472,6 +472,24 @@ namespace hpx::agas::detail::impl {
         }
     }
 
+    // Returns the locality the given object lives on, asks the locality
+    // managing its id (the cache may be outdated, the object may have been
+    // migrated). Waits for a migration of the object to end.
+    std::uint32_t get_object_locality(naming::gid_type const& gid)
+    {
+        agas::addressing_service* agas_client = naming::get_agas_client_ptr();
+        if (agas_client == nullptr)
+        {
+            return naming::invalid_locality_id;
+        }
+
+        auto result = agas_client->resolve_full_async(gid);
+        naming::address const addr = result.has_value() ?
+            HPX_MOVE(result).get_value() :
+            HPX_MOVE(result).get_future().get();
+        return naming::get_locality_id_from_gid(addr.locality_);
+    }
+
     hpx::future<void> mark_as_migrated(naming::gid_type const& gid,
         hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,
         bool expect_to_be_marked_as_migrating)
@@ -687,6 +705,11 @@ namespace hpx::agas {
             // requests for these objects would wait forever otherwise.
             parcelset::detail::add_locality_lost_handler(
                 &detail::impl::end_migrations_of_locality);
+
+            // The calls to objects that can be migrated are abandoned if the
+            // locality their object lives on is lost.
+            parcelset::detail::set_object_locality_resolver(
+                &detail::impl::get_object_locality);
 #endif
         }
     };
