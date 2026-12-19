@@ -8,8 +8,12 @@
 
 #include <hpx/config.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <optional>
+#include <vector>
 
 namespace hpx::components::server::detail {
 
@@ -39,16 +43,38 @@ namespace hpx::components::server::detail {
             undeliverable_probes < max_undeliverable_probes;
     }
 
+    /// \brief Builds the ring the termination detection token travels.
+    ///
+    /// The initiator builds the ring from the localities it knows of at the
+    /// start of each probe and sends it along with the token, so that every
+    /// locality forwards the token over the same ring, whatever localities it
+    /// knows of itself. Locality ids are not contiguous once a locality has
+    /// gone away (e.g. after hpx::force_disconnect()), and a locality
+    /// connecting later gets a higher id than all others, so the ring is made
+    /// of the ids themselves rather than of a range of ids.
+    ///
+    /// \param locality_ids  The ids of the localities to include, in any
+    ///                      order, duplicates allowed.
+    ///
+    /// \return The ids, highest first, without duplicates.
+    HPX_CXX_EXPORT inline std::vector<std::uint32_t> dijkstra_make_ring(
+        std::vector<std::uint32_t> locality_ids)
+    {
+        std::ranges::sort(locality_ids, std::ranges::greater{});
+        auto const duplicates = std::ranges::unique(locality_ids);
+        locality_ids.erase(duplicates.begin(), duplicates.end());
+        return locality_ids;
+    }
+
     /// \brief Pure ring-walk decision logic used while forwarding the Dijkstra
     ///        termination detection token.
     ///
-    /// Starting at \p locality_id, this walks backwards through the locality
-    /// ring (locality_id - 1, locality_id - 2, ...) until either the token has
-    /// been handed off successfully or the walk reaches
-    /// \p initiating_locality_id. \p locality_id is updated in-place to
-    /// reflect where the walk stopped, matching the historical behavior of this
-    /// loop (a subsequent call by the same caller resumes the walk from that
-    /// point instead of restarting at the top of the ring).
+    /// Hands the token to the entries of \p ring that follow \p locality_id,
+    /// in ring order and wrapping around from the last entry to the first,
+    /// until one of the sends succeeds. The walk ends with
+    /// \p initiating_locality_id, which is always the last candidate: a token
+    /// that can't be handed to any locality in between goes back to the
+    /// initiator directly. Each entry is tried at most once.
     ///
     /// The actual network operation is injected through \p send_token so that
     /// this ring-walk logic can be exercised without any dependency on AGAS,
@@ -59,37 +85,54 @@ namespace hpx::components::server::detail {
     ///                     returns true if the token was successfully handed
     ///                     off to that locality.
     ///
-    /// \param locality_id             Current locality to walk backwards
-    ///                                from; updated in-place to reflect where
-    ///                                the walk stopped.
-    /// \param initiating_locality_id  Locality where the ring walk began and
-    ///                                where the walk must stop if no successful
-    ///                                handoff occurs.
+    /// \param ring                    The ring the initiator built for this
+    ///                                probe (see dijkstra_make_ring()); it
+    ///                                contains \p initiating_locality_id.
+    /// \param locality_id             The locality the token is at.
+    /// \param initiating_locality_id  The locality that initiated the probe.
     /// \param send_token              Callable used to attempt handing off
     ///                                the token to a candidate locality.
     ///
-    /// \return true if the token was handed off, false if the walk reached
-    ///         \p initiating_locality_id without a successful send (the caller
-    ///         is then responsible for the fallback of sending directly to
-    ///         \p initiating_locality_id).
+    /// \return The id of the locality the token was handed to, or no value if
+    ///         every send failed, the one to the initiator included (the caller
+    ///         is then responsible for any further attempts). No send is
+    ///         attempted if \p locality_id is not part of \p ring, i.e. the
+    ///         token is not for this locality.
     ///
-    /// \note   The initiator is itself the last candidate of the walk when
-    ///         \p initiating_locality_id is 0, because the ring wraps through
-    ///         it. That send is local and always succeeds, so a true return
-    ///         does not on its own mean the token reached another locality;
-    ///         a caller that needs to know must check the target it was
-    ///         handed to.
+    /// \note   The send to the initiator is local, and always succeeds, when
+    ///         the initiator itself forwards the token, which happens when
+    ///         no other locality accepted it. The caller can tell from the
+    ///         returned id.
     HPX_CXX_EXPORT template <typename SendToken>
-    bool dijkstra_forward_token(std::uint32_t& locality_id,
+    std::optional<std::uint32_t> dijkstra_forward_token(
+        std::vector<std::uint32_t> const& ring, std::uint32_t const locality_id,
         std::uint32_t const initiating_locality_id, SendToken&& send_token)
     {
-        while (locality_id > 0 && locality_id != initiating_locality_id)
+        auto const here = std::ranges::find(ring, locality_id);
+        if (here == ring.end())
         {
-            if (send_token(--locality_id))
+            return std::nullopt;
+        }
+
+        // Walk the entries following this locality, wrapping around, until
+        // the walk reaches the initiator (tried as the last candidate) or
+        // gets back to this locality (if the initiator is missing from the
+        // ring, which the initiator never does).
+        std::size_t const size = ring.size();
+        std::size_t pos = static_cast<std::size_t>(here - ring.begin());
+        for (std::size_t step = 1; step != size; ++step)
+        {
+            pos = (pos + 1) % size;
+            std::uint32_t const target = ring[pos];
+            if (send_token(target))
             {
-                return true;
+                return target;
+            }
+            if (target == initiating_locality_id)
+            {
+                break;
             }
         }
-        return false;
+        return std::nullopt;
     }
 }    // namespace hpx::components::server::detail

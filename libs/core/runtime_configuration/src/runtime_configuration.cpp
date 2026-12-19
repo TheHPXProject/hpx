@@ -471,6 +471,11 @@ namespace hpx::util {
             "rpc_timeout = ${HPX_AGAS_RPC_TIMEOUT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_AGAS_RPC_TIMEOUT)) "}",
 
+            // the time limit (in ms) for handing a termination detection
+            // token to another locality
+            "[hpx.termination_detection]",
+            "send_timeout = ${HPX_TERMINATION_DETECTION_SEND_TIMEOUT:10000}",
+
             "[hpx.components]",
             "load_external = ${HPX_LOAD_EXTERNAL_COMPONENTS:1}",
 

@@ -6,6 +6,7 @@
 
 // Unit tests for the ring-walk fallback logic used while forwarding the
 // Dijkstra termination detection token (see
+// hpx::components::server::detail::dijkstra_make_ring and
 // hpx::components::server::detail::dijkstra_forward_token). These tests
 // exercise the pure decision logic through a mocked send callback, without
 // requiring AGAS, parcels, or a running distributed runtime.
@@ -16,9 +17,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 using hpx::components::server::detail::dijkstra_forward_token;
+using hpx::components::server::detail::dijkstra_make_ring;
 using hpx::components::server::detail::dijkstra_should_reprobe;
 
 namespace {
@@ -52,71 +55,45 @@ namespace {
     };
 }    // namespace
 
+// The ring of five localities without gaps, as the initiator builds it.
+std::vector<std::uint32_t> const full_ring{4, 3, 2, 1, 0};
+
 // 1. Happy path -- immediate neighbor alive.
 void test_immediate_neighbor_alive()
 {
-    std::uint32_t locality_id = 4;
-    constexpr std::uint32_t initiating_locality_id = 0;
-
     mock_send send({3});
-    bool const result =
-        dijkstra_forward_token(locality_id, initiating_locality_id, send);
+    auto const result = dijkstra_forward_token(full_ring, 4, 0, send);
 
-    HPX_TEST(result);
-    HPX_TEST_EQ(send.calls_.size(), static_cast<std::size_t>(1));
-    HPX_TEST_EQ(send.calls_[0], static_cast<std::uint32_t>(3));
-    HPX_TEST_EQ(send.succeeded_calls_.size(), static_cast<std::size_t>(1));
-    HPX_TEST_EQ(send.succeeded_calls_[0], static_cast<std::uint32_t>(3));
-    HPX_TEST_EQ(locality_id, static_cast<std::uint32_t>(3));
+    HPX_TEST(result == std::optional<std::uint32_t>(3));
+    std::vector<std::uint32_t> const expected_calls{3};
+    HPX_TEST(send.calls_ == expected_calls);
 }
 
 // 2. One dead intermediate locality -- the walk should skip it rather than
 //    looping forever or stopping early.
 void test_one_dead_intermediate_locality()
 {
-    std::uint32_t locality_id = 4;
-    constexpr std::uint32_t initiating_locality_id = 0;
-
     mock_send send({2});
-    bool const result =
-        dijkstra_forward_token(locality_id, initiating_locality_id, send);
+    auto const result = dijkstra_forward_token(full_ring, 4, 0, send);
 
-    HPX_TEST(result);
+    HPX_TEST(result == std::optional<std::uint32_t>(2));
     std::vector<std::uint32_t> const expected_calls{3, 2};
     HPX_TEST(send.calls_ == expected_calls);
-    std::vector<std::uint32_t> const expected_succeeded_calls{2};
-    HPX_TEST(send.succeeded_calls_ == expected_succeeded_calls);
-    HPX_TEST_EQ(locality_id, static_cast<std::uint32_t>(2));
 }
 
-// 3. All intermediates dead down to the initiator -- the walk returns false
-//    once it reaches the initiating locality, leaving the fallback send to the
-//    initiator to the caller. Note that the initiator is the walk's own last
-//    candidate here (the calls end at 0), and this mock fails it like any
-//    other; in production that send is local and succeeds, which is why the
-//    return value alone cannot tell the caller whether the token left this
-//    locality. See test 9.
+// 3. All intermediates dead -- the walk ends with the initiator, its last
+//    candidate, and reports that no send succeeded if that one fails too. In
+//    production the send to the initiator only fails if it is another
+//    locality; see test 9 for the initiator forwarding the token itself.
 void test_all_intermediates_dead_reaches_initiator()
 {
-    std::uint32_t locality_id = 4;
-    constexpr std::uint32_t initiating_locality_id = 0;
-
     mock_send send({});
-    bool const result =
-        dijkstra_forward_token(locality_id, initiating_locality_id, send);
+    auto const result = dijkstra_forward_token(full_ring, 4, 0, send);
 
     HPX_TEST(!result);
     std::vector<std::uint32_t> const expected_calls{3, 2, 1, 0};
     HPX_TEST(send.calls_ == expected_calls);
     HPX_TEST(send.succeeded_calls_.empty());
-    HPX_TEST_EQ(locality_id, initiating_locality_id);
-
-    // caller-side fallback: send directly to the initiator exactly once
-    mock_send fallback_send({});
-    bool const fallback_result = fallback_send(initiating_locality_id);
-    HPX_TEST(!fallback_result);
-    HPX_TEST_EQ(fallback_send.calls_.size(), static_cast<std::size_t>(1));
-    HPX_TEST_EQ(fallback_send.calls_[0], initiating_locality_id);
 }
 
 // 4. Fallback target itself unreachable -- the walk truthfully reports that
@@ -128,14 +105,11 @@ void test_all_intermediates_dead_reaches_initiator()
 void test_fallback_to_initiator_also_unreachable()
 {
     constexpr int max_fallback_attempts = 3;
-
-    std::uint32_t locality_id = 4;
     constexpr std::uint32_t initiating_locality_id = 0;
 
     mock_send send({});
-    bool const result =
-        dijkstra_forward_token(locality_id, initiating_locality_id, send);
-    HPX_TEST(!result);
+    HPX_TEST(
+        !dijkstra_forward_token(full_ring, 4, initiating_locality_id, send));
 
     // the fallback send to the initiator fails on every attempt
     mock_send fallback_send({});
@@ -153,104 +127,63 @@ void test_fallback_to_initiator_also_unreachable()
     {
         HPX_TEST_EQ(call, initiating_locality_id);
     }
-    HPX_TEST(fallback_send.succeeded_calls_.empty());
 }
 
-// 5. Wrap-around when locality_id == 0 is handled by the caller before
-//    invoking dijkstra_forward_token; verify the first probed target is
-//    num_localities - 1.
-void test_wrap_around_before_forwarding()
+// 5. Wrap-around -- the token at the last entry of the ring goes on to the
+//    first one, i.e. the initiator 0 starts a probe at the highest id.
+void test_wrap_around()
 {
-    constexpr std::uint32_t num_localities = 5;
-    std::uint32_t locality_id = 0;
-    if (0 == locality_id)
-        locality_id = num_localities;
+    mock_send send({4});
+    auto const result = dijkstra_forward_token(full_ring, 0, 0, send);
 
-    constexpr std::uint32_t initiating_locality_id = 0;
+    HPX_TEST(result == std::optional<std::uint32_t>(4));
+    std::vector<std::uint32_t> const expected_calls{4};
+    HPX_TEST(send.calls_ == expected_calls);
 
-    mock_send send({});
-    bool const result =
-        dijkstra_forward_token(locality_id, initiating_locality_id, send);
-
-    HPX_TEST(!result);
-    HPX_TEST(!send.calls_.empty());
-    HPX_TEST_EQ(send.calls_[0], num_localities - 1);
-    HPX_TEST(send.succeeded_calls_.empty());
+    // An initiator in the middle of the ring: the token at 0 wraps around to
+    // 4 and travels on down to the initiator.
+    mock_send middle({});
+    HPX_TEST(!dijkstra_forward_token(full_ring, 0, 2, middle));
+    std::vector<std::uint32_t> const expected_middle{4, 3, 2};
+    HPX_TEST(middle.calls_ == expected_middle);
 }
 
-// 6. No forwarding when already at the initiator -- guards against an
-//    accidental self-send loop.
-void test_no_forwarding_when_already_at_initiator()
+// 6. Gaps -- the ring holds the ids of the localities that exist, whatever
+//    their values, so localities above the number of localities (one that
+//    connected later) are asked, and ids of localities that have gone away
+//    are never tried.
+void test_ring_with_gaps()
 {
-    std::uint32_t locality_id = 2;
-    constexpr std::uint32_t initiating_locality_id = 2;
+    std::vector<std::uint32_t> const ring = dijkstra_make_ring({0, 7, 3, 7});
+    std::vector<std::uint32_t> const expected_ring{7, 3, 0};
+    HPX_TEST(ring == expected_ring);
 
-    mock_send send({});
-    bool const result =
-        dijkstra_forward_token(locality_id, initiating_locality_id, send);
+    // a probe started by 0 is handed to 7 first
+    mock_send send({7});
+    HPX_TEST(dijkstra_forward_token(ring, 0, 0, send) ==
+        std::optional<std::uint32_t>(7));
 
-    HPX_TEST(!result);
+    // 7 skips the ids 6 to 4, which are not part of the ring
+    mock_send from_7({});
+    HPX_TEST(!dijkstra_forward_token(ring, 7, 0, from_7));
+    std::vector<std::uint32_t> const expected_calls{3, 0};
+    HPX_TEST(from_7.calls_ == expected_calls);
+}
+
+// 7. A token for a ring this locality is not part of (a stale token of an
+//    earlier probe, for instance) is not forwarded at all; the initiator never
+//    forwards to itself unless no other locality accepted the token.
+void test_not_part_of_ring()
+{
+    mock_send send({0, 1, 2, 3, 4});
+    HPX_TEST(!dijkstra_forward_token(full_ring, 5, 0, send));
     HPX_TEST(send.calls_.empty());
-    HPX_TEST(send.succeeded_calls_.empty());
-}
 
-// 7. Regression for the --hpx:threads=1 termination-detection livelock
-//    (dijkstra_termination_detection). The retry loop restarts the ring cursor
-//    for every probe; dijkstra_forward_token consumes it (walks it backwards
-//    in-place), so a probe that resumes from the leftover value walks past the
-//    remaining localities and the initiator ends up handing the token to
-//    itself, which can never terminate. These cases pin the two-probe contract
-//    the loop must uphold, exercised through the real forwarding helper.
-void test_repeated_probe_restarts_cursor()
-{
-    constexpr std::uint32_t initiating_locality_id = 0;
-    constexpr std::uint32_t num_localities = 2;
-
-    // The initiator's predecessor in the ring, recomputed at the start of each
-    // probe (this mirrors dijkstra_termination_detection).
-    auto const probe_start = [](std::uint32_t const initiating,
-                                 std::uint32_t const n) {
-        std::uint32_t target = initiating;
-        if (0 == target)
-            target = n;
-        return target;
-    };
-
-    // Restarting the cursor for each of two probes reaches N-1 every time and
-    // never targets the initiator.
-    {
-        mock_send send({num_localities - 1});    // only the neighbor is alive
-        for (int probe = 0; probe != 2; ++probe)
-        {
-            std::uint32_t target =
-                probe_start(initiating_locality_id, num_localities);
-            HPX_TEST(
-                dijkstra_forward_token(target, initiating_locality_id, send));
-        }
-        std::vector<std::uint32_t> const expected_calls = {
-            num_localities - 1, num_localities - 1};
-        HPX_TEST(send.calls_ == expected_calls);
-        for (std::uint32_t const call : send.calls_)
-        {
-            HPX_TEST_NEQ(call, initiating_locality_id);
-        }
-    }
-
-    // The failure mode being guarded against: reusing the cursor consumed by
-    // the first probe makes the second walk fall straight through to the
-    // initiator, i.e. the token is handed to the initiator itself.
-    {
-        mock_send send({num_localities - 1});
-        std::uint32_t target =
-            probe_start(initiating_locality_id, num_localities);
-        HPX_TEST(dijkstra_forward_token(target, initiating_locality_id, send));
-        HPX_TEST_EQ(target, num_localities - 1);    // cursor consumed
-
-        bool const reused =
-            dijkstra_forward_token(target, initiating_locality_id, send);
-        HPX_TEST(!reused);
-        HPX_TEST_EQ(target, initiating_locality_id);
-    }
+    // a ring with only the initiator: no other locality to hand the token to
+    mock_send alone({0});
+    HPX_TEST(
+        !dijkstra_forward_token(std::vector<std::uint32_t>{0}, 0, 0, alone));
+    HPX_TEST(alone.calls_.empty());
 }
 
 // 8. Regression for the unbounded retry when the token cannot be handed to any
@@ -284,17 +217,16 @@ void test_undeliverable_probes_are_bounded()
 }
 
 // 9. The loop drives that predicate off a real ring walk. The initiator is the
-//    walk's own last candidate when it is locality 0, because the ring wraps
-//    through it, and that send is local and always succeeds. A broken ring
-//    therefore still reports a successful handoff, so the bound has to count
-//    probes that reached no other locality rather than probes that failed to
-//    send. The bound then only has to fire for a busy initiator, since a
-//    passive one settles termination on the first probe: if nothing else is
-//    reachable, nothing else can still be running. These cases pin that down.
+//    walk's own last candidate, and when the initiator forwards the token, that
+//    send is local and always succeeds. A broken ring therefore still reports
+//    a successful handoff, so the bound has to count probes that reached no
+//    other locality rather than probes that failed to send. The bound then
+//    only has to fire for a busy initiator, since a passive one settles
+//    termination on the first probe: if nothing else is reachable, nothing
+//    else can still be running. These cases pin that down.
 void test_bound_reached_only_when_nothing_is_reachable()
 {
     constexpr std::uint32_t initiating_locality_id = 0;
-    constexpr std::uint32_t num_localities = 4;
     constexpr std::size_t max_probes = 3;
 
     // Whether the token comes back black is decided by the local thread
@@ -306,28 +238,17 @@ void test_bound_reached_only_when_nothing_is_reachable()
         bool initiator_black = false;
         do
         {
-            // The initiator's predecessor, recomputed per probe as the retry
-            // loop does.
-            std::uint32_t target = initiating_locality_id;
-            if (0 == target)
-                target = num_localities;
+            // The initiator walks the ring from its own entry, as the retry
+            // loop does for every probe.
+            auto target = dijkstra_forward_token(full_ring,
+                initiating_locality_id, initiating_locality_id, send);
 
-            bool reached_other_locality = false;
-            bool token_sent =
-                dijkstra_forward_token(target, initiating_locality_id,
-                    [&](std::uint32_t const target_locality_id) {
-                        bool const sent = send(target_locality_id);
-                        reached_other_locality |= sent &&
-                            target_locality_id != initiating_locality_id;
-                        return sent;
-                    });
-
-            if (!token_sent)
+            if (!target && send(initiating_locality_id))
             {
-                token_sent = send(initiating_locality_id);
+                target = initiating_locality_id;
             }
 
-            if (reached_other_locality)
+            if (target && *target != initiating_locality_id)
             {
                 undeliverable = 0;
             }
@@ -376,9 +297,9 @@ void test_bound_reached_only_when_nothing_is_reachable()
     }
 
     {
-        mock_send send({num_localities - 1});    // intact ring
+        mock_send send({4});    // intact ring
         HPX_TEST_EQ(run_probes(send, false), static_cast<std::size_t>(1));
-        std::vector<std::uint32_t> const expected = {num_localities - 1};
+        std::vector<std::uint32_t> const expected = {4};
         HPX_TEST(send.succeeded_calls_ == expected);
     }
 }
@@ -389,9 +310,9 @@ int main()
     test_one_dead_intermediate_locality();
     test_all_intermediates_dead_reaches_initiator();
     test_fallback_to_initiator_also_unreachable();
-    test_wrap_around_before_forwarding();
-    test_no_forwarding_when_already_at_initiator();
-    test_repeated_probe_restarts_cursor();
+    test_wrap_around();
+    test_ring_with_gaps();
+    test_not_part_of_ring();
     test_undeliverable_probes_are_bounded();
     test_bound_reached_only_when_nothing_is_reachable();
 

@@ -194,8 +194,15 @@ namespace hpx::components::server {
 
         /// \brief termination detection
 #if defined(HPX_HAVE_NETWORKING)
+        //
+        // The token carries the probe it belongs to (\a probe, numbered by
+        // the initiator) and the ring the initiator built for that probe
+        // (\a ring, see detail::dijkstra_make_ring()). A token of a probe a
+        // locality has already seen (a duplicate, e.g. of a send that timed
+        // out but was delivered anyway) or of an earlier probe is dropped.
         void dijkstra_termination(std::uint32_t initiating_locality_id,
-            std::uint32_t num_localities, bool dijkstra_token);
+            std::uint64_t probe, std::vector<std::uint32_t> const& ring,
+            bool dijkstra_token);
 #endif
 
         ///////////////////////////////////////////////////////////////////////
@@ -386,14 +393,15 @@ namespace hpx::components::server {
             hpx::program_options::options_description& options,
             std::set<std::string>& startup_handled);
 
-        // the name says it all
-        std::size_t dijkstra_termination_detection(
-            std::vector<hpx::id_type> const& locality_ids);
+        // Runs termination detection over all localities that exist at the
+        // time; the ring of localities is built anew for every probe (see
+        // detail::dijkstra_make_ring()). Returns the number of probes.
+        std::size_t dijkstra_termination_detection();
 
 #if defined(HPX_HAVE_NETWORKING)
         bool send_dijkstra_termination_token(std::uint32_t target_locality_id,
-            std::uint32_t initiating_locality_id, std::uint32_t num_localities,
-            bool dijkstra_token);
+            std::uint32_t initiating_locality_id, std::uint64_t probe,
+            std::vector<std::uint32_t> const& ring, bool dijkstra_token);
 #endif
 
     private:
@@ -411,6 +419,23 @@ namespace hpx::components::server {
         dijkstra_mtx_type dijkstra_mtx_;
         std::unique_ptr<hpx::latch> dijkstra_cond_;
         std::atomic<bool> dijkstra_color_;    // false: white, true: black
+
+        // The number of the last probe this locality initiated. Probe numbers
+        // start at 1 and are never reused, across all termination detection
+        // rounds of this locality.
+        std::uint64_t dijkstra_last_initiated_probe_ = 0;
+
+        // On the initiator: the number of the probe whose token is awaited,
+        // 0 if none is. The first token of that probe to arrive resets it to
+        // 0, any later one (a duplicate) and any token of an earlier probe is
+        // dropped. Guarded by dijkstra_mtx_, together with the latch the
+        // token counts down (dijkstra_cond_).
+        std::uint64_t dijkstra_awaited_probe_ = 0;
+
+        // On the other localities: the highest probe number whose token this
+        // locality has forwarded. A token whose probe number is not higher is
+        // a duplicate or belongs to an earlier probe, and is dropped.
+        std::atomic<std::uint64_t> dijkstra_forwarded_probe_ = 0;
 #endif
 
         plugin_map_mutex_type p_mtx_;

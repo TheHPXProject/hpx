@@ -1941,6 +1941,32 @@ The ``hpx.agas`` configuration section
        the ``HPX_AGAS_RPC_TIMEOUT`` environment variable, or updated at
        runtime via the atomic setter ``hpx::agas::set_rpc_timeout()``.
 
+The ``hpx.termination_detection`` configuration section
+.......................................................
+
+.. code-block:: ini
+
+   [hpx.termination_detection]
+   send_timeout = ${HPX_TERMINATION_DETECTION_SEND_TIMEOUT:10000}
+
+.. _ini_hpx_termination_detection:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.termination_detection.send_timeout``
+     * This property specifies the time limit (in milliseconds) for handing
+       the token of the distributed termination detection, which runs when
+       the runtime shuts down, to another locality. A send that doesn't
+       complete in time counts as failed, and the token is handed to the next
+       locality instead. Not all parcelports report a failed send, so without
+       a limit the termination detection could wait for a locality that is
+       gone. Defaults to ``10000`` ms. This property can be configured at
+       startup (e.g., ``--hpx:ini=hpx.termination_detection.send_timeout=val``)
+       or set through the ``HPX_TERMINATION_DETECTION_SEND_TIMEOUT``
+       environment variable.
+
 The ``hpx.commandline`` configuration section
 .............................................
 
