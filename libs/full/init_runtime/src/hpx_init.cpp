@@ -876,6 +876,22 @@ namespace hpx {
                     return result;
                 }
 
+#if !defined(HPX_WINDOWS)
+                // The handlers of fatal signals print the locality, but can't
+                // ask for it. A runtime started before in this process may
+                // have set it: it isn't known until this one sets it (a
+                // distributed runtime once AGAS assigned it). Reset here,
+                // before init_environment() installs the handlers and before
+                // params.rp_callback runs, so that a crash anywhere during
+                // this startup isn't reported as one of the locality of an
+                // earlier runtime. (Only once no runtime is up, the locality
+                // of a running one stays.)
+                // (no locality: the value of naming::invalid_locality_id,
+                // which isn't available in a local build)
+                hpx::threads::coroutines::set_locality_id_on_terminate(
+                    ~static_cast<std::uint32_t>(0));
+#endif
+
 #if defined(HPX_HAVE_NETWORKING)
                 hpx::util::command_line_handling cmdline{
                     hpx::util::runtime_configuration(argv[0], params.mode,
@@ -1003,18 +1019,6 @@ namespace hpx {
                 // leaving hpx::init. Its thread pools haven't started yet.
                 try
                 {
-#if !defined(HPX_WINDOWS)
-                    // The handlers of fatal signals print the locality, but
-                    // can't ask for it. A runtime started before in this
-                    // process may have set it: it isn't known until this one
-                    // sets it (a distributed runtime once AGAS assigned it,
-                    // a crash while it connects must not be reported as one
-                    // of the locality of an earlier runtime).
-                    // (no locality: the value of naming::invalid_locality_id,
-                    // which isn't available in a local build)
-                    hpx::threads::coroutines::set_locality_id_on_terminate(
-                        ~static_cast<std::uint32_t>(0));
-#endif
                     if (cmdline.rtcfg_.mode_ == runtime_mode::local)
                     {
                         LPROGRESS_ << "creating local runtime";
