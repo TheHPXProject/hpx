@@ -47,6 +47,25 @@ if(NOT TARGET tracy::tracy)
       ON
       CACHE BOOL "" FORCE
   )
+  if(HPX_WITH_TRACY_REMOTE_ACCESS)
+    set(TRACY_ONLY_LOCALHOST
+        OFF
+        CACHE BOOL "" FORCE
+    )
+    set(TRACY_NO_BROADCAST
+        OFF
+        CACHE BOOL "" FORCE
+    )
+  else()
+    set(TRACY_ONLY_LOCALHOST
+        ON
+        CACHE BOOL "" FORCE
+    )
+    set(TRACY_NO_BROADCAST
+        ON
+        CACHE BOOL "" FORCE
+    )
+  endif()
 
   fetchcontent_makeavailable(tracy)
 

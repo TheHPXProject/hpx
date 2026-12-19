@@ -84,6 +84,11 @@ stores thread descriptions, so task names need no further CMake options (see
        -DHPX_WITH_TRACY=ON
    $ cmake --build build
 
+The client listens only on localhost and does not broadcast itself by default.
+Set ``HPX_WITH_TRACY_REMOTE_ACCESS=ON`` only on a trusted network if a remote
+profiler must connect. Tracy's network protocol is unauthenticated and
+unencrypted.
+
 You do not need to install Tracy first. At configure time, CMake downloads the
 Tracy client sources from `github.com/wolfpld/tracy
 <https://github.com/wolfpld/tracy>`_ and builds them together with |hpx|. The

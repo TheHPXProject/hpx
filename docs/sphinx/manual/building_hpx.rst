@@ -121,6 +121,12 @@ used CMake options.
    Enable |tracy|_ integration. This is enabled by default unless
    :option:`HPX_WITH_APEX` or :option:`HPX_WITH_ITTNOTIFY` is enabled.
    Set ``HPX_WITH_TRACY=OFF`` to build without a tracing backend.
+   When switching to APEX or ITTNotify in an existing build directory, also
+   set ``HPX_WITH_TRACY=OFF`` because its earlier value remains cached.
+   By default, the Tracy client accepts local profiler connections only and
+   does not broadcast itself. Set ``HPX_WITH_TRACY_REMOTE_ACCESS=ON`` to allow
+   remote connections on a trusted network; Tracy's protocol has no
+   authentication or encryption.
    Tracy shows task lifecycle, work stealing, suspension, and (with
    :option:`HPX_WITH_PARCEL_PROFILING`) distributed parcel events. See :ref:`optimizing_with_tracy` for
    build and attach instructions.

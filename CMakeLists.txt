@@ -1275,6 +1275,13 @@ if(HPX_WITH_TRACY)
     HPX_WITH_TRACY_TAG STRING "Tracy repository tag or branch" "v0.14.1"
     CATEGORY "Profiling"
   )
+  hpx_option(
+    HPX_WITH_TRACY_REMOTE_ACCESS
+    BOOL
+    "Allow remote Tracy profiler connections over an unauthenticated, unencrypted protocol (trusted networks only)."
+    OFF
+    CATEGORY "Profiling"
+  )
 endif()
 
 # Per-subsystem tracing gates (Tracy and ITTNotify; causal is Tracy-only),
