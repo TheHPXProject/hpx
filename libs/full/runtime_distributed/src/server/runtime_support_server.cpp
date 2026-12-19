@@ -133,6 +133,7 @@ namespace hpx::components::server {
       : stop_called_(false)
       , stop_done_(false)
       , terminated_(false)
+      , force_disconnected_(false)
       , main_thread_id_(std::this_thread::get_id())
       , shutdown_all_invoked_(false)
 #if defined(HPX_HAVE_NETWORKING)
@@ -177,6 +178,16 @@ namespace hpx::components::server {
         // Supervision is told first, as when the termination detection of
         // hpx::finalize() reaches this locality: a shutdown function may wait
         // for its services to end, which they do only once told.
+        //
+        // Once the lists have run, a concurrent hpx::disconnect() may reach
+        // stop() before this does. The locality has been removed by then,
+        // which stop() has to know: see force_disconnected_.
+        if (force_disconnect)
+        {
+            std::lock_guard<std::mutex> l(mtx_);
+            force_disconnected_ = true;
+        }
+
         if (force_disconnect &&
             (get_runtime().get_state() < hpx::state::pre_shutdown ||
                 shutdown_sequence_.load(std::memory_order_acquire) !=
@@ -870,6 +881,7 @@ namespace hpx::components::server {
         stop_called_ = false;
         stop_done_ = false;
         terminated_ = false;
+        force_disconnected_ = false;
         shutdown_all_invoked_.store(false);
 
         // A runtime that runs again runs its shutdown functions again.
@@ -891,7 +903,7 @@ namespace hpx::components::server {
     }
 
     void runtime_support::stop(double timeout, hpx::id_type const& respond_to,
-        bool const remove_from_remote_caches, bool const force_disconnect)
+        bool remove_from_remote_caches, bool force_disconnect)
     {
         // Push pending logs before taking the mutex, as cleanup can suspend.
         components::cleanup_logging();
@@ -900,6 +912,18 @@ namespace hpx::components::server {
         if (!stop_called_)
         {
             HPX_ASSERT(!terminated_);
+
+            // A locality that has been removed by another one stops as
+            // removed, also if a concurrent hpx::disconnect() of its own gets
+            // here first (see shutdown()): the removing locality has
+            // unregistered it, so it can't reach the others anymore to have
+            // itself removed from their caches and from AGAS (it would wait
+            // for answers that never come).
+            if (force_disconnected_)
+            {
+                remove_from_remote_caches = false;
+                force_disconnect = true;
+            }
 
             applier::applier& appl = hpx::applier::get_applier();
             threads::threadmanager& tm = appl.get_thread_manager();
