@@ -13,6 +13,7 @@
 
 #include <hpx/supervision/server/activity_agent.hpp>
 #include <hpx/supervision/server/agent.hpp>
+#include <hpx/supervision/server/running_callback.hpp>
 #include <hpx/supervision/server/supervision_manager.hpp>
 #include <hpx/supervision/supervision_api.hpp>
 #include <hpx/supervision/supervision_manager.hpp>
@@ -120,6 +121,26 @@ namespace hpx::supervision {
                 supervision_manager::get_service_instance(locality),
                 hpx::id_type::management_type::unmanaged);
             return hpx::async(Action(), dest, HPX_FORWARD(Args, args)...);
+        }
+
+        // A remote manager only removes an unregistered observer. Drain it
+        // once that has succeeded: a rejected request finishes no delivery.
+        // The delivery the calling thread runs for the observer, if any, is
+        // not waited for. DeactivateAndWait is the observer agent's
+        // deactivate_and_wait_action.
+        template <typename DeactivateAndWait>
+        hpx::future<void> drain_after_remote_unregister(
+            hpx::future<void>&& unregistered,
+            hpx::id_type const& observer_handle)
+        {
+            std::uint64_t const own_delivery =
+                server::detail::running_delivery(observer_handle);
+            return hpx::future<void>(unregistered.then(hpx::launch::sync,
+                [own_delivery, observer_handle](hpx::future<void>&& f) {
+                    f.get();
+                    return server::detail::drain_unregistered<
+                        DeactivateAndWait>(own_delivery, observer_handle);
+                }));
         }
     }    // namespace
 
@@ -435,14 +456,26 @@ namespace hpx::supervision {
         {
             using action_type =
                 server::supervision_manager::unregister_observer_action;
-            return supervision_dispatch<void, action_type>(
-                locality,
-                [&]() {
-                    get_supervision_manager().unregister_observer(
-                        observer_handle);
-                    return hpx::make_ready_future();
-                },
-                observer_handle);
+
+            hpx::future<void> unregistered =
+                supervision_dispatch<void, action_type>(
+                    locality,
+                    [&]() {
+                        get_supervision_manager().unregister_observer(
+                            observer_handle);
+                        return hpx::make_ready_future();
+                    },
+                    observer_handle);
+
+            // the local manager has drained the observer already
+            if (locality.get_gid() == agas::get_locality())
+            {
+                return unregistered;
+            }
+
+            return drain_after_remote_unregister<
+                server::agent_component::deactivate_and_wait_action>(
+                HPX_MOVE(unregistered), observer_handle);
         }
     }    // namespace
 
@@ -797,14 +830,26 @@ namespace hpx::supervision {
         {
             using action_type = server::supervision_manager::
                 unregister_activity_observer_action;
-            return supervision_dispatch<void, action_type>(
-                locality,
-                [&]() {
-                    get_supervision_manager().unregister_activity_observer(
-                        observer_handle);
-                    return hpx::make_ready_future();
-                },
-                observer_handle);
+
+            hpx::future<void> unregistered =
+                supervision_dispatch<void, action_type>(
+                    locality,
+                    [&]() {
+                        get_supervision_manager().unregister_activity_observer(
+                            observer_handle);
+                        return hpx::make_ready_future();
+                    },
+                    observer_handle);
+
+            // the local manager has drained the observer already
+            if (locality.get_gid() == agas::get_locality())
+            {
+                return unregistered;
+            }
+
+            return drain_after_remote_unregister<
+                server::activity_agent_component::deactivate_and_wait_action>(
+                HPX_MOVE(unregistered), observer_handle);
         }
     }    // namespace
 
