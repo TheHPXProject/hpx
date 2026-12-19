@@ -8,6 +8,7 @@ set(tests
     symbol_name_registration
     discover_and_join
     discover_peers
+    discovery_init_liveness
     discovery_policy
     dispatch_api
     failure_detection
@@ -100,6 +101,10 @@ set(discover_and_join_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
 set(discover_peers_PARAMETERS LOCALITIES 2)
 set(discover_peers_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
+
+# its discovery pass holds for about 12 s on purpose
+set(discovery_init_liveness_PARAMETERS LOCALITIES 2 TIMEOUT 300)
+set(discovery_init_liveness_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
 set(discovery_policy_PARAMETERS LOCALITIES 2)
 set(discovery_policy_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)

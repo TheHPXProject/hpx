@@ -166,9 +166,13 @@ completed. It holds the pass itself, which returns once all localities are
 joined or its timeout is used up, and with it everything that waits for the
 pass: the failure detection and heartbeat loops of
 :hpx:func:`init() <hpx::supervision::init>` start only once its discovery
-pass returned. A locality whose name has not resolved within the first half
-of the timeout is given up, so that the joins of the others still have the
-second half.
+pass returned. Until then, :hpx:func:`init() <hpx::supervision::init>`
+republishes ``event::started`` at the heartbeat interval: the locality's
+registry name is registered before the pass, so peers may join it and watch
+it with their failure detection meanwhile, and a pass longer than their
+detection window must not look like silence to them. A locality whose name
+has not resolved within the first half of the timeout is given up, so that
+the joins of the others still have the second half.
 
 .. _supervision_dispatch_auto_join:
 

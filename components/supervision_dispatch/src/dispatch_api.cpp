@@ -13,6 +13,7 @@
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
@@ -173,6 +174,57 @@ namespace {
         return state;
     }
 
+    // Publishes event::started for this locality again and again, at the
+    // epoch of the cycle being initialized, until stop is set. Runs while
+    // run_init_sequence() holds for its discovery pass, which may take up to
+    // half of init_params::discovery_timeout if a candidate never registers
+    // its name (see discover_and_join()). The registry name of this locality
+    // is registered before that pass, so peers may join it and watch it with
+    // their failure detection meanwhile. heartbeat_loop() starts only after
+    // the pass, and without this a pass longer than about two detection
+    // windows (poll_timeout doesn't follow discovery_timeout) would look
+    // like silence: the peers would fence this live locality.
+    //
+    // It republishes event::started rather than event::running, the
+    // locality isn't running yet, and started -> started is a valid
+    // transition. Every publication advances the event sequence number,
+    // which is what failure detection on the peers checks (see
+    // probe_peer_silence()). Paced like heartbeat_loop().
+    void pulse_while_initializing(std::atomic<bool> const& stop,
+        hpx::id_type const& here, std::uint64_t const epoch)
+    {
+        constexpr std::chrono::milliseconds stop_check_slice{20};
+
+        // Relaxed: the flag only tells this loop to end, it publishes
+        // nothing. run_init_sequence() waits for this function to return
+        // before it goes on.
+        while (!stop.load(std::memory_order_relaxed))
+        {
+            // Sleep for one heartbeat interval, in slices, so that setting
+            // stop ends the wait soon. pace_consecutive_sweeps() can't be
+            // used, it ends right away while the dispatcher isn't active yet.
+            auto remaining = current_heartbeat_interval();
+            while (
+                !stop.load(std::memory_order_relaxed) && remaining.count() > 0)
+            {
+                auto const slice = (std::min) (remaining, stop_check_slice);
+                hpx::this_thread::sleep_for(slice);
+                remaining -= slice;
+            }
+
+            if (stop.load(std::memory_order_relaxed))
+            {
+                break;
+            }
+
+            // Best-effort, like the heartbeat: a failed publication only
+            // misses one pulse.
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            hpx::supervision::publish_event(
+                here, hpx::supervision::event::started, epoch, ec);
+        }
+    }
+
     // Builds a ready shared_future carrying a copy of the currently-active
     // registry_, taken under mtx_ so the read never observes a partially-
     // constructed registry racing a concurrent init()/finalize() transition.
@@ -248,9 +300,28 @@ namespace {
                 }
 
                 // Step 4: single reactive discover_and_join() pass over the
-                // localities the discovery policy selects.
-                joined = discover_and_join(
-                    local_registry, params.discovery, params.discovery_timeout);
+                // localities the discovery policy selects. Peers may join
+                // this locality from here on, keep it from looking silent to
+                // them while the pass runs (see pulse_while_initializing()).
+                // The pulse ends before the pass's result is used, and so
+                // before heartbeat_loop() takes over, also if the pass
+                // throws.
+                {
+                    std::atomic<bool> stop_pulse{false};
+                    hpx::future<void> pulse = hpx::async([&stop_pulse, here,
+                                                             new_epoch]() {
+                        pulse_while_initializing(stop_pulse, here, new_epoch);
+                    });
+                    auto end_pulse =
+                        hpx::experimental::scope_exit([&]() noexcept {
+                            // Relaxed, see pulse_while_initializing().
+                            stop_pulse.store(true, std::memory_order_relaxed);
+                            pulse.wait();
+                        });
+
+                    joined = discover_and_join(local_registry, params.discovery,
+                        params.discovery_timeout);
+                }
 
                 // Success: install the pair for finalize() and is_initialized()
                 // to observe.
