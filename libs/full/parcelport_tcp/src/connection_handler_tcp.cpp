@@ -44,16 +44,30 @@ namespace hpx::parcelset::policies::tcp {
 
     namespace {
 
-        // The errors a connect fails with if nothing at the destination
-        // answers anymore: no process listens on its port (refused), or its
-        // host can't be reached at all. A connect that times out belongs here
-        // as well: the host didn't answer any of the kernel's connection
-        // requests, and that's what a crashed or powered off node looks like.
+        // A refused connect: nothing listens on the destination's port
+        // anymore. A locality's parcelport accepts connections until its
+        // runtime stops, so the process is gone, as it is when an established
+        // connection is reset or closed by the peer (see
+        // sender::report_lost_peer()). This is reported as a lost locality
+        // whether node faults are tolerated or not.
+        bool is_peer_gone_error(std::error_code const& ec)
+        {
+            return ec ==
+                ::asio::error::make_error_code(
+                    ::asio::error::connection_refused);
+        }
+
+        // The errors a connect fails with if the destination's host can't be
+        // reached at all. A connect that times out belongs here as well: the
+        // host didn't answer any of the kernel's connection requests. That's
+        // what a crashed or powered off node looks like, but also a live one
+        // behind a network that is down for a while, so these errors say
+        // nothing about the process at the destination. They are reported as
+        // a lost locality only if node faults are tolerated.
         bool is_peer_unreachable_error(std::error_code const& ec)
         {
             using ::asio::error::make_error_code;
-            return ec == make_error_code(::asio::error::connection_refused) ||
-                ec == make_error_code(::asio::error::host_unreachable) ||
+            return ec == make_error_code(::asio::error::host_unreachable) ||
                 ec == make_error_code(::asio::error::network_unreachable) ||
                 ec == make_error_code(::asio::error::timed_out);
         }
@@ -293,19 +307,30 @@ namespace hpx::parcelset::policies::tcp {
             // caller would take the missing connection for a full cache and
             // keep those parcels queued for good.
             //
-            // If the destination doesn't answer anymore, report it as gone:
+            // If the destination is gone, report it as such:
             // locality_was_disconnected is the error all of HPX uses for a
             // lost locality (see hpx::parcelset::is_locality_lost_error()),
             // and the writes report a peer that went away in the same way
-            // (see sender::report_lost_peer()). This used to be done only if
-            // node faults are tolerated, and code above the parcel layer got
-            // a network_error otherwise, which it couldn't tell from other
-            // failures (e.g. the observers of supervision, whose locality
-            // was killed, made the publisher look as if it had failed).
+            // (see sender::report_lost_peer()). A refused connect used to be
+            // reported like this only if node faults are tolerated, and code
+            // above the parcel layer got a network_error otherwise, which it
+            // couldn't tell from other failures (e.g. the observers of
+            // supervision, whose locality was killed, made the publisher look
+            // as if it had failed).
+            //
+            // A host that can't be reached is reported as gone only if node
+            // faults are tolerated, as before: the locality may still be
+            // alive, and the code that drops a lost locality's work (e.g. the
+            // shutdown of the runtime, which proceeds without a lost
+            // locality, or the credits AGAS sends back) must not drop that of
+            // a live one if node faults are not tolerated.
+            //
             // Whether the error ends the program is still decided by the
             // write handler (see default_parcel_write_handler()). 'error' is
             // the error the last connect attempt failed with.
-            hpx::error const errcode = is_peer_unreachable_error(error) ?
+            hpx::error const errcode = is_peer_gone_error(error) ||
+                    (tolerate_node_faults() &&
+                        is_peer_unreachable_error(error)) ?
                 hpx::error::locality_was_disconnected :
                 hpx::error::network_error;
 

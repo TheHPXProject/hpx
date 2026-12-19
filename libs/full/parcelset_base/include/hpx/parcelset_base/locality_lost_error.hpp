@@ -29,13 +29,15 @@ namespace hpx::parcelset {
     /// hpx::error::locality_was_disconnected. The parcelports map the errors
     /// of their transports that mean that the peer is gone (for TCP: the
     /// connection was reset or aborted, the peer closed it, a connect was
-    /// refused or timed out, ...) to that error where they detect them, so
-    /// code above the parcel layer doesn't have to know about them. Use this
-    /// function instead of comparing with
-    /// hpx::error::locality_was_disconnected directly: it accepts the error
-    /// in all of HPX's error categories (for any hpx::throwmode), and it is
-    /// the one place to extend should more errors come to mean a lost
-    /// locality.
+    /// refused, ...) to that error where they detect them, so code above the
+    /// parcel layer doesn't have to know about them. Errors that may also
+    /// happen while the peer is alive (for TCP: a connect that times out or
+    /// can't reach the host) are mapped only if node faults are tolerated
+    /// (see hpx::tolerate_node_faults()). Use this function instead of
+    /// comparing with hpx::error::locality_was_disconnected directly: it
+    /// accepts the error in all of HPX's error categories (for any
+    /// hpx::throwmode), and it is the one place to extend should more errors
+    /// come to mean a lost locality.
     ///
     /// \param ec  The error to check, as reported by a send's completion
     ///            handler, or as stored in an hpx::error_code.
