@@ -46,6 +46,7 @@ if(HPX_WITH_DATAPAR)
       is_heap_until_datapar
       is_partitioned_datapar
       is_sorted_datapar
+      is_sorted_until_datapar
       lexicographical_compare_datapar
       merge_datapar
       merge_datapar_fixed_size
