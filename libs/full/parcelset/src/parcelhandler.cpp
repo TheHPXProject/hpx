@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2013-2014 Thomas Heller
 //  Copyright (c) 2007      Richard D Guidry Jr
 //  Copyright (c) 2011      Bryce Lelbach & Katelyn Kufahl
@@ -179,7 +179,7 @@ namespace hpx::parcelset {
             // If we are in a stopped state, ignore some errors
             if (hpx::is_stopped_or_shutting_down())
             {
-                if (is_peer_gone_error(ec))
+                if (is_peer_gone_error(ec) || is_disconnected_error(ec))
                 {
                     return true;
                 }
@@ -198,6 +198,18 @@ namespace hpx::parcelset {
                 if (ec ==
                     ::asio::error::make_error_code(
                         ::asio::error::connection_reset))
+                {
+                    return true;
+                }
+
+                // A parcelport reports a destination it can't reach anymore
+                // (e.g. a connect to a locality that went away fails) as
+                // disconnected if node faults are tolerated. That locality
+                // may not be known as disconnected yet (see below): it may
+                // still be in the middle of being disconnected, or nobody
+                // has disconnected it so far. Either way, this is the fault
+                // the application asked to tolerate.
+                if (is_disconnected_error(ec))
                 {
                     return true;
                 }

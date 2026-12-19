@@ -22,6 +22,7 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/logging.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/performance_counters.hpp>
 #include <hpx/modules/plugin_factories.hpp>
 #include <hpx/modules/prefix.hpp>
@@ -221,6 +222,47 @@ namespace {
                     std::rethrow_exception(ep);
                 });
         }
+    }
+
+    // How long a locality that is removed (or removes itself) waits for the
+    // other localities to be told to drop their cached connections to it, see
+    // remove_locality_from_connection_cache. The same time remove_locality
+    // waits for the locality it removes to be told to shut down.
+    constexpr std::chrono::seconds connection_cache_removal_timeout(5);
+
+    // Like wait_all_ignore_disconnected_localities above, but waits for a
+    // limited time only. Used where each future is the answer of another
+    // locality, and that locality may be unreachable without being known as
+    // gone: it may have died without having been disconnected, or the network
+    // to it may be partitioned. Waiting for its answer would block the caller
+    // for as long as that lasts, which may be forever. A future that is not
+    // ready once the time is up is ignored, just like one that reports a
+    // disconnected locality. Errors of the futures that did become ready are
+    // handled as above. Returns the number of futures that were ignored
+    // because they did not become ready in time.
+    std::size_t wait_all_ignore_disconnected_localities(
+        std::vector<hpx::future<void>>& results,
+        std::chrono::steady_clock::duration const timeout)
+    {
+        auto const deadline = std::chrono::steady_clock::now() + timeout;
+
+        std::vector<hpx::future<void>> answered;
+        answered.reserve(results.size());
+        for (hpx::future<void>& f : results)
+        {
+            if (f.wait_until(deadline) == hpx::future_status::ready)
+            {
+                answered.push_back(HPX_MOVE(f));
+            }
+        }
+
+        // Futures that were not answered are simply dropped: whatever
+        // completes them later finds them abandoned, which is fine.
+        std::size_t const unanswered = results.size() - answered.size();
+        results.clear();
+
+        wait_all_ignore_disconnected_localities(answered);
+        return unanswered;
     }
 }    // namespace
 
@@ -722,17 +764,8 @@ namespace hpx::components::server {
             // doesn't run the terminate action anymore and never answers,
             // and a locality that went away doesn't either. This locality
             // terminates in any case.
-            auto const deadline =
-                std::chrono::steady_clock::now() + std::chrono::seconds(10);
-            std::vector<hpx::future<void>> answered;
-            for (hpx::future<void>& f : lazy_actions)
-            {
-                if (f.wait_until(deadline) == hpx::future_status::ready)
-                {
-                    answered.push_back(HPX_MOVE(f));
-                }
-            }
-            wait_all_ignore_disconnected_localities(answered);
+            wait_all_ignore_disconnected_localities(
+                lazy_actions, std::chrono::seconds(10));
         }
 
         // now make sure this local locality gets terminated as well.
@@ -1243,11 +1276,19 @@ namespace hpx::components::server {
         for (hpx::id_type const& id : locality_ids)
         {
             // console is handled separately
-            if (naming::get_locality_id_from_id(id) == 0)
+            std::uint32_t const locality_id =
+                naming::get_locality_id_from_id(id);
+            if (locality_id == 0)
                 continue;
 
             // optionally skip the locality that is to be removed
             if (skip_current && locality == id.get_gid())
+                continue;
+
+            // A locality that was disconnected already (e.g. by a concurrent
+            // hpx::force_disconnect() that has not unregistered it yet) has
+            // dropped its connection caches, and can't be reached anymore.
+            if (parcelset::locality_was_disconnected(locality_id))
                 continue;
 
             indirect_packaged_task ipt;
@@ -1256,7 +1297,28 @@ namespace hpx::components::server {
                 action_type(), id, HPX_MOVE(ipt), locality, endpoints, forced);
         }
 
-        wait_all_ignore_disconnected_localities(callbacks);
+        // Each callback completes once the request was sent, or failed to be
+        // sent, to its locality. A locality that went away without having been
+        // disconnected (it crashed, or the network to it is gone) may keep its
+        // request from being sent for a long time, depending on the
+        // parcelport. That must not block the removal of an unrelated locality
+        // (hpx::force_disconnect()) or a locality that disconnects itself
+        // (hpx::disconnect()): the request only lets the other localities drop
+        // their cached connections early, a locality that doesn't get it in
+        // time drops them once they fail.
+        std::size_t const notified = callbacks.size();
+        if (std::size_t const unanswered =
+                wait_all_ignore_disconnected_localities(
+                    callbacks, connection_cache_removal_timeout);
+            unanswered != 0)
+        {
+            LRT_(warning).format(
+                "runtime_support::remove_locality_from_connection_cache: "
+                "could not notify {} of {} localities of the removal of "
+                "locality {} in time, continuing without them",
+                unanswered, notified,
+                naming::get_locality_id_from_gid(locality));
+        }
 #endif
 #else
         HPX_ASSERT(false);
@@ -1293,7 +1355,19 @@ namespace hpx::components::server {
         hpx::post_cb(
             action_type(), id, HPX_MOVE(ipt), locality, endpoints, forced);
 
-        callback.wait();
+        // Bounded for the same reason as the broadcast in
+        // remove_locality_from_connection_cache: a console that doesn't get
+        // the request in time drops its cached connection once it fails. Any
+        // error is ignored, as before.
+        if (callback.wait_for(connection_cache_removal_timeout) !=
+            hpx::future_status::ready)
+        {
+            LRT_(warning).format(
+                "runtime_support::remove_locality_from_console_connection_"
+                "cache: could not notify the console of the removal of "
+                "locality {} in time, continuing without it",
+                naming::get_locality_id_from_gid(locality));
+        }
 #endif
 #else
         HPX_ASSERT(false);
