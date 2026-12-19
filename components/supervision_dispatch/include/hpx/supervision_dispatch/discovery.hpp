@@ -103,7 +103,12 @@ namespace hpx::supervision {
     public:
         /// Constructs a policy discovering every remote locality, the same as
         /// discovery_policy::all().
-        discovery_policy() = default;
+        ///
+        /// It is explicit, so that discover_peers({}) and
+        /// discover_and_join(registry, {}) keep calling the overloads taking
+        /// a timeout (a zero one): an empty braced list doesn't make a
+        /// discovery_policy.
+        explicit discovery_policy() = default;
 
         /// \return A policy discovering every remote locality (the default).
         [[nodiscard]] static discovery_policy all();

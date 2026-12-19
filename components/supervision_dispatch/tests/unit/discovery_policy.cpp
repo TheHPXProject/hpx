@@ -85,6 +85,11 @@ void test_policy_candidates()
     HPX_TEST(discovery_policy::all().candidates() == remote);
     HPX_TEST(discovery_policy::none().candidates().empty());
 
+    // An empty braced list is a (zero) timeout, not a policy: this call
+    // isn't ambiguous (the default constructor of the policy is explicit),
+    // and it gives up at once.
+    HPX_TEST(hpx::supervision::discover_peers({}).size() <= remote.size());
+
     discovery_policy const only_other =
         discovery_policy::only({other, here, other});
     HPX_TEST(only_other.mode() == discovery_mode::only);

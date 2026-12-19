@@ -259,7 +259,8 @@ namespace hpx::supervision {
     ////////////////////////////////////////////////////////////////////////////
     discovery_policy discovery_policy::all()
     {
-        return {};
+        // (the default constructor is explicit, see there)
+        return discovery_policy();
     }
 
     discovery_policy discovery_policy::none()
@@ -307,7 +308,16 @@ namespace hpx::supervision {
         // to registry_clients.size() * timeout in the worst case). Inputs are
         // left untouched by wait_all_for, so they remain individually queryable
         // via is_ready() below regardless of the returned status.
-        hpx::wait_all_for_nothrow(timeout, registry_clients);
+        //
+        // The wait ends at the same deadline the lookups were started with
+        // (see completed_by()): selecting the candidates and starting the
+        // lookups took part of the budget already.
+        auto const now = std::chrono::steady_clock::now();
+        hpx::wait_all_for_nothrow(
+            hpx::chrono::steady_duration(now >= deadline ?
+                    std::chrono::steady_clock::duration::zero() :
+                    deadline - now),
+            registry_clients);
 
         std::vector<hpx::supervision::discovered_peer> peers;
         peers.reserve(registry_clients.size());
@@ -417,10 +427,15 @@ namespace hpx::supervision {
         // just went away, but isn't known to be lost yet) is given up after
         // half of the budget, so the peers that did resolve can still be
         // joined. Round the half up so a positive budget never truncates to
-        // zero (a zero budget stays zero).
-        auto const budget = remaining().value();
-        auto const lookup_deadline = std::chrono::steady_clock::now() +
-            (budget + std::chrono::steady_clock::duration{1}) / 2;
+        // zero (a zero budget stays zero). The budget and the deadline of the
+        // lookups come from one reading of the clock, so that the deadline of
+        // the lookups never lies past the one of the whole pass.
+        auto const now = std::chrono::steady_clock::now();
+        auto const budget = now >= deadline ?
+            std::chrono::steady_clock::duration::zero() :
+            deadline - now;
+        auto const lookup_deadline =
+            now + (budget + std::chrono::steady_clock::duration{1}) / 2;
 
         // Start all lookups at once, the name checks of the localities known
         // to be lost included (see start_lookups()); those end at the
@@ -591,11 +606,28 @@ namespace hpx::supervision {
         // visibility before returning, so callers (failure_detection_loop(),
         // find_locality_for()) never observe a "joined" peer the registry
         // snapshot doesn't yet reflect.
-        for (;;)
+        //
+        // The polling stays within the budget of the whole pass, the request
+        // for a snapshot included: once no time is left, the joins are
+        // returned as they are, also if their visibility couldn't be
+        // confirmed. There is nothing to confirm if nothing was joined.
+        while (!joined.empty())
         {
+            hpx::chrono::steady_duration const left = remaining();
+            if (left.value() <= std::chrono::steady_clock::duration::zero())
+            {
+                break;
+            }
+
+            hpx::future<std::vector<server::peer_snapshot>> pending =
+                local_registry.snapshot_peers();
+            if (pending.wait_for(left) != hpx::future_status::ready)
+            {
+                break;
+            }
+
             hpx::error_code ec(hpx::throwmode::lightweight);
-            auto const snapshot =
-                local_registry.snapshot_peers(hpx::launch::sync, ec);
+            auto const snapshot = pending.get(ec);
 
             bool const all_visible = !ec &&
                 std::ranges::all_of(joined, [&](discovered_peer const& peer) {
@@ -605,11 +637,16 @@ namespace hpx::supervision {
                                 p.join_epoch == peer.join_epoch;
                         });
                 });
-
-            if (all_visible || std::chrono::steady_clock::now() >= deadline)
+            if (all_visible)
+            {
                 break;
+            }
 
-            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+            // retry shortly, but not past the deadline
+            hpx::this_thread::sleep_for(
+                (std::min) (std::chrono::steady_clock::duration(
+                                std::chrono::milliseconds(10)),
+                    remaining().value()));
         }
         return joined;
     }
