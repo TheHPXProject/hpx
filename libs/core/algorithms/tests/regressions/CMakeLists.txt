@@ -43,6 +43,7 @@ set(tests
     search_zerolength
     set_operations_3442
     set_operations_8064
+    set_operations_8637
     sort_depth_limit_fallback
     stable_merge_2964
     static_chunker_2282
