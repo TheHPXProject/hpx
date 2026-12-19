@@ -509,13 +509,17 @@ void test_detect_connector_terminal(hpx::id_type const& locality)
 
     hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
 
-    // Query to confirm failed state
+    // The observer saw the event, even though its callback threw. (The
+    // replay of `running` on registration may land after the reset above,
+    // so this doesn't test for exactly one callback.)
+    HPX_TEST(g_test_context.get_callback_count() >= 1);
+
+    // A callback that throws says nothing about the target itself: the
+    // failure is only logged, and the target keeps the state it reached.
     auto const state =
         hpx::supervision::query_state(hpx::launch::sync, locality, target);
-    HPX_TEST(state.last_event == hpx::supervision::event::failed);
-
-    // Verify error was reported back correctly
-    HPX_TEST(state.ec.value() == hpx::error::no_success);
+    HPX_TEST(state.last_event == hpx::supervision::event::completed);
+    HPX_TEST(!state.ec);
 
     hpx::supervision::unregister_observer(
         hpx::launch::sync, locality, observer_handle);
@@ -547,8 +551,9 @@ void test_error_does_not_stop_callbacks(hpx::id_type const& locality)
     // sharing the global g_test_context.
     g_test_context.reset();
 
-    // `started` raises an exception in one of the observers, causing the
-    // state to shift to `failure`.
+    // `started` raises an exception in one of the observers. That is only
+    // logged: the other observer still gets the event, and the target stays
+    // `started`.
     hpx::supervision::publish_event(
         hpx::launch::sync, locality, target, hpx::supervision::event::started);
 
@@ -566,24 +571,27 @@ void test_error_does_not_stop_callbacks(hpx::id_type const& locality)
     HPX_TEST(errors[0] == hpx::make_success_code());
     HPX_TEST(errors[1] == hpx::make_success_code());
 
+    // The target is unchanged and has no error recorded.
+    auto state =
+        hpx::supervision::query_state(hpx::launch::sync, locality, target);
+    HPX_TEST(state.last_event == hpx::supervision::event::started);
+    HPX_TEST(!state.ec);
+
     g_test_context.reset();
 
-    // publish another event, will fail and not invoke callbacks
-    auto const result = hpx::supervision::publish_event(hpx::launch::sync,
-        locality, target, hpx::supervision::event::completed);
-    HPX_TEST(result == hpx::supervision::publish_result::already_terminal);
+    // Both observers are still registered: the next event reaches both of
+    // them again, the throwing one included.
+    auto const result = hpx::supervision::publish_event(
+        hpx::launch::sync, locality, target, hpx::supervision::event::running);
+    HPX_TEST(result == hpx::supervision::publish_result::applied);
 
+    HPX_TEST(g_test_context.wait_for_callback(std::chrono::milliseconds(10)));
     hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
+    HPX_TEST_EQ(g_test_context.get_callback_count(), 2);
 
-    HPX_TEST_EQ(g_test_context.get_callback_count(), 0);
-
-    // Query to confirm failed state
-    auto const state =
-        hpx::supervision::query_state(hpx::launch::sync, locality, target);
-    HPX_TEST(state.last_event == hpx::supervision::event::failed);
-
-    // Verify error was reported back correctly
-    HPX_TEST(state.ec.value() == hpx::error::no_success);
+    state = hpx::supervision::query_state(hpx::launch::sync, locality, target);
+    HPX_TEST(state.last_event == hpx::supervision::event::running);
+    HPX_TEST(!state.ec);
 
     hpx::supervision::unregister_observer(
         hpx::launch::sync, locality, observer_handle2);

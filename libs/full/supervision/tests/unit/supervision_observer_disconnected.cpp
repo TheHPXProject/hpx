@@ -1,4 +1,5 @@
 //  Copyright (c) 2026 Rohan Pattanayak
+//  Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -12,8 +13,11 @@
 // locality. These tests make sure a callback throwing
 // hpx::error::locality_was_disconnected (say, from a remote call it made
 // itself) is not mistaken for its locality going away, for a local observer
-// and for a remote one. The observer is created on this locality and the
-// target is tracked by each locality in turn.
+// and for a remote one: the observer stays registered. A failed delivery
+// never changes the state of the target, whatever the error: events are
+// published on the locality that tracks the target, and only redistributed
+// to the observers through their callbacks. The observer is created on this
+// locality and the target is tracked by each locality in turn.
 
 #include <hpx/hpx.hpp>
 
@@ -45,13 +49,16 @@ namespace {
             };
     }
 
-    void check_failed_and_still_registered(hpx::id_type const& locality,
-        hpx::id_type const& target, hpx::id_type const& observer_handle)
+    // The target kept the state it published, and the observer is still
+    // registered.
+    void check_unchanged_and_still_registered(hpx::id_type const& locality,
+        hpx::id_type const& target, hpx::supervision::event const expected,
+        hpx::id_type const& observer_handle)
     {
         auto const state =
             hpx::supervision::query_state(hpx::launch::sync, locality, target);
-        HPX_TEST(state.last_event == hpx::supervision::event::failed);
-        HPX_TEST(state.ec.value() == hpx::error::locality_was_disconnected);
+        HPX_TEST(state.last_event == expected);
+        HPX_TEST(!state.ec);
 
         // a dropped observer's handle would be rejected here
         hpx::error_code ec;
@@ -61,9 +68,9 @@ namespace {
     }
 }    // namespace
 
-// A live event: the throwing callback is recorded as the target having
-// failed, as for any other exception it throws, and stays registered.
-void test_throwing_callback_fails_target(hpx::id_type const& locality)
+// A live event: the throwing callback doesn't change the target's state, as
+// for any other exception it throws, and stays registered.
+void test_throwing_callback_keeps_target(hpx::id_type const& locality)
 {
     hpx::id_type const target = make_test_target();
     auto const calls = std::make_shared<std::atomic<std::size_t>>(0);
@@ -76,12 +83,13 @@ void test_throwing_callback_fails_target(hpx::id_type const& locality)
     HPX_TEST(result == hpx::supervision::publish_result::applied);
     HPX_TEST_EQ(calls->load(), static_cast<std::size_t>(1));
 
-    check_failed_and_still_registered(locality, target, observer_handle);
+    check_unchanged_and_still_registered(
+        locality, target, hpx::supervision::event::started, observer_handle);
 }
 
 // The same for the notification replayed to an observer when it is
 // registered for a target that already has state.
-void test_throwing_callback_replay_fails_target(hpx::id_type const& locality)
+void test_throwing_callback_replay_keeps_target(hpx::id_type const& locality)
 {
     hpx::id_type const target = make_test_target();
     auto const calls = std::make_shared<std::atomic<std::size_t>>(0);
@@ -92,16 +100,17 @@ void test_throwing_callback_replay_fails_target(hpx::id_type const& locality)
         hpx::launch::sync, locality, target, make_throwing_observer(calls));
     HPX_TEST_EQ(calls->load(), static_cast<std::size_t>(1));
 
-    check_failed_and_still_registered(locality, target, observer_handle);
+    check_unchanged_and_still_registered(
+        locality, target, hpx::supervision::event::running, observer_handle);
 }
 
 int hpx_main()
 {
     for (auto const& locality : hpx::find_all_localities())
     {
-        HPX_SUPERVISION_TEST_RUN(test_throwing_callback_fails_target, locality);
+        HPX_SUPERVISION_TEST_RUN(test_throwing_callback_keeps_target, locality);
         HPX_SUPERVISION_TEST_RUN(
-            test_throwing_callback_replay_fails_target, locality);
+            test_throwing_callback_replay_keeps_target, locality);
     }
 
     return hpx::finalize();
