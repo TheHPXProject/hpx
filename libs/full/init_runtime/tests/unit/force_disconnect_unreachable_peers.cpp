@@ -81,9 +81,40 @@ namespace {
     // How long a locality that answers takes at most to answer a ping.
     constexpr std::chrono::seconds ping_timeout{2};
 
-    // The worker whose process is stopped, if any. A stopped process doesn't
-    // end with the test, it has to be killed.
-    process::child* frozen_child = nullptr;
+    // The workers whose processes may still run. A test that fails ends
+    // them before it ends itself: a stopped process, or one that wasn't
+    // disconnected, doesn't end with the test.
+    std::vector<process::child*> running_workers;
+
+    // Reports a failure the test can't continue after, ends the workers that
+    // may still run, and then this process right away: its runtime couldn't
+    // shut down, as it would try to reach these workers.
+    [[noreturn]] void fail_now(std::string const& what)
+    {
+        std::cerr << "force_disconnect_unreachable_peers: " << what
+                  << std::endl;
+        for (process::child* worker : running_workers)
+        {
+            // wait() doesn't rethrow an error, unlike get()
+            worker->terminate().wait();
+        }
+        std::_Exit(1);
+    }
+
+    // Waits until the process of a worker has exited, for a limited time
+    // only, and then returns its exit code
+    int exited_in_time(process::child& worker, char const* what)
+    {
+        hpx::future<int> exited = worker.wait_for_exit();
+        if (exited.wait_for(disconnect_deadline) != hpx::future_status::ready)
+        {
+            fail_now(std::string(what) + " did not exit within " +
+                std::to_string(disconnect_deadline.count()) + " s");
+        }
+
+        std::erase(running_workers, &worker);
+        return exited.get();
+    }
 
     // Launches a worker and returns it together with the locality it
     // registered as.
@@ -118,9 +149,11 @@ namespace {
         return std::make_pair(HPX_MOVE(worker), new_locality);
     }
 
-    // Disconnects locality, and reports whether that returned in time. A call
-    // that doesn't return can't be cancelled: the test then ends the process
-    // right away, as the runtime couldn't shut down either.
+    // Disconnects locality, and checks that this returned in time, and
+    // succeeded. A call that doesn't return can't be cancelled: the test then
+    // ends the process right away, as the runtime couldn't shut down either.
+    // So does a call that failed: the worker then wasn't told to exit, and
+    // waiting for it would never end.
     void disconnect_in_time(hpx::id_type const& locality, char const* what)
     {
         std::cout << "disconnecting " << what << std::endl;
@@ -134,16 +167,16 @@ namespace {
         if (disconnected.wait_for(disconnect_deadline) !=
             hpx::future_status::ready)
         {
-            std::cerr << "force_disconnect_unreachable_peers: disconnecting "
-                      << what << " did not return within "
-                      << disconnect_deadline.count() << " s" << std::endl;
-            if (frozen_child != nullptr)
-            {
-                frozen_child->terminate(hpx::launch::sync);
-            }
-            std::_Exit(1);
+            fail_now(std::string("disconnecting ") + what +
+                " did not return within " +
+                std::to_string(disconnect_deadline.count()) + " s");
         }
-        HPX_TEST_EQ(disconnected.get(), 0);
+
+        if (int const result = disconnected.get(); result != 0)
+        {
+            fail_now(std::string("disconnecting ") + what +
+                " failed: " + std::to_string(result));
+        }
     }
 
     // Stops the process of locality, and waits until it doesn't answer
@@ -194,11 +227,14 @@ int hpx_main(hpx::program_options::variables_map& vm)
     }
 
     auto [live_worker, live] = launch_worker(exe, 1);
+    running_workers.push_back(&live_worker);
     auto [dead_worker, dead] = launch_worker(exe, 2);
+    running_workers.push_back(&dead_worker);
 
     // A process can be stopped like this on POSIX systems only.
 #if !defined(HPX_WINDOWS)
     auto [frozen_worker, frozen] = launch_worker(exe, 3);
+    running_workers.push_back(&frozen_worker);
 #else
     process::child frozen_worker;
     hpx::id_type frozen;
@@ -208,29 +244,32 @@ int hpx_main(hpx::program_options::variables_map& vm)
     {
         // The second worker dies without telling anybody.
         hpx::post<exit_locality_action>(dead);
-        HPX_TEST_EQ(dead_worker.wait_for_exit(hpx::launch::sync), 0);
+        HPX_TEST_EQ(exited_in_time(dead_worker, "the dead locality"), 0);
 
         // The third one stops answering.
         if (frozen)
         {
-            frozen_child = &frozen_worker;
             HPX_TEST(freeze(frozen));
         }
 
         // Disconnecting the live one notifies the others as well.
         disconnect_in_time(live, "the live locality");
-        HPX_TEST_EQ(live_worker.wait_for_exit(hpx::launch::sync), 0);
+        HPX_TEST_EQ(exited_in_time(live_worker, "the live locality"), 0);
 
         // The stopped process can only be killed. After that, disconnecting
         // it, and the dead one, doesn't need anybody's answer.
         if (frozen)
         {
             frozen_worker.terminate(hpx::launch::sync);
-            frozen_worker.wait_for_exit(hpx::launch::sync);
-            frozen_child = nullptr;
+            exited_in_time(frozen_worker, "the frozen locality");
             disconnect_in_time(frozen, "the frozen locality");
         }
         disconnect_in_time(dead, "the dead locality");
+    }
+    else
+    {
+        // A worker that didn't start can't be disconnected either
+        fail_now("the workers didn't start");
     }
 
     return hpx::finalize();

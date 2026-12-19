@@ -1054,6 +1054,33 @@ namespace hpx::components::server {
 
             std::shared_ptr<packaged_task_type> pt;
         };
+
+        // Runs 'post' (which sends a notification to another locality with
+        // hpx::post_cb, using the write handler it is given) on an HPX thread
+        // of its own. Returns a future that becomes ready once the parcel has
+        // been sent, or sending it has failed, and that reports an error
+        // 'post' throws.
+        //
+        // hpx::post_cb can take long before it returns: a parcelport may
+        // connect to the destination right away (the TCP parcelport does, and
+        // synchronously), and a connect to a host that doesn't answer at all
+        // (it is down, or the network to it is partitioned) takes as long as
+        // the operating system keeps trying. Running it on a thread of its own
+        // lets the caller bound its wait from the moment it asks for the
+        // notification, and lets the notifications to several localities
+        // proceed independently. The thread owns everything it uses, so a
+        // caller that stops waiting leaves nothing behind it could refer to.
+        template <typename F>
+        hpx::future<void> post_notification(F&& post)
+        {
+            return hpx::future<void>(
+                hpx::async([post = HPX_FORWARD(F, post)]() mutable {
+                    indirect_packaged_task ipt;
+                    hpx::future<void> sent = ipt.get_future();
+                    post(HPX_MOVE(ipt));
+                    return sent;
+                }));
+        }
     }    // namespace
 
     bool runtime_support::remove_locality(
@@ -1098,11 +1125,13 @@ namespace hpx::components::server {
         // errors)
         using action_type = server::runtime_support::shutdown_action;
 
-        indirect_packaged_task ipt;
-        future<void> callback = ipt.get_future();
-
-        hpx::post_cb(action_type(), locality, HPX_MOVE(ipt), -1.0,
-            hpx::invalid_id, true);
+        // Sent on a thread of its own, see post_notification: the locality
+        // that is removed is the one most likely not to answer at all
+        future<void> callback =
+            post_notification([locality](indirect_packaged_task&& ipt) {
+                hpx::post_cb(action_type(), locality, HPX_MOVE(ipt), -1.0,
+                    hpx::invalid_id, true);
+            });
 
         // Bounded wait: don't let an unreachable/partitioned locality block
         // forced cleanup indefinitely. Best-effort - ignore timeout/errors.
@@ -1322,10 +1351,14 @@ namespace hpx::components::server {
             if (parcelset::locality_was_disconnected(locality_id))
                 continue;
 
-            indirect_packaged_task ipt;
-            callbacks.emplace_back(ipt.get_future());
-            hpx::post_cb(
-                action_type(), id, HPX_MOVE(ipt), locality, endpoints, forced);
+            // Sent on a thread of its own, see post_notification, so that the
+            // deadline below bounds sending it as well
+            callbacks.emplace_back(
+                post_notification([id, locality, endpoints, forced](
+                                      indirect_packaged_task&& ipt) {
+                    hpx::post_cb(action_type(), id, HPX_MOVE(ipt), locality,
+                        endpoints, forced);
+                }));
         }
 
         // Each callback completes once the request was sent, or failed to be
@@ -1378,18 +1411,19 @@ namespace hpx::components::server {
         using action_type =
             server::runtime_support::remove_from_connection_cache_action;
 
-        indirect_packaged_task ipt;
-        future<void> const callback = ipt.get_future();
-
-        // handle console separately
+        // handle console separately, on a thread of its own (see
+        // post_notification)
         id_type const id = naming::get_id_from_locality_id(0);
-        hpx::post_cb(
-            action_type(), id, HPX_MOVE(ipt), locality, endpoints, forced);
+        future<void> const callback = post_notification(
+            [id, locality, endpoints, forced](indirect_packaged_task&& ipt) {
+                hpx::post_cb(action_type(), id, HPX_MOVE(ipt), locality,
+                    endpoints, forced);
+            });
 
         // Bounded for the same reason as the broadcast in
         // remove_locality_from_connection_cache: a console that doesn't get
         // the request in time drops its cached connection once it fails. Any
-        // error is ignored, as before.
+        // error is ignored, as before (also one sending it reports).
         if (callback.wait_for(connection_cache_removal_timeout) !=
             hpx::future_status::ready)
         {
