@@ -11,6 +11,8 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+#include <hpx/modules/naming_base.hpp>
+
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
@@ -42,6 +44,14 @@ namespace hpx::parcelset::detail {
         // Has to be called before the parcel is sent.
         void track(std::uint32_t locality_id);
 
+        // As track, for a call to an object that can be migrated: the
+        // locality the call is executed on is the one the object lives on,
+        // which may change while the parcel is on its way (it is forwarded
+        // then). Whether the loss of a locality affects the call is decided
+        // once it happens, by looking up where the object lives (see
+        // set_object_locality_resolver).
+        void track_object(naming::gid_type const& object);
+
         // Returns whether the caller has to complete this call. Always true
         // for a call that isn't tracked.
         [[nodiscard]] bool claim_completion();
@@ -65,8 +75,31 @@ namespace hpx::parcelset::detail {
 
         void unlink(outstanding_call*& first) noexcept;
 
+        void link() noexcept;
+
+        // Unlink the call if it was not claimed yet and mark it as abandoned,
+        // returns whether it was not claimed.
+        [[nodiscard]] bool claim_abandoned() noexcept;
+
+        // Returns whether the object the call goes to lives on the given
+        // locality (see track_object).
+        [[nodiscard]] bool object_lives_on(std::uint32_t locality_id) const;
+
+        // Complete the given abandoned call with the given error, on a thread
+        // of its own, and release the reference that was held for it.
+        static void complete_abandoned_call(
+            outstanding_call* call, std::exception_ptr const& e);
+
+        // Abandon the given call to an object if the object lives on the
+        // given locality, and release the reference that was held for it.
+        static void abandon_object_call(outstanding_call* call,
+            std::uint32_t locality_id, std::exception_ptr const& e);
+
         outstanding_call* prev_ = nullptr;
         outstanding_call* next_ = nullptr;
+
+        // the object the call goes to (see track_object), if any
+        naming::gid_type object_;
         std::uint32_t locality_id_ = 0;
         bool tracked_ = false;
         bool linked_ = false;
@@ -80,6 +113,12 @@ namespace hpx::parcelset::detail {
     // fails when its parcel is sent.
     HPX_CXX_EXPORT HPX_EXPORT void abandon_outstanding_calls(
         std::uint32_t locality_id);
+
+    // Set the function used to look up the locality an object lives on (see
+    // outstanding_call::track_object). It returns naming::invalid_locality_id
+    // if the object can't be found. AGAS sets it.
+    HPX_CXX_EXPORT HPX_EXPORT void set_object_locality_resolver(
+        std::uint32_t (*resolver)(naming::gid_type const& object));
 
     // Record that the given locality was lost (it was removed by
     // hpx::force_disconnect, or failure detection has fenced it), invoke the

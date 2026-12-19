@@ -121,8 +121,9 @@ if(HPX_WITH_SUPERVISION
    AND HPX_WITH_NETWORKING
    AND HPX_WITH_PARCELPORT_TCP
 )
-  set(tests ${tests} migrate_component_lost_before_commit
-            migrate_component_lost_source migrate_component_lost_target
+  set(tests
+      ${tests} migrate_component_lost_before_commit migrate_component_lost_call
+      migrate_component_lost_source migrate_component_lost_target
   )
 
   set(migrate_component_lost_target_FLAGS DEPENDENCIES process_component)
@@ -136,6 +137,11 @@ if(HPX_WITH_SUPERVISION
       ${migrate_component_lost_target_FLAGS}
   )
   set(migrate_component_lost_before_commit_PARAMETERS
+      ${migrate_component_lost_target_PARAMETERS}
+  )
+
+  set(migrate_component_lost_call_FLAGS ${migrate_component_lost_target_FLAGS})
+  set(migrate_component_lost_call_PARAMETERS
       ${migrate_component_lost_target_PARAMETERS}
   )
 

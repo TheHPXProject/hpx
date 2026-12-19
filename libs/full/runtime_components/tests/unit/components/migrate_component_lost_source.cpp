@@ -16,8 +16,8 @@
 // that doesn't return is invoked on it there (which keeps it pinned), and its
 // migration back to the console is started. The worker is killed and
 // force-disconnected then. The resolution of the object's id has to return
-// (the old location), and calls to the object and the migration have to fail
-// with locality_was_disconnected.
+// (the old location), and calls to the object (including the one that kept it
+// pinned) and the migration have to fail with locality_was_disconnected.
 
 #include <hpx/config.hpp>
 
@@ -291,9 +291,13 @@ void test_lost_source(process::child& worker, hpx::id_type const& source)
         HPX_TEST(is_disconnected(called));
     }
 
-    // and so does the migration (the action that keeps the object pinned is
-    // not completed: calls to an object that can be migrated are not
-    // tracked, as the object may live elsewhere by the time they arrive)
+    // and so do the action that kept the object pinned and the migration
+    HPX_TEST(blocked.wait_for(step_timeout) == hpx::future_status::ready);
+    if (blocked.is_ready())
+    {
+        HPX_TEST(is_disconnected(blocked));
+    }
+
     HPX_TEST(migrated.wait_for(step_timeout) == hpx::future_status::ready);
     if (migrated.is_ready())
     {
