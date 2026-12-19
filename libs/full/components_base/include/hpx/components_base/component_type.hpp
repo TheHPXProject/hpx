@@ -70,6 +70,10 @@ namespace hpx::components {
         // Supervision manager
         supervision_manager = 12,
 
+        // Base component for components that other components live in, like a
+        // locality (see hpx::components::component_host)
+        component_host = 13,
+
         last,
         first_dynamic = last,
     };

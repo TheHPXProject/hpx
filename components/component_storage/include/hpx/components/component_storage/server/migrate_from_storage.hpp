@@ -1,4 +1,4 @@
-//  Copyright (c) 2015 Hartmut Kaiser
+//  Copyright (c) 2015-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -7,119 +7,179 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/actions.hpp>
+#include <hpx/modules/actions_base.hpp>
+#include <hpx/modules/agas.hpp>
+#include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
-#include <hpx/modules/functional.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/naming.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/serialization.hpp>
 
-#include <hpx/components/component_storage/export_definitions.hpp>
 #include <hpx/components/component_storage/server/component_storage.hpp>
 
+#include <algorithm>
 #include <memory>
-#include <utility>
 #include <vector>
 
 namespace hpx::components::server {
 
-    ///////////////////////////////////////////////////////////////////////////
-    // Migrate given component from the specified storage component
-    //
-    // Object migration is performed from the storage in several steps:
-    //
-    // 1) The migration is triggered by invoking the
-    //    trigger_migrate_from_storage_here_action on the locality which is
-    //    responsible for managing the address resolution for the object which
-    //    has to be migrated.
-    // 2) The trigger_migrate_from_storage_here_action performs 3 steps:
-    //    a) Invoke agas::begin_migration, which marks the global id in AGAS,
-    //       deferring all address resolution requests until end_migration is
-    //       called.
-    //    b) Invoke the actual migration operation (see step 3)
-    //    c) Invoke end_migration, which un-marks the global id and releases
-    //       all pending address resolution requests. Those requests now return
-    //       the new object location.
-    // 3) The actual migration (component_storage::migrate_from_here_action)
-    //    is executed on the storage facility where the object is currently
-    //    stored. This involves several steps as well:
-    //    a) Retrieve the byte stream representing the object from the storage
-    //    b) Deserialize the byte stream to re-create the object. The newly
-    //       recreated object is pinned immediately. The object is unpinned by
-    //       the deleter associated with the shared pointer.
-    //    c) Invoke the action runtime_support::migrate_component on the
-    //       locality where the object has to be moved to. This passes
-    //       along the shared pointer to the object and recreates the object
-    //       on the target locality and updates the association of the object's
-    //       global id with the new local virtual address in AGAS.
-    //    d) Mark the old object (through the original shared pointer) as
-    //       migrated which will delete it once the shared pointer goes out of
-    //       scope.
-    //
     namespace detail {
 
-        ///////////////////////////////////////////////////////////////////////
-        template <typename Component>
-        future<hpx::id_type> migrate_from_storage_here_id(
-            hpx::id_type const& target_locality,
-            std::shared_ptr<Component> const& ptr,
-            hpx::id_type const& to_resurrect)
+        // Gives back those of the credits a re-creation has renewed that no
+        // managed id it has loaded owns: the de-serialization failed before it
+        // got to them (or skipped them). The others are given back by the
+        // loaded ids themselves.
+        //
+        // Each loaded id is matched to one renewed credit of the same gid, of
+        // the same amount if there is one (they are the same normally, the
+        // data was written with the stored credits). A credit matched wrongly
+        // is kept, which only keeps the object it refers to alive too long. A
+        // credit given back although a loaded id owns it could delete an
+        // object that is still used, so nothing is given back if this fails.
+        inline void return_not_loaded_credits(
+            std::vector<naming::gid_type> const& renewed,
+            std::vector<naming::gid_type> const& loaded) noexcept
         {
-            // and resurrect it on the specified locality
-            using hpx::components::runtime_support;
-            return runtime_support::migrate_component_async<Component>(
-                target_locality, ptr, to_resurrect)
-                .then(launch::sync, [ptr, to_resurrect](future<id_type>&& f) {
-                    ptr->mark_as_migrated();
-                    return f.get();
-                });
-        }
-
-        template <typename Component>
-        future<hpx::id_type> migrate_from_storage_here_address(
-            naming::address const& addr, std::shared_ptr<Component> const& ptr,
-            hpx::id_type const& to_resurrect)
-        {
-            hpx::id_type id(
-                addr.locality_, id_type::management_type::unmanaged);
-            return migrate_from_storage_here_id(id, ptr, to_resurrect);
-        }
-
-        // convert the extracted data into a living component instance
-        template <typename Component>
-        future<hpx::id_type> migrate_from_storage_here(
-            future<std::vector<char>>&& f, hpx::id_type const& to_resurrect,
-            naming::address const& addr, hpx::id_type const& target_locality)
-        {
-            // recreate the object
-            std::shared_ptr<Component> ptr;
-
+            try
             {
-                std::vector<char> data = f.get();
-                serialization::input_archive archive(
-                    data, data.size(), nullptr);
-                archive >> ptr;
-            }
+                std::vector<naming::gid_type> left(renewed);
+                for (naming::gid_type const& gid : loaded)
+                {
+                    naming::gid_type const stripped =
+                        naming::detail::get_stripped_gid(gid);
+                    auto match = left.end();
+                    for (auto it = left.begin(); it != left.end(); ++it)
+                    {
+                        if (*it == naming::invalid_gid ||
+                            naming::detail::get_stripped_gid(*it) != stripped)
+                        {
+                            continue;
+                        }
+                        if (naming::detail::get_credit_from_gid(*it) ==
+                            naming::detail::get_credit_from_gid(gid))
+                        {
+                            match = it;
+                            break;
+                        }
+                        if (match == left.end())
+                        {
+                            match = it;
+                        }
+                    }
+                    if (match != left.end())
+                    {
+                        *match = naming::invalid_gid;
+                    }
+                }
 
-            // if target locality is not specified, use the address of the last
-            // locality where the object was living before
-            if (target_locality == hpx::invalid_id)
+                left.erase(
+                    std::remove(left.begin(), left.end(), naming::invalid_gid),
+                    left.end());
+                component_storage::return_credits(left);
+            }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
+            catch (...)
             {
-                return migrate_from_storage_here_address<Component>(
-                    addr, ptr, to_resurrect);
+                // the credits are kept, the objects they refer to stay alive
             }
-
-            // otherwise directly refer to the locality where the object should
-            // be resurrected
-            return migrate_from_storage_here_id(
-                target_locality, ptr, to_resurrect);
         }
     }    // namespace detail
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Migrate given component from the storage it is stored in
+    //
+    // There is no living object that could be migrated, so this can't use the
+    // normal migration. It is performed in several steps:
+    //
+    // 1) The action trigger_migrate_from_storage_here_action is invoked on the
+    //    locality which is responsible for managing the address resolution for
+    //    the object which has to be re-created. It performs these steps:
+    //    a) Invoke agas::begin_migration, which marks the global id in AGAS,
+    //       deferring all address resolution requests until end_migration is
+    //       called. This also returns the storage the object is stored in.
+    //    b) Retrieve a copy of the object's data from the storage.
+    //    c) Re-create the object (see step 2).
+    //    d) Remove the data from the storage. It is still there if any of the
+    //       steps before has failed, e.g. because the target locality can't be
+    //       reached.
+    //    e) Invoke end_migration, which un-marks the global id and releases all
+    //       pending address resolution requests. Those requests now return the
+    //       new object location. This is done even if an error has occurred,
+    //       otherwise all later requests for this id would wait forever.
+    // 2) The action resurrect_component_here_action is executed on the locality
+    //    where the object should live. It de-serializes the object and moves it
+    //    into a new component instance, which is bound to the object's global
+    //    id.
+    template <typename Component>
+    void resurrect_component_here(std::vector<char> const& data,
+        hpx::id_type const& to_resurrect, hpx::id_type const& storage)
+    {
+        std::shared_ptr<Component> ptr;
+        {
+            serialization::input_archive archive(data, data.size(), nullptr);
+
+            // the de-serialization records the managed ids it loads here
+            auto const& loaded =
+                archive
+                    .get_extra_data<serialization::detail::loaded_gid_types>()
+                    .gids();
+
+            // The managed ids in the data get the credits the data owns, as
+            // soon as they are de-serialized. If the re-creation fails, also
+            // in the middle of the de-serialization, they give them back. So
+            // the storage takes the same credits once more, right before: it
+            // owns them, whatever happens to the ids of this try, and gives
+            // them back when it removes the data after a successful
+            // re-creation. A try that fails before it gets here renews
+            // nothing.
+            renewed_credits const renewed =
+                hpx::async<component_storage::renew_credits_action>(storage,
+                    naming::detail::get_stripped_gid(to_resurrect.get_gid()))
+                    .get();
+
+            // Whether it succeeds or fails, the renewed credits of the ids the
+            // de-serialization hasn't loaded are owned by nobody: give them
+            // back. The loaded ids give back their own if they go away.
+            auto const give_back = hpx::experimental::scope_exit([&]() {
+                detail::return_not_loaded_credits(renewed.gids, loaded);
+            });
+
+            archive >> ptr;
+        }
+
+        // This moves the state out of the object. What is left of it was never
+        // bound to a global id, so it can simply be destroyed.
+        //
+        // The id is passed on unmanaged: this operation doesn't change who
+        // refers to the object. With a managed id, it would hand over the
+        // reference of its argument to its result. On the same locality that is
+        // the one of the original caller.
+        using components::stubs::runtime_support;
+        runtime_support::migrate_component_async<Component>(hpx::find_here(),
+            ptr,
+            hpx::id_type(to_resurrect.get_gid(),
+                hpx::id_type::management_type::unmanaged))
+            .get();
+    }
+
+    template <typename Component>
+    struct resurrect_component_here_action
+      : ::hpx::actions::action<void (*)(std::vector<char> const&,
+                                   hpx::id_type const&, hpx::id_type const&),
+            &resurrect_component_here<Component>,
+            resurrect_component_here_action<Component>>
+    {
+    };
 
     ///////////////////////////////////////////////////////////////////////////
     // This is executed on the locality responsible for managing the address
     // resolution for the given object.
     template <typename Component>
-    future<hpx::id_type> trigger_migrate_from_storage_here(
+    hpx::id_type trigger_migrate_from_storage_here(
         hpx::id_type const& to_resurrect, hpx::id_type const& target_locality)
     {
         if constexpr (!traits::component_supports_migration<Component>::call())
@@ -138,24 +198,44 @@ namespace hpx::components::server {
                 "for managing the address of the given object");
         }
 
-        auto const r = agas::begin_migration(to_resurrect).get();
+        auto const [storage, addr] = agas::begin_migration(to_resurrect).get();
+        auto const end_migration = hpx::experimental::scope_exit(
+            [&]() { agas::end_migration(to_resurrect); });
 
-        // retrieve the data from the given storage
-        using action_type =
-            typename server::component_storage::migrate_from_here_action;
+        // a living object is bound to a locality, a stored one to its storage
+        if (naming::is_locality(storage))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "hpx::components::server::trigger_migrate_from_storage_here",
+                "the given object is not stored in a component_storage");
+        }
 
-        return async<action_type>(r.first, to_resurrect.get_gid())
-            .then(hpx::bind_back(&detail::migrate_from_storage_here<Component>,
-                to_resurrect, r.second, target_locality))
-            .then([to_resurrect](future<hpx::id_type>&& f) -> hpx::id_type {
-                agas::end_migration(to_resurrect);
-                return f.get();
-            });
+        naming::gid_type const gid =
+            naming::detail::get_stripped_gid(to_resurrect.get_gid());
+
+        // if the target locality is not specified, use the last locality where
+        // the object was living before
+        hpx::id_type const target = target_locality ?
+            target_locality :
+            hpx::id_type(
+                addr.locality_, hpx::id_type::management_type::unmanaged);
+
+        std::vector<char> const data =
+            hpx::async<component_storage::get_data_action>(storage, gid).get();
+
+        hpx::async<resurrect_component_here_action<Component>>(
+            target, data, to_resurrect, storage)
+            .get();
+
+        // remove the data, the re-created object has its own credits now
+        hpx::async<component_storage::migrate_from_here_action>(storage, gid)
+            .get();
+        return to_resurrect;
     }
 
     template <typename Component>
     struct trigger_migrate_from_storage_here_action
-      : ::hpx::actions::action<future<hpx::id_type> (*)(
+      : ::hpx::actions::action<hpx::id_type (*)(
                                    hpx::id_type const&, hpx::id_type const&),
             &trigger_migrate_from_storage_here<Component>,
             trigger_migrate_from_storage_here_action<Component>>

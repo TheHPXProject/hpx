@@ -15,6 +15,9 @@
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/serialization.hpp>
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+#include <hpx/modules/timing.hpp>
+#endif
 #include <hpx/parcelport_mailbox/message_page.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -88,6 +91,9 @@ namespace hpx::parcelset::policies::mailbox {
             handler_ = HPX_MOVE(handler);
             postprocess_handler_ = HPX_MOVE(parcel_postprocess);
 
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+            timer_.restart();
+#endif
             prepare();
 
             // The queued (non send-immediate) path hands the
@@ -107,6 +113,10 @@ namespace hpx::parcelset::policies::mailbox {
         // poll_send() never interleaves with another concurrent connection to
         // the same destination.
         bool poll_send() noexcept;
+
+        // The first part of poll_send(): returns true when all chunks are sent,
+        // false if some remain. Doesn't call any handlers.
+        bool send_chunks() noexcept;
 
     private:
         void enqueue();
@@ -147,6 +157,10 @@ namespace hpx::parcelset::policies::mailbox {
         std::size_t available_payload_ = 0;
         std::uint64_t message_id_ = 0;
         error_code error_;    // the message can't be sent
+
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+        hpx::chrono::high_resolution_timer timer_;
+#endif
 
         // True while this connection holds the single-flight reservation on
         // its destination (see sender::busy_dsts_).  Only manipulated by the
@@ -292,7 +306,7 @@ namespace hpx::parcelset::policies::mailbox {
     // the whole transfer, so this never interleaves with another concurrent
     // connection to the same destination.
     template <typename Policy>
-    bool sender_connection<Policy>::poll_send() noexcept
+    bool sender_connection<Policy>::send_chunks() noexcept
     {
         auto& mailboxes = *mailboxes_;
         std::size_t const dst = static_cast<std::size_t>(dst_);
@@ -326,6 +340,16 @@ namespace hpx::parcelset::policies::mailbox {
 
             chunk_idx_ += static_cast<std::uint32_t>(n);
         }
+        return true;
+    }
+
+    template <typename Policy>
+    bool sender_connection<Policy>::poll_send() noexcept
+    {
+        if (!send_chunks())
+        {
+            return false;
+        }
 
         // The final batch may still be in flight here: do_stop() derives
         // quiescence from the sender/receiver connection queues, so finishing
@@ -337,7 +361,7 @@ namespace hpx::parcelset::policies::mailbox {
         // source pages are reusable; that the pages arrive is guaranteed by
         // the barrier in do_stop()).  Always true for transports that don't
         // have to wait, and for what a locality sends to itself.
-        if (!mailboxes.send_ready(dst))
+        if (!mailboxes_->send_ready(static_cast<std::size_t>(dst_)))
         {
             return false;    // final batch in flight: requeue and retry later
         }
@@ -358,6 +382,17 @@ namespace hpx::parcelset::policies::mailbox {
         // The handlers may reuse this connection right away (async_write),
         // so they are moved out before they are called.
         error_code const ec = error_;
+
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+        // before the handlers run: the counters include the message once the
+        // caller knows that it was sent
+        if (!ec)
+        {
+            this->buffer_.data_point_.time_ = timer_.elapsed_nanoseconds();
+            sender_->add_sent_data(this->buffer_.data_point_);
+        }
+#endif
+
         handler_type handler;
         std::swap(handler, handler_);
         handler(ec);

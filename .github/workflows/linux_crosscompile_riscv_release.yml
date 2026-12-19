@@ -47,9 +47,10 @@ jobs:
               -DHPX_WITH_CHECK_MODULE_DEPENDENCIES=On \
               -DHPX_WITH_CXX_STANDARD=20 \
               -DHPX_WITH_GENERIC_CONTEXT_COROUTINES=On \
-              -DHPX_WITH_DATAPAR_BACKEND=RVV \
               -DHPX_WITH_FETCH_RVV=ON \
               -DHPX_WITH_DATAPAR_ARCH=RVV512
+          # the default on RISC-V, so the backend isn't given above
+          grep -q "^HPX_WITH_DATAPAR_BACKEND:STRING=RVV$" build/CMakeCache.txt
     - name: Build
       shell: bash
       run: |

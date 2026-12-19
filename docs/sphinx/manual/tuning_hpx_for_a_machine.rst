@@ -407,14 +407,15 @@ processing unit, whose caches |hpx| takes. It writes:
     The rate of the shared last level: the last cache level up to L3 above
     the first processing unit, if more than one core shares it.
     ``task_size_chunk_size`` takes it for a loop whose whole footprint fits
-    that level. The rates of the levels a core has to itself are timed too,
-    but only written as comments and into the report, since
-    ``task_size_chunk_size`` doesn't use them. Without a shared level, no
-    level's rate is written.
+    that level or, if less than half of the cores the worker threads run on
+    share it, the largest cache a core has to itself. The rates of the levels
+    a core has to itself are timed too, but only written as comments and into
+    the report, since ``task_size_chunk_size`` doesn't use them. Without a
+    shared level, no level's rate is written.
 
 ``hpx.task_size_chunk_size.copy_bytes_per_ns_memory``
-    The rate of memory, for a loop whose whole footprint doesn't fit the
-    shared level.
+    The rate of memory, for a loop that doesn't take the rate of the shared
+    level.
 
 ``hpx.task_size_chunk_size.copy_bytes_per_ns``
     The rate of memory as well, the rate of all data where the two entries

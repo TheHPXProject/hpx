@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -150,6 +150,8 @@ namespace hpx::components {
             "component_agas_primary_namespace",   /*  9 */
             "component_agas_component_namespace", /* 10 */
             "component_agas_symbol_namespace",    /* 11 */
+            "component_supervision_manager",      /* 12 */
+            "component_host",                     /* 13 */
         };
     }    // namespace detail
 

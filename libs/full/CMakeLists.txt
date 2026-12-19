@@ -66,6 +66,9 @@ foreach(module ${_hpx_full_modules})
   endif()
 endforeach()
 
+# modules from outside of HPX's source tree (see HPX_WITH_EXTERNAL_MODULES)
+hpx_add_external_module_directories(full _hpx_full_modules)
+
 set(_hpx_full_modules
     ${_hpx_full_modules}
     PARENT_SCOPE

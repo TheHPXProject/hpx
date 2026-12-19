@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <ostream>
 #include <string>
@@ -296,8 +297,8 @@ struct test_policy
     }
     inline static int num_polls = 0;
 
-    // There is no runtime that could run parcels: the messages are received
-    // and then dropped.
+    // There is no runtime that could run parcels: the messages are received,
+    // checked (see fixture), and then dropped.
     inline static std::atomic<bool> discard_received{true};
 };
 
@@ -308,10 +309,11 @@ struct test_parcelport
         return mailboxes;
     }
 
-    // what decoding parcels needs
+    // what decoding parcels needs; the chunks are received into memory of the
+    // connection, as there are no parcels
     static constexpr bool allow_zero_copy_receive_optimizations() noexcept
     {
-        return true;
+        return false;
     }
     static constexpr bool receives_device_memory() noexcept
     {
@@ -328,18 +330,34 @@ struct test_parcelport
 ////////////////////////////////////////////////////////////////////////////////
 using buffer_type = hpx::parcelset::parcel_buffer<>;
 
-std::vector<char> zero_copy_data(10000, 'z');
+// Every byte depends on its position and on the message, so that bytes that end
+// up in the wrong place are noticed.
+std::vector<char> make_data(std::size_t const size, std::uint32_t const message)
+{
+    std::vector<char> data(size);
+    for (std::size_t i = 0; i != size; ++i)
+    {
+        std::uint32_t const n = static_cast<std::uint32_t>(i) + message * 7919;
+        data[i] = static_cast<char>((n * 2654435761u) >> 24);
+    }
+    return data;
+}
+
+std::vector<char> zero_copy_data = make_data(11000, 0);
 
 // A message of size bytes, plus zero-copy chunks of the given sizes.
 buffer_type make_message(
     std::size_t size, std::vector<std::size_t> const& chunks = {})
 {
-    buffer_type buffer(std::vector<char>(size, 'd'));
-    for (std::size_t const chunk : chunks)
+    static std::uint32_t num_messages = 0;
+    buffer_type buffer(make_data(size, ++num_messages));
+    for (std::size_t i = 0; i != chunks.size(); ++i)
     {
+        // each chunk starts at another place
+        HPX_TEST_LTE(i + chunks[i], zero_copy_data.size());
         buffer.chunks_.push_back(hpx::serialization::create_pointer_chunk(
-            zero_copy_data.data(), chunk));
-        buffer.transmission_chunks_.emplace_back(0, chunk);
+            zero_copy_data.data() + i, chunks[i]));
+        buffer.transmission_chunks_.emplace_back(0, chunks[i]);
     }
     buffer.num_chunks_ = std::make_pair(
         static_cast<std::uint32_t>(chunks.size()), std::uint32_t(0));
@@ -374,19 +392,41 @@ struct fixture
     {
     }
 
-    void send(buffer_type buffer)
+    void send(buffer_type buffer, bool send_now = false)
     {
+        expected.push_back({buffer.data_, buffer.chunks_});
+
         auto connection = sender.create_connection(1);
         connection->buffer_ = std::move(buffer);
         connection->async_write(
             [this](
                 hpx::error_code const& ec) { ++(ec ? num_failed : num_sent); },
             nullptr);
-        sender.add(connection);
+        sender.add(connection, send_now);
     }
 
-    // Receive one message, returns whether it has arrived.
+    // Receive the next message, returns whether it has arrived.
     bool receive()
+    {
+        HPX_TEST(!expected.empty());
+        message const sent = std::move(expected.front());
+        expected.pop_front();
+
+        // the connection keeps the message for dispatch_received, which drops
+        // it
+        Policy::discard_received = false;
+        bool const received = receive_and_check(sent);
+        Policy::discard_received = true;
+        return received;
+    }
+
+    struct message
+    {
+        std::vector<char> data;
+        std::vector<hpx::serialization::serialization_chunk> chunks;
+    };
+
+    bool receive_and_check(message const& sent)
     {
         receiver_connection_type connection(0, mailboxes1, &pp);
         for (int i = 0; i != 10000; ++i)
@@ -395,12 +435,35 @@ struct fixture
             if (connection.receive())
             {
                 HPX_TEST(!mailboxes1.transport().credit_in_flight(0));
+                if (!connection.failed())
+                {
+                    compare(sent, connection.message());
+                }
+                Policy::discard_received = true;
                 connection.dispatch_received();
                 return !connection.failed();
             }
         }
         HPX_TEST_MSG(false, "the message was never completed");
         return false;
+    }
+
+    static void compare(message const& sent, buffer_type const& received)
+    {
+        HPX_TEST(received.data_ == sent.data);
+        HPX_TEST_EQ(received.chunks_.size(), sent.chunks.size());
+        if (received.chunks_.size() != sent.chunks.size())
+        {
+            return;
+        }
+        for (std::size_t i = 0; i != sent.chunks.size(); ++i)
+        {
+            std::size_t const size = sent.chunks[i].size();
+            HPX_TEST_EQ(received.chunks_[i].size(), size);
+            HPX_TEST(received.chunks_[i].size() == size &&
+                std::memcmp(received.chunks_[i].data(), sent.chunks[i].data(),
+                    size) == 0);
+        }
     }
 
     // Send what fits into the mailbox.
@@ -425,6 +488,7 @@ struct fixture
     test_mailbox mailboxes1;
     test_parcelport pp;
     sender_type sender;
+    std::deque<message> expected;    // sent, but not received yet
     int num_sent = 0;
     int num_failed = 0;
 };
@@ -554,6 +618,7 @@ void test_too_large()
     HPX_TEST_EQ(f.num_failed, 1);
     HPX_TEST_EQ(f.num_sent, 0);
     HPX_TEST_EQ(f.net.produced(0, 1), std::uint32_t(0));
+    f.expected.clear();
 
     f.send(make_message(1));
     HPX_TEST(f.receive());
@@ -580,9 +645,38 @@ void test_bad_destination()
     }
 }
 
+// The calling thread sends what fits into the mailbox, if nothing else is being
+// sent to the destination. It doesn't call the handlers.
+template <typename Policy>
+void test_send_now(std::size_t slots, int delay)
+{
+    fixture<Policy> f(slots, mtu, delay);
+
+    constexpr std::size_t size = 3 * payload;
+    std::size_t const pages = num_pages(size, mtu);
+    f.send(make_message(size), true);
+    HPX_TEST_LT(std::uint32_t(0), f.net.produced(0, 1));
+    HPX_TEST_LTE(std::size_t(f.net.produced(0, 1)), (std::min) (slots, pages));
+    HPX_TEST_EQ(f.num_sent, 0);
+    HPX_TEST(f.sender.has_pending());
+    HPX_TEST(f.sender.busy(1));
+
+    // has to wait for the first one
+    std::uint32_t const produced = f.net.produced(0, 1);
+    f.send(make_message(size), true);
+    HPX_TEST_EQ(f.net.produced(0, 1), produced);
+
+    HPX_TEST(f.receive());
+    HPX_TEST(f.receive());
+    f.check_idle();
+    HPX_TEST_EQ(f.num_sent, 2);
+    HPX_TEST_EQ(f.num_failed, 0);
+    HPX_TEST_EQ(std::size_t(f.net.produced(0, 1)), 2 * pages);
+}
+
 // All localities send to all, themselves included, with the queues.
 template <typename Policy>
-void test_queues(std::size_t slots, int delay)
+void test_queues(std::size_t slots, int delay, bool send_now)
 {
     constexpr std::size_t num_pes = 3;
     constexpr int num_messages = 20;
@@ -620,9 +714,11 @@ void test_queues(std::size_t slots, int delay)
                 senders[src]->send_immediate(
                     hpx::parcelset::locality(
                         test_locality(static_cast<std::int32_t>(dst))),
-                    make_message(size), [&completed, src, dst, i](auto const&) {
+                    make_message(size),
+                    [&completed, src, dst, i](auto const&) {
                         completed[src * num_pes + dst].push_back(i);
-                    });
+                    },
+                    send_now);
             }
         }
     }
@@ -668,7 +764,9 @@ void test_all()
             {
                 test_transport::credits = credits;
                 test_sizes<Policy>(slots, delay);
-                test_queues<Policy>(slots, delay);
+                test_send_now<Policy>(slots, delay);
+                test_queues<Policy>(slots, delay, false);
+                test_queues<Policy>(slots, delay, true);
             }
         }
         test_damaged_pages<Policy>(delay);

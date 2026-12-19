@@ -66,6 +66,34 @@ std::pair<std::uint64_t, std::uint64_t> conduit_chunks()
 }
 HPX_PLAIN_ACTION(conduit_chunks)
 
+// waits (at most 10 s) until the conduit's sends from this locality to 'peer'
+// have completed. A send is counted in its completion, which may run after the
+// call that started it has returned; the peer counts the chunk when it arrives,
+// before the message runs. The test runs on two localities, so the sends have
+// completed once the chunks sent here reach the chunks received there.
+bool sends_completed(hpx::id_type const& peer)
+{
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (conduit_chunks().first != conduit_chunks_action()(peer).second)
+    {
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            return false;
+        }
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+HPX_PLAIN_ACTION(sends_completed)
+
+// the sends of both localities have completed
+bool all_sends_completed(hpx::id_type const& peer)
+{
+    return sends_completed(peer) &&
+        sends_completed_action()(peer, hpx::find_here());
+}
+
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
 // the conduit's counters on this locality: chunks sent and received
 std::pair<std::uint64_t, std::uint64_t> conduit_counters()
@@ -170,14 +198,19 @@ int hpx_main()
         return hpx::finalize();
     }
 
+    // two localities (see sends_completed)
+    std::vector<hpx::id_type> const remotes = hpx::find_remote_localities();
+    HPX_TEST_EQ(remotes.size(), std::size_t(1));
+
     std::vector<int> const v = large_vector();
-    for (hpx::id_type const& id : hpx::find_remote_localities())
+    for (hpx::id_type const& id : remotes)
     {
         HPX_TEST(
             wait_for_host_chunks(hpx::naming::get_locality_id_from_id(id)));
         HPX_TEST(wait_for_host_chunks_action()(id, hpx::get_locality_id()));
 
         // the argument and the result go through the conduit
+        HPX_TEST(all_sends_completed(id));
         auto const before = conduit_chunks();
         auto const remote_before = conduit_chunks_action()(id);
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
@@ -186,6 +219,7 @@ int hpx_main()
 #endif
         HPX_TEST(echo_action()(id, v) == v);
 
+        HPX_TEST(all_sends_completed(id));
         auto const after = conduit_chunks();
         auto const remote_after = conduit_chunks_action()(id);
         HPX_TEST_EQ(after.first - before.first, std::uint64_t(1));

@@ -7,14 +7,17 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/timing.hpp>
 #include <hpx/modules/topology.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <limits>
+#include <ratio>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -94,11 +97,58 @@ namespace hpx::execution::experimental::detail {
         return cache_cores > 1 && 2 * cache_cores >= pool_cores;
     }
 
+    // The cache level whose rates loops of a footprint of at most
+    // max_footprint take; level 0 if there is none.
+    HPX_CXX_CORE_EXPORT struct cache_rate_level
+    {
+        int level = 0;
+        std::size_t max_footprint = 0;
+    };
+
+    // The level whose rates the loops of a pool take, given the caches above
+    // a processing unit (L1 to L3) and the number of cores the workers of the
+    // pool run on: the last level, if more than one core shares it. If the
+    // pool shares it (is_cache_shared_by_pool), all loops whose footprint fits
+    // it take its rates. If only a few of the cores do, those that fit the
+    // largest cache a core has to itself: they are short, and at the rate of
+    // memory they would get more cores than they can use.
+    HPX_CXX_CORE_EXPORT constexpr cache_rate_level get_cache_rate_level(
+        std::array<hpx::threads::cache_info, 3> const& caches,
+        std::size_t const pool_cores) noexcept
+    {
+        // the last level the topology knows
+        auto const rend = caches.rend();
+        auto const last = std::find_if(
+            caches.rbegin(), rend, [](hpx::threads::cache_info const& cache) {
+                return cache.size != 0 && cache.cores != 0;
+            });
+        if (last == rend || last->cores == 1)
+        {
+            return {};
+        }
+
+        int const level = static_cast<int>(rend - last);
+        if (is_cache_shared_by_pool(last->cores, pool_cores))
+        {
+            return {level, last->size};
+        }
+
+        // the largest cache below that level that a core has to itself
+        auto const own = std::find_if(
+            last + 1, rend, [](hpx::threads::cache_info const& cache) {
+                return cache.size != 0 && cache.cores == 1;
+            });
+        if (own == rend)
+        {
+            return {};
+        }
+        return {level, own->size};
+    }
+
     // The rates by footprint, by ascending max_footprint (at most eight are
     // kept); empty, copy_bytes_per_ns is the rate for every footprint. The
-    // runtime sets them at startup from the last cache level of the topology,
-    // if the cores of its workers share it (is_cache_shared_by_pool), with
-    // that level's entries
+    // runtime sets them at startup from the last cache level of the topology
+    // for the loops get_cache_rate_level gives it, with that level's entries
     // (hpx.task_size_chunk_size.copy_bytes_per_ns_l<level> and
     // in_place_bytes_per_ns_l<level>, l3 on most machines), and from _memory.
     // A rate of 0 is taken as 1.
@@ -127,6 +177,67 @@ namespace hpx::execution::experimental::detail {
     get_min_iteration_time_ps() noexcept;
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_min_iteration_time_ps(
         std::chrono::nanoseconds::rep ps) noexcept;
+
+    // The minimal time of an iteration that calls a function on its
+    // elements (see get_min_iteration_time_ps).
+    HPX_CXX_CORE_EXPORT [[nodiscard]] inline hpx::chrono::picoseconds
+    get_min_iteration_time() noexcept
+    {
+        return hpx::chrono::picoseconds(get_min_iteration_time_ps());
+    }
+
+    // The rate at which a core moves the data of a loop of count iterations
+    // that each move bytes and touch footprint of them (zero if all), in
+    // bytes per nanosecond: that of the cache the whole loop's data fits (or
+    // of memory), whatever cores it runs on, since a core's share of the
+    // data is in its own caches only if it touched it last, which the loop
+    // doesn't know. A loop that writes the elements it reads touches fewer
+    // bytes than it moves (a footprint below its bytes): its footprint picks
+    // the rate, the one at which a core changes data in place.
+    HPX_CXX_CORE_EXPORT [[nodiscard]] inline std::size_t get_loop_bytes_per_ns(
+        std::size_t const count, std::size_t const bytes,
+        std::size_t const footprint) noexcept
+    {
+        return footprint != 0 && footprint < bytes ?
+            get_in_place_bytes_per_ns(count * footprint) :
+            get_copy_bytes_per_ns(count * (footprint != 0 ? footprint : bytes));
+    }
+
+    // The time a core takes to move the given bytes at the given rate in
+    // bytes per nanosecond: a rate counts the bytes a core copies, each read
+    // and written, so moving twice that many bytes takes a nanosecond
+    // (copying a double, 16 bytes, takes 0.5 ns at 16 bytes per ns). Rounded
+    // to the nearest picosecond; a rate of 0 is taken as 1.
+    HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr hpx::chrono::picoseconds
+    time_of_bytes(std::size_t const bytes, std::size_t const rate) noexcept
+    {
+        std::size_t const r = rate == 0 ? 1 : rate;
+        return hpx::chrono::picoseconds(
+            static_cast<hpx::chrono::picoseconds::rep>(
+                (bytes * 1000 + r) / (2 * r)));
+    }
+
+    // The time of an iteration whose bytes take of_bytes (see time_of_bytes)
+    // and that calls a function on them: factor times the larger of of_bytes
+    // and floor, the minimal time of such an iteration, rounded to the
+    // nearest picosecond; of_bytes alone for a factor of zero or less (bytes
+    // moved without calling a function). At least operations, the time of
+    // the iteration's operations (see task_size_and_time::operations).
+    HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr hpx::chrono::picoseconds
+    iteration_time(hpx::chrono::picoseconds const of_bytes, float const factor,
+        hpx::chrono::picoseconds const floor,
+        hpx::chrono::picoseconds const operations = hpx::chrono::picoseconds(
+            0)) noexcept
+    {
+        if (factor <= 0)
+        {
+            return (std::max) (of_bytes, operations);
+        }
+        std::chrono::duration<double, std::pico> const scaled =
+            static_cast<double>(factor) * (std::max) (of_bytes, floor);
+        return (std::max) (std::chrono::round<hpx::chrono::picoseconds>(scaled),
+            operations);
+    }
 
     // What each core a loop runs on costs it (waking it up, handing it its
     // chunks, joining it), from which the number of cores follows as the
