@@ -36,7 +36,8 @@ namespace hpx::execution::experimental {
     /// \a hpx.task_size_chunk_size.core_cost_ns,
     /// \a hpx.task_size_chunk_size.start_cost_ns and
     /// \a hpx.task_size_chunk_size.continuation_cost_ns) unless the executor
-    /// asks for others. \a task_size_chunk_size uses the executor's minimal run time
+    /// asks for others. \a task_size_chunk_size uses the executor's minimal
+    /// run time
     /// of a chunk unless one was given to the \a task_size_chunk_size
     /// object: an executor that starts a chunk with less overhead than
     /// \a parallel_executor (a task and a future for each chunk) can run
@@ -49,13 +50,14 @@ namespace hpx::execution::experimental {
     /// times that cost with the time it saves by running on more cores.
     ///
     /// The executors of HPX return the values configured with
-    /// \a hpx.task_size_chunk_size.<executor>.<pool size>.min_chunk_time_us
+    /// \a hpx.task_size_chunk_size.\<executor\>.\<pool size\>.min_chunk_time_us
     /// (in microseconds), \a core_cost_ns, \a start_cost_ns and
-    /// \a continuation_cost_ns (in nanoseconds), each else with the same entry of
-    /// \a hpx.task_size_chunk_size.<executor>, where \a <executor> is the
+    /// \a continuation_cost_ns (in nanoseconds), each else with the same
+    /// entry of
+    /// \a hpx.task_size_chunk_size.\<executor\>, where \a \<executor\> is the
     /// name of the executor (\a parallel for \a parallel_executor,
     /// \a fork_join for \a fork_join_executor, \a suspending_fork_join for
-    /// both suspending fork-join executors) and \a <pool size> the number of
+    /// both suspending fork-join executors) and \a \<pool size\> the number of
     /// worker threads it runs on; a
     /// \a shared_suspending_fork_join_executor whose shared instance runs a
     /// region returns the values of the \a parallel_executor it runs its
