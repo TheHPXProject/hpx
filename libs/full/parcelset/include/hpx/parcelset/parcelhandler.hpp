@@ -445,6 +445,8 @@ namespace hpx::parcelset {
         /// \param f  The write handler to invoke.
         /// \param ec The error code (if any) reported for the completed send.
         /// \param p  The parcel that was sent.
+        /// \param handled Whether the installed parcel write handler has
+        ///           handled the error \a ec stands for.
         ///
         /// \details The invocation of \a f is suppressed when it wraps a plain
         ///          function pointer whose target is \c default_write_handler,
@@ -458,11 +460,12 @@ namespace hpx::parcelset {
         ///          hpx::function are not shared between modules, so
         ///          f.target() finds nothing in one made elsewhere (see
         ///          parcelset::put_parcel(parcel&&)). If \a f is skipped and
-        ///          \a ec still reports an error, the error is logged
-        ///          instead of rethrown: this runs on a thread of the
-        ///          parcelport, where an exception would end the program.
+        ///          \a ec reports an error that wasn't \a handled, the error
+        ///          is reported (written to std::cerr, and logged) instead of
+        ///          rethrown: this runs on a thread of the parcelport, where an
+        ///          exception would end the program.
         static void invoke_if_not_default_handler(write_handler_type const& f,
-            std::error_code const& ec, parcel const& p);
+            std::error_code const& ec, parcel const& p, bool handled = false);
 
         /// \brief Install a new write handler, replacing the previously
         ///        installed one.
