@@ -10,6 +10,7 @@
 #include <hpx/modules/async_combinators.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/async_local.hpp>
+#include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/futures.hpp>
@@ -33,6 +34,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -182,6 +184,40 @@ namespace {
         return hpx::make_ready_future(ds.registry_);
     }
 
+    // Called by run_init_sequence() when this locality's registry name (see
+    // hpx::supervision::registry_name()) is bound already, so that the
+    // registry just created couldn't be registered under it. Only the
+    // dispatcher of this locality binds that name, and while it initializes
+    // it has no other registry, so the binding is stale: it is left over
+    // from an earlier cycle whose finalize() could not unregister the name,
+    // e.g. because locality 0, which keeps all registry names, couldn't be
+    // reached then. Ignoring it would make this cycle active with a
+    // registry the published name doesn't identify, and no later init()
+    // call would publish it while this cycle is active. So the stale
+    // binding is replaced. Unregistering it also hands back the reference
+    // the binding held, which releases the old registry.
+    void replace_stale_name(hpx::supervision::registry const& local_registry)
+    {
+        std::string const name =
+            hpx::supervision::registry_name(hpx::get_locality_id());
+
+        // The name may have been unregistered meanwhile, by a locality that
+        // took this one for lost (see server::registry::cleanup_failed_peer()),
+        // which is fine: it is registered again below.
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        [[maybe_unused]] hpx::id_type const stale =
+            hpx::agas::unregister_name(hpx::launch::sync, name, ec);
+
+        if (!hpx::agas::register_name(
+                hpx::launch::sync, name, local_registry.get_id()))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "hpx::supervision::init",
+                "the registry name of this locality is bound to another "
+                "registry, and couldn't be replaced");
+        }
+    }
+
     // Runs the actual initialization sequence. Only ever invoked by the caller
     // that won the uninitialized -> initializing transition. Returns the peers
     // the discovery pass joined.
@@ -206,7 +242,10 @@ namespace {
                     here, hpx::supervision::event::started, new_epoch);
 
                 // Step 3: register symbol name.
-                local_registry.register_name(hpx::launch::sync);
+                if (!local_registry.register_name(hpx::launch::sync))
+                {
+                    replace_stale_name(local_registry);
+                }
 
                 // Step 4: single reactive discover_and_join() pass over the
                 // localities the discovery policy selects.

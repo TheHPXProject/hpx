@@ -58,6 +58,10 @@ Supervision dispatch is brought up with a single call to
    :hpx:func:`registry_name() <hpx::supervision::registry_name>`). All registry names are kept by locality 0,
    which hosts the AGAS root, rather than by the locality the registry lives
    on, so the names of lost localities stay resolvable and can be removed.
+   A name still bound to the registry of an earlier cycle, whose
+   :hpx:func:`finalize() <hpx::supervision::finalize>` couldn't unregister it
+   (e.g. because locality 0 couldn't be reached then), is stale: it is
+   replaced by the new registry.
 #. A single :hpx:func:`hpx::supervision::discover_and_join` pass that joins
    every peer registry discovered and joined within ``discovery_timeout``,
    on the localities its discovery policy selects (all remote localities by
