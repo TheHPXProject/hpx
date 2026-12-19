@@ -146,7 +146,7 @@ void test_fenced_rejoin(hpx::id_type const& peer)
             epoch) == hpx::supervision::publish_result::applied);
 
     // the fence records the peer as lost (see fence_unresponsive_peer)
-    hpx::parcelset::detail::locality_lost(peer_id);
+    HPX_TEST(hpx::parcelset::detail::locality_lost(peer_id, epoch));
     HPX_TEST(hpx::parcelset::detail::was_locality_lost(peer_id));
 
     // AGAS doesn't commit a migration to the fenced peer: the object stays
@@ -173,6 +173,11 @@ void test_fenced_rejoin(hpx::id_type const& peer)
     HPX_TEST(
         hpx::supervision::publish_event(peer, hpx::supervision::event::started,
             epoch + 1) == hpx::supervision::publish_result::applied);
+    HPX_TEST(!hpx::parcelset::detail::was_locality_lost(peer_id));
+
+    // A fence of the old epoch that checked the state before the peer joined
+    // again, and records the loss only now, is ignored.
+    HPX_TEST(!hpx::parcelset::detail::locality_lost(peer_id, epoch));
     HPX_TEST(!hpx::parcelset::detail::was_locality_lost(peer_id));
 
     // migrations to and from the peer work again

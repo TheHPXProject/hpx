@@ -148,7 +148,25 @@ namespace hpx::parcelset::detail {
     // waiting for a reply from it (see abandon_outstanding_calls). The
     // locality has to be recorded as disconnected before. This is the one
     // place where the loss of a locality is handled, whoever detects it.
+    //
+    // This overload is for a loss that is final (hpx::force_disconnect: a
+    // removed locality never comes back, as locality ids are not reused).
     HPX_CXX_EXPORT HPX_EXPORT void locality_lost(std::uint32_t locality_id);
+
+    // The same, for a locality that failure detection has fenced in the
+    // given epoch of its lifecycle. A loss of an epoch that a later one has
+    // superseded already (locality_rejoined was called with a later epoch)
+    // is ignored: nothing is recorded, no handler is invoked, and no call is
+    // abandoned, the locality runs in the later epoch. The fence checks that
+    // its epoch is the current one before, but the locality may join again
+    // before the loss is recorded here; the order in which the two arrive
+    // doesn't matter this way. Returns whether the loss was recorded.
+    //
+    // This relies on the epochs of a locality only ever going up: the
+    // supervision state of a fenced locality stays as a tombstone, which a
+    // join continues from (see registry::join).
+    HPX_CXX_EXPORT HPX_EXPORT bool locality_lost(
+        std::uint32_t locality_id, std::uint64_t epoch);
 
     // Add a function to be invoked by locality_lost for each lost locality.
     // AGAS ends the migrations started by the lost locality with it, for
@@ -162,14 +180,17 @@ namespace hpx::parcelset::detail {
     HPX_CXX_EXPORT HPX_EXPORT bool was_locality_lost(std::uint32_t locality_id);
 
     // Record that the given locality, which failure detection has fenced, has
-    // joined again: it starts a new epoch of its lifecycle, and is no longer
-    // lost (was_locality_lost returns false for it again). Only a new epoch
+    // joined again: it starts the given (new) epoch of its lifecycle, and is
+    // no longer lost (was_locality_lost returns false for it again). A loss of
+    // an earlier epoch that arrives later is ignored (see locality_lost). Only a new epoch
     // salvages a fenced locality, it is never a lost locality's old epoch
     // that continues. A locality removed by hpx::force_disconnect never comes
     // back, as locality ids are not reused. Does nothing if the locality
-    // isn't recorded as lost. The handlers of locality_lost are not invoked
-    // again, and calls abandoned before stay abandoned.
-    HPX_CXX_EXPORT HPX_EXPORT void locality_rejoined(std::uint32_t locality_id);
+    // isn't recorded as lost, except for remembering the epoch. The handlers
+    // of locality_lost are not invoked again, and calls abandoned before stay
+    // abandoned.
+    HPX_CXX_EXPORT HPX_EXPORT void locality_rejoined(
+        std::uint32_t locality_id, std::uint64_t epoch);
 
     /// \endcond
 }    // namespace hpx::parcelset::detail

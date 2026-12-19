@@ -733,20 +733,24 @@ namespace hpx::supervision::server {
                 // joining again in a new epoch salvages it. Every new epoch of
                 // a locality's lifecycle, started by a local join or mirrored
                 // from the locality itself, is opened here, so this is where
-                // the record goes. The state of a fenced locality may have
-                // been removed meanwhile (failure detection evicts it), which
-                // makes the first epoch after that a new one as well. (It does
-                // nothing for a locality that isn't recorded as lost.)
+                // the record goes. (The state of a fenced locality stays as a
+                // tombstone, also when failure detection evicts it from its
+                // registry: a join continues from its epoch, so the epochs of
+                // a locality only go up. It does nothing for a locality that
+                // isn't recorded as lost.)
                 //
                 // The record is dropped while mtx_ is held: a fence in the
                 // epoch opened here publishes event::failed through this lock
                 // before it records the locality as lost, so it can't be
-                // undone by this. The lock of the record is a leaf lock
-                // (locality_lost releases it before invoking its handlers).
+                // undone by this. A fence of an earlier epoch that records the
+                // loss only afterwards is ignored, as the epoch opened here is
+                // remembered with the record. The lock of the record is a leaf
+                // lock (locality_lost releases it before invoking its
+                // handlers).
                 if (naming::is_locality(target))
                 {
                     parcelset::detail::locality_rejoined(
-                        naming::get_locality_id_from_id(target));
+                        naming::get_locality_id_from_id(target), epoch);
                 }
 #endif
             }

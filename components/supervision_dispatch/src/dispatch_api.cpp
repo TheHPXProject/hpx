@@ -494,8 +494,8 @@ namespace {
         // calls to the peer are tracked by locality only, so abandoning them
         // now would fail the calls made to the peer that joined again as
         // well. Abandon them only if the local state still holds this fence.
-        // This narrows the window, it doesn't close it: a join between this
-        // check and the abandon below still loses its calls.
+        // A join between this check and the abandon below starts a later
+        // epoch, and locality_lost ignores the loss of this one then.
         hpx::error_code ec_recheck(hpx::throwmode::lightweight);
         auto const state =
             hpx::supervision::query_state(peer_locality, ec_recheck);
@@ -506,9 +506,10 @@ namespace {
         }
 
         // Records the peer as lost, ends the migrations it takes part in,
-        // and abandons the calls still waiting for it.
+        // and abandons the calls still waiting for it (unless it has joined
+        // again in a later epoch since the check).
         hpx::parcelset::detail::locality_lost(
-            hpx::naming::get_locality_id_from_id(peer_locality));
+            hpx::naming::get_locality_id_from_id(peer_locality), epoch);
 #endif
     }
 

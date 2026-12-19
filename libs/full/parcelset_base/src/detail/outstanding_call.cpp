@@ -20,6 +20,8 @@
 #include <cstdint>
 #include <exception>
 #include <mutex>
+#include <optional>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -470,6 +472,12 @@ namespace hpx::parcelset::detail {
         {
             hpx::spinlock mtx;
             std::unordered_set<std::uint32_t> ids;
+
+            // the latest epoch each fenced locality has joined again in (one
+            // entry per locality that has joined again after a fence), see
+            // locality_lost
+            std::unordered_map<std::uint32_t, std::uint64_t> rejoined_epochs;
+
             std::vector<void (*)(std::uint32_t)> handlers;
         };
 
@@ -478,25 +486,49 @@ namespace hpx::parcelset::detail {
             static lost_localities lost;
             return lost;
         }
+
+        // Records the loss and handles it, see locality_lost. The epoch of a
+        // fence is given, none for a final loss.
+        bool record_locality_lost(std::uint32_t const locality_id,
+            std::optional<std::uint64_t> const epoch)
+        {
+            std::vector<void (*)(std::uint32_t)> handlers;
+            {
+                auto& lost = get_lost_localities();
+                std::lock_guard<hpx::spinlock> l(lost.mtx);
+                if (epoch)
+                {
+                    // a later epoch has started since the one fenced
+                    auto const it = lost.rejoined_epochs.find(locality_id);
+                    if (it != lost.rejoined_epochs.end() && it->second > *epoch)
+                    {
+                        return false;
+                    }
+                }
+                lost.ids.insert(locality_id);
+                handlers = lost.handlers;
+            }
+
+            // the handlers are invoked without holding the lock, they may wait
+            for (auto const handler : handlers)
+            {
+                handler(locality_id);
+            }
+
+            abandon_outstanding_calls(locality_id);
+            return true;
+        }
     }    // namespace
 
     void locality_lost(std::uint32_t const locality_id)
     {
-        std::vector<void (*)(std::uint32_t)> handlers;
-        {
-            auto& lost = get_lost_localities();
-            std::lock_guard<hpx::spinlock> l(lost.mtx);
-            lost.ids.insert(locality_id);
-            handlers = lost.handlers;
-        }
+        record_locality_lost(locality_id, std::nullopt);
+    }
 
-        // the handlers are invoked without holding the lock, they may wait
-        for (auto const handler : handlers)
-        {
-            handler(locality_id);
-        }
-
-        abandon_outstanding_calls(locality_id);
+    bool locality_lost(
+        std::uint32_t const locality_id, std::uint64_t const epoch)
+    {
+        return record_locality_lost(locality_id, epoch);
     }
 
     void add_locality_lost_handler(void (*handler)(std::uint32_t))
@@ -513,14 +545,21 @@ namespace hpx::parcelset::detail {
         return lost.ids.contains(locality_id);
     }
 
-    void locality_rejoined(std::uint32_t const locality_id)
+    void locality_rejoined(
+        std::uint32_t const locality_id, std::uint64_t const epoch)
     {
         // Only the record goes: the handlers have ended what the old epoch
         // had started, and the calls abandoned then were made to it. The new
-        // epoch starts with nothing outstanding.
+        // epoch starts with nothing outstanding. The epoch is remembered, so
+        // that a loss of an earlier epoch can't bring the record back.
         auto& lost = get_lost_localities();
         std::lock_guard<hpx::spinlock> l(lost.mtx);
         lost.ids.erase(locality_id);
+        auto& latest = lost.rejoined_epochs[locality_id];
+        if (latest < epoch)
+        {
+            latest = epoch;
+        }
     }
 }    // namespace hpx::parcelset::detail
 
