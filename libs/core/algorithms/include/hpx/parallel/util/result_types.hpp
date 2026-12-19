@@ -17,9 +17,9 @@
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/futures.hpp>
-#include <hpx/parallel/util/detail/algorithm_result.hpp>
 
 #include <concepts>
+#include <optional>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -454,30 +454,26 @@ namespace hpx::parallel::util {
             });
     }
 
-    /// Convert an algorithm result to an iterator-ended subrange, preserving
-    /// the execution policy's exception handling for sentinel traversal.
+    /// Find the original end before invoking an algorithm and preserve the
+    /// execution policy's exception handling for sentinel traversal.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iterator,
-        typename Sentinel, typename Result>
+        typename Sentinel, typename Operation>
     decltype(auto) make_subrange_from_sentinel(
-        Result&& result, Iterator first, Sentinel sentinel)
+        Operation&& operation, Iterator first, Sentinel sentinel)
     {
-        return detail::convert_to_result(
-            HPX_FORWARD(Result, result), [first, sentinel](Iterator iterator) {
-                using subrange_type = hpx::util::iterator_range<Iterator>;
-                try
-                {
-                    return subrange_type(
-                        iterator, std::ranges::next(first, sentinel));
-                }
-                catch (...)
-                {
-                    using policy_type =
-                        decltype(hpx::execution::experimental::to_non_task(
-                            std::declval<ExPolicy>()));
-                    return hpx::parallel::detail::handle_exception<policy_type,
-                        subrange_type>::call();
-                }
-            });
+        using subrange_type = hpx::util::iterator_range<Iterator>;
+        std::optional<Iterator> last;
+        try
+        {
+            last.emplace(std::ranges::next(first, sentinel));
+        }
+        catch (...)
+        {
+            return hpx::parallel::detail::handle_exception<ExPolicy,
+                subrange_type>::call();
+        }
+        return make_subrange<Iterator>(
+            HPX_FORWARD(Operation, operation)(), *last);
     }
 
     ///////////////////////////////////////////////////////////////////////////

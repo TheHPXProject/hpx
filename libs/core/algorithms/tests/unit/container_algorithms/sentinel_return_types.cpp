@@ -32,6 +32,76 @@ namespace {
         }
     };
 
+    struct first_position_throwing_sentinel
+    {
+        std::vector<int>::iterator first;
+        std::vector<int>::iterator last;
+
+        friend bool operator==(std::vector<int>::iterator const& it,
+            first_position_throwing_sentinel const& sent)
+        {
+            if (it == sent.first)
+                throw std::runtime_error("comparison at first failed");
+            return it == sent.last;
+        }
+    };
+
+    struct move_value
+    {
+        int value;
+
+        move_value(int value)
+          : value(value)
+        {
+        }
+
+        move_value(move_value const&) = default;
+        move_value& operator=(move_value const&) = default;
+
+        move_value(move_value&& other) noexcept
+          : value(other.value)
+        {
+            other.value = 0;
+        }
+
+        move_value& operator=(move_value&& other) noexcept
+        {
+            value = other.value;
+            other.value = 0;
+            return *this;
+        }
+    };
+
+    struct value_sentinel
+    {
+        friend bool operator==(
+            std::vector<move_value>::iterator const& it, value_sentinel)
+        {
+            return it->value == 0;
+        }
+    };
+
+    struct single_lookup_range
+    {
+        std::vector<int>& values;
+        int begin_calls = 0;
+        int end_calls = 0;
+
+        auto begin()
+        {
+            if (++begin_calls != 1)
+                throw std::runtime_error("begin called more than once");
+            return values.begin();
+        }
+
+        auto end()
+        {
+            if (++end_calls != 1)
+                throw std::runtime_error("end called more than once");
+            return values.end();
+        }
+    };
+
     iterator begin(std::vector<int>& values)
     {
         return iterator(values.begin(),
@@ -153,6 +223,51 @@ namespace {
         }
     }
 
+    void test_end_before_mutation()
+    {
+        std::vector<move_value> values{1, 2, 0};
+        auto const remove_one = [](move_value const& value) {
+            return value.value == 1;
+        };
+
+        auto r = hpx::ranges::remove_if(
+            values.begin(), value_sentinel{}, remove_one);
+        HPX_TEST(r.begin() == values.begin() + 1);
+        HPX_TEST(r.end() == values.begin() + 2);
+        HPX_TEST_EQ(values[0].value, 2);
+        HPX_TEST_EQ(values[1].value, 0);
+    }
+
+    void test_single_bounds_lookup()
+    {
+        std::vector<int> values{1, 2, 3};
+        single_lookup_range rng{values};
+        auto f = hpx::ranges::rotate(
+            hpx::execution::seq(hpx::execution::task), rng, values.begin() + 1);
+        auto r = f.get();
+        HPX_TEST(r.begin() == values.begin() + 2);
+        HPX_TEST(r.end() == values.end());
+        HPX_TEST_EQ(rng.begin_calls, 1);
+        HPX_TEST_EQ(rng.end_calls, 1);
+    }
+
+    void test_no_mutation_before_end_discovery()
+    {
+        std::vector<int> values{1, 2, 3, 4};
+        auto f = hpx::ranges::rotate(hpx::execution::seq(hpx::execution::task),
+            values.begin(), values.begin() + 2,
+            first_position_throwing_sentinel{values.begin(), values.end()});
+        try
+        {
+            f.get();
+            HPX_TEST(false);
+        }
+        catch (hpx::exception_list const&)
+        {
+        }
+        HPX_TEST(std::ranges::equal(values, std::array<int, 4>{{1, 2, 3, 4}}));
+    }
+
     int hpx_main()
     {
         test_remove();
@@ -160,6 +275,9 @@ namespace {
         test_unique();
         test_rotate();
         test_throwing_sentinel();
+        test_end_before_mutation();
+        test_single_bounds_lookup();
+        test_no_mutation_before_end_discovery();
         return hpx::local::finalize();
     }
 }    // namespace

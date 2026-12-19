@@ -517,9 +517,11 @@ namespace hpx::ranges {
 
             return hpx::parallel::util::make_subrange_from_sentinel<
                 hpx::execution::sequenced_policy>(
-                hpx::parallel::detail::remove_if<Iter>().call(
-                    hpx::execution::seq, first, sent, HPX_MOVE(pred),
-                    HPX_MOVE(proj)),
+                [&]() {
+                    return hpx::parallel::detail::remove_if<Iter>().call(
+                        hpx::execution::seq, first, sent, HPX_MOVE(pred),
+                        HPX_MOVE(proj));
+                },
                 first, sent);
         }
 
@@ -540,12 +542,17 @@ namespace hpx::ranges {
             static_assert(std::forward_iterator<std::ranges::iterator_t<Rng>>,
                 "Required at least forward iterator.");
 
+            auto first = hpx::util::begin(rng);
+            auto sent = hpx::util::end(rng);
             return hpx::parallel::util::make_subrange_from_sentinel<
                 hpx::execution::sequenced_policy>(
-                hpx::parallel::detail::remove_if<std::ranges::iterator_t<Rng>>()
-                    .call(hpx::execution::seq, hpx::util::begin(rng),
-                        hpx::util::end(rng), HPX_MOVE(pred), HPX_MOVE(proj)),
-                hpx::util::begin(rng), hpx::util::end(rng));
+                [&]() {
+                    return hpx::parallel::detail::remove_if<
+                        std::ranges::iterator_t<Rng>>()
+                        .call(hpx::execution::seq, first, sent, HPX_MOVE(pred),
+                            HPX_MOVE(proj));
+                },
+                first, sent);
         }
 
         template <typename ExPolicy, typename FwdIter, typename Sent,
@@ -570,9 +577,11 @@ namespace hpx::ranges {
                 "Required at least forward iterator.");
 
             return hpx::parallel::util::make_subrange_from_sentinel<ExPolicy>(
-                hpx::parallel::detail::remove_if<FwdIter>().call(
-                    HPX_FORWARD(ExPolicy, policy), first, sent, HPX_MOVE(pred),
-                    HPX_MOVE(proj)),
+                [&]() {
+                    return hpx::parallel::detail::remove_if<FwdIter>().call(
+                        HPX_FORWARD(ExPolicy, policy), first, sent,
+                        HPX_MOVE(pred), HPX_MOVE(proj));
+                },
                 first, sent);
         }
 
@@ -596,11 +605,16 @@ namespace hpx::ranges {
             static_assert(std::forward_iterator<std::ranges::iterator_t<Rng>>,
                 "Required at least forward iterator.");
 
+            auto first = hpx::util::begin(rng);
+            auto sent = hpx::util::end(rng);
             return hpx::parallel::util::make_subrange_from_sentinel<ExPolicy>(
-                hpx::parallel::detail::remove_if<std::ranges::iterator_t<Rng>>()
-                    .call(HPX_FORWARD(ExPolicy, policy), hpx::util::begin(rng),
-                        hpx::util::end(rng), HPX_MOVE(pred), HPX_MOVE(proj)),
-                hpx::util::begin(rng), hpx::util::end(rng));
+                [&]() {
+                    return hpx::parallel::detail::remove_if<
+                        std::ranges::iterator_t<Rng>>()
+                        .call(HPX_FORWARD(ExPolicy, policy), first, sent,
+                            HPX_MOVE(pred), HPX_MOVE(proj));
+                },
+                first, sent);
         }
     } remove_if{};
 
