@@ -189,7 +189,7 @@ hpx::future<ragged_rows_type> submit_ragged_rows(
 {
     return hpx::collectives::detail::all_to_all(std::move(comm),
         std::move(payload), this_site_arg(site), generation_arg(generation),
-        hpx::collectives::detail::generation_mode::single_step);
+        hpx::collectives::detail::generation_mode::double_step);
 }
 
 std::string submit_malformed_and_get_error_function(
@@ -236,15 +236,15 @@ void test_ragged_arrival_error_and_recovery(std::uint32_t first_site)
     HPX_TEST(first.get() == expected_function);
     HPX_TEST(second.get() == expected_function);
 
-    // The first operation consumes generation 1; the next is generation 2.
+    // double_step advances the gate to generation 3.
     auto valid_first = hpx::async([=]() mutable {
         return submit_ragged_rows(
-            first_comm, first_site, 2, make_valid_ragged_rows(first_site))
+            first_comm, first_site, 3, make_valid_ragged_rows(first_site))
             .get();
     });
     auto valid_second = hpx::async([=]() mutable {
         return submit_ragged_rows(
-            second_comm, second_site, 2, make_valid_ragged_rows(second_site))
+            second_comm, second_site, 3, make_valid_ragged_rows(second_site))
             .get();
     });
 
