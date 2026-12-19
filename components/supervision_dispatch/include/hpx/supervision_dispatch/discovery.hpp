@@ -171,8 +171,10 @@ namespace hpx::supervision {
     /// name again, so they would only hold this call for its whole
     /// \a timeout. A locality whose state latched event::failed, but whose
     /// name is registered (it was fenced here while still alive, or it was
-    /// initialized again since), is looked up as any other: joining it clears
-    /// the latched state.
+    /// initialized again since), is looked up as any other: a join that
+    /// creates its registry entry anew clears the latched state (one that
+    /// reuses an entry still in place, fenced but not evicted yet, leaves
+    /// it, see registry::join()).
     ///
     /// Because constructing a registry client from a symbolic name (see
     /// client_base's symbolic-name constructor) waits/resolves once the symbol

@@ -95,8 +95,10 @@ namespace hpx::supervision {
         /// \code
         ///     hpx::supervision::joined_peer const joined =
         ///         registry.join(new_locality).get();
-        ///     hpx::supervision::register_observer(
-        ///         new_locality, callback, joined.join_epoch);
+        ///     // registered on new_locality itself, where its lifecycle
+        ///     // events are published; blocks until it is registered
+        ///     hpx::supervision::register_observer(hpx::launch::sync,
+        ///         new_locality, new_locality, callback, joined.join_epoch);
         /// \endcode
         ///
         /// Every join() holds a reference to the peer's entry; leave() releases

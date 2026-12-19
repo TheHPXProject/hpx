@@ -113,8 +113,10 @@ namespace hpx::supervision {
         // The latched state alone doesn't tell whether the locality is lost:
         // this locality may have fenced a peer that is still alive (it was
         // only slow), or one that failed and was initialized again since.
-        // Such a peer has its name registered, and joining it is what clears
-        // the latched state here (see registry::join()). A lost locality
+        // Such a peer has its name registered, and a join that creates its
+        // entry anew is what clears the latched state here (a join reusing
+        // an entry that is still in place leaves it, see registry::join()).
+        // A lost locality
         // never registers its name again, and waiting for it would only hold
         // a discovery pass for its full timeout.
         hpx::future<hpx::id_type> check_name(hpx::id_type const& locality)

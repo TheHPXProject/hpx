@@ -113,8 +113,8 @@ the localities the discovery pass looks at:
 
 - ``discovery_policy::all()`` (the default): every remote locality, which is
   what :hpx:func:`init() <hpx::supervision::init>` always did.
-- ``discovery_policy::none()``: no locality, :hpx:func:`init() <hpx::supervision::init>` joins nobody and returns
-  without waiting for anything.
+- ``discovery_policy::none()``: no locality, :hpx:func:`init() <hpx::supervision::init>` joins nobody and doesn't
+  wait for any peer (it still creates and registers its own registry).
 - ``discovery_policy::only(localities)``: only the given localities.
 
 A locality started while the application runs (e.g. with
@@ -142,8 +142,12 @@ they reported the failure themselves, and whose registry name is not
 registered. A lost locality never registers its registry name again, so waiting
 for it would only hold the pass for its whole timeout. A locality whose state
 latched ``event::failed``, but whose name is registered (it was fenced while
-still alive, or it was initialized again since), is looked at as any other:
-joining it clears the latched state.
+still alive, or it was initialized again since), is looked at as any other. A
+join that creates the locality's entry in the registry seeds its state anew,
+which clears the latched state. A join that finds the entry still in place
+(the locality was fenced, but not evicted yet) reuses it: it returns that
+entry's join epoch and leaves the latched state as it is, until the eviction
+removed the entry and a later join creates a new one.
 
 :hpx:func:`discover_and_join() <hpx::supervision::discover_and_join>` looks up every selected locality's registry and joins it
 as soon as its own name resolved, it doesn't wait for the names of the others
@@ -205,7 +209,9 @@ already, or is being joined, is not joined again: the call returns the
     // locality that was started
     hpx::supervision::joined_peer const joined =
         registry.join(new_locality).get();
-    hpx::supervision::register_observer(
+    // registered on new_locality itself, where its lifecycle events are
+    // published; blocks until it is registered
+    hpx::supervision::register_observer(hpx::launch::sync, new_locality,
         new_locality, callback, joined.join_epoch);
 
 Each ``join()`` holds a reference to the locality's entry in the registry, and
@@ -611,8 +617,11 @@ Discovery also skips localities whose shadow latched ``event::failed`` and
 whose registry name is not registered, so it doesn't wait for the registry
 name of a locality known to be lost. A locality whose shadow latched
 ``event::failed`` but whose name is registered (it was fenced while still
-alive, or initialized again since) is looked up and joined as any other, which
-clears the latched shadow.
+alive, or initialized again since) is looked up and joined as any other. A
+join that creates a new entry for it reseeds the shadow, which clears the
+latch; a join that reuses the entry still in place (fenced, not evicted yet)
+returns that entry's join epoch and leaves the shadow failed until the
+eviction removed the entry and a later join creates a new one.
 
 A fenced peer can come back with a new epoch while the failure-detection loop
 evicts it. The eviction checks whether a lifecycle event of the peer was
