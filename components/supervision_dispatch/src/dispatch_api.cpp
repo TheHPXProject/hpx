@@ -134,12 +134,23 @@ namespace {
         std::atomic<bool> sweep_in_flight_{false};
     };
 
-    // Meyer's singleton: constructed on first use, destroyed at program exit,
-    // and shared by every init()/finalize()/is_initialized() call on this
-    // locality.
+    // Singleton constructed on first use and shared by every
+    // init()/finalize()/is_initialized() call on this locality.
+    //
+    // It is deliberately never destroyed. A process that exits without
+    // calling finalize() (e.g. through exit() from an HPX thread) would
+    // otherwise destroy registry_ while its name is still registered, and
+    // registry_'s destructor would unregister that name. As the name is kept
+    // on locality 0 (see registry_name()), that is a remote AGAS call, made
+    // from a static destructor long after the runtime has stopped. On
+    // Windows, static destructors run on the exiting thread after all other
+    // threads, including the parcelport's, were killed, so the reply never
+    // arrives and the process never finishes exiting. finalize() already
+    // releases everything that has to be released while the runtime is up,
+    // so nothing is lost by leaking the (small) object itself.
     dispatch_state& get_dispatch_state() noexcept
     {
-        static dispatch_state state;
+        static dispatch_state& state = *new dispatch_state();
         return state;
     }
 
@@ -278,8 +289,8 @@ namespace {
     //     returns, so a sweep's entry in `checks` stays pending until its
     //     probe has finished and consecutive sweeps never probe the same peer
     //     concurrently. The continuation itself only reads the stop and
-    //     lifecycle flags of dispatch_state, which is a function-local static
-    //     (see get_dispatch_state()) and therefore outlives the runtime. The
+    //     lifecycle flags of dispatch_state, which is never destroyed (see
+    //     get_dispatch_state()) and therefore outlives the runtime. The
     //     probe only touches a captured-by-value shadow/epoch and calls
     //     publish_event against that local shadow; neither reaches into
     //     dispatch_state's registry_, so they cannot race finalize()'s
