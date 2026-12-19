@@ -1,6 +1,6 @@
 //  Copyright (c) 2006, Giovanni P. Deretta
 //  Copyright (c) 2007 Robert Perricone
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
 //  Copyright (c) 2013-2016 Thomas Heller
 //  Copyright (c) 2017 Christopher Taylor
@@ -102,11 +102,18 @@ namespace hpx::threads::coroutines {
     inline constexpr std::size_t const coroutine_stackoverflow_addr_epsilon =
         1000UL;
 
-    static inline void check_coroutine_stack_overflow(
-        siginfo_t* infoptr, void* ctxptr)
+    // Returns whether the fault reported by a SIGSEGV is a stack overflow of
+    // the coroutine running on this thread. It only reads the signal context,
+    // which is safe in a signal handler.
+    static inline bool is_coroutine_stack_overflow(
+        siginfo_t const* infoptr, void const* ctxptr) noexcept
     {
-        ucontext_t* uc_ctx = static_cast<ucontext_t*>(ctxptr);
-        char* sigsegv_ptr = static_cast<char*>(infoptr->si_addr);
+        // a SIGSEGV sent by kill or pthread_kill has no faulting address
+        if (infoptr->si_code <= 0)
+            return false;
+
+        auto const* uc_ctx = static_cast<ucontext_t const*>(ctxptr);
+        char const* sigsegv_ptr = static_cast<char const*>(infoptr->si_addr);
 
         // A stack overflow faults next to the stack pointer of the faulting
         // code (a push, a call or a store into a new frame), wherever the frame
@@ -117,8 +124,8 @@ namespace hpx::threads::coroutines {
 #else
         auto const sp = uc_ctx->uc_mcontext.gregs[REG_ESP];
 #endif
-        char* stk_ptr =
-            reinterpret_cast<char*>(static_cast<std::uintptr_t>(sp));
+        char const* stk_ptr =
+            reinterpret_cast<char const*>(static_cast<std::uintptr_t>(sp));
 
         std::ptrdiff_t addr_delta = (sigsegv_ptr > stk_ptr) ?
             (sigsegv_ptr - stk_ptr) :
@@ -126,72 +133,22 @@ namespace hpx::threads::coroutines {
 
         // faults that are not close to the stack pointer, like a null pointer
         // dereference, are not reported as a stack overflow
-        if (static_cast<size_t>(addr_delta) <
-            coroutine_stackoverflow_addr_epsilon)
-        {
-            // the address as 0x and all its hex digits, without std::cerr,
-            // which isn't safe to use in a signal handler
-            char address[2 + 2 * sizeof(sigsegv_ptr) + 1] = {'0', 'x'};
-            auto value = reinterpret_cast<std::uintptr_t>(sigsegv_ptr);
-            for (std::size_t i = 2 * sizeof(sigsegv_ptr); i != 0; --i)
-            {
-                address[1 + i] = "0123456789abcdef"[value & 0xf];
-                value >>= 4;
-            }
-            address[sizeof(address) - 1] = '\0';
-
-            write_on_terminate("Stack overflow in coroutine at address ");
-            write_on_terminate(address);
-            write_on_terminate(".\n\n");
-
-            write_on_terminate(
-                "Configure the hpx runtime to allocate a larger coroutine "
-                "stack size.\nUse the hpx.stacks.small_size, "
-                "hpx.stacks.medium_size,\nhpx.stacks.large_size, or "
-                "hpx.stacks.huge_size configuration\nflags to configure "
-                "coroutine stack sizes.\n\n");
-        }
+        return static_cast<size_t>(addr_delta) <
+            coroutine_stackoverflow_addr_epsilon;
     }
 
+    // This handler replaces the one of the runtime for SIGSEGV (see
+    // hpx::set_error_handlers), so it reports every fault, not only stack
+    // overflows. It runs on the alternate signal stack of the thread, as the
+    // coroutine stack has no room left after an overflow.
     static inline void sigsegv_handler(
         int signum, siginfo_t* infoptr, void* ctxptr)
     {
-        if (attach_debugger_on_sigv)
-        {
-            hpx::util::attach_debugger();
-        }
-
-        // The stack trace below may still block on a lock held by the
-        // faulting thread (for instance in malloc), end the process anyway
-        start_signal_handler_watchdog();
-
-        if (diagnostics_on_terminate)
-        {
-            if (exception_verbosity >= 2 && !build_string_on_terminate.empty())
-            {
-                write_on_terminate(build_string_on_terminate.c_str());
-                write_on_terminate("\n");
-            }
-
-#if defined(HPX_HAVE_STACKTRACES)
-            if (exception_verbosity >= 1)
-            {
-                std::string const trace = hpx::util::trace(trace_depth);
-                write_on_terminate("{stack-trace}: ");
-                write_on_terminate(trace.c_str());
-                write_on_terminate("\n");
-            }
-#endif
-
-            char const* reason = strsignal(signum);
-            write_on_terminate("{what}: ");
-            write_on_terminate(reason ? reason : "Unknown signal");
-            write_on_terminate("\n");
-
-            check_coroutine_stack_overflow(infoptr, ctxptr);
-
-            std::abort();
-        }
+        // Doesn't return. It does only what is safe in a signal handler: the
+        // fault may have happened while this thread held a lock (in malloc,
+        // in the logging), see signal_handler_debugging.hpp
+        terminate_on_signal(
+            signum, infoptr, is_coroutine_stack_overflow(infoptr, ctxptr));
     }
 #endif
 

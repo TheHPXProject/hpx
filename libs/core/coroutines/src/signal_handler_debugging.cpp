@@ -1,4 +1,4 @@
-//  Copyright (c) 2022 Hartmut Kaiser
+//  Copyright (c) 2022-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0.
@@ -11,12 +11,23 @@
 #include <cstddef>
 
 #if !defined(HPX_WINDOWS)
-#include <cerrno>
-#include <cstring>
-#include <string>
-
 #include <signal.h>
 #include <unistd.h>
+
+// glibc and macOS have backtrace() and backtrace_symbols_fd(), the only stack
+// trace that comes close to being safe in a signal handler (see
+// write_stack_trace below)
+#if defined(HPX_HAVE_STACKTRACES) && (defined(__GLIBC__) || defined(__APPLE__))
+#define HPX_COROUTINES_SIGNAL_HANDLER_BACKTRACE
+#include <execinfo.h>
+#endif
+
+#include <atomic>
+#include <cerrno>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <string>
 #endif
 
 namespace hpx::threads::coroutines {
@@ -32,6 +43,131 @@ namespace hpx::threads::coroutines {
 #if !defined(HPX_WINDOWS)
     bool register_signal_handler = true;
     std::string build_string_on_terminate;
+
+    namespace {
+
+        // Everything below may run in a signal handler that interrupted a
+        // thread at any point, possibly while it held a lock in malloc, in
+        // stdio, in the logging or in the thread manager. It uses only
+        // functions that POSIX lists as async-signal-safe (write, getpid,
+        // sleep, pause, alarm, signal, pthread_sigmask, strlen, abort),
+        // lock-free atomics and data prepared before the signal arrived. The
+        // stack trace is the one exception, see write_stack_trace.
+
+        // The id of this locality, set by the distributed runtime once it is
+        // known: the handlers can't ask the runtime, it takes locks
+        constexpr std::uint32_t invalid_locality_id =
+            ~static_cast<std::uint32_t>(0);
+        std::atomic<std::uint32_t> locality_id_on_terminate(
+            invalid_locality_id);
+
+        // The host name, filled by prepare_signal_handlers. gethostname isn't
+        // async-signal-safe on all systems.
+        char host_name_on_terminate[256] = {};
+
+#if defined(HPX_COROUTINES_SIGNAL_HANDLER_BACKTRACE)
+        // Set once backtrace() was called outside of a signal handler: its
+        // first call loads the unwinder (libgcc_s) with dlopen, which
+        // allocates memory and takes the loader's lock.
+        std::atomic<bool> backtrace_prepared(false);
+#endif
+
+        // Set by the first thread that reports a fatal signal: the others
+        // wait for it to end the process instead of mixing their output
+        // with its own, or of ending the process before it is done.
+        std::atomic<bool> reporting_signal(false);
+
+        // only lock-free atomics are safe in a signal handler
+        static_assert(std::atomic<bool>::is_always_lock_free);
+        static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
+
+        // The names of the signals the handlers are installed for;
+        // strsignal() isn't async-signal-safe (it may build a localized
+        // message)
+        char const* signal_description(int signum) noexcept
+        {
+            switch (signum)
+            {
+            case SIGABRT:
+                return "Aborted (SIGABRT)";
+            case SIGBUS:
+                return "Bus error (SIGBUS)";
+            case SIGFPE:
+                return "Floating point exception (SIGFPE)";
+            case SIGILL:
+                return "Illegal instruction (SIGILL)";
+            case SIGINT:
+                return "Interrupt (SIGINT)";
+            case SIGPIPE:
+                return "Broken pipe (SIGPIPE)";
+            case SIGSEGV:
+                return "Segmentation fault (SIGSEGV)";
+            case SIGSYS:
+                return "Bad system call (SIGSYS)";
+            case SIGTERM:
+                return "Terminated (SIGTERM)";
+            default:
+                return nullptr;
+            }
+        }
+
+        // The equivalent of util::attach_debugger, which uses std::cerr and
+        // asks asio for the host name
+        void wait_for_debugger() noexcept
+        {
+            int volatile i = 0;
+            write_on_terminate("PID: ");
+            write_number_on_terminate(static_cast<std::uint64_t>(::getpid()));
+            if (host_name_on_terminate[0] != '\0')
+            {
+                write_on_terminate(" on ");
+                write_on_terminate(host_name_on_terminate);
+            }
+            write_on_terminate(" ready for attaching debugger. Once attached "
+                               "set i = 1 and continue\n");
+            while (i == 0)
+            {
+                ::sleep(1);
+            }
+        }
+
+        // A stack trace of the thread running the handler, best effort. Once
+        // prepared, backtrace() and backtrace_symbols_fd() don't allocate
+        // memory, and backtrace_symbols_fd() writes straight to the file
+        // descriptor. The unwinder and dladdr may still take the (recursive)
+        // lock of the dynamic loader, which blocks if another thread holds it
+        // and never gets to release it: the stack trace comes last and the
+        // watchdog ends the process if it blocks. The symbols are not
+        // demangled, demangling allocates memory.
+        void write_stack_trace() noexcept
+        {
+#if defined(HPX_COROUTINES_SIGNAL_HANDLER_BACKTRACE)
+            // acquire: pairs with the release in prepare_signal_handlers, the
+            // unwinder loaded there is visible to this thread
+            if (!backtrace_prepared.load(std::memory_order_acquire))
+            {
+                return;
+            }
+
+            constexpr std::size_t max_frames = 128;
+            void* frames[max_frames];
+            std::size_t depth = trace_depth;
+            if (depth == 0 || depth > max_frames)
+                depth = max_frames;
+
+            int const count = ::backtrace(frames, static_cast<int>(depth));
+            if (count <= 0)
+            {
+                return;
+            }
+
+            write_on_terminate("{stack-trace}: ");
+            write_number_on_terminate(static_cast<std::uint64_t>(count));
+            write_on_terminate(" frames:\n");
+            ::backtrace_symbols_fd(frames, count, STDERR_FILENO);
+#endif
+        }
+    }    // namespace
 
     void write_on_terminate(char const* text) noexcept
     {
@@ -52,6 +188,33 @@ namespace hpx::threads::coroutines {
         }
     }
 
+    void write_number_on_terminate(std::uint64_t value) noexcept
+    {
+        // the digits are filled in from the end of the buffer
+        char buffer[24];
+        char* p = buffer + sizeof(buffer) - 1;
+        *p = '\0';
+        do
+        {
+            *--p = static_cast<char>('0' + value % 10);
+            value /= 10;
+        } while (value != 0);
+        write_on_terminate(p);
+    }
+
+    void write_address_on_terminate(void const* address) noexcept
+    {
+        char buffer[2 + 2 * sizeof(address) + 1] = {'0', 'x'};
+        auto value = reinterpret_cast<std::uintptr_t>(address);
+        for (std::size_t i = 2 * sizeof(address); i != 0; --i)
+        {
+            buffer[1 + i] = "0123456789abcdef"[value & 0xf];
+            value >>= 4;
+        }
+        buffer[sizeof(buffer) - 1] = '\0';
+        write_on_terminate(buffer);
+    }
+
     void start_signal_handler_watchdog() noexcept
     {
         // the default action of SIGALRM ends the process; unblock it on the
@@ -63,6 +226,147 @@ namespace hpx::threads::coroutines {
         sigaddset(&alarm_set, SIGALRM);
         ::pthread_sigmask(SIG_UNBLOCK, &alarm_set, nullptr);
         ::alarm(10);
+    }
+
+    void set_locality_id_on_terminate(std::uint32_t locality_id) noexcept
+    {
+        // relaxed: the id is a value of its own, it publishes no other data
+        locality_id_on_terminate.store(locality_id, std::memory_order_relaxed);
+    }
+
+    void prepare_signal_handlers() noexcept
+    {
+        if (::gethostname(host_name_on_terminate,
+                sizeof(host_name_on_terminate) - 1) != 0)
+        {
+            host_name_on_terminate[0] = '\0';
+        }
+        // gethostname doesn't terminate a truncated name on all systems
+        host_name_on_terminate[sizeof(host_name_on_terminate) - 1] = '\0';
+
+#if defined(HPX_COROUTINES_SIGNAL_HANDLER_BACKTRACE)
+        // load the unwinder now, see backtrace_prepared
+        void* frame = nullptr;
+        ::backtrace(&frame, 1);
+        // release: publishes the loaded unwinder to the handlers, which may
+        // run on any thread
+        backtrace_prepared.store(true, std::memory_order_release);
+#endif
+    }
+
+    void terminate_on_signal(
+        int signum, siginfo_t const* info, bool stack_overflow) noexcept
+    {
+        // Another thread reports a signal already: wait for it to end the
+        // process. Its watchdog ends it if it blocks; while it waits for a
+        // debugger this thread waits too.
+        // relaxed: the flag only picks the thread that reports, it publishes
+        // no data
+        if (reporting_signal.exchange(true, std::memory_order_relaxed))
+        {
+            for (;;)
+            {
+                ::pause();
+            }
+        }
+
+        // Ctrl-C is no error to debug
+        if (attach_debugger_on_sigv && signum != SIGINT)
+        {
+            wait_for_debugger();
+        }
+
+        // Nothing below should block, but a write to a pipe nobody reads
+        // does, and so may the stack trace: end the process anyway
+        start_signal_handler_watchdog();
+
+        if (diagnostics_on_terminate)
+        {
+            // what happened, where, first: it is what is needed most and it
+            // can't block on anything but the write itself
+            write_on_terminate("{what}: ");
+            char const* description = signal_description(signum);
+            if (description != nullptr)
+            {
+                write_on_terminate(description);
+            }
+            else
+            {
+                write_on_terminate("signal ");
+                write_number_on_terminate(static_cast<std::uint64_t>(signum));
+            }
+            // A positive si_code means the kernel raised the signal: for a
+            // fault si_addr is the address (even if null). Otherwise it was
+            // sent (kill, raise, pthread_kill) and si_pid is the sender, the
+            // only clue for a SIGSEGV or SIGINT that comes from elsewhere.
+            if (info != nullptr && info->si_code > 0)
+            {
+                if (signum == SIGSEGV || signum == SIGBUS || signum == SIGILL ||
+                    signum == SIGFPE)
+                {
+                    write_on_terminate(" at address ");
+                    write_address_on_terminate(info->si_addr);
+                }
+            }
+            else if (info != nullptr)
+            {
+                write_on_terminate(", sent by process ");
+                write_number_on_terminate(
+                    static_cast<std::uint64_t>(info->si_pid));
+            }
+            write_on_terminate("\n");
+
+            std::uint32_t const locality_id =
+                locality_id_on_terminate.load(std::memory_order_relaxed);
+            if (locality_id != invalid_locality_id)
+            {
+                write_on_terminate("{locality-id}: ");
+                write_number_on_terminate(locality_id);
+                write_on_terminate("\n");
+            }
+
+            write_on_terminate("{process-id}: ");
+            write_number_on_terminate(static_cast<std::uint64_t>(::getpid()));
+            write_on_terminate("\n");
+
+            if (host_name_on_terminate[0] != '\0')
+            {
+                write_on_terminate("{hostname}: ");
+                write_on_terminate(host_name_on_terminate);
+                write_on_terminate("\n");
+            }
+
+            if (stack_overflow)
+            {
+                write_on_terminate("Stack overflow in coroutine at address ");
+                write_address_on_terminate(
+                    info != nullptr ? info->si_addr : nullptr);
+                write_on_terminate(".\n\n");
+
+                write_on_terminate(
+                    "Configure the hpx runtime to allocate a larger coroutine "
+                    "stack size.\nUse the hpx.stacks.small_size, "
+                    "hpx.stacks.medium_size,\nhpx.stacks.large_size, or "
+                    "hpx.stacks.huge_size configuration\nflags to configure "
+                    "coroutine stack sizes.\n\n");
+            }
+
+            // built in set_error_handlers, reading it doesn't allocate
+            if (exception_verbosity >= 2 && !build_string_on_terminate.empty())
+            {
+                write_on_terminate(build_string_on_terminate.c_str());
+                write_on_terminate("\n");
+            }
+
+            if (exception_verbosity >= 1)
+            {
+                write_stack_trace();
+            }
+        }
+
+        // abort is async-signal-safe; it raises SIGABRT, whose handler
+        // (hpx::detail::on_abort) only resets it and aborts again
+        std::abort();
     }
 #endif
 }    // namespace hpx::threads::coroutines

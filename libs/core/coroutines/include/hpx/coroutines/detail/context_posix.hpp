@@ -376,38 +376,22 @@ namespace hpx::threads::coroutines {
                     (sigsegv_ptr - stk_ptr) :
                     (stk_ptr - sigsegv_ptr);
 
+                // As in context_linux_x86.hpp: terminate_on_signal doesn't
+                // return, and does only what is safe in a signal handler
+                if (infoptr->si_code <= 0)
+                {
+                    // sent by kill or pthread_kill: returning would ignore it,
+                    // as no faulting instruction runs again
+                    terminate_on_signal(signum, infoptr);
+                }
+
                 // faults that are not close to the stack pointer, like a null
                 // pointer dereference, are not reported as a stack overflow
                 if (stk_ptr != nullptr &&
                     static_cast<size_t>(addr_delta) <
                         coroutine_stackoverflow_addr_epsilon)
                 {
-                    // As in context_linux_x86.hpp: the output below may block
-                    // on a lock held by the faulting thread, end the process
-                    // anyway
-                    start_signal_handler_watchdog();
-
-                    // streamed as a char* the address would be printed as a
-                    // C string, reading the memory that just faulted
-                    std::cerr << "Stack overflow in coroutine at address "
-                              << std::internal << std::hex
-                              << std::setw(sizeof(sigsegv_ptr) * 2 + 2)
-                              << std::setfill('0')
-                              << static_cast<void const*>(sigsegv_ptr)
-                              << ".\n\n";
-
-                    std::cerr
-                        << "Configure the hpx runtime to allocate a larger "
-                           "coroutine stack size.\n Use the "
-                           "hpx.stacks.small_size, "
-                           "hpx.stacks.medium_size,\n "
-                           "hpx.stacks.large_size, or hpx.stacks.huge_size "
-                           "configuration\nflags to configure coroutine "
-                           "stack "
-                           "sizes.\n"
-                        << std::endl;
-
-                    std::terminate();
+                    terminate_on_signal(signum, infoptr, true);
                 }
             }
 #endif
