@@ -21,6 +21,7 @@
 #include <hpx/modules/runtime_local.hpp>
 
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdlib>
 
@@ -53,6 +54,18 @@ std::uint32_t exit_locality()
     std::_Exit(0);
 }
 HPX_PLAIN_ACTION(exit_locality, exit_locality_action)
+
+// Stops the process of the locality it runs on, as if it hung or the network
+// to it was cut: its connections stay open, but it doesn't answer anymore.
+// Only a SIGKILL (process::child::terminate()) ends it then. Does nothing where
+// processes can't be stopped this way.
+void freeze_locality()
+{
+#if !defined(HPX_WINDOWS)
+    std::raise(SIGSTOP);
+#endif
+}
+HPX_PLAIN_ACTION(freeze_locality, freeze_locality_action)
 
 // Used to call hpx::force_disconnect from this locality instead of the console.
 // Returns the error it reported, or zero if it succeeded.
