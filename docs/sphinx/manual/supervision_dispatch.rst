@@ -59,13 +59,18 @@ Supervision dispatch is brought up with a single call to
    which hosts the AGAS root, rather than by the locality the registry lives
    on, so the names of lost localities stay resolvable and can be removed.
 #. A single :hpx:func:`hpx::supervision::discover_and_join` pass that joins
-   every peer registry discovered and joined within ``discovery_timeout``.
+   every peer registry discovered and joined within ``discovery_timeout``,
+   on the localities its discovery policy selects (all remote localities by
+   default, see :ref:`supervision_dispatch_discovery_policy`).
    Its result is a list of :hpx:struct:`discovered_peer <hpx::supervision::discovered_peer>` (the peer's locality paired
    with the ``join_epoch`` its :hpx:func:`join() <hpx::supervision::registry::join>` call returned); peers that time out
    during discovery or during their :hpx:func:`join() <hpx::supervision::registry::join>` call are omitted from that
    list entirely rather than leaving a gap in it. Peers that did join stay in
    the result even if the final visibility poll runs out of time before
    :hpx:func:`snapshot_peers() <hpx::supervision::registry::snapshot_peers>` reflects them.
+#. Once the runtime is active, an announcement to every peer the
+   discovery pass joined, so that those asking for it join this locality in
+   turn (see :ref:`supervision_dispatch_auto_join`).
 
 :hpx:func:`init() <hpx::supervision::init>` is idempotent: calling it while already active is a no-op, and
 concurrent callers attach to a single in-flight initialization rather than
@@ -81,17 +86,110 @@ should not assume any lifecycle event is visible to peers before :hpx:func:`init
 future (or synchronous call) has completed.
 
 Calling :hpx:func:`init() <hpx::supervision::init>` again after it has already succeeded is a documented
-no-op: it returns an already-ready future without repeating any of the four
+no-op: it returns an already-ready future without repeating any of the
 steps above, and in particular does **not** re-run :hpx:func:`discover_and_join() <hpx::supervision::discover_and_join>`.
 Peers that started, or otherwise became discoverable, after the first
 :hpx:func:`init() <hpx::supervision::init>` call completed are *not* retroactively added to the registry by a
 second call -- the one-shot discovery behavior described below applies
 equally to repeated :hpx:func:`init() <hpx::supervision::init>` calls, not just the first one. To pick up such
-a peer, join it explicitly via :hpx:func:`registry::join() <hpx::supervision::registry::join>`. Calling :hpx:func:`init() <hpx::supervision::init>` while
+a peer, join it explicitly via :hpx:func:`registry::join() <hpx::supervision::registry::join>`, or let :hpx:func:`init() <hpx::supervision::init>` join such peers
+automatically (see :ref:`supervision_dispatch_auto_join`). Calling :hpx:func:`init() <hpx::supervision::init>` while
 a previous call is still in progress attaches to that same in-flight
 initialization rather than starting a second one; calling it while
 :hpx:func:`finalize() <hpx::supervision::finalize>` is concurrently in progress fails immediately with
 ``hpx::error::invalid_status`` rather than queuing behind it.
+
+.. _supervision_dispatch_discovery_policy:
+
+Choosing the localities to discover
+-----------------------------------
+
+:hpx:func:`init() <hpx::supervision::init>` takes its parameters as an
+:hpx:struct:`init_params <hpx::supervision::init_params>`, modeled after
+``hpx::init_params``: every member has a default, so a caller names only the
+ones it changes. ``init_params::discovery`` is a
+:hpx:class:`discovery_policy <hpx::supervision::discovery_policy>` selecting
+the localities the discovery pass looks at:
+
+- ``discovery_policy::all()`` (the default): every remote locality, which is
+  what :hpx:func:`init() <hpx::supervision::init>` always did.
+- ``discovery_policy::none()``: no locality, :hpx:func:`init() <hpx::supervision::init>` joins nobody and returns
+  without waiting for anything.
+- ``discovery_policy::only(localities)``: only the given localities.
+
+A locality started while the application runs (e.g. with
+``hpx::components::process::launch_connecting_locality()``) usually needs to
+supervise only the locality that started it. Discovering just that one, its
+:hpx:func:`init() <hpx::supervision::init>` neither waits for nor joins the registries of the other localities:
+
+.. code-block:: c++
+
+    // on a locality started later
+    hpx::supervision::init(hpx::launch::sync,
+        {.discovery = hpx::supervision::discovery_policy::only(
+             {hpx::find_root_locality()})});
+
+The overloads taking just a ``discovery_timeout`` stay as they were; they
+discover all remote localities. The policy can be passed to
+:hpx:func:`discover_peers() <hpx::supervision::discover_peers>` and
+:hpx:func:`discover_and_join() <hpx::supervision::discover_and_join>` as
+well.
+
+Whatever the policy, a discovery pass never looks at its own locality, and
+skips the localities known to be gone: those whose local supervision state
+latched ``event::failed``, because failure detection fenced them, or because
+they reported the failure themselves. A lost locality never registers its
+registry name again, so waiting for it would only hold the pass for its whole
+timeout.
+
+:hpx:func:`discover_and_join() <hpx::supervision::discover_and_join>` looks up every selected locality's registry and joins it
+as soon as its own name resolved, it doesn't wait for the names of the others
+first. A slow locality (one that runs :hpx:func:`init() <hpx::supervision::init>` late, or never) or one that died
+but isn't known to be gone yet therefore delays neither the joins of the
+others nor their supervision; it holds only the pass itself, which returns
+once all localities are joined or its timeout is used up. A locality whose
+name has not resolved within the first half of the timeout is given up, so
+that the joins of the others still have the second half.
+
+.. _supervision_dispatch_auto_join:
+
+Joining localities that show up later
+-------------------------------------
+
+Every locality announces itself once its :hpx:func:`init() <hpx::supervision::init>` succeeded, to the peers its
+discovery pass joined: its registry is registered then, and its supervision
+runtime is active. A locality whose :hpx:func:`init() <hpx::supervision::init>` set ``init_params::auto_join``
+joins the peers announcing themselves to it, until :hpx:func:`finalize() <hpx::supervision::finalize>`. So
+a locality started while the application runs, and discovering locality 0,
+is joined by locality 0 right after its :hpx:func:`init() <hpx::supervision::init>`, if locality 0 asked for it,
+without locality 0 waiting for its registry name:
+
+.. code-block:: c++
+
+    // on locality 0: supervise the localities started later as well
+    hpx::supervision::init(hpx::launch::sync, {.auto_join = true});
+
+    // start a locality, which then runs init(), discovering only locality 0
+    // (see above); locality 0 joins it once that init() succeeded
+    auto worker = hpx::components::process::launch_connecting_locality(exe);
+
+The same holds for a locality whose registry the discovery pass of
+:hpx:func:`init() <hpx::supervision::init>` did not find in time, as long as that locality's own discovery pass
+finds this one. Announcements arriving while a locality is still initializing
+are joined once its :hpx:func:`init() <hpx::supervision::init>` succeeded. A locality that discovers nobody
+(``discovery_policy::none()``) announces itself to nobody.
+
+HPX has no notification for a locality that connects to the application. The
+alternative to the announcements, polling the list of localities
+(``hpx::find_remote_localities()``) and looking up the registry name of every
+new one, would send requests to a locality that may still be starting up. The
+announcements come from the new locality itself, once it is up, and only go
+to localities known to be up: their registries were just joined.
+
+``auto_join`` is off by default: it makes a locality supervise, and so
+possibly fence, localities it did not supervise before, which existing
+applications may not expect. The announcements are always sent; a locality
+that did not set ``auto_join`` ignores them.
 
 What is a target, and how is it introduced
 =============================================
@@ -359,7 +457,9 @@ The :hpx:func:`discover_and_join() <hpx::supervision::discover_and_join>` pass p
 finds whichever peer registries are reachable *at that moment* and
 joins them; it does not re-run periodically, and peers that join the system
 later are not automatically discovered by localities that have already
-initialized. This has two practical implications:
+initialized, unless those asked for it with ``init_params::auto_join`` (see
+:ref:`supervision_dispatch_auto_join`). Without it, this has two practical
+implications:
 
 - A locality's set of known peers is fixed at :hpx:func:`init() <hpx::supervision::init>` time (plus any peers
   joined explicitly afterwards via :hpx:func:`registry::join() <hpx::supervision::registry::join>`). It does not grow on
