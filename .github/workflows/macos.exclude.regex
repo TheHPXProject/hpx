@@ -8,7 +8,5 @@
 # name (as by ctest --exclude-regex, see generate_test_matrix.py
 # --exclude-regex). Moved here from the ctest command line of macos_debug.yml.
 
-tests.unit.modules.segmented_algorithms.distributed.tcp.partitioned_vector
-
 # Left out for the macOS runners since #6475.
 tests.unit.modules.runtime_components.launch_process
