@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -456,6 +456,21 @@ namespace hpx::agas::detail::impl {
         return naming::get_agas_client().end_migration(id);
     }
 
+    bool end_migration_with_address(
+        hpx::id_type const& id, naming::address const& addr)
+    {
+        return naming::get_agas_client().end_migration(id, addr);
+    }
+
+    void end_migrations_of_locality(std::uint32_t const locality_id)
+    {
+        if (agas::addressing_service* agas_client =
+                naming::get_agas_client_ptr())
+        {
+            agas_client->end_migrations_of_locality(locality_id);
+        }
+    }
+
     hpx::future<void> mark_as_migrated(naming::gid_type const& gid,
         hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,
         bool expect_to_be_marked_as_migrating)
@@ -640,6 +655,10 @@ namespace hpx::agas {
 
             detail::begin_migration = &detail::impl::begin_migration;
             detail::end_migration = &detail::impl::end_migration;
+            detail::end_migration_with_address =
+                &detail::impl::end_migration_with_address;
+            detail::end_migrations_of_locality =
+                &detail::impl::end_migrations_of_locality;
             detail::mark_as_migrated = &detail::impl::mark_as_migrated;
             detail::was_object_migrated = &detail::impl::was_object_migrated;
             detail::unmark_as_migrated = &detail::impl::unmark_as_migrated;

@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2023 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -201,6 +201,9 @@ namespace hpx::agas::detail {
         hpx::id_type const& id) = nullptr;
 
     bool (*end_migration)(hpx::id_type const& id) = nullptr;
+    bool (*end_migration_with_address)(
+        hpx::id_type const& id, naming::address const& addr) = nullptr;
+    void (*end_migrations_of_locality)(std::uint32_t locality_id) = nullptr;
 
     hpx::future<void> (*mark_as_migrated)(naming::gid_type const& gid,
         hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,

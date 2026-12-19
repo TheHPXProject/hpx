@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////////////////////////
 //  Copyright (c) 2016 Thomas Heller
-//  Copyright (c) 2022 Hartmut Kaiser
+//  Copyright (c) 2022-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -157,14 +157,16 @@ namespace hpx { namespace agas {
         hpx::id_type dest = hpx::id_type(
             get_service_instance(id), hpx::id_type::management_type::unmanaged);
 
-        if (naming::get_locality_id_from_gid(dest.get_gid()) ==
-            agas::get_locality_id())
+        // the instance managing the id records this locality as the one
+        // performing the migration
+        std::uint32_t const here = agas::get_locality_id();
+        if (naming::get_locality_id_from_gid(dest.get_gid()) == here)
         {
-            return hpx::make_ready_future(server_->begin_migration(id));
+            return hpx::make_ready_future(server_->begin_migration(id, here));
         }
 
         server::primary_namespace::begin_migration_action action;
-        return hpx::async(action, HPX_MOVE(dest), id);
+        return hpx::async(action, HPX_MOVE(dest), id, here);
 #else
         HPX_ASSERT(false);
         HPX_UNUSED(id);
@@ -178,6 +180,21 @@ namespace hpx { namespace agas {
             agas::get_locality_id());
 
         return server_->end_migration(id);
+    }
+
+    void primary_namespace::end_migrations_of_locality(
+        std::uint32_t const locality_id)
+    {
+        server_->end_migrations_of_locality(locality_id);
+    }
+
+    bool primary_namespace::end_migration(naming::gid_type const& id,
+        gva const& g, naming::gid_type const& locality)
+    {
+        HPX_ASSERT(naming::get_locality_id_from_gid(get_service_instance(id)) ==
+            agas::get_locality_id());
+
+        return server_->commit_migration(id, g, locality);
     }
 
     bool primary_namespace::bind_gid(gva const& g, naming::gid_type const& id,

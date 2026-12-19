@@ -106,16 +106,22 @@ namespace hpx::components::server {
     //    d) Remove the data from the storage. It is still there if any of the
     //       steps before has failed, e.g. because the target locality can't be
     //       reached.
-    //    e) Invoke end_migration, which un-marks the global id and releases all
-    //       pending address resolution requests. Those requests now return the
-    //       new object location. This is done even if an error has occurred,
-    //       otherwise all later requests for this id would wait forever.
+    //    e) Commit the re-creation: rebind the global id to the new instance
+    //       and end the migration (agas::end_migration with the new address),
+    //       atomically. This releases all pending address resolution
+    //       requests, which now return the new object location. If an error
+    //       has occurred, the migration is ended without rebinding the id,
+    //       otherwise all later requests for this id would wait forever. The
+    //       id is still bound to the storage then, and a new instance that
+    //       was created already is destroyed on its locality (see
+    //       runtime_support::migrate_component_to_here).
     // 2) The action resurrect_component_here_action is executed on the locality
     //    where the object should live. It de-serializes the object and moves it
-    //    into a new component instance, which is bound to the object's global
-    //    id.
+    //    into a new component instance, which gets the object's global id. The
+    //    id is bound to it by step 1e only. It returns the new instance's
+    //    address.
     template <typename Component>
-    void resurrect_component_here(std::vector<char> const& data,
+    naming::address resurrect_component_here(std::vector<char> const& data,
         hpx::id_type const& to_resurrect, hpx::id_type const& storage)
     {
         std::shared_ptr<Component> ptr;
@@ -159,8 +165,8 @@ namespace hpx::components::server {
         // reference of its argument to its result. On the same locality that is
         // the one of the original caller.
         using components::stubs::runtime_support;
-        runtime_support::migrate_component_async<Component>(hpx::find_here(),
-            ptr,
+        return runtime_support::migrate_component_async<Component>(
+            hpx::find_here(), ptr,
             hpx::id_type(to_resurrect.get_gid(),
                 hpx::id_type::management_type::unmanaged))
             .get();
@@ -168,7 +174,7 @@ namespace hpx::components::server {
 
     template <typename Component>
     struct resurrect_component_here_action
-      : ::hpx::actions::action<void (*)(std::vector<char> const&,
+      : ::hpx::actions::action<naming::address (*)(std::vector<char> const&,
                                    hpx::id_type const&, hpx::id_type const&),
             &resurrect_component_here<Component>,
             resurrect_component_here_action<Component>>
@@ -199,8 +205,15 @@ namespace hpx::components::server {
         }
 
         auto const [storage, addr] = agas::begin_migration(to_resurrect).get();
-        auto const end_migration = hpx::experimental::scope_exit(
-            [&]() { agas::end_migration(to_resurrect); });
+
+        // End the migration if an error occurs before it is committed
+        bool committed = false;
+        auto const end_migration = hpx::experimental::scope_exit([&]() {
+            if (!committed)
+            {
+                agas::end_migration(to_resurrect);
+            }
+        });
 
         // a living object is bound to a locality, a stored one to its storage
         if (naming::is_locality(storage))
@@ -223,13 +236,24 @@ namespace hpx::components::server {
         std::vector<char> const data =
             hpx::async<component_storage::get_data_action>(storage, gid).get();
 
-        hpx::async<resurrect_component_here_action<Component>>(
-            target, data, to_resurrect, storage)
-            .get();
+        naming::address const new_addr =
+            hpx::async<resurrect_component_here_action<Component>>(
+                target, data, to_resurrect, storage)
+                .get();
 
         // remove the data, the re-created object has its own credits now
         hpx::async<component_storage::migrate_from_here_action>(storage, gid)
             .get();
+
+        // Commit: bind the id to the new instance and end the migration. This
+        // can't fail as the migration was started here.
+        committed = true;
+        if (!agas::end_migration(to_resurrect, new_addr))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "hpx::components::server::trigger_migrate_from_storage_here",
+                "could not bind the re-created object to its global id");
+        }
         return to_resurrect;
     }
 
