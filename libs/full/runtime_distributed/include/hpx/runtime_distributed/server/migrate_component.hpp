@@ -351,6 +351,10 @@ namespace hpx::components::server {
     {
     };
 
+    // step 1, see below
+    HPX_CXX_EXPORT template <typename Component, typename DistPolicy>
+    struct perform_migrate_component_action;
+
     ///////////////////////////////////////////////////////////////////////////
     // This is step 2 of the migration process
     //
@@ -404,13 +408,18 @@ namespace hpx::components::server {
             }
             catch (hpx::exception const& e)
             {
-                // simply retry if the migration operation detected
-                // a (global) race between scheduled actions waiting
-                // in AGAS and other migration operations
+                // The object was pinned. The migration was ended above, so
+                // it is started again from step 1 on the locality the object
+                // lives on ('id'): that begins a new migration in AGAS, by
+                // that locality, and waits for the object to be unpinned.
+                // Repeating only this step would commit a migration that
+                // isn't active anymore, which fails (see
+                // agas::end_migration(id, addr)).
                 if (e.get_error() == hpx::error::migration_needs_retry)
                 {
-                    return trigger_migrate_component<Component>(
-                        to_migrate, policy, id, addr);
+                    using action_type =
+                        perform_migrate_component_action<Component, DistPolicy>;
+                    return async(action_type(), id, to_migrate, policy);
                 }
                 throw;
             }

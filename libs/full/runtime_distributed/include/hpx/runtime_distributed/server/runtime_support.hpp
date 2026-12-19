@@ -34,6 +34,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #include <condition_variable>
+#include <exception>
 #include <list>
 #include <map>
 #include <memory>
@@ -715,6 +716,7 @@ namespace hpx::components::server {
         // lost), the cleanup would delete the new instance right away, while
         // it is still used here. It also has to see the LVA recorded here, so
         // that marking the instance as migrated is not undone by this.
+        std::exception_ptr error;
         try
         {
             // Inform the newly created component that it has been migrated.
@@ -723,15 +725,34 @@ namespace hpx::components::server {
             // throw: the migration fails then, and the new instance is
             // discarded.
             new_instance->on_migrated();
+        }
+        catch (...)
+        {
+            error = std::current_exception();
+        }
 
+        // The LVA is recorded also if on_migrated() threw: if this locality
+        // hosted the object before, AGAS may still record it as migrated
+        // from here, and the cleanup would then take the new instance for
+        // one that was migrated away and leave it alone (see
+        // discard_uncommitted_migration).
+        try
+        {
             agas::unmark_as_migrated(id, addr.address_, {});
         }
         catch (...)
         {
-            hpx::post(HPX_MOVE(discard));
-            throw;
+            if (!error)
+            {
+                error = std::current_exception();
+            }
         }
+
         hpx::post(HPX_MOVE(discard));
+        if (error)
+        {
+            std::rethrow_exception(error);
+        }
 
         // The credits of to_migrate are given back once it goes out of
         // scope: unlike before, the id is not returned to the caller anymore
