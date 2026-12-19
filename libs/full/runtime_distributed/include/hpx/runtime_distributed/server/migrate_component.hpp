@@ -419,7 +419,10 @@ namespace hpx::components::server {
                 {
                     using action_type =
                         perform_migrate_component_action<Component, DistPolicy>;
-                    return async(action_type(), id, to_migrate, policy);
+                    // force unwrapping of the outer future
+                    future<id_type> retried =
+                        async(action_type(), id, to_migrate, policy);
+                    return retried;
                 }
                 throw;
             }
