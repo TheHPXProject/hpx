@@ -32,6 +32,15 @@ namespace process = hpx::process;
 
 namespace {
 
+    // A program that does nothing and succeeds, on every POSIX system:
+    // /bin/true isn't there on macOS (it is /usr/bin/true), /bin/sh is.
+    constexpr char const* true_exe = "/bin/sh";
+
+    std::vector<std::string> true_args()
+    {
+        return {"sh", "-c", "exit 0"};
+    }
+
     // the lowest file descriptor that is free: it grows if a launch leaves a
     // descriptor open
     int lowest_free_fd()
@@ -53,9 +62,8 @@ namespace {
             bool caught = false;
             try
             {
-                process::execute(process::run_exe("/bin/true"),
-                    process::set_args(std::vector<std::string>{"true"}),
-                    process::throw_on_error(),
+                process::execute(process::run_exe(true_exe),
+                    process::set_args(true_args()), process::throw_on_error(),
                     process::on_fork_setup(
                         [](auto&) { throw std::runtime_error("setup"); }));
             }
@@ -172,8 +180,8 @@ namespace {
             bool caught = false;
             try
             {
-                process::execute(process::run_exe("/bin/true"),
-                    process::set_args(std::vector<std::string>{"true"}),
+                process::execute(process::run_exe(true_exe),
+                    process::set_args(true_args()),
                     process::on_fork_setup(
                         [](auto&) { throw std::runtime_error("setup"); }),
                     counting_initializer{{}, &setups, &errors},
@@ -192,11 +200,10 @@ namespace {
         {
             int setups = 0;
             int errors = 0;
-            process::process_handle c =
-                process::execute(process::run_exe("/bin/true"),
-                    process::set_args(std::vector<std::string>{"true"}),
-                    counting_initializer{{}, &setups, &errors},
-                    process::throw_on_error());
+            process::process_handle c = process::execute(
+                process::run_exe(true_exe), process::set_args(true_args()),
+                counting_initializer{{}, &setups, &errors},
+                process::throw_on_error());
             HPX_TEST_EQ(process::wait_for_exit(c), 0);
             HPX_TEST_EQ(setups, 1);
             HPX_TEST_EQ(errors, 0);
