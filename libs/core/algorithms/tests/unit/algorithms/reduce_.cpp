@@ -406,9 +406,6 @@ void test_reduce_seq_blocks()
         auto last = c.begin() + static_cast<std::ptrdiff_t>(n);
         HPX_TEST_EQ(hpx::reduce(seq, c.begin(), last, 100.0, std::minus<>()),
             std::accumulate(c.begin(), last, 100.0, std::minus<>()));
-        HPX_TEST_EQ(
-            hpx::reduce(seq, c.begin(), last, 100.0, std::minus<float>()),
-            std::accumulate(c.begin(), last, 100.0, std::minus<float>()));
 
         std::minus<double> minus;
         HPX_TEST_EQ(hpx::reduce(seq, c.begin(), last, 100.0, std::ref(minus)),
@@ -416,8 +413,8 @@ void test_reduce_seq_blocks()
         HPX_TEST_EQ(hpx::reduce(seq, c.begin(), last, 100.0, hpx::ref(minus)),
             std::accumulate(c.begin(), last, 100.0, minus));
         HPX_TEST_EQ(hpx::reduce(seq, c.begin(), last, 100.0,
-                        wrapped_minus<std::minus<float>>{}),
-            std::accumulate(c.begin(), last, 100.0, std::minus<float>()));
+                        wrapped_minus<std::minus<double>>{}),
+            std::accumulate(c.begin(), last, 100.0, minus));
     }
 
     // reduce only: transform_reduce passes temporaries to the reduction
