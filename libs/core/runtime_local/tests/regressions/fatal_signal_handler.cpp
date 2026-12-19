@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <iostream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -225,13 +226,21 @@ namespace {
             HPX_TEST_MSG(!reports_sender, name(kind));
             break;
 
-        case fault_kind::signal_in_malloc:
         case fault_kind::sent_with_kill:
+            // Sent with kill: no fault happened, an address would be
+            // meaningless. POSIX requires si_code to be SI_USER for a signal
+            // sent with kill, and si_pid to name the sender, on every
+            // system. (If a system doesn't do so, this fails, and ctest
+            // shows the report of the child.)
+            HPX_TEST_MSG(!reports_address, name(kind));
+            HPX_TEST_MSG(output.find(sent_by) != std::string::npos, name(kind));
+            break;
+
+        case fault_kind::signal_in_malloc:
 #if defined(__linux__)
-            // Sent with pthread_kill or kill: no fault happened, an address
-            // would be meaningless. Linux names the sender of every signal
-            // sent with kill, tkill, tgkill or sigqueue (SI_USER, SI_TKILL,
-            // SI_QUEUE).
+            // Sent with pthread_kill: no fault happened, an address would be
+            // meaningless. Linux names the sender of every signal sent with
+            // tkill or tgkill as well (SI_TKILL).
             HPX_TEST_MSG(!reports_address, name(kind));
             HPX_TEST_MSG(output.find(sent_by) != std::string::npos, name(kind));
 #else
@@ -353,6 +362,12 @@ namespace {
         // a local-only runtime is locality 0
         HPX_TEST_MSG(
             output.find("{locality-id}: 0\n") != std::string::npos, name(kind));
+
+        // The report goes to the output of the test, so that a failure of
+        // the checks below shows what the handler reported (ctest shows the
+        // output of failing tests).
+        std::cout << "report of the child (" << name(kind) << "):\n"
+                  << output << std::flush;
 
         check_origin(kind, output, child);
     }
