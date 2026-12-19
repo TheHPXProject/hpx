@@ -18,125 +18,241 @@
 #include <hpx/supervision_dispatch/registry.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <hpx/config/warnings_prefix.hpp>
 
 namespace hpx::supervision {
 
-    std::vector<hpx::supervision::discovered_peer> discover_peers(
-        hpx::chrono::steady_duration const& timeout)
-    {
-        // One deadline for the whole pass, the name checks below included.
-        std::chrono::steady_clock::time_point const deadline =
-            timeout.from_now();
+    ////////////////////////////////////////////////////////////////////////////
+    namespace {
 
-        // Skip the localities this locality already knows to be lost: their
-        // local supervision state latched event::failed, because failure
-        // detection fenced them, or because they reported the failure
-        // themselves, and their registry name is not registered. A lost
-        // locality never registers its name again, so looking it up would
-        // only hold this whole pass for its full timeout. query_state() only
-        // reads the local state, it never talks to the locality in question.
-        //
-        // The latched state alone doesn't tell, though: this locality may
-        // have fenced a peer that is still alive (it was only slow), or one
-        // that failed and was initialized again since. Such a peer has its
-        // name registered, and joining it is what clears the latched state
-        // here (see registry::join()), so it is kept. Whether the name is
-        // registered is asked once, without waiting for it to be registered,
-        // and only for the localities whose state latched event::failed. The
-        // requests (to locality 0) are sent all at once, and waited for no
-        // longer than the deadline of the whole pass: a locality whose answer
-        // didn't arrive by then is skipped, as it isn't known to be back.
-        std::vector<hpx::id_type> const candidates =
-            hpx::find_remote_localities();
-
-        // The registry clients of all candidates that are looked up, see
-        // below.
-        std::vector<registry> registry_clients;
-        registry_clients.reserve(candidates.size());
-
-        // the pending name checks, an invalid future where none is needed
-        std::vector<hpx::future<hpx::id_type>> name_checks(candidates.size());
-        for (std::size_t i = 0; i != candidates.size(); ++i)
+        // Returns a client of the registry of the given locality, which
+        // becomes ready once that registry's name is registered (see
+        // registry::register_name()), however long that takes.
+        registry find_registry(hpx::id_type const& locality)
         {
-            hpx::error_code ec(hpx::throwmode::lightweight);
-            auto const state = hpx::supervision::query_state(candidates[i], ec);
-            if (ec || state.last_event != hpx::supervision::event::failed)
+            // The symbolic-name constructor asks AGAS to be notified once the
+            // name is registered (see agas::on_symbol_namespace_event()), so
+            // this never fails just because the name isn't registered yet.
+            // All names are kept by locality 0 (see registry_name()), so the
+            // lookup never waits for a reply from the locality it is about.
+            return registry(
+                registry_name(hpx::naming::get_locality_id_from_id(locality)));
+        }
+
+        // Returns the remote localities the given policy selects right now,
+        // without this locality and duplicates, in ascending order of their
+        // locality ids.
+        std::vector<hpx::id_type> select_candidates(
+            discovery_policy const& policy)
+        {
+            std::vector<hpx::id_type> result;
+            switch (policy.mode())
             {
-                // Not known to be lost: start the lookup of its registry
-                // right away, rather than after the name checks below. A name
-                // check may take until the deadline of the whole pass, and a
-                // lookup started only then would have no time left to
-                // complete: a registered, reachable peer would be dropped.
-                //
-                // The lookups are all sent at once, rather than resolved one
-                // locality at a time. All names are kept by locality 0 (see
-                // registry_name()), so a lookup never waits for a reply from
-                // the locality it is about.
-                registry_clients.emplace_back(registry_name(
-                    hpx::naming::get_locality_id_from_id(candidates[i])));
-                continue;
+            case discovery_mode::all:
+                // find_remote_localities() already excludes this locality
+                result = hpx::find_remote_localities();
+                break;
+
+            case discovery_mode::only:
+                result = policy.localities();
+                break;
+
+            case discovery_mode::none:
+                [[fallthrough]];
+            default:
+                return result;
             }
 
+            // Sort by locality id, so that the result (and the order of the
+            // peers the discovery passes return) doesn't depend on the order
+            // of the given localities, and drop duplicates.
+            auto const by_locality_id = [](hpx::id_type const& locality) {
+                return hpx::naming::get_locality_id_from_id(locality);
+            };
+            std::ranges::sort(result, {}, by_locality_id);
+            auto const duplicates =
+                std::ranges::unique(result, {}, by_locality_id);
+            result.erase(duplicates.begin(), duplicates.end());
+
+            // Drop this locality (only() may have been given it): a registry
+            // joins peers, not itself.
+            std::uint32_t const here = hpx::get_locality_id();
+            std::erase_if(result, [&](hpx::id_type const& locality) {
+                return by_locality_id(locality) == here;
+            });
+            return result;
+        }
+
+        // Whether this locality's supervision state of the given locality
+        // latched event::failed: failure detection fenced it, or it reported
+        // the failure itself. query_state() only reads the local state, it
+        // never talks to the locality in question.
+        bool latched_failed(hpx::id_type const& locality)
+        {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            auto const state = hpx::supervision::query_state(locality, ec);
+            return !ec && state.last_event == hpx::supervision::event::failed;
+        }
+
+        // Asks (locality 0) once whether the registry name of a locality
+        // whose state latched event::failed is registered, without waiting
+        // for it to be registered. The future becomes ready with the
+        // registry's id if it is, and fails otherwise.
+        //
+        // The latched state alone doesn't tell whether the locality is lost:
+        // this locality may have fenced a peer that is still alive (it was
+        // only slow), or one that failed and was initialized again since.
+        // Such a peer has its name registered, and joining it is what clears
+        // the latched state here (see registry::join()). A lost locality
+        // never registers its name again, and waiting for it would only hold
+        // a discovery pass for its full timeout.
+        hpx::future<hpx::id_type> check_name(hpx::id_type const& locality)
+        {
+            hpx::future<hpx::id_type> resolved;
             hpx::detail::try_catch_exception_ptr(
                 [&] {
-                    name_checks[i] = hpx::agas::resolve_name(registry_name(
-                        hpx::naming::get_locality_id_from_id(candidates[i])));
+                    resolved = hpx::agas::resolve_name(registry_name(
+                        hpx::naming::get_locality_id_from_id(locality)));
                 },
-                [&](std::exception_ptr const&) {
-                    // The request couldn't even be sent: the locality isn't
-                    // known to be back, skip it.
-                    name_checks[i] = hpx::make_ready_future(hpx::invalid_id);
+                [&](std::exception_ptr const& e) {
+                    // the request couldn't even be sent
+                    resolved = hpx::make_exceptional_future<hpx::id_type>(e);
+                });
+
+            // An unregistered name resolves to an invalid id.
+            return resolved.then(
+                hpx::launch::sync, [](hpx::future<hpx::id_type>&& f) {
+                    hpx::id_type id = f.get();    // rethrows
+                    if (!id)
+                    {
+                        HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                            "hpx::supervision::check_name",
+                            "the locality is known to be lost");
+                    }
+                    return id;
                 });
         }
 
-        for (std::size_t i = 0; i != candidates.size(); ++i)
+        // Starts the lookups of the registries of all candidates at once,
+        // and returns their clients, in the order of the candidates. A
+        // candidate this locality knows to be lost (see latched_failed() and
+        // check_name()) gets a client that fails unless its name is
+        // registered, made from the id the name check resolved, so its name
+        // isn't looked up a second time. All other candidates are looked up
+        // right away (see find_registry()): no name check, which may take
+        // until the deadline of the whole pass, delays their lookups.
+        std::vector<registry> start_lookups(
+            std::vector<hpx::id_type> const& candidates)
         {
-            hpx::future<hpx::id_type>& check = name_checks[i];
-            if (!check.valid())
+            std::vector<registry> lookups;
+            lookups.reserve(candidates.size());
+            for (hpx::id_type const& candidate : candidates)
             {
-                continue;    // its lookup was started above
+                if (latched_failed(candidate))
+                {
+                    lookups.emplace_back(check_name(candidate));
+                }
+                else
+                {
+                    lookups.push_back(find_registry(candidate));
+                }
             }
-
-            // An unregistered name resolves to an invalid id. Skip the
-            // locality if resolving the name failed, or didn't finish in time.
-            if (check.wait_until(deadline) != hpx::future_status::ready ||
-                check.has_exception())
-            {
-                continue;
-            }
-
-            // The name check resolved the registry's id already, so the client
-            // is made from it, instead of looking the name up a second time.
-            if (hpx::id_type id = check.get())
-            {
-                registry_clients.emplace_back(
-                    hpx::make_ready_future(HPX_MOVE(id)));
-            }
+            return lookups;
         }
+
+        // Drops the localities this locality knows to be lost (see
+        // latched_failed() and check_name()). The name checks are sent all at
+        // once, and waited for no longer than the given deadline: a locality
+        // whose answer didn't arrive by then is dropped, as it isn't known to
+        // be back.
+        std::vector<hpx::id_type> drop_known_gone(
+            std::vector<hpx::id_type> const& candidates,
+            std::chrono::steady_clock::time_point const deadline)
+        {
+            // the pending name checks, an invalid future where none is needed
+            std::vector<hpx::future<hpx::id_type>> name_checks(
+                candidates.size());
+            for (std::size_t i = 0; i != candidates.size(); ++i)
+            {
+                if (latched_failed(candidates[i]))
+                {
+                    name_checks[i] = check_name(candidates[i]);
+                }
+            }
+
+            std::vector<hpx::id_type> result;
+            result.reserve(candidates.size());
+            for (std::size_t i = 0; i != candidates.size(); ++i)
+            {
+                hpx::future<hpx::id_type>& check = name_checks[i];
+                if (!check.valid() ||
+                    (check.wait_until(deadline) == hpx::future_status::ready &&
+                        !check.has_exception()))
+                {
+                    result.push_back(candidates[i]);
+                }
+            }
+            return result;
+        }
+    }    // namespace
+
+    ////////////////////////////////////////////////////////////////////////////
+    discovery_policy discovery_policy::all()
+    {
+        return {};
+    }
+
+    discovery_policy discovery_policy::none()
+    {
+        discovery_policy policy;
+        policy.mode_ = discovery_mode::none;
+        return policy;
+    }
+
+    discovery_policy discovery_policy::only(
+        std::vector<hpx::id_type> localities)
+    {
+        discovery_policy policy;
+        policy.mode_ = discovery_mode::only;
+        policy.localities_ = HPX_MOVE(localities);
+        return policy;
+    }
+
+    std::vector<hpx::id_type> discovery_policy::candidates(
+        hpx::chrono::steady_duration const& timeout) const
+    {
+        return drop_known_gone(select_candidates(*this), timeout.from_now());
+    }
+
+    ////////////////////////////////////////////////////////////////////////////
+    std::vector<hpx::supervision::discovered_peer> discover_peers(
+        discovery_policy const& policy,
+        hpx::chrono::steady_duration const& timeout)
+    {
+        // Fire off all registry lookups concurrently, up front, rather than
+        // resolving them one locality at a time, the name checks of the
+        // localities known to be lost included (see start_lookups()). All
+        // names are kept by locality 0 (see registry_name()), so a lookup
+        // never waits for a reply from the locality it is about.
+        std::vector<registry> registry_clients =
+            start_lookups(select_candidates(policy));
 
         // Bound the whole pass with a single suspend/wake across every
         // candidate, rather than a per-candidate wait_for (which would cost up
         // to registry_clients.size() * timeout in the worst case). Inputs are
         // left untouched by wait_all_for, so they remain individually queryable
         // via is_ready() below regardless of the returned status.
-        //
-        // The name checks above may have used up part of the timeout, only
-        // what is left of it is given to the lookups. They were started
-        // before the name checks, so they had that time as well.
-        auto const now = std::chrono::steady_clock::now();
-        hpx::wait_all_for_nothrow(
-            hpx::chrono::steady_duration(deadline > now ?
-                    deadline - now :
-                    std::chrono::steady_clock::duration::zero()),
-            registry_clients);
+        hpx::wait_all_for_nothrow(timeout, registry_clients);
 
         std::vector<hpx::supervision::discovered_peer> peers;
         peers.reserve(registry_clients.size());
@@ -146,7 +262,8 @@ namespace hpx::supervision {
             // Only include peers whose registry name resolved within the
             // timeout; a locality that never called register_name() (e.g.
             // because it has not run init_supervision() yet) is simply not
-            // participating in supervision, not an error.
+            // participating in supervision, not an error. Neither is one
+            // known to be lost (see start_lookups()).
             if (r.is_ready() && !r.has_exception())
             {
                 // The candidate was only ever the starting point to probe; the
@@ -159,6 +276,12 @@ namespace hpx::supervision {
         }
 
         return peers;
+    }
+
+    std::vector<hpx::supervision::discovered_peer> discover_peers(
+        hpx::chrono::steady_duration const& timeout)
+    {
+        return discover_peers(discovery_policy::all(), timeout);
     }
 
     std::vector<discovered_peer> fan_out_join(registry const& local_registry,
@@ -222,7 +345,7 @@ namespace hpx::supervision {
     }
 
     std::vector<discovered_peer> discover_and_join(
-        registry const& local_registry,
+        registry const& local_registry, discovery_policy const& policy,
         hpx::chrono::steady_duration const& timeout)
     {
         // One shared budget for discovery, join, and visibility polling.
@@ -235,19 +358,103 @@ namespace hpx::supervision {
         };
 
         // A candidate whose registry never resolves (e.g. a locality that
-        // just went away) holds discover_peers() for its whole timeout. Give
-        // it only half of the budget, so the peers that did resolve can still
-        // be joined. Round the half up so a positive budget never truncates
-        // to zero (a zero budget stays zero).
+        // just went away, but isn't known to be lost yet) is given up after
+        // half of the budget, so the peers that did resolve can still be
+        // joined. Round the half up so a positive budget never truncates to
+        // zero (a zero budget stays zero).
         auto const budget = remaining().value();
-        std::vector<discovered_peer> const peers =
-            discover_peers(hpx::chrono::steady_duration(
-                (budget + std::chrono::steady_clock::duration{1}) / 2));
-        std::vector<discovered_peer> joined =
-            fan_out_join(local_registry, peers, remaining());
+        auto const lookup_deadline = std::chrono::steady_clock::now() +
+            (budget + std::chrono::steady_clock::duration{1}) / 2;
 
-        // fan_out_join()'s success only means join() settled server-side; the
-        // registry component's own bookkeeping (marking the entry ready /
+        // Start all lookups at once, the name checks of the localities known
+        // to be lost included (see start_lookups()); those end at the
+        // deadline of the lookups as well.
+        std::vector<hpx::id_type> const candidates = select_candidates(policy);
+        std::vector<registry> lookups = start_lookups(candidates);
+
+        // Set once the lookups are given up, see below. Shared with the
+        // continuations, which may run after this call returned.
+        auto const given_up = std::make_shared<std::atomic<bool>>(false);
+
+        // Look up every candidate's registry and join it as soon as its own
+        // name resolved, rather than waiting for all names first: a slow or
+        // dead candidate must not delay the joins (and so the supervision) of
+        // the others.
+        std::vector<hpx::future<joined_peer>> joins;
+        joins.reserve(lookups.size());
+
+        for (registry& lookup : lookups)
+        {
+            // Runs inline once the name resolved, join() only sends the
+            // request, it doesn't wait for the reply.
+            joins.push_back(lookup.share().then(hpx::launch::sync,
+                [local_registry, given_up](hpx::shared_future<hpx::id_type> f) {
+                    // the locality of the registry that actually answered,
+                    // rethrows if the lookup failed
+                    hpx::id_type const peer_locality =
+                        hpx::naming::get_locality_from_id(f.get());
+
+                    if (given_up->load(std::memory_order_acquire))
+                    {
+                        // too late, discover_and_join() doesn't report this
+                        // peer anymore, so it doesn't join it either
+                        return hpx::make_exceptional_future<joined_peer>(
+                            HPX_GET_EXCEPTION(hpx::error::future_cancelled,
+                                hpx::throwmode::lightweight,
+                                "hpx::supervision::discover_and_join",
+                                "the registry name resolved too late"));
+                    }
+                    return local_registry.join(peer_locality);
+                }));
+        }
+
+        // First half: wait for the lookups and the joins they started. The
+        // waits are sequential, but all of them end at the same deadline, so
+        // together they take no longer than that.
+        for (auto& join : joins)
+        {
+            join.wait_until(lookup_deadline);
+        }
+
+        // Give up the lookups that are still pending. A continuation that
+        // runs after this either sees the flag and doesn't join, or started
+        // its join before, which the second half waits for.
+        given_up->store(true, std::memory_order_release);
+
+        // Second half: wait for the joins whose name did resolve.
+        for (std::size_t i = 0; i != joins.size(); ++i)
+        {
+            if (lookups[i].is_ready())
+            {
+                joins[i].wait_until(deadline);
+            }
+        }
+
+        std::vector<discovered_peer> joined;
+        joined.reserve(joins.size());
+
+        for (std::size_t i = 0; i != joins.size(); ++i)
+        {
+            hpx::future<joined_peer>& f = joins[i];
+            if (f.is_ready() && !f.has_exception())
+            {
+                joined_peer const result = f.get();
+                joined.push_back(discovered_peer{.locality = result.target,
+                    .registry_client = HPX_MOVE(lookups[i]),
+                    .join_epoch = result.join_epoch});
+                continue;
+            }
+
+            // Not joined in time, or failed: retract the join once it
+            // completes, as fan_out_join() does, so that
+            // registry::snapshot_peers() never lists a peer this call didn't
+            // report. leave() ignores a join that failed (or that was never
+            // started because the name resolved too late).
+            local_registry.leave(candidates[i], HPX_MOVE(f));
+        }
+
+        // A completed join() only means it settled server-side; the registry
+        // component's own bookkeeping (marking the entry ready /
         // non-evicting) may not yet be reflected by the very next
         // snapshot_peers() call. snapshot_peers() only ever returns fully
         // joined, non-evicting peers, so a joined locality simply won't
@@ -276,6 +483,14 @@ namespace hpx::supervision {
             hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         return joined;
+    }
+
+    std::vector<discovered_peer> discover_and_join(
+        registry const& local_registry,
+        hpx::chrono::steady_duration const& timeout)
+    {
+        return discover_and_join(
+            local_registry, discovery_policy::all(), timeout);
     }
 }    // namespace hpx::supervision
 
