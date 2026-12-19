@@ -1,4 +1,5 @@
 //  Copyright (c) 2026 The STE||AR-Group
+//  Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -87,13 +88,7 @@ namespace hpx::parcelset::detail {
         // particular order though.
         std::uint32_t exception_locality_id = 0;
         std::exception_ptr e;
-
-        while (abandoned != nullptr)
-        {
-            outstanding_call* const call = abandoned;
-            abandoned = call->next_;
-            call->next_ = nullptr;
-
+        auto exception_for = [&](outstanding_call const* call) {
             if (!e || exception_locality_id != call->locality_id_)
             {
                 exception_locality_id = call->locality_id_;
@@ -111,24 +106,52 @@ namespace hpx::parcelset::detail {
                     e = std::current_exception();
                 }
             }
+            return e;
+        };
 
-            auto complete = [call, e]() {
-                call->complete_abandoned(e);
-                call->release_call_reference();
-            };
+        auto complete = [](outstanding_call* call, std::exception_ptr e) {
+            call->complete_abandoned(HPX_MOVE(e));
+            call->release_call_reference();
+        };
 
-            // Completing a call may run continuations inline, which may wait
-            // for another one of these calls: none of them may hold up the
-            // others, or the caller.
+        // Completing a call may run continuations inline, which may wait for
+        // another one of these calls: none of them may hold up the others, or
+        // the caller. Each call is completed on a thread of its own, therefore.
+        // The calls for which no thread could be created are collected here
+        // (linked through next_ again), and completed inline only once all
+        // others have been handed to their threads: a continuation that waits
+        // for one of those can't keep it from being completed then.
+        outstanding_call* inline_calls = nullptr;
+
+        while (abandoned != nullptr)
+        {
+            outstanding_call* const call = abandoned;
+            abandoned = call->next_;
+            call->next_ = nullptr;
+
             try
             {
-                hpx::post(complete);
+                hpx::post(complete, call, exception_for(call));
             }
             catch (...)
             {
                 // no thread could be created
-                complete();
+                call->next_ = inline_calls;
+                inline_calls = call;
             }
+        }
+
+        // These are completed one after the other: a continuation of one of
+        // them that waits for another one of them still blocks, as no thread
+        // is left that could complete that one (the same as if no thread could
+        // be created for any of the calls).
+        while (inline_calls != nullptr)
+        {
+            outstanding_call* const call = inline_calls;
+            inline_calls = call->next_;
+            call->next_ = nullptr;
+
+            complete(call, exception_for(call));
         }
     }
 
