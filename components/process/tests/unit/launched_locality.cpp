@@ -225,6 +225,50 @@ namespace {
         }
     }
 
+    // A caller holds the wait_on_latch it passed to hpx::process::execute
+    // (which takes it by reference) past a launch that failed: the launch
+    // released the name all the same (see wait_on_latch::on_launch_error),
+    // so a launch with another initializer can use it right away, and the
+    // held initializer reports no locality.
+    void test_failed_launch_releases_held_name()
+    {
+        std::string const missing = "/nonexistent/hpx_missing_worker";
+        std::string const name = "hpx_held_latch/11";
+
+        // launches the missing program with the given initializer, returns
+        // whether the launch failed because the program couldn't be run (not
+        // with bad_parameter: the name wasn't taken)
+        auto const launch = [&](process::wait_on_latch const& latch) {
+            // (throw_on_error comes first: it tells that the program couldn't
+            // be run before wait_on_latch would wait for it)
+            try
+            {
+                hpx::process::execute(hpx::process::run_exe(missing),
+                    hpx::process::set_args(
+                        std::vector<std::string>{"hpx_missing_worker"}),
+                    hpx::process::throw_on_error(), latch);
+            }
+            catch (hpx::exception const& e)
+            {
+                return e.get_error() == hpx::error::kernel_error;
+            }
+            return false;
+        };
+
+        // the caller holds this initializer, execute gets a reference to it
+        process::wait_on_latch held(name);
+        HPX_TEST(launch(held));
+
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        HPX_TEST(!hpx::agas::resolve_name(hpx::launch::sync, name, ec));
+
+        // another initializer under the same name
+        HPX_TEST(launch(process::wait_on_latch(name)));
+        HPX_TEST(!hpx::agas::resolve_name(hpx::launch::sync, name, ec));
+
+        HPX_TEST(!held.locality());
+    }
+
     // An initializer throws once the process was started, before the one that
     // waits for the locality to connect: the process is ended, so it doesn't
     // connect, and the name is released.
@@ -380,6 +424,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_parallel_launches();
     test_name_taken();
     test_failed_start_releases_name();
+    test_failed_launch_releases_held_name();
     test_failed_initializer_releases_name();
     test_async_launch();
     test_async_exit_after_connecting();

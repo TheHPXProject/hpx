@@ -226,12 +226,16 @@ namespace hpx::components::process {
         }
         else
         {
-            // Ensure every launch without an explicit spawn_id still gets a
-            // unique startup name, avoiding collisions between concurrent
-            // launches of the same executable.
-            // (only the number has to be unique, it publishes nothing)
+            // Every launch without an explicit spawn_id still gets a unique
+            // startup name, so that concurrent launches of the same
+            // executable don't collide. The name has two parts, the id of
+            // this locality and a number counted here: an explicit spawn_id
+            // gives one part, so the two never collide, and neither do the
+            // names chosen by different localities (they all use the same
+            // AGAS namespace). (relaxed: only the number has to be unique,
+            // it publishes nothing)
             static std::atomic<std::uint64_t> next_launch_id{0};
-            stem += "/" +
+            stem += "/" + std::to_string(hpx::get_locality_id()) + "/" +
                 std::to_string(
                     next_launch_id.fetch_add(1, std::memory_order_relaxed));
         }
@@ -487,6 +491,12 @@ namespace hpx::components::process {
                         // complete was kept (startup_name::keep), nobody
                         // unregisters the name then, and nothing is waited
                         // for. (This thread isn't the caller's, see above.)
+                        //
+                        // This asks again on purpose: the promise may have
+                        // been completed since the check above, by the
+                        // locality or by the reset (cppcheck takes
+                        // is_ready() for a value that can't change).
+                        // cppcheck-suppress oppositeInnerCondition
                         if (reported.is_ready())
                         {
                             released.wait();

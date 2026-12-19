@@ -74,8 +74,10 @@ namespace hpx::components::process {
     ///                    name when multiple instances of the same executable
     ///                    are launched concurrently. When present, the name
     ///                    is `"<exe-stem>/<spawn_id>"`; otherwise it is
-    ///                    `"<exe-stem>/<n>"` with a number \c n that is
-    ///                    unique in this process.
+    ///                    `"<exe-stem>/<locality>/<n>"` with the id of this
+    ///                    locality and a number \c n that is unique in this
+    ///                    process, which never collides with an explicit
+    ///                    spawn_id or the name chosen by another locality.
     ///
     /// \returns A \c child object representing the launched connecting-locality
     ///          process, once it has signaled startup completion. The id of
@@ -324,10 +326,12 @@ namespace hpx::components::process {
         // the name is held from before the process starts (see startup_name)
         auto startup = std::make_shared<detail::startup_name>(launch.latch);
 
+        // (keep_startup_name comes before the caller's initializers, see
+        // there)
         return detail::wait_for_connecting_locality(
-            execute(hpx::find_here(), host, run_exe(launch.executable),
-                set_args(launch.args), set_env(launch.env),
-                start_in_dir(launch.directory),
+            execute(hpx::find_here(), host, detail::keep_startup_name(startup),
+                run_exe(launch.executable), set_args(launch.args),
+                set_env(launch.env), start_in_dir(launch.directory),
                 HPX_FORWARD(Initializers, initializers)..., throw_on_error()),
             HPX_MOVE(startup));
     }
@@ -364,10 +368,13 @@ namespace hpx::components::process {
         // the name is held from before the process starts (see startup_name)
         auto startup = std::make_shared<detail::startup_name>(launch.latch);
 
-        child launched = execute(hpx::find_here(), host,
-            run_exe(launch.executable), set_args(launch.args),
-            set_env(launch.env), start_in_dir(launch.directory),
-            HPX_FORWARD(Initializers, initializers)..., throw_on_error());
+        // (keep_startup_name comes before the caller's initializers, see
+        // there)
+        child launched =
+            execute(hpx::find_here(), host, detail::keep_startup_name(startup),
+                run_exe(launch.executable), set_args(launch.args),
+                set_env(launch.env), start_in_dir(launch.directory),
+                HPX_FORWARD(Initializers, initializers)..., throw_on_error());
 
         // The launcher runs: the locality it starts may connect also if the
         // launcher ends before, so the name is kept until its id arrives (see
