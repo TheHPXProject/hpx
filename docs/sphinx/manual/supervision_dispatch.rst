@@ -363,8 +363,10 @@ anyway. A locality other than locality 0 that has joined locality 0 (with
 :hpx:func:`init() <hpx::supervision::init>` while locality 0 is supervised, or an explicit :hpx:func:`registry::join() <hpx::supervision::registry::join>`)
 watches it with its failure detection as every other peer. Once it fences
 locality 0 (locality 0's heartbeats stopped arriving, or it could not be
-reached several times in a row), it completes the calls still waiting for a
-reply from there, and then:
+reached several times in a row), it makes the calls still waiting for a
+reply from there fail with ``hpx::error::locality_was_disconnected`` (they
+complete on HPX threads of their own, possibly while the handler below
+already runs), and then:
 
 - calls the handler the application has set with
   :hpx:func:`set_root_locality_failed_handler() <hpx::supervision::set_root_locality_failed_handler>`, on an HPX thread of its own, or
@@ -395,7 +397,8 @@ normally: once :hpx:func:`finalize() <hpx::supervision::finalize>` has started o
 down (``hpx::disconnect()`` of the locality, or ``hpx::finalize()`` of the
 application, which locality 0 starts and which makes every locality run its
 shutdown functions before locality 0 ends last), a failure of locality 0 is
-ignored. If locality 0 leaves supervision first, it publishes
+ignored, also one that was found before but whose handler hasn't started
+yet. If locality 0 leaves supervision first, it publishes
 ``event::completed``, and the other localities stop watching it without
 taking it for a failure.
 

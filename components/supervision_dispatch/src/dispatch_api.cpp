@@ -464,9 +464,11 @@ namespace {
         // If the peer is the root locality (locality 0), this locality can't
         // do anything useful anymore: let the application react, or end the
         // process (see set_root_locality_failed_handler()). Done on leaving
-        // this function, after the calls below were completed, so that a
-        // handler that keeps the process running doesn't find threads still
-        // waiting for locality 0.
+        // this function, after the calls below were abandoned, so that no
+        // call to locality 0 is left waiting for a reply. They are completed
+        // on threads of their own (see abandon_outstanding_calls), which may
+        // run only after the handler has started: waiting for them here would
+        // also wait for their continuations, which may run arbitrary code.
         auto const report = hpx::experimental::scope_exit([&]() {
             hpx::supervision::detail::on_peer_fenced(peer_locality, epoch);
         });

@@ -61,10 +61,10 @@ inline std::string find_option(int argc, char* argv[], char const* name)
     return {};
 }
 
-// Returns whether the worker watches locality 0, i.e. whether supervision is
-// active there and locality 0 is among the peers its failure detection
-// probes.
-inline bool worker_watches_root()
+// Returns whether locality 0 is among the peers the failure detection of the
+// worker probes, i.e. whether supervision is active there and watches
+// locality 0.
+inline bool worker_probes_root()
 {
     if (!hpx::is_running() || !hpx::supervision::is_initialized())
     {
@@ -75,6 +75,20 @@ inline bool worker_watches_root()
     return std::ranges::any_of(peers, [](auto const& peer) {
         return hpx::naming::get_locality_id_from_id(peer.peer_locality) == 0;
     });
+}
+HPX_PLAIN_ACTION(worker_probes_root, worker_probes_root_action)
+
+// Set by the worker once it has set up its scenario (in particular, set its
+// handler): failure detection must not find locality 0 failed before, so
+// locality 0 waits for it, see worker_watches_root().
+inline std::atomic<bool> worker_scenario_ready{false};
+
+// Returns whether the worker watches locality 0, and is ready for locality 0
+// to vanish: it has set up its scenario, and probes locality 0.
+inline bool worker_watches_root()
+{
+    return worker_scenario_ready.load(std::memory_order_acquire) &&
+        worker_probes_root();
 }
 HPX_PLAIN_ACTION(worker_watches_root, worker_watches_root_action)
 
@@ -92,13 +106,14 @@ inline std::atomic<bool> left_supervision{false};
 
 inline void request_leave()
 {
-    leave_requested = true;
+    // a flag that publishes nothing else
+    leave_requested.store(true, std::memory_order_relaxed);
 }
 HPX_PLAIN_ACTION(request_leave, request_leave_action)
 
 inline bool worker_left_supervision()
 {
-    return left_supervision.load();
+    return left_supervision.load(std::memory_order_acquire);
 }
 HPX_PLAIN_ACTION(worker_left_supervision, worker_left_supervision_action)
 

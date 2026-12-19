@@ -64,7 +64,7 @@ namespace {
     // thread, while supervision is still active and the runtime still runs.
     void exit_from_handler(hpx::supervision::lifecycle_state const& state)
     {
-        bool const right = no_handler_before.load() &&
+        bool const right = no_handler_before.load(std::memory_order_relaxed) &&
             hpx::naming::get_locality_id_from_id(state.actor) == 0 &&
             state.last_event == hpx::supervision::event::failed &&
             hpx::threads::get_self_ptr() != nullptr &&
@@ -75,8 +75,13 @@ namespace {
 
     void set_exiting_handler()
     {
-        no_handler_before = !hpx::supervision::set_root_locality_failed_handler(
-            &exit_from_handler);
+        // Relaxed: it is published by worker_scenario_ready (release), which
+        // locality 0 waits for before it lets failure detection call the
+        // handler
+        no_handler_before.store(
+            !hpx::supervision::set_root_locality_failed_handler(
+                &exit_from_handler),
+            std::memory_order_relaxed);
     }
 
     // The scenario handler_returns: the handler returns, after which nothing
@@ -86,7 +91,7 @@ namespace {
     [[noreturn]] void check_returning_handler()
     {
         auto const until = std::chrono::steady_clock::now() + deadline;
-        while (handler_calls.load() == 0 &&
+        while (handler_calls.load(std::memory_order_relaxed) == 0 &&
             std::chrono::steady_clock::now() < until)
         {
             hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -96,8 +101,9 @@ namespace {
         // it had been called after the handler, or for a second call.
         hpx::this_thread::sleep_for(detection_window);
 
-        std::_Exit(handler_calls.load() == 1 ? handler_returned_exit_code :
-                                               wrong_return_exit_code);
+        std::_Exit(handler_calls.load(std::memory_order_relaxed) == 1 ?
+                handler_returned_exit_code :
+                wrong_return_exit_code);
     }
 
     // Leaves supervision once locality 0 asks for it, the locality stays
@@ -109,14 +115,16 @@ namespace {
     void leave_supervision_on_request()
     {
         auto const until = std::chrono::steady_clock::now() + deadline;
-        while (
-            !leave_requested.load() && std::chrono::steady_clock::now() < until)
+        while (!leave_requested.load(std::memory_order_relaxed) &&
+            std::chrono::steady_clock::now() < until)
         {
             hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
 
         hpx::supervision::finalize();
-        left_supervision = true;
+        // release: publishes that supervision was left (see
+        // worker_left_supervision())
+        left_supervision.store(true, std::memory_order_release);
     }
 
     // The scenario leave: leave supervision once locality 0 asks for it, and
@@ -150,7 +158,20 @@ int hpx_main(hpx::program_options::variables_map& vm)
     else if (scenario == "handler_returns")
     {
         hpx::supervision::set_root_locality_failed_handler(
-            [](hpx::supervision::lifecycle_state const&) { ++handler_calls; });
+            [](hpx::supervision::lifecycle_state const&) {
+                // a counter, it publishes nothing
+                handler_calls.fetch_add(1, std::memory_order_relaxed);
+            });
+    }
+
+    // The scenario is set up: locality 0 may vanish now (it waits for this,
+    // see worker_watches_root())
+    // release: publishes the scenario's setup (its handler, and
+    // no_handler_before) to worker_watches_root()
+    worker_scenario_ready.store(true, std::memory_order_release);
+
+    if (scenario == "handler_returns")
+    {
         check_returning_handler();
     }
     else if (scenario == "leave")

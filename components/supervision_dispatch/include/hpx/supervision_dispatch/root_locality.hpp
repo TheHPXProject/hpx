@@ -64,10 +64,15 @@ namespace hpx::supervision {
     /// locality 0, or an explicit \a registry::join()) watches it with its
     /// failure detection, as every other peer: it fences locality 0 once
     /// locality 0's heartbeats stop arriving, or once this locality could not
-    /// reach it several times in a row. Fencing locality 0 completes the calls
-    /// that still wait for a reply from there, as for every other peer, and
+    /// reach it several times in a row. Fencing locality 0 fails the calls
+    /// that still wait for a reply from there with
+    /// \a hpx::error::locality_was_disconnected, as for every other peer, and
     /// then calls the handler set here, or, if none is set,
     /// \a default_root_locality_failed_handler(), which ends the process.
+    /// These calls are completed on HPX threads of their own (completing them
+    /// runs their continuations), so some of them may complete only while the
+    /// handler already runs. A handler can wait for them: they don't need
+    /// locality 0 anymore.
     ///
     /// \param f  [in] The new handler. An empty function restores the
     ///           default handler.
@@ -75,29 +80,32 @@ namespace hpx::supervision {
     /// \returns  The handler set before, an empty function if none was set.
     ///
     /// \note The handler is called at most once in the lifetime of the
-    ///       process, on an HPX thread of its own, with no lock of
-    ///       supervision held. It may use HPX, but nothing that needs
-    ///       locality 0 (AGAS, \a hpx::finalize(), \a hpx::disconnect(),
-    ///       calls to locality 0), as that would wait forever. It is meant to
-    ///       save what the application needs and to end the process, for
-    ///       instance by calling \a default_root_locality_failed_handler(), or
+    ///       process, on an HPX thread of its own (or, if no HPX thread can be
+    ///       created anymore, on the thread of failure detection that found
+    ///       the failure), with no lock of supervision held. It may use HPX,
+    ///       but nothing that needs locality 0 (AGAS, \a hpx::finalize(),
+    ///       \a hpx::disconnect(), calls to locality 0), as that would wait
+    ///       forever. It is meant to save what the application needs and to
+    ///       end the process, for instance by calling
+    ///       \a default_root_locality_failed_handler(), or
     ///       \c std::quick_exit() or \c std::_Exit() with a code of its own.
     /// \note If the handler returns, supervision does nothing more: the
     ///       process keeps running, locality 0 stays fenced (and is no longer
     ///       watched), and it is up to the application to end the process.
-    ///       An exception that escapes the handler ends the process as the
-    ///       default handler does.
+    ///       An exception that escapes the handler (or keeps it from being
+    ///       called) ends the process as the default handler does.
     /// \note The handler may be set at any time, also before the runtime is
     ///       started or before \a hpx::supervision::init() is called: it is
     ///       looked up only once locality 0 was found to have failed. A
     ///       failure found before a handler is set is handled by the default
     ///       handler.
-    /// \note It is never called on locality 0 itself, nor for a failure
-    ///       found while this locality leaves supervision
-    ///       (\a hpx::supervision::finalize() has started) or while its
-    ///       runtime is not running anymore (\a hpx::finalize() or
-    ///       \a hpx::disconnect() have started), since a locality that leaves
-    ///       normally does not need locality 0 anymore. A failure that
+    /// \note It is never called on locality 0 itself, nor if this locality
+    ///       leaves supervision (\a hpx::supervision::finalize() has started)
+    ///       or its runtime is not running anymore (\a hpx::finalize() or
+    ///       \a hpx::disconnect() have started) by the time the handler would
+    ///       be called, also if the failure was found before, since a
+    ///       locality that leaves normally does not need locality 0 anymore.
+    ///       A handler that has started is not stopped by these. A failure that
     ///       locality 0 reports for itself (as opposed to one this locality
     ///       found) does not call it either.
     /// \note This function is thread safe.

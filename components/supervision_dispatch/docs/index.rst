@@ -144,10 +144,13 @@ one, by ending the process.
     looked up once locality 0 was found failed. Thread safe.
 
     - The handler is called at most once in the lifetime of the process, on
-      an HPX thread of its own, with no lock of supervision held, after the
-      calls still waiting for a reply from locality 0 were completed with
-      ``hpx::error::locality_was_disconnected``. It may use HPX, but nothing
-      that needs locality 0 (AGAS, ``hpx::finalize()``,
+      an HPX thread of its own (on the thread of failure detection if no HPX
+      thread can be created anymore), with no lock of supervision held,
+      after the calls still waiting for a reply from locality 0 were made to
+      fail with ``hpx::error::locality_was_disconnected``. These calls are
+      completed on HPX threads of their own, some possibly only while the
+      handler runs; the handler can wait for them. It may use HPX, but
+      nothing that needs locality 0 (AGAS, ``hpx::finalize()``,
       ``hpx::disconnect()``, calls to locality 0), as that would wait
       forever.
     - It is meant to save what the application needs and to end the
@@ -156,10 +159,12 @@ one, by ending the process.
       running, locality 0 stays fenced and is no longer watched, and ending
       the process is up to the application. An exception that escapes the
       handler ends the process like the default handler.
-    - It is never called on locality 0 itself, nor for a failure found
-      while this locality leaves supervision (:hpx:func:`finalize() <hpx::supervision::finalize>` has started) or
-      while its runtime is not running anymore (``hpx::finalize()`` of the
-      application or ``hpx::disconnect()`` of this locality have started).
+    - It is never called on locality 0 itself, nor if this locality leaves
+      supervision (:hpx:func:`finalize() <hpx::supervision::finalize>` has started) or its runtime is not running
+      anymore (``hpx::finalize()`` of the application or
+      ``hpx::disconnect()`` of this locality have started) by the time it
+      would be called, also if the failure was found before. A handler that
+      has started is not stopped by these.
       A failure that locality 0 reports for itself, as opposed to one this
       locality found, doesn't call it either.
 
