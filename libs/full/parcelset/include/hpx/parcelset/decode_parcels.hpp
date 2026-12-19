@@ -86,6 +86,16 @@ namespace hpx::parcelset {
 
                 HPX_ASSERT(buffer.chunks_[i].size() == second);
 
+                // first comes from the sending side
+                if (first >= chunks.size())
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                        "hpx::parcelset::decode_chunks",
+                        "zero-copy chunk index {} is out of range for {} "
+                        "chunks",
+                        first, chunks.size());
+                }
+
                 chunks[first] = serialization::create_pointer_chunk(
                     buffer.chunks_[i].data(), second);
             }
@@ -172,6 +182,16 @@ namespace hpx::parcelset {
                     static_cast<std::uint64_t>(c.second));
 
                 HPX_ASSERT(buffer.chunks_[i].size_ == second);
+
+                // first comes from the sending side
+                if (first >= chunks.size())
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                        "hpx::parcelset::decode_chunks_zero_copy",
+                        "zero-copy chunk index {} is out of range for {} "
+                        "chunks",
+                        first, chunks.size());
+                }
 
                 chunks[first] = buffer.chunks_[i];
             }

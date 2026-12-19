@@ -13,6 +13,7 @@ set(tests
     serialization_chrono
     serialization_complex
     serialization_chunk_memory
+    serialization_chunk_table_bounds
     serialization_custom_constructor
     serialization_deque
     serialization_error_code
