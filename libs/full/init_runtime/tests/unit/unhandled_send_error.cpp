@@ -45,6 +45,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -77,6 +78,26 @@ constexpr std::chrono::seconds send_error_timeout(5);
 // What the parcel layer writes to std::cerr for each error it reports instead
 // of rethrowing it (the name of the function reporting it)
 constexpr char const* report_marker = "invoke_if_not_default_handler";
+
+// The part of such a report that names the destination of the parcel: the
+// report shows the parcel as '{auxinfo}: ({<msb>, <lsb>}:...)' (see
+// parcelset::dump_parcel), and the upper 32 bits of the msb of the gid of a
+// locality, or of any object on it, identify that locality. Reports of sends
+// to different workers can be told apart this way, so that reports of a
+// worker of an earlier test, which may still come in, aren't counted for a
+// later one.
+std::string reports_of(hpx::id_type const& worker)
+{
+    // 8 hex digits and the terminating 0
+    char prefix[9];
+    std::snprintf(prefix, sizeof(prefix), "%08llx",
+        static_cast<unsigned long long>(worker.get_gid().get_msb() >> 32));
+    return std::string("{auxinfo}: ({") + prefix;
+}
+
+// The workers used so far, see reports_of: a worker must not get the
+// locality id of an earlier one, or the reports of both would be mixed up
+std::unordered_set<std::string> used_workers;
 
 // Collects what is written to std::cerr while it is installed, and passes it
 // on to the stream buffer it replaced, so that it still shows up in the output
@@ -256,12 +277,24 @@ private:
 
 // Start a worker, kill it, and send parcels without a handler of their own to
 // it, made here, in the module of this test. The worker is removed once
-// 'settled' returns true (or after send_error_timeout), but not before the
+// 'settled' (called with what the reports of this worker contain, see
+// reports_of) returns true, or after send_error_timeout, but not before the
 // parcels had some time to fail: removing it lets the sends still pending fail
-// with an error that is always handled. Returns the number of probes that have
-// told about a failed send, or nothing if the worker didn't start.
+// with an error that is always handled. Sends that have failed before may
+// still report their errors after it was removed, so only the reports of
+// this worker can be counted.
+struct send_result
+{
+    // the number of probes that have told about a failed send
+    std::size_t failed_sends = 0;
+
+    // what the reports of the errors of sends to this worker contain
+    std::string reports;
+};
+
+// Returns nothing if the worker didn't start.
 template <typename Settled>
-std::optional<std::size_t> send_to_killed_worker(
+std::optional<send_result> send_to_killed_worker(
     fs::path const& exe, Settled&& settled)
 {
     worker_locality worker(exe);
@@ -271,6 +304,10 @@ std::optional<std::size_t> send_to_killed_worker(
         HPX_TEST_MSG(false, "the worker didn't start");
         return std::nullopt;
     }
+
+    std::string const reports = reports_of(worker.id());
+    HPX_TEST_MSG(used_workers.insert(reports).second,
+        "a worker got the locality id of an earlier one");
 
     // A call that succeeds, so that connections to the worker are cached
     constexpr ping_locality_action ping;
@@ -330,14 +367,14 @@ std::optional<std::size_t> send_to_killed_worker(
     hpx::this_thread::sleep_for(std::chrono::milliseconds(500));
 
     auto const deadline = std::chrono::steady_clock::now() + send_error_timeout;
-    while (!settled() && std::chrono::steady_clock::now() < deadline)
+    while (!settled(reports) && std::chrono::steady_clock::now() < deadline)
     {
         hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     HPX_TEST(hpx::is_running());
 
     worker.remove();
-    return failed_sends;
+    return send_result{failed_sends, reports};
 }
 
 // Errors the installed parcel write handler doesn't handle are reported
@@ -347,21 +384,21 @@ void test_unhandled_send_error(fs::path const& exe, cerr_capture const& cerr)
     // errors of sends to a locality that is still known unhandled
     hpx::get_config().tolerate_node_faults(false);
 
-    std::size_t const reported_before = cerr.count(report_marker);
-
-    std::optional<std::size_t> const failed_sends = send_to_killed_worker(
-        exe, [&]() { return cerr.count(report_marker) > reported_before; });
-    if (!failed_sends)
+    std::optional<send_result> const result = send_to_killed_worker(exe,
+        [&](std::string const& reports) { return cerr.count(reports) != 0; });
+    if (!result)
     {
         return;
     }
 
     // The sends must actually have failed, or this test checks nothing
-    HPX_TEST_LT(static_cast<std::size_t>(0), *failed_sends);
+    HPX_TEST_LT(static_cast<std::size_t>(0), result->failed_sends);
 
     // ... and the errors of the parcels without a handler must have been
-    // reported, as nothing has handled them
-    HPX_TEST_LT(reported_before, cerr.count(report_marker));
+    // reported, as nothing has handled them, by the function that reports
+    // them
+    HPX_TEST_LT(static_cast<std::size_t>(0), cerr.count(result->reports));
+    HPX_TEST_LT(static_cast<std::size_t>(0), cerr.count(report_marker));
 }
 
 // Errors the installed parcel write handler has handled aren't reported, also
@@ -386,11 +423,11 @@ void test_handled_send_error(fs::path const& exe, cerr_capture const& cerr)
     auto restore = hpx::experimental::scope_exit(
         [&previous]() { hpx::set_parcel_write_handler(previous); });
 
-    std::size_t const reported_before = cerr.count(report_marker);
-
-    if (!send_to_killed_worker(exe, [&]() {
+    std::optional<send_result> const result =
+        send_to_killed_worker(exe, [&](std::string const&) {
             return handled_errors->load(std::memory_order_relaxed) != 0;
-        }))
+        });
+    if (!result)
     {
         return;
     }
@@ -399,8 +436,10 @@ void test_handled_send_error(fs::path const& exe, cerr_capture const& cerr)
     HPX_TEST_LT(static_cast<std::size_t>(0),
         handled_errors->load(std::memory_order_relaxed));
 
-    // ... and none of their errors may have been reported
-    HPX_TEST_EQ(reported_before, cerr.count(report_marker));
+    // ... and none of their errors may have been reported. Only the reports
+    // of this worker are counted: errors of sends to the worker of the test
+    // before, which failed before it was removed, may still be reported.
+    HPX_TEST_EQ(static_cast<std::size_t>(0), cerr.count(result->reports));
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)
@@ -415,7 +454,11 @@ int hpx_main(hpx::program_options::variables_map& vm)
     }
 
     {
-        cerr_capture const cerr;
+        // Not const: std::cerr writes into this object (see xsputn), and
+        // modifying an object defined as const is undefined behavior, even
+        // through the non-const pointer handed to std::cerr. The tests only
+        // read from it, hence they take it by const reference.
+        cerr_capture cerr;
         test_unhandled_send_error(exe, cerr);
         test_handled_send_error(exe, cerr);
     }
@@ -437,7 +480,10 @@ int main(int argc, char* argv[])
 
     hpx::init_params init_args;
     init_args.desc_cmdline = desc_commandline;
-    init_args.cfg = {"hpx.expect_connecting_localities!=1"};
+    // The reports of unhandled errors name the parcel ({auxinfo}, see
+    // reports_of) only with an exception verbosity of at least 1
+    init_args.cfg = {
+        "hpx.expect_connecting_localities!=1", "hpx.exception_verbosity!=1"};
 
     HPX_TEST_EQ_MSG(hpx::init(argc, argv, init_args), 0,
         "HPX main exited with non-zero status");
