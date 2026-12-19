@@ -703,7 +703,15 @@ namespace hpx::agas {
         std::uint32_t const target_locality_id, parcelset::locality const& dest,
         notification_header&& hdr)
     {
-        hdr.endpoints = localities;
+        // This runs once the thread manager runs (see
+        // parcelhandler::release_held), without the lock of the barrier.
+        // Other localities may register meanwhile and add their endpoints
+        // under that lock (see add_locality_endpoints), so take it while the
+        // endpoints are copied. Not while sending: apply() may suspend.
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            hdr.endpoints = localities;
+        }
         apply(source_locality_id, target_locality_id, dest,
             notify_worker_action(), HPX_MOVE(hdr));
     }

@@ -25,6 +25,7 @@
 #include <hpx/hpx_init.hpp>
 #include <hpx/include/process.hpp>
 #include <hpx/modules/agas_base.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/program_options.hpp>
 #include <hpx/modules/testing.hpp>
@@ -108,6 +109,18 @@ bool launch_one(std::string const& exe, std::string const& threads,
         stop.store(true, std::memory_order_relaxed);
         return lookups.get();
     };
+
+    // The lookups refer to 'stop' on this stack: if the launch throws before
+    // they were stopped, they have to end before 'stop' goes away. Waiting
+    // (not get()) leaves an exception of the lookups to the exception that
+    // is already propagating.
+    auto const stop_on_exit = hpx::experimental::scope_exit([&]() {
+        if (lookups.valid())
+        {
+            stop.store(true, std::memory_order_relaxed);
+            lookups.wait();
+        }
+    });
 
     // This is what process::launch_connecting_locality does, in two steps:
     // the worker has to be terminated if it doesn't connect, so the test
