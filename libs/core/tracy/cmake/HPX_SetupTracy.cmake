@@ -103,9 +103,9 @@ if(NOT TARGET tracy::tracy)
                            $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
   )
 
-  # Static builds link TracyClient into consumers, so it must ship and be
-  # exported. Shared builds absorb it into hpx_core, so tracy only needs it at
-  # build time and the wrapper alone goes in the export set.
+  # Static builds link TracyClient into consumers, so it must ship in the
+  # install export. Shared installs export only the wrapper; both targets are
+  # needed in the build-tree export.
   set(tracy_targets tracy)
   if(HPX_WITH_STATIC_LINKING)
     list(APPEND tracy_targets TracyClient)

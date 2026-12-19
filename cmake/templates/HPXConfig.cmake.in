@@ -54,7 +54,7 @@ endif()
 
 # Build-tree exports can reference the Tracy wrapper even for shared builds.
 # Static consumers also need the exported Tracy client at link time.
-if(HPX_WITH_TRACY)
+if(HPX_WITH_TRACY AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/HPXTracyTarget.cmake")
   include("${CMAKE_CURRENT_LIST_DIR}/HPXTracyTarget.cmake")
 endif()
 
