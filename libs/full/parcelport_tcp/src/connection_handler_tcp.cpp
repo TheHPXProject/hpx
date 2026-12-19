@@ -575,7 +575,7 @@ namespace hpx::parcelset::policies::tcp {
                     use_ipv6 = use_ipv6 || ep.address().is_v6();
                 }
             }
-            catch (hpx::exception const&)
+            catch (hpx::exception const&)    // NOLINT(bugprone-empty-catch)
             {
                 // an address that isn't known here doesn't decide anything
             }

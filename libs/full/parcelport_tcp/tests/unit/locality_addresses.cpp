@@ -16,6 +16,7 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/parcelport_tcp/locality.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <sstream>
 #include <string>
