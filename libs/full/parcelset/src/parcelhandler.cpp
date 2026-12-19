@@ -666,17 +666,11 @@ namespace hpx::parcelset {
 #if defined(HPX_HAVE_FORCE_DISCONNECT)
         if (forced)
         {
-            // The locality may have started migrations of objects whose ids
-            // are managed here, nobody would end them anymore. All requests
-            // for these objects would wait forever otherwise.
-            agas::end_migrations_of_locality(
-                naming::get_locality_id_from_gid(gid));
-
             // The locality may be gone without having sent the results of the
-            // calls it received. A locality that leaves by itself finishes
-            // them first.
-            detail::abandon_outstanding_calls(
-                naming::get_locality_id_from_gid(gid));
+            // calls it received, and it may have started migrations that
+            // nobody would end anymore (see detail::locality_lost). A
+            // locality that leaves by itself finishes them first.
+            detail::locality_lost(naming::get_locality_id_from_gid(gid));
         }
 #endif
     }

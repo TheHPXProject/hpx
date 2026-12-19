@@ -55,12 +55,16 @@ constexpr char const* worker_variable = "HPX_MIGRATION_TEST_WORKER";
 constexpr std::chrono::seconds step_timeout(60);
 
 ///////////////////////////////////////////////////////////////////////////////
+// The atomics below are flags and counters which publish no other data: the
+// test polls them (or reads them after the corresponding call returned), so
+// relaxed memory order is sufficient.
+
 // Set by the action that keeps the object pinned on the worker once it runs.
 std::atomic<bool> blocking(false);
 
 bool is_blocking()
 {
-    return blocking.load();
+    return blocking.load(std::memory_order_relaxed);
 }
 HPX_PLAIN_ACTION(is_blocking, is_blocking_action)
 
@@ -102,7 +106,7 @@ struct test_server
     // killed.
     void block() const
     {
-        blocking = true;
+        blocking.store(true, std::memory_order_relaxed);
         while (true)
         {
             hpx::this_thread::sleep_for(std::chrono::milliseconds(100));

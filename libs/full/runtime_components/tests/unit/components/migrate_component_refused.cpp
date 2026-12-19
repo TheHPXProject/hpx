@@ -28,6 +28,10 @@
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
+// The atomics below are flags and counters which publish no other data: the
+// test polls them (or reads them after the corresponding call returned), so
+// relaxed memory order is sufficient.
+
 // Set on a locality to make it refuse to create migrated instances there.
 std::atomic<bool> refuse_migration(false);
 
@@ -38,13 +42,13 @@ std::atomic<int> destroyed_instances(0);
 
 void set_refuse_migration(bool const refuse)
 {
-    refuse_migration = refuse;
+    refuse_migration.store(refuse, std::memory_order_relaxed);
 }
 HPX_PLAIN_ACTION(set_refuse_migration, set_refuse_migration_action)
 
 int get_destroyed_instances()
 {
-    return destroyed_instances.load();
+    return destroyed_instances.load(std::memory_order_relaxed);
 }
 HPX_PLAIN_ACTION(get_destroyed_instances, get_destroyed_instances_action)
 
@@ -73,7 +77,7 @@ struct test_server
       : base_type(static_cast<base_type&&>(rhs))
       , data_(rhs.data_)
     {
-        if (refuse_migration)
+        if (refuse_migration.load(std::memory_order_relaxed))
         {
             HPX_THROW_EXCEPTION(hpx::error::bad_request,
                 "test_server::test_server(test_server&&)",
@@ -88,7 +92,7 @@ struct test_server
     {
         if (counted_)
         {
-            ++destroyed_instances;
+            destroyed_instances.fetch_add(1, std::memory_order_relaxed);
         }
     }
 

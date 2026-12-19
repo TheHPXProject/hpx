@@ -379,15 +379,6 @@ namespace hpx::agas {
         return detail::end_migration_with_address(id, addr);
     }
 
-    void end_migrations_of_locality(std::uint32_t const locality_id)
-    {
-        // AGAS may not be available (anymore)
-        if (detail::end_migrations_of_locality != nullptr)
-        {
-            detail::end_migrations_of_locality(locality_id);
-        }
-    }
-
     hpx::future<void> mark_as_migrated(naming::gid_type const& gid,
         hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,
         bool expect_to_be_marked_as_migrating)

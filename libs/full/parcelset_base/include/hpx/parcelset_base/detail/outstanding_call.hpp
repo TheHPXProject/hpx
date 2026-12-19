@@ -81,6 +81,24 @@ namespace hpx::parcelset::detail {
     HPX_CXX_EXPORT HPX_EXPORT void abandon_outstanding_calls(
         std::uint32_t locality_id);
 
+    // Record that the given locality was lost (it was removed by
+    // hpx::force_disconnect, or failure detection has fenced it), invoke the
+    // handlers added by add_locality_lost_handler, and complete the calls
+    // waiting for a reply from it (see abandon_outstanding_calls). The
+    // locality has to be recorded as disconnected before. This is the one
+    // place where the loss of a locality is handled, whoever detects it.
+    HPX_CXX_EXPORT HPX_EXPORT void locality_lost(std::uint32_t locality_id);
+
+    // Add a function to be invoked by locality_lost for each lost locality.
+    // AGAS ends the migrations started by the lost locality with it, for
+    // instance, which nobody would end anymore otherwise.
+    HPX_CXX_EXPORT HPX_EXPORT void add_locality_lost_handler(
+        void (*handler)(std::uint32_t locality_id));
+
+    // Returns whether locality_lost was called for the given locality. A
+    // migration to a lost locality is not committed, for instance.
+    HPX_CXX_EXPORT HPX_EXPORT bool was_locality_lost(std::uint32_t locality_id);
+
     /// \endcond
 }    // namespace hpx::parcelset::detail
 

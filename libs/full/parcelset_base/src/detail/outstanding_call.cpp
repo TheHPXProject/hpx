@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <exception>
 #include <mutex>
+#include <unordered_set>
+#include <vector>
 
 namespace hpx::parcelset::detail {
 
@@ -150,6 +152,58 @@ namespace hpx::parcelset::detail {
                 complete();
             }
         }
+    }
+
+    namespace {
+
+        // The localities that were lost and the functions to invoke for
+        // them. Locality ids are not reused, the set grows by one entry per
+        // lost locality.
+        struct lost_localities
+        {
+            hpx::spinlock mtx;
+            std::unordered_set<std::uint32_t> ids;
+            std::vector<void (*)(std::uint32_t)> handlers;
+        };
+
+        lost_localities& get_lost_localities()
+        {
+            static lost_localities lost;
+            return lost;
+        }
+    }    // namespace
+
+    void locality_lost(std::uint32_t const locality_id)
+    {
+        std::vector<void (*)(std::uint32_t)> handlers;
+        {
+            auto& lost = get_lost_localities();
+            std::lock_guard<hpx::spinlock> l(lost.mtx);
+            lost.ids.insert(locality_id);
+            handlers = lost.handlers;
+        }
+
+        // the handlers are invoked without holding the lock, they may wait
+        for (auto const handler : handlers)
+        {
+            handler(locality_id);
+        }
+
+        abandon_outstanding_calls(locality_id);
+    }
+
+    void add_locality_lost_handler(void (*handler)(std::uint32_t))
+    {
+        auto& lost = get_lost_localities();
+        std::lock_guard<hpx::spinlock> l(lost.mtx);
+        lost.handlers.push_back(handler);
+    }
+
+    bool was_locality_lost(std::uint32_t const locality_id)
+    {
+        auto& lost = get_lost_localities();
+        std::lock_guard<hpx::spinlock> l(lost.mtx);
+        return lost.ids.contains(locality_id);
     }
 }    // namespace hpx::parcelset::detail
 

@@ -48,6 +48,10 @@ HPX_REGISTER_ACTION_ID(primary_namespace::end_migration_action,
     primary_namespace_end_migration_action,
     hpx::actions::primary_namespace_end_migration_action_id)
 
+HPX_REGISTER_ACTION_ID(primary_namespace::commit_migration_action,
+    primary_namespace_commit_migration_action,
+    hpx::actions::primary_namespace_commit_migration_action_id)
+
 HPX_REGISTER_ACTION_ID(primary_namespace::decrement_credit_action,
     primary_namespace_decrement_credit_action,
     hpx::actions::primary_namespace_decrement_credit_action_id)
@@ -176,10 +180,24 @@ namespace hpx { namespace agas {
     }
     bool primary_namespace::end_migration(naming::gid_type const& id)
     {
-        HPX_ASSERT(naming::get_locality_id_from_gid(get_service_instance(id)) ==
-            agas::get_locality_id());
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+        // the migration may be ended by the locality the object lives on
+        hpx::id_type dest = hpx::id_type(
+            get_service_instance(id), hpx::id_type::management_type::unmanaged);
 
-        return server_->end_migration(id);
+        if (naming::get_locality_id_from_gid(dest.get_gid()) ==
+            agas::get_locality_id())
+        {
+            return server_->end_migration(id);
+        }
+
+        server::primary_namespace::end_migration_action action;
+        return action(HPX_MOVE(dest), id);
+#else
+        HPX_ASSERT(false);
+        HPX_UNUSED(id);
+        return false;
+#endif
     }
 
     void primary_namespace::end_migrations_of_locality(
@@ -191,10 +209,26 @@ namespace hpx { namespace agas {
     bool primary_namespace::end_migration(naming::gid_type const& id,
         gva const& g, naming::gid_type const& locality)
     {
-        HPX_ASSERT(naming::get_locality_id_from_gid(get_service_instance(id)) ==
-            agas::get_locality_id());
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+        // the migration is committed by the locality the object lives on
+        hpx::id_type dest = hpx::id_type(
+            get_service_instance(id), hpx::id_type::management_type::unmanaged);
 
-        return server_->commit_migration(id, g, locality);
+        if (naming::get_locality_id_from_gid(dest.get_gid()) ==
+            agas::get_locality_id())
+        {
+            return server_->commit_migration(id, g, locality);
+        }
+
+        server::primary_namespace::commit_migration_action action;
+        return action(HPX_MOVE(dest), id, g, locality);
+#else
+        HPX_ASSERT(false);
+        HPX_UNUSED(id);
+        HPX_UNUSED(g);
+        HPX_UNUSED(locality);
+        return false;
+#endif
     }
 
     bool primary_namespace::bind_gid(gva const& g, naming::gid_type const& id,

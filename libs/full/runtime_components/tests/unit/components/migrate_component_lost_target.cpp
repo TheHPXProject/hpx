@@ -8,8 +8,8 @@
 // is migrated to is lost after it has created the new instance, but before it
 // has reported that to the locality the object is migrated from. The id of the
 // object must still be bound to the old instance then: the id is rebound to
-// the new instance only once the migration is committed by the locality
-// managing the id.
+// the new instance only once the migration is committed, after the target
+// locality has reported the new instance.
 //
 // The test runs on a single locality (the console, which creates the object,
 // manages its id, and migrates it) and launches this executable a second time
@@ -59,6 +59,10 @@ constexpr char const* worker_variable = "HPX_MIGRATION_TEST_WORKER";
 constexpr std::chrono::seconds step_timeout(60);
 
 ///////////////////////////////////////////////////////////////////////////////
+// The atomics below are flags and counters which publish no other data: the
+// test polls them (or reads them after the corresponding call returned), so
+// relaxed memory order is sufficient.
+
 // Set on the worker to make the new instance of a migrated object block once
 // it has been created, and set by that instance once it blocks.
 std::atomic<bool> block_on_migrated(false);
@@ -66,7 +70,7 @@ std::atomic<bool> blocked_on_migrated(false);
 
 void set_block_on_migrated()
 {
-    block_on_migrated = true;
+    block_on_migrated.store(true, std::memory_order_relaxed);
 }
 HPX_PLAIN_ACTION(set_block_on_migrated, set_block_on_migrated_action)
 
@@ -76,13 +80,13 @@ std::atomic<bool> throw_on_migrated(false);
 
 void set_throw_on_migrated(bool const value)
 {
-    throw_on_migrated = value;
+    throw_on_migrated.store(value, std::memory_order_relaxed);
 }
 HPX_PLAIN_ACTION(set_throw_on_migrated, set_throw_on_migrated_action)
 
 bool is_blocked_on_migrated()
 {
-    return blocked_on_migrated.load();
+    return blocked_on_migrated.load(std::memory_order_relaxed);
 }
 HPX_PLAIN_ACTION(is_blocked_on_migrated, is_blocked_on_migrated_action)
 
@@ -98,7 +102,7 @@ std::atomic<int> destroyed_instances(0);
 
 int get_destroyed_instances()
 {
-    return destroyed_instances.load();
+    return destroyed_instances.load(std::memory_order_relaxed);
 }
 HPX_PLAIN_ACTION(get_destroyed_instances, get_destroyed_instances_action)
 
@@ -134,7 +138,7 @@ struct test_server
     {
         if (counted_)
         {
-            ++destroyed_instances;
+            destroyed_instances.fetch_add(1, std::memory_order_relaxed);
         }
     }
 
@@ -144,16 +148,16 @@ struct test_server
     // as AGAS holds a lock while this is invoked.
     void on_migrated()
     {
-        if (throw_on_migrated)
+        if (throw_on_migrated.load(std::memory_order_relaxed))
         {
             HPX_THROW_EXCEPTION(hpx::error::bad_request,
                 "test_server::on_migrated",
                 "this locality fails to complete the migration");
         }
 
-        if (block_on_migrated)
+        if (block_on_migrated.load(std::memory_order_relaxed))
         {
-            blocked_on_migrated = true;
+            blocked_on_migrated.store(true, std::memory_order_relaxed);
             while (true)
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -278,8 +282,8 @@ hpx::id_type test_failed_target(hpx::id_type const& target)
     HPX_TEST_EQ(destroyed, 1);
 
     // the old instance is still here and answers
-    HPX_TEST_EQ(destroyed_instances.load(), 0);
-    if (destroyed_instances.load() != 0)
+    HPX_TEST_EQ(destroyed_instances.load(std::memory_order_relaxed), 0);
+    if (destroyed_instances.load(std::memory_order_relaxed) != 0)
     {
         return object;
     }
@@ -335,8 +339,8 @@ void test_lost_target(process::child& worker, hpx::id_type const& target)
 
     // The old instance was not destroyed. Don't touch it if it was, the calls
     // below would use a deleted instance.
-    HPX_TEST_EQ(destroyed_instances.load(), 0);
-    if (destroyed_instances.load() != 0)
+    HPX_TEST_EQ(destroyed_instances.load(std::memory_order_relaxed), 0);
+    if (destroyed_instances.load(std::memory_order_relaxed) != 0)
     {
         return;
     }
