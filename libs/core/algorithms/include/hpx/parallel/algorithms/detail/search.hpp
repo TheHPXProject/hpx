@@ -412,11 +412,15 @@ namespace hpx::parallel::detail {
                 n - static_cast<difference_type>(count) + 1;
 
             // The projection applies to the elements only, value is
-            // compared as given (std::ranges::search_n). The synchronous
-            // path only retains a pointer to value, so noncopyable values
-            // are not copied; the deferred sender path owns a copy.
+            // compared as given (std::ranges::search_n). Synchronous
+            // policies only retain a pointer to value, so noncopyable
+            // values are not copied. Task and sender policies return
+            // before the workers run, so they own a copy instead: the
+            // caller's value may no longer exist when the workers read it.
+            constexpr bool owns_value = has_scheduler_executor ||
+                hpx::is_async_execution_policy_v<ExPolicy>;
             auto value_holder = [&] {
-                if constexpr (has_scheduler_executor)
+                if constexpr (owns_value)
                 {
                     std::optional<std::decay_t<T>> held;
                     if (max_start != 0)
@@ -443,27 +447,20 @@ namespace hpx::parallel::detail {
             // an iteration compares up to count elements with the value
             auto const size = hpx::threads::bulk_task_size(
                 task_size_of_iteration<task_size_argument_t<FwdIter, Proj>,
-                    T const&>(pred, first).size,
+                    projected_type const&>(pred, first)
+                    .size,
                 max_start == 0 ? 0 : static_cast<std::size_t>(count));
             auto f1 = [max_start, count, value_holder,
                           pred = HPX_FORWARD(Pred, pred),
                           proj = HPX_FORWARD(Proj, proj),
                           tok](FwdIter it, std::size_t part_size,
                           std::size_t base_idx) mutable -> void {
-                if constexpr (has_scheduler_executor)
-                {
-                    sequential_search_n_t<policy_kind_t<policy_type>>{}(it,
-                        base_idx, part_size,
-                        static_cast<std::ptrdiff_t>(max_start), count,
-                        *value_holder, tok, pred, proj);
-                }
-                else
-                {
-                    sequential_search_n_t<policy_kind_t<policy_type>>{}(it,
-                        base_idx, part_size,
-                        static_cast<std::ptrdiff_t>(max_start), count,
-                        *value_holder, tok, pred, proj);
-                }
+                // value_holder is an owned copy for task and sender
+                // policies and a pointer to value otherwise; either way
+                // dereferencing it yields the value to compare against
+                sequential_search_n_t<policy_kind_t<policy_type>>{}(it,
+                    base_idx, part_size, static_cast<std::ptrdiff_t>(max_start),
+                    count, *value_holder, tok, pred, proj);
             };
 
             auto f2 = [first, last, count, max_start, tok](
