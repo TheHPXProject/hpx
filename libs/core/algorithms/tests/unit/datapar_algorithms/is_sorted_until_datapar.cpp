@@ -33,8 +33,8 @@ void test_position(Policy policy, Iter first, Iter last, Comp... comp)
 template <typename Policy>
 void test_contiguous_ranges(Policy policy)
 {
-    for (std::size_t size :
-        {0ul, 1ul, 2ul, 3ul, 7ul, 8ul, 9ul, 31ul, 32ul, 33ul})
+    std::size_t const sizes[] = {0, 1, 2, 3, 7, 8, 9, 31, 32, 33};
+    for (std::size_t size : sizes)
     {
         std::vector<int> values(size);
         std::iota(values.begin(), values.end(), 0);
@@ -51,8 +51,8 @@ void test_contiguous_ranges(Policy policy)
     // a second inversion after the first one doesn't change the result
     std::vector<int> large(10007);
     std::iota(large.begin(), large.end(), 0);
-    for (std::size_t pos :
-        {1ul, 7ul, 8ul, 9ul, 31ul, 32ul, 33ul, 4096ul, 10006ul})
+    std::size_t const positions[] = {1, 7, 8, 9, 31, 32, 33, 4096, 10006};
+    for (std::size_t pos : positions)
     {
         large[pos] = -1;
         test_position(policy, large.begin(), large.end());
