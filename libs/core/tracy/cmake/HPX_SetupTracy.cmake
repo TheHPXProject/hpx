@@ -87,6 +87,13 @@ if(NOT TARGET tracy::tracy)
   if(WIN32)
     target_compile_definitions(TracyClient PUBLIC TRACY_DBGHELP_LOCK=HpxDbgHelp)
   endif()
+  # MinGW's static linker scans archives from left to right. TracyClient calls
+  # the HpxDbgHelp* wrappers in hpx_core, which is otherwise listed before
+  # TracyClient. Make the two archives a static link component so CMake repeats
+  # them and resolves the references in both directions.
+  if(MINGW AND HPX_WITH_STATIC_LINKING)
+    target_link_libraries(TracyClient INTERFACE $<LINK_ONLY:hpx_core>)
+  endif()
   target_compile_features(TracyClient PRIVATE cxx_std_${HPX_CXX_STANDARD})
 
   # cmake-format: off
