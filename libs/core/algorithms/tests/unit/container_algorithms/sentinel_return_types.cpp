@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <iterator>
 #include <ranges>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -22,6 +23,14 @@ namespace {
     using sentinel = std::default_sentinel_t;
     using range = std::ranges::subrange<iterator, sentinel>;
     using result = hpx::ranges::subrange_t<iterator>;
+
+    struct throwing_sentinel
+    {
+        friend bool operator==(iterator const&, throwing_sentinel)
+        {
+            throw std::runtime_error("sentinel comparison failed");
+        }
+    };
 
     iterator begin(std::vector<int>& values)
     {
@@ -117,12 +126,40 @@ namespace {
         check_result(f.get(), values, 2);
     }
 
+    void test_throwing_sentinel()
+    {
+        std::vector<int> values;
+        auto const keep = [](int) { return false; };
+
+        try
+        {
+            hpx::ranges::remove_if(begin(values), throwing_sentinel{}, keep);
+            HPX_TEST(false);
+        }
+        catch (hpx::exception_list const&)
+        {
+        }
+
+        auto f =
+            hpx::ranges::remove_if(hpx::execution::seq(hpx::execution::task),
+                begin(values), throwing_sentinel{}, keep);
+        try
+        {
+            f.get();
+            HPX_TEST(false);
+        }
+        catch (hpx::exception_list const&)
+        {
+        }
+    }
+
     int hpx_main()
     {
         test_remove();
         test_remove_if();
         test_unique();
         test_rotate();
+        test_throwing_sentinel();
         return hpx::local::finalize();
     }
 }    // namespace
