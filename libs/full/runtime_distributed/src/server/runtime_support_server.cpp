@@ -291,6 +291,37 @@ namespace {
             category == hpx::get_hpx_rethrow_category() ||
             category == hpx::get_lightweight_hpx_rethrow_category();
     }
+
+    // Whether the given locality is known to be gone: it was disconnected
+    // (hpx::force_disconnect, or a disconnect the parcel layer recorded), or
+    // it is no longer registered with AGAS. The parcel layer reports the
+    // errors of a connection whose peer went away as locality_was_disconnected
+    // also for a peer that is still alive (a reset connection, for instance),
+    // so that error alone doesn't tell that the locality is gone; this is the
+    // check the parcel layer itself makes before it takes a failed send for a
+    // lost destination (see parcelhandler.cpp).
+    //
+    // An error of the AGAS lookup other than an unknown locality proves
+    // nothing, the locality isn't taken for gone then.
+    bool destination_confirmed_gone(std::uint32_t const locality_id)
+    {
+        if (hpx::parcelset::locality_was_disconnected(locality_id))
+        {
+            return true;
+        }
+
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        bool const registered =
+            !hpx::naming::get_agas_client()
+                 .resolve_locality(
+                     hpx::naming::get_gid_from_locality_id(locality_id), ec)
+                 .empty();
+        if (ec)
+        {
+            return ec.value() == static_cast<int>(hpx::error::bad_parameter);
+        }
+        return !registered;
+    }
 }    // namespace
 #endif
 
@@ -507,8 +538,16 @@ namespace hpx::components::server {
                     // The parcel layer reports a destination that went away
                     // (including the errors of a connection whose peer went
                     // away) as locality_was_disconnected. Any other error
-                    // proves nothing about the destination.
-                    bool const destination_gone = is_disconnected_error(ec);
+                    // proves nothing about the destination, and neither does
+                    // this one alone: a connection to a live locality may
+                    // have been reset. The destination is skipped with the
+                    // color kept only if it is known to be gone (see
+                    // destination_confirmed_gone()), otherwise the probe is
+                    // unsuccessful. A locality that is gone but still
+                    // registered with AGAS makes probes unsuccessful until
+                    // AGAS has removed it, as a timed-out send does.
+                    bool const destination_gone = is_disconnected_error(ec) &&
+                        destination_confirmed_gone(target_locality_id);
                     LRT_(warning).format(
                         "runtime_support::send_dijkstra_termination_token: "
                         "sending the token of probe {} to locality {} "
@@ -538,11 +577,19 @@ namespace hpx::components::server {
                     std::rethrow_exception(e);
                 }
 
+                // An unknown locality has left AGAS. A disconnected one is
+                // confirmed to be gone first, as above: otherwise the probe
+                // is unsuccessful.
+                bool const destination_gone =
+                    hpx::get_error(e) == hpx::error::bad_parameter ||
+                    destination_confirmed_gone(target_locality_id);
                 LRT_(warning).format(
                     "runtime_support::send_dijkstra_termination_token: "
-                    "could not send the token of probe {} to locality {}: {}",
-                    probe, target_locality_id, hpx::get_error_what(e));
-                return send_failed(true);
+                    "could not send the token of probe {} to locality {}: "
+                    "{}{}",
+                    probe, target_locality_id, hpx::get_error_what(e),
+                    destination_gone ? "" : " (the probe is unsuccessful)");
+                return send_failed(destination_gone);
             });
 #else
         HPX_ASSERT(false);
