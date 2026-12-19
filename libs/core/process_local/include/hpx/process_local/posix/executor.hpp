@@ -159,8 +159,51 @@ namespace hpx::process::posix {
             }
         };
 
+        // Calls on_launch_error of an initializer that has one (see
+        // initializer_base::on_launch_error)
+        struct call_on_launch_error
+        {
+            executor& e_;
+
+            explicit call_on_launch_error(executor& e)
+              : e_(e)
+            {
+            }
+
+            template <class Arg>
+            void operator()(Arg& arg) const noexcept
+            {
+                if constexpr (requires { arg.on_launch_error(e_); })
+                    arg.on_launch_error(e_);
+            }
+        };
+
+        // Starts the child. If the launch fails, also by an exception of an
+        // initializer, the initializers get on_launch_error once all other
+        // hooks are done, before the exception (if any) reaches the caller.
         template <typename... Ts>
         process_handle operator()(Ts&&... ts)
+        {
+            try
+            {
+                process_handle h = launch(ts...);
+                if (child_pid <= 0)
+                {
+                    // fork failed, and no initializer threw for it
+                    (call_on_launch_error(*this)(ts), ...);
+                }
+                return h;
+            }
+            catch (...)
+            {
+                (call_on_launch_error(*this)(ts), ...);
+                throw;
+            }
+        }
+
+    private:
+        template <typename... Ts>
+        process_handle launch(Ts&... ts)
         {
             (call_on_fork_setup(*this)(ts), ...);
 
@@ -215,7 +258,6 @@ namespace hpx::process::posix {
             return process_handle(pid);
         }
 
-    private:
         // ends and collects the child of a launch that failed after the
         // child was started (see operator())
         void end_child() noexcept

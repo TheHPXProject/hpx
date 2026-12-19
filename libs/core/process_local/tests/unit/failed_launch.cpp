@@ -9,13 +9,16 @@
 //    throw_on_error has opened in its own on_fork_setup before is closed,
 //    although the executor neither forks nor calls on_fork_error then;
 //  - if an initializer throws from its on_fork_success, the child, which the
-//    caller gets no handle of, is ended and collected.
+//    caller gets no handle of, is ended and collected;
+//  - every initializer gets on_launch_error once, whichever way the launch
+//    fails, and none gets it if the launch succeeds.
 
 #include <hpx/modules/process_local.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <cerrno>
 #include <chrono>
+#include <exception>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -112,6 +115,92 @@ namespace {
             }
         }
     }
+
+    // An initializer that counts the calls of its on_launch_error, and of
+    // its on_fork_setup (to show that on_launch_error is called also for an
+    // initializer whose setup didn't run). Copies count on the same counters.
+    struct counting_initializer : process::posix::initializers::initializer_base
+    {
+        int* setups;
+        int* launch_errors;
+
+        template <typename PosixExecutor>
+        void on_fork_setup(PosixExecutor&) const
+        {
+            ++*setups;
+        }
+
+        template <typename PosixExecutor>
+        void on_launch_error(PosixExecutor&) const noexcept
+        {
+            ++*launch_errors;
+        }
+    };
+
+    // on_launch_error is called once for every initializer if the launch
+    // fails, and never if it succeeds
+    void test_on_launch_error()
+    {
+        // the program doesn't exist: throw_on_error throws from its
+        // on_fork_success
+        {
+            int setups = 0;
+            int errors = 0;
+            bool caught = false;
+            try
+            {
+                process::execute(process::run_exe("/nonexistent/program"),
+                    process::set_args(std::vector<std::string>{"program"}),
+                    counting_initializer{{}, &setups, &errors},
+                    process::throw_on_error());
+            }
+            catch (std::exception const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+            HPX_TEST_EQ(setups, 1);
+            HPX_TEST_EQ(errors, 1);
+        }
+
+        // an initializer before this one throws from its on_fork_setup: the
+        // setup of this one doesn't run, its on_launch_error does
+        {
+            int setups = 0;
+            int errors = 0;
+            bool caught = false;
+            try
+            {
+                process::execute(process::run_exe("/bin/true"),
+                    process::set_args(std::vector<std::string>{"true"}),
+                    process::on_fork_setup(
+                        [](auto&) { throw std::runtime_error("setup"); }),
+                    counting_initializer{{}, &setups, &errors},
+                    process::throw_on_error());
+            }
+            catch (std::runtime_error const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+            HPX_TEST_EQ(setups, 0);
+            HPX_TEST_EQ(errors, 1);
+        }
+
+        // a launch that succeeds
+        {
+            int setups = 0;
+            int errors = 0;
+            process::process_handle c =
+                process::execute(process::run_exe("/bin/true"),
+                    process::set_args(std::vector<std::string>{"true"}),
+                    counting_initializer{{}, &setups, &errors},
+                    process::throw_on_error());
+            HPX_TEST_EQ(process::wait_for_exit(c), 0);
+            HPX_TEST_EQ(setups, 1);
+            HPX_TEST_EQ(errors, 0);
+        }
+    }
 }    // namespace
 
 int main()
@@ -119,6 +208,7 @@ int main()
     test_failed_setup_closes_pipe();
     test_failed_success_ends_child(false);
     test_failed_success_ends_child(true);
+    test_on_launch_error();
 
     return hpx::util::report_errors();
 }
