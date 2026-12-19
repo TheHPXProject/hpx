@@ -446,21 +446,27 @@ namespace hpx::components::process {
         // the startup name until then.
         hpx::shared_future<hpx::id_type> locality = hpx::async(
             [launcher, startup = HPX_MOVE(startup)]() mutable -> hpx::id_type {
-                hpx::shared_future<hpx::id_type> const id = startup->locality();
-                while (!id.is_ready())
+                // Whether the locality has connected is told by the arrival
+                // of its id, not by the name being unregistered afterwards: a
+                // locality may exit as soon as it has sent its id, before
+                // that.
+                hpx::shared_future<hpx::id_type> const reported =
+                    startup->reported();
+                while (!reported.is_ready())
                 {
                     // (a locality that has connected may have exited already)
                     if (std::optional<int> const exit_code =
                             launcher->try_get_exit_code();
-                        exit_code && !id.is_ready())
+                        exit_code && !reported.is_ready())
                     {
                         // If the process that ended was the program itself,
                         // nobody sends an id to the promise anymore: the name
-                        // is released now (see startup_name), before the
-                        // future fails, so that it can be used again as soon
-                        // as the caller learns that the launch has failed. A
-                        // launcher on another host may have left the locality
-                        // running, the name is kept then (see
+                        // is released now, and the promise completed (see
+                        // startup_name), before the future fails, so that the
+                        // name can be used again as soon as the caller learns
+                        // that the launch has failed. A launcher on another
+                        // host may have left the locality running, the name
+                        // and the promise are kept then (see
                         // startup_name::keep).
                         startup.reset();
 
@@ -473,7 +479,10 @@ namespace hpx::components::process {
                     }
                     hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
                 }
-                return id.get();
+
+                // the id, once the name has been unregistered (see
+                // startup_name)
+                return startup->locality().get();
             });
 
         // The launcher doesn't know the locality it started, as it waited for

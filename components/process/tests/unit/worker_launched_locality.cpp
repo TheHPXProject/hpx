@@ -19,9 +19,23 @@
 #include <chrono>
 #include <string_view>
 #include <thread>
+#include <vector>
+
+namespace {
+
+    // --exit-after-connecting: disconnect as soon as the locality has
+    // connected (and sent its id), without waiting for the test
+    bool exit_after_connecting = false;
+}    // namespace
 
 int hpx_main()
 {
+    if (exit_after_connecting)
+    {
+        hpx::disconnect();
+        return 0;
+    }
+
     // wait until the test has asked this locality for its id
     hpx::distributed::latch done;
     done.connect_to(launched_locality::done_latch);
@@ -35,10 +49,18 @@ int main(int argc, char* argv[])
 {
     // The test also launches this program as a child process that never
     // becomes a locality: one that exits right away, and one that runs until
-    // it is ended (see launched_locality.cpp).
-    for (int i = 1; i != argc; ++i)
+    // it is ended (see launched_locality.cpp). And as a locality that exits as
+    // soon as it has connected, an option HPX doesn't get to see.
+    std::vector<char*> args;
+    for (int i = 0; i != argc; ++i)
     {
         std::string_view const arg = argv[i];
+        if (arg == "--exit-after-connecting")
+        {
+            exit_after_connecting = true;
+            continue;
+        }
+        args.push_back(argv[i]);
         if (arg == "--exit-before-connecting")
         {
             return 3;
@@ -56,7 +78,8 @@ int main(int argc, char* argv[])
     hpx::init_params init_args;
     init_args.mode = hpx::runtime_mode::connect;
 
-    return hpx::init(argc, argv, init_args);
+    args.push_back(nullptr);
+    return hpx::init(static_cast<int>(args.size() - 1), args.data(), init_args);
 }
 
 #endif

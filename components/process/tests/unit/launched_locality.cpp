@@ -18,7 +18,8 @@
 // Launched with hpx::launch::async, the child is returned before the new
 // locality has connected, and its locality() becomes ready once it has. It
 // fails if the program ends before it connects: by itself, or because the
-// caller gave up waiting and ended it.
+// caller gave up waiting and ended it, but not if it ends right after it has
+// connected.
 
 #include <hpx/config.hpp>
 
@@ -290,6 +291,31 @@ namespace {
             hpx::launch::sync, startup_name(spawn_id), ec2));
     }
 
+    // A launched locality that disconnects and exits as soon as it has
+    // connected: its id has arrived, so locality() has it, also if the exit
+    // is seen before the name is unregistered.
+    void test_async_exit_after_connecting()
+    {
+        std::size_t const before = hpx::find_all_localities().size();
+
+        process::child c = process::launch_connecting_locality(
+            hpx::launch::async, exe, {"--exit-after-connecting"}, {}, 10);
+
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        hpx::id_type const id = c.locality().get(ec);
+        HPX_TEST(!ec);
+        HPX_TEST(id);
+        HPX_TEST_NEQ(id, hpx::find_here());
+
+        HPX_TEST_EQ(c.wait_for_exit(hpx::launch::sync), 0);
+        HPX_TEST(wait_for_localities(before));
+
+        // the name of its startup was unregistered
+        hpx::error_code ec2(hpx::throwmode::lightweight);
+        HPX_TEST(
+            !hpx::agas::resolve_name(hpx::launch::sync, startup_name(10), ec2));
+    }
+
     // a launched program that exits before it connects
     void test_async_exit_before_connecting()
     {
@@ -356,6 +382,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_failed_start_releases_name();
     test_failed_initializer_releases_name();
     test_async_launch();
+    test_async_exit_after_connecting();
     test_async_exit_before_connecting();
     test_async_give_up_waiting();
     test_not_a_locality();
