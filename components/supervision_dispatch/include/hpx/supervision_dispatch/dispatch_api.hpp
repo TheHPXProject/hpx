@@ -122,7 +122,8 @@ namespace hpx::supervision {
     ///       application to shut down: the background loops started by
     ///       init() end on their own as soon as the locality learns that
     ///       the application is shutting down (hpx::finalize() on the root
-    ///       locality, or this locality disconnecting). A connecting worker
+    ///       locality, or this locality disconnecting, also if another one
+    ///       removes it with hpx::force_disconnect()). A connecting worker
     ///       locality, for instance, can't know when the application ends.
     ///       When the runtime shuts down without \a finalize() having been
     ///       called, the dispatcher of this locality is reset as well,

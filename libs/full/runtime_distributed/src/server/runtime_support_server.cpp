@@ -142,11 +142,35 @@ namespace hpx::components::server {
     {
     }
 
+    static void notify_supervision_of_shutdown() noexcept;
+
     // function to be called during shutdown
     // Action: shut down this runtime system instance
     void runtime_support::shutdown(double const timeout,
         hpx::id_type const& respond_to, bool const force_disconnect)
     {
+        // A locality that another one removes with hpx::force_disconnect()
+        // stops without hpx::disconnect() or hpx::finalize() having run on
+        // it, so nothing has run its (pre-)shutdown functions: run them here,
+        // in the same order hpx::disconnect() does. Whatever a library or an
+        // application registered to be done when the runtime ends (e.g. the
+        // supervision dispatcher resetting its process-wide state, so that a
+        // later runtime in the same process can initialize it again) would
+        // be skipped otherwise. A locality that is shutting down already
+        // has run them (or runs them), see call_shutdown_functions(), which
+        // advances the runtime's state.
+        //
+        // Supervision is told first, as when the termination detection of
+        // hpx::finalize() reaches this locality: a shutdown function may wait
+        // for its services to end, which they do only once told.
+        if (force_disconnect &&
+            get_runtime().get_state() < hpx::state::pre_shutdown)
+        {
+            notify_supervision_of_shutdown();
+            call_shutdown_functions(true);
+            call_shutdown_functions(false);
+        }
+
         // initiate system shutdown
         stop(timeout, respond_to, false, force_disconnect);
     }

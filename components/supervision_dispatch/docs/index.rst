@@ -88,7 +88,8 @@ Lifecycle initialization and shutdown
     :hpx:func:`finalize() <hpx::supervision::finalize>` for the application
     to shut down: its failure detection and heartbeat loops end on their own
     as soon as the locality learns that the application is shutting down
-    (with ``hpx::finalize()`` on the root locality, or when it disconnects),
+    (with ``hpx::finalize()`` on the root locality, or when it disconnects,
+    also if another locality removes it with ``hpx::force_disconnect()``),
     which matters for connecting localities that can't know when the
     application ends. The dispatcher of such a locality is reset when its
     runtime shuts down, without publishing ``event::completed`` or

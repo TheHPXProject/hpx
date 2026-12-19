@@ -18,6 +18,7 @@
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_NETWORKING)
 #include <hpx/hpx_init.hpp>
+#include <hpx/modules/collectives.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
@@ -88,6 +89,14 @@ int hpx_main()
     // A dispatcher left over from the previous runtime would have no running
     // loops.
     HPX_TEST(heartbeat_progresses(handle));
+
+    // Both localities have checked their heartbeat before either of them
+    // starts to end the application. hpx::finalize() on either locality
+    // makes locality 0 start shutting down, which ends its background loops
+    // (see runtime_support::shutdown_all()): a locality that got here first
+    // would otherwise stop the heartbeat of the other one while that is
+    // still checking it.
+    hpx::distributed::barrier::synchronize();
 
     // The second runtime finalizes supervision explicitly, the others leave
     // that to the runtime shutting down. Both have to leave the dispatcher

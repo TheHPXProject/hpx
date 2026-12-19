@@ -291,7 +291,10 @@ namespace {
     }
 
     // Makes sure release_at_runtime_shutdown() runs when the current runtime
-    // shuts down, registering it once per runtime.
+    // shuts down, registering it once per runtime. The runtime runs its
+    // shutdown functions however it ends: hpx::finalize(), hpx::disconnect(),
+    // or another locality removing this one with hpx::force_disconnect()
+    // (see runtime_support::shutdown()).
     void register_release_at_runtime_shutdown(dispatch_state& ds)
     {
         // Relaxed is enough, see shutdown_function_runtime_.

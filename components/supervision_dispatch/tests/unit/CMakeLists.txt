@@ -93,6 +93,25 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
       DEPENDENCIES process_component
   )
   # cmake-format: on
+
+  # a live worker removed with hpx::force_disconnect(), uses the worker of
+  # failure_detection_lost_results
+  list(APPEND tests force_disconnected_supervised_peer)
+
+  # cmake-format: off
+  set(force_disconnected_supervised_peer_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 4
+      TIMEOUT 180
+      --launch=$<TARGET_FILE:failure_detection_lost_results_worker>
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(force_disconnected_supervised_peer_FLAGS
+      DEPENDENCIES process_component
+  )
+  # cmake-format: on
 endif()
 
 set(discover_and_join_PARAMETERS LOCALITIES 2)
@@ -171,6 +190,11 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
 
   add_hpx_pseudo_dependencies(
     tests.unit.components.supervision_dispatch.finalize_crashed_supervised_peer
+    failure_detection_lost_results_worker
+  )
+
+  add_hpx_pseudo_dependencies(
+    tests.unit.components.supervision_dispatch.force_disconnected_supervised_peer
     failure_detection_lost_results_worker
   )
 
