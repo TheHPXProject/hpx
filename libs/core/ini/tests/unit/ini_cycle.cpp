@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 LSUDOKU
+//  Copyright (c) 2026 Arpit Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -13,6 +13,7 @@
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -101,13 +102,58 @@ void test_flat_expressions()
     // add_entry and parse expand values through expand_only
     sec.add_entry("a.braces", braces);
     HPX_TEST_EQ(sec.get_entry("a.braces"), expected_braces);
-    sec.add_entry("a.brackets", brackets);
-    HPX_TEST_EQ(sec.get_entry("a.brackets"), expected_brackets);
+    // Expand bracket siblings during insertion through the previous value.
+    auto& x = *sec.get_section("x");
+    x.add_entry("value", brackets);
+    HPX_TEST_EQ(x.get_entry("value"), expected_brackets);
 
     sec.parse("test.ini", "a.parsed.braces=" + braces, false);
     HPX_TEST_EQ(sec.get_entry("a.parsed.braces"), expected_braces);
+    x.add_entry("value", "value");
+    x.parse("test.ini", "value=" + brackets, false);
+    HPX_TEST_EQ(x.get_entry("value"), expected_brackets);
+}
+
+void test_empty_replacement()
+{
+#if defined(_WIN32)
+    _putenv_s("HPX_INI_CYCLE_TEST_UNSET", "");
+    _putenv_s("HPX_INI_CYCLE_TEST_VALUE", "value");
+#else
+    ::unsetenv("HPX_INI_CYCLE_TEST_UNSET");
+    ::setenv("HPX_INI_CYCLE_TEST_VALUE", "value", 1);
+#endif
+
+    hpx::util::section sec;
+    sec.add_entry("x.value", "value");
+    std::string const brackets = "$[missing]$[x.value]";
+    std::string const braces =
+        "${HPX_INI_CYCLE_TEST_UNSET}${HPX_INI_CYCLE_TEST_VALUE}";
+    HPX_TEST_EQ(sec.expand(brackets), std::string("value"));
+    HPX_TEST_EQ(sec.expand(braces), std::string("value"));
+
+    sec.add_entry("a.brackets", brackets);
+    sec.add_entry("a.braces", braces);
+    HPX_TEST_EQ(sec.get_entry("a.brackets"), std::string("value"));
+    HPX_TEST_EQ(sec.get_entry("a.braces"), std::string("value"));
+
     sec.parse("test.ini", "a.parsed.brackets=" + brackets, false);
-    HPX_TEST_EQ(sec.get_entry("a.parsed.brackets"), expected_brackets);
+    sec.parse("test.ini", "a.parsed.braces=" + braces, false);
+    HPX_TEST_EQ(sec.get_entry("a.parsed.brackets"), std::string("value"));
+    HPX_TEST_EQ(sec.get_entry("a.parsed.braces"), std::string("value"));
+
+    sec.add_entry("a.self", "");
+    sec.add_entry("a.self", "$[a.self]$[a.self]$[x.value]");
+    HPX_TEST_EQ(sec.get_entry("a.self"), std::string("value"));
+    sec.add_entry("a.self", "");
+    sec.parse("test.ini", "a.self=$[a.self]$[a.self]$[x.value]", false);
+    HPX_TEST_EQ(sec.get_entry("a.self"), std::string("value"));
+
+#if defined(_WIN32)
+    _putenv_s("HPX_INI_CYCLE_TEST_VALUE", "");
+#else
+    ::unsetenv("HPX_INI_CYCLE_TEST_VALUE");
+#endif
 }
 
 int main()
@@ -116,5 +162,6 @@ int main()
     test_parse();
     test_normal_expansion();
     test_flat_expressions();
+    test_empty_replacement();
     return hpx::util::report_errors();
 }
