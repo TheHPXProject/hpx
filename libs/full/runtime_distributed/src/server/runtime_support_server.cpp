@@ -455,6 +455,13 @@ namespace hpx::components::server {
                 // on the calling thread, which can block for long if the
                 // destination doesn't answer. The thread gets copies of
                 // everything it needs, it may outlive this function.
+                //
+                // With a single worker thread, the wait below can only end
+                // once that thread is free again: a blocking connect attempt
+                // of TCP keeps it until the attempt returns (between its
+                // attempts, TCP suspends the thread). The limit may be
+                // exceeded by one attempt then. Making the connection setup
+                // of TCP asynchronous removes this.
                 hpx::post([state, target_locality_id, initiating_locality_id,
                               probe, ring, dijkstra_token]() {
                     hpx::detail::try_catch_exception_ptr(

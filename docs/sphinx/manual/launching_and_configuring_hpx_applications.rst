@@ -1967,7 +1967,11 @@ The ``hpx.termination_detection`` configuration section
        The same holds for a send that fails for any reason other than the
        locality being gone (disconnected, or no longer known to :term:`AGAS`).
        The time the locality that started termination detection waits for its
-       token to come back is derived from this limit as well. Valid values are
+       token to come back is derived from this limit as well. With the TCP
+       parcelport, a locality that runs a single worker thread may exceed the
+       limit by one connection attempt to a locality it hasn't talked to yet:
+       the connection is set up on that thread, which nothing else can use
+       until the attempt returns. Valid values are
        ``1`` to ``86400000``, other values are rejected. Defaults to
        ``10000`` ms. This property can be configured at
        startup (e.g., ``--hpx:ini=hpx.termination_detection.send_timeout=val``)
