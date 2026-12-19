@@ -5,6 +5,7 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/config.hpp>
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/lock_registration.hpp>
 #include <hpx/modules/naming_base.hpp>
@@ -18,10 +19,13 @@
 
 namespace hpx::supervision::server::detail {
 
-    // Intrusive list of the callbacks currently running, most recent first.
-    // Each running_callback is its own node, so linking and unlinking do not
-    // allocate. The head and the links are guarded by this mutex.
+    // Intrusive list of the callbacks currently running, oldest first. Each
+    // running_callback is its own node, so linking and unlinking do not
+    // allocate. The list and the links are guarded by this mutex.
     namespace {
+
+        using running_callbacks_type =
+            hpx::detail::intrusive_list<running_callback>;
 
         hpx::spinlock& running_callbacks_mtx()
         {
@@ -29,10 +33,10 @@ namespace hpx::supervision::server::detail {
             return mtx;
         }
 
-        running_callback*& running_callbacks_head()
+        running_callbacks_type& running_callbacks()
         {
-            static running_callback* head = nullptr;
-            return head;
+            static running_callbacks_type callbacks;
+            return callbacks;
         }
 
         std::uint64_t& last_delivery()
@@ -51,24 +55,17 @@ namespace hpx::supervision::server::detail {
     {
         std::scoped_lock<hpx::spinlock> l(running_callbacks_mtx());
         delivery_ = ++last_delivery();
-        next_ = running_callbacks_head();
-        running_callbacks_head() = this;
+        running_callbacks().push_back(*this);
     }
 
     running_callback::~running_callback()
     {
         bool finished = false;
         {
+            // Only the destructor unlinks a running_callback, so it is always
+            // in the list here.
             std::scoped_lock<hpx::spinlock> l(running_callbacks_mtx());
-            for (running_callback** link = &running_callbacks_head();
-                *link != nullptr; link = &(*link)->next_)
-            {
-                if (*link == this)
-                {
-                    *link = next_;
-                    break;
-                }
-            }
+            running_callbacks().erase(this);
 
             // finish_running_callback() sets finished_ while holding the
             // mutex, possibly on another thread
@@ -90,9 +87,10 @@ namespace hpx::supervision::server::detail {
         }
         naming::gid_type const agent = observer_handle.get_gid();
 
+        // most recent first
         std::scoped_lock<hpx::spinlock> l(running_callbacks_mtx());
-        for (running_callback const* c = running_callbacks_head(); c != nullptr;
-            c = c->next_)
+        for (running_callback const* c = running_callbacks().back();
+            c != nullptr; c = c->prev)
         {
             if (c->thread_ == self && c->agent_ == agent && !c->finished_)
             {
@@ -116,8 +114,8 @@ namespace hpx::supervision::server::detail {
         unique_lock l(running_callbacks_mtx());
         util::ignore_while_checking<unique_lock> il(&l);
 
-        for (running_callback* c = running_callbacks_head(); c != nullptr;
-            c = c->next_)
+        for (running_callback* c = running_callbacks().front(); c != nullptr;
+            c = c->next)
         {
             if (c->delivery_ == delivery)
             {

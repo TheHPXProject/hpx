@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/threading_base.hpp>
@@ -35,15 +36,19 @@ namespace hpx::supervision::server::detail {
         running_callback& operator=(running_callback&&) = delete;
 
     private:
-        friend std::uint64_t running_delivery(hpx::id_type const&);
-        friend void finish_running_callback(std::uint64_t);
+        friend HPX_EXPORT std::uint64_t running_delivery(hpx::id_type const&);
+        friend HPX_EXPORT void finish_running_callback(std::uint64_t);
+        friend class hpx::detail::intrusive_list<running_callback>;
 
         std::uint64_t delivery_;
         threads::thread_id_type thread_;
         naming::gid_type agent_;
         hpx::function_ref<void()> finish_;
-        running_callback* next_ = nullptr;
         bool finished_ = false;
+
+        // links of the intrusive list of running callbacks
+        running_callback* next = nullptr;
+        running_callback* prev = nullptr;
     };
 
     // Returns the delivery that the calling HPX thread is running for the

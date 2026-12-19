@@ -271,9 +271,10 @@ namespace hpx::supervision::server {
         /// \brief Unregisters an activity observer.
         ///
         /// The handle must have been returned by register_activity_observer().
-        /// As with unregister_observer(), no orphaned callbacks fire after this
-        /// call completes. `observer_handle` must have been returned by
-        /// register_activity_observer(); a handle returned by
+        /// As with unregister_observer(), this only removes the observer; the
+        /// caller then waits for its callbacks (see
+        /// detail::drain_unregistered()). `observer_handle` must have been
+        /// returned by register_activity_observer(); a handle returned by
         /// register_observer() instead (i.e. found in agents_ rather than
         /// activity_observers_) is rejected.
         void unregister_activity_observer(hpx::id_type const& observer_handle);

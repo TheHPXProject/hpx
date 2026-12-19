@@ -1273,8 +1273,7 @@ namespace hpx::supervision::server {
             {
                 // observer_handle was not registered via register_observer(),
                 // but was found registered via register_activity_observer():
-                // reject it before touching any state or dispatching
-                // deactivate_and_wait below.
+                // reject it before touching any state.
                 l.unlock();
 
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
