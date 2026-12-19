@@ -129,27 +129,52 @@ namespace {
 
         // launch_connecting_locality returns only once the worker has
         // connected, and it doesn't notice a worker that exits before that:
-        // it would wait forever. Launch it on a thread of its own, so that
-        // the wait can be bounded. On timeout the workers launched before are
-        // ended (fail_now); the thread that waits is abandoned, and with it
-        // the process of the worker, if it still runs (it hasn't been
-        // returned yet, so it can't be ended from here).
-        hpx::future<process::child> launched = hpx::async([&exe, spawn_id] {
-            process::child launched_worker =
-                process::launch_connecting_locality(
-                    fs::to_string(exe), {"--hpx:threads=1"}, {}, spawn_id);
-            launched_worker.wait();
-            return launched_worker;
+        // it would wait forever. A worker that keeps running without
+        // connecting couldn't be ended either, as its handle is returned only
+        // after it connected. So the steps launch_connecting_locality takes
+        // are taken here one by one: the worker is started without waiting
+        // for it, and is listed among the workers fail_now ends while the
+        // test waits for it to connect, which is bounded. The wait used here
+        // (the one of a launch on another host) also notices a worker that
+        // exits early.
+        //
+        // Temporary: the steps are internal functions of the process
+        // component. They go once launch_connecting_locality can return the
+        // worker before it has connected.
+        process::detail::connecting_locality_launch const launch =
+            process::detail::prepare_connecting_locality(
+                fs::to_string(exe), {"--hpx:threads=1"}, {}, spawn_id);
+
+        // clang-format off
+        process::child worker = process::execute(hpx::find_here(),
+            process::run_exe(launch.executable),
+            process::set_args(launch.args),
+            process::set_env(launch.env),
+            process::start_in_dir(launch.directory),
+            process::throw_on_error());
+        // clang-format on
+        worker.wait();
+        running_workers.push_back(&worker);
+
+        // On a thread of its own, so that the wait can be bounded. On timeout
+        // the thread that waits is abandoned: the process ends right away.
+        hpx::future<process::child> connected = hpx::async([&worker, &launch] {
+            return process::detail::wait_for_connecting_locality(
+                worker, launch.latch);
         });
-        if (launched.wait_for(disconnect_deadline) != hpx::future_status::ready)
+        if (connected.wait_for(disconnect_deadline) !=
+            hpx::future_status::ready)
         {
             fail_now("worker " + std::to_string(spawn_id) +
                 " did not connect within " +
                 std::to_string(disconnect_deadline.count()) + " s");
         }
 
-        // a launch that failed throws, which ends the test as before
-        process::child worker = launched.get();
+        // The caller lists the worker it is returned (this local object goes
+        // away). A launch that failed throws, which ends the test as before;
+        // the worker has exited then.
+        std::erase(running_workers, &worker);
+        connected.get();
         HPX_TEST(worker);
 
         hpx::id_type new_locality;
