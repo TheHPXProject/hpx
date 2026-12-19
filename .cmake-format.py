@@ -208,10 +208,10 @@ with section("misc"):
 # ----------------------------------
 with section("parse"):
 
-  # Specify structure for custom cmake functions
-  # (the body of this structure was generated using
-  #     'cmake-genparsers -f python cmake/HPX*.cmake'
-  #
+  # Specify structure for custom cmake functions. All functions and macros of
+  # HPX have to be listed, with their flags and keywords: the CI checks it
+  # with 'python3 tools/cmake_format_commands.py --check', and the same
+  # script without --check adds what is missing.
   additional_commands = {
     'add_hpx_compile_test_target_dependencies': {
                               'kwargs': { 'COMPONENT_DEPENDENCIES': '+',
@@ -788,7 +788,6 @@ with section("parse"):
                                                    'N_EXECUTIONS': 1}},
     'add_repository': {'pargs': {'nargs': 2}},
     'cache_line_size': {'pargs': {'nargs': 1}},
-    'check_dir': {'pargs': {'nargs': 1}},
     'commit_docs': {'pargs': {'nargs': 1}},
     'create_cmake_test': {'pargs': {'nargs': 6}},
     'create_pkgconfig_generation_test': {'pargs': {'nargs': 2}},
@@ -1197,9 +1196,16 @@ with section("parse"):
     'hpx_setup_nccl': {'pargs': {'nargs': 0}},
     'hpx_setup_openshmem': {'pargs': {'nargs': 0}},
     'hpx_setup_ucx': {'pargs': {'nargs': 0}},
-    'perftest_log': {'pargs': {'nargs': 0}},
+    'perftest_log': {'pargs': {'nargs': '*'}},
     'target_architecture': {'pargs': {'nargs': 1}},
-    'write_ctest_submission_results': {'pargs': {'nargs': 0}}
+    'write_ctest_submission_results': {'pargs': {'nargs': 0}},
+    'add_hpx_compile_test': {'pargs': {'nargs': '2+',
+                                       'flags': ['FAILURE_EXPECTED', 'NOLIBS', 'OBJECT']},
+                             'kwargs': {'SOURCE_ROOT': 1,
+                                        'FOLDER': 1,
+                                        'SOURCES': '+',
+                                        'COMPONENT_DEPENDENCIES': '+',
+                                        'DEPENDENCIES': '+'}}
   }
 
   # Specify property tags.
