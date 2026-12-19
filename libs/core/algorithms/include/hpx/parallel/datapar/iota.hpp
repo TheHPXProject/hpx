@@ -48,6 +48,21 @@ namespace hpx::parallel::detail {
 
                 constexpr std::size_t size = traits::vector_pack_size_v<V>;
 
+                // Consecutive packs must preserve the required alignment.
+                if constexpr ((size * sizeof(T)) %
+                        traits::vector_pack_alignment_v<V> !=
+                    0)
+                {
+                    return sequential_iota_helper(first, last, value);
+                }
+
+                for (/* */;
+                    len != 0 && !util::detail::is_pack_aligned<V>(first); --len)
+                {
+                    *first++ = value;
+                    ++value;
+                }
+
                 if (len >= size)
                 {
                     V tmp = traits::vector_pack_iota<V>() + V(value);
@@ -55,12 +70,12 @@ namespace hpx::parallel::detail {
 
                     while (len >= 2 * size)
                     {
-                        traits::vector_pack_store<V, T>::unaligned(tmp, first);
+                        traits::vector_pack_store<V, T>::aligned(tmp, first);
                         std::advance(first, size);
 
                         tmp = tmp + step;
 
-                        traits::vector_pack_store<V, T>::unaligned(tmp, first);
+                        traits::vector_pack_store<V, T>::aligned(tmp, first);
                         std::advance(first, size);
 
                         len -= 2 * size;
@@ -75,7 +90,7 @@ namespace hpx::parallel::detail {
 
                     if (len >= size)
                     {
-                        traits::vector_pack_store<V, T>::unaligned(tmp, first);
+                        traits::vector_pack_store<V, T>::aligned(tmp, first);
                         std::advance(first, size);
                         len -= size;
                     }
