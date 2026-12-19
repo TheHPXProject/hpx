@@ -88,6 +88,14 @@ namespace hpx::supervision {
             });
     }
 
+    hpx::future<void> registry::leave(
+        hpx::id_type const& peer_locality, joined_peer const& joined) const
+    {
+        using action_type = server::registry::leave_action;
+        return hpx::async(
+            action_type(), get_id(), peer_locality, joined.join_epoch);
+    }
+
     void registry::evict_fenced(
         hpx::id_type const& peer_locality, std::uint64_t const generation) const
     {

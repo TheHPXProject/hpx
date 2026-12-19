@@ -227,8 +227,15 @@ already, or is being joined, is not joined again: the call returns the
         new_locality, callback, joined.join_epoch);
 
 Each ``join()`` holds a reference to the locality's entry in the registry, and
-each ``leave()`` releases one. The locality is left once the last reference is
-released, so a ``leave()`` by one party never removes a join of another.
+each :hpx:func:`registry::leave() <hpx::supervision::registry::leave>`, given
+what its ``join()`` returned, releases one. The locality is left once the last
+reference is released, so a ``leave()`` by one party never removes a join of
+another:
+
+.. code-block:: c++
+
+    // once the application is done with the locality
+    registry.leave(new_locality, joined).get();
 
 ``auto_join`` is off by default: it makes a locality supervise, and so
 possibly fence, localities it did not supervise before, which existing

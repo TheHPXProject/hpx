@@ -828,6 +828,29 @@ void test_leave_releases_one_of_two_joins()
     HPX_TEST(snapshot(r).empty());
 }
 
+// registry::leave() with what join() returned releases the reference of
+// that join, the same way
+void test_leave_with_joined_peer()
+{
+    hpx::id_type const here = hpx::find_here();
+    hpx::supervision::registry const r(here);
+
+    hpx::supervision::joined_peer const first = r.join(hpx::launch::sync, here);
+    hpx::supervision::joined_peer const second =
+        r.join(hpx::launch::sync, here);
+    HPX_TEST_EQ(first.join_epoch, second.join_epoch);
+
+    r.leave(here, first).get();
+    HPX_TEST_EQ(snapshot(r).size(), static_cast<std::size_t>(1));
+
+    r.leave(here, second).get();
+    HPX_TEST(snapshot(r).empty());
+
+    // nothing is left to release
+    r.leave(here, second).get();
+    HPX_TEST(snapshot(r).empty());
+}
+
 int main()
 {
     test_newer_lifecycle_between_check_and_removal_wins();
@@ -842,6 +865,7 @@ int main()
     test_waiting_leave_removes_entry_after_epoch_moves_on();
     test_waiting_leave_keeps_rejoined_entry();
     test_leave_releases_one_of_two_joins();
+    test_leave_with_joined_peer();
 
     return hpx::util::report_errors();
 }
