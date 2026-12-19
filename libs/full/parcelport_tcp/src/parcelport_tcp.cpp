@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2023 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -41,9 +41,12 @@ struct hpx::traits::plugin_config_data<
 
     static constexpr void destroy() noexcept {}
 
+    // the time limit (in milliseconds) for one attempt to connect to a
+    // locality that has several addresses, 0 leaves it to the operating
+    // system (see connection_handler::create_connection)
     static constexpr char const* call() noexcept
     {
-        return "";
+        return "connect_timeout = ${HPX_PARCEL_TCP_CONNECT_TIMEOUT:10000}";
     }
 };    // namespace hpx::traits
 

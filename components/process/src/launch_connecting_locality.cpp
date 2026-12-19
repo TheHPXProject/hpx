@@ -138,9 +138,17 @@ namespace {
         return hpx::util::map_hostnames().map(host, 0);
     }
 
+    // Whether the address (or, for a locality reachable on several networks,
+    // each address of the comma separated list) is a loopback address, which
+    // can't be reached from another host
     bool is_loopback(std::string const& address)
     {
-        return address.starts_with("127.") || address == "::1";
+        std::vector<std::string> const addresses =
+            hpx::util::split_address_list(address);
+        return !addresses.empty() &&
+            std::ranges::all_of(addresses, [](std::string const& a) {
+                return a.starts_with("127.") || a == "::1";
+            });
     }
 
     bool is_this_machine(std::string const& address)
