@@ -9,6 +9,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/supervision.hpp>
 #include <hpx/modules/synchronization.hpp>
@@ -485,6 +486,11 @@ namespace hpx::supervision::server {
         std::uint64_t reported_join_epoch = 0;
         bool need_publish_started = true;
 
+        // The epoch this join starts over the tombstone of a fenced peer (see
+        // cleanup_peer()), if it does: a failed join has to leave the
+        // tombstone in place then, see below.
+        std::optional<std::uint64_t> seeded_over_tombstone;
+
         hpx::detail::try_catch_exception_ptr(
             [&] {
                 // join() itself must not rely solely on a future notification to
@@ -514,6 +520,7 @@ namespace hpx::supervision::server {
                             // state; start a fresh epoch for the newly joining
                             // peer.
                             seed_epoch = local_state.epoch + 1;
+                            seeded_over_tombstone = seed_epoch;
                         }
                         else if (local_state.last_event !=
                             hpx::supervision::event::unknown)
@@ -589,7 +596,35 @@ namespace hpx::supervision::server {
                 // releasing the reservation, so a concurrent join() for the
                 // same peer cannot have its freshly published state removed by
                 // this failed attempt.
-                if (need_publish_started)
+                if (need_publish_started && seeded_over_tombstone)
+                {
+                    // The join started an epoch over the tombstone of a
+                    // fenced peer, which it couldn't reach. Removing the state
+                    // would drop the tombstone: the peer's epochs would start
+                    // over, and dispatch to it would be admitted again. The
+                    // failed join fences it in the epoch it started instead,
+                    // which moves the tombstone forward, and records the loss
+                    // for that epoch again (publishing event::started has
+                    // dropped the record, see supervision_manager), as
+                    // failure detection does (see fence_unresponsive_peer()).
+                    hpx::error_code ec(hpx::throwmode::lightweight);
+                    [[maybe_unused]] auto const result =
+                        hpx::supervision::publish_event(hpx::launch::sync,
+                            peer_locality, peer_locality,
+                            hpx::supervision::event::failed,
+                            *seeded_over_tombstone, ec);
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                    if (!ec &&
+                        result == hpx::supervision::publish_result::applied &&
+                        naming::is_locality(peer_locality))
+                    {
+                        hpx::parcelset::detail::locality_lost(
+                            naming::get_locality_id_from_id(peer_locality),
+                            *seeded_over_tombstone);
+                    }
+#endif
+                }
+                else if (need_publish_started)
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
                     hpx::supervision::remove_target(peer_locality, ec);
