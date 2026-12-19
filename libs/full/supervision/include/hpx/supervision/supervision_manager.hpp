@@ -144,6 +144,28 @@ namespace hpx::supervision {
         /// \param ec Error code receiving the operation result.
         void cancel_all_waiters(hpx::error_code& ec = throws) const;
 
+        /// \brief Records that this locality has started to shut down.
+        ///
+        /// Called by the runtime as soon as this locality learns that the
+        /// application is shutting down, before any pre-shutdown function
+        /// runs: on the root locality when hpx::finalize() starts shutting
+        /// down all localities, on every other locality when the first
+        /// termination detection token arrives, and on any locality when it
+        /// stops. Idempotent and local-only.
+        ///
+        /// \note This is meant for runtime shutdown only, applications must
+        ///       not call it.
+        void start_shutdown() const noexcept;
+
+        /// \brief Returns whether this locality has started to shut down,
+        ///        see start_shutdown().
+        ///
+        /// Long-running supervision services check this to end on their
+        /// own: an HPX thread that keeps running would keep the runtime's
+        /// termination detection from ever finishing, or a stopping locality
+        /// from ever stopping.
+        [[nodiscard]] bool is_shutting_down() const noexcept;
+
         hpx::future<lifecycle_state> await_terminal(hpx::id_type const& target,
             std::uint64_t epoch = 0,
             std::chrono::steady_clock::duration timeout =

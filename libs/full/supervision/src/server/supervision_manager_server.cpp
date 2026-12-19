@@ -1973,4 +1973,14 @@ namespace hpx::supervision::server {
             }
         }
     }
+
+    void supervision_manager::start_shutdown() noexcept
+    {
+        shutdown_started_.store(true, std::memory_order_release);
+    }
+
+    bool supervision_manager::is_shutting_down() const noexcept
+    {
+        return shutdown_started_.load(std::memory_order_acquire);
+    }
 }    // namespace hpx::supervision::server

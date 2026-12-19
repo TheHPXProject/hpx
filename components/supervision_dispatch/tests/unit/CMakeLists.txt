@@ -23,6 +23,13 @@ set(tests
 
 if(HPX_WITH_NETWORKING)
   list(APPEND tests register_fenced_action)
+
+  # several runtimes one after the other in the same process; MPI can't be
+  # initialized again after it was finalized, which rules out the MPI, LCI, and
+  # LCW parcelports (see multiple_init_distributed)
+  list(APPEND tests multiple_runtimes)
+  set(multiple_runtimes_PARAMETERS LOCALITIES 2 PARCELPORTS gasnet tcp)
+  set(multiple_runtimes_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 endif()
 
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
@@ -49,6 +56,25 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
       --hpx:ini=hpx.parcel.bootstrap=tcp
   )
   set(failure_detection_lost_results_FLAGS DEPENDENCIES process_component)
+  # cmake-format: on
+
+  # shutting down with a live worker and a crashed, disconnected one, uses the
+  # worker of failure_detection_lost_results
+  list(APPEND tests finalize_crashed_supervised_peer)
+
+  # cmake-format: off
+  set(finalize_crashed_supervised_peer_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 4
+      TIMEOUT 180
+      --launch=$<TARGET_FILE:failure_detection_lost_results_worker>
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(finalize_crashed_supervised_peer_FLAGS
+      DEPENDENCIES process_component
+  )
   # cmake-format: on
 endif()
 
@@ -118,6 +144,35 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
 
   add_hpx_pseudo_dependencies(
     tests.unit.components.supervision_dispatch.failure_detection_lost_results
+    failure_detection_lost_results_worker
+  )
+
+  add_hpx_pseudo_dependencies(
+    tests.unit.components.supervision_dispatch.finalize_crashed_supervised_peer
+    failure_detection_lost_results_worker
+  )
+
+  # the same with two live workers, none of them crashes
+  # cmake-format: off
+  add_hpx_unit_test(
+    "components.supervision_dispatch" finalize_supervised_peers
+    EXECUTABLE finalize_crashed_supervised_peer
+    PSEUDO_DEPS_NAME finalize_crashed_supervised_peer
+    RUN_SERIAL
+    THREADS_PER_LOCALITY 4
+    TIMEOUT 180
+    --launch=$<TARGET_FILE:failure_detection_lost_results_worker>
+    --no-crash
+    # Force use of the TCP parcelport
+    --hpx:ini=hpx.parcel.tcp.priority=1000
+    --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  # cmake-format: on
+
+  # PSEUDO_DEPS_NAME makes this test's pseudo-target depend on the shared
+  # executable only, the worker it launches needs its own dependency
+  add_hpx_pseudo_dependencies(
+    tests.unit.components.supervision_dispatch.finalize_supervised_peers
     failure_detection_lost_results_worker
   )
 endif()

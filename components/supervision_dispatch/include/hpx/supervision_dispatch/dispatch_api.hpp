@@ -117,6 +117,18 @@ namespace hpx::supervision {
     /// \note Because \a finalize() is a no-op unless the runtime is currently
     ///       \a active, it is always safe to call speculatively, e.g.
     ///       during shutdown, without first checking is_initialized().
+    ///
+    /// \note A locality doesn't have to call \a finalize() for the
+    ///       application to shut down: the background loops started by
+    ///       init() end on their own as soon as the locality learns that
+    ///       the application is shutting down (hpx::finalize() on the root
+    ///       locality, or this locality disconnecting). A connecting worker
+    ///       locality, for instance, can't know when the application ends.
+    ///       When the runtime shuts down without \a finalize() having been
+    ///       called, the dispatcher of this locality is reset as well,
+    ///       without publishing event::completed or unregistering the
+    ///       registry name, so that a runtime started later in the same
+    ///       process can call init() again.
     HPX_SUPERVISION_DISPATCH_EXPORT void finalize();
 
     /// Returns whether the supervision-dispatch runtime for this locality is

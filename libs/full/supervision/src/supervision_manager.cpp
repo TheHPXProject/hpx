@@ -340,6 +340,20 @@ namespace hpx::supervision {
             });
     }
 
+    void supervision_manager::start_shutdown() const noexcept
+    {
+        if (server_)
+        {
+            server_->start_shutdown();
+        }
+    }
+
+    bool supervision_manager::is_shutting_down() const noexcept
+    {
+        // Without a server there is nothing left to supervise.
+        return !server_ || server_->is_shutting_down();
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     naming::gid_type supervision_manager::get_service_instance(
         std::uint32_t const service_locality_id)
