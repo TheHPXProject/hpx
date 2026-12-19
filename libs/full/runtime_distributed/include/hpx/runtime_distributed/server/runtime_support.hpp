@@ -717,11 +717,14 @@ namespace hpx::components::server {
         // that marking the instance as migrated is not undone by this.
         try
         {
-            agas::unmark_as_migrated(id, addr.address_, [&] {
-                // inform the newly created component that it has been
-                // migrated
-                new_instance->on_migrated();
-            });
+            // Inform the newly created component that it has been migrated.
+            // It isn't reachable through its id yet (see above), and AGAS
+            // holds no lock here, so on_migrated() may suspend, and it may
+            // throw: the migration fails then, and the new instance is
+            // discarded.
+            new_instance->on_migrated();
+
+            agas::unmark_as_migrated(id, addr.address_, {});
         }
         catch (...)
         {

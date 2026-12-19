@@ -2647,7 +2647,12 @@ namespace hpx::agas {
             migrated_objects_table_.emplace(gid, lva);
         }
 
-        f();    // call the user code for the component instance to be migrated
+        // call the user code for the component instance to be migrated, if
+        // any (it runs with the lock held)
+        if (f)
+        {
+            f();
+        }
 
         if (remove_from_cache)
         {

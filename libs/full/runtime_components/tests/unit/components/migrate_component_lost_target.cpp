@@ -45,9 +45,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
-#include <stdexcept>
 #include <string>
-#include <thread>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -150,18 +148,16 @@ struct test_server
 
     // This is invoked once the new instance of a migrated object has been
     // created, before the locality the object is migrated from learns about
-    // it. Block here until this locality is killed. This is an OS-level sleep
-    // as AGAS holds a lock while this is invoked.
-    //
-    // For the same reason the failure is a plain exception: creating an
-    // hpx::exception collects information about the current thread, which
-    // may suspend it. Builds verifying locks (HPX_WITH_VERIFY_LOCKS) terminate
-    // the locality if a thread holding a lock is suspended.
+    // it. Block here until this locality is killed. AGAS holds no lock while
+    // this is invoked, so it may suspend (builds verifying locks,
+    // HPX_WITH_VERIFY_LOCKS, would terminate the locality otherwise), and it
+    // fails with an hpx::exception, whose creation may suspend as well.
     void on_migrated()
     {
         if (throw_on_migrated.load(std::memory_order_relaxed))
         {
-            throw std::runtime_error(failed_migration_message);
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "test_server::on_migrated", failed_migration_message);
         }
 
         if (block_on_migrated.load(std::memory_order_relaxed))
@@ -169,7 +165,7 @@ struct test_server
             blocked_on_migrated.store(true, std::memory_order_relaxed);
             while (true)
             {
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                hpx::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
         }
     }
