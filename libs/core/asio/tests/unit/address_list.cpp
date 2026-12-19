@@ -13,9 +13,22 @@
 #include <hpx/asio/tcp_util.hpp>
 #include <hpx/modules/testing.hpp>
 
+#if defined(HPX_WINDOWS)
+#include <asio/detail/winsock_init.hpp>
+#endif
+
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#if defined(HPX_WINDOWS)
+// The HPX core library tells Asio that it manages Winsock itself (see
+// asio_util.cpp): Winsock is started only by the HPX runtime. This test calls
+// the address helpers without a runtime, so it has to start Winsock on its
+// own. Without that, converting an address (make_address_v4) and resolving a
+// name fail with WSANOTINITIALISED and map_hostnames::map throws.
+static ::asio::detail::winsock_init<> const winsock_initializer;
+#endif
 
 void test_split_address_list()
 {
