@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 The STE||AR-Group
+//  Copyright (c) 2026 Anshuman Agrawal
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -652,44 +652,10 @@ namespace {
                     return incoming + "+" + acc_value;
                 });
 
+            HPX_TEST_EQ(shifted[0], initial[0]);
             for (std::uint32_t site = 1; site != n; ++site)
             {
                 HPX_TEST_EQ(shifted[site], prefix_join(0, site));
-            }
-
-            for (std::string const& init : {std::string(), std::string("I")})
-            {
-                for (std::uint32_t site = 0; site != n; ++site)
-                {
-                    std::string result;
-                    if (site == 0)
-                    {
-                        result = init;
-                    }
-                    else if (init.empty())
-                    {
-                        result = shifted[site];
-                    }
-                    else
-                    {
-                        result = init + "+" + shifted[site];
-                    }
-
-                    std::string expected;
-                    if (site == 0)
-                    {
-                        expected = init;
-                    }
-                    else if (init.empty())
-                    {
-                        expected = prefix_join(0, site);
-                    }
-                    else
-                    {
-                        expected = init + "+" + prefix_join(0, site);
-                    }
-                    HPX_TEST_EQ(result, expected);
-                }
             }
         }
 
