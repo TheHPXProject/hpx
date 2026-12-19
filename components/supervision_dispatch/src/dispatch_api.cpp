@@ -138,6 +138,14 @@ namespace {
 
         // Testing infrastructure: track ongoing await_terminal calls.
         std::atomic<bool> sweep_in_flight_{false};
+
+        // Set once finalize() starts, cleared by the next init(): the
+        // registries of this locality join no peers in between, see
+        // detail::refuses_joins(). Unlike state_, it stays set once finalize()
+        // has returned, as a registry handle may be kept beyond it. Relaxed:
+        // it publishes no other data, a join that raced with finalize() is
+        // refused by the supervision manager (refuse_new_observers()).
+        std::atomic<bool> refusing_joins_{false};
     };
 
     // Meyer's singleton: constructed on first use, destroyed at program exit,
@@ -172,12 +180,14 @@ namespace {
         // not-yet-started locality.
         hpx::id_type const& here = hpx::find_here();
 
-        // A finalize() before refused new observers, accept them again.
+        // A finalize() before refused new observers and joins, accept them
+        // again. Before the discovery below, which joins the peers found.
         {
             hpx::error_code ec(hpx::throwmode::lightweight);
             hpx::supervision::get_supervision_manager().refuse_new_observers(
                 false, ec);
         }
+        ds.refusing_joins_.store(false, std::memory_order_relaxed);
 
         auto local_registry = hpx::supervision::registry(here);
 
@@ -1256,9 +1266,10 @@ namespace hpx::supervision {
         // This locality is leaving: refuse new observers right away, so that
         // no other locality starts waiting for it, and it starts no new
         // deliveries (which would wait for the new observer), while it leaves.
-        // The registry refuses new joins for the same reason (see
-        // detail::is_finalizing()). Observers registered before still get the
-        // completed event below.
+        // The registries of this locality refuse new joins for the same
+        // reason, until the next init() (see detail::refuses_joins()).
+        // Observers registered before still get the completed event below.
+        ds.refusing_joins_.store(true, std::memory_order_relaxed);
         {
             hpx::error_code ec(hpx::throwmode::lightweight);
             hpx::supervision::get_supervision_manager().refuse_new_observers(
@@ -1354,11 +1365,10 @@ namespace hpx::supervision {
         }
     }
 
-    bool detail::is_finalizing() noexcept
+    bool detail::refuses_joins() noexcept
     {
         dispatch_state const& ds = get_dispatch_state();
-        return ds.state_.load(std::memory_order_acquire) ==
-            dispatcher_lifecycle_state::finalizing;
+        return ds.refusing_joins_.load(std::memory_order_relaxed);
     }
 
     bool is_initialized() noexcept

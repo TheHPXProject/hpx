@@ -26,6 +26,7 @@
 
 namespace {
 
+    // Flags that publish no other data: relaxed accesses suffice.
     std::atomic<bool> leave_requested{false};
     std::atomic<bool> callback_entered{false};
     std::atomic<bool> callback_released{false};
@@ -50,8 +51,8 @@ hpx::id_type register_stuck_observer(
     return hpx::supervision::register_observer(hpx::launch::sync,
         manager_locality, target,
         [](hpx::supervision::lifecycle_event_notification const&) {
-            callback_entered = true;
-            while (!callback_released)
+            callback_entered.store(true, std::memory_order_relaxed);
+            while (!callback_released.load(std::memory_order_relaxed))
             {
                 hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
@@ -62,26 +63,26 @@ HPX_PLAIN_ACTION(register_stuck_observer, register_stuck_observer_action)
 
 bool stuck_callback_entered()
 {
-    return callback_entered;
+    return callback_entered.load(std::memory_order_relaxed);
 }
 HPX_PLAIN_ACTION(stuck_callback_entered, stuck_callback_entered_action)
 
 void release_stuck_callback()
 {
-    callback_released = true;
+    callback_released.store(true, std::memory_order_relaxed);
 }
 HPX_PLAIN_ACTION(release_stuck_callback, release_stuck_callback_action)
 
 // Makes hpx_main below disconnect this locality.
 void leave()
 {
-    leave_requested = true;
+    leave_requested.store(true, std::memory_order_relaxed);
 }
 HPX_PLAIN_ACTION(leave, leave_action)
 
 int hpx_main()
 {
-    while (!leave_requested)
+    while (!leave_requested.load(std::memory_order_relaxed))
     {
         hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
     }

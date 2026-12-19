@@ -169,6 +169,16 @@ namespace hpx::supervision::server {
         /// locality may have died, which can keep this locality from
         /// stopping.
         ///
+        /// An activity notification reserved while the first_observer one is
+        /// on its way is delivered after it, without waiting for it (see
+        /// reserve_activity_notification_locked()), so the callbacks may
+        /// call remove_target() or unregister_observer() for target. An
+        /// event published while the notification of the current state to
+        /// agent is on its way is delivered to agent after it, and
+        /// publish_event() waits for that: the callback for the current state
+        /// must not publish an event for target with publish_event() (use
+        /// publish_event_no_notify()).
+        ///
         /// Throws hpx::error::service_unavailable once refuse_new_observers()
         /// was called (the locality is leaving).
         hpx::id_type register_observer(hpx::id_type const& target,
@@ -237,7 +247,11 @@ namespace hpx::supervision::server {
         ///
         /// \note This is meant for teardown of this locality's supervision
         ///       state at shutdown. After tidy() has been called, remote
-        ///       activity agents are no longer waited for or notified.
+        ///       activity agents are no longer waited for or notified. It
+        ///       returns once all activity notifications were delivered,
+        ///       including those delivered asynchronously (see
+        ///       register_observer()), so it must not be called from an
+        ///       observer callback.
         void tidy();
 
         /// \brief Invalidates every pending await_terminal() waiter.
@@ -418,36 +432,49 @@ namespace hpx::supervision::server {
             // the notification for the target that has to be delivered
             // before this one, if it wasn't delivered yet
             hpx::shared_future<void> predecessor;
+
+            // whether this notification is delivered by a thread of its own,
+            // without the caller waiting for it, see
+            // reserve_activity_notification_locked()
+            bool asynchronous = false;
         };
 
         // Reserves the next activity notification for target, so that it is
         // not delivered before an earlier notification for target that is
-        // delivered asynchronously (asynchronous is set for those, see
-        // register_observer()). Notifications delivered synchronously are not
-        // ordered among themselves, just like before register_observer()
-        // delivered asynchronously: one may be reserved from within the
-        // callbacks invoked for another one (for instance remove_target()
-        // from a lifecycle observer invoked by publish_event()), and waiting
-        // for that one would deadlock. Has to be called with mtx_ held, in the
+        // delivered asynchronously. Has to be called with mtx_ held, in the
         // critical section that decides on the transition.
+        //
+        // A notification is delivered asynchronously if asynchronous is set
+        // (see register_observer()), or if an earlier asynchronous one for
+        // target wasn't delivered yet. The caller must not wait for it then:
+        // the earlier one may wait for the caller to return (for instance
+        // remove_target() called by an activity observer for its
+        // first_observer notification, or fire_event() when the lifecycle
+        // observer whose initial notification the first_observer one waits
+        // for asks to be unregistered), which would never end. Any other
+        // notification is delivered synchronously by the caller, right away.
+        // Those are not ordered among themselves, as one may be reserved from
+        // within the callbacks invoked for another one as well (for instance
+        // remove_target() from a lifecycle observer invoked by
+        // publish_event()).
         activity_slot reserve_activity_notification_locked(
             std::unique_lock<hpx::spinlock>& l, hpx::id_type const& target,
             bool asynchronous = false);
 
         // Delivers notification for the target of slot to observers (see
-        // deliver_activity_notification()) once the notification before it
-        // (see reserve_activity_notification_locked()) and, if valid, after
-        // were delivered. Once tidy() has started, after is no longer waited
-        // for: it is the delivery of an initial notification to a lifecycle
-        // observer, which may be remote and never answer. If synchronous is
-        // set, this returns once the notification was delivered, just like
-        // deliver_activity_notification() does; if there's nothing to wait
-        // for, it is delivered by the calling thread. Otherwise it is
-        // delivered by a thread of its own, and this returns right away.
+        // deliver_activity_notification()). A synchronous slot (see
+        // reserve_activity_notification_locked()) is delivered right away by
+        // the calling thread, which returns once it was delivered, just like
+        // deliver_activity_notification() does. An asynchronous one is
+        // delivered by a thread of its own once the notification before it
+        // and, if valid, after were delivered, and this returns right away.
+        // Once tidy() has started, after is no longer waited for: it is the
+        // delivery of an initial notification to a lifecycle observer, which
+        // may be remote and never answer.
         void deliver_activity_notification_in_order(activity_slot slot,
             activity_notification const& notification,
             std::vector<observer_entry> observers,
-            hpx::shared_future<void> after, bool synchronous);
+            hpx::shared_future<void> after = {});
 
         // Delivers `notification` to the single activity observer identified by
         // `agent`, if it is still registered. Removes `agent` from
@@ -457,9 +484,14 @@ namespace hpx::supervision::server {
             hpx::id_type const& agent, activity_notification notification);
 
         // Records `target` as failed because delivering the notification with
-        // `expected_sequence_number` to one of its observers failed. Not
-        // called for an observer whose locality went away, see fire_event().
+        // `expected_epoch` and `expected_sequence_number` to one of its
+        // observers failed, unless target's state has moved on since. Both
+        // are compared, as every epoch starts with sequence number 1 again,
+        // and a delivery may fail after a later epoch was opened (see
+        // register_observer()). Not called for an observer whose locality
+        // went away, see fire_event().
         void record_error(hpx::id_type const& target,
+            std::uint64_t expected_epoch,
             std::uint64_t expected_sequence_number, hpx::error_code const& ec);
 
         // Returns true if this removed the last remaining per-target observer

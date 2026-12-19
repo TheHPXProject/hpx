@@ -289,20 +289,20 @@ void test_register_observer_receives_existing_state(
     {
         std::scoped_lock<hpx::spinlock> l(mtx);
         HPX_TEST_EQ(received.size(), static_cast<std::size_t>(1));
-        if (received.empty())
+        if (!received.empty())
         {
-            return;
+            auto const& [actor, event, event_time, event_sequence_number, epoch,
+                ec] = received.front();
+            HPX_TEST_EQ(actor, target);
+            HPX_TEST(event == hpx::supervision::event::started);
+            HPX_TEST_EQ(event_sequence_number, expected.event_sequence_number);
+            HPX_TEST(event_time == expected.timestamp);
+            HPX_TEST(ec == expected.ec);
         }
-
-        auto const& [actor, event, event_time, event_sequence_number, epoch,
-            ec] = received.front();
-        HPX_TEST_EQ(actor, target);
-        HPX_TEST(event == hpx::supervision::event::started);
-        HPX_TEST_EQ(event_sequence_number, expected.event_sequence_number);
-        HPX_TEST(event_time == expected.timestamp);
-        HPX_TEST(ec == expected.ec);
     }
 
+    // Also if the notification didn't arrive in time: unregistering drains
+    // the callback, which uses mtx and received.
     hpx::supervision::unregister_observer(
         hpx::launch::sync, locality, observer_handle);
 }
@@ -454,6 +454,7 @@ void test_sequence_numbers_no_gaps(hpx::id_type const& locality)
         hpx::launch::sync, locality, target, hpx::supervision::event::started);
 
     std::vector<uint64_t> sequence_numbers;
+    // publishes sequence_numbers: incremented with release, read with acquire
     std::atomic<std::size_t> notifications(0);
     auto const observer_handle =
         hpx::supervision::register_observer(hpx::launch::sync, locality, target,
@@ -472,7 +473,7 @@ void test_sequence_numbers_no_gaps(hpx::id_type const& locality)
                 g_test_context.record_event(
                     notification.actor, notification.event, notification.ec);
 
-                ++notifications;
+                notifications.fetch_add(1, std::memory_order_release);
                 return true;
             });
 
@@ -480,7 +481,8 @@ void test_sequence_numbers_no_gaps(hpx::id_type const& locality)
     // it may arrive after the state changed. Wait for it before publishing, so
     // that every notification still describes the current state when its
     // callback runs.
-    HPX_TEST(wait_until([&] { return notifications.load() == 1; }));
+    HPX_TEST(wait_until(
+        [&] { return notifications.load(std::memory_order_acquire) == 1; }));
 
     g_test_context.reset();
 
@@ -934,10 +936,11 @@ void test_await_terminal_resolves_via_publish_event_no_notify()
     hpx::supervision::publish_event(target, hpx::supervision::event::started);
     hpx::supervision::publish_event(target, hpx::supervision::event::running);
 
+    // counts calls only, publishes nothing
     std::atomic<int> observer_calls(0);
     auto const observer_handle = hpx::supervision::register_observer(
         target, [&](hpx::supervision::lifecycle_event_notification const&) {
-            ++observer_calls;
+            observer_calls.fetch_add(1, std::memory_order_relaxed);
             return true;
         });
 
@@ -945,8 +948,9 @@ void test_await_terminal_resolves_via_publish_event_no_notify()
     // current (`running`) state, asynchronously; wait for it and reset the
     // counter so the assertion below isolates the effect of the
     // publish_event_no_notify() call that follows.
-    HPX_TEST(wait_until([&] { return observer_calls.load() == 1; }));
-    observer_calls = 0;
+    HPX_TEST(wait_until(
+        [&] { return observer_calls.load(std::memory_order_relaxed) == 1; }));
+    observer_calls.store(0, std::memory_order_relaxed);
 
     auto f = hpx::supervision::await_terminal(target);
     HPX_TEST(!f.is_ready());
@@ -959,7 +963,7 @@ void test_await_terminal_resolves_via_publish_event_no_notify()
     HPX_TEST_EQ(state.actor, target);
     HPX_TEST(state.last_event == hpx::supervision::event::completed);
 
-    HPX_TEST_EQ(observer_calls.load(), 0);
+    HPX_TEST_EQ(observer_calls.load(std::memory_order_relaxed), 0);
 
     hpx::supervision::unregister_observer(observer_handle);
 }

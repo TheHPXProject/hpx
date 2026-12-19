@@ -142,10 +142,11 @@ namespace hpx::supervision {
     namespace detail {
 
         /// \cond NOINTERNAL
-        // Returns whether finalize() has started on this locality and has not
-        // finished yet, i.e. whether this locality is leaving. The registry
-        // refuses joins then.
-        HPX_SUPERVISION_DISPATCH_EXPORT bool is_finalizing() noexcept;
+        // Returns whether finalize() has started on this locality, and init()
+        // wasn't called again since, i.e. whether this locality is leaving or
+        // has left. The registries of this locality refuse joins then, also
+        // one whose handle was kept beyond finalize().
+        HPX_SUPERVISION_DISPATCH_EXPORT bool refuses_joins() noexcept;
         /// \endcond
     }    // namespace detail
 

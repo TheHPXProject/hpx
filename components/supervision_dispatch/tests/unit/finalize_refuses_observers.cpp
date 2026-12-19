@@ -10,7 +10,8 @@
 // hpx::error::service_unavailable, so that it starts no new deliveries that
 // might have to wait for a locality dying meanwhile. Another locality trying
 // to join it gets the same error from join(), and fan_out_join() just drops
-// it. A later init() accepts observers again.
+// it. Both stay refused once finalize() returned, until init() accepts them
+// again.
 //
 // Locality 0 drives the test, locality 1 only runs the actions below.
 
@@ -115,7 +116,8 @@ HPX_PLAIN_ACTION(join_from_here, join_from_here_action)
 std::size_t fan_out_join_from_here(hpx::id_type const& peer)
 {
     std::vector<hpx::supervision::discovered_peer> const peers = {
-        hpx::supervision::discovered_peer{.locality = peer}};
+        hpx::supervision::discovered_peer{
+            .locality = peer, .registry_client = {}}};
     return hpx::supervision::fan_out_join(
         peer_registry(), peers, std::chrono::seconds(10))
         .size();
@@ -166,9 +168,15 @@ void test_finalize_refuses_observers(hpx::id_type const& peer)
     hpx::supervision::testing::set_finalize_hook_for_testing({});
     HPX_TEST(hook_ran);
 
-    // after finalize() returned, until the next init()
+    // after finalize() returned, until the next init(), also for the registry
+    // handle kept beyond finalize()
     HPX_TEST_EQ(
         register_observer_with_action()(peer, here), service_unavailable);
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        local_registry.join(hpx::launch::sync, peer, ec);
+        HPX_TEST_EQ(ec.value(), service_unavailable);
+    }
 
     // init() accepts observers again
     local_registry =

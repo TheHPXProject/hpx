@@ -533,7 +533,11 @@ namespace hpx::supervision {
     ///                 Registration does not wait for that: the callback may
     ///                 be invoked after the returned future became ready.
     ///                 It is invoked with the current state before it is
-    ///                 invoked for any event published later.
+    ///                 invoked for any event published later: when invoked
+    ///                 with the current state, it must not publish an event
+    ///                 for \a target with \a publish_event(), which would
+    ///                 wait for this invocation to return (use
+    ///                 \a publish_event_no_notify()).
     /// \note           A locality that is leaving (see
     ///                 \a hpx::supervision::finalize()) refuses new observers
     ///                 with \c hpx::error::service_unavailable.

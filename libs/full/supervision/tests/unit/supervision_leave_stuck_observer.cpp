@@ -79,7 +79,8 @@ HPX_PLAIN_ACTION(release_stuck_callback, release_stuck_callback_action)
 void leave() {}
 HPX_PLAIN_ACTION(leave, leave_action)
 
-void wait_for_worker_startup(hpx::id_type const& id)
+// Returns whether the worker finished its runtime startup in time.
+bool wait_for_worker_startup(hpx::id_type const& id)
 {
     auto const deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -92,17 +93,29 @@ void wait_for_worker_startup(hpx::id_type const& id)
         }
         if (ready.get())
         {
-            return;
+            return true;
         }
         hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
     } while (std::chrono::steady_clock::now() < deadline);
 
-    HPX_THROW_EXCEPTION(hpx::error::invalid_status, "wait_for_worker_startup",
-        "worker did not finish runtime startup");
+    return false;
+}
+
+// Stops a worker that doesn't do what it should: the test must not wait for
+// it (hpx::finalize() would wait for its locality to stop as well).
+void stop_worker(process::child& worker, hpx::id_type const& locality)
+{
+    worker.terminate(hpx::launch::sync);
+    if (locality)
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        hpx::force_disconnect(locality, ec);
+    }
 }
 
 // Launches a worker process and identifies the locality it registered as by
-// diffing the set of known localities before and after the launch.
+// diffing the set of known localities before and after the launch. Returns an
+// invalid id (and stops the worker) if it didn't start.
 std::pair<process::child, hpx::id_type> launch_worker(
     fs::path const& exe, std::uint64_t const spawn_id)
 {
@@ -127,9 +140,13 @@ std::pair<process::child, hpx::id_type> launch_worker(
         }
     }
     HPX_TEST(new_locality);
-    if (new_locality)
+
+    bool const started = new_locality && wait_for_worker_startup(new_locality);
+    HPX_TEST(started);
+    if (!started)
     {
-        wait_for_worker_startup(new_locality);
+        stop_worker(worker, new_locality);
+        new_locality = hpx::invalid_id;
     }
 
     return std::make_pair(HPX_MOVE(worker), new_locality);
@@ -214,16 +231,20 @@ int hpx_main(hpx::program_options::variables_map& vm)
     if (!tracking_left && tracking_locality)
     {
         // don't wait for a locality that doesn't leave
-        tracking_worker.terminate(hpx::launch::sync);
-        hpx::error_code ec(hpx::throwmode::lightweight);
-        hpx::force_disconnect(tracking_locality, ec);
+        stop_worker(tracking_worker, tracking_locality);
     }
 
     if (observer_locality)
     {
         hpx::post<release_stuck_callback_action>(observer_locality);
         hpx::post<leave_action>(observer_locality);
-        HPX_TEST(exits_in_time(observer_worker));
+
+        bool const observer_left = exits_in_time(observer_worker);
+        HPX_TEST(observer_left);
+        if (!observer_left)
+        {
+            stop_worker(observer_worker, observer_locality);
+        }
     }
 
     return hpx::finalize();
