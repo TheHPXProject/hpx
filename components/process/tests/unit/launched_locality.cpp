@@ -9,6 +9,8 @@
 // which the launcher's child returns. It is the id the new locality has (as an
 // action that runs there tells), also if two localities are launched at the
 // same time. A child process that isn't a locality has none.
+//
+// A launch under a name that is held already fails before it starts a process.
 
 #include <hpx/config.hpp>
 
@@ -127,6 +129,39 @@ namespace {
         HPX_TEST(wait_for_localities(before));
     }
 
+    // A launch under a name that another launch holds fails without starting
+    // a process (whose locality could send its id to the other launch), and
+    // leaves the name to its holder.
+    void test_name_taken()
+    {
+        std::size_t const before = hpx::find_all_localities().size();
+
+        // (anything registered under the name holds it)
+        std::string const name = startup_name(7);
+        HPX_TEST(hpx::agas::register_name(
+            hpx::launch::sync, name, hpx::find_here()));
+
+        bool caught = false;
+        try
+        {
+            process::launch_connecting_locality(exe, {}, {}, 7);
+        }
+        catch (hpx::exception const& e)
+        {
+            caught = e.get_error() == hpx::error::bad_parameter;
+        }
+        HPX_TEST(caught);
+
+        // A worker that was started would have connected by now (the other
+        // launches of this test take well below a second).
+        hpx::this_thread::sleep_for(std::chrono::seconds(3));
+        HPX_TEST_EQ(hpx::find_all_localities().size(), before);
+
+        HPX_TEST_EQ(
+            hpx::agas::resolve_name(hpx::launch::sync, name), hpx::find_here());
+        hpx::agas::unregister_name(hpx::launch::sync, name);
+    }
+
     // a child process that isn't a locality has no locality's id
     void test_not_a_locality()
     {
@@ -164,6 +199,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     test_launch();
     test_parallel_launches();
+    test_name_taken();
     test_not_a_locality();
 
     return hpx::finalize();

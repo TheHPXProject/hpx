@@ -189,6 +189,8 @@ Process launch
   ``HPX_ON_STARTUP_WAIT_ON_LATCH`` (``hpx.on_startup.wait_on_latch``), instead
   of arriving at a latch registered under it. The launching and the launched
   locality therefore have to use the same version of |hpx|. The name is
+  registered before the process is started, so a launch under a name that
+  another launch holds fails without starting a process, and it is
   unregistered once the id has arrived.
 
 Supervision Module

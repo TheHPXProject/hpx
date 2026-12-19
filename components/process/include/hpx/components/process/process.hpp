@@ -48,8 +48,10 @@ namespace hpx::components::process {
     /// the caller until the spawned locality has finished starting up: it then
     /// sends its id to a promise registered with AGAS under a name derived
     /// from the executable name and, optionally, \p spawn_id (see
-    /// \a wait_on_latch). The name is unregistered once the id has arrived.
-    /// The id is available as \a child::locality() of the returned object.
+    /// \a wait_on_latch). The name is registered before the process is
+    /// started and unregistered once the id has arrived (or once the launch
+    /// has failed). The id is available as \a child::locality() of the
+    /// returned object.
     ///
     /// \param to_launch  Path to the executable to launch as the connecting
     ///                    locality.
@@ -76,7 +78,10 @@ namespace hpx::components::process {
     ///          \a child::locality() is the id of the new locality.
     ///
     /// \throws hpx::exception (or a derived type) if the child process could
-    ///         not be started (\c process::throw_on_error() is used).
+    ///         not be started (\c process::throw_on_error() is used), and
+    ///         with \a hpx::error::bad_parameter, without starting it, if
+    ///         another launch waits for a locality under the same name (the
+    ///         same \p spawn_id).
     ///
     /// \note The following environment variables are set (overriding any
     ///       inherited values) before launching:
@@ -124,10 +129,10 @@ namespace hpx::components::process {
             std::vector<std::string> const& outer_args,
             std::vector<std::string> const& outer_env);
 
-        // waits until the locality has connected and keeps its id in the
-        // launcher, throws if the launcher ended before
+        // waits until the locality has connected under the given name and
+        // keeps its id in the launcher, throws if the launcher ended before
         HPX_PROCESS_EXPORT child wait_for_connecting_locality(
-            child launched, std::string const& latch);
+            child launched, startup_name& startup);
     }    // namespace detail
 
     /// \brief Launch an executable as a new HPX locality that connects to the
@@ -223,11 +228,14 @@ namespace hpx::components::process {
             detail::prepare_connecting_locality_on_host(
                 host.host(), to_launch, outer_args, outer_env);
 
+        // the name is held from before the process starts (see startup_name)
+        detail::startup_name startup(launch.latch);
+
         return detail::wait_for_connecting_locality(
             execute(hpx::find_here(), host, run_exe(launch.executable),
                 set_args(launch.args), set_env(launch.env),
                 start_in_dir(launch.directory),
                 HPX_FORWARD(Initializers, initializers)..., throw_on_error()),
-            launch.latch);
+            startup);
     }
 }    // namespace hpx::components::process

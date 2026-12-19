@@ -16,6 +16,7 @@
 
 #include <hpx/components/process/export_definitions.hpp>
 
+#include <memory>
 #include <string>
 
 namespace hpx::components::process {
@@ -26,14 +27,60 @@ namespace hpx::components::process {
         // that is started with the name given here in
         // HPX_ON_STARTUP_WAIT_ON_LATCH (hpx.on_startup.wait_on_latch) looks
         // the name up at the end of its startup and sends its id to the
-        // promise registered under it (see pre_main). The returned future
-        // gets that id; the name is unregistered before then.
+        // promise registered under it (see pre_main).
         //
-        // The returned future may be dropped: the promise stays alive until
-        // the locality has sent its id (so that a locality that connects late
-        // still finds it), and the name is unregistered then.
-        HPX_PROCESS_EXPORT hpx::future<hpx::id_type> expect_locality(
-            std::string const& name);
+        // An object of this type holds the name for one launch: it registers
+        // the promise when it is constructed, which has to happen before the
+        // process is started. Otherwise the new locality of a launch whose
+        // name turns out to be taken could already run and send its id to
+        // the launch that holds the name. Construction throws bad_parameter
+        // if the name is taken.
+        //
+        // The name is unregistered once the id has arrived, before locality()
+        // gets it, so that a name can be used again as soon as its launch is
+        // over. If the object is destroyed before, and no process that may
+        // still connect was started (see keep()), it unregisters the name:
+        // nobody will send an id under it.
+        class HPX_PROCESS_EXPORT startup_name
+        {
+        public:
+            explicit startup_name(std::string name);
+            ~startup_name();
+
+            // (it stands for a registration, which can't be duplicated)
+            startup_name(startup_name const&) = delete;
+            startup_name(startup_name&&) = delete;
+            startup_name& operator=(startup_name const&) = delete;
+            startup_name& operator=(startup_name&&) = delete;
+
+            // Called once a process was started that may connect under the
+            // name, also after the launch has failed: a launcher that ends
+            // before the locality it started has connected (e.g. ssh, which
+            // may leave it running) doesn't mean that it won't connect. The
+            // name is kept until the id arrives then, also if this object is
+            // destroyed before.
+            void keep() noexcept
+            {
+                keep_ = true;
+            }
+
+            // the name the locality sends its id to
+            std::string const& name() const noexcept
+            {
+                return name_;
+            }
+
+            // becomes ready with the id of the new locality
+            hpx::shared_future<hpx::id_type> const& locality() const noexcept
+            {
+                return locality_;
+            }
+
+        private:
+            std::string name_;
+            hpx::shared_future<hpx::id_type> locality_;
+            bool keep_ = false;
+        };
     }    // namespace detail
 
     /// An initializer of \a hpx::components::process::execute that waits,
@@ -70,6 +117,28 @@ namespace hpx::components::process {
         {
         }
 
+        /// Called by the executor before the child process is started:
+        /// registers the name the new locality sends its id to.
+        ///
+        /// \throws hpx::exception with \a hpx::error::bad_parameter if
+        ///         another launch waits for a locality under that name: the
+        ///         process isn't started then.
+#if defined(HPX_WINDOWS)
+        template <typename WindowsExecutor>
+        void on_CreateProcess_setup(WindowsExecutor&) const
+#else
+        template <typename PosixExecutor>
+        void on_fork_setup(PosixExecutor&) const
+#endif
+        {
+            // Registered before the process starts, so that a locality never
+            // runs whose launch couldn't get the name (it could send its id
+            // to the launch that has it). The name is released again when the
+            // last copy of this initializer goes away, if the process didn't
+            // start or the id didn't arrive.
+            startup_ = std::make_shared<detail::startup_name>(connect_to_);
+        }
+
         /// Called by the executor once the child process runs: waits until
         /// the new locality has connected and sent its id, and keeps the id.
 #if defined(HPX_WINDOWS)
@@ -80,10 +149,14 @@ namespace hpx::components::process {
         void on_fork_success(PosixExecutor&) const
 #endif
         {
+            // The process runs: it may still connect if waiting for it fails,
+            // so the name is kept until its id arrives (see
+            // startup_name::keep).
+            startup_->keep();
+
             // Wait for the newly launched HPX locality to connect back here
-            // and to send its id. The name is registered only now that the
-            // child runs: the new locality waits for it to show up.
-            locality_ = detail::expect_locality(connect_to_).get();
+            // and to send its id.
+            locality_ = startup_->locality().get();
         }
 
         /// The id of the locality that was started, \a hpx::invalid_id
@@ -110,6 +183,11 @@ namespace hpx::components::process {
         // the name the new locality sends its id to, the one given to it in
         // HPX_ON_STARTUP_WAIT_ON_LATCH
         std::string connect_to_;
+
+        // The name, held from before the process starts until the id has
+        // arrived (set by on_fork_setup, on_CreateProcess_setup on Windows).
+        // It is shared by the copies of the initializer, and isn't sent.
+        mutable std::shared_ptr<detail::startup_name> startup_;
 
         // set by on_fork_success (on_CreateProcess_success on Windows), which
         // the executor calls on the initializer as it was given, possibly as
