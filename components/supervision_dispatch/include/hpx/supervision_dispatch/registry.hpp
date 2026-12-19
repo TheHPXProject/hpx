@@ -148,7 +148,9 @@ namespace hpx::supervision {
         /// registry name (see registry_name()), which the lost peer can't do
         /// itself anymore, so that discover_peers() calls made later, by any
         /// locality, don't find the dead registry. A fenced peer that answers
-        /// is alive and keeps its name.
+        /// is alive and keeps its name. One that is alive but can't answer
+        /// (only its connection to this locality broke) loses its name, but
+        /// its heartbeat binds it again within about one heartbeat interval.
         ///
         /// \param peer_locality The peer locality to remove.
         /// \param generation The server::peer_snapshot::generation of the
