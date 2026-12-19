@@ -296,6 +296,19 @@ namespace hpx::threads::coroutines {
         sigaddset(&handled, SIGSYS);
         ::pthread_sigmask(SIG_BLOCK, &handled, nullptr);
 
+        // Blocking SIGPIPE isn't enough on all systems: macOS raises it for
+        // the process, not for the thread that wrote to the broken pipe, so
+        // another thread takes it. Its handler is reset after the first one
+        // (SA_RESETHAND), so the next SIGPIPE got the default action, which
+        // ended the process before the report was done (with SIGPIPE instead
+        // of SIGABRT). Ignore it for the whole process instead, which ends
+        // here anyway; the writes below then fail with EPIPE. sigaction is
+        // async-signal-safe.
+        struct sigaction ignore_sigpipe = {};
+        ignore_sigpipe.sa_handler = SIG_IGN;
+        sigemptyset(&ignore_sigpipe.sa_mask);
+        ::sigaction(SIGPIPE, &ignore_sigpipe, nullptr);
+
         // Another thread reports a signal already: wait for it to end the
         // process. Its watchdog ends it if it blocks; while it waits for a
         // debugger this thread waits too.

@@ -13,7 +13,9 @@
 //
 // Each case runs the runtime in a child process, the parent checks that the
 // child ends within a few seconds with SIGABRT (the handlers end the process
-// with std::abort), and that it reported the signal.
+// with std::abort), and that it reported the signal: a fault with the address
+// it happened at, a signal another thread or process sent with the process
+// that sent it.
 
 #include <hpx/init.hpp>
 #include <hpx/modules/futures.hpp>
@@ -24,6 +26,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -47,7 +50,12 @@ namespace {
         // a SIGSEGV sent to a thread that allocates memory in a loop: it
         // arrives while the thread holds the lock of the allocator most of
         // the time, the way a fault inside malloc (on a corrupted heap) does
-        signal_in_malloc
+        signal_in_malloc,
+        // a SIGSEGV sent to the process with kill: no fault happened, so the
+        // handler has to name the sender instead of a fault address (on
+        // macOS the code of a signal sent with kill, SI_USER, is positive,
+        // like the codes of the faults)
+        sent_with_kill
     };
 
     char const* name(fault_kind kind)
@@ -60,6 +68,8 @@ namespace {
             return "null pointer write in an OS thread";
         case fault_kind::signal_in_malloc:
             return "SIGSEGV while allocating memory";
+        case fault_kind::sent_with_kill:
+            return "SIGSEGV sent with kill";
         }
         return "unknown";
     }
@@ -161,6 +171,14 @@ namespace {
             victim.join();    // never returns
             break;
         }
+
+        case fault_kind::sent_with_kill:
+            // Sent to the process, not to a thread: any thread that doesn't
+            // block SIGSEGV handles it. This one waits for the handler to
+            // end the process.
+            kill(getpid(), SIGSEGV);
+            for (;;)
+                std::this_thread::sleep_for(std::chrono::seconds(1));
         }
 
         // not reached: the process ends in the signal handler
@@ -169,6 +187,65 @@ namespace {
             t.join();
         hpx::wait_all(work);
         return hpx::local::finalize();
+    }
+
+    // The line the handler starts its report with, up to where it names the
+    // origin of the signal
+    constexpr char what_segv[] = "{what}: Segmentation fault (SIGSEGV)";
+
+    // Checks that the report of the child names where the signal came from:
+    // the address of a fault (a write to the null pointer here), or the
+    // process that sent the signal.
+    void check_origin(
+        fault_kind kind, std::string const& output, pid_t const child)
+    {
+        // the handler writes an address as 0x and all of its hex digits
+        std::string const null_address =
+            "0x" + std::string(2 * sizeof(std::uintptr_t), '0');
+        std::string const at_null =
+            std::string(what_segv) + " at address " + null_address + "\n";
+
+        // the child sent the signals to itself
+        std::string const sent_by = std::string(what_segv) +
+            ", sent by process " + std::to_string(child) + "\n";
+
+        [[maybe_unused]] bool const reports_address =
+            output.find(std::string(what_segv) + " at address") !=
+            std::string::npos;
+        bool const reports_sender =
+            output.find(std::string(what_segv) + ", sent by process") !=
+            std::string::npos;
+
+        switch (kind)
+        {
+        case fault_kind::hpx_thread:
+        case fault_kind::os_thread:
+            // a fault the kernel raised, at address 0
+            HPX_TEST_MSG(output.find(at_null) != std::string::npos, name(kind));
+            HPX_TEST_MSG(!reports_sender, name(kind));
+            break;
+
+        case fault_kind::signal_in_malloc:
+        case fault_kind::sent_with_kill:
+#if defined(__linux__)
+            // Sent with pthread_kill or kill: no fault happened, an address
+            // would be meaningless. Linux names the sender of every signal
+            // sent with kill, tkill, tgkill or sigqueue (SI_USER, SI_TKILL,
+            // SI_QUEUE).
+            HPX_TEST_MSG(!reports_address, name(kind));
+            HPX_TEST_MSG(output.find(sent_by) != std::string::npos, name(kind));
+#else
+            // Not every system tells a SIGSEGV that was sent from one that
+            // a fault raised: on macOS, a SIGSEGV sent with pthread_kill
+            // arrives with a fault code (not SI_USER) and a null si_addr, so
+            // the handler can only report it as a fault at address 0. If
+            // the handler names a sender, it has to be the right one.
+            HPX_TEST_MSG(
+                !reports_sender || output.find(sent_by) != std::string::npos,
+                name(kind));
+#endif
+            break;
+        }
     }
 
     // Runs the runtime in a child process that faults, and checks that the
@@ -276,6 +353,8 @@ namespace {
         // a local-only runtime is locality 0
         HPX_TEST_MSG(
             output.find("{locality-id}: 0\n") != std::string::npos, name(kind));
+
+        check_origin(kind, output, child);
     }
 }    // namespace
 
@@ -291,6 +370,8 @@ int main(int argc, char* argv[])
     {
         run_child(fault_kind::signal_in_malloc, argc, argv);
     }
+
+    run_child(fault_kind::sent_with_kill, argc, argv);
 
     return hpx::util::report_errors();
 }
