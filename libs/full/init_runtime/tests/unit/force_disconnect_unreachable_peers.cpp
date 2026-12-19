@@ -255,9 +255,12 @@ namespace {
         }
 
         // Each message sent keeps its connection until the locality
-        // acknowledges it, which it never does.
-        std::size_t const max_connections = std::stoul(hpx::get_config_entry(
-            "hpx.parcel.max_connections_per_locality", "4"));
+        // acknowledges it, which it never does. The test uses TCP: its
+        // limit is the one the TCP parcelport reads, with the same default
+        // (see parcelport_impl::max_connections_per_loc).
+        std::size_t const max_connections = std::stoul(
+            hpx::get_config_entry("hpx.parcel.tcp.max_connections_per_locality",
+                std::to_string(HPX_PARCEL_MAX_CONNECTIONS_PER_LOCALITY)));
         for (std::size_t i = 0; i <= max_connections; ++i)
         {
             hpx::post<worker_is_running_action>(locality);
