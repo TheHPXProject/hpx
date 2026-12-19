@@ -41,8 +41,32 @@ all of it at once. ``hpx::process::wait_until_exited`` waits for a child
 without collecting it, so that its group can still be stopped safely until
 ``hpx::process::wait_for_exit`` collects it.
 
+``hpx::process::on_host`` runs the program on another host instead, which needs
+a POSIX shell. It starts a launcher on this machine: ``hpx::process::ssh`` (the
+default), ``hpx::process::srun``, or any other one given with
+``hpx::process::launcher_command``. The other initializers describe the program
+on that host:
+
+.. code-block:: c++
+
+    using namespace hpx::process;
+
+    child c = execute(on_host("node07", ssh("-p 2222")),
+        run_exe("/opt/app/bin/solver"),
+        set_args(std::vector<std::string>{"solver", "--steps=10"}),
+        set_env(std::vector<std::string>{"APP_LOG=1"}),
+        start_in_dir("/scratch/run"), throw_on_error());
+
+The child is the launcher. The standard streams and the exit code are those of
+the program, but ending the launcher doesn't always end the program. ``ssh``
+never asks for a password, so the host has to accept a key. ``srun`` needs a
+host that belongs to the Slurm allocation of this process.
+
 The process component (``hpx::components::process``) uses this module to start
-child processes on any locality, with the same initializers.
+child processes on any locality, with the same initializers. Its function
+``hpx::components::process::launch_connecting_locality`` launches a program as a
+new locality of the running application, on another host if its first argument
+is ``on_host``.
 
 See the :ref:`API reference <modules_process_local_api>` of this module for more
 details.

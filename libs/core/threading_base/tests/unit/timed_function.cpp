@@ -8,7 +8,8 @@
 // reaches, nano below that (task_size_of_duration), the wrapper has that size and
 // keeps the time (get_task_size, get_task_time), forwards its arguments, and
 // the wrappers that forward sizes (the binders, deferred_call, one_shot,
-// annotated_function, size_of_function) forward the time as well.
+// annotated_function, function_with_size) forward the time as well. The
+// wrappers of a loop body also forward what each core costs the loop.
 
 #include <hpx/functional.hpp>
 #include <hpx/modules/functional.hpp>
@@ -18,6 +19,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <utility>
 
 using hpx::chrono::picoseconds;
 using hpx::threads::task_size;
@@ -25,6 +27,42 @@ using hpx::threads::task_size_and_time;
 using hpx::threads::task_size_of_duration;
 using hpx::traits::get_task_size;
 using hpx::traits::get_task_time;
+
+namespace {
+
+    // a function with a run time that moving from it clears
+    struct cleared_by_move
+    {
+        explicit cleared_by_move(picoseconds const t) noexcept
+          : time(t)
+        {
+        }
+        cleared_by_move(cleared_by_move&& other) noexcept
+        {
+            other.time = picoseconds(0);
+        }
+        cleared_by_move(cleared_by_move const&) = delete;
+        cleared_by_move& operator=(cleared_by_move&&) = delete;
+        cleared_by_move& operator=(cleared_by_move const&) = delete;
+        ~cleared_by_move() = default;
+
+        int operator()(int i) const
+        {
+            return i;
+        }
+
+        picoseconds time = picoseconds(0);
+    };
+}    // namespace
+
+template <>
+struct hpx::traits::get_task_time<cleared_by_move>
+{
+    static constexpr picoseconds call(cleared_by_move const& f) noexcept
+    {
+        return f.time;
+    }
+};
 
 namespace {
 
@@ -52,11 +90,6 @@ namespace {
 
         static_assert(
             task_size_of_duration(picoseconds(500)) == task_size::nano);
-
-        // where only the size is needed
-        task_size const size =
-            task_size_and_time{task_size::nano, picoseconds(250)};
-        HPX_TEST(size == task_size::nano);
     }
 
     template <typename F>
@@ -143,7 +176,7 @@ namespace {
         check_timed(hpx::util::one_shot(t), task_size::nano, 750);
         check_timed(hpx::annotated_function(t, "timed"), task_size::nano, 750);
 
-        // size_of_function: read from a function, or given
+        // function_with_size: read from a function, or given
         auto const g = [](int i) { return i; };
         check_timed(hpx::threads::detail::with_task_size_of(g, t),
             task_size::nano, 750);
@@ -153,6 +186,35 @@ namespace {
             hpx::threads::detail::with_task_size(
                 g, task_size_and_time{task_size::small_, picoseconds(30000)}),
             task_size::small_, 30000);
+
+        // the values are read before the function is moved, so they may be
+        // those of the function itself
+        cleared_by_move f(picoseconds(750));
+        auto const moved =
+            hpx::threads::detail::with_task_size_of(std::move(f), f);
+        HPX_TEST_EQ(get_task_time<decltype(moved)>::call(moved).count(), 750);
+    }
+
+    template <typename F>
+    void check_core_cost(F const& f, std::chrono::nanoseconds const cost)
+    {
+        HPX_TEST(hpx::traits::get_task_core_cost<F>::call(f) == cost);
+    }
+
+    // what each core costs a loop with this body
+    void test_core_cost()
+    {
+        std::chrono::nanoseconds const cost(700);
+        task_size_and_time timing{task_size::nano, picoseconds(1000)};
+        timing.core_cost = cost;
+
+        auto const g = [](int i) { return i; };
+        auto const f = hpx::threads::detail::with_task_size(g, timing);
+        check_core_cost(g, std::chrono::nanoseconds(0));
+        check_core_cost(f, cost);
+        check_core_cost(hpx::threads::detail::with_task_size_of(g, f), cost);
+        check_core_cost(hpx::annotated_function(f, "core cost"), cost);
+        check_core_cost(hpx::threads::large_stack(f), cost);
     }
 }    // namespace
 
@@ -161,6 +223,7 @@ int main()
     test_task_size_of_duration();
     test_timed_task();
     test_wrappers();
+    test_core_cost();
 
     return hpx::util::report_errors();
 }

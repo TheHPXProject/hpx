@@ -13,6 +13,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/parcelset.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/parcelport_mailbox/sender_connection.hpp>
@@ -48,8 +49,14 @@ namespace hpx::parcelset::policies::mailbox {
         using connection_ptr = std::shared_ptr<connection_type>;
         using connection_list = std::deque<connection_ptr>;
 
-        explicit sender(mailbox_type* mailboxes) noexcept
+        // pp: the parcelport whose performance counters show what was sent, if
+        // there is one
+        explicit sender(mailbox_type* mailboxes,
+            [[maybe_unused]] parcelset::parcelport* pp = nullptr) noexcept
           : mailboxes_(mailboxes)
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+          , pp_(pp)
+#endif
         {
         }
 
@@ -79,19 +86,30 @@ namespace hpx::parcelset::policies::mailbox {
         // steppable; otherwise it waits in its destination's queue until the
         // connection holding the reservation hands it over (per-destination
         // order is kept, and background_work never scans).
-        void add(connection_ptr const& ptr)
+        //
+        // With send_now the calling thread sends what the transport admits
+        // before it queues the connection, if the destination is free. The
+        // background work does the rest. It also calls the handlers: they may
+        // send more parcels, and the caller may hold locks.
+        void add(connection_ptr const& ptr, bool const send_now = false)
         {
             pending_.fetch_add(1, std::memory_order_acq_rel);
             std::unique_lock l(connections_mtx_);
-            if (busy_dsts_.insert(ptr->dst()).second)
-            {
-                ptr->reserved_dst_ = true;
-                connections_.push_back(ptr);
-            }
-            else
+            if (!busy_dsts_.insert(ptr->dst()).second)
             {
                 waiting_[ptr->dst()].push_back(ptr);
+                return;
             }
+
+            ptr->reserved_dst_ = true;
+            if (send_now)
+            {
+                // nobody else knows this connection yet
+                l.unlock();
+                ptr->send_chunks();
+                l.lock();
+            }
+            connections_.push_back(ptr);
         }
 
         // True while a transfer to the destination is in flight or waiting.
@@ -187,26 +205,40 @@ namespace hpx::parcelset::policies::mailbox {
                     my_pe, c->dst(), static_cast<int>(c->reserved_dst_));
         }
 
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+        // Count a message that was sent.
+        void add_sent_data(parcelset::data_point const& data)
+        {
+            if (pp_ != nullptr)
+            {
+                pp_->add_sent_data(data);
+            }
+        }
+#endif
+
         using parcel_buffer_type = parcel_buffer<>;
         using callback_fn_type =
             hpx::move_only_function<void(error_code const&)>;
 
-        // Enqueue a parcel for sending; the actual transfer is driven by any
-        // progress thread.  Returns immediately (non-blocking), which is
+        // Send a parcel, see add() for send_now.  Never blocks, which is
         // required since this may be called from any HPX thread.
         bool send_immediate(parcelset::locality const& dest,
-            parcel_buffer_type buffer, callback_fn_type&& callbackFn)
+            parcel_buffer_type buffer, callback_fn_type&& callbackFn,
+            bool const send_now = false)
         {
             int dest_rank = dest.get<locality_type>().rank();
             auto connection = create_connection(dest_rank);
             connection->buffer_ = HPX_MOVE(buffer);
             connection->async_write(HPX_MOVE(callbackFn), nullptr);
-            add(connection);
+            add(connection, send_now);
             return true;
         }
 
     private:
         mailbox_type* mailboxes_;
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+        parcelset::parcelport* pp_;
+#endif
         std::mutex connections_mtx_;
 
         // Connections waiting for their transfer to be driven.

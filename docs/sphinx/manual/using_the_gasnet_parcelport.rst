@@ -182,6 +182,9 @@ messages. The parcelport starts no threads of its own for this unless
 Each pair of localities has a ring of pages for each direction, and only one
 message is in flight to a destination at a time. A parcel to a destination
 that nothing is being sent to goes out immediately as a message of its own.
+With ``hpx.parcel.gasnet.worker_progress=1`` (the default) the thread that sends
+the parcel hands as much of it to the network as there are free pages, and the
+background work does the rest.
 While a message to a destination is in flight, further parcels to it are
 queued, and once the destination is free, all queued parcels are encoded into
 one message and sent together. Isolated parcels so get the lowest latency, and

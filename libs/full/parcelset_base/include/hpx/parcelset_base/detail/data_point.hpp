@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #include <cstddef>
 #include <cstdint>
 
@@ -13,7 +15,7 @@ namespace hpx::parcelset {
 
     /// A \a data_point collects all timing and statistical information
     /// for a single parcel (either sent or received).
-    struct data_point
+    HPX_CXX_EXPORT struct data_point
     {
         /// number of bytes on the wire for this parcel (possibly compressed)
         std::size_t bytes_ = 0;
