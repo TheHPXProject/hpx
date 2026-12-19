@@ -218,6 +218,15 @@ namespace {
         // completed.
         hpx::supervision::finalize();
 
+        // The worker stops watching locality 0 once it got that: wait for
+        // this, so that the check below doesn't pass just because failure
+        // detection on the worker hasn't come to locality 0 yet.
+        HPX_TEST(wait_until([&] {
+            return !hpx::async<worker_probes_root_action>(target).get();
+        }));
+
+        // A probe of locality 0 may have been under way already: give it the
+        // time it would need to find a failure.
         hpx::this_thread::sleep_for(detection_window);
         HPX_TEST(hpx::async<worker_is_running_action>(target).get());
 
@@ -278,7 +287,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     hpx::id_type const& target = remote_localities.front();
 
-    // The worker joined locality 0 during its init(), and probes it.
+    // The worker joined locality 0 during its init(), probes it, and has set
+    // up its scenario.
     HPX_TEST(wait_until(
         [&] { return hpx::async<worker_watches_root_action>(target).get(); }));
 
@@ -335,6 +345,39 @@ namespace {
     }
 
 #if defined(__linux__)
+    // Waits until the child process pid has ended, but not beyond deadline.
+    // Returns whether it has ended, and its status in status.
+    bool wait_for_child(pid_t const pid, int& status,
+        std::chrono::steady_clock::time_point const deadline)
+    {
+        for (;;)
+        {
+            pid_t const ended = ::waitpid(pid, &status, WNOHANG);
+            if (ended == pid)
+            {
+                return true;
+            }
+            if ((ended < 0 && errno != EINTR) ||
+                std::chrono::steady_clock::now() >= deadline)
+            {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+
+    // Ends the child process pid, which didn't end in time, and collects it.
+    void kill_child(pid_t const pid)
+    {
+        ::kill(pid, SIGKILL);
+
+        int status = 0;
+        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR)
+        {
+            // interrupted by a signal, wait again
+        }
+    }
+
     // The scenario crash: runs locality 0 in a child process, and collects
     // the exit code of the worker once locality 0 has ended.
     int run_crash_scenario(
@@ -384,12 +427,22 @@ namespace {
         }
         ::close(fds[0]);
 
-        // locality 0 ends right after it wrote the process id
+        // Locality 0 ends right after it wrote the process id. If it didn't
+        // write it in time, it still runs, waiting for the worker, and won't
+        // end by itself: end it right away.
         int status = 0;
-        while (::waitpid(root, &status, 0) < 0 && errno == EINTR)
+        bool const root_ended = wait_for_child(root, status,
+            std::chrono::steady_clock::now() +
+                (worker > 0 ? test_deadline : std::chrono::seconds(0)));
+        HPX_TEST(root_ended);
+        if (!root_ended)
         {
+            kill_child(root);
         }
-        HPX_TEST(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        else
+        {
+            HPX_TEST(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        }
 
         HPX_TEST(worker > 0);
         if (worker <= 0)
@@ -398,19 +451,12 @@ namespace {
         }
 
         // the worker has to notice and end by itself
-        auto const deadline = std::chrono::steady_clock::now() + test_deadline;
-        pid_t ended = 0;
-        while ((ended = ::waitpid(worker, &status, WNOHANG)) == 0 &&
-            std::chrono::steady_clock::now() < deadline)
+        bool const worker_ended = wait_for_child(
+            worker, status, std::chrono::steady_clock::now() + test_deadline);
+        HPX_TEST(worker_ended);
+        if (!worker_ended)
         {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        }
-
-        HPX_TEST_EQ(ended, static_cast<pid_t>(worker));
-        if (ended != worker)
-        {
-            ::kill(worker, SIGKILL);
-            ::waitpid(worker, &status, 0);
+            kill_child(worker);
             return hpx::util::report_errors();
         }
 
