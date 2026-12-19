@@ -1780,13 +1780,22 @@ namespace hpx::supervision {
         // Leave the peers this cycle joined: the discovery pass and the
         // automatic joins. Each leave releases only the reference its join
         // holds, so a peer someone else joined as well stays joined (see
-        // registry::leave()). Not waited for: leaving a peer unregisters this
-        // registry's observers on the peer's locality, which may be gone.
+        // registry::leave()).
+        //
+        // The leaves are waited for: a leave removes the peer's local
+        // supervision state, which all registries on this locality share. One
+        // that came after finalize() returned could remove the state of a
+        // join of the same peer by the next init() cycle. The wait doesn't
+        // depend on the peers: a leave does its part on this locality first,
+        // and doesn't wait for the peer's replies (see
+        // server::registry::cleanup_peer()).
+        std::vector<hpx::future<void>> leaves;
+        leaves.reserve(joins.size());
         for (hpx::supervision::joined_peer const& joined : joins)
         {
-            [[maybe_unused]] auto f =
-                local_registry.leave(joined.target, joined);
+            leaves.push_back(local_registry.leave(joined.target, joined));
         }
+        hpx::wait_all(leaves);
 
         // First make sure the current state has advanced to running as otherwise
         // the publish_event call below will fail.
