@@ -7,6 +7,7 @@
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
@@ -320,6 +321,19 @@ namespace {
         }
     }
 
+    void test_single_worker_executor()
+    {
+        namespace ex = hpx::execution::experimental;
+        ex::service_executor executor(ex::service_executor_type::main_thread);
+        auto policy = hpx::execution::seq(hpx::execution::task).on(executor);
+
+        std::vector<int> values{1, 2, 3, 4};
+        auto f = hpx::ranges::rotate(
+            policy, begin(values), iterator(values.begin() + 2, 2), sentinel{});
+        check_result(f.get(), values, 2);
+        HPX_TEST(std::ranges::equal(values, std::array<int, 4>{{3, 4, 1, 2}}));
+    }
+
     int hpx_main()
     {
         test_remove();
@@ -331,6 +345,7 @@ namespace {
         test_single_bounds_lookup();
         test_no_mutation_before_end_discovery();
         test_scheduler_policy();
+        test_single_worker_executor();
         return hpx::local::finalize();
     }
 }    // namespace
