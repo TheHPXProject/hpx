@@ -235,8 +235,17 @@ epoch learns of that event:
         new_locality, callback, joined.join_epoch);
 
 Each ``join()`` holds a reference to the locality's entry in the registry, and
-each ``leave()`` releases one. The locality is left once the last reference is
-released, so a ``leave()`` by one party never removes a join of another.
+each :hpx:func:`registry::leave() <hpx::supervision::registry::leave>`, given
+what its ``join()`` returned, releases one. The locality is left once the last
+reference is released, so a ``leave()`` by one party never removes a join of
+another. A ``leave()`` finds the entry by the generation the ``join()``
+returned, so it releases the reference also after the locality started a new
+lifecycle, at a newer epoch:
+
+.. code-block:: c++
+
+    // once the application is done with the locality
+    registry.leave(new_locality, joined).get();
 
 ``auto_join`` is off by default: it makes a locality supervise, and so
 possibly fence, localities it did not supervise before, which existing

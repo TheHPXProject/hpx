@@ -160,6 +160,24 @@ namespace hpx::supervision {
         void leave(hpx::id_type const& peer_locality,
             hpx::future<joined_peer>&& f) const;
 
+        /// Releases the reference to the peer's entry that a join() took (see
+        /// join()). The peer is left once the last reference is released: its
+        /// local supervision state is forgotten, and this registry no longer
+        /// observes it. A peer that was evicted meanwhile (failure detection
+        /// fenced it), or that was left and joined again since (it has a new
+        /// entry, see joined_peer::generation), isn't affected: there is
+        /// nothing of this join left to release. A peer that only started a
+        /// new lifecycle since keeps its entry, at a newer join epoch, and
+        /// the reference is released all the same.
+        ///
+        /// \param peer_locality The peer locality to leave.
+        /// \param joined What the join() returned.
+        ///
+        /// \return A future that becomes ready once the reference has been
+        ///         released (and the peer left, if it was the last one).
+        hpx::future<void> leave(
+            hpx::id_type const& peer_locality, joined_peer const& joined) const;
+
         /// Removes a joined peer whose local supervision state has latched a
         /// terminal event without the peer reporting one, i.e. one that
         /// failure detection fenced, keeping that state so the peer stays

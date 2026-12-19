@@ -84,8 +84,16 @@ namespace hpx::supervision {
 
                 joined_peer const joined = fut.get();
                 using action_type = server::registry::leave_action;
-                hpx::post(action_type(), id, peer_locality, joined.join_epoch);
+                hpx::post(action_type(), id, peer_locality, joined.generation);
             });
+    }
+
+    hpx::future<void> registry::leave(
+        hpx::id_type const& peer_locality, joined_peer const& joined) const
+    {
+        using action_type = server::registry::leave_action;
+        return hpx::async(
+            action_type(), get_id(), peer_locality, joined.generation);
     }
 
     void registry::evict_fenced(
