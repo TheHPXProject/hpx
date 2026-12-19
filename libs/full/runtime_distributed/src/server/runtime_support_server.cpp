@@ -269,29 +269,6 @@ namespace {
         return std::chrono::milliseconds(timeout);
     }
 
-    // Whether the error a send completed with is locality_was_disconnected,
-    // as an HPX error code of any throw mode. The parcel layer reports a
-    // destination that went away like this, see
-    // runtime_support::send_dijkstra_termination_token().
-    //
-    // The parcel layer has the same check internally. If more code has to
-    // tell this error from the others, the check should become part of the
-    // public parcelset (or errors) API instead of being repeated.
-    bool is_disconnected_error(std::error_code const& ec) noexcept
-    {
-        if (ec.value() !=
-            static_cast<int>(hpx::error::locality_was_disconnected))
-        {
-            return false;
-        }
-
-        std::error_category const& category = ec.category();
-        return category == hpx::get_hpx_category() ||
-            category == hpx::get_lightweight_hpx_category() ||
-            category == hpx::get_hpx_rethrow_category() ||
-            category == hpx::get_lightweight_hpx_rethrow_category();
-    }
-
     // Whether the given locality is known to be gone: it was disconnected
     // (hpx::force_disconnect, or a disconnect the parcel layer recorded), or
     // it is no longer registered with AGAS. The parcel layer reports the
@@ -546,8 +523,11 @@ namespace hpx::components::server {
                     // unsuccessful. A locality that is gone but still
                     // registered with AGAS makes probes unsuccessful until
                     // AGAS has removed it, as a timed-out send does.
-                    bool const destination_gone = is_disconnected_error(ec) &&
-                        destination_confirmed_gone(target_locality_id);
+                    bool const destination_gone =
+                        detail::dijkstra_destination_gone(ec, [&] {
+                            return destination_confirmed_gone(
+                                target_locality_id);
+                        });
                     LRT_(warning).format(
                         "runtime_support::send_dijkstra_termination_token: "
                         "sending the token of probe {} to locality {} "

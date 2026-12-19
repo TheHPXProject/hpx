@@ -13,6 +13,7 @@
 // requiring AGAS, parcels, or a running distributed runtime.
 
 #include <hpx/config.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/testing.hpp>
 
@@ -21,10 +22,13 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 using hpx::components::server::detail::dijkstra_color_after_failed_send;
 using hpx::components::server::detail::dijkstra_count_undeliverable_probe;
+using hpx::components::server::detail::dijkstra_destination_gone;
 using hpx::components::server::detail::dijkstra_forward_token;
 using hpx::components::server::detail::dijkstra_make_ring;
 using hpx::components::server::detail::dijkstra_max_send_timeout_ms;
@@ -499,6 +503,97 @@ void test_skipped_live_locality_is_not_undeliverable()
     HPX_TEST_EQ(undeliverable, static_cast<std::size_t>(0));
 }
 
+// 15. A send to a locality that is still registered fails with an error
+//     other than a disconnect (a reset connection, a failed connect): the
+//     locality isn't taken for gone, the probe ends black, and the next probe
+//     asks the locality again. A disconnect counts as gone only if the
+//     locality is known to be gone, which is asked only then.
+void test_send_error_to_live_locality()
+{
+    // the error codes the parcel layer may report, in every throw mode
+    auto const errors_of = [](hpx::error const e) {
+        int const value = static_cast<int>(e);
+        return std::vector<std::error_code>{
+            std::error_code(value, hpx::get_hpx_category()),
+            std::error_code(value, hpx::get_lightweight_hpx_category()),
+            std::error_code(value, hpx::get_hpx_rethrow_category()),
+            std::error_code(
+                value, hpx::get_lightweight_hpx_rethrow_category())};
+    };
+
+    for (std::error_code const& ec : errors_of(hpx::error::network_error))
+    {
+        int asked = 0;
+        HPX_TEST(!dijkstra_destination_gone(ec, [&] {
+            ++asked;
+            return true;
+        }));
+        HPX_TEST_EQ(asked, 0);
+    }
+
+    // a system error with the same value isn't an HPX disconnect
+    std::error_code const system_error(
+        static_cast<int>(hpx::error::locality_was_disconnected),
+        std::system_category());
+    HPX_TEST(!dijkstra_destination_gone(system_error, [] { return true; }));
+
+    for (std::error_code const& ec :
+        errors_of(hpx::error::locality_was_disconnected))
+    {
+        // a live locality whose connection was reset
+        HPX_TEST(!dijkstra_destination_gone(ec, [] { return false; }));
+        // a locality that is gone
+        HPX_TEST(dijkstra_destination_gone(ec, [] { return true; }));
+    }
+
+    // Replay two probes: in the first, the send to locality 3 fails with a
+    // network error, in the second it succeeds. The first probe ends black,
+    // the second, whose ring holds locality 3 again, reaches it and ends
+    // white.
+    constexpr std::uint32_t initiating_locality_id = 0;
+    std::error_code const reset(
+        static_cast<int>(hpx::error::network_error), hpx::get_hpx_category());
+
+    auto const run_probe = [&](bool const send_fails) {
+        bool token_black = false;
+        bool reached_3 = false;
+        std::uint32_t at = initiating_locality_id;
+        do
+        {
+            bool black = false;
+            auto const target = dijkstra_forward_token(full_ring, at,
+                initiating_locality_id, [&](std::uint32_t const to) {
+                    if (to == 3 && send_fails)
+                    {
+                        black = dijkstra_color_after_failed_send(black,
+                            dijkstra_destination_gone(
+                                reset, [] { return false; }));
+                        return false;
+                    }
+                    reached_3 = reached_3 || to == 3;
+                    token_black = token_black || black;
+                    black = false;
+                    return true;
+                });
+            HPX_TEST(target.has_value());
+            if (!target)
+            {
+                break;
+            }
+            at = *target;
+        } while (at != initiating_locality_id);
+        return std::make_pair(token_black, reached_3);
+    };
+
+    auto const [first_black, first_reached] = run_probe(true);
+    HPX_TEST(first_black);
+    HPX_TEST(!first_reached);
+
+    auto const [second_black, second_reached] = run_probe(false);
+    HPX_TEST(!second_black);
+    HPX_TEST(second_reached);
+}
+
 int main()
 {
     test_immediate_neighbor_alive();
@@ -515,6 +610,7 @@ int main()
     test_timed_out_send_makes_the_probe_unsuccessful();
     test_return_timeout();
     test_skipped_live_locality_is_not_undeliverable();
+    test_send_error_to_live_locality();
 
     return hpx::util::report_errors();
 }
