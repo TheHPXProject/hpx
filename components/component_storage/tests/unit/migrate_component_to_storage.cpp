@@ -303,6 +303,49 @@ void test_storage(hpx::id_type const& here, hpx::id_type const& there)
     //     HPX_TEST(test_migrate_component_from_storage(here, storage));
 }
 
+void test_stale_storage_removal(hpx::id_type const& where)
+{
+    using storage_server = hpx::components::server::component_storage;
+
+    hpx::components::component_storage storage(where);
+    test_client original(hpx::find_here());
+    hpx::id_type const id = original.get_id();
+
+    test_client first_store(
+        hpx::components::migrate_to_storage(original, storage));
+    HPX_TEST_EQ(first_store.get_id(), hpx::invalid_id);
+    auto const first = hpx::async<storage_server::get_data_action>(
+        storage.get_id(), id.get_gid())
+                           .get();
+    HPX_TEST(first.token != 0);
+
+    test_client restored(
+        hpx::components::migrate_from_storage<test_server>(id));
+    HPX_TEST_EQ(restored.get_id(), id);
+    test_client second_store(
+        hpx::components::migrate_to_storage(restored, storage));
+    HPX_TEST_EQ(second_store.get_id(), hpx::invalid_id);
+
+    auto const second = hpx::async<storage_server::get_data_action>(
+        storage.get_id(), id.get_gid())
+                            .get();
+    HPX_TEST(second.token != first.token);
+
+    // Deliver the first re-creation's delayed removal after a new migration.
+    bool const removed =
+        hpx::async<storage_server::remove_data_if_token_action>(
+            storage.get_id(), id.get_gid(), first.token)
+            .get();
+    HPX_TEST(!removed);
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(1));
+
+    test_client restored_again(
+        hpx::components::migrate_from_storage<test_server>(id));
+    HPX_TEST_EQ(restored_again.get_id(), id);
+    HPX_TEST_EQ(restored_again.call(), hpx::find_here());
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(0));
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // An object that counts how many of its instances are alive on this locality
 struct counted_server : hpx::components::component_base<counted_server>
@@ -798,10 +841,12 @@ namespace {
 int main()
 {
     test_storage(hpx::find_here(), hpx::find_here());
+    test_stale_storage_removal(hpx::find_here());
     test_state_of_component(hpx::find_here(), hpx::find_here());
 
     for (hpx::id_type const& id : hpx::find_remote_localities())
     {
+        test_stale_storage_removal(id);
         test_storage(hpx::find_here(), id);
         test_storage(id, hpx::find_here());
         test_storage(id, id);

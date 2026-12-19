@@ -19,6 +19,7 @@
 #include <hpx/components/component_storage/export_definitions.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <vector>
 
@@ -41,6 +42,20 @@ namespace hpx::components::server {
         {
             // clang-format off
             ar & gids;
+            // clang-format on
+        }
+    };
+
+    struct stored_component_data
+    {
+        std::vector<char> data;
+        std::uint64_t token = 0;
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned)
+        {
+            // clang-format off
+            ar & data & token;
             // clang-format on
         }
     };
@@ -103,6 +118,10 @@ namespace hpx::components::server {
         // of the data, which it has renewed before (see renew_credits).
         std::vector<char> migrate_from_here(naming::gid_type const&);
 
+        // Remove only the entry read by a particular re-creation. A later
+        // migration may have replaced the entry for the same id meanwhile.
+        bool remove_data_if_token(naming::gid_type const&, std::uint64_t token);
+
         // Delete a stored component without re-creating it. The references
         // owned by its data are given back. AGAS invokes this once there are
         // no references to the component anymore (see component_host).
@@ -110,7 +129,7 @@ namespace hpx::components::server {
             naming::gid_type const& gid, naming::address const& addr) override;
 
         // Return a copy of the data stored for the given id.
-        std::vector<char> get_data(naming::gid_type const&) const;
+        stored_component_data get_data(naming::gid_type const&) const;
 
         // Take the credits of the data stored for the given id once more from
         // AGAS, and return them. A re-creation calls this right before it
@@ -130,6 +149,7 @@ namespace hpx::components::server {
         HPX_DEFINE_COMPONENT_ACTION(component_storage, store)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_to_here)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_from_here)
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, remove_data_if_token)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, get_data)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, renew_credits)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, size)
@@ -142,12 +162,14 @@ namespace hpx::components::server {
 
             // keeps this storage alive while the component is stored here
             hpx::id_type host;
+            std::uint64_t token = 0;
         };
 
         entry extract(naming::gid_type const& id, char const* function);
 
         mutable mutex_type mtx_;
         std::map<naming::gid_type, entry> data_;
+        std::uint64_t next_entry_token_ = 1;
     };
 }    // namespace hpx::components::server
 
@@ -162,6 +184,9 @@ HPX_REGISTER_ACTION_DECLARATION(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::migrate_from_here_action,
     component_storage_migrate_component_from_here_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::remove_data_if_token_action,
+    component_storage_remove_data_if_token_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::get_data_action,
     component_storage_get_data_action)

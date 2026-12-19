@@ -64,10 +64,21 @@ namespace hpx::components::server {
         // entry that is already there as it was.
         entry added{data, credits, this->get_id()};
         entry replaced;
+        bool token_exhausted = false;
         {
             std::lock_guard<mutex_type> l(mtx_);
-            entry& e = data_[gid];
-            replaced = std::exchange(e, HPX_MOVE(added));
+            token_exhausted = next_entry_token_ == 0;
+            if (!token_exhausted)
+            {
+                added.token = next_entry_token_++;
+                entry& e = data_[gid];
+                replaced = std::exchange(e, HPX_MOVE(added));
+            }
+        }
+        if (token_exhausted)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "component_storage::store", "stored-entry tokens exhausted");
         }
 
         // An entry for the same id is left over from a re-creation that
@@ -157,6 +168,26 @@ namespace hpx::components::server {
         return HPX_MOVE(e.data);
     }
 
+    bool component_storage::remove_data_if_token(
+        naming::gid_type const& id, std::uint64_t token)
+    {
+        entry removed;
+        {
+            std::lock_guard<mutex_type> l(mtx_);
+            auto const it = data_.find(naming::detail::get_stripped_gid(id));
+            if (it == data_.end() || it->second.token != token)
+            {
+                return false;
+            }
+
+            removed = HPX_MOVE(it->second);
+            data_.erase(it);
+        }
+
+        return_credits(removed.credits);
+        return true;
+    }
+
     void component_storage::destroy_component(
         naming::gid_type const& gid, naming::address const&)
     {
@@ -212,7 +243,7 @@ namespace hpx::components::server {
         return credits;
     }
 
-    std::vector<char> component_storage::get_data(
+    stored_component_data component_storage::get_data(
         naming::gid_type const& id) const
     {
         std::unique_lock<mutex_type> l(mtx_);
@@ -225,7 +256,7 @@ namespace hpx::components::server {
                 "component_storage::get_data",
                 "no component with the id {} is stored here", id);
         }
-        return it->second.data;
+        return {it->second.data, it->second.token};
     }
 
     std::size_t component_storage::size() const

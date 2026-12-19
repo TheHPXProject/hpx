@@ -238,12 +238,12 @@ namespace hpx::components::server {
             hpx::id_type(
                 addr.locality_, hpx::id_type::management_type::unmanaged);
 
-        std::vector<char> const data =
+        stored_component_data const stored =
             hpx::async<component_storage::get_data_action>(storage, gid).get();
 
         naming::address const new_addr =
             hpx::async<resurrect_component_here_action<Component>>(
-                target, data, to_resurrect, storage)
+                target, stored.data, to_resurrect, storage)
                 .get();
 
         // Tests may lose the target locality at this point (see
@@ -268,8 +268,8 @@ namespace hpx::components::server {
         // the storage then (see step 1e above).
         try
         {
-            hpx::async<component_storage::migrate_from_here_action>(
-                storage, gid)
+            hpx::async<component_storage::remove_data_if_token_action>(
+                storage, gid, stored.token)
                 .get();
         }
         // NOLINTNEXTLINE(bugprone-empty-catch)
