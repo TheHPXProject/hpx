@@ -68,6 +68,12 @@ namespace hpx::parcelset::detail {
 
     private:
         friend HPX_EXPORT void abandon_outstanding_calls(std::uint32_t);
+        friend HPX_EXPORT void abandon_all_outstanding_calls();
+
+        // Completes the tracked calls pred selects, see
+        // abandon_outstanding_calls()
+        template <typename Pred, typename MakeException>
+        static void abandon(Pred&& pred, MakeException&& make_exception);
 
         virtual void add_call_reference() noexcept = 0;
         virtual void release_call_reference() noexcept = 0;
@@ -75,7 +81,10 @@ namespace hpx::parcelset::detail {
 
         void unlink(outstanding_call*& first) noexcept;
 
-        void link() noexcept;
+        // Links the call into its list. Abandons it right away if this
+        // locality has left the others already (see
+        // abandon_all_outstanding_calls()).
+        void link();
 
         // Unlink the call if it was not claimed yet and mark it as abandoned,
         // returns whether it was not claimed.
@@ -113,6 +122,19 @@ namespace hpx::parcelset::detail {
     // fails when its parcel is sent.
     HPX_CXX_EXPORT HPX_EXPORT void abandon_outstanding_calls(
         std::uint32_t locality_id);
+
+    // Complete all calls waiting for a reply from any other locality with
+    // hpx::error::locality_was_disconnected, as abandon_outstanding_calls()
+    // does for one locality. For a locality that has left all others (see
+    // hpx::disconnect): no reply can reach it anymore. Calls tracked after
+    // this was called are completed the same way right away, until
+    // resume_outstanding_calls() is called. A reply still on its way when
+    // this is called is dropped: the remote action may or may not have run.
+    HPX_CXX_EXPORT HPX_EXPORT void abandon_all_outstanding_calls();
+
+    // Ends the effect of abandon_all_outstanding_calls() on calls tracked from
+    // now on, for a runtime that is started again in the same process.
+    HPX_CXX_EXPORT HPX_EXPORT void resume_outstanding_calls() noexcept;
 
     // Set the function used to look up the locality an object lives on (see
     // outstanding_call::track_object). It returns naming::invalid_locality_id

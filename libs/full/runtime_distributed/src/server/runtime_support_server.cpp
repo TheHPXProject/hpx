@@ -22,6 +22,7 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/logging.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/performance_counters.hpp>
 #include <hpx/modules/plugin_factories.hpp>
 #include <hpx/modules/prefix.hpp>
@@ -949,6 +950,37 @@ namespace hpx::components::server {
                     }
 #endif
                 }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                // This locality left (hpx::disconnect): all others dropped it
+                // from their connection caches above, so none of them sends
+                // anything to it anymore, including the replies to the calls
+                // it made. A thread that waits for such a reply from now on
+                // (e.g. one started by a parcel that arrived after the wait
+                // for the threads above) would keep the thread manager busy,
+                // and its stop would wait for it forever. Complete these
+                // calls, and the ones made from now on, with
+                // locality_was_disconnected. The calls this locality received
+                // are still answered: the others still receive from it.
+                //
+                // This is the cutoff for the results of the calls this
+                // locality made: a reply that is still on its way is dropped
+                // (as it was before when it arrived after the parcel handler
+                // stopped, only that the call was never completed then). The
+                // remote action may or may not have run.
+                //
+                // Calls can't be completed earlier: until the others dropped
+                // this locality their replies may still arrive. A thread
+                // waiting for a reply that never comes keeps the wait for the
+                // threads above from ending, as before. If the locality it
+                // waits for was found dead, hpx::force_disconnect() completes
+                // the call; otherwise a shutdown timeout makes the wait above
+                // abort the thread.
+                if (remove_from_remote_caches)
+                {
+                    parcelset::detail::abandon_all_outstanding_calls();
+                }
+#endif
             }
 
             stop_done_ = true;

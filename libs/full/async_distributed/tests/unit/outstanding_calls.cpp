@@ -109,6 +109,35 @@ void test_waiting_continuations(hpx::id_type const& target)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A locality that left all others (hpx::disconnect) gets no reply anymore: all
+// calls still waiting for one are completed, and so is every call made
+// afterwards, until resume_outstanding_calls() is called.
+void test_abandon_all(hpx::id_type const& target)
+{
+    hpx::future<int> waiting = hpx::async<wait_for_release_action>(target);
+
+    hpx::parcelset::detail::abandon_all_outstanding_calls();
+
+    HPX_TEST(waiting.wait_for(test_deadline) == hpx::future_status::ready);
+    if (waiting.is_ready())
+    {
+        HPX_TEST_EQ(
+            get_error_of(waiting), hpx::error::locality_was_disconnected);
+    }
+
+    // a call made afterwards is completed right away as well
+    hpx::future<int> later = hpx::async<wait_for_release_action>(target);
+    HPX_TEST(later.wait_for(test_deadline) == hpx::future_status::ready);
+    if (later.is_ready())
+    {
+        HPX_TEST_EQ(get_error_of(later), hpx::error::locality_was_disconnected);
+    }
+
+    // calls wait for their replies again
+    hpx::parcelset::detail::resume_outstanding_calls();
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // Sending a call fails, possibly after the call was completed.
 struct throws_on_copy
 {
@@ -217,6 +246,7 @@ int hpx_main()
         test_destination(target);
         test_failing_post(target);
         test_waiting_continuations(target);
+        test_abandon_all(target);
 
         // the late results are dropped
         hpx::async<release_action>(target).get();

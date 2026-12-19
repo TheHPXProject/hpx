@@ -15,7 +15,9 @@ endif()
 
 if(HPX_WITH_SUPERVISION)
   if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
-    set(tests ${tests} force_disconnect force_disconnect_late_locality)
+    set(tests ${tests} force_disconnect force_disconnect_late_locality
+              unhandled_send_error
+    )
 
     # add executable needed for the force_disconnect tests
     add_hpx_executable(
@@ -51,6 +53,18 @@ if(HPX_WITH_SUPERVISION)
         --hpx:ini=hpx.parcel.bootstrap=tcp
     )
     set(force_disconnect_late_locality_FLAGS
+        DEPENDENCIES process_component
+    )
+
+    set(unhandled_send_error_PARAMETERS
+        RUN_SERIAL
+        TIMEOUT 120
+        --launch=$<TARGET_FILE:force_disconnect_worker>
+        # Force use of the TCP parcelport
+        --hpx:ini=hpx.parcel.tcp.priority=1000
+        --hpx:ini=hpx.parcel.bootstrap=tcp
+    )
+    set(unhandled_send_error_FLAGS
         DEPENDENCIES process_component
     )
     # cmake-format: on
@@ -97,6 +111,9 @@ if(HPX_WITH_SUPERVISION
     target_compile_definitions(
       force_disconnect_late_locality_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
     )
+    target_compile_definitions(
+      unhandled_send_error_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
   endif()
 
   add_hpx_pseudo_dependencies(
@@ -104,6 +121,10 @@ if(HPX_WITH_SUPERVISION
   )
   add_hpx_pseudo_dependencies(
     tests.unit.modules.init_runtime.force_disconnect_late_locality
+    force_disconnect_worker
+  )
+  add_hpx_pseudo_dependencies(
+    tests.unit.modules.init_runtime.unhandled_send_error
     force_disconnect_worker
   )
 endif()

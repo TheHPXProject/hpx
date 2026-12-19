@@ -440,10 +440,11 @@ namespace details
 #endif
 
     template<typename U>
-    static inline char* align_for(char* ptr)
+    static inline U* align_for(char* ptr)
     {
         const std::size_t alignment = std::alignment_of<U>::value;
-        return ptr + (alignment - (reinterpret_cast<std::uintptr_t>(ptr) % alignment)) % alignment;
+        void* const aligned = ptr + (alignment - (reinterpret_cast<std::uintptr_t>(ptr) % alignment)) % alignment;
+        return static_cast<U*>(aligned);
     }
 
     template<typename T>
@@ -2326,7 +2327,7 @@ private:
                 return false;
             }
 
-            auto newBlockIndexEntries = reinterpret_cast<BlockIndexEntry*>(details::align_for<BlockIndexEntry>(newRawPtr + sizeof(BlockIndexHeader)));
+            auto newBlockIndexEntries = details::align_for<BlockIndexEntry>(newRawPtr + sizeof(BlockIndexHeader));
 
             // Copy in all the old indices, if any
             size_t j = 0;
@@ -2931,8 +2932,8 @@ private:
             }
 
             auto header = new (raw) BlockIndexHeader;
-            auto entries = reinterpret_cast<BlockIndexEntry*>(details::align_for<BlockIndexEntry>(raw + sizeof(BlockIndexHeader)));
-            auto index = reinterpret_cast<BlockIndexEntry**>(details::align_for<BlockIndexEntry*>(reinterpret_cast<char*>(entries) + sizeof(BlockIndexEntry) * entryCount));
+            auto entries = details::align_for<BlockIndexEntry>(raw + sizeof(BlockIndexHeader));
+            auto index = details::align_for<BlockIndexEntry*>(reinterpret_cast<char*>(entries) + sizeof(BlockIndexEntry) * entryCount);
             if (prev != nullptr) {
                 auto prevTail = prev->tail.load(std::memory_order_relaxed);
                 auto prevPos = prevTail;
@@ -3422,7 +3423,7 @@ private:
 
                     auto newHash = new (raw) ImplicitProducerHash;
                     newHash->capacity = newCapacity;
-                    newHash->entries = reinterpret_cast<ImplicitProducerKVP*>(details::align_for<ImplicitProducerKVP>(raw + sizeof(ImplicitProducerHash)));
+                    newHash->entries = details::align_for<ImplicitProducerKVP>(raw + sizeof(ImplicitProducerHash));
                     for (size_t i = 0; i != newCapacity; ++i) {
                         new (newHash->entries + i) ImplicitProducerKVP;
                         newHash->entries[i].key.store(details::invalid_thread_id, std::memory_order_relaxed);
