@@ -150,6 +150,11 @@ namespace {
     // so nothing is lost by leaking the (small) object itself.
     dispatch_state& get_dispatch_state() noexcept
     {
+        // The allocation happens only once, on the first use of supervision
+        // dispatch on this locality. If even that small allocation fails,
+        // nothing could work anyway, so terminating (as noexcept implies) is
+        // the right response.
+        // NOLINTNEXTLINE(bugprone-unhandled-exception-at-new)
         static dispatch_state& state = *new dispatch_state();
         return state;
     }
