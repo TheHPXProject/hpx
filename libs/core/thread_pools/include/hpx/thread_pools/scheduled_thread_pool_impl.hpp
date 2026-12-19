@@ -1822,11 +1822,14 @@ namespace hpx::threads::detail {
 
         if (reset)
         {
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::exec_times_,
-                &scheduling_counter_data::reset_creation_idle_rate_time_);
+            // Copy tfunc first: a worker adds a phase to exec before it
+            // updates tfunc, so a phase that ends between the two copies
+            // can then only make the next idle time larger, not negative.
             copy_projected(counter_data_.begin(), counter_data_.end(),
                 counter_data_.begin(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_creation_idle_rate_time_total_);
+            copy_projected(counter_data_.begin(), counter_data_.end(),
+                counter_data_.begin(), &scheduling_counter_data::exec_times_,
                 &scheduling_counter_data::reset_creation_idle_rate_time_);
         }
 
@@ -1836,10 +1839,11 @@ namespace hpx::threads::detail {
         exec_total -= reset_exec_total;
         tfunc_total -= reset_tfunc_total;
 
-        if (tfunc_total == exec_total)    // avoid division by zero
+        // The two times are read separately while the workers update them,
+        // so exec can be a little larger than tfunc. Treat that like no idle
+        // time, which also avoids a division by zero.
+        if (tfunc_total <= exec_total)
             return 10000LL;
-
-        HPX_ASSERT(tfunc_total > exec_total);
 
         double const percent =
             (creation_total / double(tfunc_total - exec_total));
@@ -1869,11 +1873,14 @@ namespace hpx::threads::detail {
 
         if (reset)
         {
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::exec_times_,
-                &scheduling_counter_data::reset_cleanup_idle_rate_time_);
+            // Copy tfunc first: a worker adds a phase to exec before it
+            // updates tfunc, so a phase that ends between the two copies
+            // can then only make the next idle time larger, not negative.
             copy_projected(counter_data_.begin(), counter_data_.end(),
                 counter_data_.begin(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_cleanup_idle_rate_time_total_);
+            copy_projected(counter_data_.begin(), counter_data_.end(),
+                counter_data_.begin(), &scheduling_counter_data::exec_times_,
                 &scheduling_counter_data::reset_cleanup_idle_rate_time_);
         }
 
@@ -1883,10 +1890,11 @@ namespace hpx::threads::detail {
         exec_total -= reset_exec_total;
         tfunc_total -= reset_tfunc_total;
 
-        if (tfunc_total == exec_total)    // avoid division by zero
+        // The two times are read separately while the workers update them,
+        // so exec can be a little larger than tfunc. Treat that like no idle
+        // time, which also avoids a division by zero.
+        if (tfunc_total <= exec_total)
             return 10000LL;
-
-        HPX_ASSERT(tfunc_total > exec_total);
 
         double const percent =
             (cleanup_total / double(tfunc_total - exec_total));
