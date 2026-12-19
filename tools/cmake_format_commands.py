@@ -295,8 +295,13 @@ def signatures(definitions):
 
 def read_commands(config_path):
     """additional_commands of a .cmake-format.py, by running it as cmake-format
-    does, with section() as a no-op."""
-    scope = {"section": lambda name: contextlib.nullcontext()}
+    does: with section() as a no-op, and __file__ set. Only the file's own
+    entries count, not those of the files it includes: another repository's
+    configuration includes HPX's and lists only its own functions."""
+    scope = {
+        "section": lambda name: contextlib.nullcontext(),
+        "__file__": os.path.abspath(config_path),
+    }
     with open(config_path, encoding="utf-8") as f:
         exec(f.read(), scope)
     return scope.get("additional_commands", {})
@@ -435,8 +440,13 @@ def main():
         return 0
 
     if args.check:
-        print(f"\n{os.path.relpath(config)} isn't complete; "
-              "'python3 tools/cmake_format_commands.py' updates it")
+        # the command that updates it: this one, without --check
+        command = " ".join(
+            ["python3", os.path.relpath(sys.argv[0])]
+            + [a for a in sys.argv[1:] if a != "--check"]
+        )
+        print(f"\n{os.path.relpath(config)} isn't complete; '{command}' "
+              "updates it")
         return 1
 
     update(config, listed, wanted, missing, lacking, stale)
