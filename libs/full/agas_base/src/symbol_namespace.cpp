@@ -253,16 +253,12 @@ namespace hpx::agas {
         std::string key, naming::gid_type const& expected) const
     {
         hpx::id_type dest = symbol_namespace_locality(key);
-        hpx::future<hpx::id_type> removed;
+        hpx::future<std::pair<bool, hpx::id_type>> removed;
 
         if (naming::get_locality_id_from_id(dest) == agas::get_locality_id())
         {
-            naming::gid_type const raw_gid =
-                server_->unbind_if_equals(key, expected);
-            removed = hpx::make_ready_future(hpx::id_type(raw_gid,
-                naming::detail::has_credits(raw_gid) ?
-                    hpx::id_type::management_type::managed :
-                    hpx::id_type::management_type::unmanaged));
+            removed = hpx::make_ready_future(
+                server_->unbind_if_equals(key, expected));
         }
         else
         {
@@ -277,8 +273,8 @@ namespace hpx::agas {
         }
 
         // Destroying the returned managed id releases the binding's credits.
-        return removed.then([](hpx::future<hpx::id_type> f) {
-            return f.get().get_gid() != naming::invalid_gid;
+        return removed.then([](hpx::future<std::pair<bool, hpx::id_type>> f) {
+            return f.get().first;
         });
     }
 

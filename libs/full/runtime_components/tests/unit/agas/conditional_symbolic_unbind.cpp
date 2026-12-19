@@ -7,6 +7,7 @@
 #include <hpx/hpx_init.hpp>
 #include <hpx/include/runtime.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
@@ -24,6 +25,21 @@ int hpx_main()
         return hpx::util::report_errors();
     }
     hpx::id_type const new_id = remote.front();
+
+    HPX_TEST(!hpx::agas::unregister_name(
+        "/tests/conditional_symbolic_unbind/missing", hpx::invalid_id)
+            .get());
+
+    hpx::id_type const zero_gid(
+        hpx::naming::invalid_gid, hpx::id_type::management_type::unmanaged);
+    for (int i = 0; i != 2; ++i)
+    {
+        std::string const name = "/" + std::to_string(i) +
+            "/tests/conditional_symbolic_unbind/zero_gid";
+        HPX_TEST(hpx::agas::register_name(hpx::launch::sync, name, zero_gid));
+        HPX_TEST(hpx::agas::unregister_name(name, zero_gid).get());
+        HPX_TEST(!hpx::agas::unregister_name(name, zero_gid).get());
+    }
 
     for (int i = 0; i != 16; ++i)
     {

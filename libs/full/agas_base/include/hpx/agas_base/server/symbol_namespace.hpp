@@ -138,7 +138,7 @@ namespace hpx::agas::server {
 
         naming::gid_type unbind(std::string const& key);
 
-        naming::gid_type unbind_if_equals(
+        std::pair<bool, hpx::id_type> unbind_if_equals(
             std::string const& key, naming::gid_type const& expected);
 
         iterate_names_return_type iterate(std::string const& pattern);

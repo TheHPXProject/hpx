@@ -278,7 +278,7 @@ namespace hpx::agas::server {
         return gid;
     }
 
-    naming::gid_type symbol_namespace::unbind_if_equals(
+    std::pair<bool, hpx::id_type> symbol_namespace::unbind_if_equals(
         std::string const& key, naming::gid_type const& expected)
     {
         util::scoped_timer<std::atomic<std::int64_t>> update(
@@ -289,12 +289,17 @@ namespace hpx::agas::server {
         auto const it = gids_.find(key);
         if (it == gids_.end() || *(it->second) != expected)
         {
-            return naming::invalid_gid;
+            return {false, hpx::invalid_id};
         }
 
         naming::gid_type gid = *(it->second);
         gids_.erase(it);
-        return gid;
+        l.unlock();
+        return {true,
+            hpx::id_type(gid,
+                naming::detail::has_credits(gid) ?
+                    hpx::id_type::management_type::managed :
+                    hpx::id_type::management_type::unmanaged)};
     }
 
     // TODO: catch exceptions
