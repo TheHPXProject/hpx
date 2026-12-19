@@ -298,6 +298,16 @@ namespace hpx::agas {
 
     HPX_CXX_EXPORT HPX_EXPORT bool end_migration(hpx::id_type const& id);
 
+    /// Commit the migration of the given object: rebind its id to the new
+    /// address \a addr (on the locality addr.locality_) and end the
+    /// migration, atomically, on the locality managing the id. Returns false
+    /// and leaves the binding as it is if the id is not being migrated
+    /// anymore (e.g. because the locality the migration was started from was
+    /// considered lost meanwhile), or if the locality given by the address
+    /// is known to be lost.
+    HPX_CXX_EXPORT HPX_EXPORT bool end_migration(
+        hpx::id_type const& id, naming::address const& addr);
+
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<void> mark_as_migrated(
         naming::gid_type const& gid,
         hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,

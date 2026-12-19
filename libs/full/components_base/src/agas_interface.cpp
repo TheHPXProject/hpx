@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2007-2022 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -372,6 +372,11 @@ namespace hpx::agas {
     bool end_migration(hpx::id_type const& id)
     {
         return detail::end_migration(id);
+    }
+
+    bool end_migration(hpx::id_type const& id, naming::address const& addr)
+    {
+        return detail::end_migration_with_address(id, addr);
     }
 
     hpx::future<void> mark_as_migrated(naming::gid_type const& gid,

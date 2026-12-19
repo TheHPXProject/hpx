@@ -1,5 +1,5 @@
 //  Copyright (c) 2015 Thomas Heller
-//  Copyright (c) 2018-2023 Hartmut Kaiser
+//  Copyright (c) 2018-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -58,20 +58,14 @@ namespace hpx::components::detail {
             }
             else
             {
+                // This instance is a migrated object (see create_migrated).
+                // Its id is not rebound here: the id stays bound to the old
+                // instance until the locality managing it commits the
+                // migration (see trigger_migrate_component). If this locality
+                // were lost before that, the object would still be reachable
+                // at its old location.
                 gid_ = assign_gid;
                 naming::detail::strip_credits_from_gid(gid_);
-
-                if (!agas::bind(
-                        launch::sync, gid_, addr, agas::get_locality_id()))
-                {
-                    naming::gid_type const g = gid_;
-                    gid_ = naming::invalid_gid;    // invalidate GID
-
-                    HPX_THROW_EXCEPTION(hpx::error::duplicate_component_address,
-                        "component_base<Component>::get_base_gid",
-                        "failed to rebind id: {} to locality: {}", g,
-                        agas::get_locality_id());
-                }
             }
         }
 

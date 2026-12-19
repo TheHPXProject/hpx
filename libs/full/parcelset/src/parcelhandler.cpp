@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2013-2014 Thomas Heller
 //  Copyright (c) 2007      Richard D Guidry Jr
 //  Copyright (c) 2011      Bryce Lelbach & Katelyn Kufahl
@@ -664,13 +664,13 @@ namespace hpx::parcelset {
         }
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT)
-        // The locality may be gone without having sent the results of the
-        // calls it received. A locality that leaves by itself finishes them
-        // first.
         if (forced)
         {
-            detail::abandon_outstanding_calls(
-                naming::get_locality_id_from_gid(gid));
+            // The locality may be gone without having sent the results of the
+            // calls it received, and it may have started migrations that
+            // nobody would end anymore (see detail::locality_lost). A
+            // locality that leaves by itself finishes them first.
+            detail::locality_lost(naming::get_locality_id_from_gid(gid));
         }
 #endif
     }
