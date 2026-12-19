@@ -496,16 +496,17 @@ namespace hpx::parallel {
                 Sent1 last1, Iter2 first2, Sent2 last2, F&& f, Proj1&& proj1,
                 Proj2&& proj2)
             {
-                // As in parallel() below: when both ranges can be sized
-                // without consuming them (forward iterators or better),
-                // different lengths mean no element is examined at all.
-                // This also covers seq(task)/unseq(task) sender policies,
-                // which dispatch here rather than to parallel().
-                if constexpr (std::forward_iterator<Iter1> &&
-                    std::forward_iterator<Iter2>)
+                // As in parallel() below: when both sentinels are sized,
+                // the lengths can be determined in O(1) and different
+                // lengths mean no element is examined at all. This also
+                // covers seq(task)/unseq(task) sender policies, which
+                // dispatch here rather than to parallel(). For unsized
+                // sentinels, determining the lengths would walk the
+                // ranges, so keep the scalar loop below.
+                if constexpr (std::sized_sentinel_for<Sent1, Iter1> &&
+                    std::sized_sentinel_for<Sent2, Iter2>)
                 {
-                    if (detail::distance(first1, last1) !=
-                        detail::distance(first2, last2))
+                    if (last1 - first1 != last2 - first2)
                     {
                         return false;
                     }
