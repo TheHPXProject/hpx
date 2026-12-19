@@ -477,8 +477,7 @@ these modes has no effect there.
        suspending and resuming worker threads of a pool.
    * * ``enable_stealing`` (``0x20``)
      * on
-     * Idle workers steal work from other workers (the local scheduler always
-       steals).
+     * Idle workers steal work from other workers.
    * * ``enable_stealing_numa`` (``0x40``)
      * on
      * Idle workers also steal across NUMA domains; cleared if
