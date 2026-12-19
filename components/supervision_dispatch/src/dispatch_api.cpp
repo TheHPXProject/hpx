@@ -467,10 +467,12 @@ namespace {
         return final_status == silence_status::still_silent;
     }
 
-    // Fence an unresponsive peer locally, and complete the calls that still
-    // wait for a reply from it: if the peer crashed, nothing else would. Must
-    // be used only if this locality found the peer to be unresponsive. A peer
-    // that reports event::failed itself is alive and may still reply.
+    // Fence an unresponsive peer locally, and handle its loss: complete the
+    // calls that still wait for a reply from it and end the migrations it
+    // has started (see parcelset::detail::locality_lost). If the peer
+    // crashed, nothing else would. Must be used only if this locality found
+    // the peer to be unresponsive. A peer that reports event::failed itself
+    // is alive and may still reply.
     void fence_unresponsive_peer(
         hpx::id_type const& peer_locality, std::uint64_t const epoch)
     {
@@ -503,7 +505,9 @@ namespace {
             return;
         }
 
-        hpx::parcelset::detail::abandon_outstanding_calls(
+        // Records the peer as lost, ends the migrations it takes part in,
+        // and abandons the calls still waiting for it.
+        hpx::parcelset::detail::locality_lost(
             hpx::naming::get_locality_id_from_id(peer_locality));
 #endif
     }

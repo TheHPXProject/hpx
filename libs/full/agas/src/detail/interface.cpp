@@ -11,6 +11,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_local.hpp>
 
 #include <algorithm>
@@ -657,8 +658,6 @@ namespace hpx::agas {
             detail::end_migration = &detail::impl::end_migration;
             detail::end_migration_with_address =
                 &detail::impl::end_migration_with_address;
-            detail::end_migrations_of_locality =
-                &detail::impl::end_migrations_of_locality;
             detail::mark_as_migrated = &detail::impl::mark_as_migrated;
             detail::was_object_migrated = &detail::impl::was_object_migrated;
             detail::unmark_as_migrated = &detail::impl::unmark_as_migrated;
@@ -681,6 +680,14 @@ namespace hpx::agas {
             detail::get_symbol_ns_lva = &detail::impl::get_symbol_ns_lva;
             detail::get_runtime_support_lva =
                 &detail::impl::get_runtime_support_lva;
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            // A lost locality may have started migrations of objects whose
+            // ids are managed here, nobody would end them anymore. All
+            // requests for these objects would wait forever otherwise.
+            parcelset::detail::add_locality_lost_handler(
+                &detail::impl::end_migrations_of_locality);
+#endif
         }
     };
 

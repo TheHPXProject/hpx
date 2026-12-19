@@ -67,6 +67,22 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   )
   set(failure_detection_stuck_probe_FLAGS DEPENDENCIES process_component)
   # cmake-format: on
+
+  # launches itself as a worker locality which it kills while that locality
+  # migrates an object
+  list(APPEND tests migrate_component_fenced_source)
+
+  # cmake-format: off
+  set(migrate_component_fenced_source_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 2
+      TIMEOUT 300
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(migrate_component_fenced_source_FLAGS DEPENDENCIES process_component)
+  # cmake-format: on
 endif()
 
 set(discover_and_join_PARAMETERS LOCALITIES 2)

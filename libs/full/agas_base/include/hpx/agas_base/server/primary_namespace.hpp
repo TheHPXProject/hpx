@@ -288,7 +288,7 @@ namespace hpx::agas::server {
         bool end_migration(naming::gid_type const& id);
 
         // End the migrations started by the given locality, as it was lost
-        // (see agas::end_migrations_of_locality).
+        // (see parcelset::detail::locality_lost).
         void end_migrations_of_locality(std::uint32_t locality_id);
 
         // Rebind the given id to the new location of the migrated object and
@@ -364,6 +364,7 @@ namespace hpx::agas::server {
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, allocate)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, bind_gid)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, colocate)
+        HPX_DEFINE_COMPONENT_ACTION(primary_namespace, commit_migration)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, begin_migration)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, end_migration)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, decrement_credit)
@@ -396,6 +397,13 @@ HPX_ACTION_USES_MEDIUM_STACK(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::agas::server::primary_namespace::begin_migration_action,
     primary_namespace_begin_migration_action)
+
+HPX_ACTION_USES_MEDIUM_STACK(
+    hpx::agas::server::primary_namespace::commit_migration_action)
+
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::agas::server::primary_namespace::commit_migration_action,
+    primary_namespace_commit_migration_action)
 
 HPX_ACTION_USES_MEDIUM_STACK(
     hpx::agas::server::primary_namespace::end_migration_action)

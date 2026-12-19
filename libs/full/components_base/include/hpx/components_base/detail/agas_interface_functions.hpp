@@ -221,8 +221,6 @@ namespace hpx::agas::detail {
         hpx::id_type const& id);
     HPX_CXX_EXPORT extern HPX_EXPORT bool (*end_migration_with_address)(
         hpx::id_type const& id, naming::address const& addr);
-    HPX_CXX_EXPORT extern HPX_EXPORT void (*end_migrations_of_locality)(
-        std::uint32_t locality_id);
 
     HPX_CXX_EXPORT extern HPX_EXPORT hpx::future<void> (*mark_as_migrated)(
         naming::gid_type const& gid,

@@ -10,27 +10,32 @@
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/components.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming_base.hpp>
-#include <hpx/modules/serialization.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/runtime_distributed/find_here.hpp>
 
 #include <hpx/runtime_distributed/stubs/runtime_support.hpp>
 
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <exception>
 #include <memory>
 #include <type_traits>
 #include <utility>
 #endif
 
-namespace hpx::components::server {
+namespace hpx::components::testing {
 
-    // The result of step 3 of the migration (see below): the id to report to
-    // the caller of migrate and the address of the new instance of the
-    // object (invalid if the binding of the object's id is to be left as it
-    // is).
-    HPX_CXX_EXPORT using migrate_component_result =
-        std::pair<hpx::id_type, naming::address>;
+    /// Install a function that is called on the locality an object is migrated
+    /// from, after the target locality has created the new instance and before
+    /// the migration is committed. For testing only: it allows to lose a
+    /// locality at that point. An empty function removes it.
+    HPX_CXX_EXPORT HPX_EXPORT void set_migration_commit_hook(
+        hpx::function<void(hpx::id_type const&)> hook);
+}    // namespace hpx::components::testing
+
+namespace hpx::components::server {
 
     ///////////////////////////////////////////////////////////////////////////
     //
@@ -88,15 +93,11 @@ namespace hpx::components::server {
     //    has to be migrated (locality D).
     //
     //    The action `trigger_migration_component_action` performs 2 steps:
-    //    a) Invoke the actual migration operation (see step 3), which returns
-    //       the address of the new instance of the object (on locality C).
-    //    b) If that succeeded, commit the migration: invoke
-    //       `agas::end_migration` with the new address, which rebinds the
-    //       global id to the new instance and ends the migration, atomically.
-    //       This releases all pending address resolution requests, which now
-    //       return the new object location (on locality C). If step 3 failed,
-    //       invoke `agas::end_migration` without rebinding the id: the pending
-    //       requests return the old location (on locality B).
+    //    a) Invoke the actual migration operation (see step 3), which commits
+    //       and ends the migration if it succeeds.
+    //    b) If step 3 failed, invoke `agas::end_migration` without rebinding
+    //       the id: the pending address resolution requests return the old
+    //       location (on locality B).
     //
     // 3) The actual migration (`migrate_component_action`) is executed on the
     //    locality where the object is currently located (locality B). This
@@ -108,14 +109,21 @@ namespace hpx::components::server {
     //       locality where the object has to be moved to. This passes along
     //       the shared pointer to the object and recreates the object on the
     //       target locality. The new instance gets the object's global id,
-    //       but the id is not rebound to it in AGAS (see step 2b). The action
+    //       but the id is not rebound to it in AGAS (see step 3c). The action
     //       returns the address of the new instance.
-    //    c) If that succeeded, mark the old object (through the original
+    //    c) If that succeeded, commit the migration: invoke
+    //       `agas::end_migration` with the new address, which rebinds the
+    //       global id to the new instance and ends the migration on locality
+    //       D, atomically. This releases all pending address resolution
+    //       requests, which now return the new object location (on locality
+    //       C). The commit fails if locality C is known to be lost.
+    //    d) If the commit succeeded, mark the old object (through the original
     //       shared pointer) as migrated which will delete it once the shared
     //       pointer goes out of scope. Otherwise (the target locality has
-    //       refused the object, it has failed to create the new instance, or
-    //       it was lost), un-mark the old object: it stays where it is and
-    //       is used again once the migration has ended.
+    //       refused the object, it has failed to create the new instance, it
+    //       was lost, or the commit failed), un-mark the old object: it stays
+    //       where it is and is used again once the migration has ended (see
+    //       step 2b).
     //
     //    The entry in the AGAS client side representation on locality B which
     //    marks the object as 'was migrated' will be left untouched (for now).
@@ -126,28 +134,25 @@ namespace hpx::components::server {
     //
     // Losing a locality during a migration:
     //
-    // - Locality C is lost before it has answered step 3b: step 3b fails (with
-    //   locality_was_disconnected once C has been disconnected), the object
-    //   stays on locality B, and its id remains bound to it.
+    // - Locality C is lost before the commit (step 3c): step 3b fails (with
+    //   locality_was_disconnected once C has been disconnected), or the
+    //   commit fails, the object stays on locality B, and its id remains
+    //   bound to it.
     // - Locality B is lost before step 3 (e.g. while it waits for the object
     //   to be unpinned, step 1c): nobody would end the migration anymore.
     //   Locality D records which locality has started a migration (B) and
-    //   ends it once B is dropped (by hpx::force_disconnect, see
-    //   agas::end_migrations_of_locality). The pending requests return the
-    //   old location then, and the calls to it fail with
-    //   locality_was_disconnected. The object is lost with locality B.
-    // - Locality B is lost during step 3: the migration is not committed. A
-    //   new instance which was created on locality C already is destroyed
-    //   there, it waits for the end of the migration and finds the id still
-    //   bound to the old instance (see runtime_support::
+    //   ends it once it has noticed the loss of B (by hpx::force_disconnect
+    //   or failure detection, see parcelset::detail::locality_lost). The
+    //   pending requests return the old location then, and the calls to it
+    //   fail with locality_was_disconnected. The object is lost with
+    //   locality B.
+    // - Locality B is lost during step 3, before the commit: the migration is
+    //   not committed. A new instance which was created on locality C already
+    //   is destroyed there, it waits for the end of the migration and finds
+    //   the id still bound to the old instance (see runtime_support::
     //   migrate_component_to_here). The object is lost with locality B.
-    // - A locality lost after the commit (step 2b) loses the object only if
-    //   it is the object's new locality (C), as any other object living
-    //   there.
-    //
-    // Note that the commit happens after locality B has deleted the old
-    // instance: if locality C is lost after it has answered step 3b but
-    // before locality D has committed the migration, the object is lost.
+    // - A locality lost after the commit loses the object only if it is the
+    //   object's new locality (C), as any other object living there.
     //
     ///////////////////////////////////////////////////////////////////////////
     // This is step 3 of the migration process
@@ -156,11 +161,17 @@ namespace hpx::components::server {
     // to be migrated
     namespace detail {
 
-        // trigger the actual migration, returns the id of the migrated
-        // object and the address of the new instance (see migrate_component
-        // below)
+        // Called on the locality the object is migrated from, after the
+        // target locality has created the new instance and before the
+        // migration is committed (see hpx::components::testing::
+        // set_migration_commit_hook).
+        HPX_CXX_EXPORT HPX_EXPORT void call_migration_commit_hook(
+            id_type const& to_migrate);
+
+        // trigger the actual migration, returns the id of the migrated object
+        // (see migrate_component below)
         template <typename Component, typename DistPolicy>
-        future<migrate_component_result> migrate_component_postproc(
+        future<id_type> migrate_component_postproc(
             std::shared_ptr<Component> const& ptr, id_type const& to_migrate,
             DistPolicy const& policy)
         {
@@ -172,7 +183,7 @@ namespace hpx::components::server {
             {
                 ptr->unmark_as_migrated(to_migrate);
 
-                return hpx::make_exceptional_future<migrate_component_result>(
+                return hpx::make_exceptional_future<id_type>(
                     HPX_GET_EXCEPTION(hpx::error::invalid_status,
                         "hpx::components::server::migrate_component",
                         "attempting to migrate an instance of a component "
@@ -183,16 +194,17 @@ namespace hpx::components::server {
             {
                 ptr->unmark_as_migrated(to_migrate);
 
-                return hpx::make_exceptional_future<migrate_component_result>(
+                return hpx::make_exceptional_future<id_type>(
                     HPX_GET_EXCEPTION(hpx::error::migration_needs_retry,
                         "hpx::components::server::migrate_component",
                         "attempting to migrate an instance of a component "
                         "that is currently pinned"));
             }
 
-            // This is invoked once the target locality has answered
-            auto on_answer = [ptr, to_migrate](
-                                 auto&& f) -> migrate_component_result {
+            // This is invoked once the target locality has answered. It runs
+            // on a thread of its own, as committing the migration waits for
+            // the locality managing the object's id.
+            auto on_answer = [ptr, to_migrate](auto&& f) -> id_type {
                 if (f.has_exception())
                 {
                     // The target locality refused or failed to create the
@@ -209,41 +221,93 @@ namespace hpx::components::server {
                     f.get();    // rethrow the error
                 }
 
-                // The new instance exists on the target locality, this one is
-                // deleted once the last shared pointer to it goes out of
-                // scope.
-                ptr->mark_as_migrated();
-
-                // The target locality returns the address of the new
-                // instance, the locality managing the id binds the id to it.
                 // A policy may implement this step differently: the component
                 // storage binds the id to itself and returns the id to report
-                // to the caller (see component_storage_policy), nothing is to
-                // be bound then.
-                if constexpr (std::is_same_v<std::decay_t<decltype(f.get())>,
+                // to the caller (see component_storage_policy). This instance
+                // is deleted, the migration ends without a new binding.
+                if constexpr (!std::is_same_v<std::decay_t<decltype(f.get())>,
                                   naming::address>)
                 {
-                    return migrate_component_result(to_migrate, f.get());
+                    id_type result = f.get();
+                    ptr->mark_as_migrated();
+                    agas::end_migration(to_migrate);
+                    return result;
                 }
                 else
                 {
-                    return migrate_component_result(f.get(), naming::address());
+                    // The target locality returns the address of the new
+                    // instance. Commit the migration: rebind the id to the
+                    // new instance and end the migration, atomically. This
+                    // instance is kept (frozen) until the commit succeeded,
+                    // so the object survives the loss of the target locality
+                    // before that.
+                    naming::address const new_addr = f.get();
+
+                    call_migration_commit_hook(to_migrate);
+
+                    // The commit fails if the target locality is known to be
+                    // lost (here, or on the locality managing the object's
+                    // id), or if the migration was ended meanwhile because
+                    // this locality was considered lost (see
+                    // parcelset::detail::locality_lost).
+                    bool committed = false;
+                    std::exception_ptr error;
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                    if (!parcelset::detail::was_locality_lost(
+                            naming::get_locality_id_from_gid(
+                                new_addr.locality_)))
+#endif
+                    {
+                        try
+                        {
+                            committed =
+                                agas::end_migration(to_migrate, new_addr);
+                        }
+                        catch (...)
+                        {
+                            error = std::current_exception();
+                        }
+                    }
+
+                    if (!committed)
+                    {
+                        // Roll back: the object stays here, as if the target
+                        // locality had failed. The migration is ended by the
+                        // locality managing the object's id once this error
+                        // has reached it, the new instance is destroyed then
+                        // (if its locality is still there, see
+                        // discard_uncommitted_migration).
+                        ptr->unmark_as_migrated(to_migrate);
+                        if (error)
+                        {
+                            std::rethrow_exception(error);
+                        }
+                        HPX_THROW_EXCEPTION(
+                            hpx::error::locality_was_disconnected,
+                            "hpx::components::server::migrate_component",
+                            "the migration was abandoned, the target locality "
+                            "or this locality was considered lost");
+                    }
+
+                    // The new instance is used from now on, this one is
+                    // deleted once the last shared pointer to it goes out of
+                    // scope.
+                    ptr->mark_as_migrated();
+                    return to_migrate;
                 }
             };
 
             return runtime_support::migrate_component_async<Component>(
                 policy, ptr, to_migrate)
-                .then(launch::sync, HPX_MOVE(on_answer));
+                .then(launch::async, HPX_MOVE(on_answer));
         }
     }    // namespace detail
 
-    // Returns the id to report to the caller of migrate together with the
-    // address of the new instance of the object, or an invalid address if
-    // the binding of the object's id is to be left as it is.
+    // Returns the id to report to the caller of migrate. The migration was
+    // ended on success (and committed if a new instance was created).
     HPX_CXX_EXPORT template <typename Component, typename DistPolicy>
-    future<migrate_component_result> migrate_component(
-        id_type const& to_migrate, naming::address const& addr,
-        DistPolicy const& policy)
+    future<id_type> migrate_component(id_type const& to_migrate,
+        naming::address const& addr, DistPolicy const& policy)
     {
         // retrieve pointer to object (must be local)
         // NOTE: this does not pin the object
@@ -254,14 +318,14 @@ namespace hpx::components::server {
         if (policy.get_next_target() == hpx::find_here())
         {
             ptr->unmark_as_migrated(to_migrate);
-            return make_ready_future(
-                migrate_component_result(to_migrate, naming::address()));
+            agas::end_migration(to_migrate);
+            return make_ready_future(to_migrate);
         }
 
         if constexpr (!traits::component_supports_migration<Component>::call())
         {
             ptr->unmark_as_migrated(to_migrate);
-            return hpx::make_exceptional_future<migrate_component_result>(
+            return hpx::make_exceptional_future<id_type>(
                 HPX_GET_EXCEPTION(hpx::error::invalid_status,
                     "hpx::components::server::migrate_component",
                     "attempting to migrate an instance of a component that "
@@ -275,9 +339,8 @@ namespace hpx::components::server {
 
     HPX_CXX_EXPORT template <typename Component, typename DistPolicy>
     struct migrate_component_action
-      : ::hpx::actions::action<future<migrate_component_result> (*)(
-                                   id_type const&, naming::address const&,
-                                   DistPolicy const&),
+      : ::hpx::actions::action<future<id_type> (*)(id_type const&,
+                                   naming::address const&, DistPolicy const&),
             &migrate_component<Component, DistPolicy>,
             migrate_component_action<Component, DistPolicy>>
     {
@@ -315,63 +378,39 @@ namespace hpx::components::server {
         using action_type = migrate_component_action<Component, DistPolicy>;
 
         // force unwrapping of the outer future
-        future<migrate_component_result> f =
-            async(action_type(), id, to_migrate, addr, policy);
+        future<id_type> f = async(action_type(), id, to_migrate, addr, policy);
 
-        return f.then(launch::sync,
-            [=](future<migrate_component_result>&& fut) -> future<id_type> {
-                if (!fut.has_exception())
-                {
-                    // Commit the migration: rebind the id to the new
-                    // instance and end the migration, atomically. Until here
-                    // the id was bound to the old instance, which was kept
-                    // usable until the new one was created. This fails if the
-                    // migration was ended meanwhile, because the locality it
-                    // was started from was lost (see
-                    // agas::end_migrations_of_locality). The new instance is
-                    // destroyed then (see discard_uncommitted_migration).
-                    auto const [result, new_addr] = fut.get();
-                    if (new_addr && !agas::end_migration(to_migrate, new_addr))
-                    {
-                        return hpx::make_exceptional_future<id_type>(
-                            HPX_GET_EXCEPTION(
-                                hpx::error::locality_was_disconnected,
-                                "hpx::components::server::"
-                                "trigger_migrate_component",
-                                "the migration was abandoned, the locality "
-                                "the object was migrated from was lost"));
-                    }
+        return f.then(launch::sync, [=](future<id_type>&& fut) {
+            // On success the locality the object was migrated from has
+            // committed and ended the migration already (see
+            // migrate_component above). It must not be ended again: another
+            // migration of the object may have begun meanwhile.
+            if (!fut.has_exception())
+            {
+                return fut;
+            }
 
-                    // The address is invalid if the binding is to be left as
-                    // it is (see migrate_component above).
-                    if (!new_addr)
-                    {
-                        agas::end_migration(to_migrate);
-                    }
-                    return hpx::make_ready_future(result);
-                }
-
-                // The migration failed, the id is still bound to the old
-                // instance.
-                agas::end_migration(to_migrate);
-                try
+            // The migration failed, the id is still bound to the old
+            // instance.
+            agas::end_migration(to_migrate);
+            try
+            {
+                fut.get();    // rethrow exception
+            }
+            catch (hpx::exception const& e)
+            {
+                // simply retry if the migration operation detected
+                // a (global) race between scheduled actions waiting
+                // in AGAS and other migration operations
+                if (e.get_error() == hpx::error::migration_needs_retry)
                 {
-                    fut.get();    // rethrow exception
+                    return trigger_migrate_component<Component>(
+                        to_migrate, policy, id, addr);
                 }
-                catch (hpx::exception const& e)
-                {
-                    // simply retry if the migration operation detected
-                    // a (global) race between scheduled actions waiting
-                    // in AGAS and other migration operations
-                    if (e.get_error() == hpx::error::migration_needs_retry)
-                    {
-                        return trigger_migrate_component<Component>(
-                            to_migrate, policy, id, addr);
-                    }
-                    throw;
-                }
-                return hpx::make_ready_future(to_migrate);    // not reached
-            });
+                throw;
+            }
+            return hpx::make_ready_future(to_migrate);    // not reached
+        });
     }
 
     HPX_CXX_EXPORT template <typename Component, typename DistPolicy>

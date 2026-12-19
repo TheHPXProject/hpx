@@ -15,6 +15,7 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/lock_registration.hpp>
 #include <hpx/modules/logging.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/modules/util.hpp>
@@ -250,6 +251,24 @@ namespace hpx::agas::server {
                 id);
             return false;
         }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // Don't commit a migration to a locality that is known to be lost:
+        // the locality the object is migrated from still has the object, it
+        // keeps it and ends the migration instead (the new instance is lost
+        // with the target locality anyway).
+        if (parcelset::detail::was_locality_lost(
+                naming::get_locality_id_from_gid(g.prefix)))
+        {
+            l.unlock();
+
+            LAGAS_(info).format(
+                "primary_namespace::commit_migration, gid({1}), "
+                "response(target_locality_lost)",
+                id);
+            return false;
+        }
+#endif
 
         // Rebind the id to the new instance. The object was bound when the
         // migration began. If it isn't anymore, the migration ends without a
