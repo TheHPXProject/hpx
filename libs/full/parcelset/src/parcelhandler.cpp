@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2013-2014 Thomas Heller
 //  Copyright (c) 2007      Richard D Guidry Jr
 //  Copyright (c) 2011      Bryce Lelbach & Katelyn Kufahl
@@ -920,7 +920,8 @@ namespace hpx::parcelset {
     }    // namespace detail
 
     void parcelhandler::invoke_if_not_default_handler(
-        write_handler_type const& f, std::error_code const& ec, parcel const& p)
+        write_handler_type const& f, std::error_code const& ec, parcel const& p,
+        bool const handled)
     {
         using parcel_write_handler_function_type =
             void (*)(std::error_code const&, parcel const&);
@@ -929,6 +930,35 @@ namespace hpx::parcelset {
         if (target == nullptr || *target != &default_write_handler)
         {
             f(ec, p);
+            return;
+        }
+
+        // default_write_handler isn't run: the caller has already run the
+        // installed parcel write handler, which is what it would run first.
+        // Its other part, rethrowing an error that handler hasn't taken, would
+        // end the program, as this runs on a thread of the parcelport, and
+        // nobody waits for this parcel. Report such an error instead, so it
+        // isn't lost.
+        //
+        // 'ec' can report an error the installed handler has handled: a
+        // destination that went away is passed on as such in any case (see
+        // write_handler_error_code), for the handlers that wait for a reply.
+        // Only an error that wasn't handled is reported here.
+        if (ec && !handled)
+        {
+            // Write it to std::cerr, as an exception that isn't rethrown, with
+            // the same information default_write_handler would have thrown:
+            // the parcel logs are disabled by default, and this error would
+            // otherwise go unnoticed.
+            hpx::detail::report_exception_and_continue(
+                hpx::detail::get_exception(hpx::exception(ec),
+                    "parcelhandler::invoke_if_not_default_handler", __FILE__,
+                    __LINE__, parcelset::dump_parcel(p)));
+
+            LPT_(error).format(
+                "parcelhandler: sending a parcel failed, and the error wasn't "
+                "handled: {}, {}",
+                ec.message(), parcelset::dump_parcel(p));
         }
     }
 
@@ -985,7 +1015,7 @@ namespace hpx::parcelset {
                            parcelset::parcel const& pc) -> void {
             bool const handled = invoke_write_handler(ec, pc);
             invoke_if_not_default_handler(
-                f, write_handler_error_code(ec, handled), pc);
+                f, write_handler_error_code(ec, handled), pc, handled);
 
             LPT_(debug).format(
                 "parcelhandler::put_parcel: handled: {}", pc.parcel_id());
@@ -1170,7 +1200,7 @@ namespace hpx::parcelset {
                                       parcel const& p) -> void {
                 bool const handled = invoke_write_handler(ec, p);
                 invoke_if_not_default_handler(
-                    f, write_handler_error_code(ec, handled), p);
+                    f, write_handler_error_code(ec, handled), p, handled);
 
                 LPT_(debug).format(
                     "parcelhandler::put_parcels: handled: {}", p.parcel_id());
