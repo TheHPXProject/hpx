@@ -555,6 +555,9 @@ namespace hpx::supervision {
         std::vector<discovered_peer> joined;
         joined.reserve(joins.size());
 
+        // the releases of the joins that completed, but not in time, see below
+        std::vector<hpx::future<void>> releases;
+
         for (std::size_t i = 0; i != joins.size(); ++i)
         {
             hpx::shared_future<joined_peer> const& f = joins[i];
@@ -584,17 +587,41 @@ namespace hpx::supervision {
                 continue;
             }
 
-            // Not joined in time, or failed: retract the join once it
-            // completes, as fan_out_join() does, so that
+            // Not joined in time, or failed: retract the join, so that
             // registry::snapshot_peers() never lists a peer this call didn't
-            // report. leave() ignores a join that failed (or that was never
-            // started because the name resolved too late).
+            // report.
+            //
+            // A join that completed already (only too late) is released right
+            // away, and waited for below, before this call returns: a
+            // snapshot taken afterwards doesn't list the peer anymore. A
+            // join that failed joined nothing.
+            if (f.is_ready())
+            {
+                if (!f.has_exception())
+                {
+                    releases.push_back(
+                        local_registry.leave(candidates[i], f.get()));
+                }
+                continue;
+            }
+
+            // A join still in progress is retracted once it completes, as
+            // fan_out_join() does: waiting for it could take as long as the
+            // peer doesn't answer. Until the release has run, a snapshot may
+            // list the peer. leave() ignores a join that failed (or that was
+            // never started because the name resolved too late).
             local_registry.leave(candidates[i],
                 f.then(hpx::launch::sync,
                     [](hpx::shared_future<joined_peer> const& join) {
                         return join.get();    // rethrows
                     }));
         }
+
+        // The releases don't depend on the peers: a leave does its part on
+        // this locality first, and doesn't wait for the peer's replies (see
+        // server::registry::cleanup_peer()). So this wait is short, also
+        // once the budget of the pass is used up.
+        hpx::wait_all(releases);
 
         // A completed join() only means it settled server-side; the registry
         // component's own bookkeeping (marking the entry ready /
