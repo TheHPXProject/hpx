@@ -67,6 +67,25 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   )
   set(failure_detection_stuck_probe_FLAGS DEPENDENCIES process_component)
   # cmake-format: on
+
+  # shutting down with a live worker and a crashed, disconnected one, uses the
+  # worker of failure_detection_lost_results
+  list(APPEND tests finalize_crashed_supervised_peer)
+
+  # cmake-format: off
+  set(finalize_crashed_supervised_peer_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 4
+      TIMEOUT 180
+      --launch=$<TARGET_FILE:failure_detection_lost_results_worker>
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(finalize_crashed_supervised_peer_FLAGS
+      DEPENDENCIES process_component
+  )
+  # cmake-format: on
 endif()
 
 set(discover_and_join_PARAMETERS LOCALITIES 2)
@@ -142,4 +161,26 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
     tests.unit.components.supervision_dispatch.failure_detection_stuck_probe
     failure_detection_lost_results_worker
   )
+
+  add_hpx_pseudo_dependencies(
+    tests.unit.components.supervision_dispatch.finalize_crashed_supervised_peer
+    failure_detection_lost_results_worker
+  )
+
+  # the same with two live workers, none of them crashes
+  # cmake-format: off
+  add_hpx_unit_test(
+    "components.supervision_dispatch" finalize_supervised_peers
+    EXECUTABLE finalize_crashed_supervised_peer
+    PSEUDO_DEPS_NAME finalize_crashed_supervised_peer
+    RUN_SERIAL
+    THREADS_PER_LOCALITY 4
+    TIMEOUT 180
+    --launch=$<TARGET_FILE:failure_detection_lost_results_worker>
+    --no-crash
+    # Force use of the TCP parcelport
+    --hpx:ini=hpx.parcel.tcp.priority=1000
+    --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  # cmake-format: on
 endif()

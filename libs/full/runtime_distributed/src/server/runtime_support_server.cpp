@@ -227,6 +227,22 @@ namespace {
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::components::server {
 
+    // Tell this locality's supervision manager that the locality is shutting
+    // down. Supervision services that run until they are told to stop (the
+    // periodic loops of the supervision dispatcher) end on their own once
+    // this has been called. They have to: termination detection and stop()
+    // both wait until no HPX thread is left on a locality, and a locality's
+    // application may well never finalize supervision itself (a connecting
+    // worker, for instance, can't know when the application ends). Called
+    // before the first termination detection runs, so before any
+    // pre-shutdown function.
+    static void notify_supervision_of_shutdown() noexcept
+    {
+#if defined(HPX_HAVE_SUPERVISION)
+        supervision::get_supervision_manager().start_shutdown();
+#endif
+    }
+
     // initiate system shutdown for all localities
     static void invoke_shutdown_functions(
         [[maybe_unused]] std::vector<hpx::id_type> const& localities,
@@ -364,6 +380,10 @@ namespace hpx::components::server {
         agas::addressing_service& agas_client = naming::get_agas_client();
 
         agas_client.start_shutdown();
+
+        // The first token to arrive is how this locality learns that the
+        // application is shutting down.
+        notify_supervision_of_shutdown();
 
         parcelset::parcelhandler const& ph = appl.get_parcel_handler();
         ph.flush_parcels();
@@ -635,6 +655,7 @@ namespace hpx::components::server {
         agas_client.start_shutdown(ec);
 
         stop_evaluating_counters(true);
+        notify_supervision_of_shutdown();
 
         // wake up suspended pus
         threads::threadmanager const& tm = appl.get_thread_manager();
@@ -841,6 +862,11 @@ namespace hpx::components::server {
             error_code ec(throwmode::lightweight);
 
             stop_called_ = true;
+
+            // Waiting for all threads below requires supervision services
+            // to have ended, this locality may not have been part of any
+            // termination detection (e.g. if it disconnects).
+            notify_supervision_of_shutdown();
 
             {
                 unlock_guard<std::mutex> ul(mtx_);
