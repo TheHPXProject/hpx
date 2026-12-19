@@ -717,10 +717,11 @@ namespace hpx::supervision::server {
     void registry::leave(
         hpx::id_type const& peer_locality, std::uint64_t const join_epoch)
     {
-        // A graceful leave has nothing to fence against, so it should fully
-        // forget peer_locality's local supervision state immediately rather
-        // than leave a tombstone behind (contrast with the terminal-
-        // notification call site in register_observers(), which passes true).
+        // A graceful leave has nothing to fence against, so it forgets
+        // peer_locality's local supervision state immediately (contrast with
+        // the terminal-notification call site in register_observers(), which
+        // passes true), unless that state is terminal: it stays as the
+        // tombstone then, see cleanup_peer().
         evict_peer(
             peer_locality, join_epoch, any_generation, hpx::invalid_id, false);
     }
@@ -1093,10 +1094,21 @@ namespace hpx::supervision::server {
         // eviction still observes the fence instead of it reverting to
         // "unknown". A later join() re-seeding this locality with a fresh epoch
         // overwrites the tombstone naturally.
+        //
+        // A terminal state stays also if the caller didn't ask for it (a
+        // leave()): the epochs of a locality only go up as long as its
+        // tombstone stays, a later join() continues from it. Code that tells
+        // a loss of an old epoch from a later one relies on it (the record of
+        // lost localities, see parcelset::detail::locality_lost).
         if (!preserve_terminal_state)
         {
             hpx::error_code ec(hpx::throwmode::lightweight);
-            hpx::supervision::remove_target(peer_locality, ec);
+            auto const state = hpx::supervision::query_state(peer_locality, ec);
+            if (ec || !hpx::supervision::is_terminal(state.last_event))
+            {
+                hpx::error_code ec1(hpx::throwmode::lightweight);
+                hpx::supervision::remove_target(peer_locality, ec1);
+            }
         }
     }
 }    // namespace hpx::supervision::server
