@@ -7,11 +7,13 @@
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <concepts>
 #include <cstddef>
 #include <forward_list>
@@ -44,6 +46,24 @@ namespace {
         {
             if (it == sent.position)
                 throw std::runtime_error("comparison at position failed");
+            return it == sent.last;
+        }
+    };
+
+    struct gated_sentinel
+    {
+        std::vector<int>::iterator last;
+        hpx::shared_future<void> gate;
+
+        friend bool operator==(
+            std::vector<int>::iterator const& it, gated_sentinel const& sent)
+        {
+            if (sent.gate.wait_for(std::chrono::seconds(2)) !=
+                hpx::future_status::ready)
+            {
+                throw std::runtime_error(
+                    "endpoint traversal started in caller");
+            }
             return it == sent.last;
         }
     };
@@ -344,6 +364,35 @@ namespace {
         HPX_TEST(std::ranges::equal(values, std::array<int, 4>{{3, 4, 1, 2}}));
     }
 
+    void test_deferred_executor()
+    {
+        auto policy = hpx::execution::seq(hpx::execution::task)
+                          .on(hpx::execution::sequenced_executor{});
+
+        std::vector<int> gated_values{1, 2, 3, 4};
+        hpx::promise<void> resume_traversal;
+        auto gated_result = hpx::ranges::rotate(policy, gated_values.begin(),
+            gated_values.begin() + 2,
+            gated_sentinel{
+                gated_values.end(), resume_traversal.get_future().share()});
+        resume_traversal.set_value();
+        HPX_TEST(gated_result.get().end() == gated_values.end());
+        HPX_TEST(
+            std::ranges::equal(gated_values, std::array<int, 4>{{3, 4, 1, 2}}));
+
+        std::forward_list<int> values{1, 2, 3, 4};
+        using forward_iterator =
+            std::counted_iterator<std::forward_list<int>::iterator>;
+        auto first = forward_iterator(values.begin(), 4);
+        auto middle = forward_iterator(std::next(values.begin(), 2), 2);
+        auto f = hpx::ranges::rotate(policy, first, middle, sentinel{});
+
+        auto r = f.get();
+        HPX_TEST(r.begin().base() == std::next(values.begin(), 2));
+        HPX_TEST(r.end().base() == values.end());
+        HPX_TEST(std::ranges::equal(values, std::array<int, 4>{{3, 4, 1, 2}}));
+    }
+
     int hpx_main()
     {
         test_remove();
@@ -357,6 +406,7 @@ namespace {
         test_rotate_end_without_first_comparison();
         test_scheduler_policy();
         test_single_worker_executor();
+        test_deferred_executor();
         return hpx::local::finalize();
     }
 }    // namespace

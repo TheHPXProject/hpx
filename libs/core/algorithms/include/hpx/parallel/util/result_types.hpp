@@ -19,7 +19,6 @@
 #include <hpx/modules/futures.hpp>
 
 #include <concepts>
-#include <memory>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -491,33 +490,29 @@ namespace hpx::parallel::util {
             }
             else
             {
+                // A policy executor may be deferred or have only one worker.
+                // Run this wrapper on a separate HPX task and keep its future
+                // pending until the algorithm has finished.
                 return hpx::parallel::execution::async_execute(
-                    HPX_FORWARD(Executor, executor),
+                    hpx::execution::parallel_executor{},
                     [operation = HPX_FORWARD(Operation, operation), first,
-                        sentinel]() mutable -> hpx::future<subrange_type> {
-                        std::unique_ptr<Iterator> last;
-                        try
-                        {
-                            last = std::make_unique<Iterator>(
-                                std::ranges::next(first, sentinel));
-                        }
-                        catch (...)
-                        {
-                            return hpx::parallel::detail::handle_exception<
-                                ExPolicy, subrange_type>::call();
-                        }
-
-                        auto to_subrange = [last = HPX_MOVE(last)](
-                                               Iterator iterator) {
-                            return subrange_type(iterator, *last);
-                        };
-                        return hpx::make_future<subrange_type>(
-                            operation(), HPX_MOVE(to_subrange));
-                    })
-                    .then(hpx::launch::sync,
-                        [](hpx::future<hpx::future<subrange_type>>&& outer) {
-                            return outer.get();
-                        });
+                        sentinel]() mutable -> subrange_type {
+                        Iterator last = [&]() -> Iterator {
+                            try
+                            {
+                                return std::ranges::next(first, sentinel);
+                            }
+                            catch (...)
+                            {
+                                using policy_type = decltype(hpx::execution::
+                                        experimental::to_non_task(
+                                            std::declval<ExPolicy>()));
+                                return hpx::parallel::detail::handle_exception<
+                                    policy_type, Iterator>::call();
+                            }
+                        }();
+                        return subrange_type(operation().get(), last);
+                    });
             }
         }
         else
