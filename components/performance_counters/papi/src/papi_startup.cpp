@@ -192,8 +192,12 @@ namespace hpx { namespace performance_counters { namespace papi {
             // fill in common path segments for all counters
             counter_path_elements cpe;
             cpe.objectname_ = p.objectname_;
-            cpe.parentinstancename_ = "locality#*";
-            cpe.parentinstanceindex_ = -1;
+            // The mapper and PAPI event list describe only this locality.
+            cpe.parentinstancename_ = "locality";
+            cpe.parentinstanceindex_ =
+                static_cast<std::int32_t>(get_runtime().get_locality_id(ec));
+            if (ec)
+                return false;
             cpe.instanceindex_ = -1;
 
             // enumerate PAPI presets

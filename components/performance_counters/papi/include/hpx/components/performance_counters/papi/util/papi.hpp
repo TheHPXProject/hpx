@@ -260,7 +260,7 @@ namespace hpx { namespace performance_counters { namespace papi {
         void list_events(std::string const& scope);
 
         // get relevant thread label and index from counter description
-        std::uint32_t get_counter_thread(
+        HPX_COMPONENT_EXPORT std::uint32_t get_counter_thread(
             counter_path_elements const&, std::string&);
 
 }}}}    // namespace hpx::performance_counters::papi::util
