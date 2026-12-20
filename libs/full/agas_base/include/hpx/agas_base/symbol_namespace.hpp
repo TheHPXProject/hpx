@@ -69,6 +69,8 @@ namespace hpx::agas {
 
         hpx::future<hpx::id_type> unbind_async(std::string key) const;
         hpx::id_type unbind(std::string key) const;
+        hpx::future<bool> unbind_if_equals_async(
+            std::string key, naming::gid_type const& expected) const;
 
         hpx::future<bool> on_event(std::string const& name,
             bool call_for_past_events, hpx::id_type lco) const;

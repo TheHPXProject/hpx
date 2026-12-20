@@ -549,9 +549,14 @@ namespace hpx {
                 "threadmanager";
         // }}}
 
-        // invoke the AGAS v2 notifications
 #if defined(HPX_HAVE_NETWORKING)
-        agas::get_big_boot_barrier().trigger();
+        // Threads can be created now: do the work that was held until then,
+        // the actions that were received before (the parcelports run since
+        // the construction of the runtime, and a locality that connects to a
+        // running application is known to the others since its registration
+        // with AGAS) and, on the AGAS root, the notifications of the
+        // localities that have registered while it started.
+        parcel_handler_.release_held();
 #endif
 
         // {{{ launch main

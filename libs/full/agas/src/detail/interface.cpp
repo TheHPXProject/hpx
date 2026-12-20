@@ -72,6 +72,12 @@ namespace hpx::agas::detail::impl {
         return naming::get_agas_client().unregister_name_async(name);
     }
 
+    future<bool> unregister_name_if_equals_async(
+        std::string const& name, hpx::id_type const& expected)
+    {
+        return naming::get_agas_client().unregister_name_async(name, expected);
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     future<hpx::id_type> resolve_name_async(std::string const& name)
     {
@@ -562,6 +568,8 @@ namespace hpx::agas {
 
             detail::unregister_name_async =
                 &detail::impl::unregister_name_async;
+            detail::unregister_name_if_equals_async =
+                &detail::impl::unregister_name_if_equals_async;
             detail::unregister_name = &detail::impl::unregister_name;
 
             detail::resolve_name_async = &detail::impl::resolve_name_async;
