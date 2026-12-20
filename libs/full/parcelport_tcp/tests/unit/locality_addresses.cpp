@@ -162,10 +162,12 @@ void test_any_port_is_valid()
     // an empty address stands for this host, the locality is valid
     HPX_TEST(static_cast<bool>(locality("", 65535)));
 
-    // a list without any entry is kept as a single address
+    // a list without any entry stands for this host, like an empty address
     locality const no_entries(",", 7910);
     HPX_TEST(static_cast<bool>(no_entries));
     HPX_TEST_EQ(no_entries.addresses().size(), std::size_t(1));
+    HPX_TEST_EQ(no_entries.address(), std::string());
+    HPX_TEST(no_entries == locality("", 7910));
 
     // the invalid locality stays invalid when serialized
     HPX_TEST(!static_cast<bool>(round_trip(locality())));
