@@ -202,6 +202,8 @@ namespace hpx::actions {
         process_read_std_input_action_id,
         process_unread_std_input_action_id,
 
+        symbol_namespace_unbind_if_equals_action_id,
+
         last_action_id
     };
     /// \endcond
