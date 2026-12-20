@@ -144,6 +144,23 @@ namespace hpx::supervision {
         /// \param ec Error code receiving the operation result.
         void cancel_all_waiters(hpx::error_code& ec = throws) const;
 
+        /// \brief Refuses (or accepts again) new observers.
+        ///
+        /// While refused, registering a per-target observer
+        /// (register_observer()) or an activity observer
+        /// (register_activity_observer()) with this locality's supervision
+        /// manager fails with hpx::error::service_unavailable, also for
+        /// requests coming from other localities. Observers registered before
+        /// are still notified. Used by a locality that starts leaving (see
+        /// hpx::supervision::finalize()), so that no new observer has to be
+        /// waited for while it leaves. Local-only, not exposed as a remote
+        /// action.
+        ///
+        /// \param refuse Whether to refuse new observers from now on.
+        /// \param ec     Error code receiving the operation result.
+        void refuse_new_observers(
+            bool refuse, hpx::error_code& ec = throws) const;
+
         hpx::future<lifecycle_state> await_terminal(hpx::id_type const& target,
             std::uint64_t epoch = 0,
             std::chrono::steady_clock::duration timeout =
