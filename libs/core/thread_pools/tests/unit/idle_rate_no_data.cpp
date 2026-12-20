@@ -37,6 +37,22 @@ void spin(std::chrono::milliseconds d)
     }
 }
 
+// Waits until pred() is true, but not longer than the deadline, which is only
+// there to end the test if pred() stays false.
+template <typename Pred>
+bool wait_for(Pred&& pred)
+{
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!pred())
+    {
+        if (std::chrono::steady_clock::now() >= deadline)
+            return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
 int main()
 {
 #if defined(HPX_HAVE_THREAD_IDLE_RATES)
@@ -90,15 +106,20 @@ int main()
 
     // The tfunc time of an idle worker moves with its backoff steps, although
     // no thread returns.
-    std::vector<std::int64_t> tfunc_before;
+    auto const wait_for_backoff_steps = [&] {
+        std::vector<std::int64_t> before;
+        for (std::size_t i = 0; i != num_threads; ++i)
+            before.push_back(pool.get_cumulative_duration(i, false));
+        for (std::size_t i = 0; i != num_threads; ++i)
+        {
+            HPX_TEST(wait_for([&] {
+                return before[i] < pool.get_cumulative_duration(i, false);
+            }));
+        }
+    };
+    wait_for_backoff_steps();
     for (std::size_t i = 0; i != num_threads; ++i)
-        tfunc_before.push_back(pool.get_cumulative_duration(i, false));
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    for (std::size_t i = 0; i != num_threads; ++i)
-    {
-        HPX_TEST_LT(tfunc_before[i], pool.get_cumulative_duration(i, false));
         HPX_TEST_EQ(pool.avg_idle_rate(i, false), std::int64_t(10000));
-    }
 
     // Worker 0 spins for 20 ms in one thread, which posts a second one that
     // runs until it is released. The second one is queued before the first
@@ -143,21 +164,16 @@ int main()
 
     // The thread returns; wait until worker 0 has added its time.
     release = true;
-    auto const deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (
-        (!finished || pool.get_cumulative_duration(0, false) == busy_tfunc) &&
-        std::chrono::steady_clock::now() < deadline)
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+    HPX_TEST(wait_for([&] {
+        return finished && pool.get_cumulative_duration(0, false) != busy_tfunc;
+    }));
     HPX_TEST_LT(pool.avg_idle_rate(all, true), std::int64_t(10000));
 
     // No thread runs now: the workers back off, which moves their tfunc time
     // only, so the pool and all workers are fully idle. The workers share
     // their reset points with the pool, so they are read first, without a
     // reset.
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    wait_for_backoff_steps();
     for (std::size_t i = 0; i != num_threads; ++i)
         HPX_TEST_EQ(pool.avg_idle_rate(i, false), std::int64_t(10000));
     HPX_TEST_EQ(pool.avg_idle_rate(all, true), std::int64_t(10000));
