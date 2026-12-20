@@ -218,6 +218,12 @@ Process launch
   to use the same version of |hpx|. The name is registered before the process
   is started, so a launch under a name that another launch holds fails without
   starting a process, and it is unregistered once the id has arrived.
+- ``hpx::components::process::launch_connecting_locality`` with
+  ``hpx::launch::async`` as its first argument returns the child as soon as the
+  process has started, without waiting for it to connect. Its ``locality()``
+  becomes ready once the new locality has connected, and fails with
+  ``hpx::error::network_error`` if the process ended before, so a caller can
+  bound the wait and end the process if it doesn't connect in time.
 
 Supervision Module
 ==================

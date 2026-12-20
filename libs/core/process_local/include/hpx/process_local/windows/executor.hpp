@@ -149,8 +149,52 @@ namespace hpx::process::windows {
             }
         };
 
+        // Calls on_launch_error of an initializer that has one (see
+        // initializer_base::on_launch_error)
+        struct call_on_launch_error
+        {
+            executor& e_;
+
+            explicit call_on_launch_error(executor& e)
+              : e_(e)
+            {
+            }
+
+            template <typename Arg>
+            void operator()(Arg& arg) const noexcept
+            {
+                if constexpr (requires { arg.on_launch_error(e_); })
+                    arg.on_launch_error(e_);
+            }
+        };
+
+        // Starts the child. If the launch fails, also by an exception of an
+        // initializer, the initializers get on_launch_error once all other
+        // hooks are done, before the exception (if any) reaches the caller.
         template <typename... Ts>
         process_handle operator()(Ts&&... ts)
+        {
+            bool started = false;
+            try
+            {
+                process_handle h = launch(started, ts...);
+                if (!started)
+                {
+                    // CreateProcess failed, and no initializer threw for it
+                    (call_on_launch_error(*this)(ts), ...);
+                }
+                return h;
+            }
+            catch (...)
+            {
+                (call_on_launch_error(*this)(ts), ...);
+                throw;
+            }
+        }
+
+    private:
+        template <typename... Ts>
+        process_handle launch(bool& started, Ts&... ts)
         {
             (call_on_CreateProcess_setup(*this)(ts), ...);
             (call_on_CreateProcess_prepare(*this)(ts), ...);
@@ -168,6 +212,7 @@ namespace hpx::process::windows {
             }
             else
             {
+                started = true;
                 try
                 {
                     (call_on_CreateProcess_success(*this)(ts), ...);
@@ -188,7 +233,6 @@ namespace hpx::process::windows {
             return process_handle(proc_info);
         }
 
-    private:
         // ends the child of a launch that failed after the child was started,
         // and closes its handles (see operator())
         void end_child() noexcept
