@@ -103,6 +103,10 @@ In Debug builds the Tracy client also prints extra diagnostic messages
 before |hpx| is configured, |hpx| uses that target and does not apply the
 settings above.
 
+An installed |hpx| package may export a ``tracy::tracy`` wrapper target. If a
+consumer supplies its own target with that name, define it before calling
+``find_package(HPX)`` so the package uses the consumer's target.
+
 On Windows, |hpx| sets ``TRACY_DBGHELP_LOCK=HpxDbgHelp`` on the Tracy client,
 so DbgHelp calls from Tracy and from the symbol lookup in |hpx| share a single
 mutex.
