@@ -38,6 +38,14 @@ namespace hpx::parcelset::policies::tcp {
         else
         {
             addresses_ = hpx::util::split_address_list(addr);
+
+            // A list without any entry (just commas and blanks) is kept as
+            // given, as a single address: a locality constructed from an
+            // address always has one, see operator bool.
+            if (addresses_.empty())
+            {
+                addresses_.push_back(addr);
+            }
         }
     }
 

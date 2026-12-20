@@ -13,6 +13,7 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_TCP)
+#include <hpx/assert.hpp>
 #include <hpx/modules/serialization.hpp>
 
 #include <cstddef>
@@ -38,22 +39,30 @@ namespace hpx::parcelset::policies::tcp {
     // The order of the addresses is the one they were configured in. It is
     // significant: two localities are equal only if they have the same
     // addresses in the same order (and the same port).
+    //
+    // A default constructed locality is invalid: it has no address. Every
+    // locality that is constructed from an address (or a list of them) has
+    // one and is valid, whatever its port. All 65536 port numbers are
+    // legitimate: 0 asks the operating system to pick one when binding, and
+    // 65535 is an ephemeral port the operating system may hand out (it is the
+    // top of the default ephemeral range on macOS and BSD, for instance).
     class locality
     {
     public:
-        locality() noexcept
-          : port_(static_cast<std::uint16_t>(-1))
-        {
-        }
+        locality() noexcept = default;
 
         // 'addr' is a single address or a comma separated list of addresses
-        // (see hpx::util::split_address_list)
+        // (see hpx::util::split_address_list). The locality is valid also if
+        // 'addr' is empty, which stands for this host.
         HPX_EXPORT locality(std::string const& addr, std::uint16_t port);
 
+        // 'addrs' must not be empty (a locality without an address is the
+        // invalid one, see above)
         locality(std::vector<std::string> addrs, std::uint16_t port) noexcept
           : addresses_(HPX_MOVE(addrs))
           , port_(port)
         {
+            HPX_ASSERT(!addresses_.empty());
         }
 
         // The first (preferred) address. This is the only address of a
@@ -91,9 +100,11 @@ namespace hpx::parcelset::policies::tcp {
             return "tcp";
         }
 
-        explicit constexpr operator bool() const noexcept
+        // Whether this locality can be connected to: whether it has an
+        // address. The port doesn't tell, any port number may be in use.
+        explicit operator bool() const noexcept
         {
-            return port_ != static_cast<std::uint16_t>(-1);
+            return !addresses_.empty();
         }
 
         // The serialized form is the list of addresses followed by the port.
@@ -125,7 +136,7 @@ namespace hpx::parcelset::policies::tcp {
             std::ostream& os, locality const& loc) noexcept;
 
         std::vector<std::string> addresses_;
-        std::uint16_t port_;
+        std::uint16_t port_ = 0;
     };
 }    // namespace hpx::parcelset::policies::tcp
 
