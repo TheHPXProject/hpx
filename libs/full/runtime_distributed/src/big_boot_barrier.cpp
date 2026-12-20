@@ -602,12 +602,33 @@ namespace hpx::agas {
             // with the parcels received before (see
             // parcelhandler::hold_until_running). 'hdr' is moved only if the
             // response is held.
+            //
+            // A locality registering while AGAS starts takes part in the
+            // startup synchronization: its response carries the endpoints of
+            // all localities registered by the time it is sent (see
+            // apply_notification). One registering after that is answered
+            // through the parcelhandler like any later one (see below), so
+            // that a failure to send the response is handled by its policy
+            // (e.g. a connection reset with node fault tolerance), not taken
+            // for a fatal error of the startup.
+            bool const startup_synchronization =
+                agas_client.get_status() == hpx::state::starting;
+            std::uint32_t const target_locality_id =
+                naming::get_locality_id_from_gid(prefix);
             if (parcelset::get_parcel_handler().hold_until_running(
                     [&]() -> hpx::move_only_function<void()> {
-                        return util::one_shot(hpx::bind_front(
-                            &big_boot_barrier::apply_notification, &bbb, 0,
-                            naming::get_locality_id_from_gid(prefix), dest,
-                            HPX_MOVE(hdr)));
+                        if (startup_synchronization)
+                        {
+                            return util::one_shot(hpx::bind_front(
+                                &big_boot_barrier::apply_notification, &bbb, 0,
+                                target_locality_id, dest, HPX_MOVE(hdr)));
+                        }
+                        return util::one_shot(
+                            [&bbb, target_locality_id, dest,
+                                hdr = HPX_MOVE(hdr)]() mutable {
+                                bbb.apply_late(0, target_locality_id, dest,
+                                    notify_worker_action(), HPX_MOVE(hdr));
+                            });
                     }))
             {
                 // leaving through here releases the bbb lock (scoped_lock's
