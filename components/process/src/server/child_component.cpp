@@ -162,14 +162,19 @@ namespace hpx::components::process::server {
         return code;
     }
 
-    hpx::id_type child::locality() const
+    hpx::future<hpx::id_type> child::locality() const
     {
-        return locality_;
+        // A future of its own for every caller, which the action hands back
+        // once it is ready (a remote caller gets the id then).
+        return locality_.then(
+            hpx::launch::sync, [](hpx::shared_future<hpx::id_type> const& id) {
+                return id.get();    // rethrows if the child ended first
+            });
     }
 
-    void child::set_locality(hpx::id_type const& locality)
+    void child::set_locality(hpx::shared_future<hpx::id_type> locality)
     {
-        locality_ = locality;
+        locality_ = HPX_MOVE(locality);
     }
 
     std::optional<int> child::try_get_exit_code()

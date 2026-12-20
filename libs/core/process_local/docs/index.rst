@@ -67,13 +67,21 @@ host that belongs to the Slurm allocation of this process.
 The process component (``hpx::components::process``) uses this module to start
 child processes on any locality, with the same initializers. Its function
 ``hpx::components::process::launch_connecting_locality`` launches a program as a
-new locality of the running application, on another host if its first argument
-is ``on_host``. The function returns once the new locality has connected, so
-its id is known then. The ``locality()`` of the child it returns is a future of
-that id. It asks the child component for the id, which doesn't wait for the
-locality, but the future may still be pending until that component has
-answered: ``locality().get()`` or ``locality(hpx::launch::sync)`` waits for it
-and is the id.
+new locality of the running application, on another host if ``on_host``
+precedes the program. Without a launch policy, the function returns once the
+new locality has connected, so its id is known then. The ``locality()`` of the
+child it returns is a future of that id. It asks the child component for the
+id, which doesn't wait for the locality, but the future may still be pending
+until that component has answered: ``locality().get()`` or
+``locality(hpx::launch::sync)`` waits for it and is the id.
+
+With ``hpx::launch::async`` as its first argument, the function returns as soon
+as the process has started, before the locality has connected. The future
+``locality()`` returns then becomes ready once the locality has connected, and
+fails with ``hpx::error::network_error`` if the process (or the launcher that
+started it on another host) ends before. A caller that doesn't want to wait
+indefinitely bounds the wait with ``wait_for()`` on that future, and ends the
+process with ``terminate()`` if the locality hasn't connected in time.
 
 See the :ref:`API reference <modules_process_local_api>` of this module for more
 details.

@@ -52,6 +52,16 @@ namespace hpx::process::posix {
                 group_->started(e.child_pid);
             }
 
+            // The launch failed after the child was started (another
+            // initializer threw), and the executor has ended and collected
+            // the child: its id, which is the group's, may be reused from
+            // now on. The group must not signal it anymore.
+            template <class PosixExecutor>
+            void on_launch_error(PosixExecutor&) const noexcept
+            {
+                group_->abandon();
+            }
+
         private:
             process_group* group_;
         };
@@ -64,6 +74,7 @@ namespace hpx::process::posix {
         // only async-signal-safe calls
         static void setup_child() noexcept;
         void started(pid_t pid) noexcept;
+        void abandon() noexcept;
 
         pid_t pgid_ = -1;
         // where the group is registered for the signals passed on to it
