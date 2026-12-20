@@ -195,18 +195,20 @@ namespace hpx::components {
     future<hpx::id_type> create_named_at_home_async(
         hpx::id_type const& home, hpx::id_type const& target, Ts&&... vs)
     {
+        // (checked first: the id of an object on the calling locality would
+        // otherwise pass for the calling locality below)
+        if (home && !naming::is_locality(home))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "components::create_named_at_home_async",
+                "The id passed as the home is not representing a locality");
+        }
+
         if (!home ||
             naming::get_locality_id_from_id(home) == agas::get_locality_id())
         {
             return create_named_async<Component>(
                 target, HPX_FORWARD(Ts, vs)...);
-        }
-
-        if (!naming::is_locality(home))
-        {
-            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                "components::create_named_at_home_async",
-                "The id passed as the home is not representing a locality");
         }
 
         using action_type =
