@@ -1283,9 +1283,34 @@ namespace hpx::components::server {
                 continue;
 
             indirect_packaged_task ipt;
-            callbacks.emplace_back(ipt.get_future());
-            hpx::post_cb(
-                action_type(), id, HPX_MOVE(ipt), locality, endpoints, forced);
+            future<void> callback = ipt.get_future();
+            try
+            {
+                hpx::post_cb(action_type(), id, HPX_MOVE(ipt), locality,
+                    endpoints, forced);
+            }
+            catch (hpx::exception const& e)
+            {
+                // The locality was registered when the list above was made.
+                // If it can't be resolved anymore, it has disconnected since
+                // (for instance, it calls hpx::disconnect at the same time as
+                // this locality): it has no connections to drop anymore. AGAS
+                // reports such a locality as unknown (bad_parameter) until
+                // this locality has recorded its disconnect (a destination
+                // recorded as disconnected completes the callback with
+                // locality_was_disconnected instead of throwing).
+                if (e.get_error() != hpx::error::bad_parameter &&
+                    e.get_error() != hpx::error::locality_was_disconnected)
+                {
+                    throw;
+                }
+
+                // Don't wait for its callback: the packaged task was
+                // consumed by the failed post_cb, its future would never
+                // become ready (or report a broken promise).
+                continue;
+            }
+            callbacks.emplace_back(HPX_MOVE(callback));
         }
 
         wait_all_ignore_disconnected_localities(callbacks);
