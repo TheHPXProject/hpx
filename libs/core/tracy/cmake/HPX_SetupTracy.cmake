@@ -69,9 +69,17 @@ if(NOT TARGET tracy::tracy)
   # while scanning hpx_core, before TracyClient references them. Link options
   # propagate to installed consumers without introducing a target-level cycle.
   if(MINGW AND HPX_WITH_STATIC_LINKING)
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+      set(hpx_tracy_dbghelp_prefix "_")
+    else()
+      set(hpx_tracy_dbghelp_prefix "")
+    endif()
     target_link_options(
-      TracyClient INTERFACE "LINKER:--undefined=HpxDbgHelpInit"
-      "LINKER:--undefined=HpxDbgHelpLock" "LINKER:--undefined=HpxDbgHelpUnlock"
+      TracyClient
+      INTERFACE
+      "LINKER:--undefined=${hpx_tracy_dbghelp_prefix}HpxDbgHelpInit"
+      "LINKER:--undefined=${hpx_tracy_dbghelp_prefix}HpxDbgHelpLock"
+      "LINKER:--undefined=${hpx_tracy_dbghelp_prefix}HpxDbgHelpUnlock"
     )
   endif()
   target_compile_features(TracyClient PRIVATE cxx_std_${HPX_CXX_STANDARD})
