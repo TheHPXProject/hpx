@@ -932,10 +932,19 @@ namespace hpx {
         hpx::chrono::steady_duration const& timeout = hpx::get_future_timeout(),
         hpx::error_code& ec = hpx::throws)
     {
-        if (f.wait_for(timeout, ec) == hpx::future_status::timeout || ec)
+        if (f.wait_for(timeout, ec) == hpx::future_status::timeout)
         {
             HPX_THROWS_IF(ec, hpx::error::future_wait_timed_out, function_name,
                 "future.wait_for timed out");
+        }
+
+        // With a non-throwing ec, a timeout (or an error reported by
+        // wait_for itself, which is kept as it is) ends here. Calling get
+        // would wait for the future without bound, and would overwrite ec.
+        // Return what get returns for an error instead.
+        if (ec)
+        {
+            return lcos::detail::future_value<T>::get_default();
         }
         return f.get(ec);
     }
