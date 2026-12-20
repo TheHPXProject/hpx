@@ -105,6 +105,7 @@ namespace hpx::supervision::server {
         std::uint64_t generation;
     };
 
+    /// Server component managing discovered supervision peers.
     class registry : public hpx::components::component_base<registry>
     {
     public:
@@ -242,7 +243,9 @@ namespace hpx::supervision::server {
         /// keeps its name, so that other localities can still discover it
         /// (see cleanup_failed_peer()). A live peer whose requests fail
         /// anyway (only its connection to this locality broke) loses its
-        /// name, but binds it again with its next heartbeat. A peer that
+        /// name, but binds it again with its next heartbeat, if it runs
+        /// supervision dispatch (hpx::supervision::init()); a registry name
+        /// registered without init() isn't bound again. A peer that
         /// completed
         /// (event::completed) removed its name itself in
         /// hpx::supervision::finalize() and may have registered it again
@@ -358,7 +361,8 @@ namespace hpx::supervision::server {
         /// Unregisters the registry name (see registry_name()) of a peer
         /// that evict_fenced() found lost, fire-and-forget. Never removes the
         /// name of this registry's own locality. A peer that is alive after
-        /// all binds its name again with its next heartbeat.
+        /// all binds its name again with its next heartbeat, if it runs
+        /// supervision dispatch (hpx::supervision::init()).
         ///
         /// \param peer_locality The lost peer locality.
         static void unregister_lost_peer_name(

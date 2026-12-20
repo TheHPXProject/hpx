@@ -17,6 +17,9 @@
 //     them alive;
 //   - a join() of a worker that is joined automatically, before, while or
 //     after that join, returns the same entry and its join epoch;
+//   - an announcement that names another registry than the current one of
+//     this locality (one that was on its way while an earlier cycle ended)
+//     is not followed by a join, one that names the current one is;
 //   - finalize() leaves the joins of its cycle, and only those: a worker
 //     the test joined as well stays joined until the test leaves it.
 //
@@ -235,6 +238,21 @@ namespace {
             HPX_TEST(!hpx::supervision::is_terminal(state.last_event));
         }
         HPX_TEST(!is_joined(third.locality));
+
+        // An announcement of the third worker that names another registry
+        // than the current one of this locality, as one sent to an earlier
+        // cycle would, is dropped (wait a bit, a join would take a few
+        // milliseconds). Any id but the one of this locality's registry
+        // will do, here the worker's locality.
+        hpx::supervision::testing::announce_for_testing(
+            hpx::find_here(), third.locality, third.locality.get_gid());
+        hpx::this_thread::sleep_for(std::chrono::seconds(1));
+        HPX_TEST(!is_joined(third.locality));
+
+        // ... one that names it is followed by a join
+        hpx::supervision::testing::announce_for_testing(
+            hpx::find_here(), third.locality, registry.get_id().get_gid());
+        HPX_TEST(wait_until([&] { return is_joined(third.locality); }));
 
         // Leaving its join of the second worker releases only the test's
         // reference: the automatic join still holds the entry.

@@ -467,8 +467,9 @@ namespace tests {
     public:
         static T& get()
         {
-            static char d[sizeof(T)];
-            return *reinterpret_cast<T*>(d);
+            alignas(T) static char d[sizeof(T)];
+            void* const storage = d;
+            return *static_cast<T*>(storage);
         }
     };
 

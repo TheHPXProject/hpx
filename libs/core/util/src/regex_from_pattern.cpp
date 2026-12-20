@@ -62,6 +62,47 @@ namespace hpx::util {
 
             return result;
         }
+
+        // A backslash makes the following character literal in the glob
+        // pattern. Preserve that by escaping regex metacharacters instead of
+        // dropping the backslash.
+        [[nodiscard]] inline std::string regex_from_escaped_character(char c)
+        {
+            switch (c)
+            {
+            case '\\':
+                [[fallthrough]];
+            case '^':
+                [[fallthrough]];
+            case '$':
+                [[fallthrough]];
+            case '.':
+                [[fallthrough]];
+            case '|':
+                [[fallthrough]];
+            case '?':
+                [[fallthrough]];
+            case '*':
+                [[fallthrough]];
+            case '+':
+                [[fallthrough]];
+            case '(':
+                [[fallthrough]];
+            case ')':
+                [[fallthrough]];
+            case '[':
+                [[fallthrough]];
+            case ']':
+                [[fallthrough]];
+            case '{':
+                [[fallthrough]];
+            case '}':
+                return std::string("\\") + c;
+
+            default:
+                return std::string(1, c);
+            }
+        }
     }    // namespace detail
 
     std::string regex_from_pattern(std::string const& pattern, error_code& ec)
@@ -97,7 +138,7 @@ namespace hpx::util {
                         pattern);
                     return "";
                 }
-                result.append(1, *it);
+                result.append(detail::regex_from_escaped_character(*it));
                 break;
 
             // escape regex special characters

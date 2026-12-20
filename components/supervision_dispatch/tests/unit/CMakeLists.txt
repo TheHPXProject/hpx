@@ -13,20 +13,20 @@ set(tests
     failure_detection_join
     fan_out_join
     fenced_dispatch
+    finalize_refuses_observers
     finalize_with_pending_sweep
     query_publish
     registry_evict_fenced
     registry_join
     registry_mirroring
-    registry_name_repair
     registry_snapshot
 )
 
-# discovery_init_liveness and discovery_policy need a second locality, which a
-# build without networking can't run
+# discovery_init_liveness, discovery_policy and registry_name_repair need a
+# second locality, which a build without networking can't run
 if(HPX_WITH_NETWORKING)
   list(APPEND tests discovery_init_liveness discovery_policy
-       register_fenced_action
+       register_fenced_action registry_name_repair
   )
 endif()
 
@@ -139,6 +139,8 @@ set(fan_out_join_PARAMETERS LOCALITIES 2)
 set(fan_out_join_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
 set(fenced_dispatch_PARAMETERS LOCALITIES 2)
+
+set(finalize_refuses_observers_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
 
 set(finalize_with_pending_sweep_PARAMETERS LOCALITIES 2)
 

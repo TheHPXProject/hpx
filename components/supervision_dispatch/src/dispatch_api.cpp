@@ -20,6 +20,7 @@
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/runtime_local.hpp>
+#include <hpx/modules/supervision.hpp>
 #include <hpx/modules/synchronization.hpp>
 
 #include <hpx/supervision_dispatch/discovery.hpp>
@@ -155,9 +156,12 @@ namespace {
         std::uint64_t cycle_ = 0;
 
         // The peers that announced themselves while this locality was still
-        // initializing, i.e. before registry_ was installed; they are joined
-        // once init() succeeded. Guarded by mtx_.
-        std::vector<hpx::id_type> announced_while_initializing_;
+        // initializing, i.e. before registry_ was installed, each with the
+        // registry of this locality it announced itself to; they are joined
+        // once init() succeeded, if that is the registry of this cycle (see
+        // auto_join()). Guarded by mtx_.
+        std::vector<std::pair<hpx::id_type, hpx::naming::gid_type>>
+            announced_while_initializing_;
 
         // The joins started for announcing peers that may still be in
         // flight, with the locality each of them joins, so that finalize()
@@ -175,14 +179,38 @@ namespace {
         // returned) holds a reference of its own, which stays (see
         // registry::leave()). Guarded by mtx_.
         std::vector<hpx::supervision::joined_peer> joins_;
+
+        // Set once finalize() starts, cleared by the next init(): the
+        // registries of this locality join no peers in between, see
+        // detail::refuses_joins(). Unlike state_, it stays set once finalize()
+        // has returned, as a registry handle may be kept beyond it. Relaxed:
+        // it publishes no other data, a join that raced with finalize() is
+        // refused by the supervision manager (refuse_new_observers()).
+        std::atomic<bool> refusing_joins_{false};
     };
 
-    // Meyer's singleton: constructed on first use, destroyed at program exit,
-    // and shared by every init()/finalize()/is_initialized() call on this
-    // locality.
+    // Singleton constructed on first use and shared by every
+    // init()/finalize()/is_initialized() call on this locality.
+    //
+    // It is deliberately never destroyed. A process that exits without
+    // calling finalize() (e.g. through exit() from an HPX thread) would
+    // otherwise destroy registry_ while its name is still registered, and
+    // registry_'s destructor would unregister that name. As the name is kept
+    // on locality 0 (see registry_name()), that is a remote AGAS call, made
+    // from a static destructor long after the runtime has stopped. On
+    // Windows, static destructors run on the exiting thread after all other
+    // threads, including the parcelport's, were killed, so the reply never
+    // arrives and the process never finishes exiting. finalize() already
+    // releases everything that has to be released while the runtime is up,
+    // so nothing is lost by leaking the (small) object itself.
     dispatch_state& get_dispatch_state() noexcept
     {
-        static dispatch_state state;
+        // The allocation happens only once, on the first use of supervision
+        // dispatch on this locality. If even that small allocation fails,
+        // nothing could work anyway, so terminating (as noexcept implies) is
+        // the right response.
+        // NOLINTNEXTLINE(bugprone-unhandled-exception-at-new)
+        static dispatch_state& state = *new dispatch_state();
         return state;
     }
 
@@ -282,6 +310,23 @@ namespace {
         }
     }
 
+    // See hpx::supervision::testing::set_init_hook_for_testing().
+    hpx::spinlock init_hook_mtx;
+    hpx::function<void()> init_hook;
+
+    void run_init_hook()
+    {
+        hpx::function<void()> hook;
+        {
+            std::scoped_lock<hpx::spinlock> l(init_hook_mtx);
+            hook = init_hook;
+        }
+        if (hook)
+        {
+            hook();
+        }
+    }
+
     // Runs the actual initialization sequence. Only ever invoked by the caller
     // that won the uninitialized -> initializing transition. Returns the peers
     // the discovery pass joined.
@@ -294,7 +339,25 @@ namespace {
         // before it is registered, so no peer can ever discover and join a
         // not-yet-started locality.
         hpx::id_type const& here = hpx::find_here();
+
+        // Create the registry before accepting observers and joins again
+        // below: its construction may throw, before the rollback below is in
+        // place, and would leave them accepted then. Nobody can join it before
+        // its name is registered anyway.
         auto local_registry = hpx::supervision::registry(here);
+
+        // A finalize() before refused new observers and joins, accept them
+        // again. Before the discovery below, which joins the peers found.
+        // Remember whether they were refused: if this initialization fails,
+        // the rollback below closes them again, as nothing that serves
+        // observers and joins (heartbeat, failure detection) runs then.
+        bool const was_refusing =
+            ds.refusing_joins_.exchange(false, std::memory_order_relaxed);
+        {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            hpx::supervision::get_supervision_manager().refuse_new_observers(
+                false, ec);
+        }
 
         std::vector<hpx::supervision::discovered_peer> joined;
 
@@ -316,6 +379,10 @@ namespace {
                 {
                     replace_stale_name(local_registry);
                 }
+
+                // A test may make the initialization fail here, see
+                // hpx::supervision::testing::set_init_hook_for_testing().
+                run_init_hook();
 
                 // Step 4: single reactive discover_and_join() pass over the
                 // localities the discovery policy selects. Peers may join
@@ -368,6 +435,19 @@ namespace {
                         hpx::supervision::event::failed, started_epoch, ec2);
                 }
 
+                // Step 7: refuse new observers and joins again if a finalize()
+                // had refused them before, see above: the lifecycle goes back
+                // to uninitialized, where a finalize() is a no-op that
+                // wouldn't close them anymore.
+                if (was_refusing)
+                {
+                    ds.refusing_joins_.store(true, std::memory_order_relaxed);
+
+                    hpx::error_code ec2(hpx::throwmode::lightweight);
+                    hpx::supervision::get_supervision_manager()
+                        .refuse_new_observers(true, ec2);
+                }
+
                 std::rethrow_exception(e);
             });
         return joined;
@@ -377,6 +457,23 @@ namespace {
     // its supervision runtime is active, see announce_to_peers().
     void announce_to_peers(
         std::vector<hpx::supervision::discovered_peer> const& peers);
+
+    // See hpx::supervision::testing::set_finalize_hook_for_testing().
+    hpx::spinlock finalize_hook_mtx;
+    hpx::function<void()> finalize_hook;
+
+    void run_finalize_hook()
+    {
+        hpx::function<void()> hook;
+        {
+            std::scoped_lock<hpx::spinlock> l(finalize_hook_mtx);
+            hook = finalize_hook;
+        }
+        if (hook)
+        {
+            hook();
+        }
+    }
 
     bool needs_stopping(std::atomic<bool> const& flag,
         std::memory_order const mo = std::memory_order_relaxed) noexcept
@@ -481,9 +578,9 @@ namespace {
     //     the continuation returns, so a peer's entry in the map of running
     //     probes stays pending until its probe has finished, and later sweeps
     //     skip the peer until then. The continuation itself only reads the
-    //     stop and lifecycle flags of dispatch_state, which is a function-local
-    //     static (see get_dispatch_state()) and therefore outlives the
-    //     runtime. The probe only touches a captured-by-value shadow/epoch and calls
+    //     stop and lifecycle flags of dispatch_state, which is never destroyed
+    //     (see get_dispatch_state()) and therefore outlives the runtime. The
+    //     probe only touches a captured-by-value shadow/epoch and calls
     //     publish_event against that local shadow; neither reaches into
     //     dispatch_state's registry_, so they cannot race finalize()'s
     //     teardown. Probe failures are reported through hpx::error_code
@@ -1298,7 +1395,13 @@ namespace {
     // that cycle is still the current one: if it ended, and a new cycle
     // started, the new cycle is not asked to join a peer announced to the
     // old one.
+    //
+    // An announcement names the registry of this locality the peer joined
+    // (announced_to). One that was still on its way while that registry's
+    // cycle ended is dropped as well: the peer never joined the registry of
+    // the current cycle, so this cycle doesn't owe it a join in turn.
     void auto_join(hpx::id_type const& peer,
+        hpx::naming::gid_type const& announced_to,
         std::optional<std::uint64_t> const announced_in_cycle = std::nullopt)
     {
         dispatch_state& ds = get_dispatch_state();
@@ -1316,12 +1419,20 @@ namespace {
             auto const state = ds.state_.load(std::memory_order_acquire);
             if (state == dispatcher_lifecycle_state::initializing)
             {
-                ds.announced_while_initializing_.push_back(peer);
+                // registry_ isn't installed yet: the registry is checked
+                // once it is, see init()
+                ds.announced_while_initializing_.emplace_back(
+                    peer, announced_to);
                 return;
             }
             if (state != dispatcher_lifecycle_state::active)
             {
                 return;    // finalize() started
+            }
+            if (!ds.registry_ ||
+                ds.registry_.get_id().get_gid() != announced_to)
+            {
+                return;    // announced to the registry of an earlier cycle
             }
             local_registry = ds.registry_;
             cycle = ds.cycle_;
@@ -1377,10 +1488,12 @@ namespace hpx::supervision::detail {
 
     // Free function (needs external linkage for the plain action wrapping it
     // below), run on a locality a peer announced itself to, see
-    // announce_to_peers().
-    void peer_ready_impl(hpx::id_type const& peer)
+    // announce_to_peers(). registry is the registry of this locality the peer
+    // joined, as a plain gid: the announcement doesn't keep it alive.
+    void peer_ready_impl(
+        hpx::id_type const& peer, hpx::naming::gid_type const& registry)
     {
-        auto_join(peer);
+        auto_join(peer, registry);
     }
 }    // namespace hpx::supervision::detail
 
@@ -1407,10 +1520,20 @@ namespace {
         hpx::id_type const here = hpx::find_here();
         for (hpx::supervision::discovered_peer const& peer : peers)
         {
+            // The peer joins in turn only if the registry this locality
+            // joined is still the one of its current cycle, see auto_join().
+            if (!peer.registry_client)
+            {
+                continue;
+            }
+            hpx::naming::gid_type const registry =
+                hpx::naming::detail::get_stripped_gid(
+                    peer.registry_client.get_id().get_gid());
+
             hpx::detail::try_catch_exception_ptr(
                 [&]() {
                     hpx::post<supervision_dispatch_peer_ready_action>(
-                        peer.locality, here);
+                        peer.locality, here, registry);
                 },
                 [](std::exception_ptr const&) {
                     // best effort only, see above
@@ -1433,6 +1556,13 @@ namespace hpx::supervision {
     }
 
     namespace testing {
+
+        void announce_for_testing(hpx::id_type const& to,
+            hpx::id_type const& peer, hpx::naming::gid_type const& registry)
+        {
+            hpx::post<supervision_dispatch_peer_ready_action>(
+                to, peer, hpx::naming::detail::get_stripped_gid(registry));
+        }
 
         std::vector<server::peer_snapshot> local_snapshot_peers()
         {
@@ -1479,6 +1609,18 @@ namespace hpx::supervision {
             {
                 local_heartbeat_task.get();
             }
+        }
+
+        void set_finalize_hook_for_testing(hpx::function<void()> hook)
+        {
+            std::scoped_lock<hpx::spinlock> l(finalize_hook_mtx);
+            finalize_hook = HPX_MOVE(hook);
+        }
+
+        void set_init_hook_for_testing(hpx::function<void()> hook)
+        {
+            std::scoped_lock<hpx::spinlock> l(init_hook_mtx);
+            init_hook = HPX_MOVE(hook);
         }
 
         bool failure_detection_sweep_in_flight_for_testing()
@@ -1539,11 +1681,12 @@ namespace hpx::supervision {
         {
             // Peers announcing themselves from now on are joined, if asked
             // to (see init_params::auto_join).
+            std::uint64_t this_cycle = 0;
             {
                 std::scoped_lock<hpx::spinlock> l(ds.mtx_);
                 ds.auto_join_ = params.auto_join;
                 ds.announced_while_initializing_.clear();
-                ++ds.cycle_;    // a new cycle starts, see auto_join()
+                this_cycle = ++ds.cycle_;    // a new cycle starts
             }
 
             // Winner: publish in_flight_init_ before running the sequence so
@@ -1558,7 +1701,9 @@ namespace hpx::supervision {
                     {
                         std::vector<discovered_peer> const joined =
                             result.get();
-                        std::vector<hpx::id_type> announced;
+                        std::vector<
+                            std::pair<hpx::id_type, hpx::naming::gid_type>>
+                            announced;
                         std::uint64_t cycle = 0;
                         registry local_registry;
                         {
@@ -1606,9 +1751,9 @@ namespace hpx::supervision {
                         // are bound to this cycle: if it ends meanwhile, and
                         // a new one starts, they are dropped (see
                         // auto_join()).
-                        for (hpx::id_type const& peer : announced)
+                        for (auto const& [peer, announced_to] : announced)
                         {
-                            auto_join(peer, cycle);
+                            auto_join(peer, announced_to, cycle);
                         }
                         announce_to_peers(joined);
                         return local_registry;
@@ -1626,9 +1771,22 @@ namespace hpx::supervision {
                     return {};
                 });
 
+            // Published for the init() calls arriving while this cycle
+            // initializes, but only if it still does: the continuation above
+            // runs inline if the sequence completed already, and may suspend
+            // (sending the announcements) after it made the cycle active. A
+            // finalize() may then have ended this cycle, and a new init() may
+            // have started the next one meanwhile, whose callers must not
+            // attach to this cycle's registry.
             {
                 std::scoped_lock<hpx::spinlock> l(ds.mtx_);
-                ds.in_flight_init_ = sf;
+                // acquire: finalize() changes state_ without holding mtx_
+                if (ds.cycle_ == this_cycle &&
+                    ds.state_.load(std::memory_order_acquire) ==
+                        dispatcher_lifecycle_state::initializing)
+                {
+                    ds.in_flight_init_ = sf;
+                }
             }
 
             return sf;
@@ -1710,6 +1868,22 @@ namespace hpx::supervision {
             // event published, no name touched, no component destroyed.
             return;
         }
+
+        // This locality is leaving: refuse new observers right away, so that
+        // no other locality starts waiting for it, and it starts no new
+        // deliveries (which would wait for the new observer), while it leaves.
+        // The registries of this locality refuse new joins for the same
+        // reason, until the next init() (see detail::refuses_joins()).
+        // Observers registered before still get the completed event below.
+        ds.refusing_joins_.store(true, std::memory_order_relaxed);
+        {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            hpx::supervision::get_supervision_manager().refuse_new_observers(
+                true, ec);
+        }
+
+        // testing support
+        run_finalize_hook();
 
         // Signal the loops to stop as early as possible, before any teardown of
         // the state the loops still reference.
@@ -1840,6 +2014,12 @@ namespace hpx::supervision {
         {
             std::rethrow_exception(publish_failure);
         }
+    }
+
+    bool detail::refuses_joins() noexcept
+    {
+        dispatch_state const& ds = get_dispatch_state();
+        return ds.refusing_joins_.load(std::memory_order_relaxed);
     }
 
     bool is_initialized() noexcept

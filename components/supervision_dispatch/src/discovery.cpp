@@ -406,7 +406,11 @@ namespace hpx::supervision {
 
             // Not (yet) successfully joined by the deadline: either the join is
             // still pending (timed out), or it already settled with an
-            // exception. Either way, once this join() eventually resolves, undo
+            // exception. A peer that is leaving (hpx::supervision::finalize()
+            // started there) refuses the join with
+            // hpx::error::service_unavailable; it is dropped like any other
+            // peer that couldn't be joined, it is not an error of this call.
+            // Either way, once this join() eventually resolves, undo
             // its registration so registry::snapshot_peers() cannot surface a
             // peer that fan_out_join() never reported as joined. leave()
             // tolerates both outcomes - its continuation checks has_exception()

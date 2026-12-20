@@ -68,9 +68,20 @@ inline std::vector<std::uint32_t> worker_peers()
 }
 HPX_PLAIN_ACTION(worker_peers, worker_peers_action)
 
-// Ends the process without telling anybody.
+// Ends the process without telling anybody, and without running any code in
+// it, like a real crash would.
 inline void crash()
 {
+#if defined(HPX_WINDOWS)
+    // std::_Exit ends in ExitProcess on Windows, which still runs the
+    // destructors of the static objects of all loaded modules on the calling
+    // HPX thread (see crash() in failure_detection_lost_results_actions.hpp).
+    // They may suspend it, and nothing would resume it anymore.
+    // TerminateProcess ends the process at once, as std::_Exit does on POSIX
+    // systems.
+    ::TerminateProcess(::GetCurrentProcess(), 0);
+#else
     std::_Exit(0);
+#endif
 }
 HPX_PLAIN_ACTION(crash, crash_action)

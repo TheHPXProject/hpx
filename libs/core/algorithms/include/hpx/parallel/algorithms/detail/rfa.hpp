@@ -201,8 +201,8 @@ namespace hpx::parallel::detail::rfa {
         }
     };
 
-    HPX_CXX_CORE_EXPORT inline char
-        hpx_rfa_bin_host_buffer[sizeof(RFA_bins<double>)];
+    HPX_CXX_CORE_EXPORT alignas(
+        double) inline char hpx_rfa_bin_host_buffer[sizeof(RFA_bins<double>)];
 
     ///Class to hold a reproducible summation of the numbers passed to it
     ///
@@ -251,8 +251,8 @@ namespace hpx::parallel::detail::rfa {
         ///Return a binned floating-point reference bin
         inline ftype const* binned_bins(int const x) const
         {
-            return &reinterpret_cast<RFA_bins<ftype>&>(
-                hpx_rfa_bin_host_buffer)[x];
+            void* const bins = hpx_rfa_bin_host_buffer;
+            return &(*static_cast<RFA_bins<ftype>*>(bins))[x];
         }
 
         ///Get the bit representation of a float

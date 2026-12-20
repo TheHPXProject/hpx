@@ -482,6 +482,22 @@ namespace hpx::supervision::server {
                 "locality");
         }
 
+        // A locality that is leaving (or has left, until it is initialized
+        // again) joins no peers anymore: a join registers observers with the
+        // peer, which then sends notifications here that nobody needs
+        // anymore. A peer that is leaving refuses the registrations below
+        // with the same error, see hpx::supervision::finalize(): the join
+        // fails, and the callers (fan_out_join()) drop the peer, as they do
+        // for every peer that couldn't be joined.
+        if (hpx::supervision::detail::refuses_joins())
+        {
+            HPX_THROW_EXCEPTION(hpx::error::service_unavailable,
+                "hpx::supervision::server::registry::join",
+                "locality {} does not join peers anymore: it is leaving "
+                "(hpx::supervision::finalize() was called)",
+                hpx::get_locality_id());
+        }
+
         // Reserve ownership of peer_locality before performing any of
         // the remote registration calls.
         std::optional<joined_peer> existing = reserve_ownership(peer_locality);
@@ -509,6 +525,11 @@ namespace hpx::supervision::server {
         std::uint64_t generation = 0;
         bool need_publish_started = true;
 
+        // Whether this locality already kept a record of peer_locality before
+        // this join, e.g. the terminal record of an earlier peer that was
+        // evicted. A failed join must not remove it, see the rollback below.
+        bool had_local_record = false;
+
         hpx::detail::try_catch_exception_ptr(
             [&] {
                 // join() itself must not rely solely on a future notification to
@@ -531,6 +552,9 @@ namespace hpx::supervision::server {
                     std::uint64_t seed_epoch = !ec ? local_state.epoch : 0;
                     if (!ec)
                     {
+                        had_local_record = local_state.last_event !=
+                            hpx::supervision::event::unknown;
+
                         if (hpx::supervision::is_terminal(
                                 local_state.last_event))
                         {
@@ -611,8 +635,12 @@ namespace hpx::supervision::server {
                 // Clean up any target state seeded by this failed join *before*
                 // releasing the reservation, so a concurrent join() for the
                 // same peer cannot have its freshly published state removed by
-                // this failed attempt.
-                if (need_publish_started)
+                // this failed attempt. A record that was there before this
+                // join stays: it was not created by this attempt (a kept
+                // terminal record of an earlier peer, its observers and
+                // waiters), and a peer that refuses the join (it is leaving,
+                // see hpx::supervision::finalize()) must not erase it.
+                if (need_publish_started && !had_local_record)
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
                     hpx::supervision::remove_target(peer_locality, ec);
@@ -954,7 +982,10 @@ namespace hpx::supervision::server {
         // finalized and initialized again before this request arrived. The
         // peer's heartbeat binds the name again within about one heartbeat
         // interval (see repair_registry_name() in dispatch_api.cpp), so this
-        // only hides a live peer from discovery for that long.
+        // only hides a live peer from discovery for that long. A registry
+        // whose name was registered without hpx::supervision::init() has no
+        // heartbeat, its name stays removed; removing only the binding of the
+        // lost registry needs a conditional unbind in AGAS (#8761).
         //
         // Starting the request may throw (e.g. while the runtime is shutting
         // down). That is best effort as well: it is logged, not propagated.
