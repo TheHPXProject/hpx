@@ -1,4 +1,4 @@
-# Copyright (c) 2022 Srinivas Yadav
+# Copyright (c) 2022-2026 Srinivas Yadav
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -152,8 +152,8 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
   hpx_option(
     HPX_WITH_Eve_TAG
     STRING
-    "Eve repository tag or branch (default: main, EVE has no release with the NTTP widths HPX uses)"
-    "main"
+    "Eve repository tag, branch or commit (default: a commit known to work, EVE has no release with the NTTP widths HPX uses)"
+    "900dab3c6a8601b7af2c5ef35275d7c6dcec45fb"
     CATEGORY "Build Targets"
     ADVANCED
   )
