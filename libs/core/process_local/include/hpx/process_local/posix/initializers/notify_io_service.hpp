@@ -50,6 +50,7 @@ namespace hpx::process::posix::initializers {
             {
                 notify_parent();
             }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
             catch (...)
             {
                 // on_launch_error must not throw, the launch fails anyway
