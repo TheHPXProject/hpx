@@ -15,7 +15,7 @@
 
 #if (defined(__linux) || defined(__APPLE__) || defined(__sun)) &&              \
     (!defined(__ANDROID__) || !defined(ANDROID))
-#if defined(__GLIBC__)
+#if defined(__GLIBC__) || defined(__APPLE__)
 #define HPX_HAVE_EXECINFO
 #endif
 #define HPX_HAVE_DLFCN
@@ -647,8 +647,7 @@ namespace hpx::util {
 
         std::size_t const size =
             stack_trace::trace(&frames_.front(), frames_no);
-        if (size != 0)
-            frames_.resize(size);
+        frames_.resize(size);
     }
 
     void backtrace::trace_line(std::size_t frame_no, std::ostream& out) const
