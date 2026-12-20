@@ -52,35 +52,36 @@ namespace {
         namespace tt = hpx::this_thread::experimental;
         std::vector<int> values{1, 2, 3, 2, 4};
 
-        auto check_result = [&](auto const& r) {
+        auto validate_result = [&](auto const& r) {
             check_result(r, values, 3);
             check_compacted(values, std::array<int, 3>{{1, 3, 4}});
         };
 
-        check_result(hpx::ranges::remove(begin(values), sentinel{}, 2));
+        validate_result(hpx::ranges::remove(begin(values), sentinel{}, 2));
         values = {1, 2, 3, 2, 4};
-        check_result(hpx::ranges::remove(range(begin(values), sentinel{}), 2));
+        validate_result(
+            hpx::ranges::remove(range(begin(values), sentinel{}), 2));
         values = {1, 2, 3, 2, 4};
-        check_result(hpx::ranges::remove(
+        validate_result(hpx::ranges::remove(
             hpx::execution::par, begin(values), sentinel{}, 2));
         values = {1, 2, 3, 2, 4};
-        check_result(hpx::ranges::remove(
+        validate_result(hpx::ranges::remove(
             hpx::execution::par, range(begin(values), sentinel{}), 2));
         values = {1, 2, 3, 2, 4};
-        check_result(
+        validate_result(
             hpx::ranges::remove(hpx::execution::par(hpx::execution::task),
                 begin(values), sentinel{}, 2)
                 .get());
         values = {1, 2, 3, 2, 4};
-        check_result(
+        validate_result(
             hpx::ranges::remove(hpx::execution::par(hpx::execution::task),
                 range(begin(values), sentinel{}), 2)
                 .get());
         values = {1, 2, 3, 2, 4};
-        check_result(hpx::get<0>(*tt::sync_wait(
+        validate_result(hpx::get<0>(*tt::sync_wait(
             hpx::ranges::remove(sender_policy, begin(values), sentinel{}, 2))));
         values = {1, 2, 3, 2, 4};
-        check_result(hpx::get<0>(*tt::sync_wait(hpx::ranges::remove(
+        validate_result(hpx::get<0>(*tt::sync_wait(hpx::ranges::remove(
             sender_policy, range(begin(values), sentinel{}), 2))));
     }
 
@@ -91,36 +92,37 @@ namespace {
         std::vector<int> values{1, 2, 3, 4, 5};
         auto const even = [](int value) { return value % 2 == 0; };
 
-        auto check_result = [&](auto const& r) {
+        auto validate_result = [&](auto const& r) {
             check_result(r, values, 3);
             check_compacted(values, std::array<int, 3>{{1, 3, 5}});
         };
 
-        check_result(hpx::ranges::remove_if(begin(values), sentinel{}, even));
+        validate_result(
+            hpx::ranges::remove_if(begin(values), sentinel{}, even));
         values = {1, 2, 3, 4, 5};
-        check_result(
+        validate_result(
             hpx::ranges::remove_if(range(begin(values), sentinel{}), even));
         values = {1, 2, 3, 4, 5};
-        check_result(hpx::ranges::remove_if(
+        validate_result(hpx::ranges::remove_if(
             hpx::execution::par, begin(values), sentinel{}, even));
         values = {1, 2, 3, 4, 5};
-        check_result(hpx::ranges::remove_if(
+        validate_result(hpx::ranges::remove_if(
             hpx::execution::par, range(begin(values), sentinel{}), even));
         values = {1, 2, 3, 4, 5};
-        check_result(
+        validate_result(
             hpx::ranges::remove_if(hpx::execution::par(hpx::execution::task),
                 begin(values), sentinel{}, even)
                 .get());
         values = {1, 2, 3, 4, 5};
-        check_result(
+        validate_result(
             hpx::ranges::remove_if(hpx::execution::par(hpx::execution::task),
                 range(begin(values), sentinel{}), even)
                 .get());
         values = {1, 2, 3, 4, 5};
-        check_result(hpx::get<0>(*tt::sync_wait(hpx::ranges::remove_if(
+        validate_result(hpx::get<0>(*tt::sync_wait(hpx::ranges::remove_if(
             sender_policy, begin(values), sentinel{}, even))));
         values = {1, 2, 3, 4, 5};
-        check_result(hpx::get<0>(*tt::sync_wait(hpx::ranges::remove_if(
+        validate_result(hpx::get<0>(*tt::sync_wait(hpx::ranges::remove_if(
             sender_policy, range(begin(values), sentinel{}), even))));
     }
 
@@ -130,35 +132,35 @@ namespace {
         namespace tt = hpx::this_thread::experimental;
         std::vector<int> values{1, 1, 2, 2, 3};
 
-        auto check_result = [&](auto const& r) {
+        auto validate_result = [&](auto const& r) {
             check_result(r, values, 3);
             check_compacted(values, std::array<int, 3>{{1, 2, 3}});
         };
 
-        check_result(hpx::ranges::unique(begin(values), sentinel{}));
+        validate_result(hpx::ranges::unique(begin(values), sentinel{}));
         values = {1, 1, 2, 2, 3};
-        check_result(hpx::ranges::unique(range(begin(values), sentinel{})));
+        validate_result(hpx::ranges::unique(range(begin(values), sentinel{})));
         values = {1, 1, 2, 2, 3};
-        check_result(hpx::ranges::unique(
+        validate_result(hpx::ranges::unique(
             hpx::execution::par, begin(values), sentinel{}));
         values = {1, 1, 2, 2, 3};
-        check_result(hpx::ranges::unique(
+        validate_result(hpx::ranges::unique(
             hpx::execution::par, range(begin(values), sentinel{})));
         values = {1, 1, 2, 2, 3};
-        check_result(
+        validate_result(
             hpx::ranges::unique(hpx::execution::par(hpx::execution::task),
                 begin(values), sentinel{})
                 .get());
         values = {1, 1, 2, 2, 3};
-        check_result(
+        validate_result(
             hpx::ranges::unique(hpx::execution::par(hpx::execution::task),
                 range(begin(values), sentinel{}))
                 .get());
         values = {1, 1, 2, 2, 3};
-        check_result(hpx::get<0>(*tt::sync_wait(
+        validate_result(hpx::get<0>(*tt::sync_wait(
             hpx::ranges::unique(sender_policy, begin(values), sentinel{}))));
         values = {1, 1, 2, 2, 3};
-        check_result(hpx::get<0>(*tt::sync_wait(hpx::ranges::unique(
+        validate_result(hpx::get<0>(*tt::sync_wait(hpx::ranges::unique(
             sender_policy, range(begin(values), sentinel{})))));
     }
 
@@ -168,30 +170,31 @@ namespace {
         namespace tt = hpx::this_thread::experimental;
         std::vector<int> values{1, 2, 3, 4};
 
-        auto check_result = [&](auto const& r) {
+        auto validate_result = [&](auto const& r) {
             check_result(r, values, 2);
             HPX_TEST(
                 std::ranges::equal(values, std::array<int, 4>{{3, 4, 1, 2}}));
         };
         auto middle = [&]() { return iterator(values.begin() + 2, 2); };
 
-        check_result(hpx::ranges::rotate(begin(values), middle(), sentinel{}));
+        validate_result(
+            hpx::ranges::rotate(begin(values), middle(), sentinel{}));
         values = {1, 2, 3, 4};
-        check_result(
+        validate_result(
             hpx::ranges::rotate(range(begin(values), sentinel{}), middle()));
         values = {1, 2, 3, 4};
-        check_result(hpx::ranges::rotate(
+        validate_result(hpx::ranges::rotate(
             hpx::execution::par, begin(values), middle(), sentinel{}));
         values = {1, 2, 3, 4};
-        check_result(hpx::ranges::rotate(
+        validate_result(hpx::ranges::rotate(
             hpx::execution::par, range(begin(values), sentinel{}), middle()));
         values = {1, 2, 3, 4};
-        check_result(
+        validate_result(
             hpx::ranges::rotate(hpx::execution::par(hpx::execution::task),
                 begin(values), middle(), sentinel{})
                 .get());
         values = {1, 2, 3, 4};
-        check_result(
+        validate_result(
             hpx::ranges::rotate(hpx::execution::par(hpx::execution::task),
                 range(begin(values), sentinel{}), middle())
                 .get());
