@@ -82,6 +82,13 @@ namespace hpx_tune {
             {
                 if (c.tuner.empty())
                     c.tuner = default_tuner();
+                if (c.tuner == "none")
+                {
+                    throw std::invalid_argument(hpx::util::format(
+                        "hpx_tune: --configuration {}: none is not a tuner "
+                        "for {}; omit :none or name a tuner",
+                        text, tuned_scheduler));
+                }
             }
             else if (!c.tuner.empty())
             {
@@ -959,6 +966,14 @@ namespace hpx_tune {
             {
                 result.lines.push_back(hpx::util::format(
                     "{}: never taken (only {} has tuners), not checked",
+                    row_name, tuned_scheduler));
+                continue;
+            }
+            if (tuned && tuner == "none")
+            {
+                result.lines.push_back(hpx::util::format(
+                    "{}: never taken ({} reads its rows for its tuner), not "
+                    "checked",
                     row_name, tuned_scheduler));
                 continue;
             }
