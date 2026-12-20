@@ -30,7 +30,6 @@
 #undef VT1
 #undef VT2
 
-#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <mutex>
@@ -74,26 +73,6 @@ namespace hpx::util::detail { namespace {
         bool cancelled = false;
     };
 
-    struct active_worker_guard
-    {
-        explicit active_worker_guard(
-            std::shared_ptr<std::atomic<std::size_t>> active_workers)
-          : active_workers_(HPX_MOVE(active_workers))
-        {
-            active_workers_->fetch_add(1, std::memory_order_relaxed);
-        }
-
-        ~active_worker_guard()
-        {
-            if (active_workers_->fetch_sub(1, std::memory_order_release) == 1)
-            {
-                active_workers_->notify_all();
-            }
-        }
-
-        std::shared_ptr<std::atomic<std::size_t>> active_workers_;
-    };
-
     /// A pool of io_service objects.
     class io_service_pool final : public io_service_pool_base
     {
@@ -134,13 +113,6 @@ namespace hpx::util::detail { namespace {
         /// \brief Wait for all work to be done
         void wait() override;
 
-        bool is_waiting() const noexcept override;
-
-        bool is_waiting_for_active_workers() const noexcept override
-        {
-            return waiting_for_active_workers_.load(std::memory_order_acquire);
-        }
-
         bool stopped() override;
 
         /// \brief Get an io_service to use.
@@ -169,12 +141,11 @@ namespace hpx::util::detail { namespace {
 
     protected:
         bool run_locked(std::size_t num_threads, bool join_threads,
-            std::shared_ptr<barrier> startup, std::unique_lock<std::mutex>& l);
+            std::shared_ptr<barrier> startup);
         void stop_locked();
         void join_locked();
         void clear_locked();
         void wait_locked();
-        void wait_for_active_workers_locked(std::unique_lock<std::mutex>& l);
 
     private:
         using io_service_ptr = std::unique_ptr<::asio::io_context>;
@@ -212,12 +183,7 @@ namespace hpx::util::detail { namespace {
         bool stopped_;
 
         /// Set to true if waiting for work to finish
-        std::atomic<bool> waiting_;
-
-        std::shared_ptr<std::atomic<std::size_t>> active_workers_ =
-            std::make_shared<std::atomic<std::size_t>>(0);
-
-        std::atomic<bool> waiting_for_active_workers_{false};
+        bool waiting_;
 
         std::mutex mtx_;
     };
@@ -278,18 +244,15 @@ namespace hpx::util::detail { namespace {
 
     io_service_pool::~io_service_pool()
     {
-        std::unique_lock<std::mutex> l(mtx_);
+        std::scoped_lock<std::mutex> l(mtx_);
         stop_locked();
         join_locked();
-        wait_for_active_workers_locked(l);
         clear_locked();
     }
 
     void io_service_pool::thread_run(
         std::size_t const index, std::shared_ptr<barrier> const startup) const
     {
-        active_worker_guard active_worker(active_workers_);
-
         notifier_.on_start_thread(index, index, pool_name_, pool_name_postfix_);
 
         // wait for all threads to start up before starting HPX work
@@ -303,7 +266,7 @@ namespace hpx::util::detail { namespace {
         {
             io_services_[index]->run();    // run io service
 
-            if (waiting_.load(std::memory_order_relaxed))    //-V779
+            if (waiting_)    //-V779
             {
                 wait_barrier_->wait();
                 continue_barrier_->wait();
@@ -320,7 +283,7 @@ namespace hpx::util::detail { namespace {
     bool io_service_pool::run(std::size_t const num_threads,
         bool const join_threads, std::shared_ptr<barrier> startup)
     {
-        std::unique_lock<std::mutex> l(mtx_);
+        std::scoped_lock<std::mutex> l(mtx_);
 
         // Create a pool of threads to run all io_services.
         if (!threads_.empty())    // should be called only once
@@ -332,7 +295,6 @@ namespace hpx::util::detail { namespace {
             if (join_threads)
             {
                 join_locked();
-                wait_for_active_workers_locked(l);
             }
 
             return false;
@@ -342,20 +304,16 @@ namespace hpx::util::detail { namespace {
         // will not exit until they are explicitly stopped.
         if (!io_services_.empty())
         {
-            if (stopped_)
-            {
-                wait_for_active_workers_locked(l);
-            }
             clear_locked();
         }
 
-        return run_locked(num_threads, join_threads, HPX_MOVE(startup), l);
+        return run_locked(num_threads, join_threads, HPX_MOVE(startup));
     }
 
     bool io_service_pool::run(
         bool const join_threads, std::shared_ptr<barrier> startup)
     {
-        std::unique_lock<std::mutex> l(mtx_);
+        std::scoped_lock<std::mutex> l(mtx_);
 
         // Create a pool of threads to run all io_services.
         if (!threads_.empty())    // should be called only once
@@ -367,7 +325,6 @@ namespace hpx::util::detail { namespace {
             if (join_threads)
             {
                 join_locked();
-                wait_for_active_workers_locked(l);
             }
 
             return false;
@@ -377,19 +334,14 @@ namespace hpx::util::detail { namespace {
         // will not exit until they are explicitly stopped.
         if (!io_services_.empty())
         {
-            if (stopped_)
-            {
-                wait_for_active_workers_locked(l);
-            }
             clear_locked();
         }
 
-        return run_locked(pool_size_, join_threads, HPX_MOVE(startup), l);
+        return run_locked(pool_size_, join_threads, HPX_MOVE(startup));
     }
 
     bool io_service_pool::run_locked(std::size_t const num_threads,
-        bool const join_threads, std::shared_ptr<barrier> startup,
-        std::unique_lock<std::mutex>& l)
+        bool const join_threads, std::shared_ptr<barrier> startup)
     {
         if (io_services_.empty())
         {
@@ -444,7 +396,6 @@ namespace hpx::util::detail { namespace {
         if (join_threads)
         {
             join_locked();
-            wait_for_active_workers_locked(l);
         }
 
         return true;
@@ -452,43 +403,18 @@ namespace hpx::util::detail { namespace {
 
     void io_service_pool::join()
     {
-        std::unique_lock<std::mutex> l(mtx_);
+        std::scoped_lock<std::mutex> l(mtx_);
         join_locked();
-        wait_for_active_workers_locked(l);
     }
 
     void io_service_pool::join_locked()
     {
-        // Wait for all pool-managed threads to exit.
+        // Wait for all threads in the pool to exit.
         for (auto& thread : threads_)
         {
             thread.join();
         }
         threads_.clear();
-    }
-
-    void io_service_pool::wait_for_active_workers_locked(
-        std::unique_lock<std::mutex>& l)
-    {
-        // Caller-owned workers are not in threads_, but may still be using an
-        // io_service. Wait without holding mtx_ so handlers can call
-        // stopped()/other pool observers.
-        std::shared_ptr<std::atomic<std::size_t>> active_workers_state =
-            active_workers_;
-        HPX_ASSERT(l.owns_lock());
-        l.unlock();
-        std::size_t active_workers =
-            active_workers_state->load(std::memory_order_acquire);
-        while (active_workers != 0)
-        {
-            waiting_for_active_workers_.store(true, std::memory_order_release);
-            active_workers_state->wait(
-                active_workers, std::memory_order_acquire);
-            active_workers =
-                active_workers_state->load(std::memory_order_acquire);
-        }
-        l.lock();
-        waiting_for_active_workers_.store(false, std::memory_order_release);
     }
 
     void io_service_pool::stop()
@@ -518,33 +444,17 @@ namespace hpx::util::detail { namespace {
         wait_locked();
     }
 
-    bool io_service_pool::is_waiting() const noexcept
-    {
-        return waiting_.load(std::memory_order_acquire);
-    }
-
     void io_service_pool::wait_locked()
     {
-        std::size_t const active_workers =
-            active_workers_->load(std::memory_order_relaxed);
-
-        if (!stopped_ && threads_.empty() && active_workers == 0)
-        {
-            // No pool-managed or caller-owned workers are active. Skip the
-            // barrier wait (no participants), while retaining the work guards
-            // for a later run().
-            return;
-        }
-
         if (!stopped_)
         {
             // Clear work so that the run functions return when all work is done
-            waiting_.store(true, std::memory_order_release);
+            waiting_ = true;
             work_.clear();
             wait_barrier_->wait();
 
             // Add back the work guard and restart the services
-            waiting_.store(false, std::memory_order_release);
+            waiting_ = false;
             for (std::size_t i = 0; i < pool_size_; ++i)
             {
                 work_.emplace_back(initialize_work(*io_services_[i]));
@@ -561,12 +471,7 @@ namespace hpx::util::detail { namespace {
 
     void io_service_pool::clear()
     {
-        std::unique_lock<std::mutex> l(mtx_);
-        while (
-            stopped_ && active_workers_->load(std::memory_order_acquire) != 0)
-        {
-            wait_for_active_workers_locked(l);
-        }
+        std::scoped_lock<std::mutex> l(mtx_);
         clear_locked();
     }
 
