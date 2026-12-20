@@ -78,8 +78,8 @@ namespace hpx::parallel::detail {
     }
 
     // The sequential parts of is_sorted_until, customization points so that
-    // the datapar kernel (datapar/is_sorted.hpp) can take them over for the
-    // vectorpack policies.
+    // the datapar kernel (datapar/is_sorted.hpp) can take them over where it
+    // applies.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_is_sorted_until_t final
       : hpx::detail::tag_dispatch<sequential_is_sorted_until_t<ExPolicy>,

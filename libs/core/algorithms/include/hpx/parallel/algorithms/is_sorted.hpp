@@ -306,18 +306,10 @@ namespace hpx::parallel {
             static constexpr bool sequential(
                 ExPolicy, FwdIter_ first, Sent_ last, Pred&& pred, Proj&& proj)
             {
-                if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
-                {
-                    return sequential_is_sorted<std::decay_t<ExPolicy>>(first,
-                        last,
-                        util::invoke_projected<Pred, Proj>(
-                            HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)));
-                }
-                else
-                {
-                    return is_sorted_sequential(first, last,
-                        HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
-                }
+                // the datapar kernel takes this over where it applies
+                return sequential_is_sorted<std::decay_t<ExPolicy>>(first, last,
+                    util::invoke_projected<Pred, Proj>(
+                        HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)));
             }
 
             template <typename ExPolicy, typename FwdIter_, typename Sent_,
@@ -425,18 +417,11 @@ namespace hpx::parallel {
             static constexpr FwdIter_ sequential(
                 ExPolicy, FwdIter_ first, Sent_ last, Pred&& pred, Proj&& proj)
             {
-                if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
-                {
-                    return sequential_is_sorted_until<std::decay_t<ExPolicy>>(
-                        first, last,
-                        util::invoke_projected<Pred, Proj>(
-                            HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)));
-                }
-                else
-                {
-                    return is_sorted_until_sequential(first, last,
-                        HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
-                }
+                // the datapar kernel takes this over where it applies
+                return sequential_is_sorted_until<std::decay_t<ExPolicy>>(first,
+                    last,
+                    util::invoke_projected<Pred, Proj>(
+                        HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)));
             }
 
             template <typename ExPolicy, typename FwdIter_, typename Sent_,
