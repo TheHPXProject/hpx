@@ -60,6 +60,19 @@ namespace hpx::execution::experimental {
         auto connect_scheduler_bulk(Scheduler&& scheduler, Sender&& sender,
             Shape&& shape, F&& f, Receiver&& receiver);
 
+        template <typename Self, typename T>
+        decltype(auto) forward_bulk_member(T& member) noexcept
+        {
+            if constexpr (std::is_lvalue_reference_v<Self>)
+            {
+                return (member);
+            }
+            else
+            {
+                return HPX_MOVE(member);
+            }
+        }
+
         HPX_CXX_CORE_EXPORT template <typename Sender, typename Shape,
             typename F>
         struct bulk_sender
@@ -185,11 +198,12 @@ namespace hpx::execution::experimental {
             template <typename Self, typename Receiver>
             static auto connect_generic(Self&& self, Receiver&& receiver)
             {
-                return hpx::execution::experimental::connect(
-                    HPX_FORWARD(Self, self).sender,
+                auto bulk =
                     bulk_receiver<Receiver>(HPX_FORWARD(Receiver, receiver),
-                        HPX_FORWARD(Self, self).shape,
-                        HPX_FORWARD(Self, self).f));
+                        forward_bulk_member<Self>(self.shape),
+                        forward_bulk_member<Self>(self.f));
+                return hpx::execution::experimental::connect(
+                    forward_bulk_member<Self>(self.sender), HPX_MOVE(bulk));
             }
 
             template <typename Self, typename Receiver>
@@ -205,17 +219,19 @@ namespace hpx::execution::experimental {
                     using scheduler_type =
                         decltype(bulk_connection_scheduler(self.sender, env));
                     if constexpr (has_query_v<scheduler_type, bulk_t,
-                                      decltype((
-                                          HPX_FORWARD(Self, self).sender)),
-                                      decltype((HPX_FORWARD(Self, self).shape)),
-                                      decltype((HPX_FORWARD(Self, self).f))>)
+                                      decltype(forward_bulk_member<Self>(
+                                          self.sender)),
+                                      decltype(forward_bulk_member<Self>(
+                                          self.shape)),
+                                      decltype(forward_bulk_member<Self>(
+                                          self.f))>)
                     {
                         auto scheduler =
                             bulk_connection_scheduler(self.sender, env);
                         return connect_scheduler_bulk(HPX_MOVE(scheduler),
-                            HPX_FORWARD(Self, self).sender,
-                            HPX_FORWARD(Self, self).shape,
-                            HPX_FORWARD(Self, self).f,
+                            forward_bulk_member<Self>(self.sender),
+                            forward_bulk_member<Self>(self.shape),
+                            forward_bulk_member<Self>(self.f),
                             HPX_FORWARD(Receiver, receiver));
                     }
                     else
