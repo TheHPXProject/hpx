@@ -306,9 +306,13 @@ namespace hpx::parcelset::detail {
             return false;
         }
 
-        // An object can't migrate while a call is executed on it, the call
-        // is executed (or its result is sent) where the object lives. The
-        // lookup waits for a migration of the object to end.
+        // An object can't migrate while an action invoked on it runs, as the
+        // action pins it: the call is executed (or its result is sent) where
+        // the object lives. The lookup waits for a migration of the object to
+        // end. An action colocated with the object doesn't pin it, though: if
+        // the object migrates while such an action runs, this tracks the
+        // call on the object's new locality instead of the one the action
+        // runs on (see #8815).
         try
         {
             return resolver(object_) == locality_id;

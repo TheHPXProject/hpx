@@ -50,7 +50,10 @@ namespace hpx::detail {
     // The promise of a call colocated with an object: the call is executed on
     // the locality the object lives on. The reply comes from there, so the
     // call is tracked as a call to that locality, or as a call to the object
-    // if it can be migrated (see parcelset::detail::outstanding_call).
+    // if it can be migrated (see parcelset::detail::outstanding_call). The
+    // call doesn't pin the object, so the object may migrate while the call
+    // runs, and the call is then tracked on the object's new locality
+    // instead of the one it runs on (see #8815).
     HPX_CXX_EXPORT template <typename Result, typename RemoteResult>
     class colocated_promise
       : public hpx::distributed::promise<Result, RemoteResult>
