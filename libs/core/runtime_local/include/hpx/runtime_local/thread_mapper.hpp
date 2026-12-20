@@ -142,9 +142,8 @@ namespace hpx::util {
         /// Returns the type of the specified registered thread.
         runtime_local::os_thread_type get_thread_type(std::uint32_t tix) const;
 
-        /// Enumerates OS thread entries using the supplied function. Entries
-        /// for unregistered threads may remain; their native handle is
-        /// \a invalid_tid.
+        /// Enumerates currently registered OS threads using the supplied
+        /// function.
         bool enumerate_os_threads(
             hpx::function<bool(os_thread_data const&)> const& f) const;
 
