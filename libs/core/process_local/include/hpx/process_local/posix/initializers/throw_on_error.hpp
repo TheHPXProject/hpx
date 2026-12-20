@@ -3,6 +3,7 @@
 // Copyright (c) 2009 Boris Schaeling
 // Copyright (c) 2010 Felipe Tanus, Boris Schaeling
 // Copyright (c) 2011, 2012 Jeff Flinn, Boris Schaeling
+// Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -44,6 +45,25 @@ namespace hpx::process::posix::initializers {
         static std::string extract_error_string(int code)
         {
             return std::generic_category().message(code);
+        }
+
+        // Closes a descriptor of the pipe, unless it is closed already, and
+        // marks it as closed: each one is closed exactly once, by the
+        // initializer callback that is done with it or else by the destructor
+        // (async-signal-safe, also used in the child between fork and exec).
+        static void close_fd(int& fd) noexcept
+        {
+            if (fd != -1)
+            {
+                ::close(fd);
+                fd = -1;
+            }
+        }
+
+        void close_pipe() const noexcept
+        {
+            close_fd(fds_[0]);
+            close_fd(fds_[1]);
         }
 
         static void wait_for_child(pid_t pid) noexcept
@@ -113,7 +133,7 @@ namespace hpx::process::posix::initializers {
         template <class PosixExecutor, typename Read>
         void on_fork_success_impl(PosixExecutor& e, Read&& read_some) const
         {
-            ::close(fds_[1]);
+            close_fd(fds_[1]);
             error_report report{};
             std::size_t bytes_read = 0;
             int read_error = 0;
@@ -141,11 +161,15 @@ namespace hpx::process::posix::initializers {
                     break;
                 }
             }
-            ::close(fds_[0]);
+            close_fd(fds_[0]);
 
+            // The child is collected below before the launch fails: its pid
+            // may belong to another process then, so the executor is told
+            // that there is no child to end anymore (child_pid is -1).
             if (bytes_read == error_report_size)
             {
                 wait_for_child(e.child_pid);
+                e.child_pid = -1;
                 HPX_THROW_EXCEPTION(hpx::error::kernel_error,
                     "throw_on_error::on_fork_success", "{} failed: {}",
                     error_operation<PosixExecutor>(report[1]),
@@ -154,6 +178,7 @@ namespace hpx::process::posix::initializers {
             else if (read_error != 0)
             {
                 terminate_and_wait_for_child(e.child_pid);
+                e.child_pid = -1;
                 HPX_THROW_EXCEPTION(hpx::error::kernel_error,
                     "throw_on_error::on_fork_success", "read(2) failed: {}",
                     extract_error_string(read_error));
@@ -161,6 +186,7 @@ namespace hpx::process::posix::initializers {
             else if (bytes_read != 0)
             {
                 wait_for_child(e.child_pid);
+                e.child_pid = -1;
                 HPX_THROW_EXCEPTION(hpx::error::kernel_error,
                     "throw_on_error::on_fork_success",
                     "incomplete child error report");
@@ -168,14 +194,45 @@ namespace hpx::process::posix::initializers {
         }
 
     public:
+        throw_on_error() = default;
+
+        // A copy has no pipe of its own: the pipe belongs to the launch that
+        // made it (only an initializer without one is copied, before the
+        // launch, or sent to another locality).
+        throw_on_error(throw_on_error const&) noexcept
+          : initializer_base()
+        {
+        }
+
+        throw_on_error& operator=(throw_on_error const& rhs) noexcept
+        {
+            if (this != &rhs)
+                close_pipe();
+            return *this;
+        }
+
+        // The pipe is closed if the launch didn't get to the callbacks that
+        // close it: an initializer after this one may throw from its
+        // on_fork_setup (wait_on_latch does if its name is taken), and the
+        // executor then neither forks nor calls on_fork_error.
+        ~throw_on_error()
+        {
+            close_pipe();
+        }
+
         template <class PosixExecutor>
         void on_fork_setup(PosixExecutor&) const
         {
+            // (a pipe left from an earlier launch with this object that
+            // failed in its setup)
+            close_pipe();
+
 #if defined(linux) || defined(__linux) || defined(__linux__) ||                \
     defined(__FreeBSD__)
             if (::pipe2(fds_, O_CLOEXEC) == -1)
             {
                 int const error = errno;
+                fds_[0] = fds_[1] = -1;
                 HPX_THROW_EXCEPTION(hpx::error::kernel_error,
                     "throw_on_error::on_fork_setup", "pipe2(2) failed: {}",
                     extract_error_string(error));
@@ -184,6 +241,7 @@ namespace hpx::process::posix::initializers {
             if (::pipe(fds_) == -1)
             {
                 int const error = errno;
+                fds_[0] = fds_[1] = -1;
                 HPX_THROW_EXCEPTION(hpx::error::kernel_error,
                     "throw_on_error::on_fork_setup", "pipe(2) failed: {}",
                     extract_error_string(error));
@@ -191,8 +249,7 @@ namespace hpx::process::posix::initializers {
             if (!set_close_on_exec(fds_[0]) || !set_close_on_exec(fds_[1]))
             {
                 int const error = errno;
-                ::close(fds_[0]);
-                ::close(fds_[1]);
+                close_pipe();
 
                 HPX_THROW_EXCEPTION(hpx::error::kernel_error,
                     "throw_on_error::on_fork_setup", "fcntl(2) failed: {}",
@@ -205,8 +262,7 @@ namespace hpx::process::posix::initializers {
         void on_fork_error(PosixExecutor&) const
         {
             int const error = errno;
-            ::close(fds_[0]);
-            ::close(fds_[1]);
+            close_pipe();
 
             HPX_THROW_EXCEPTION(hpx::error::kernel_error,
                 "throw_on_error::on_fork_error", "fork(2) failed: {}",
@@ -225,7 +281,7 @@ namespace hpx::process::posix::initializers {
         template <class PosixExecutor>
         void on_exec_setup(PosixExecutor&) const
         {
-            ::close(fds_[0]);
+            close_fd(fds_[0]);
         }
 
         template <class PosixExecutor>
@@ -236,7 +292,7 @@ namespace hpx::process::posix::initializers {
             while (::write(fds_[1], report.data(), error_report_size) == -1 &&
                 errno == EINTR)
                 ;
-            ::close(fds_[1]);
+            close_fd(fds_[1]);
         }
 
     private:
@@ -248,7 +304,9 @@ namespace hpx::process::posix::initializers {
         {
         }
 
-        mutable int fds_[2];
+        // the pipe through which the child reports a failure to start, -1
+        // for an end that is closed (or not open yet)
+        mutable int fds_[2] = {-1, -1};
     };
 
 }    // namespace hpx::process::posix::initializers

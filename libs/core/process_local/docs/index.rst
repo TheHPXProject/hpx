@@ -15,8 +15,10 @@ This module starts and controls child processes on the local machine, on
 Windows and on POSIX systems alike. It needs neither the |hpx| runtime nor the
 distributed runtime.
 
-``hpx::process::execute`` starts a program and returns a ``hpx::process::child``.
-What it starts and how is given by initializers, for instance
+``hpx::process::execute`` starts a program and returns its
+``hpx::process::process_handle`` (the process id on POSIX systems). This type
+was called ``hpx::process::child`` before; that name is deprecated, but still
+available. What it starts and how is given by initializers, for instance
 ``hpx::process::run_exe`` (the program), ``hpx::process::set_args`` (its
 command line), ``hpx::process::set_env`` (its environment),
 ``hpx::process::start_in_dir`` (its working directory) and
@@ -51,7 +53,7 @@ on that host:
 
     using namespace hpx::process;
 
-    child c = execute(on_host("node07", ssh("-p 2222")),
+    process_handle c = execute(on_host("node07", ssh("-p 2222")),
         run_exe("/opt/app/bin/solver"),
         set_args(std::vector<std::string>{"solver", "--steps=10"}),
         set_env(std::vector<std::string>{"APP_LOG=1"}),
@@ -66,7 +68,12 @@ The process component (``hpx::components::process``) uses this module to start
 child processes on any locality, with the same initializers. Its function
 ``hpx::components::process::launch_connecting_locality`` launches a program as a
 new locality of the running application, on another host if its first argument
-is ``on_host``.
+is ``on_host``. The function returns once the new locality has connected, so
+its id is known then. The ``locality()`` of the child it returns is a future of
+that id. It asks the child component for the id, which doesn't wait for the
+locality, but the future may still be pending until that component has
+answered: ``locality().get()`` or ``locality(hpx::launch::sync)`` waits for it
+and is the id.
 
 See the :ref:`API reference <modules_process_local_api>` of this module for more
 details.
