@@ -100,12 +100,9 @@ void test_throwing_callback_replay_keeps_target(hpx::id_type const& locality)
         hpx::launch::sync, locality, target, make_throwing_observer(calls));
 
     // The registration doesn't wait for the replay: wait until it was
-    // delivered and its failure recorded.
-    HPX_TEST(wait_until([&] {
-        return hpx::supervision::query_state(
-                   hpx::launch::sync, locality, target)
-                   .last_event == hpx::supervision::event::failed;
-    }));
+    // delivered. Its failure leaves the target's state as it is, so there is
+    // no state change to wait for.
+    HPX_TEST(wait_until([&] { return calls->load() != 0; }));
     HPX_TEST_EQ(calls->load(), static_cast<std::size_t>(1));
 
     check_unchanged_and_still_registered(
