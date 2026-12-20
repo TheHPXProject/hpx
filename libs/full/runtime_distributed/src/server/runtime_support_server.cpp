@@ -772,6 +772,10 @@ namespace hpx::components::server {
         // see detail::dijkstra_count_undeliverable_probe().
         constexpr std::size_t max_undeliverable_probes = 3;
         std::size_t undeliverable_probes = 0;
+
+        // The number of probes in a row whose tokens didn't come back in
+        // time, see detail::dijkstra_extended_return_timeout().
+        std::size_t expired_returns = 0;
         bool reprobe = false;
 
         {
@@ -865,9 +869,11 @@ namespace hpx::components::server {
                     if (token_sent)
                     {
                         std::chrono::milliseconds const return_timeout =
-                            detail::dijkstra_return_timeout(ring.size(),
-                                dijkstra_send_timeout(),
-                                dijkstra_passivity_check);
+                            detail::dijkstra_extended_return_timeout(
+                                detail::dijkstra_return_timeout(ring.size(),
+                                    dijkstra_send_timeout(),
+                                    dijkstra_passivity_check),
+                                expired_returns);
 
                         LRT_(info).format(
                             "runtime_support::dijkstra_termination_detection: "
@@ -878,6 +884,10 @@ namespace hpx::components::server {
                         token_returned =
                             token_arrived.wait_for(return_timeout) ==
                             hpx::future_status::ready;
+                        if (token_returned)
+                        {
+                            expired_returns = 0;
+                        }
                     }
 
                     if (!token_returned)
@@ -894,6 +904,12 @@ namespace hpx::components::server {
                         // probe counts as returned.
                         if (dijkstra_awaited_probe_ != 0)
                         {
+                            // Wait longer for the token of the next probe.
+                            if (token_sent)
+                            {
+                                ++expired_returns;
+                            }
+
                             // Stop awaiting the probe, so that its token is
                             // dropped if it arrives later, and mark the probe
                             // unsuccessful, so that another one runs. This

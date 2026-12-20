@@ -266,6 +266,50 @@ namespace hpx::components::server::detail {
         return step * static_cast<std::chrono::milliseconds::rep>(steps);
     }
 
+    /// The most times dijkstra_extended_return_timeout() doubles the time
+    /// limit: up to 64 times the limit of dijkstra_return_timeout().
+    HPX_CXX_EXPORT inline constexpr std::size_t
+        dijkstra_max_return_timeout_doublings = 6;
+
+    /// \brief The time limit for the token of a probe to come back, after
+    ///        \p expired_returns probes in a row whose tokens didn't come
+    ///        back in time.
+    ///
+    /// dijkstra_return_timeout() assumes that a locality hands the token on
+    /// within its send time limit, but a send that completed locally doesn't
+    /// bound when the action runs on the receiving locality. On a slow or
+    /// loaded system, healthy localities may keep returning the token just
+    /// after that limit, and every such probe would end unsuccessful, without
+    /// end. So the limit doubles after every probe whose token didn't come
+    /// back in time, up to dijkstra_max_return_timeout_doublings times, and
+    /// goes back to \p base once a token came back.
+    ///
+    /// \param base             The limit of dijkstra_return_timeout().
+    /// \param expired_returns  The number of probes in a row whose tokens
+    ///                         didn't come back in time.
+    ///
+    /// \return The time limit, at most one year.
+    HPX_CXX_EXPORT constexpr std::chrono::milliseconds
+    dijkstra_extended_return_timeout(std::chrono::milliseconds const base,
+        std::size_t const expired_returns) noexcept
+    {
+        constexpr std::chrono::milliseconds max_timeout =
+            std::chrono::hours(24 * 365);
+
+        std::chrono::milliseconds timeout = (std::min) (base, max_timeout);
+        std::size_t const doublings =
+            (std::min) (expired_returns, dijkstra_max_return_timeout_doublings);
+        for (std::size_t i = 0; i != doublings; ++i)
+        {
+            if (timeout > max_timeout / 2)
+            {
+                return max_timeout;
+            }
+            timeout *= 2;
+        }
+        return timeout;
+    }
+
     /// \brief Builds the ring the termination detection token travels.
     ///
     /// The initiator builds the ring from the localities it knows of at the

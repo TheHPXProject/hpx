@@ -29,8 +29,10 @@
 using hpx::components::server::detail::dijkstra_color_after_failed_send;
 using hpx::components::server::detail::dijkstra_count_undeliverable_probe;
 using hpx::components::server::detail::dijkstra_destination_gone;
+using hpx::components::server::detail::dijkstra_extended_return_timeout;
 using hpx::components::server::detail::dijkstra_forward_token;
 using hpx::components::server::detail::dijkstra_make_ring;
+using hpx::components::server::detail::dijkstra_max_return_timeout_doublings;
 using hpx::components::server::detail::dijkstra_max_send_timeout_ms;
 using hpx::components::server::detail::dijkstra_min_send_timeout_ms;
 using hpx::components::server::detail::dijkstra_return_timeout;
@@ -434,6 +436,35 @@ void test_return_timeout()
         max_timeout);
 }
 
+// 13a. After probes whose tokens didn't come back in time, the initiator waits
+//      longer: the limit doubles per such probe in a row, up to a bound, and
+//      saturates instead of overflowing.
+void test_extended_return_timeout()
+{
+    using std::chrono::milliseconds;
+    constexpr milliseconds base(22);
+
+    HPX_TEST(dijkstra_extended_return_timeout(base, 0) == base);
+    HPX_TEST(dijkstra_extended_return_timeout(base, 1) == 2 * base);
+    HPX_TEST(dijkstra_extended_return_timeout(base, 3) == 8 * base);
+
+    // the doubling stops at the bound
+    milliseconds const longest =
+        base * (1 << dijkstra_max_return_timeout_doublings);
+    HPX_TEST(dijkstra_extended_return_timeout(
+                 base, dijkstra_max_return_timeout_doublings) == longest);
+    HPX_TEST(dijkstra_extended_return_timeout(
+                 base, dijkstra_max_return_timeout_doublings + 1) == longest);
+    HPX_TEST(dijkstra_extended_return_timeout(
+                 base, (std::numeric_limits<std::size_t>::max)()) == longest);
+
+    // saturates at one year
+    milliseconds const max_timeout = std::chrono::hours(24 * 365);
+    HPX_TEST(dijkstra_extended_return_timeout(max_timeout, 1) == max_timeout);
+    HPX_TEST(
+        dijkstra_extended_return_timeout(max_timeout / 3, 2) == max_timeout);
+}
+
 // 14. Probes that reach no other locality count towards the bound only if
 //     every locality they skipped is gone. A probe that skipped a locality
 //     the send to which failed otherwise, or timed out, leaves the count as
@@ -609,6 +640,7 @@ int main()
     test_color_after_failed_send();
     test_timed_out_send_makes_the_probe_unsuccessful();
     test_return_timeout();
+    test_extended_return_timeout();
     test_skipped_live_locality_is_not_undeliverable();
     test_send_error_to_live_locality();
 
