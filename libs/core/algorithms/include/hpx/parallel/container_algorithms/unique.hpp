@@ -639,15 +639,11 @@ namespace hpx::ranges {
             static_assert(std::forward_iterator<FwdIter>,
                 "Requires at least forward iterator.");
 
-            return hpx::parallel::util::make_subrange_from_sentinel<
-                hpx::execution::sequenced_policy>(
-                hpx::execution::seq.executor(),
-                [&]() {
-                    return hpx::parallel::detail::unique<FwdIter>().call(
-                        hpx::execution::seq, first, last, HPX_MOVE(pred),
-                        HPX_MOVE(proj));
-                },
-                first, last);
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::unique<FwdIter,
+                    hpx::parallel::util::in_out_result<FwdIter, FwdIter>>()
+                    .call(hpx::execution::seq, first, last, HPX_MOVE(pred),
+                        HPX_MOVE(proj)));
         }
 
         template <typename ExPolicy, typename FwdIter, typename Sent,
@@ -671,16 +667,11 @@ namespace hpx::ranges {
             static_assert(std::forward_iterator<FwdIter>,
                 "Requires at least forward iterator.");
 
-            auto executor = policy.executor();
-            return hpx::parallel::util::make_subrange_from_sentinel<ExPolicy>(
-                HPX_MOVE(executor),
-                [policy = HPX_FORWARD(ExPolicy, policy), first, last,
-                    pred = HPX_MOVE(pred), proj = HPX_MOVE(proj)]() mutable {
-                    return hpx::parallel::detail::unique<FwdIter>().call(
-                        HPX_MOVE(policy), first, last, HPX_MOVE(pred),
-                        HPX_MOVE(proj));
-                },
-                first, last);
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::unique<FwdIter,
+                    hpx::parallel::util::in_out_result<FwdIter, FwdIter>>()
+                    .call(HPX_FORWARD(ExPolicy, policy), first, last,
+                        HPX_MOVE(pred), HPX_MOVE(proj)));
         }
 
         template <typename Rng, typename Pred = ranges::equal_to,
@@ -706,16 +697,12 @@ namespace hpx::ranges {
 
             auto first = hpx::util::begin(rng);
             auto sent = hpx::util::end(rng);
-            return hpx::parallel::util::make_subrange_from_sentinel<
-                hpx::execution::sequenced_policy>(
-                hpx::execution::seq.executor(),
-                [&]() {
-                    return hpx::parallel::detail::unique<
-                        std::ranges::iterator_t<Rng>>()
-                        .call(hpx::execution::seq, first, sent, HPX_MOVE(pred),
-                            HPX_MOVE(proj));
-                },
-                first, sent);
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::unique<iterator_type,
+                    hpx::parallel::util::in_out_result<iterator_type,
+                        iterator_type>>()
+                    .call(hpx::execution::seq, first, sent, HPX_MOVE(pred),
+                        HPX_MOVE(proj)));
         }
 
         template <typename ExPolicy, typename Rng,
@@ -742,17 +729,12 @@ namespace hpx::ranges {
 
             auto first = hpx::util::begin(rng);
             auto sent = hpx::util::end(rng);
-            auto executor = policy.executor();
-            return hpx::parallel::util::make_subrange_from_sentinel<ExPolicy>(
-                HPX_MOVE(executor),
-                [policy = HPX_FORWARD(ExPolicy, policy), first, sent,
-                    pred = HPX_MOVE(pred), proj = HPX_MOVE(proj)]() mutable {
-                    return hpx::parallel::detail::unique<
-                        std::ranges::iterator_t<Rng>>()
-                        .call(HPX_MOVE(policy), first, sent, HPX_MOVE(pred),
-                            HPX_MOVE(proj));
-                },
-                first, sent);
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::unique<iterator_type,
+                    hpx::parallel::util::in_out_result<iterator_type,
+                        iterator_type>>()
+                    .call(HPX_FORWARD(ExPolicy, policy), first, sent,
+                        HPX_MOVE(pred), HPX_MOVE(proj)));
         }
     } unique{};
 

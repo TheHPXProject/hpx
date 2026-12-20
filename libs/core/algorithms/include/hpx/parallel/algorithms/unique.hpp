@@ -363,21 +363,37 @@ namespace hpx::parallel {
             }
         };
 
-        HPX_CXX_CORE_EXPORT template <typename Iter>
-        struct unique : public algorithm<unique<Iter>, Iter>
+        HPX_CXX_CORE_EXPORT template <typename Iter, typename Result = Iter>
+        struct unique : public algorithm<unique<Iter, Result>, Result>
         {
             constexpr unique() noexcept
-              : algorithm<unique, Iter>("unique")
+              : algorithm<unique, Result>("unique")
             {
+            }
+
+            static constexpr Result make_result(Iter new_end, Iter end)
+            {
+                if constexpr (std::is_same_v<Result, Iter>)
+                    return new_end;
+                else
+                    return {new_end, end};
             }
 
             template <typename ExPolicy, typename InIter, typename Sent,
                 typename Pred, typename Proj>
-            static constexpr InIter sequential(
+            static constexpr Result sequential(
                 ExPolicy, InIter first, Sent last, Pred&& pred, Proj&& proj)
             {
-                return sequential_unique<ExPolicy>(first, last,
-                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
+                if constexpr (std::is_same_v<Result, InIter>)
+                {
+                    return sequential_unique<ExPolicy>(first, last,
+                        HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
+                }
+                else
+                {
+                    return sequential_unique_result(first, last,
+                        HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
+                }
             }
 
             // The parallel unique runs the sequential unique on each part of
@@ -419,20 +435,20 @@ namespace hpx::parallel {
                 FwdIter first, Sent last, Pred&& pred, Proj&& proj)
             {
                 using algorithm_result =
-                    util::detail::algorithm_result<ExPolicy, FwdIter>;
+                    util::detail::algorithm_result<ExPolicy, Result>;
                 using difference_type =
                     typename std::iterator_traits<FwdIter>::difference_type;
                 constexpr bool has_scheduler_executor =
                     hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
 
-                difference_type const count = detail::distance(first, last);
+                auto [count, end] = detail::distance_and_end(first, last);
 
                 if constexpr (!has_scheduler_executor)
                 {
                     if (count < 2)
                     {
                         std::advance(first, count);
-                        return algorithm_result::get(HPX_MOVE(first));
+                        return algorithm_result::get(make_result(first, end));
                     }
                 }
 
@@ -453,15 +469,15 @@ namespace hpx::parallel {
                 auto f1 = unique_iteration<std::decay_t<ExPolicy>, FwdIter,
                     std::decay_t<Pred>, std::decay_t<Proj>>{pred, proj};
 
-                auto f2 = [first, pred = HPX_FORWARD(Pred, pred),
+                auto f2 = [first, end, pred = HPX_FORWARD(Pred, pred),
                               proj = HPX_FORWARD(Proj, proj)](
-                              auto&& parts) mutable -> FwdIter {
+                              auto&& parts) mutable -> Result {
                     auto part = std::begin(parts);
                     auto const parts_end = std::end(parts);
                     if (part == parts_end)
                     {
                         // (an empty range, see has_scheduler_executor)
-                        return first;
+                        return make_result(first, end);
                     }
 
                     // the elements of the first part stay where they are
@@ -493,10 +509,10 @@ namespace hpx::parallel {
                             ++dest;
                         }
                     }
-                    return dest;
+                    return make_result(dest, end);
                 };
 
-                return util::partitioner<ExPolicy, FwdIter, part_result>::call(
+                return util::partitioner<ExPolicy, Result, part_result>::call(
                     HPX_FORWARD(ExPolicy, policy), first, count,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     hpx::unwrapping(HPX_MOVE(f2)));
@@ -532,21 +548,21 @@ namespace hpx::parallel {
                 FwdIter first, Sent last, Pred&& pred, Proj&& proj)
             {
                 using algorithm_result =
-                    util::detail::algorithm_result<ExPolicy, FwdIter>;
+                    util::detail::algorithm_result<ExPolicy, Result>;
                 using difference_type = std::iter_difference_t<FwdIter>;
                 using value_type = std::iter_value_t<FwdIter>;
                 constexpr bool has_scheduler_executor =
                     hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
 
-                auto const count =
-                    static_cast<std::size_t>(detail::distance(first, last));
+                auto [distance, end] = detail::distance_and_end(first, last);
+                auto const count = static_cast<std::size_t>(distance);
 
                 if constexpr (!has_scheduler_executor)
                 {
                     if (count < 2)
                     {
                         std::advance(first, count);
-                        return algorithm_result::get(HPX_MOVE(first));
+                        return algorithm_result::get(make_result(first, end));
                     }
                 }
 
@@ -568,14 +584,14 @@ namespace hpx::parallel {
                     std::decay_t<Pred>, std::decay_t<Proj>>{pred, proj};
 
                 auto f2 = [params = policy.parameters(),
-                              exec = policy.executor(), first, count,
+                              exec = policy.executor(), first, end, count,
                               pred = HPX_FORWARD(Pred, pred),
                               proj = HPX_FORWARD(Proj, proj)](
-                              auto&& parts) mutable -> FwdIter {
+                              auto&& parts) mutable -> Result {
                     if (std::empty(parts))
                     {
                         // (an empty range, see has_scheduler_executor)
-                        return first;
+                        return make_result(first, end);
                     }
 
                     auto at = [first](std::size_t pos) {
@@ -778,7 +794,7 @@ namespace hpx::parallel {
                     }
                     if (step2_elements == 0)
                     {
-                        return at(kept);
+                        return make_result(at(kept), end);
                     }
 
                     // The fronts are the nodes of a graph of jobs: a front
@@ -907,7 +923,7 @@ namespace hpx::parallel {
                                     at(run.front_at + run.front), at(run.dest));
                             }
                         }
-                        return at(kept);
+                        return make_result(at(kept), end);
                     }
 
                     // a front starts as soon as the fronts it overwrites have
@@ -915,10 +931,10 @@ namespace hpx::parallel {
                     hpx::parallel::execution::bulk_sync_execute_dependent(
                         exec, run_graph_job, graph);
 
-                    return at(kept);
+                    return make_result(at(kept), end);
                 };
 
-                return util::partitioner<ExPolicy, FwdIter, part_result>::call(
+                return util::partitioner<ExPolicy, Result, part_result>::call(
                     HPX_FORWARD(ExPolicy, policy), first, count,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     hpx::unwrapping(HPX_MOVE(f2)));

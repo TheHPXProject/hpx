@@ -429,16 +429,10 @@ namespace hpx::ranges {
             static_assert(std::forward_iterator<FwdIter>,
                 "Requires at least forward iterator.");
 
-            return hpx::parallel::util::make_subrange_from_sentinel<
-                hpx::execution::sequenced_policy>(
-                hpx::execution::seq.executor(),
-                [&]() {
-                    return hpx::parallel::util::get_first_element(
-                        hpx::parallel::detail::rotate<
-                            parallel::util::in_out_result<FwdIter, Sent>>()
-                            .call(hpx::execution::seq, first, middle, last));
-                },
-                middle, last);
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::rotate<
+                    parallel::util::in_out_result<FwdIter, FwdIter>>()
+                    .call(hpx::execution::seq, first, middle, last));
         }
 
         template <typename ExPolicy, typename FwdIter, typename Sent>
@@ -459,18 +453,11 @@ namespace hpx::ranges {
                 hpx::is_sequenced_execution_policy_v<ExPolicy> ||
                     !std::bidirectional_iterator<FwdIter>>;
 
-            auto executor = policy.executor();
-            return hpx::parallel::util::make_subrange_from_sentinel<ExPolicy>(
-                HPX_MOVE(executor),
-                [policy = HPX_FORWARD(ExPolicy, policy), first, middle,
-                    last]() mutable {
-                    return hpx::parallel::util::get_first_element(
-                        hpx::parallel::detail::rotate<
-                            parallel::util::in_out_result<FwdIter, Sent>>()
-                            .call2(HPX_MOVE(policy), is_seq(), first, middle,
-                                last));
-                },
-                middle, last);
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::rotate<
+                    parallel::util::in_out_result<FwdIter, FwdIter>>()
+                    .call2(HPX_FORWARD(ExPolicy, policy), is_seq(), first,
+                        middle, last));
         }
 
         template <typename Rng>
@@ -480,17 +467,11 @@ namespace hpx::ranges {
         {
             auto first = hpx::util::begin(rng);
             auto sent = hpx::util::end(rng);
-            return hpx::parallel::util::make_subrange_from_sentinel<
-                hpx::execution::sequenced_policy>(
-                hpx::execution::seq.executor(),
-                [&]() {
-                    return hpx::parallel::util::get_first_element(
-                        hpx::parallel::detail::rotate<parallel::util::
-                                in_out_result<std::ranges::iterator_t<Rng>,
-                                    std::ranges::sentinel_t<Rng>>>()
-                            .call(hpx::execution::seq, first, middle, sent));
-                },
-                middle, sent);
+            using iterator_type = std::ranges::iterator_t<Rng>;
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::rotate<parallel::util::in_out_result<
+                    iterator_type, iterator_type>>()
+                    .call(hpx::execution::seq, first, middle, sent));
         }
 
         template <typename ExPolicy, typename Rng>
@@ -509,19 +490,12 @@ namespace hpx::ranges {
 
             auto first = hpx::util::begin(rng);
             auto sent = hpx::util::end(rng);
-            auto executor = policy.executor();
-            return hpx::parallel::util::make_subrange_from_sentinel<ExPolicy>(
-                HPX_MOVE(executor),
-                [policy = HPX_FORWARD(ExPolicy, policy), first, middle,
-                    sent]() mutable {
-                    return hpx::parallel::util::get_first_element(
-                        hpx::parallel::detail::rotate<parallel::util::
-                                in_out_result<std::ranges::iterator_t<Rng>,
-                                    std::ranges::sentinel_t<Rng>>>()
-                            .call2(HPX_MOVE(policy), is_seq(), first, middle,
-                                sent));
-                },
-                middle, sent);
+            using iterator_type = std::ranges::iterator_t<Rng>;
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::rotate<parallel::util::in_out_result<
+                    iterator_type, iterator_type>>()
+                    .call2(HPX_FORWARD(ExPolicy, policy), is_seq(), first,
+                        middle, sent));
         }
     } rotate{};
 

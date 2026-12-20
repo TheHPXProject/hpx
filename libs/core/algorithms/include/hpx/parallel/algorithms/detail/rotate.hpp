@@ -58,13 +58,14 @@ namespace hpx::parallel::detail {
     }
 
     HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent>
-    constexpr util::in_out_result<Iter, Sent> sequential_rotate(
+    constexpr util::in_out_result<Iter, Iter> sequential_rotate(
         Iter first, Iter new_first, Sent last)
     {
         if (first != new_first && new_first != last)
             sequential_rotate_helper(first, new_first, last);
 
-        detail::advance(first, detail::distance(new_first, last));
-        return {first, last};
+        auto [size_right, end] = detail::distance_and_end(new_first, last);
+        detail::advance(first, size_right);
+        return {first, end};
     }
 }    // namespace hpx::parallel::detail

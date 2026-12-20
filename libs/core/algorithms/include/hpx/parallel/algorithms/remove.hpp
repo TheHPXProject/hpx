@@ -230,6 +230,7 @@ namespace hpx {
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
+#include <hpx/parallel/util/result_types.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
 #include <algorithm>
@@ -249,21 +250,22 @@ namespace hpx::parallel {
         /// \cond NOINTERNAL
         HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent,
             typename Pred, typename Proj>
-        constexpr Iter sequential_remove_if(
+        constexpr util::in_out_result<Iter, Iter> sequential_remove_if(
             Iter first, Sent last, Pred pred, Proj proj)
         {
             first = hpx::parallel::detail::sequential_find_if<
                 hpx::execution::sequenced_policy>(first, last, pred, proj);
 
-            if (first != last)
+            Iter end = first;
+            if (end != last)
             {
-                for (Iter i = first; ++i != last;)
-                    if (!HPX_INVOKE(pred, HPX_INVOKE(proj, *i)))
+                for (++end; end != last; ++end)
+                    if (!HPX_INVOKE(pred, HPX_INVOKE(proj, *end)))
                     {
-                        *first++ = std::ranges::iter_move(i);
+                        *first++ = std::ranges::iter_move(end);
                     }
             }
-            return first;
+            return {first, end};
         }
 
         // The chunk function of hpx::remove_if: records for each element of
@@ -293,21 +295,31 @@ namespace hpx::parallel {
             }
         };
 
-        HPX_CXX_CORE_EXPORT template <typename FwdIter>
-        struct remove_if : public algorithm<remove_if<FwdIter>, FwdIter>
+        HPX_CXX_CORE_EXPORT template <typename FwdIter,
+            typename Result = FwdIter>
+        struct remove_if : public algorithm<remove_if<FwdIter, Result>, Result>
         {
             constexpr remove_if() noexcept
-              : algorithm<remove_if, FwdIter>("remove_if")
+              : algorithm<remove_if, Result>("remove_if")
             {
+            }
+
+            static constexpr Result make_result(FwdIter new_end, FwdIter end)
+            {
+                if constexpr (std::is_same_v<Result, FwdIter>)
+                    return new_end;
+                else
+                    return {new_end, end};
             }
 
             template <typename ExPolicy, typename Iter, typename Sent,
                 typename Pred, typename Proj>
-            static constexpr Iter sequential(
+            static constexpr Result sequential(
                 ExPolicy, Iter first, Sent last, Pred&& pred, Proj&& proj)
             {
-                return sequential_remove_if(first, last,
+                auto result = sequential_remove_if(first, last,
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
+                return make_result(result.in, result.out);
             }
 
             template <typename ExPolicy, typename Iter, typename Sent,
@@ -317,18 +329,18 @@ namespace hpx::parallel {
             {
                 using zip_iterator = hpx::util::zip_iterator<Iter, bool*>;
                 using algorithm_result =
-                    util::detail::algorithm_result<ExPolicy, Iter>;
+                    util::detail::algorithm_result<ExPolicy, Result>;
                 using difference_type =
                     typename std::iterator_traits<Iter>::difference_type;
                 constexpr bool has_scheduler_executor =
                     hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
 
-                difference_type count = detail::distance(first, last);
+                auto [count, end] = detail::distance_and_end(first, last);
 
                 if constexpr (!has_scheduler_executor)
                 {
                     if (count == 0)
-                        return algorithm_result::get(HPX_MOVE(first));
+                        return algorithm_result::get(make_result(first, end));
                 }
 
                 std::shared_ptr<bool[]> flags(new bool[count]);
@@ -347,7 +359,8 @@ namespace hpx::parallel {
                     zip_iterator, std::decay_t<Pred>, std::decay_t<Proj>>{
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
 
-                auto f2 = [flags, first, count](auto&&...) mutable -> Iter {
+                auto f2 = [flags, first, count, end](
+                              auto&&...) mutable -> Result {
                     auto part_begin = zip_iterator(first, flags.get());
                     auto dest = first;
                     auto part_size = count;
@@ -378,10 +391,10 @@ namespace hpx::parallel {
                                         get<0>(it.get_iterator_tuple()));
                             });
                     }
-                    return dest;
+                    return make_result(dest, end);
                 };
 
-                return util::partitioner<ExPolicy, Iter, void>::call(
+                return util::partitioner<ExPolicy, Result, void>::call(
                     HPX_FORWARD(ExPolicy, policy),
                     zip_iterator(first, flags.get()), count,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),

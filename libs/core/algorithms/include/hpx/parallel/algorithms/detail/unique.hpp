@@ -25,10 +25,39 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <ranges>
 #include <type_traits>
 #include <utility>
 
 namespace hpx::parallel::detail {
+
+    ///////////////////////////////////////////////////////////////////////
+    HPX_CXX_CORE_EXPORT template <typename FwdIter, typename Sent,
+        typename Pred, typename Proj>
+    constexpr util::in_out_result<FwdIter, FwdIter> sequential_unique_result(
+        FwdIter first, Sent last, Pred&& pred, Proj&& proj)
+    {
+        if (first == last)
+            return {first, first};
+
+        using projected_type = std::decay_t<std::invoke_result_t<Proj,
+            typename std::iterator_traits<FwdIter>::reference>>;
+
+        FwdIter result = first;
+        projected_type result_projected = HPX_INVOKE(proj, *result);
+        while (++first != last)
+        {
+            if (!HPX_INVOKE(pred, result_projected, HPX_INVOKE(proj, *first)))
+            {
+                if (++result != first)
+                {
+                    *result = std::ranges::iter_move(first);
+                }
+                result_projected = HPX_INVOKE(proj, *result);
+            }
+        }
+        return {++result, first};
+    }
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
@@ -40,27 +69,9 @@ namespace hpx::parallel::detail {
         static constexpr FwdIter invoke_default(
             FwdIter first, Sent last, Pred&& pred, Proj&& proj)
         {
-            if (first == last)
-                return first;
-
-            using projected_type = std::decay_t<std::invoke_result_t<Proj,
-                typename std::iterator_traits<FwdIter>::reference>>;
-
-            FwdIter result = first;
-            projected_type result_projected = HPX_INVOKE(proj, *result);
-            while (++first != last)
-            {
-                if (!HPX_INVOKE(
-                        pred, result_projected, HPX_INVOKE(proj, *first)))
-                {
-                    if (++result != first)
-                    {
-                        *result = std::ranges::iter_move(first);
-                    }
-                    result_projected = HPX_INVOKE(proj, *result);
-                }
-            }
-            return ++result;
+            return sequential_unique_result(
+                first, last, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj))
+                .in;
         }
     };
 

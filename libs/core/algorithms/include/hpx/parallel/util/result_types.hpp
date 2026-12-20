@@ -19,7 +19,6 @@
 #include <hpx/modules/futures.hpp>
 
 #include <concepts>
-#include <ranges>
 #include <type_traits>
 #include <utility>
 
@@ -225,6 +224,16 @@ namespace hpx::parallel::util {
         return hpx::make_future<hpx::util::iterator_range<I, O>>(
             HPX_MOVE(ior), [](in_out_result<I, O>&& ior) {
                 return hpx::util::iterator_range<I, O>(ior.in, ior.out);
+            });
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename Sender>
+        requires(hpx::execution::experimental::is_sender_v<Sender>)
+    decltype(auto) get_subrange(Sender&& sender)
+    {
+        return hpx::execution::experimental::then(
+            HPX_FORWARD(Sender, sender), [](auto&& result) {
+                return get_subrange(HPX_FORWARD(decltype(result), result));
             });
     }
 
@@ -451,84 +460,6 @@ namespace hpx::parallel::util {
                 return hpx::util::iterator_range<Iterator, Sentinel>(
                     HPX_MOVE(iterator), sentinel);
             });
-    }
-
-    /// Find the original end before invoking an algorithm and preserve the
-    /// execution policy's exception handling for sentinel traversal.
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Executor,
-        typename Iterator, typename Sentinel, typename Operation>
-    decltype(auto) make_subrange_from_sentinel(Executor&& executor,
-        Operation&& operation, Iterator first, Sentinel sentinel)
-    {
-        using subrange_type = hpx::util::iterator_range<Iterator>;
-        if constexpr (hpx::is_async_execution_policy_v<ExPolicy>)
-        {
-            if constexpr (hpx::execution_policy_has_scheduler_executor_v<
-                              ExPolicy>)
-            {
-                namespace ex = hpx::execution::experimental;
-                return ex::let_value(ex::schedule(executor.sched()),
-                    [operation = HPX_FORWARD(Operation, operation), first,
-                        sentinel]() mutable {
-                        try
-                        {
-                            Iterator last = std::ranges::next(first, sentinel);
-                            auto to_subrange = [last = HPX_MOVE(last)](
-                                                   Iterator iterator) {
-                                return subrange_type(iterator, last);
-                            };
-                            return ex::then(operation(), HPX_MOVE(to_subrange));
-                        }
-                        catch (...)
-                        {
-                            using policy_type = decltype(ex::to_non_task(
-                                std::declval<ExPolicy>()));
-                            hpx::parallel::detail::handle_exception<policy_type,
-                                subrange_type>::call();
-                        }
-                    });
-            }
-            else
-            {
-                // A policy executor may be deferred or have only one worker.
-                // Run this wrapper on a separate HPX task and keep its future
-                // pending until the algorithm has finished.
-                return hpx::parallel::execution::async_execute(
-                    hpx::execution::parallel_executor{},
-                    [operation = HPX_FORWARD(Operation, operation), first,
-                        sentinel]() mutable -> subrange_type {
-                        Iterator last = [&]() -> Iterator {
-                            try
-                            {
-                                return std::ranges::next(first, sentinel);
-                            }
-                            catch (...)
-                            {
-                                using policy_type = decltype(hpx::execution::
-                                        experimental::to_non_task(
-                                            std::declval<ExPolicy>()));
-                                return hpx::parallel::detail::handle_exception<
-                                    policy_type, Iterator>::call();
-                            }
-                        }();
-                        return subrange_type(operation().get(), last);
-                    });
-            }
-        }
-        else
-        {
-            try
-            {
-                Iterator last = std::ranges::next(first, sentinel);
-                return make_subrange<Iterator>(
-                    HPX_FORWARD(Operation, operation)(), HPX_MOVE(last));
-            }
-            catch (...)
-            {
-                return hpx::parallel::detail::handle_exception<ExPolicy,
-                    subrange_type>::call();
-            }
-        }
     }
 
     ///////////////////////////////////////////////////////////////////////////

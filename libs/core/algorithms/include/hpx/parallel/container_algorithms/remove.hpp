@@ -515,15 +515,11 @@ namespace hpx::ranges {
             static_assert(std::forward_iterator<Iter>,
                 "Required at least forward iterator.");
 
-            return hpx::parallel::util::make_subrange_from_sentinel<
-                hpx::execution::sequenced_policy>(
-                hpx::execution::seq.executor(),
-                [&]() {
-                    return hpx::parallel::detail::remove_if<Iter>().call(
-                        hpx::execution::seq, first, sent, HPX_MOVE(pred),
-                        HPX_MOVE(proj));
-                },
-                first, sent);
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::remove_if<Iter,
+                    hpx::parallel::util::in_out_result<Iter, Iter>>()
+                    .call(hpx::execution::seq, first, sent, HPX_MOVE(pred),
+                        HPX_MOVE(proj)));
         }
 
         template <typename Rng, typename Pred, typename Proj = hpx::identity>
@@ -545,16 +541,13 @@ namespace hpx::ranges {
 
             auto first = hpx::util::begin(rng);
             auto sent = hpx::util::end(rng);
-            return hpx::parallel::util::make_subrange_from_sentinel<
-                hpx::execution::sequenced_policy>(
-                hpx::execution::seq.executor(),
-                [&]() {
-                    return hpx::parallel::detail::remove_if<
-                        std::ranges::iterator_t<Rng>>()
-                        .call(hpx::execution::seq, first, sent, HPX_MOVE(pred),
-                            HPX_MOVE(proj));
-                },
-                first, sent);
+            using iterator_type = std::ranges::iterator_t<Rng>;
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::remove_if<iterator_type,
+                    hpx::parallel::util::in_out_result<iterator_type,
+                        iterator_type>>()
+                    .call(hpx::execution::seq, first, sent, HPX_MOVE(pred),
+                        HPX_MOVE(proj)));
         }
 
         template <typename ExPolicy, typename FwdIter, typename Sent,
@@ -576,16 +569,11 @@ namespace hpx::ranges {
             static_assert(std::forward_iterator<FwdIter>,
                 "Required at least forward iterator.");
 
-            auto executor = policy.executor();
-            return hpx::parallel::util::make_subrange_from_sentinel<ExPolicy>(
-                HPX_MOVE(executor),
-                [policy = HPX_FORWARD(ExPolicy, policy), first, sent,
-                    pred = HPX_MOVE(pred), proj = HPX_MOVE(proj)]() mutable {
-                    return hpx::parallel::detail::remove_if<FwdIter>().call(
-                        HPX_MOVE(policy), first, sent, HPX_MOVE(pred),
-                        HPX_MOVE(proj));
-                },
-                first, sent);
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::remove_if<FwdIter,
+                    hpx::parallel::util::in_out_result<FwdIter, FwdIter>>()
+                    .call(HPX_FORWARD(ExPolicy, policy), first, sent,
+                        HPX_MOVE(pred), HPX_MOVE(proj)));
         }
 
         template <typename ExPolicy, typename Rng, typename Pred,
@@ -608,17 +596,13 @@ namespace hpx::ranges {
 
             auto first = hpx::util::begin(rng);
             auto sent = hpx::util::end(rng);
-            auto executor = policy.executor();
-            return hpx::parallel::util::make_subrange_from_sentinel<ExPolicy>(
-                HPX_MOVE(executor),
-                [policy = HPX_FORWARD(ExPolicy, policy), first, sent,
-                    pred = HPX_MOVE(pred), proj = HPX_MOVE(proj)]() mutable {
-                    return hpx::parallel::detail::remove_if<
-                        std::ranges::iterator_t<Rng>>()
-                        .call(HPX_MOVE(policy), first, sent, HPX_MOVE(pred),
-                            HPX_MOVE(proj));
-                },
-                first, sent);
+            using iterator_type = std::ranges::iterator_t<Rng>;
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::remove_if<iterator_type,
+                    hpx::parallel::util::in_out_result<iterator_type,
+                        iterator_type>>()
+                    .call(HPX_FORWARD(ExPolicy, policy), first, sent,
+                        HPX_MOVE(pred), HPX_MOVE(proj)));
         }
     } remove_if{};
 

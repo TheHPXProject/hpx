@@ -222,7 +222,7 @@ namespace hpx::parallel {
             ExPolicy policy, FwdIter first, FwdIter new_first, Sent last)
         {
             std::ptrdiff_t const size_left = detail::distance(first, new_first);
-            std::ptrdiff_t size_right = detail::distance(new_first, last);
+            auto [size_right, end] = detail::distance_and_end(new_first, last);
 
             // get number of cores currently used
             std::size_t const cores = (std::max) (static_cast<std::size_t>(1),
@@ -305,7 +305,7 @@ namespace hpx::parallel {
                 r.call(p(hpx::execution::non_task), first, last);
 
                 std::advance(first, size_right);
-                return util::in_out_result<FwdIter, Sent>{first, last};
+                return util::in_out_result<FwdIter, FwdIter>{first, end};
             };
 
             using rcall_left_t =
