@@ -811,9 +811,19 @@ namespace hpx::components::server {
                 // (see dijkstra_termination()). A fresh promise for every
                 // probe: the one of the previous probe may have been given
                 // up on, see below.
+                //
+                // The promise of the previous probe is released only after
+                // the lock: if that probe was given up on, its promise was
+                // never fulfilled, and releasing it abandons its shared
+                // state, which stores a broken_promise error. Creating that
+                // error may suspend this thread (it collects the exception's
+                // information), which must not happen while the spinlock is
+                // held. Declared before the lock, so it is destroyed after it.
+                hpx::promise<void> previous_token_arrived;
                 hpx::future<void> token_arrived;
                 {
                     std::unique_lock<dijkstra_mtx_type> const l(dijkstra_mtx_);
+                    previous_token_arrived = HPX_MOVE(dijkstra_token_arrived_);
                     dijkstra_token_arrived_ = hpx::promise<void>();
                     token_arrived = dijkstra_token_arrived_.get_future();
                     dijkstra_awaited_probe_ = probe;
